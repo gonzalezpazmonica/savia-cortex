@@ -1,39 +1,101 @@
 # Savia Cortex
 
-Savia Cortex is an independent, model-agnostic cognitive system for managing evidence-backed knowledge and proposing changes under explicit human authority.
+Cortex is an open source research and engineering project for building a cognitive architecture that can revise what it knows under human authority. It turns observations into claims that can be tested, claims into usable context, and that context into decisions that people can inspect and revise. The system is designed to preserve evidence, policies and decisions as models and providers change.
 
-> Bootstrap status: design and contracts only. No runtime implementation or acceptance gate is claimed complete.
+[Project status](#project-status) · [First release](docs/releases/v0.1.md) · [Roadmap](ROADMAP.md) · [Contribute](CONTRIBUTING.md) · [MIT license](LICENSE)
 
-## First principles
+## What Cortex is designed to do
 
-- Persistent, inspectable data remains usable without Savia or a model provider.
-- Deterministic retrieval, access checks, revocation, export and restore are core capabilities.
-- Model output is untrusted input and never grants authority.
-- Learning produces versioned candidates. Promotion requires independent evaluation and an explicit approval.
-- Network egress, paid inference, provider subscriptions, deployment and access to private data require separate authorization.
-- MCP is a first-class interface; stdio is the initial transport target. Remote HTTP is out of scope until its security contract is approved.
+Suppose a maintainer asks whether a component is ready to ship. Cortex would assemble the evidence it is allowed to use, cite the sources and show what is missing or disputed. A contradictory report could produce a proposed correction. After evaluation and explicit approval, Cortex would record the revised decision and why it changed. If a source were withdrawn, affected conclusions would be recomputed or withheld, including after a restore.
 
-## Status
+The first release will test this workflow against versioned notes and Savia Vaults alone, using the same synthetic cases and comparable budgets. The [evaluation protocol](docs/research/v0.1-evaluation.md) defines how to measure correct decisions, citations, abstentions and unauthorized effects.
 
-The founding brief is maintained outside this repository. This repository contains project requirements and proposed technical contracts. Radar claims, provider eligibility and dependency licenses remain unverified until recorded with primary evidence.
+```mermaid
+flowchart LR
+    O[Explicit observation] --> E[Evidence with provenance]
+    E --> V[Context with support and dissent]
+    V --> D[Decision with citations]
+    E --> C[Proposed correction or procedure]
+    C --> T[Independent evaluation]
+    T --> H[Authorized human approval]
+    H --> D
+    W[Source withdrawal] --> R[Recompute or withhold affected views]
+    D --> R
+```
+
+## Research orientation
+
+Digital Brain was the conceptual starting point for Cortex. The research question is whether context can mature over time through governed correction, retain useful knowledge through disruptions, and renew that knowledge when its evidence or purpose changes. The design treats respect for rights, deliberate human authority, reasoned review and responsible use of resources as constraints on every operation.
+
+The experimental model follows six observable properties: interaction, governance, independence, validity, refutability and renewal. Tensegrity is a research analogy for the balance between stability and correction. For example, two reports copied from one source supply one origin. When an origin is withdrawn, Cortex should keep a conclusion only if its remaining authorized evidence still supports it. The v0.1 evaluation probes that behavior. A separate experiment will compare reserve and redistribution with conventional invalidation. The protocol preserves competing hypotheses, independent checks and negative results, following the Hybrid Thinking approach from the founding work.
+
+## Design principles
+
+- **People grant authority.** An assistant can propose a revision. A separate evaluator checks it, and an authorized person decides whether it takes effect.
+- **Evidence can be challenged.** Preserve dissent, distinguish when a fact applied from when Cortex learned about it, and abstain when support is insufficient.
+- **Keep data portable.** The deterministic core targets offline operation, inspectable records and verified export and restore. Access limits and withdrawals also apply to indexes and derived views.
+- **Use a model when it helps.** The core targets operation without a GPU, model weights or an inference account. External inference is optional at runtime and requires explicit permission for data, purpose and cost. The proposed release includes a real authorized operation on headless Linux.
+- **Reuse tested components.** Savia Vaults is the preferred retrieval candidate, subject to standalone installation, isolation and recovery checks. Cortex is designed to run independently of the Savia workspace.
+- **Integrate through open interfaces.** The first Model Context Protocol (MCP) transport is local stdio. External network exposure requires its own design and review.
+
+## Architecture
+
+TypeScript on Node.js is the current candidate for the core and MCP service because it aligns with the Vaults toolchain. The decision depends on a clean install, offline operation and process isolation. Python runs the repository checks today. See the [runtime and reuse decision](docs/adr/ADR-002-vaults-reuse.md).
+
+```mermaid
+flowchart TB
+    U[Local client or assistant] --> M[MCP stdio]
+    M --> C[Cortex core]
+    H[Human operator channel] --> C
+    C --> L[Canonical ledger and revocations]
+    C --> S[Authorized search projection]
+    S --> V[Savia Vaults candidate or reference backend]
+    C --> I[Inference policy and budget]
+    I --> A[Optional provider adapter]
+    A --> P[Eligible subscription or authorized API]
+```
+
+The core checks access before selecting and ranking evidence. Search indexes are rebuildable projections. The record of claims, corrections, approvals and withdrawals stays local and portable. An inference response comes back as a candidate for review. The Model Context Protocol server serves Cortex clients. Provider calls and any future delegation through MCP sampling follow their own entitlement and data policies.
+
+| Execution profile | Role in the project |
+|---|---|
+| Deterministic, offline | Required baseline for search, evidence, revocation, export and restore. |
+| External on headless Linux | First release target for a cognitive operation without GPU, local model weights or embeddings. An eligible subscription or separately authorized API can supply inference. |
+| Local CPU or accelerator | Optional adapters to qualify with their own measurements. |
+| Hybrid or federated | Research candidates once the access, budget and recovery boundaries are verified. |
+
+ChatGPT through Codex and Claude subscriptions are candidates to investigate through official integrations. Eligibility must be verified for the plan, intended use and operating mode. If an adapter loses connectivity or quota, Cortex should keep deterministic functions available, pause the affected work and preserve its receipts and jobs. See the [inference contract](docs/specs/SC-002-cir-entitlements-and-budgets.md).
+
+## Project status
+
+**Design and specifications.** The repository currently ships documentation, schemas and delivery checks. Runtime implementation, provider qualification and release evaluation are pending. The current milestone is to compare the standalone Vaults interface with a small reference backend using synthetic fixtures. See the [reuse decision](docs/adr/ADR-002-vaults-reuse.md) and [delivery plan](docs/plans/delivery.md).
+
+## Work with the repository
+
+Clone the repository with Git and use Python 3.9 or later for the local documentation and repository checks:
+
+```sh
+git clone https://github.com/gonzalezpazmonica/savia-cortex.git
+cd savia-cortex
+python3 scripts/validate_repo.py
+```
+
+The pull request workflow checks the description, changelog and proposed merge. A second workflow checks the default branch after integration. These checks cover the repository artifacts available today. Runtime acceptance belongs to the corresponding implementation slices.
 
 ## Documentation
 
-- [Execution contract](docs/contracts/execution-contract.md)
-- [First release](docs/releases/v0.1.md)
-- [Roadmap](ROADMAP.md)
-- [Delivery plan](docs/plans/delivery.md)
-- [Cycle contracts](docs/contracts/cycles.md)
-- [Bootstrap specification](docs/specs/SC-001-bootstrap.md)
-- [Architecture decision record](docs/adr/ADR-001-modular-core.md)
-- [CIR contract](docs/contracts/cir-v0.md)
-- [MCP contract](docs/contracts/mcp-v0.md)
-- [Threat model](docs/contracts/threat-model-v0.md)
+| If you want to understand… | Start here |
+|---|---|
+| What v0.1 must demonstrate | [Release contract](docs/releases/v0.1.md) and [roadmap](ROADMAP.md) |
+| How knowledge changes | [Revisable decisions and governed learning](docs/specs/SC-007-revisable-decisions.md) |
+| What Cortex owns and reuses | [Modular core](docs/adr/ADR-001-modular-core.md) and [Vaults integration proposal](docs/adr/ADR-002-vaults-reuse.md) |
+| How clients and models connect | [MCP contract](docs/contracts/mcp-v0.md) and [inference contract](docs/contracts/cir-v0.md) |
+| How work and security are governed | [Execution contracts](docs/contracts/cycles.md) and [threat model](docs/contracts/threat-model-v0.md) |
 
-## Development
+## Contributing
 
-The initial CI workflow validates JSON documents and repository hygiene on pull requests. Runtime tests will be added with the first implementation slice. See [CONTRIBUTING.md](CONTRIBUTING.md).
+Documentation corrections, implementation proposals and reproducible findings are welcome. Search existing issues and pull requests, use synthetic examples, and explain how someone else can verify the change. For code, agree on the relevant spec and acceptance criteria first. Follow the [contribution guide](CONTRIBUTING.md) for the pull request format and local preflight.
 
 ## License
 
-This project is licensed under the MIT License. See [LICENSE](LICENSE).
+Savia Cortex is released under the [MIT License](LICENSE). Third-party components retain their own licenses.
