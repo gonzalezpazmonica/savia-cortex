@@ -12,3 +12,9 @@ Initial source inventory, 2026-11-28. GitHub returned the commit IDs and license
 Next cycle owner is the Cortex implementer. The output is an evidence ledger per capability and an ADR for the owner's interactive decision. No component has been selected.
 
 See [ADR-002](../adr/ADR-002-vaults-reuse.md) for the code evidence and isolation and compatibility checks needed before adopting Vaults.
+
+## Vaults CLI projection probe
+
+Run `python3 scripts/probe_vaults.py savia-vaults` with an approved Vaults installation, or pass `node /absolute/path/to/dist/cli/search.js` for an existing build. The probe supplies two temporary synthetic projections and an isolated cache. It runs a fresh CLI process per query and prints the observed hit paths.
+
+A local prebuilt Vaults CLI on Node.js 22.23.3 returned `[["first.md"],["second.md"]]`. After removing the first projection file, it returned `[[],["second.md"]]`. This demonstrates the two synthetic paths and cache refresh for that installed build. Build provenance, clean installation, network-denied execution, policy enforcement inside a projection and differential performance against SQLite remain open. Projection directories model separate scopes for the probe. They do not establish an authorization boundary for arbitrary Vaults callers.
