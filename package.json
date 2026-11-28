@@ -4,9 +4,14 @@
   "private": true,
   "type": "module",
   "license": "MIT",
-  "engines": {"node": ">=22.13.0"},
+  "engines": {
+    "node": ">=22.13.0"
+  },
   "scripts": {
     "cortex": "node --disable-warning=ExperimentalWarning --experimental-strip-types src/cli.ts",
     "test": "node --experimental-strip-types --test tests/*.test.ts"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2"
   }
 }
