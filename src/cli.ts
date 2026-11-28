@@ -17,9 +17,10 @@ async function readInput() {
 
 async function main() {
   process.umask(0o077);
-  const [operation, configPath, databasePath, extra] = process.argv.slice(2);
+  const args = process.argv.slice(2);
+  const [operation, configPath, databasePath] = args;
   const command = operations.find(value => value === operation);
-  if (!command || !configPath || !databasePath || extra) {
+  if (args.length !== 3 || !command || !configPath || !databasePath) {
     process.stderr.write('Usage: cortex <observe|search|revoke|export|restore> <scope.json> <database>\n');
     process.exitCode = 2;
     return;

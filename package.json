@@ -6,7 +6,7 @@
   "license": "MIT",
   "engines": {"node": ">=22.13.0"},
   "scripts": {
-    "cortex": "node --experimental-strip-types src/cli.ts",
+    "cortex": "node --disable-warning=ExperimentalWarning --experimental-strip-types src/cli.ts",
     "test": "node --experimental-strip-types --test tests/*.test.ts"
   }
 }

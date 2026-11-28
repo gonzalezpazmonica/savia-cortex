@@ -28,7 +28,7 @@ export function object(value: unknown): Dict {
 }
 
 function bounded(value: unknown, size: number): string {
-  if (typeof value !== 'string' || !value.trim() || value.includes('\0') ||
+  if (typeof value !== 'string' || !value.trim() || !value.isWellFormed() || value.includes('\0') ||
       Buffer.byteLength(value, 'utf8') > size) throw new CortexError('INVALID_INPUT');
   return value;
 }

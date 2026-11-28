@@ -34,6 +34,7 @@ test('local CLI preserves scope, withdrawal and integrity through restart and re
   assert.deepEqual(invoke('observe', 'one', observation), one);
   invoke('observe', 'one', {...observation, text: 'different'}, 'store', 'CONFLICT');
   invoke('observe', 'one', {...observation, observed_at: '2026-02-30T12:00:00Z'}, 'store', 'INVALID_INPUT');
+  invoke('observe', 'one', {...observation, idempotency_key: '\ud800'}, 'store', 'INVALID_INPUT');
   const two = invoke('observe', 'two', {...observation, source_ref: 'fixture:two'});
   const query = {query: 'READINESS', limit: 1};
   for (const [scope, record] of [['one', one], ['two', two]]) {
@@ -58,6 +59,9 @@ test('local CLI preserves scope, withdrawal and integrity through restart and re
   const altered = structuredClone(bundle);
   altered.records[0].source_ref = 'fixture:altered';
   invoke('restore', 'one', altered, 'restored', 'INVALID_BUNDLE');
+  const invalidUnicode = structuredClone(bundle);
+  invalidUnicode.records[0].source_ref = '\ud800';
+  invoke('restore', 'one', invalidUnicode, 'restored', 'INVALID_BUNDLE');
   assert.equal(invoke('export', 'one', {}, 'restored').records.length, 0);
   assert.deepEqual(invoke('restore', 'one', bundle, 'restored'), {restored: 1});
   assert.equal(invoke('search', 'one', query, 'restored').hits.length, 0);
