@@ -1,0 +1,30 @@
+# SC-003 — MCP stdio interface
+
+**Status:** PROPOSED · **Version:** 0.1 · **Implementation:** none
+
+## Goal
+
+Expose bounded read and proposal operations through an MCP stdio server without granting the model implicit authority or shell-like capabilities.
+
+## Requirements
+
+- Stdio is the only initial transport; protocol output uses stdout exclusively.
+- Tool inputs and outputs have versioned schemas, explicit limits and typed errors.
+- Identity comes from configured process/client context, never a caller-controlled model field.
+- ACL checks precede lookup, ranking, explanation and pagination.
+- Mutations are staged proposals requiring provenance, idempotency key and expected version.
+- No tool exposes arbitrary filesystem, shell, SQL or URL access.
+- Resource URIs obey the same authorization policy as tools.
+
+## Acceptance scenarios
+
+- A conforming test client completes initialize, tool discovery and a scoped read/call exchange.
+- Invalid and oversized payloads are rejected before retrieval or mutation.
+- A forged namespace/principal, expired identity and replayed write are rejected without data disclosure or duplicate effects.
+- Unauthorized object identifiers produce the same externally visible denial shape as absent objects.
+- Stdout contains only protocol frames; diagnostics go to stderr and redact content/secrets.
+- Protocol disconnect cancels or safely checkpoints active work within the declared deadline.
+
+## Compatibility record
+
+For every tested client, record exact client version, protocol version, transport, supported operations, limitations and test evidence. Compatibility is not inferred from MCP support claims.

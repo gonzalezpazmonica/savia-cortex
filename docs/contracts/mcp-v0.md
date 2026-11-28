@@ -1,0 +1,28 @@
+# MCP server contract v0
+
+**Status:** proposed; names and schemas are not frozen.
+
+## Transport and boundary
+
+The first transport is stdio, launched explicitly by the local owner. Standard output is reserved for protocol messages. Remote HTTP, multi-user identity and public exposure are out of scope until a separate authentication, TLS, authorization and threat contract is approved.
+
+## Initial operations
+
+- `cortex_status`: version and redacted health.
+- `cortex_search`: scoped search with bounded query, time and result limit.
+- `cortex_get`: read authorized objects by stable identifier.
+- `cortex_context`: build a bounded, versioned view; no implicit write.
+- `cortex_explain`: show evidence, dependencies, conflicts and uncertainty.
+- `cortex_observe`: stage an observation with provenance.
+- `cortex_propose`: create a candidate diff with `expected_version`.
+- `cortex_job_status` / `cortex_job_cancel`: requester-scoped job lifecycle.
+
+Promotion, policy mutation, shell, arbitrary SQL, arbitrary file access and arbitrary URL fetch are excluded.
+
+## Common response
+
+`{schema_version, request_id, status, data, provenance, warnings, receipt_ref}`. Errors are typed and do not reveal the existence of unauthorized objects. Inputs and outputs are bounded and schema validated.
+
+## Authorization and integrity
+
+Identity derives from the configured process/client boundary, not a model-supplied principal field. Apply ACL before search and ranking. Writes require an explicit scope, idempotency key and expected version. Tool annotations and prompt text are not enforcement. Client interoperability is `SUPPORTED`, `LIMITED`, `NOT_TESTED` or `BLOCKED` per client/version and is never inferred from protocol compatibility alone.

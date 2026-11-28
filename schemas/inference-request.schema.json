@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://savia-cortex.invalid/schemas/inference-request.schema.json",
+  "title": "Cortex inference request",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "request_id", "purpose", "namespace", "capability", "deadline_seconds", "max_retries", "allowed_providers", "output_schema"],
+  "properties": {
+    "schema_version": {"const": "0.1"},
+    "request_id": {"type": "string", "minLength": 1, "maxLength": 128},
+    "purpose": {"type": "string", "minLength": 1, "maxLength": 256},
+    "namespace": {"type": "string", "minLength": 1, "maxLength": 128},
+    "data_classification": {"enum": ["public", "private", "sensitive", "unknown"]},
+    "capability": {"enum": ["generate", "extract", "reason", "embed"]},
+    "deadline_seconds": {"type": "integer", "minimum": 1, "maximum": 3600},
+    "max_retries": {"type": "integer", "minimum": 0, "maximum": 3},
+    "max_cost_minor": {"type": "integer", "minimum": 0},
+    "max_input_tokens": {"type": "integer", "minimum": 1},
+    "allowed_providers": {"type": "array", "items": {"type": "string", "minLength": 1}, "uniqueItems": true},
+    "idempotency_key": {"type": "string", "minLength": 1, "maxLength": 256},
+    "output_schema": {"type": "object"}
+  }
+}
