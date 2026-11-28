@@ -1,0 +1,12 @@
+{
+  "name": "savia-cortex",
+  "version": "0.1.0-preview",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "engines": {"node": ">=22.13.0"},
+  "scripts": {
+    "cortex": "node --disable-warning=ExperimentalWarning --experimental-strip-types src/cli.ts",
+    "test": "node --experimental-strip-types --test tests/*.test.ts"
+  }
+}
