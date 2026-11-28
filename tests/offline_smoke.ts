@@ -1,0 +1,54 @@
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { Store } from '../src/store.ts';
+
+const scope = {principal: 'offline-fixture', namespace: 'synthetic'};
+const query = {query: 'readiness', limit: 5};
+const work = mkdtempSync(join(tmpdir(), 'cortex-offline-'));
+
+function useStore<T>(path: string, run: (store: Store) => T): T {
+  const store = new Store(join(work, path));
+  try {
+    return run(store);
+  } finally {
+    store.close();
+  }
+}
+
+try {
+  const stored = useStore('source.sqlite', store => {
+    const receipt = store.execute(scope, 'observe', {
+      source_ref: 'fixture:readiness',
+      observed_at: '2026-11-28T12:00:00Z',
+      text: 'release readiness',
+      idempotency_key: 'observe-offline',
+    });
+    assert.ok('record_id' in receipt);
+    const found = store.execute(scope, 'search', query);
+    assert.deepEqual(JSON.parse(JSON.stringify(found)), {
+      hits: [{record_id: receipt.record_id, version: 1, source_ref: 'fixture:readiness',
+        observed_at: '2026-11-28T12:00:00.000Z'}],
+      truncated: false,
+    });
+    return receipt.record_id;
+  });
+  useStore('source.sqlite', store => {
+    store.execute(scope, 'revoke', {
+      record_id: stored, expected_version: 1, reason: 'fixture withdrawn',
+      idempotency_key: 'withdraw-offline',
+    });
+  });
+  const bundle = useStore('source.sqlite', store => {
+    assert.deepEqual(store.execute(scope, 'search', query), {hits: [], truncated: false});
+    return store.execute(scope, 'export', {});
+  });
+  useStore('target.sqlite', store => {
+    assert.deepEqual(store.execute(scope, 'restore', bundle), {restored: 1});
+    assert.deepEqual(store.execute(scope, 'search', query), {hits: [], truncated: false});
+  });
+  process.stdout.write('Offline store scenario passed\n');
+} finally {
+  rmSync(work, {recursive: true, force: true});
+}

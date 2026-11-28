@@ -4,6 +4,10 @@ This synthetic-data preview implements the first local CLI slice. It gives the V
 
 Use Node.js 22.23.3 for the CI-tested environment. Node's bundled SQLite and TypeScript loader run the project directly. Run `npm test` from the repository root. The test launches a fresh CLI process for each operation.
 
+On Linux, run `bash scripts/test_offline.sh` from the repository root. The script verifies that the network namespace differs from the host and has only loopback. It exercises the SQLite store through ingestion, search, withdrawal, reopen and restore with synthetic data. It uses Node.js built-ins and needs no package installation. The host must allow unprivileged user and network namespaces. The standard suite separately checks the CLI processes and MCP stdio. Clean installation and full offline MCP interoperability remain release checks.
+
+Observed locally on Linux x86-64 with Node.js 22.23.3. The isolated store scenario passed, including exclusion of the withdrawn observation after reopening and restoring. This observation covers the storage core in the tested environment.
+
 ## Run the CLI
 
 Use a private temporary directory. The operator provides a trusted scope file and database path. Process-level filesystem access remains the authority boundary for this preview.
