@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { CortexError, scopeFrom, Store } from './store.ts';
+import { CortexError, MAX_BUNDLE_BYTES, scopeFrom, Store } from './store.ts';
 
 const operations = ['observe', 'search', 'revoke', 'export', 'restore'] as const;
 
@@ -9,7 +9,7 @@ async function readInput() {
   for await (const chunk of process.stdin) {
     const bytes = Buffer.from(chunk);
     size += bytes.length;
-    if (size > 8 * 1024 * 1024) throw new CortexError('LIMIT_EXCEEDED');
+    if (size > MAX_BUNDLE_BYTES) throw new CortexError('LIMIT_EXCEEDED');
     chunks.push(bytes);
   }
   return JSON.parse(new TextDecoder('utf-8', {fatal: true}).decode(Buffer.concat(chunks)));

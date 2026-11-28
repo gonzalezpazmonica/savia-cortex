@@ -23,7 +23,7 @@ To withdraw the observation, send `record_id` from the first response, `expected
 
 - Search is a bounded SQLite substring scan scoped before sorting. SQLite's built-in case folding is ASCII. The preview has no separate index to rebuild.
 - The database stores the current observation version and withdrawal. It redacts withdrawn text from normal reads and new exports. History, downstream dependency tracking and secure physical deletion remain release work.
-- Restore checks hashes and scope and requires an empty target. An unkeyed hash checks integrity. Source authenticity, replay history portability and rollback prevention against older snapshots require additional authority and an external withdrawal watermark.
+- Export and restore cap snapshots at 4,096 records and 8 MiB of JSON. Restore checks hashes and scope and requires an empty target. An unkeyed hash checks integrity. Source authenticity, replay history portability and rollback prevention against older snapshots require additional authority and an external withdrawal watermark.
 - The integration scenario covers process restart, conflicting and identical retries, denied cross-scope access, stale versions, corrupt snapshot rejection and restoration of a withdrawal. The package and workflow use no external npm dependencies. A clean install in a network-denied environment remains a release check.
 
 See [SC-006](../specs/SC-006-deterministic-first-slice.md) and the [release gates](../releases/v0.1.md).

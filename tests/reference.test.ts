@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { CortexError, Store } from '../src/store.ts';
 
 test('local CLI preserves scope, withdrawal and integrity through restart and restore', t => {
   const dir = mkdtempSync(join(tmpdir(), 'cortex-reference-'));
@@ -62,4 +63,22 @@ test('local CLI preserves scope, withdrawal and integrity through restart and re
   assert.equal(invoke('search', 'one', query, 'restored').hits.length, 0);
   assert.deepEqual(invoke('export', 'one', {}, 'restored'), bundle);
   invoke('restore', 'one', bundle, 'restored', 'TARGET_NOT_EMPTY');
+});
+
+test('large snapshots stop at the serialization budget and leave the store usable', t => {
+  const store = new Store(':memory:');
+  t.after(() => store.close());
+  const scope = {principal: 'fixture', namespace: 'one'};
+  for (let i = 0; i < 64; i++) {
+    store.execute(scope, 'observe', {
+      source_ref: 'fixture:large',
+      observed_at: '2026-11-28T12:00:00Z',
+      text: '"'.repeat(65536),
+      idempotency_key: String(i),
+    });
+  }
+  assert.throws(() => store.execute(scope, 'export', {}),
+    error => error instanceof CortexError && error.code === 'LIMIT_EXCEEDED');
+  assert.deepEqual(store.execute({principal: 'fixture', namespace: 'two'}, 'search',
+    {query: '"', limit: 1}), {hits: [], truncated: false});
 });

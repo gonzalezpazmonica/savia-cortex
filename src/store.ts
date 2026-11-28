@@ -9,6 +9,8 @@ type RecordRow = {
 };
 type Receipt = { record_id: string; version: number; receipt: string };
 type Command = 'observe' | 'search' | 'revoke' | 'export' | 'restore';
+const MAX_BUNDLE_RECORDS = 4096;
+export const MAX_BUNDLE_BYTES = 8 * 1024 * 1024;
 
 export class CortexError extends Error {
   readonly code: string;
@@ -185,21 +187,30 @@ export class Store {
         });
       }
       case 'export': {
-        const records = this.db.prepare(`
+        const records: RecordRow[] = [];
+        let bytes = 0;
+        const rows = this.db.prepare(`
           SELECT id,version,source_ref,observed_at,recorded_at,text,withdrawn_at
-          FROM records WHERE namespace=? ORDER BY id LIMIT 4097
-        `).all(namespace).map(validateRecord);
-        if (records.length > 4096) throw new CortexError('LIMIT_EXCEEDED');
+          FROM records WHERE namespace=? ORDER BY id LIMIT ?
+        `).iterate(namespace, MAX_BUNDLE_RECORDS + 1);
+        for (const row of rows) {
+          const record = validateRecord(row);
+          bytes += Buffer.byteLength(JSON.stringify(record), 'utf8');
+          if (records.length === MAX_BUNDLE_RECORDS || bytes > MAX_BUNDLE_BYTES) {
+            throw new CortexError('LIMIT_EXCEEDED');
+          }
+          records.push(record);
+        }
         const bundle = {schema_version: 1, namespace, records, record_hashes: records.map(sha)};
         const result = {...bundle, sha256: sha(bundle)};
-        if (Buffer.byteLength(JSON.stringify(result), 'utf8') > 8 * 1024 * 1024 - 1) {
+        if (Buffer.byteLength(JSON.stringify(result), 'utf8') >= MAX_BUNDLE_BYTES) {
           throw new CortexError('LIMIT_EXCEEDED');
         }
         return result;
       }
       case 'restore': {
         if (data.schema_version !== 1 || data.namespace !== namespace ||
-            !Array.isArray(data.records) || data.records.length > 4096) {
+            !Array.isArray(data.records) || data.records.length > MAX_BUNDLE_RECORDS) {
           throw new CortexError('INVALID_BUNDLE');
         }
         let records: RecordRow[];
