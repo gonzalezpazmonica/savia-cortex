@@ -1,0 +1,136 @@
+import { readFileSync } from 'node:fs';
+import { Server } from '@modelcontextprotocol/sdk/server/index.js';
+import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
+import {
+  CallToolRequestSchema, ErrorCode, ListToolsRequestSchema, McpError, RequestSchema,
+  type CallToolResult, type Tool,
+} from '@modelcontextprotocol/sdk/types.js';
+import { CortexError, object, scopeFrom, Store } from './store.ts';
+
+// Keep the original argument keys for the allowlist. Server still validates the MCP call.
+const cortexCallSchema = CallToolRequestSchema.extend({
+  params: RequestSchema.shape.params.unwrap().extend(
+    CallToolRequestSchema.shape.params.pick({name: true, task: true}).shape,
+  ),
+});
+
+const status = {status: 'ready', mode: 'reference-read-only'};
+
+const tools: Tool[] = [
+  {
+    name: 'cortex_status',
+    description: 'Report whether the local Cortex reference server is ready.',
+    inputSchema: {type: 'object', properties: {}, additionalProperties: false},
+    outputSchema: {
+      type: 'object',
+      properties: {status: {const: status.status}, mode: {const: status.mode}},
+      required: ['status', 'mode'],
+      additionalProperties: false,
+    },
+    annotations: {readOnlyHint: true},
+  },
+  {
+    name: 'cortex_search',
+    description: 'Search active records in the namespace configured at launch.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        query: {
+          type: 'string', minLength: 1, maxLength: 1024,
+          description: 'Nonblank query without NUL characters, up to 1024 UTF-8 bytes.',
+        },
+        limit: {type: 'integer', minimum: 1, maximum: 50},
+      },
+      required: ['query', 'limit'],
+      additionalProperties: false,
+    },
+    outputSchema: {
+      type: 'object',
+      properties: {
+        hits: {
+          type: 'array', maxItems: 50,
+          items: {
+            type: 'object',
+            properties: {
+              record_id: {type: 'string'}, version: {type: 'integer'},
+              source_ref: {type: 'string'}, observed_at: {type: 'string'},
+            },
+            required: ['record_id', 'version', 'source_ref', 'observed_at'],
+            additionalProperties: false,
+          },
+        },
+        truncated: {type: 'boolean'},
+      },
+      required: ['hits', 'truncated'],
+      additionalProperties: false,
+    },
+    annotations: {readOnlyHint: true},
+  },
+];
+
+function result(structuredContent: Record<string, unknown>): CallToolResult {
+  return {structuredContent, content: [{type: 'text', text: JSON.stringify(structuredContent)}]};
+}
+
+function invalidInput(): McpError {
+  return new McpError(ErrorCode.InvalidParams, 'Invalid Cortex tool arguments', {code: 'INVALID_INPUT'});
+}
+
+function diagnostic(code: string) {
+  process.stderr.write(JSON.stringify({error: code}) + '\n');
+}
+
+async function main() {
+  process.umask(0o077);
+  const [scopePath, databasePath] = process.argv.slice(2);
+  if (process.argv.length !== 4 || !scopePath || !databasePath) {
+    process.stderr.write('Usage: node --experimental-strip-types src/mcp.ts <scope.json> <database>\n');
+    process.exitCode = 2;
+    return;
+  }
+
+  const scope = scopeFrom(JSON.parse(readFileSync(scopePath, 'utf8')));
+  const server = new Server({name: 'savia-cortex', version: '0.1.0-preview'}, {
+    capabilities: {tools: {}},
+  });
+  const transport = new StdioServerTransport(process.stdin, process.stdout, {maxBufferSize: 256 * 1024});
+
+  const store = new Store(databasePath, true);
+  server.onclose = () => store.close();
+  server.onerror = () => diagnostic('MCP_PROTOCOL_ERROR');
+  server.setRequestHandler(ListToolsRequestSchema, () => ({tools}));
+  server.setRequestHandler(cortexCallSchema, ({params}) => {
+    if (params.task) throw invalidInput();
+    const args = object(params.arguments ?? {});
+    switch (params.name) {
+      case 'cortex_status':
+        if (Object.keys(args).length > 0) throw invalidInput();
+        return result(status);
+      case 'cortex_search':
+        if (Object.keys(args).some(key => key !== 'query' && key !== 'limit')) throw invalidInput();
+        try {
+          return result(store.execute(scope, 'search', {query: args.query, limit: args.limit}));
+        } catch (error) {
+          if (error instanceof CortexError && error.code === 'INVALID_INPUT') throw invalidInput();
+          diagnostic('UNAVAILABLE');
+          return {isError: true, content: [{type: 'text', text: 'UNAVAILABLE'}]};
+        }
+      default:
+        throw new McpError(ErrorCode.InvalidParams, 'Unknown Cortex tool', {code: 'UNKNOWN_TOOL'});
+    }
+  });
+
+  try {
+    await server.connect(transport);
+  } catch (error) {
+    await server.close();
+    throw error;
+  }
+  process.stdin.once('end', () => void server.close().catch(() => diagnostic('UNAVAILABLE')));
+}
+
+main().catch(error => {
+  diagnostic(error instanceof CortexError ? error.code :
+    error instanceof SyntaxError ? 'INVALID_INPUT' : 'UNAVAILABLE');
+  process.exitCode = 1;
+});

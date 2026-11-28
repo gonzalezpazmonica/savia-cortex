@@ -81,10 +81,19 @@ function validateRecord(value: unknown): RecordRow {
 export class Store {
   private readonly db: DatabaseSync;
 
-  constructor(path: string) {
-    this.db = new DatabaseSync(path);
+  constructor(path: string, readOnly = false) {
+    this.db = new DatabaseSync(path, {readOnly});
+    this.db.exec('PRAGMA busy_timeout = 3000');
+    if (readOnly) {
+      try {
+        this.db.prepare('SELECT namespace,id,version,source_ref,observed_at,recorded_at,text,withdrawn_at FROM records LIMIT 0');
+      } catch (error) {
+        this.db.close();
+        throw error;
+      }
+      return;
+    }
     this.db.exec(`
-      PRAGMA busy_timeout = 3000;
       CREATE TABLE IF NOT EXISTS records (
         namespace TEXT NOT NULL, id TEXT NOT NULL, version INTEGER NOT NULL,
         source_ref TEXT NOT NULL, observed_at TEXT NOT NULL, recorded_at TEXT NOT NULL,

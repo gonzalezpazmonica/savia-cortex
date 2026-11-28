@@ -24,6 +24,16 @@ To withdraw the observation, send `record_id` from the first response, `expected
 - Search filters by scope before sorting and returns at most 50 results. SQLite may scan the whole scope. Its built-in case folding is ASCII. The preview has no separate index to rebuild.
 - The database stores the current observation version and withdrawal. It redacts withdrawn text from normal reads and new exports. History, downstream dependency tracking and secure physical deletion remain release work.
 - Export and restore cap snapshots at 4,096 records and 8 MiB of JSON. Ingestion can exceed that export capacity in this preview. Restore checks hashes and scope and requires an empty target. An unkeyed hash checks integrity. Source authenticity, replay history portability and rollback prevention against older snapshots require additional authority and an external withdrawal watermark.
-- The integration scenario covers process restart, conflicting and identical retries, denied cross-scope access, stale versions, corrupt snapshot rejection and restoration of a withdrawal. The package and workflow use no external npm dependencies. A clean install in a network-denied environment remains a release check.
+- The CLI integration scenario covers process restart, conflicting and identical retries, denied cross-scope access, stale versions, corrupt snapshot rejection and restoration of a withdrawal. The CLI itself uses Node.js built-ins. The MCP adapter uses the SDK fixed in the lockfile. A clean install in a network-denied environment remains a release check.
 
 See [SC-006](../specs/SC-006-deterministic-first-slice.md) and the [release gates](../releases/v0.1.md).
+
+## Connect an MCP client
+
+Provision the pinned SDK with `npm ci --ignore-scripts`. Initialize a synthetic database with the CLI before starting MCP. Configure a local client with the following command and absolute paths:
+
+```text
+node --experimental-strip-types /absolute/path/to/src/mcp.ts /absolute/path/to/scope.json /absolute/path/to/cortex.sqlite
+```
+
+The process opens the existing database read-only. It publishes `cortex_status` and `cortex_search`. The operator's scope file determines visibility. Search accepts only `query` and `limit` and returns structured hits, source references and a truncation flag. Model input cannot select a namespace. Stdout carries only MCP, with diagnostic codes on stderr. Writes continue through the local CLI. The official SDK client in the integration suite checks initialization, discovery and scoped read behavior. See the [MCP specification](../specs/SC-003-mcp-stdio.md) for remaining release work.
