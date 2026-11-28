@@ -1,0 +1,231 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { DatabaseSync } from 'node:sqlite';
+
+type Dict = Record<string, unknown>;
+type Scope = { principal: string; namespace: string };
+type RecordRow = {
+  id: string; version: number; source_ref: string; observed_at: string;
+  recorded_at: string; text: string | null; withdrawn_at: string | null;
+};
+type Receipt = { record_id: string; version: number; receipt: string };
+type Command = 'observe' | 'search' | 'revoke' | 'export' | 'restore';
+
+export class CortexError extends Error {
+  readonly code: string;
+  constructor(code: string) {
+    super(code);
+    this.code = code;
+  }
+}
+
+export function object(value: unknown): Dict {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new CortexError('INVALID_INPUT');
+  }
+  return value as Dict;
+}
+
+function bounded(value: unknown, size: number): string {
+  if (typeof value !== 'string' || !value.trim() || value.includes('\0') ||
+      Buffer.byteLength(value, 'utf8') > size) throw new CortexError('INVALID_INPUT');
+  return value;
+}
+
+function integer(value: unknown, min: number, max: number): number {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) ||
+      value < min || value > max) throw new CortexError('INVALID_INPUT');
+  return value;
+}
+
+function timestamp(value: unknown): string {
+  const text = bounded(value, 32);
+  const m = /^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d{1,3}))?Z$/.exec(text);
+  if (!m) throw new CortexError('INVALID_INPUT');
+  const canonical = m[1] + '.' + (m[2] ?? '').padEnd(3, '0') + 'Z';
+  const time = new Date(canonical);
+  if (!Number.isFinite(time.getTime()) || time.toISOString() !== canonical) {
+    throw new CortexError('INVALID_INPUT');
+  }
+  return canonical;
+}
+
+function sha(value: unknown): string {
+  return createHash('sha256').update(JSON.stringify(value)).digest('hex');
+}
+
+export function scopeFrom(value: unknown): Scope {
+  const config = object(value);
+  return {principal: bounded(config.principal, 128), namespace: bounded(config.namespace, 128)};
+}
+
+function validateRecord(value: unknown): RecordRow {
+  const row = object(value);
+  const record = {
+    id: bounded(row.id, 128),
+    version: integer(row.version, 1, 2),
+    source_ref: bounded(row.source_ref, 1024),
+    observed_at: timestamp(row.observed_at),
+    recorded_at: timestamp(row.recorded_at),
+    text: row.text === null ? null : bounded(row.text, 65536),
+    withdrawn_at: row.withdrawn_at === null ? null : timestamp(row.withdrawn_at),
+  };
+  const withdrawn = record.version === 2;
+  if (withdrawn !== (record.withdrawn_at !== null) || withdrawn !== (record.text === null)) {
+    throw new CortexError('INVALID_BUNDLE');
+  }
+  return record;
+}
+
+export class Store {
+  private readonly db: DatabaseSync;
+
+  constructor(path: string) {
+    this.db = new DatabaseSync(path);
+    this.db.exec(`
+      PRAGMA busy_timeout = 3000;
+      CREATE TABLE IF NOT EXISTS records (
+        namespace TEXT NOT NULL, id TEXT NOT NULL, version INTEGER NOT NULL,
+        source_ref TEXT NOT NULL, observed_at TEXT NOT NULL, recorded_at TEXT NOT NULL,
+        text TEXT, withdrawn_at TEXT, PRIMARY KEY(namespace, id)
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS receipts (
+        principal TEXT NOT NULL, namespace TEXT NOT NULL,
+        operation TEXT NOT NULL, request_key TEXT NOT NULL,
+        payload_hash TEXT NOT NULL, response TEXT NOT NULL,
+        PRIMARY KEY(principal, namespace, operation, request_key)
+      ) STRICT;
+    `);
+  }
+
+  close() { this.db.close(); }
+
+  private transaction<T>(apply: () => T): T {
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const value = apply();
+      this.db.exec('COMMIT');
+      return value;
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
+  private write(scope: Scope, operation: string, key: string, payload: unknown, apply: () => Receipt) {
+    return this.transaction(() => {
+      const identity = [scope.principal, scope.namespace, operation, key];
+      const hash = sha(payload);
+      const existing = this.db.prepare(
+        'SELECT payload_hash, response FROM receipts WHERE principal=? AND namespace=? AND operation=? AND request_key=?'
+      ).get(...identity);
+      if (existing) {
+        if (existing.payload_hash !== hash) throw new CortexError('CONFLICT');
+        return JSON.parse(String(existing.response)) as Receipt;
+      }
+      const result = apply();
+      this.db.prepare('INSERT INTO receipts VALUES(?, ?, ?, ?, ?, ?)').run(
+        ...identity, hash, JSON.stringify(result)
+      );
+      return result;
+    });
+  }
+
+  private insert(namespace: string, row: RecordRow) {
+    this.db.prepare(`
+      INSERT INTO records(namespace,id,version,source_ref,observed_at,recorded_at,text,withdrawn_at)
+      VALUES(?,?,?,?,?,?,?,?)
+    `).run(namespace, row.id, row.version, row.source_ref, row.observed_at,
+      row.recorded_at, row.text, row.withdrawn_at);
+  }
+
+  execute(scope: Scope, operation: Command, input: unknown) {
+    const data = object(input);
+    if (data.namespace !== undefined && data.namespace !== scope.namespace) {
+      throw new CortexError('UNAUTHORIZED');
+    }
+    const namespace = scope.namespace;
+    switch (operation) {
+      case 'observe': {
+        const source_ref = bounded(data.source_ref, 1024);
+        const observed_at = timestamp(data.observed_at);
+        const text = bounded(data.text, 65536);
+        return this.write(scope, operation, bounded(data.idempotency_key, 256),
+          [source_ref, observed_at, text], () => {
+            const id = randomUUID();
+            this.insert(namespace, {
+              id, version: 1, source_ref, observed_at, text,
+              recorded_at: new Date().toISOString(), withdrawn_at: null
+            });
+            return {record_id: id, version: 1, receipt: randomUUID()};
+          });
+      }
+      case 'search': {
+        const query = bounded(data.query, 1024);
+        const limit = integer(data.limit, 1, 50);
+        const rows = this.db.prepare(`
+          SELECT id AS record_id, version, source_ref, observed_at FROM records
+          WHERE namespace=? AND withdrawn_at IS NULL AND instr(lower(text),lower(?))>0
+          ORDER BY recorded_at DESC, id ASC LIMIT ?
+        `).all(namespace, query, limit + 1);
+        return {hits: rows.slice(0, limit), truncated: rows.length > limit};
+      }
+      case 'revoke': {
+        const id = bounded(data.record_id, 128);
+        const version = integer(data.expected_version, 1, Number.MAX_SAFE_INTEGER);
+        const reason = bounded(data.reason, 1024);
+        return this.write(scope, operation, bounded(data.idempotency_key, 256), [id, version, reason], () => {
+          const current = this.db.prepare('SELECT version FROM records WHERE namespace=? AND id=?').get(namespace, id);
+          if (!current) throw new CortexError('NOT_FOUND');
+          if (current.version !== version) throw new CortexError('STALE_VERSION');
+          if (version !== 1) throw new CortexError('ALREADY_REVOKED');
+          this.db.prepare(`
+            UPDATE records SET version=2, text=NULL, withdrawn_at=? WHERE namespace=? AND id=?
+          `).run(new Date().toISOString(), namespace, id);
+          return {record_id: id, version: 2, receipt: randomUUID()};
+        });
+      }
+      case 'export': {
+        const records = this.db.prepare(`
+          SELECT id,version,source_ref,observed_at,recorded_at,text,withdrawn_at
+          FROM records WHERE namespace=? ORDER BY id LIMIT 4097
+        `).all(namespace).map(validateRecord);
+        if (records.length > 4096) throw new CortexError('LIMIT_EXCEEDED');
+        const bundle = {schema_version: 1, namespace, records, record_hashes: records.map(sha)};
+        const result = {...bundle, sha256: sha(bundle)};
+        if (Buffer.byteLength(JSON.stringify(result), 'utf8') > 8 * 1024 * 1024 - 1) {
+          throw new CortexError('LIMIT_EXCEEDED');
+        }
+        return result;
+      }
+      case 'restore': {
+        if (data.schema_version !== 1 || data.namespace !== namespace ||
+            !Array.isArray(data.records) || data.records.length > 4096) {
+          throw new CortexError('INVALID_BUNDLE');
+        }
+        let records: RecordRow[];
+        try {
+          records = data.records.map(validateRecord);
+        } catch (error) {
+          if (!(error instanceof CortexError)) throw error;
+          throw new CortexError('INVALID_BUNDLE');
+        }
+        const record_hashes = records.map(sha);
+        if (!Array.isArray(data.record_hashes) ||
+            data.record_hashes.length !== record_hashes.length ||
+            record_hashes.some((hash, index) => hash !== (data.record_hashes as unknown[])[index]) ||
+            data.sha256 !== sha({schema_version: 1, namespace, records, record_hashes}) ||
+            new Set(records.map(row => row.id)).size !== records.length) {
+          throw new CortexError('INVALID_BUNDLE');
+        }
+        return this.transaction(() => {
+          if (this.db.prepare('SELECT 1 FROM records LIMIT 1').get() ||
+              this.db.prepare('SELECT 1 FROM receipts LIMIT 1').get()) {
+            throw new CortexError('TARGET_NOT_EMPTY');
+          }
+          for (const record of records) this.insert(namespace, record);
+          return {restored: records.length};
+        });
+      }
+    }
+  }
+}

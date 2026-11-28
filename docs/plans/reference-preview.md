@@ -1,0 +1,29 @@
+# Local reference preview
+
+This synthetic-data preview implements the first local CLI slice. It gives the Vaults comparison a runnable SQLite reference. The backend decision and release gates are open.
+
+Use Node.js 22.23.3 for the CI-tested environment. Node's bundled SQLite and TypeScript loader run the project directly. Run `npm test` from the repository root. The test launches a fresh CLI process for each operation.
+
+## Run the CLI
+
+Use a private temporary directory. The operator provides a trusted scope file and database path. Process-level filesystem access remains the authority boundary for this preview.
+
+```sh
+scratch=$(mktemp -d)
+printf '%s\n' '{"principal":"demo-operator","namespace":"demo"}' > "$scratch/scope.json"
+printf '%s\n' '{"source_ref":"fixture:report","observed_at":"2026-11-28T12:00:00Z","text":"release readiness","idempotency_key":"demo-observe"}' |
+  npm run --silent cortex -- observe "$scratch/scope.json" "$scratch/cortex.sqlite"
+printf '%s\n' '{"query":"readiness","limit":10}' |
+  npm run --silent cortex -- search "$scratch/scope.json" "$scratch/cortex.sqlite"
+```
+
+To withdraw the observation, send `record_id` from the first response, `expected_version: 1`, a `reason` and a new `idempotency_key` to `revoke`. To export, send `{}` to `export` and capture stdout to a file. Pass that file on stdin to `restore` with a new database and the same namespace. Exports include per-record and bundle hashes for integrity. The CLI reports typed errors on stderr.
+
+## Scope of the evidence
+
+- Search is a bounded SQLite substring scan scoped before sorting. SQLite's built-in case folding is ASCII. The preview has no separate index to rebuild.
+- The database stores the current observation version and withdrawal. It redacts withdrawn text from normal reads and new exports. History, downstream dependency tracking and secure physical deletion remain release work.
+- Restore checks hashes and scope and requires an empty target. An unkeyed hash checks integrity. Source authenticity, replay history portability and rollback prevention against older snapshots require additional authority and an external withdrawal watermark.
+- The integration scenario covers process restart, conflicting and identical retries, denied cross-scope access, stale versions, corrupt snapshot rejection and restoration of a withdrawal. The package and workflow use no external npm dependencies. A clean install in a network-denied environment remains a release check.
+
+See [SC-006](../specs/SC-006-deterministic-first-slice.md) and the [release gates](../releases/v0.1.md).

@@ -6,3 +6,4 @@
 - No runtime implementation or gate completion is claimed.
 - Define the v0.1 gates, governed decision revision, reuse strategy and comparative evaluation.
 - Add Cortex PR preflight and default branch smoke checks.
+- Add a TypeScript and SQLite reference CLI for synthetic observations, scoped search, withdrawal and snapshot restore.

@@ -1,0 +1,42 @@
+import { readFileSync } from 'node:fs';
+import { CortexError, scopeFrom, Store } from './store.ts';
+
+const operations = ['observe', 'search', 'revoke', 'export', 'restore'] as const;
+
+async function readInput() {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of process.stdin) {
+    const bytes = Buffer.from(chunk);
+    size += bytes.length;
+    if (size > 8 * 1024 * 1024) throw new CortexError('LIMIT_EXCEEDED');
+    chunks.push(bytes);
+  }
+  return JSON.parse(new TextDecoder('utf-8', {fatal: true}).decode(Buffer.concat(chunks)));
+}
+
+async function main() {
+  process.umask(0o077);
+  const [operation, configPath, databasePath, extra] = process.argv.slice(2);
+  const command = operations.find(value => value === operation);
+  if (!command || !configPath || !databasePath || extra) {
+    process.stderr.write('Usage: cortex <observe|search|revoke|export|restore> <scope.json> <database>\n');
+    process.exitCode = 2;
+    return;
+  }
+  const scope = scopeFrom(JSON.parse(readFileSync(configPath, 'utf8')));
+  const input = await readInput();
+  const store = new Store(databasePath);
+  try {
+    process.stdout.write(JSON.stringify(store.execute(scope, command, input)) + '\n');
+  } finally {
+    store.close();
+  }
+}
+
+main().catch(error => {
+  const code = error instanceof CortexError ? error.code :
+    error instanceof SyntaxError || error instanceof TypeError ? 'INVALID_INPUT' : 'UNAVAILABLE';
+  process.stderr.write(JSON.stringify({error: code}) + '\n');
+  process.exitCode = 1;
+});

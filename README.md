@@ -68,7 +68,7 @@ ChatGPT through Codex and Claude subscriptions are candidates to investigate thr
 
 ## Project status
 
-**Design and specifications.** The repository currently ships documentation, schemas and delivery checks. Runtime implementation, provider qualification and release evaluation are pending. The current milestone is to compare the standalone Vaults interface with a small reference backend using synthetic fixtures. See the [reuse decision](docs/adr/ADR-002-vaults-reuse.md) and [delivery plan](docs/plans/delivery.md).
+**Local reference preview.** The repository includes a TypeScript and SQLite CLI for synthetic observations, scoped search, withdrawal and snapshot restore. The current milestone is to compare the standalone Vaults interface with this reference backend. MCP, the complete decision workflow, provider qualification and release evaluation are pending. See the [local preview](docs/plans/reference-preview.md), [reuse decision](docs/adr/ADR-002-vaults-reuse.md) and [delivery plan](docs/plans/delivery.md).
 
 ## Work with the repository
 
