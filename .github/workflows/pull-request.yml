@@ -2,18 +2,24 @@ name: Pull request checks
 
 on:
   pull_request:
-  push:
-    branches: [main]
+    types: [opened, synchronize, reopened, edited, ready_for_review]
 
 permissions:
   contents: read
 
+concurrency:
+  group: cortex-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
 jobs:
-  bootstrap-contracts:
+  cortex-pr-plan:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - name: Check out source
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - name: Validate repository structure and JSON syntax
-        run: python3 scripts/validate_repo.py
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Run Cortex PR preflight
+        run: python3 scripts/pr_plan.py --event "$GITHUB_EVENT_PATH"

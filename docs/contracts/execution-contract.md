@@ -11,7 +11,7 @@ Create a reviewable, self-contained project baseline: public technical requireme
 - Repository documentation and deterministic CI checks.
 - Local design analysis based on the supplied foundational mandate and public primary sources.
 - Maintain a separate private project context record, without copying it into this public repository.
-- Publish the initial MIT-licensed baseline to the public `main` branch of the existing `savia-cortex` repository.
+- Publish the initial MIT-licensed baseline to the public repository `savia-cortex`.
 
 ## Excluded effects
 

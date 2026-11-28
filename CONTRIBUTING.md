@@ -11,4 +11,12 @@
 
 ## Pull requests
 
-All changes enter through pull requests. The required workflow checks repository structure and JSON validity. As implementation begins, add deterministic tests for each contract and make them required checks before the associated slice is considered complete.
+All changes enter through pull requests. Start the description with `## Qué hace este PR (en lenguaje no técnico)`. Explain the outcome, reason, limits and how to review it in 100–400 words. Include `## Verificación` and `## Riesgos y reversión`. Update the changelog for changes to specs, contracts, release scope or runtime code.
+
+Run the same preflight locally from the proposed revision with a clean tree:
+
+```sh
+python3 scripts/pr_plan.py --base origin/agent/bootstrap-20261128 --body-file /tmp/pr-body.md
+```
+
+Use the current PR target if it changes. The preflight checks the diff, changelog, description and tracked artifacts. A second workflow checks the merged branch. Add deterministic runtime checks when the first runnable slice is introduced.
