@@ -2,6 +2,8 @@
 
 **Status:** PROPOSED · **Gate:** G1 · **Depends on:** SC-005 decision
 
+This storage slice is an internal milestone. The release scenario and its additional guarantees are defined in [SC-007](SC-007-revisable-decisions.md) and the [release contract](../releases/v0.1.md).
+
 ## User scenario
 
 On a clean Linux host, a local operator records a synthetic observation, searches for it within an authorized namespace, revokes it and restores an export into a new instance. The same workflow works without Savia, GPU, model weights or outbound requests after installation.

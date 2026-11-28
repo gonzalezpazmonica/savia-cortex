@@ -16,6 +16,10 @@ Route an inference request only to a provider and entitlement permitted for its 
 - Fallback cannot increase data egress, cost, privilege or recursion without a separate grant.
 - Adapters declare capabilities and version; unsupported output requirements fail before dispatch.
 
+## Release operation
+
+The external adapter extracts a structured evidence proposal from an authorized synthetic episode. Persist pending jobs with leases, correlation ID and durable receipts. After restart, reconcile any dispatch with an unknown outcome, then resume only eligible jobs with a current grant and a newly acquired lease. Enforce an independent call budget at each delegation and reject cycles or missing policy context before dispatch. Circuit-break on exhausted quota. A separate mock mode supplies deterministic failure and swap cases.
+
 ## Acceptance scenarios
 
 1. With no provider configured, deterministic operations succeed and outbound network attempts equal zero.

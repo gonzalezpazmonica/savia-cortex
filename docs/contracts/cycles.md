@@ -22,3 +22,11 @@ These contracts define proposed limits. The bootstrap grant covers publication o
 ## Execution receipt
 
 Record cycle ID, spec revision, grant reference, branch and commit, start and end, budget consumed, effects observed, acceptance checks and artifacts, deviations, rollback status, and open decisions. Changes to budget, data classes, provider, external effects or approved scope require a revised contract and an interactive decision.
+
+## EC-03 — Release qualification
+
+- **Entry:** approved release scope and evaluator protocol, G0 decision recorded, fixture revisions frozen, release candidate pinned. Real external inference needs a separate entitlement, purpose, egress and cost grant. The grant records provider, deadline, maximum tokens, requests and currency.
+- **Scope:** local synthetic scenario, MCP independent client, package and restore checks, failure recovery, and comparative evaluation. Default external spend and egress are zero. Each adapter runs under least privilege with bounded tools and explicit cancellation.
+- **Limits:** one qualification task at a time, four working hours per cycle, one retry for transient infrastructure failures unless the grant is stricter. Stop on ambiguous side effects and reconcile the receipt before retrying.
+- **Outputs:** gate evidence, reproducible commands, baseline metrics, failure log, dependency inventory and draft release notes. Show the demonstration and the remaining gaps in an interactive review. Publication of a release is a separate decision.
+- **Rollback:** stop jobs, revoke the scoped credential or grant, remove synthetic instances, keep sanitized receipts and never restore an older withdrawal boundary.

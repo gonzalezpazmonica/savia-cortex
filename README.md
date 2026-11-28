@@ -20,6 +20,7 @@ The founding brief is maintained outside this repository. This repository contai
 ## Documentation
 
 - [Execution contract](docs/contracts/execution-contract.md)
+- [First release](docs/releases/v0.1.md)
 - [Roadmap](ROADMAP.md)
 - [Delivery plan](docs/plans/delivery.md)
 - [Cycle contracts](docs/contracts/cycles.md)

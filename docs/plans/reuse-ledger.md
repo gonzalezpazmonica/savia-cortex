@@ -10,3 +10,5 @@ Initial source inventory, 2026-11-28. GitHub returned the commit IDs and license
 | SQLite/FTS5 | Baseline candidate. Runtime and build options still to be pinned. | UNKNOWN. Verify FTS5 availability, namespace filters before ranking, transaction behavior and portable restore on the proposed target. |
 
 Next cycle owner is the Cortex implementer. The output is an evidence ledger per capability and an ADR for the owner's interactive decision. No component has been selected.
+
+See [ADR-002](../adr/ADR-002-vaults-reuse.md) for the code evidence and isolation and compatibility checks needed before adopting Vaults.
