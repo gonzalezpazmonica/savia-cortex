@@ -2,7 +2,7 @@
 
 ## Change process
 
-1. Link each change to an approved spec and acceptance criteria.
+1. Link implementation to an approved spec and its acceptance criteria. For a proposal or documentation fix, explain the problem and how a reviewer can verify the change.
 2. Keep pull requests focused and describe behavior, evidence, risks and rollback.
 3. Do not claim a gate passed without recorded, reproducible evidence.
 4. Do not introduce provider credentials, personal data, private research notes or production data.
@@ -11,12 +11,14 @@
 
 ## Pull requests
 
-All changes enter through pull requests. Start the description with `## Qué hace este PR (en lenguaje no técnico)`. Explain the outcome, reason, limits and how to review it in 100–400 words. Include `## Verificación` and `## Riesgos y reversión`. Update the changelog for changes to specs, contracts, release scope or runtime code.
+Open a pull request against the repository's default branch. Use the [pull request template](.github/PULL_REQUEST_TEMPLATE.md). Explain the outcome, reason, limits and how to review it in 100–400 words. Update the changelog for changes to specs, contracts, release scope or runtime code.
 
 Run the same preflight locally from the proposed revision with a clean tree:
 
 ```sh
-python3 scripts/pr_plan.py --base origin/agent/bootstrap-20261128 --body-file /tmp/pr-body.md
+git fetch origin
+git remote set-head origin --auto
+python3 scripts/pr_plan.py --base origin/HEAD --body-file /tmp/pr-body.md
 ```
 
-Use the current PR target if it changes. The preflight checks the diff, changelog, description and tracked artifacts. A second workflow checks the merged branch. Add deterministic runtime checks when the first runnable slice is introduced.
+Save your proposed description to `/tmp/pr-body.md` before running the command. For a PR targeting a different branch, pass that branch as `--base`. Use Python 3.9+ and Git 2.38+ for local preflight. The checks cover the diff, changelog, description and tracked artifacts. A second workflow checks the merged branch. Add deterministic runtime checks when the first runnable slice is introduced.

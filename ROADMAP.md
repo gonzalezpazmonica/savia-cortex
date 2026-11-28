@@ -2,6 +2,8 @@
 
 Sequence is controlled by evidence and gates, not calendar dates. Statuses describe this repository only.
 
+**Current milestone: G0 reuse audit.** The release scope, execution boundaries and initial source ledger are available for review. The next deliverable is evidence from a standalone Vaults compatibility check and a comparison with the reference backend. The resulting storage and retrieval choice is still open.
+
 | Stage | Outcome | Exit evidence | Status |
 |---|---|---|---|
 | G0 — Mandate and AS-IS | Freeze scope, inventory reusable components, verify licenses and references | Public/private boundary, authority matrix, candidate ledger with pinned revisions, open decisions | IN PROGRESS |
