@@ -12,10 +12,18 @@ Sequence is controlled by evidence and gates, not calendar dates. Statuses descr
 | G4 — Governed learning | Candidate changes, holdout evaluation and external approval | Independent evaluation, rollback and proof that model output cannot authorize promotion | NOT STARTED |
 | G5 — Comparative evidence | Compare against a simple baseline and reusable systems | Preregistered protocol, fixed corpus/splits, costs and negative results | NOT STARTED |
 
+## Next reviewable deliveries
+
+1. **G0:** Build the reuse ledger and bring the storage choice to interactive review. [SC-005](docs/specs/SC-005-reuse-audit.md)
+2. **G1:** Deliver a local ingest → search → revoke → restore flow on synthetic data. [SC-006](docs/specs/SC-006-deterministic-first-slice.md)
+3. **G2:** Expose the approved core through MCP stdio and record client compatibility. [SC-003](docs/specs/SC-003-mcp-stdio.md)
+
+See the [delivery plan](docs/plans/delivery.md) and [cycle contracts](docs/contracts/cycles.md) for dependencies, limits and review points.
+
 ## Ordering constraints
 
 - G0 does not require exhaustive review of every ecosystem candidate.
 - G1 does not depend on a generative model, vector database, cloud service or Savia installation.
-- G2-CIR is optional and cannot block G1/G2 deterministic functionality.
+- G2-CIR is required evidence for the external inference profile. G1 and deterministic G2 can proceed independently.
 - HTTP exposure, multi-user service, automated schedules and external deployment require separate contracts and approval.
 - No stage is complete based on documentation alone; execution evidence is required.

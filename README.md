@@ -15,12 +15,14 @@ Savia Cortex is an independent, model-agnostic cognitive system for managing evi
 
 ## Status
 
-The founding brief is maintained outside this repository. This repository contains only approved project requirements and technical contracts. Radar claims, provider eligibility and dependency licenses remain unverified until recorded with primary evidence.
+The founding brief is maintained outside this repository. This repository contains project requirements and proposed technical contracts. Radar claims, provider eligibility and dependency licenses remain unverified until recorded with primary evidence.
 
 ## Documentation
 
 - [Execution contract](docs/contracts/execution-contract.md)
 - [Roadmap](ROADMAP.md)
+- [Delivery plan](docs/plans/delivery.md)
+- [Cycle contracts](docs/contracts/cycles.md)
 - [Bootstrap specification](docs/specs/SC-001-bootstrap.md)
 - [Architecture decision record](docs/adr/ADR-001-modular-core.md)
 - [CIR contract](docs/contracts/cir-v0.md)
