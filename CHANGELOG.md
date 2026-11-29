@@ -8,3 +8,4 @@
 - Add Cortex PR preflight and default branch smoke checks.
 - Add a TypeScript and SQLite reference CLI for synthetic observations, scoped search, withdrawal and snapshot restore.
 - Expose scoped status and search through a local, read-only MCP stdio server.
+- PR preflight rejects event files without a pull request carrying base/head SHAs with a controlled error instead of a Python traceback.
