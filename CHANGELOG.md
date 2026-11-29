@@ -8,3 +8,4 @@
 - Add Cortex PR preflight and default branch smoke checks.
 - Add a TypeScript and SQLite reference CLI for synthetic observations, scoped search, withdrawal and snapshot restore.
 - Expose scoped status and search through a local, read-only MCP stdio server.
+- Close the MCP store and exit within 2000 ms when the client disconnects, instead of crashing on EPIPE.

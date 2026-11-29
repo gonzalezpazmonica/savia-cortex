@@ -23,7 +23,7 @@ Expose bounded read and proposal operations through an MCP stdio server without 
 - A forged namespace/principal, expired identity and replayed write are rejected without data disclosure or duplicate effects.
 - Unauthorized object identifiers produce the same externally visible denial shape as absent objects.
 - Stdout contains only protocol frames; diagnostics go to stderr and redact content/secrets.
-- Protocol disconnect cancels or safely checkpoints active work within the declared deadline.
+- Protocol disconnect cancels or safely checkpoints active work within the declared deadline ([MCP contract](../contracts/mcp-v0.md#disconnect)).
 
 ## Compatibility record
 

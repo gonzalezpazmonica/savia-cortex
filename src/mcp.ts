@@ -76,6 +76,12 @@ function invalidInput(): McpError {
   return new McpError(ErrorCode.InvalidParams, 'Invalid Cortex tool arguments', {code: 'INVALID_INPUT'});
 }
 
+// docs/contracts/mcp-v0.md declares exit within 2000 ms of a disconnect; force it before that.
+const SHUTDOWN_FORCE_MS = 1500;
+
+// Diagnostics are best effort; a closed stderr must not crash the server.
+process.stderr.on('error', () => {});
+
 function diagnostic(code: string) {
   process.stderr.write(JSON.stringify({error: code}) + '\n');
 }
@@ -96,7 +102,13 @@ async function main() {
   const transport = new StdioServerTransport(process.stdin, process.stdout, {maxBufferSize: 256 * 1024});
 
   const store = new Store(databasePath, true);
-  server.onclose = () => store.close();
+  let storeOpen = true;
+  const closeStore = () => {
+    if (!storeOpen) return;
+    storeOpen = false;
+    store.close();
+  };
+  server.onclose = closeStore;
   server.onerror = () => diagnostic('MCP_PROTOCOL_ERROR');
   server.setRequestHandler(ListToolsRequestSchema, () => ({tools}));
   server.setRequestHandler(cortexCallSchema, ({params}) => {
@@ -126,7 +138,24 @@ async function main() {
     await server.close();
     throw error;
   }
-  process.stdin.once('end', () => void server.close().catch(() => diagnostic('UNAVAILABLE')));
+
+  // A disconnect is stdin EOF or a failed write to a client that went away (EPIPE).
+  // In-flight responses are dropped: the server is read-only, so there is nothing to checkpoint.
+  let shuttingDown = false;
+  const shutdown = () => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    setTimeout(() => {
+      diagnostic('SHUTDOWN_DEADLINE');
+      process.exit(1);
+    }, SHUTDOWN_FORCE_MS).unref();
+    void server.close().catch(() => diagnostic('UNAVAILABLE')).finally(() => {
+      closeStore();
+      process.stderr.write(JSON.stringify({event: 'SHUTDOWN', store: storeOpen ? 'open' : 'closed'}) + '\n');
+    });
+  };
+  process.stdout.on('error', shutdown);
+  process.stdin.once('end', shutdown);
 }
 
 main().catch(error => {
