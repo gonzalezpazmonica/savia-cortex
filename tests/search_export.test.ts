@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import type { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { CortexError, Store } from '../src/store.ts';
 
@@ -40,6 +41,12 @@ function seeded(t: {after: (fn: () => void) => void}, records: Row[]) {
   return store;
 }
 
+// Test-only access to the private SQLite handle, used to build states the
+// public API cannot reach. Never used to assert on storage layout.
+function raw(store: Store): DatabaseSync {
+  return (store as unknown as {db: DatabaseSync}).db;
+}
+
 function ids(store: Store, query: string, limit = 50, where = scope) {
   const result = store.execute(where, 'search', {query, limit}) as {
     hits: {record_id: string}[]; truncated: boolean;
@@ -58,6 +65,12 @@ test('search orders by recorded_at DESC and breaks ties by id ASC', t => {
     row('new', T3, 'match'), row('b', T2, 'match'),
   ]);
   assert.deepEqual(ids(store, 'match'), ['new', 'a', 'b', 'c', 'old']);
+  // The primary-key scan already yields id order, which would hide a missing
+  // tie-breaker. A test-only index on recorded_at makes SQLite read ties in
+  // insertion order instead; the contract must not depend on the query plan.
+  raw(store).exec('CREATE INDEX probe_recorded ON records(namespace, recorded_at)');
+  assert.deepEqual(ids(store, 'match'), ['new', 'a', 'b', 'c', 'old']);
+  assert.deepEqual(ids(store, 'match', 2), ['new', 'a']);
 });
 
 test('search truncated is exact at N = limit and N = limit + 1', t => {
@@ -120,8 +133,7 @@ test('search excludes withdrawn records', t => {
   // The public API always redacts on withdrawal, so a NULL text alone would
   // hide the row. Keep the withdrawn_at filter honest against a row whose
   // text survived withdrawal (defence in depth; test-only direct write).
-  const db = (store as unknown as {db: {prepare(sql: string): {run(...a: unknown[]): unknown}}}).db;
-  db.prepare("UPDATE records SET text='shared term' WHERE id=?").run('gone');
+  raw(store).prepare("UPDATE records SET text='shared term' WHERE id=?").run('gone');
   assert.deepEqual(ids(store, 'shared'), ['live']);
 });
 
@@ -184,7 +196,9 @@ test('export accepts 4096 records and rejects 4097 with LIMIT_EXCEEDED', t => {
   const store = seeded(t, records);
   const full = store.execute(scope, 'export', {}) as ReturnType<typeof bundle>;
   assert.equal(full.records.length, 4096);
-  assert.deepEqual(full, bundle('one', records));
+  // Compare digests, not the whole bundle: a failing deep diff of 4096
+  // records takes minutes to render.
+  assert.equal(full.sha256, bundle('one', records).sha256);
   store.execute(scope, 'observe', {
     source_ref: 'fixture:extra', observed_at: '2026-11-01T00:00:00Z', text: 't', idempotency_key: 'k',
   });
