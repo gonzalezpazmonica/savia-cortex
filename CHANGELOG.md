@@ -8,3 +8,4 @@
 - Add Cortex PR preflight and default branch smoke checks.
 - Add a TypeScript and SQLite reference CLI for synthetic observations, scoped search, withdrawal and snapshot restore.
 - Expose scoped status and search through a local, read-only MCP stdio server.
+- Verify MCP withdrawal visibility after restart, typed startup failure without a database, and record the negotiated protocol for the SDK client.
