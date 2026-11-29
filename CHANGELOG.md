@@ -8,3 +8,4 @@
 - Add Cortex PR preflight and default branch smoke checks.
 - Add a TypeScript and SQLite reference CLI for synthetic observations, scoped search, withdrawal and snapshot restore.
 - Expose scoped status and search through a local, read-only MCP stdio server.
+- Add a synthetic FTS5 probe that covers store transactions (rollback, reopen, rebuild from canonical) and cross-namespace bm25 ordering.
