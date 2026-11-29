@@ -4,6 +4,24 @@ This synthetic-data preview implements the first local CLI slice. It gives the V
 
 Use Node.js 22.23.3 for the CI-tested environment. Node's bundled SQLite and TypeScript loader run the project directly. Run `npm test` from the repository root. The test launches a fresh CLI process for each operation.
 
+### Runtime floor
+
+The supported floor is Node.js 22.16.0, declared in `package.json` `engines`. In Node.js 22.14.0 and 22.15.1, an iterator from `StatementSync.prototype.iterate()` does not keep its prepared statement alive. Garbage collection during iteration finalizes the statement, and the next step throws `ERR_INVALID_STATE: statement has been finalized`. Snapshot export iterates over large rows, so the size-limit test fails there. Node.js 22.16.0 includes the upstream fix ([nodejs/node#56840](https://github.com/nodejs/node/pull/56840)). `tests/runtime.test.ts` reproduces the defect with an explicit collection. It also checks that the declared floor matches the verified floor and that the running Node.js meets it.
+
+Observed on Linux x86-64 on 2026-11-29 with official Node.js binaries, after checking them against the published SHA-256 sums:
+
+| Node.js | `npm test` | Result |
+|---|---|---|
+| 22.14.0 | Fails | Size-limit export, floor check and GC check fail with `statement has been finalized` or the floor message. |
+| 22.15.1, the last 22.15 release | Fails | Same failures as 22.14.0. |
+| 22.16.0 | Passes | All tests pass. |
+| 22.23.2 | Passes | All tests pass. |
+| 22.23.3 | Passes | All tests pass. This version runs in CI. |
+
+The floor applies to official builds. A Debian 22.22.1 package passed the direct GC check, but it fails every test file with `ERR_NO_TYPESCRIPT` because it is built without type stripping.
+
+`npm` reports `EBADENGINE` as a warning below the floor. It does not block installation unless `engine-strict` is enabled.
+
 On Linux, run `bash scripts/test_offline.sh` from the repository root. The script verifies that the network namespace differs from the host and has only loopback. It exercises the SQLite store through ingestion, search, withdrawal, reopen and restore with synthetic data. It uses Node.js built-ins and needs no package installation. The host must allow unprivileged user and network namespaces. The standard suite separately checks the CLI processes and MCP stdio. Clean installation and full offline MCP interoperability remain release checks.
 
 Observed locally on Linux x86-64 with Node.js 22.23.3. The isolated store scenario passed, including exclusion of the withdrawn observation after reopening and restoring. This observation covers the storage core in the tested environment.
