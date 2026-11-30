@@ -42,7 +42,7 @@ if ! command -v node >/dev/null; then
 fi
 
 # Runtime check: engines range (only the ">=X.Y.Z" form is used by this repository) and FTS5.
-node --input-type=module -e '
+node --disable-warning=ExperimentalWarning --input-type=module -e '
   import { readFileSync } from "node:fs";
   const fail = message => { process.stderr.write(`install_local: ${message}\n`); process.exit(1); };
   const range = JSON.parse(readFileSync("package.json", "utf8")).engines?.node ?? "";
