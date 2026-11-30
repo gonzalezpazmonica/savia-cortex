@@ -130,6 +130,17 @@ test('a live MCP server sees CLI observe and revoke without a restart', {timeout
   assert.deepEqual(await search(live, 'harbour'), []);
   assert.deepEqual(await search(live, 'note'), [control]);
 
+  // The withdrawal marker alone hides a row, even one whose text another writer
+  // left in place (the CLI also clears the text, which would hide it anyway).
+  const direct = new DatabaseSync(database);
+  try {
+    direct.prepare(`INSERT INTO records VALUES('one','withdrawn-with-text',2,'fixture:direct',
+      '2026-11-28T12:00:00.000Z','2026-11-28T12:00:00.000Z','harbour kept text','2026-11-28T13:00:00.000Z')`).run();
+  } finally {
+    direct.close();
+  }
+  assert.deepEqual(await search(live, 'harbour'), []);
+
   // A second live observe after the revoke still shows up: no stale snapshot.
   const later = await write('observe', one, database, observation('later', 'harbour second pass'));
   assert.deepEqual(await search(live, 'harbour'), [later.record_id]);
