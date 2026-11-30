@@ -351,7 +351,7 @@ In Claude Code:
   node --experimental-strip-types "$HOME/savia-cortex/src/mcp.ts" "$HOME/cortex-demo/scope.json" "$HOME/cortex-demo/cortex.sqlite" < /dev/null
   ```
 
-  `{"error":"UNAVAILABLE"}` usually means the database does not exist yet or a path is wrong. Add an observation first (step 4) and use absolute paths. `{"error":"INVALID_INPUT"}` means `scope.json` is not valid. A warning that type stripping or SQLite is experimental is normal.
+  `{"error":"UNAVAILABLE"}` usually means the database does not exist yet or a path is wrong. Add an observation first (step 4) and use absolute paths. `{"error":"INVALID_INPUT"}` means `scope.json` is not valid. A warning that SQLite is an experimental feature is normal. If that warning is all you see and the command ends, the server command works, and the problem is in the Claude Code settings.
 - **`/mcp` shows pending approval.** Approve the `.mcp.json` server when Claude Code asks, or restart Claude Code in the project.
 - **A tool call fails with invalid arguments (`INVALID_INPUT`).** `cortex_search` accepts only `query` (1 to 1,024 bytes) and `limit` (1 to 50). Ask again with both.
 - **`UNKNOWN_TOOL`.** Only `cortex_status` and `cortex_search` exist. Writes go through the command-line tool.
