@@ -8,15 +8,17 @@ Use Node.js 22.23.3 for the CI-tested environment. Node's bundled SQLite and Typ
 
 The supported floor is Node.js 22.16.0, declared in `package.json` `engines`. In Node.js 22.14.0 and 22.15.1, an iterator from `StatementSync.prototype.iterate()` does not keep its prepared statement alive. Garbage collection during iteration finalizes the statement, and the next step throws `ERR_INVALID_STATE: statement has been finalized`. Snapshot export iterates over large rows, so the size-limit test fails there. Node.js 22.16.0 includes the upstream fix ([nodejs/node#56840](https://github.com/nodejs/node/pull/56840)). `tests/runtime.test.ts` reproduces the defect with an explicit collection. It also checks that the declared floor matches the verified floor and that the running Node.js meets it.
 
-Observed on Linux x86-64 on 2026-11-29 with official Node.js binaries, after checking them against the published SHA-256 sums:
+The same floor is the first release whose `node:sqlite` includes FTS5. The SQLite store depends on FTS5. In Node.js 22.14.0 and 22.15.1, creating an FTS5 table fails with `no such module: fts5`. `tests/runtime_fts5.test.ts` creates in-memory FTS5 tables with the `unicode61` tokenizer and with the `trigram case_sensitive 0` tokenizer, then checks that `MATCH` returns the expected synthetic row.
 
-| Node.js | `npm test` | Result |
-|---|---|---|
-| 22.14.0 | Fails | Size-limit export, floor check and GC check fail with `statement has been finalized` or the floor message. |
-| 22.15.1, the last 22.15 release | Fails | Same failures as 22.14.0. |
-| 22.16.0 | Passes | All tests pass. |
-| 22.23.2 | Passes | All tests pass. |
-| 22.23.3 | Passes | All tests pass. This version runs in CI. |
+Observed on Linux x86-64 on 2026-11-29 and 2026-11-30 with official Node.js binaries, after checking them against the published SHA-256 sums:
+
+| Node.js | `npm test` | `tests/runtime_fts5.test.ts` | Result |
+|---|---|---|---|
+| 22.14.0 | Fails | Fails | Size-limit export, floor check and GC check fail with `statement has been finalized` or the floor message. Both FTS5 checks fail with `no such module: fts5`. |
+| 22.15.1, the last 22.15 release | Fails | Fails | Same failures as 22.14.0. |
+| 22.16.0 | Passes | Passes | All tests pass. |
+| 22.23.2 | Passes | Passes | All tests pass. |
+| 22.23.3 | Passes | Passes | All tests pass. This version runs in CI. |
 
 The floor applies to official builds. A Debian 22.22.1 package passed the direct GC check, but it fails every test file with `ERR_NO_TYPESCRIPT` because it is built without type stripping.
 
