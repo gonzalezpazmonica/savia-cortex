@@ -17,15 +17,24 @@ const DEADLINE_MS = 10_000;
 
 type Run = {status: number | null, signal: NodeJS.Signals | null, stdout: string, stderr: string};
 
-// stdin stays open: a server that wrongly starts keeps running and the deadline catches it.
-function mcp(args: string[]): Promise<Run> {
+// By default stdin stays open: a server that wrongly starts keeps running and the deadline
+// catches it. With `initialize`, the helper sends one MCP initialize request and closes stdin
+// once the first stdout line arrives; the same deadline still kills a server that never exits.
+const INITIALIZE = JSON.stringify({jsonrpc: '2.0', id: 1, method: 'initialize', params: {
+  protocolVersion: '2025-06-18', capabilities: {}, clientInfo: {name: 'startup-faults-test', version: '0'},
+}}) + '\n';
+
+function mcp(args: string[], options: {initialize?: boolean} = {}): Promise<Run> {
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [
       '--disable-warning=ExperimentalWarning', '--experimental-strip-types', 'src/mcp.ts', ...args,
     ], {cwd: ROOT, stdio: ['pipe', 'pipe', 'pipe']});
     let stdout = '';
     let stderr = '';
-    child.stdout.setEncoding('utf8').on('data', chunk => { stdout += chunk; });
+    child.stdout.setEncoding('utf8').on('data', chunk => {
+      stdout += chunk;
+      if (options.initialize && stdout.includes('\n')) child.stdin.end();
+    });
     child.stderr.setEncoding('utf8').on('data', chunk => { stderr += chunk; });
     const timer = setTimeout(() => {
       child.kill('SIGKILL');
@@ -36,6 +45,7 @@ function mcp(args: string[]): Promise<Run> {
       clearTimeout(timer);
       resolve({status, signal, stdout, stderr});
     });
+    if (options.initialize) child.stdin.write(INITIALIZE);
   });
 }
 
@@ -110,15 +120,20 @@ test('broken scope files fail with one typed line and no scope content', {timeou
   }
   // Boundary control: a 128-byte principal is accepted, so the 129-byte case fails on length.
   const boundary = scope('boundary.json', JSON.stringify({principal: 'p'.repeat(128), namespace: 'one'}));
-  const child = spawn(process.execPath, [
-    '--disable-warning=ExperimentalWarning', '--experimental-strip-types', 'src/mcp.ts', boundary, database,
-  ], {cwd: ROOT, stdio: ['pipe', 'pipe', 'pipe']});
-  let stderr = '';
-  child.stderr.setEncoding('utf8').on('data', chunk => { stderr += chunk; });
-  child.stdin.end();
-  const status = await new Promise(resolve => child.on('close', resolve));
-  assert.equal(status, 0, stderr);
-  assert.equal(stderr, '');
+  // It answers initialize and exits 0 on EOF; what it logs while shutting down is not pinned
+  // here (that belongs to the disconnect work), only that no typed error line appears.
+  const run = await mcp([boundary, database], {initialize: true});
+  assert.equal(run.signal, null, run.stderr);
+  assert.equal(run.status, 0, run.stderr);
+  const [first, ...rest] = run.stdout.split('\n');
+  assert.deepEqual(rest, [''], run.stdout);
+  const response = JSON.parse(first);
+  assert.equal(response.id, 1, first);
+  assert.equal(response.error, undefined, first);
+  assert.equal(response.result.serverInfo.name, 'savia-cortex', first);
+  for (const line of run.stderr.split('\n').filter(Boolean)) {
+    assert.ok(!('error' in JSON.parse(line)), run.stderr);
+  }
 });
 
 test('unusable database files fail UNAVAILABLE without changing bytes or adding side files', {timeout: 20_000}, async t => {
