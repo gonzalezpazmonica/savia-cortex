@@ -1,11 +1,11 @@
-import { readFileSync } from 'node:fs';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import {
   CallToolRequestSchema, ErrorCode, ListToolsRequestSchema, McpError, RequestSchema,
   type CallToolResult, type Tool,
 } from '@modelcontextprotocol/sdk/types.js';
-import { CortexError, object, scopeFrom, Store } from './store.ts';
+import { isExpired, loadIdentity } from './identity.ts';
+import { CortexError, object, Store } from './store.ts';
 
 // Keep the original argument keys for the allowlist. Server still validates the MCP call.
 const cortexCallSchema = CallToolRequestSchema.extend({
@@ -89,7 +89,8 @@ async function main() {
     return;
   }
 
-  const scope = scopeFrom(JSON.parse(readFileSync(scopePath, 'utf8')));
+  const identity = loadIdentity(scopePath);
+  const {scope} = identity;
   const server = new Server({name: 'savia-cortex', version: '0.1.0-preview'}, {
     capabilities: {tools: {}},
   });
@@ -100,6 +101,7 @@ async function main() {
   server.onerror = () => diagnostic('MCP_PROTOCOL_ERROR');
   server.setRequestHandler(ListToolsRequestSchema, () => ({tools}));
   server.setRequestHandler(cortexCallSchema, ({params}) => {
+    if (isExpired(identity)) return {isError: true, content: [{type: 'text', text: 'IDENTITY_EXPIRED'}]};
     if (params.task) throw invalidInput();
     const args = object(params.arguments ?? {});
     switch (params.name) {
