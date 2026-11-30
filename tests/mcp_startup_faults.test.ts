@@ -1,0 +1,145 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { Store } from '../src/store.ts';
+
+// Startup faults of the read-only MCP server (threat model T8, C4, C11). A failed start
+// must exit on its own, keep stdout free of MCP frames and report only a typed code.
+const ROOT = fileURLToPath(new URL('..', import.meta.url));
+const MARKER = 'SYNTHETIC-STARTUP-MARKER-41d9';
+const USAGE = 'Usage: node --experimental-strip-types src/mcp.ts <scope.json> <database>\n';
+const DEADLINE_MS = 10_000;
+
+type Run = {status: number | null, signal: NodeJS.Signals | null, stdout: string, stderr: string};
+
+// stdin stays open: a server that wrongly starts keeps running and the deadline catches it.
+function mcp(args: string[]): Promise<Run> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [
+      '--disable-warning=ExperimentalWarning', '--experimental-strip-types', 'src/mcp.ts', ...args,
+    ], {cwd: ROOT, stdio: ['pipe', 'pipe', 'pipe']});
+    let stdout = '';
+    let stderr = '';
+    child.stdout.setEncoding('utf8').on('data', chunk => { stdout += chunk; });
+    child.stderr.setEncoding('utf8').on('data', chunk => { stderr += chunk; });
+    const timer = setTimeout(() => {
+      child.kill('SIGKILL');
+      reject(new Error(`mcp.ts still alive after ${DEADLINE_MS} ms: ${JSON.stringify({stdout, stderr})}`));
+    }, DEADLINE_MS);
+    child.on('error', error => { clearTimeout(timer); reject(error); });
+    child.on('close', (status, signal) => {
+      clearTimeout(timer);
+      resolve({status, signal, stdout, stderr});
+    });
+  });
+}
+
+function workspace(t: {after: (fn: () => void) => void}) {
+  const dir = mkdtempSync(join(tmpdir(), 'cortex-mcp-startup-'));
+  t.after(() => rmSync(dir, {recursive: true, force: true}));
+  return dir;
+}
+
+function validDatabase(dir: string) {
+  const database = join(dir, 'valid.sqlite');
+  new Store(database).close();
+  return database;
+}
+
+function assertTypedFailure(run: Run, code: string, label: string) {
+  assert.equal(run.signal, null, label);
+  assert.notEqual(run.status, 0, label);
+  assert.notEqual(run.status, null, label);
+  assert.equal(run.stdout, '', label);
+  assert.equal(run.stderr, JSON.stringify({error: code}) + '\n', label);
+  assert.ok(!run.stderr.includes(MARKER), label);
+  assert.ok(!/\bat \S|Error:/.test(run.stderr), label);
+}
+
+test('wrong argv shapes exit 2 with usage on stderr and never open the database', {timeout: 20_000}, async t => {
+  const dir = workspace(t);
+  const scope = join(dir, 'scope.json');
+  writeFileSync(scope, JSON.stringify({principal: 'fixture', namespace: 'one'}));
+  const database = join(dir, 'never.sqlite');
+  for (const args of [
+    [],
+    [scope],
+    [scope, database, 'extra'],
+    ['', database],
+    [scope, ''],
+  ]) {
+    const run = await mcp(args);
+    const label = JSON.stringify(args);
+    assert.equal(run.signal, null, label);
+    assert.equal(run.status, 2, label);
+    assert.equal(run.stdout, '', label);
+    assert.equal(run.stderr, USAGE, label);
+  }
+  assert.deepEqual(readdirSync(dir), ['scope.json']);
+});
+
+test('broken scope files fail with one typed line and no scope content', {timeout: 20_000}, async t => {
+  const dir = workspace(t);
+  const database = validDatabase(dir);
+  const scope = (name: string, content: string) => {
+    const path = join(dir, name);
+    writeFileSync(path, content);
+    return path;
+  };
+  const directory = join(dir, 'scope-dir.json');
+  mkdirSync(directory);
+  const cases: Array<[string, string]> = [
+    [join(dir, 'missing.json'), 'UNAVAILABLE'],
+    [directory, 'UNAVAILABLE'],
+    [scope('syntax.json', `{"principal": "${MARKER}", "namespace": ${MARKER}`), 'INVALID_INPUT'],
+    [scope('array.json', JSON.stringify([MARKER])), 'INVALID_INPUT'],
+    [scope('string.json', JSON.stringify(MARKER)), 'INVALID_INPUT'],
+    [scope('null.json', 'null'), 'INVALID_INPUT'],
+    [scope('no-namespace.json', JSON.stringify({principal: MARKER})), 'INVALID_INPUT'],
+    [scope('long-principal.json',
+      JSON.stringify({principal: MARKER + 'p'.repeat(129 - MARKER.length), namespace: 'one'})), 'INVALID_INPUT'],
+    [scope('blank-namespace.json', JSON.stringify({principal: MARKER, namespace: ' \t '})), 'INVALID_INPUT'],
+  ];
+  for (const [path, code] of cases) {
+    assertTypedFailure(await mcp([path, database]), code, path);
+  }
+  // Boundary control: a 128-byte principal is accepted, so the 129-byte case fails on length.
+  const boundary = scope('boundary.json', JSON.stringify({principal: 'p'.repeat(128), namespace: 'one'}));
+  const child = spawn(process.execPath, [
+    '--disable-warning=ExperimentalWarning', '--experimental-strip-types', 'src/mcp.ts', boundary, database,
+  ], {cwd: ROOT, stdio: ['pipe', 'pipe', 'pipe']});
+  let stderr = '';
+  child.stderr.setEncoding('utf8').on('data', chunk => { stderr += chunk; });
+  child.stdin.end();
+  const status = await new Promise(resolve => child.on('close', resolve));
+  assert.equal(status, 0, stderr);
+  assert.equal(stderr, '');
+});
+
+test('unusable database files fail UNAVAILABLE without changing bytes or adding side files', {timeout: 20_000}, async t => {
+  const dir = workspace(t);
+  const scope = join(dir, 'scope.json');
+  writeFileSync(scope, JSON.stringify({principal: 'fixture', namespace: 'one'}));
+
+  const notSqlite = join(dir, 'not-sqlite.db');
+  writeFileSync(notSqlite, Buffer.concat([Buffer.from(MARKER), Buffer.alloc(4096, 0xa5)]));
+  const empty = join(dir, 'empty.db');
+  writeFileSync(empty, '');
+  const noRecords = join(dir, 'no-records.db');
+  const db = new DatabaseSync(noRecords);
+  db.exec(`CREATE TABLE other (value TEXT); INSERT INTO other VALUES ('${MARKER}')`);
+  db.close();
+
+  for (const database of [notSqlite, empty, noRecords]) {
+    const before = readFileSync(database);
+    const entries = readdirSync(dir).sort();
+    assertTypedFailure(await mcp([scope, database]), 'UNAVAILABLE', database);
+    assert.deepEqual(readFileSync(database), before, database);
+    assert.deepEqual(readdirSync(dir).sort(), entries, database);
+  }
+});
