@@ -61,14 +61,14 @@ test('install_local creates a private home, an initialized store and an MCP entr
       {principal: 'fixture', namespace: 'synthetic'});
 
     const server = JSON.parse(readFileSync(join(home, 'mcp.json'), 'utf8')).mcpServers['savia-cortex'];
-    assert.equal(server.command, 'node');
+    assert.equal(server.command, process.execPath);
     const paths = server.args.filter((arg: string) => !arg.startsWith('--'));
     assert.deepEqual(paths.map((path: string) => path.split('/').slice(-2).join('/')),
       ['src/mcp.ts', 'home/scope.json', 'home/cortex.sqlite']);
     for (const path of paths) assert.ok(isAbsolute(path) && existsSync(path), path);
 
     const command = first.stdout.trim();
-    assert.match(command, /^claude mcp add savia-cortex -- node /);
+    assert.ok(command.startsWith(`claude mcp add savia-cortex -- ${process.execPath} `), command);
     for (const path of paths) assert.ok(command.includes(path), path);
 
     assert.deepEqual(cli('search', home, {query: 'readiness', limit: 5}), {hits: [], truncated: false});
@@ -131,4 +131,69 @@ test('install_local refuses a Node below engines or without FTS5 before creating
     const usage = run(root, ['scripts/install_local.sh', '--home', join(work, 'x')]);
     assert.equal(usage.status, 2);
     assert.match(usage.stderr, /Usage/);
+  });
+
+function fakeNode(work: string, body: string) {
+  const bin = join(work, 'bin');
+  mkdirSync(bin, {recursive: true});
+  writeFileSync(join(bin, 'node'), `#!/bin/sh\nREAL_NODE='${process.execPath}'\n${body}\n`);
+  chmodSync(join(bin, 'node'), 0o755);
+  return bin;
+}
+
+test('install_local gives the engines message with a real old Node that rejects newer flags',
+  {timeout: 20_000}, t => {
+    const work = workdir(t);
+    // Imitates Node 18.19 (Ubuntu 24.04 apt): it rejects options it does not know before running.
+    const bin = fakeNode(work, [
+      'for arg in "$@"; do case "$arg" in --disable-warning=*|--experimental-strip-types)',
+      '  echo "node: bad option: $arg" >&2; exit 9 ;; esac; done',
+      'case "$*" in "--version") echo v18.19.0; exit 0 ;;',
+      '  "-p process.versions.node") echo 18.19.0; exit 0 ;;',
+      '  "-p process.execPath") echo "$0"; exit 0 ;; esac',
+      'exec "$REAL_NODE" "$@"',
+    ].join('\n'));
+    const home = join(work, 'home');
+    const result = install(root, home, {PATH: bin});
+    assert.notEqual(result.status, 0);
+    assert.equal(result.stdout, '');
+    assert.match(result.stderr, /Node 18\.19\.0 is below the engines requirement ">=22\.13\.0"/);
+    assert.equal(existsSync(home), false);
+  });
+
+test('install_local fails when the store step exits 0 without writing the files', {timeout: 20_000}, t => {
+  const work = workdir(t);
+  const bin = fakeNode(work, [
+    'case "$*" in "-p process.execPath") echo "$0"; exit 0 ;; esac',
+    'case "$*" in *--experimental-strip-types*--input-type=module*) exit 0 ;; esac',
+    'exec "$REAL_NODE" "$@"',
+  ].join('\n'));
+  const home = join(work, 'home');
+  const result = install(root, home, {PATH: bin});
+  assert.notEqual(result.status, 0);
+  assert.equal(result.stdout, '');
+  assert.match(result.stderr, /scope\.json/);
+});
+
+test('install_local validates the scope before creating the home directory', {timeout: 20_000}, t => {
+  const home = join(workdir(t), 'home');
+  const result = install(root, home, {}, 'p'.repeat(129));
+  assert.equal(result.status, 2);
+  assert.equal(result.stdout, '');
+  assert.match(result.stderr, /128 UTF-8 bytes/);
+  assert.equal(existsSync(home), false);
+});
+
+test('install_local refuses an existing home readable by others instead of changing its mode',
+  {timeout: 20_000}, t => {
+    const home = join(workdir(t), 'shared');
+    mkdirSync(home);
+    chmodSync(home, 0o755);
+    writeFileSync(join(home, 'other.txt'), 'unrelated\n');
+    const result = install(root, home);
+    assert.notEqual(result.status, 0);
+    assert.equal(result.stdout, '');
+    assert.match(result.stderr, /chmod 700/);
+    assert.equal(statSync(home).mode & 0o777, 0o755);
+    for (const name of files) assert.equal(existsSync(join(home, name)), false, name);
   });
