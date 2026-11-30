@@ -158,3 +158,14 @@ test('unusable database files fail UNAVAILABLE without changing bytes or adding 
     assert.deepEqual(readdirSync(dir).sort(), entries, database);
   }
 });
+
+test('a read-only Store closes its handle when the records table is missing', t => {
+  const dir = workspace(t);
+  const noRecords = join(dir, 'no-records.db');
+  const db = new DatabaseSync(noRecords);
+  db.exec(`CREATE TABLE other (value TEXT); INSERT INTO other VALUES ('${MARKER}')`);
+  db.close();
+  const close = t.mock.method(DatabaseSync.prototype, 'close');
+  assert.throws(() => new Store(noRecords, true), /no such table: records/);
+  assert.equal(close.mock.callCount(), 1);
+});
