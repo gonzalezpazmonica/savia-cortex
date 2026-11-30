@@ -146,10 +146,11 @@ test('observe killed at COMMIT leaves nothing and its retry writes exactly once'
   const input = observation('crash fixture beta', 'observe-crash');
 
   const pending = crashAtCommit(database, main, 'observe', input);
-  const doomed = pending.receipts.filter(row => row.request_key === 'observe-crash');
-  assert.equal(doomed.length, 1, 'the kill must land after the receipt write');
-  const lost = JSON.parse(String(doomed[0].response)) as { record_id: string; receipt: string };
-  assert.ok(pending.records.some(row => row.id === lost.record_id), 'the kill must land after the record write');
+  const doomed = pending.receipts.filter(row => row.request_key === 'observe-crash')
+    .map(row => JSON.parse(String(row.response)) as { record_id: string; receipt: string });
+  assert.ok(doomed.length === 1 && pending.records.some(row => row.id === doomed[0].record_id),
+    'the kill must land after the record and receipt writes');
+  const [lost] = doomed;
 
   assertSoundAfterCrash(database, otherBefore);
   assert.deepEqual({
@@ -227,7 +228,7 @@ test('restore killed at COMMIT leaves an empty target and its retry restores the
     'restore', join(dir, 'main.json'), database,
   ], {encoding: 'utf8', input: JSON.stringify(bundle), timeout: CHILD_TIMEOUT_MS, killSignal: 'SIGKILL'});
   assert.ifError(run.error);
-  assert.equal(run.status, 0, run.stderr);
-  assert.deepEqual(JSON.parse(run.stdout), {restored: N});
+  assert.deepEqual({status: run.status, stderr: run.stderr, stdout: run.stdout},
+    {status: 0, stderr: '', stdout: JSON.stringify({restored: N}) + '\n'});
   withStore(database, store => assert.deepEqual(store.execute(main, 'export', {}), bundle));
 });
