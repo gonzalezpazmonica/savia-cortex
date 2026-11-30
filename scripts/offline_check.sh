@@ -10,6 +10,10 @@
 #   so every connect() in the process tree fails, after a canary proves the injection works.
 #   The trace must show zero connect() to AF_INET/AF_INET6 that succeeded; any attempt
 #   (even a blocked one) also fails the check, because the offline scenario must not try.
+#   Limit: only connect() is denied. sendto/sendmsg/sendmmsg are traced but not injected (strace
+#   cannot filter injection by address family, and failing every sendmsg would also break local
+#   Unix sockets), so an unconnected UDP datagram can still leave. Mode 2 therefore *detects*
+#   any IPv4/IPv6 attempt and fails on it; it does not deny all traffic like mode 1 does.
 # Exits 2 when neither mode is available. Never uses sudo.
 #
 # CORTEX_OFFLINE_MODE=auto|namespace|strace forces a mode (default auto).

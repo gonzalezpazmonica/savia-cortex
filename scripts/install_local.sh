@@ -8,6 +8,11 @@
 # scope.json, an initialized cortex.sqlite and mcp.json (all 0600). Status goes to stderr;
 # stdout carries only the equivalent `claude mcp add` command. Re-running is idempotent:
 # an existing non-empty database is never touched, and a different scope.json is refused.
+# The engines check runs before any newer Node option, so an old Node gets a clear message.
+# The scope is validated before DIR is created; an existing DIR is used only if it is already
+# private (no group/other bits) and is never re-permissioned. mcp.json and the printed command
+# name the absolute path of the verified Node binary, not whatever "node" is first in PATH
+# later. The script fails if the three files are not there and non-empty at the end.
 #
 # Test hooks (simulate an unsupported runtime without installing another Node):
 #   CORTEX_INSTALL_FAKE_NODE_VERSION=X.Y.Z  report this Node version to the engines check
@@ -41,18 +46,37 @@ if ! command -v node >/dev/null; then
   exit 1
 fi
 
-# Runtime check: engines range (only the ">=X.Y.Z" form is used by this repository) and FTS5.
-node --disable-warning=ExperimentalWarning --input-type=module -e '
-  import { readFileSync } from "node:fs";
+# Engines check first, with no command-line options: an old Node (18, 20.0-20.10) rejects
+# newer flags such as --disable-warning before running anything, which would hide the reason.
+# Only the ">=X.Y.Z" engines form is used by this repository.
+range=$(node -p 'require("./package.json").engines?.node ?? ""') || exit 1
+version=${CORTEX_INSTALL_FAKE_NODE_VERSION:-$(node -p process.versions.node)} || exit 1
+if [[ ! "$range" =~ ^\>=[[:space:]]*([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
+  say "unsupported engines.node range \"$range\" in package.json."
+  exit 1
+fi
+wanted=("${BASH_REMATCH[@]:1}")
+IFS=. read -r -a parts <<<"$version"
+for i in 0 1 2; do
+  part=${parts[i]:-0}
+  if [[ ! "$part" =~ ^[0-9]+$ ]]; then
+    say "could not read the Node version \"$version\"."
+    exit 1
+  fi
+  ((10#$part == 10#${wanted[i]})) && continue
+  if ((10#$part < 10#${wanted[i]})); then
+    say "Node $version is below the engines requirement \"$range\"; install a newer Node."
+    exit 1
+  fi
+  break
+done
+# Every later step, and the MCP entry, use this exact binary rather than whatever "node" is in
+# PATH when the client starts the server.
+node_bin=$(node -p process.execPath) || exit 1
+
+"$node_bin" --disable-warning=ExperimentalWarning --input-type=module -e '
   const fail = message => { process.stderr.write(`install_local: ${message}\n`); process.exit(1); };
-  const range = JSON.parse(readFileSync("package.json", "utf8")).engines?.node ?? "";
-  const floor = /^>=\s*(\d+)\.(\d+)\.(\d+)$/.exec(range.trim());
-  if (!floor) fail(`unsupported engines.node range "${range}" in package.json.`);
-  const version = process.env.CORTEX_INSTALL_FAKE_NODE_VERSION || process.versions.node;
-  const parts = version.split(".").map(Number);
-  const wanted = floor.slice(1).map(Number);
-  const cmp = parts.map((part, i) => part - wanted[i]).find(diff => diff !== 0) ?? 0;
-  if (cmp < 0) fail(`Node ${version} is below the engines requirement "${range}"; install a newer Node.`);
+  const version = process.argv[1];
   let sqlite;
   try {
     sqlite = await import("node:sqlite");
@@ -68,19 +92,43 @@ node --disable-warning=ExperimentalWarning --input-type=module -e '
   } finally {
     db.close();
   }
-' || exit 1
+' "$version" || exit 1
 
 if [[ ! -d node_modules ]]; then
   say "node_modules is missing; running npm ci --ignore-scripts."
   npm ci --ignore-scripts --no-audit --no-fund >&2
 fi
 
-mkdir -p -- "$home"
-chmod 700 -- "$home"
+# Validate the scope before touching the file system.
+"$node_bin" --disable-warning=ExperimentalWarning --experimental-strip-types --input-type=module -e '
+  import { join } from "node:path";
+  import { pathToFileURL } from "node:url";
+  const [root, principal, namespace] = process.argv.slice(1);
+  const { scopeFrom } = await import(pathToFileURL(join(root, "src/store.ts")).href);
+  try {
+    scopeFrom({principal, namespace});
+  } catch {
+    process.stderr.write("install_local: principal and namespace must be nonblank, NUL-free and at most 128 UTF-8 bytes.\n");
+    process.exit(2);
+  }
+' "$root" "$principal" "$namespace" || exit $?
+
+# An existing directory is never re-permissioned: if others can reach it, refuse.
+if [[ -e "$home" ]]; then
+  if ! "$node_bin" -e 'const s = require("node:fs").statSync(process.argv[1]);
+      process.exit(s.isDirectory() && (s.mode & 0o077) === 0 ? 0 : 1)' "$home"; then
+    say "$home already exists and is not a private directory; run chmod 700 on it if it is" \
+      "meant for Cortex, or choose a new directory. Nothing was changed."
+    exit 1
+  fi
+else
+  mkdir -p -- "$home"
+  chmod 700 -- "$home"
+fi
 home=$(cd -- "$home" && pwd -P)
 
 # scope.json, mcp.json and the store are written by one Node step so JSON escaping is exact.
-node --disable-warning=ExperimentalWarning --experimental-strip-types --input-type=module -e '
+"$node_bin" --disable-warning=ExperimentalWarning --experimental-strip-types --input-type=module -e '
   import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
   import { join } from "node:path";
   import { pathToFileURL } from "node:url";
@@ -115,7 +163,7 @@ node --disable-warning=ExperimentalWarning --experimental-strip-types --input-ty
   }
   const args = ["--disable-warning=ExperimentalWarning", "--experimental-strip-types",
     join(root, "src/mcp.ts"), files.scope, files.db];
-  const mcpText = JSON.stringify({mcpServers: {"savia-cortex": {command: "node", args}}}, null, 2) + "\n";
+  const mcpText = JSON.stringify({mcpServers: {"savia-cortex": {command: process.execPath, args}}}, null, 2) + "\n";
   if (existsSync(files.mcp) && readFileSync(files.mcp, "utf8") === mcpText) {
     say(`kept existing ${files.mcp}.`);
   } else {
@@ -124,5 +172,12 @@ node --disable-warning=ExperimentalWarning --experimental-strip-types --input-ty
   }
 ' "$root" "$home" "$principal" "$namespace"
 
-printf 'claude mcp add savia-cortex -- node --disable-warning=ExperimentalWarning --experimental-strip-types %q %q %q\n' \
-  "$root/src/mcp.ts" "$home/scope.json" "$home/cortex.sqlite"
+for name in scope.json cortex.sqlite mcp.json; do
+  if [[ ! -s "$home/$name" ]]; then
+    say "$home/$name is missing or empty after the store step; the install did not complete."
+    exit 1
+  fi
+done
+
+printf 'claude mcp add savia-cortex -- %q --disable-warning=ExperimentalWarning --experimental-strip-types %q %q %q\n' \
+  "$node_bin" "$root/src/mcp.ts" "$home/scope.json" "$home/cortex.sqlite"
