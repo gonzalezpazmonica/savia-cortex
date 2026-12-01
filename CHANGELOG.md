@@ -16,3 +16,4 @@
 - Record the SC-005 reuse ledger per capability for SQLite/FTS5 and Vaults, with a test that keeps every row complete.
 - Raise the Node.js floor to 22.16.0. Earlier 22.x releases can finalize an iterated SQLite statement during garbage collection.
 - Reject an unknown store operation with `INVALID_INPUT` instead of returning nothing.
+- PR preflight rejects event files without a pull request carrying base/head SHAs with a controlled error instead of a Python traceback.
