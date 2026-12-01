@@ -250,6 +250,8 @@ export class Store {
           return {restored: records.length};
         });
       }
+      default:
+        throw new CortexError('INVALID_INPUT');
     }
   }
 }
