@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
+import * as fts from '../src/fts.ts';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { CallToolResultSchema, type CallToolResult } from '@modelcontextprotocol/sdk/types.js';
@@ -256,8 +257,11 @@ test('an MCP-only session leaves the database bytes and directory unchanged', {t
     record_id: gone, expected_version: 1, reason: 'fixture withdrawal', idempotency_key: 'withdraw',
   });
 
-  // A synthetic store holding only the records table, which the read-only server
-  // accepts; a server that opened it for writing would add the missing schema.
+  // A synthetic store holding the records table and its namespace index (built with
+  // the store's own index code) but no receipts table: the read-only server accepts
+  // it, and a server that opened it for writing would add the missing schema. The
+  // index is part of the fixture because a records-only base (the preview schema) is
+  // UNAVAILABLE read-only until a write open builds its index (tests/index_rebuild).
   const minimal = join(dir, 'minimal.sqlite');
   const seed = new DatabaseSync(minimal);
   try {
@@ -267,6 +271,8 @@ test('an MCP-only session leaves the database bytes and directory unchanged', {t
       text TEXT, withdrawn_at TEXT, PRIMARY KEY(namespace, id)) STRICT`);
     seed.prepare(`INSERT INTO records VALUES('one','fixed-1',1,'fixture:minimal',
       '2026-11-28T12:00:00.000Z','2026-11-28T12:00:00.000Z','quiet minimal entry',NULL)`).run();
+    fts.createSchema(seed);
+    fts.rebuild(seed, 'one');
   } finally {
     seed.close();
   }
