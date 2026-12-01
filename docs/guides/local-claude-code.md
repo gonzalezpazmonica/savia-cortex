@@ -16,7 +16,7 @@ Everything stays on your computer. Cortex makes no network calls and uses no AI 
 
 You need:
 
-- **Node.js 22.13.0 or later.** The project's `package.json` asks for this. The automated tests use Node.js 22.23.3.
+- **Node.js 22.16.0 or later.** The project's `package.json` asks for this. The automated tests use Node.js 22.23.3.
 - **Git** and **npm**, to get the code and its single dependency.
 - **Linux on x86-64.** This is the only tested platform. ARM64 and macOS may work but are not verified. Windows is not covered.
 - **Claude Code**, installed and signed in, for steps 6 to 8.
@@ -33,7 +33,7 @@ Example output:
 v22.23.3
 ```
 
-If the number is lower than 22.13.0, update Node.js first.
+If the number is lower than 22.16.0, update Node.js first.
 
 ## 2. Get the code
 

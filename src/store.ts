@@ -82,8 +82,9 @@ function validateRecord(value: unknown): RecordRow {
 export class Store {
   private readonly db: DatabaseSync;
   private readonly readOnly: boolean;
-  // Held for the life of the store: node:sqlite 22.13-22.15 finalizes a
-  // statement that only its iterator references if the GC runs mid-export.
+  // Held for the life of the store as defence in depth: before the engines floor
+  // (22.16.0) node:sqlite finalized a statement that only its iterator references
+  // if the GC ran mid-export.
   private exportRows?: StatementSync;
 
   constructor(path: string, readOnly = false) {
