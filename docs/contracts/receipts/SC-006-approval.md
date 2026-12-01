@@ -16,7 +16,7 @@ This receipt records an approval, not an execution. The EC-02 execution receipt,
 | Condition | Status |
 |---|---|
 | SC-006 approved interactively | Met by this receipt |
-| D1 resolved | Decided by the owner on 2026-11-30 (option A, SQLite/FTS5). The record (ADR-003) is on the unmerged draft branch `agent/docs-20261130-cortex-adr-d1-sqlite` |
+| D1 resolved | Decided by the owner on 2026-11-30 (option A, SQLite/FTS5). The record is ADR-003, merged in `docs/adr/ADR-003-sqlite-fts5-store.md` |
 | Selected dependency reviewed | not recorded |
 | Implementation scope authorized | not recorded |
 

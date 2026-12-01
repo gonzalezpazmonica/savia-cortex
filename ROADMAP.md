@@ -4,9 +4,9 @@ Sequence is controlled by evidence and gates, not calendar dates. Statuses descr
 
 **Current milestone: G0 reuse audit.** The release scope, execution boundaries and initial source ledger are available for review. D1 is resolved: on 2026-11-30 the owner chose a Cortex-owned SQLite/FTS5 store ([ADR-003](docs/adr/ADR-003-sqlite-fts5-store.md)). G0 is not met yet. To close it:
 
-- Merge the SC-005 capability ledger (draft PR #10) and the FTS5 probes it relies on (draft PRs #8 and #9).
+- The SC-005 capability ledger and the FTS5 probes it relies on are merged.
 - Verify the SC-005 acceptance criteria against the merged ledger. SC-005 stays PROPOSED until then.
-- Record the G0 closing review. Entry to G1 (EC-02) also needs SC-006 approved interactively.
+- Record the G0 closing review. SC-006 is approved ([receipt](docs/contracts/receipts/SC-006-approval.md)); entry to G1 (EC-02) still needs the dependency review and the implementation scope recorded.
 
 | Stage | Outcome | Exit evidence | Status |
 |---|---|---|---|
