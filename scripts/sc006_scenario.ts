@@ -48,11 +48,14 @@ for (const [name, scope] of Object.entries(fixtures.scopes)) {
   writeFileSync(join(work, `scope-${name}.json`), JSON.stringify(scope));
 }
 
+// Bound of each CLI command; tests/sc006_acceptance.test.ts sizes its outer guard from it.
+const CLI_TIMEOUT_MS = 15_000;
+
 function cli(operation: string, scope: 'alpha' | 'beta', database: string, input: unknown, log: Command[]) {
   const args = [operation, `scope-${scope}.json`, database];
   const run = spawnSync(process.execPath, [...NODE_FLAGS, join(root, 'src', 'cli.ts'),
     ...args.slice(0, 1), ...args.slice(1).map(file => join(work, file))],
-  {cwd: root, encoding: 'utf8', input: JSON.stringify(input), timeout: 15_000});
+  {cwd: root, encoding: 'utf8', input: JSON.stringify(input), timeout: CLI_TIMEOUT_MS});
   const parse = (text: string | null) => {
     if (!text) return null;
     try { return JSON.parse(text); } catch { return {unparsed: text.slice(0, 200)}; }

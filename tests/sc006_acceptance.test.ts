@@ -7,13 +7,20 @@ import { test } from 'node:test';
 
 // Runs the whole SC-006 operator walk-through once, as another host would,
 // and checks the evidence receipt step by step.
+
+// The scenario bounds every CLI command it runs (CLI_TIMEOUT_MS in
+// scripts/sc006_scenario.ts), so a hung command becomes a FAIL step with evidence.
+// The outer guard only has to outlast those bounded commands, which run one after
+// another; a fixed figure below their sum fires on a loaded host with nothing hung.
+const CLI_TIMEOUT_MS = 15_000;
+const MAX_CLI_COMMANDS = 28;
 test('SC-006 scenario walks the CLI end to end and emits a reproducible receipt', t => {
   const dir = mkdtempSync(join(tmpdir(), 'cortex-sc006-'));
   t.after(() => rmSync(dir, {recursive: true, force: true}));
   const run = spawnSync(process.execPath, [
     '--disable-warning=ExperimentalWarning', '--experimental-strip-types',
     'scripts/sc006_scenario.ts', dir,
-  ], {encoding: 'utf8', timeout: 18_000});
+  ], {encoding: 'utf8', timeout: CLI_TIMEOUT_MS * MAX_CLI_COMMANDS});
   assert.ifError(run.error);
   assert.equal(run.stderr, '');
   const receipt = JSON.parse(run.stdout);
@@ -21,6 +28,9 @@ test('SC-006 scenario walks the CLI end to end and emits a reproducible receipt'
   assert.deepEqual(failed, [], 'failing steps');
   assert.equal(run.status, 0);
   assert.equal(receipt.result, 'PASS');
+  // Keeps the outer guard honest if the scenario grows.
+  const commands = receipt.steps.flatMap((step: {commands: unknown[]}) => step.commands);
+  assert.ok(commands.length <= MAX_CLI_COMMANDS, `${commands.length} CLI commands exceed the outer guard`);
 
   // AC6: the evidence names where and how it ran, without anything local.
   assert.equal(receipt.scenario, 'SC-006');
