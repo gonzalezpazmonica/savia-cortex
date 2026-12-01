@@ -4,6 +4,7 @@ import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { CLI_TIMEOUT_MS } from '../scripts/sc006_limits.ts';
 
 // Runs the whole SC-006 operator walk-through once, as another host would,
 // and checks the evidence receipt step by step.
@@ -12,7 +13,6 @@ import { test } from 'node:test';
 // scripts/sc006_scenario.ts), so a hung command becomes a FAIL step with evidence.
 // The outer guard only has to outlast those bounded commands, which run one after
 // another; a fixed figure below their sum fires on a loaded host with nothing hung.
-const CLI_TIMEOUT_MS = 15_000;
 const MAX_CLI_COMMANDS = 28;
 test('SC-006 scenario walks the CLI end to end and emits a reproducible receipt', t => {
   const dir = mkdtempSync(join(tmpdir(), 'cortex-sc006-'));

@@ -14,6 +14,7 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
+import { CLI_TIMEOUT_MS } from './sc006_limits.ts';
 
 type Dict = Record<string, any>;
 type Command = { argv: string; stdin: unknown; exit: number | null; stdout: unknown; stderr: unknown };
@@ -47,9 +48,6 @@ const fixtures = {
 for (const [name, scope] of Object.entries(fixtures.scopes)) {
   writeFileSync(join(work, `scope-${name}.json`), JSON.stringify(scope));
 }
-
-// Bound of each CLI command; tests/sc006_acceptance.test.ts sizes its outer guard from it.
-const CLI_TIMEOUT_MS = 15_000;
 
 function cli(operation: string, scope: 'alpha' | 'beta', database: string, input: unknown, log: Command[]) {
   const args = [operation, `scope-${scope}.json`, database];
