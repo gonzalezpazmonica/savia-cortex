@@ -13,3 +13,4 @@
 - Verify MCP withdrawal visibility after restart, typed startup failure without a database, and record the negotiated protocol for the SDK client.
 - Add an offline SQLite/FTS5 baseline probe for the G0 reuse ledger.
 - Add a synthetic FTS5 probe that covers store transactions (rollback, reopen, rebuild from canonical) and cross-namespace bm25 ordering.
+- Record the SC-005 reuse ledger per capability for SQLite/FTS5 and Vaults, with a test that keeps every row complete.
