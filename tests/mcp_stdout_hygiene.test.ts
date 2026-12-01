@@ -16,7 +16,12 @@ import { Store } from '../src/store.ts';
 const root = fileURLToPath(new URL('..', import.meta.url));
 const scope = {principal: 'fixture', namespace: 'one'};
 const foreign = {...scope, namespace: 'two'};
+// A server that keeps serving answers each request within REPLY_MS. The first request,
+// initialize, also pays the child's cold start (Node, type stripping, the MCP SDK and
+// SQLite), which grows with host load and says nothing about frame handling; it gets
+// the startup bound the other MCP tests give a child (CHILD_TIMEOUT_MS).
 const REPLY_MS = 3000;
+const STARTUP_MS = 15_000;
 
 const secret = () => `SYNTHETIC-SECRET-${randomBytes(8).toString('hex')}`;
 
@@ -153,10 +158,10 @@ test('malformed stdio frames leave stdout pure, stderr minimal and the server se
 
   const sentIds = new Set<number | string>();
   let next = 1;
-  const request = (method: string, params: unknown, label: string) => new Promise<Frame>((resolve, reject) => {
+  const request = (method: string, params: unknown, label: string, bound = REPLY_MS) => new Promise<Frame>((resolve, reject) => {
     const id = next++;
     sentIds.add(id);
-    const timer = setTimeout(() => reject(new Error(`no reply to ${method} after ${label}; stderr:\n${stderr}`)), REPLY_MS);
+    const timer = setTimeout(() => reject(new Error(`no reply to ${method} after ${label}; stderr:\n${stderr}`)), bound);
     waiting.set(id, frame => { clearTimeout(timer); resolve(frame); });
     exited.then(([code]) => { clearTimeout(timer); reject(new Error(`server exited (${code}) after ${label}`)); });
     child.stdin.write(JSON.stringify({jsonrpc: '2.0', id, method, params}) + '\n');
@@ -169,7 +174,7 @@ test('malformed stdio frames leave stdout pure, stderr minimal and the server se
 
   const init = await request('initialize', {
     protocolVersion: '2025-11-25', capabilities: {}, clientInfo: {name: 'cortex-hygiene-test', version: '1.0.0'},
-  }, 'initialize');
+  }, 'initialize', STARTUP_MS);
   assert.ok(init.result, JSON.stringify(init));
   child.stdin.write(JSON.stringify({jsonrpc: '2.0', method: 'notifications/initialized'}) + '\n');
 
