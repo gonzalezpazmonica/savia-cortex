@@ -60,7 +60,7 @@ Provision the pinned SDK with `npm ci --ignore-scripts`. Initialize a synthetic 
 node --experimental-strip-types /absolute/path/to/src/mcp.ts /absolute/path/to/scope.json /absolute/path/to/cortex.sqlite
 ```
 
-The process opens the existing database read-only. It publishes `cortex_status` and `cortex_search`. The operator's scope file determines visibility. Search accepts only `query` and `limit` and returns structured hits, source references and a truncation flag. Model input cannot select a namespace. Stdout carries only MCP, with diagnostic codes on stderr. Writes continue through the local CLI.
+The process opens the existing database read-only. It publishes `cortex_status` and `cortex_search`. The operator's scope file determines visibility. Search accepts only `query` and `limit` and returns structured hits, source references and a truncation flag. Model input cannot select a namespace. Extra keys, non-object arguments, queries over 1024 UTF-8 bytes and task-augmented calls get JSON-RPC InvalidParams with `data.code` `INVALID_INPUT`; unknown tools get `UNKNOWN_TOOL`. These checks run before storage is read. A record in another namespace is denied exactly like an absent one. Stdout carries only MCP, with diagnostic codes on stderr. Writes continue through the local CLI.
 
 ### Reproduce the MCP checks
 
