@@ -12,3 +12,4 @@
 - Fix `export` failing with `statement has been finalized` on Node.js 22.13 to 22.15: the store now keeps the export statement alive while its rows are iterated.
 - Verify MCP withdrawal visibility after restart, typed startup failure without a database, and record the negotiated protocol for the SDK client.
 - Add an offline SQLite/FTS5 baseline probe for the G0 reuse ledger.
+- Add a synthetic FTS5 probe that covers store transactions (rollback, reopen, rebuild from canonical) and cross-namespace bm25 ordering.
