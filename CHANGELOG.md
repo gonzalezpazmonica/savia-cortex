@@ -17,3 +17,4 @@
 - Raise the Node.js floor to 22.16.0. Earlier 22.x releases can finalize an iterated SQLite statement during garbage collection.
 - Reject an unknown store operation with `INVALID_INPUT` instead of returning nothing.
 - PR preflight rejects event files without a pull request carrying base/head SHAs with a controlled error instead of a Python traceback.
+- Close the MCP store and exit within 2000 ms when the client disconnects, instead of crashing on EPIPE.
