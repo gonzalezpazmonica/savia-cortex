@@ -23,6 +23,10 @@ A disconnect is end of input on stdin or a failed write to stdout, for example w
 
 Promotion, policy mutation, shell, arbitrary SQL, arbitrary file access and arbitrary URL fetch are excluded.
 
+## Expired identity
+
+When the scope file carries `expires_at` and it has passed, a tool call returns the error `IDENTITY_EXPIRED` and reads no data. The input checks run first: a call that carries a `task` field is refused with `INVALID_INPUT` before the identity is looked at, so it never reports `IDENTITY_EXPIRED`. No data is read either way.
+
 ## Common response
 
 `{schema_version, request_id, status, data, provenance, warnings, receipt_ref}`. Errors are typed and do not reveal the existence of unauthorized objects. Inputs and outputs are bounded and schema validated.
