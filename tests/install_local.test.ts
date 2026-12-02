@@ -200,3 +200,31 @@ test('install_local refuses an existing home readable by others instead of chang
     assert.equal(statSync(home).mode & 0o777, 0o755);
     for (const name of files) assert.equal(existsSync(join(home, name)), false, name);
   });
+
+test('install_local refuses a foreign mcp.json instead of overwriting it', {timeout: 20_000}, t => {
+  const home = join(workdir(t), 'home');
+  assert.equal(install(root, home).status, 0);
+  const foreign = '{"mcpServers": {"mine": {"command": "x"}}}\n';
+  writeFileSync(join(home, 'mcp.json'), foreign);
+  const result = install(root, home);
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /mcp\.json/);
+  assert.equal(readFileSync(join(home, 'mcp.json'), 'utf8'), foreign);
+});
+
+test('install_local tightens files that already existed with a looser mode', {timeout: 20_000}, t => {
+  const home = join(workdir(t), 'home');
+  assert.equal(install(root, home).status, 0);
+  for (const name of files) chmodSync(join(home, name), 0o644);
+  const result = install(root, home);
+  assert.equal(result.status, 0, result.stderr);
+  for (const name of files) assert.equal(statSync(join(home, name)).mode & 0o777, 0o600, name);
+
+  // A pre-existing empty store (not created by us) must also end up private.
+  const home2 = join(workdir(t), 'home2');
+  mkdirSync(home2, {mode: 0o700});
+  writeFileSync(join(home2, 'cortex.sqlite'), '');
+  chmodSync(join(home2, 'cortex.sqlite'), 0o644);
+  assert.equal(install(root, home2).status, 0);
+  assert.equal(statSync(join(home2, 'cortex.sqlite')).mode & 0o777, 0o600);
+});
