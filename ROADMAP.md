@@ -6,7 +6,7 @@ Sequence is controlled by evidence and gates, not calendar dates. Statuses descr
 
 - The SC-005 capability ledger and the FTS5 probes it relies on are merged.
 - Verify the SC-005 acceptance criteria against the merged ledger. SC-005 stays PROPOSED until then.
-- Record the G0 closing review. SC-006 is approved ([receipt](docs/contracts/receipts/SC-006-approval.md)); entry to G1 (EC-02) still needs the dependency review and the implementation scope recorded.
+- Record the G0 closing review. SC-006 is approved ([receipt](docs/contracts/receipts/SC-006-approval.md)); EC-02 entry conditions are met: on 2026-12-02 the owner recorded the dependency review and the implementation scope in the receipt. G1 itself is not met.
 
 | Stage | Outcome | Exit evidence | Status |
 |---|---|---|---|
