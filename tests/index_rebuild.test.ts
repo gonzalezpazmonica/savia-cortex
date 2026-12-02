@@ -271,3 +271,46 @@ test('a failure in the middle of observe or revoke leaves records and index alig
   });
   direct(database, db => assert.equal(indexed(db, 'one'), active(db, 'one')));
 });
+
+test('read-only search on a base without indexes answers from records, writing nothing (review P1-1)', t => {
+  const dir = directory(t);
+  const database = join(dir, 'preview.sqlite');
+  direct(database, db => {
+    db.exec(`CREATE TABLE records (
+      namespace TEXT NOT NULL, id TEXT NOT NULL, version INTEGER NOT NULL,
+      source_ref TEXT NOT NULL, observed_at TEXT NOT NULL, recorded_at TEXT NOT NULL,
+      text TEXT, withdrawn_at TEXT, PRIMARY KEY(namespace, id)) STRICT`);
+    const add = db.prepare("INSERT INTO records VALUES(?,?,?,?,?,?,?,?)");
+    const at = '2026-11-28T12:00:00.000Z';
+    add.run('one', 'a', 1, 'fixture', at, at, 'Quiet ledger entry', null);
+    add.run('one', 'b', 1, 'fixture', at, '2026-11-28T13:00:00.000Z', 'quiet second entry', null);
+    add.run('one', 'c', 2, 'fixture', at, at, null, at);
+    add.run('two', 'd', 1, 'fixture', at, at, 'quiet elsewhere', null);
+  });
+  const bytes = readFileSync(database);
+  for (const query of ['quiet', 'qu']) {
+    const hits = open(database, store => search(store, ONE, query), true);
+    assert.deepEqual(hits.hits.map(hit => hit.record_id), ['b', 'a'], query);
+    assert.deepEqual(open(database, store => search(store, {...ONE, namespace: 'empty'}, query), true),
+      {hits: [], truncated: false});
+  }
+  assert.ok(readFileSync(database).equals(bytes), 'read-only open changed the database');
+});
+
+test('a failed rebuild on open is a typed CortexError and the base stays openable (review P2-3)', t => {
+  const dir = directory(t);
+  const database = join(dir, 'store.sqlite');
+  open(database, store => observe(store, ONE, 'harbour inspection logged'));
+  direct(database, db => {
+    db.exec(`DROP TABLE ${indexTable(db, 'one')}`);
+    db.exec(`CREATE TRIGGER inject_rebuild BEFORE INSERT ON namespaces
+      BEGIN SELECT RAISE(ABORT, 'injected'); END`);
+    db.exec('DELETE FROM namespaces');
+  });
+  rejects(() => new Store(database), 'UNAVAILABLE');
+  direct(database, db => {
+    db.exec('DROP TRIGGER inject_rebuild');
+    assert.equal(indexTable(db, 'one'), undefined);
+  });
+  assert.deepEqual(open(database, store => ids(store, ONE, 'harbour').length), 1);
+});
