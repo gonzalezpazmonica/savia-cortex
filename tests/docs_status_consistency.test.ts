@@ -48,3 +48,7 @@ test('the EC-02 grant names the live PR #60, not the closed #49 (review P1-1)', 
   assert.match(log, /#60/);
   assert.doesNotMatch(log, /PR #47 and PR #49/);
 });
+
+test('ROADMAP no longer says the EC-02 dependency review and scope are missing (review P2-1)', () => {
+  assert.doesNotMatch(read('ROADMAP.md'), /still needs the dependency review/);
+});
