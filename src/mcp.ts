@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { Protocol } from '@modelcontextprotocol/sdk/shared/protocol.js';
@@ -5,8 +6,7 @@ import {
   CallToolRequestSchema, ErrorCode, ListToolsRequestSchema, McpError, RequestSchema,
   type CallToolResult, type Tool,
 } from '@modelcontextprotocol/sdk/types.js';
-import { isExpired, loadIdentity } from './identity.ts';
-import { CortexError, Store } from './store.ts';
+import { CortexError, scopeFrom, Store } from './store.ts';
 
 // Accept any tools/call params so that every malformed call reaches the handler
 // and gets the same typed Cortex denial. The handler validates name, task and arguments.
@@ -103,8 +103,7 @@ async function main() {
     return;
   }
 
-  const identity = loadIdentity(scopePath);
-  const {scope} = identity;
+  const scope = scopeFrom(JSON.parse(readFileSync(scopePath, 'utf8')));
   const server = new CortexServer({name: 'savia-cortex', version: '0.1.0-preview'}, {
     capabilities: {tools: {}},
   });
@@ -124,8 +123,6 @@ async function main() {
   // malformed calls with an untyped InvalidParams that echoes the schema error.
   // Register on Protocol directly; results here are fixed shapes built by result().
   Protocol.prototype.setRequestHandler.call(server, cortexCallSchema, ({params}: {params: Params}) => {
-    // Expiry is checked on every call, before any argument is read or storage is touched.
-    if (isExpired(identity)) return {isError: true, content: [{type: 'text', text: 'IDENTITY_EXPIRED'}]};
     const call = params ?? {};
     if (typeof call.name !== 'string' || call.task !== undefined) throw invalidInput();
     if (call.name !== 'cortex_status' && call.name !== 'cortex_search') {

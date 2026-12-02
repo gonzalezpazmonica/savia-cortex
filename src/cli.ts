@@ -1,5 +1,5 @@
-import { isExpired, loadIdentity } from './identity.ts';
-import { CortexError, MAX_BUNDLE_BYTES, Store } from './store.ts';
+import { readFileSync } from 'node:fs';
+import { CortexError, MAX_BUNDLE_BYTES, scopeFrom, Store } from './store.ts';
 
 const operations = ['observe', 'search', 'revoke', 'export', 'restore'] as const;
 
@@ -25,9 +25,7 @@ async function main() {
     process.exitCode = 2;
     return;
   }
-  const identity = loadIdentity(configPath);
-  if (isExpired(identity)) throw new CortexError('IDENTITY_EXPIRED');
-  const {scope} = identity;
+  const scope = scopeFrom(JSON.parse(readFileSync(configPath, 'utf8')));
   const input = await readInput();
   const store = new Store(databasePath);
   try {
