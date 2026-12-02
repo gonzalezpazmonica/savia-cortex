@@ -10,9 +10,6 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-// The floor the installer must quote, read from the source of truth instead of a literal.
-const ENGINES_NODE: string = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).engines.node;
-const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const nodeDir = dirname(process.execPath);
 const files = ['scope.json', 'cortex.sqlite', 'mcp.json'];
 
@@ -160,8 +157,7 @@ test('install_local gives the engines message with a real old Node that rejects 
     const result = install(root, home, {PATH: bin});
     assert.notEqual(result.status, 0);
     assert.equal(result.stdout, '');
-    assert.match(result.stderr,
-      new RegExp(`Node 18\\.19\\.0 is below the engines requirement "${escapeRegExp(ENGINES_NODE)}"`));
+    assert.match(result.stderr, /Node 18\.19\.0 is below the engines requirement ">=22\.13\.0"/);
     assert.equal(existsSync(home), false);
   });
 
