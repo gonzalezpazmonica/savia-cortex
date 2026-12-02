@@ -14,7 +14,7 @@ Each row ends in a reviewable artifact. Run one implementation cycle at a time. 
 
 ## Decision packets
 
-- **D1 storage and reuse.** Options are the smallest baseline, an existing Vaults interface, or deferral if evidence is missing. Include maintainability, portability, isolation, license and reversal costs.
+- **D1 storage and reuse.** Options are the smallest baseline, an existing Vaults interface, or deferral if evidence is missing. Include maintainability, portability, isolation, license and reversal costs. Resolved on 2026-11-30: the owner chose the Cortex-owned SQLite/FTS5 store, see [ADR-003](../adr/ADR-003-sqlite-fts5-store.md).
 - **D2 first runtime review.** Show the local operator scenario plus evidence of denied reads, restart and restore before asking for acceptance.
 - **D3 provider activation.** Ask only after current official terms are checked for the exact plan, purpose and operating mode. Present expected cost, allowed data, cancellation and fallback. A blocked profile stays disabled.
 
