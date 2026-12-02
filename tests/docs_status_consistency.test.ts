@@ -52,3 +52,14 @@ test('the EC-02 grant names the live PR #60, not the closed #49 (review P1-1)', 
 test('ROADMAP no longer says the EC-02 dependency review and scope are missing (review P2-1)', () => {
   assert.doesNotMatch(read('ROADMAP.md'), /still needs the dependency review/);
 });
+
+test('the receipt records what the dependency review covered (review P2-2)', () => {
+  const text = receipt();
+  for (const [what, pattern] of [
+    ['node:sqlite built into Node', /node:sqlite/],
+    ['Node floor from package.json', /22\.16\.0/],
+    ['experimental status', /experimental/i],
+    ['FTS5 compiled into Node SQLite', /FTS5[^\n]*(compiled|bundled|built)/i],
+    ['license', /MIT/],
+  ] as const) assert.match(text, pattern, `receipt does not record: ${what}`);
+});
