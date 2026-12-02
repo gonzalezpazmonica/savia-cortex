@@ -154,7 +154,7 @@ For yourself only, in this project (the default *local* scope):
 
 ```sh
 cd ~/my-project
-claude mcp add --transport stdio --scope local savia-cortex -- \
+claude mcp add --transport stdio --scope local cortex -- \
   node --experimental-strip-types "$HOME/savia-cortex/src/mcp.ts" \
   "$HOME/cortex-demo/scope.json" "$HOME/cortex-demo/cortex.sqlite"
 ```
@@ -164,7 +164,7 @@ Your shell turns `$HOME` into your real home folder before Claude Code saves the
 To share the setting with the project instead, use `--scope project`. Claude Code then writes it to a `.mcp.json` file at the project root:
 
 ```sh
-claude mcp add --transport stdio --scope project savia-cortex -- \
+claude mcp add --transport stdio --scope project cortex -- \
   node --experimental-strip-types "$HOME/savia-cortex/src/mcp.ts" \
   "$HOME/cortex-demo/scope.json" "$HOME/cortex-demo/cortex.sqlite"
 ```
@@ -175,7 +175,7 @@ Check what Claude Code saved:
 
 ```sh
 claude mcp list
-claude mcp get savia-cortex
+claude mcp get cortex
 ```
 
 ### Way 2: write `.mcp.json` yourself
@@ -185,7 +185,7 @@ Create `.mcp.json` at the root of your project:
 ```json
 {
   "mcpServers": {
-    "savia-cortex": {
+    "cortex": {
       "command": "node",
       "args": [
         "--experimental-strip-types",
@@ -200,15 +200,15 @@ Create `.mcp.json` at the root of your project:
 
 Claude Code replaces `${HOME}` with your home folder when it reads the file. If you used the install script, `~/cortex-demo/mcp.json` holds a server entry you can copy into this file.
 
-The first time Claude Code finds a server in `.mcp.json`, it asks you to approve it. Approve `savia-cortex` only if you wrote or checked the entry yourself.
+The first time Claude Code finds a server in `.mcp.json`, it asks you to approve it. Approve `cortex` only if you wrote or checked the entry yourself.
 
 ### Remove the connection later
 
 ```sh
-claude mcp remove savia-cortex
+claude mcp remove cortex
 ```
 
-For way 2, also delete the `savia-cortex` entry from `.mcp.json`.
+For way 2, also delete the `cortex` entry from `.mcp.json`.
 
 ## 7. Check the connection in Claude Code
 
@@ -218,7 +218,7 @@ Start Claude Code in your project and type:
 /mcp
 ```
 
-The list should show `savia-cortex` as connected, with two tools: `cortex_status` and `cortex_search`. If it shows *failed* or *pending approval*, see [If something fails](#if-something-fails).
+The list should show `cortex` as connected, with two tools: `cortex_status` and `cortex_search`. If it shows *failed* or *pending approval*, see [If something fails](#if-something-fails).
 
 You can also ask:
 
@@ -345,7 +345,7 @@ The command-line tool prints errors as JSON on standard error, for example `{"er
 
 In Claude Code:
 
-- **`/mcp` shows `savia-cortex` as failed.** Run the same server command by hand, with no input, and read the error:
+- **`/mcp` shows `cortex` as failed.** Run the same server command by hand, with no input, and read the error:
 
   ```sh
   node --experimental-strip-types "$HOME/savia-cortex/src/mcp.ts" "$HOME/cortex-demo/scope.json" "$HOME/cortex-demo/cortex.sqlite" < /dev/null
