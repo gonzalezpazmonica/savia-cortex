@@ -17,7 +17,7 @@ This receipt records an approval, not an execution. The EC-02 execution receipt,
 |---|---|
 | SC-006 approved interactively | Met by this receipt |
 | D1 resolved | Decided by the owner on 2026-11-30 (option A, SQLite/FTS5). The record is ADR-003, merged in `docs/adr/ADR-003-sqlite-fts5-store.md` |
-| Selected dependency reviewed | Met. On 2026-12-02 the owner accepted SQLite with FTS5, the store fixed by ADR-003, as the G1 dependency (interactive question) |
+| Selected dependency reviewed | Met. On 2026-12-02 the owner accepted SQLite with FTS5, the store fixed by ADR-003, as the G1 dependency (interactive question). What the review covered: the store uses `node:sqlite`, built into Node (no new package; license MIT, as Node). `package.json` requires Node >=22.16.0. `node:sqlite` is still experimental: the CLI and tests run with `--experimental-strip-types` and Node prints an ExperimentalWarning. FTS5 must be compiled into Node's bundled SQLite, which holds on 22.23.3 and not on 22.14.0 (ADR-003) |
 | Implementation scope authorized | Met. On 2026-12-02 the owner authorized G1 for two pieces: the per-namespace FTS5 index (PR #47) and the local installer with its offline check (PR #60, which replaces the closed PR #49 on the same branch). Each still needs an independent review before merge |
 
 ## What this approval does not do
