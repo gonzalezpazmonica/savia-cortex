@@ -38,3 +38,13 @@ test('status documents do not describe code that is not in the tree', () => {
   assert.doesNotMatch(read('docs/contracts/mcp-v0.md'), /IDENTITY_EXPIRED/);
   assert.doesNotMatch(read('docs/guides/local-claude-code.md'), /install_local|offline_check/);
 });
+
+const receipt = () => read('docs/contracts/receipts/SC-006-approval.md');
+
+test('the EC-02 grant names the live PR #60, not the closed #49 (review P1-1)', () => {
+  assert.match(receipt(), /PR #60[^\n]*replac\w+[^\n]*#49/i);
+  assert.doesNotMatch(receipt(), /\(PR #49\)/);
+  const log = read('CHANGELOG.md');
+  assert.match(log, /#60/);
+  assert.doesNotMatch(log, /PR #47 and PR #49/);
+});
