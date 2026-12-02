@@ -2,7 +2,11 @@
 
 Sequence is controlled by evidence and gates, not calendar dates. Statuses describe this repository only.
 
-**Current milestone: G0 reuse audit.** The release scope, execution boundaries and initial source ledger are available for review. The next deliverable is evidence from a standalone Vaults compatibility check and a comparison with the reference backend. The resulting storage and retrieval choice is still open.
+**Current milestone: G0 reuse audit.** The release scope, execution boundaries and initial source ledger are available for review. D1 is resolved: on 2026-11-30 the owner chose a Cortex-owned SQLite/FTS5 store ([ADR-003](docs/adr/ADR-003-sqlite-fts5-store.md)). G0 is not met yet. To close it:
+
+- The SC-005 capability ledger and the FTS5 probes it relies on are merged.
+- Verify the SC-005 acceptance criteria against the merged ledger. SC-005 stays PROPOSED until then.
+- Record the G0 closing review. SC-006 is approved ([receipt](docs/contracts/receipts/SC-006-approval.md)); entry to G1 (EC-02) still needs the dependency review and the implementation scope recorded.
 
 | Stage | Outcome | Exit evidence | Status |
 |---|---|---|---|
@@ -21,7 +25,7 @@ The [v0.1 release contract](docs/releases/v0.1.md) maps the founding requirement
 ## Next reviewable deliveries
 
 1. **G0:** Build the reuse ledger and bring the storage choice to interactive review. [SC-005](docs/specs/SC-005-reuse-audit.md)
-2. **G1:** Deliver a local ingest → search → revoke → restore flow on synthetic data. [SC-006](docs/specs/SC-006-deterministic-first-slice.md)
+2. **G1:** Deliver a local ingest → search → revoke → restore flow on synthetic data. [SC-006](docs/specs/SC-006-deterministic-first-slice.md). SC-006 was approved by the owner on 2026-12-01 ([approval receipt](docs/contracts/receipts/SC-006-approval.md)). G1 stays open until the acceptance run is recorded.
 3. **G2:** Expose the approved core through MCP stdio and record client compatibility. [SC-003](docs/specs/SC-003-mcp-stdio.md)
 4. **G3/G4:** Demonstrate the complete decision and learning loop with independently authorized promotion. [SC-007](docs/specs/SC-007-revisable-decisions.md)
 5. **G2-CIR/G5:** Qualify external inference and run the frozen comparison. [Evaluation protocol](docs/research/v0.1-evaluation.md)

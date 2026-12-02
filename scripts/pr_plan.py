@@ -13,6 +13,16 @@ def git(*args):
     return subprocess.check_output(["git", *args], text=True).strip()
 
 
+def read_event(path):
+    event = json.loads(path.read_text(encoding="utf-8"))
+    pr = event.get("pull_request") if isinstance(event, dict) else None
+    refs = [pr.get(side) for side in ("base", "head")] if isinstance(pr, dict) else []
+    shas = [ref.get("sha") if isinstance(ref, dict) else None for ref in refs]
+    if len(shas) != 2 or not all(isinstance(sha, str) and sha for sha in shas):
+        raise ValueError("Event has no pull_request with base/head SHAs")
+    return shas[0], shas[1], pr.get("body") or ""
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     source = parser.add_mutually_exclusive_group(required=True)
@@ -21,8 +31,7 @@ def main():
     parser.add_argument("--base")
     args = parser.parse_args()
     if args.event:
-        pr = json.loads(args.event.read_text(encoding="utf-8"))["pull_request"]
-        base, head, body = pr["base"]["sha"], pr["head"]["sha"], pr["body"] or ""
+        base, head, body = read_event(args.event)
     else:
         if not args.base:
             parser.error("--body-file requires --base")

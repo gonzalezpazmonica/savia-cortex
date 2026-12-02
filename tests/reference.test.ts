@@ -3,6 +3,8 @@ import { spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import v8 from 'node:v8';
+import { runInNewContext } from 'node:vm';
 import { test } from 'node:test';
 import { CortexError, Store } from '../src/store.ts';
 
@@ -85,4 +87,35 @@ test('large snapshots stop at the serialization budget and leave the store usabl
     error => error instanceof CortexError && error.code === 'LIMIT_EXCEEDED');
   assert.deepEqual(store.execute({principal: 'fixture', namespace: 'two'}, 'search',
     {query: '"', limit: 1}), {hits: [], truncated: false});
+});
+
+test('export survives a garbage collection between rows', () => {
+  // node:sqlite 22.13-22.15 lets the GC finalize a statement whose only
+  // reference is its iterator. Force a collection at every row of export.
+  v8.setFlagsFromString('--expose-gc');
+  const gc = runInNewContext('gc') as () => void;
+  const store = new Store(':memory:');
+  const scope = {principal: 'fixture', namespace: 'one'};
+  for (let i = 0; i < 3; i++) {
+    store.execute(scope, 'observe', {
+      source_ref: 'fixture:gc', observed_at: '2026-11-28T12:00:00Z',
+      text: 'row ' + i, idempotency_key: String(i),
+    });
+  }
+  const byteLength = Buffer.byteLength;
+  let collections = 0;
+  Buffer.byteLength = ((...args: Parameters<typeof byteLength>) => {
+    gc();
+    collections++;
+    return byteLength(...args);
+  }) as typeof byteLength;
+  let bundle: {records: unknown[]};
+  try {
+    bundle = store.execute(scope, 'export', {}) as {records: unknown[]};
+  } finally {
+    Buffer.byteLength = byteLength;
+    store.close();
+  }
+  assert.ok(collections >= 3, 'the GC hook must run once per exported row');
+  assert.equal(bundle.records.length, 3);
 });

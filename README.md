@@ -89,6 +89,7 @@ The pull request workflow checks the description, changelog and proposed merge. 
 | What v0.1 must demonstrate | [Release contract](docs/releases/v0.1.md) and [roadmap](ROADMAP.md) |
 | How knowledge changes | [Revisable decisions and governed learning](docs/specs/SC-007-revisable-decisions.md) |
 | What Cortex owns and reuses | [Modular core](docs/adr/ADR-001-modular-core.md) and [Vaults integration proposal](docs/adr/ADR-002-vaults-reuse.md) |
+| How to try the local preview from Claude Code | [Use Cortex locally from Claude Code](docs/guides/local-claude-code.md) |
 | How clients and models connect | [MCP contract](docs/contracts/mcp-v0.md) and [inference contract](docs/contracts/cir-v0.md) |
 | How work and security are governed | [Execution contracts](docs/contracts/cycles.md) and [threat model](docs/contracts/threat-model-v0.md) |
 
