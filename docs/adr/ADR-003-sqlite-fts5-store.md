@@ -79,5 +79,5 @@ The storage and retrieval ports of ADR-001 limit this cost to the adapter. The c
 ## What remains open
 
 - G0 stays IN PROGRESS. The SC-005 capability ledger (#10) is merged. See [ROADMAP](../../ROADMAP.md).
-- SC-005 stays PROPOSED. SC-006 was approved by the owner on 2026-12-01. EC-02 still needs the dependency review and the implementation scope recorded.
+- SC-005 stays PROPOSED. SC-006 was approved by the owner on 2026-12-01. On 2026-12-02 the owner recorded the dependency review and the implementation scope, so EC-02 is met (see the SC-006 receipt). G1 itself is still not met: it needs its execution evidence.
 - Ordering by relevance, the exact runtime floor and any matching differences are separate owner decisions.
