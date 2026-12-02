@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
 // Status documents must say what the merged tree does. Each check finds its
@@ -34,7 +34,14 @@ test('one coherent Node.js floor story: 22.16.0 everywhere it is stated (P2-3)',
 
 test('status documents do not describe code that is not in the tree', () => {
   const log = read('CHANGELOG.md');
-  assert.doesNotMatch(log, /IDENTITY_EXPIRED|expires_at|install_local|offline_check|FTS5 index per namespace/);
+  assert.doesNotMatch(log, /IDENTITY_EXPIRED|expires_at|FTS5 index per namespace/);
   assert.doesNotMatch(read('docs/contracts/mcp-v0.md'), /IDENTITY_EXPIRED/);
-  assert.doesNotMatch(read('docs/guides/local-claude-code.md'), /install_local|offline_check/);
+});
+
+test('status documents only name scripts that exist in the tree', () => {
+  for (const file of ['CHANGELOG.md', 'docs/guides/local-claude-code.md']) {
+    for (const [script] of read(file).matchAll(/scripts\/[\w.-]+\.sh/g)) {
+      assert.ok(existsSync(new URL(`../${script}`, import.meta.url)), `${file} names ${script}, which does not exist`);
+    }
+  }
 });
