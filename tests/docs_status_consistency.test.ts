@@ -9,11 +9,6 @@ const read = (file: string) => readFileSync(new URL(`../${file}`, import.meta.ur
 test('CHANGELOG records the runtime, spec and contract changes of the integration (P2-1)', () => {
   const log = read('CHANGELOG.md');
   for (const [what, pattern] of [
-    ['FTS5 index per namespace', /FTS5 index/i],
-    ['UNAVAILABLE on a read-only base without index', /UNAVAILABLE/],
-    ['identity expiry', /expires_at[\s\S]*IDENTITY_EXPIRED|IDENTITY_EXPIRED[\s\S]*expires_at/],
-    ['local installer', /scripts\/install_local\.sh|local installer/i],
-    ['offline check script', /scripts\/offline_check\.sh/],
     ['ADR-003', /ADR-003/],
     ['SC-006 approval', /SC-006[^\n]*approv/i],
     ['SC-008 spec', /SC-008/],
@@ -37,8 +32,9 @@ test('one coherent Node.js floor story: 22.16.0 everywhere it is stated (P2-3)',
   assert.match(guide, new RegExp(floor.replaceAll('.', '\\.')));
 });
 
-test('the MCP contract documents the check order for an expired identity (P2-6)', () => {
-  const contract = read('docs/contracts/mcp-v0.md');
-  assert.match(contract, /IDENTITY_EXPIRED/);
-  assert.match(contract, /task[\s\S]{0,200}INVALID_INPUT[\s\S]{0,300}IDENTITY_EXPIRED|IDENTITY_EXPIRED[\s\S]{0,300}task[\s\S]{0,200}INVALID_INPUT/);
+test('status documents do not describe code that is not in the tree', () => {
+  const log = read('CHANGELOG.md');
+  assert.doesNotMatch(log, /IDENTITY_EXPIRED|expires_at|install_local|offline_check|FTS5 index per namespace/);
+  assert.doesNotMatch(read('docs/contracts/mcp-v0.md'), /IDENTITY_EXPIRED/);
+  assert.doesNotMatch(read('docs/guides/local-claude-code.md'), /install_local|offline_check/);
 });

@@ -57,24 +57,6 @@ A Cortex *home* is a folder with three things:
 
 This guide uses `~/cortex-demo` as the home, `demo-operator` as the principal and `demo` as the namespace.
 
-### Option A: the install script
-
-> The install script comes from a parallel piece of work. It may not be in your copy yet. If `scripts/install_local.sh` does not exist, use option B.
-
-```sh
-bash scripts/install_local.sh --home ~/cortex-demo --principal demo-operator --namespace demo
-```
-
-The script creates `~/cortex-demo/scope.json`, `~/cortex-demo/cortex.sqlite` and `~/cortex-demo/mcp.json`. It also prints the `claude mcp add` command that matches `mcp.json`. Keep that command for step 6.
-
-Then check that the store works without a network:
-
-```sh
-bash scripts/offline_check.sh
-```
-
-### Option B: by hand
-
 Create the folder and the scope file. The database appears the first time you add an observation in step 4.
 
 ```sh
@@ -89,7 +71,7 @@ Output:
 {"principal":"demo-operator","namespace":"demo"}
 ```
 
-With option B you write the Claude Code settings yourself in step 6.
+You write the Claude Code settings yourself in step 6.
 
 ## 4. Add a made-up observation
 
@@ -140,7 +122,7 @@ Things to know about search:
 
 Claude Code starts the Cortex MCP server itself, as a local process. It needs the full command with absolute paths to three files: `src/mcp.ts`, `scope.json` and `cortex.sqlite`.
 
-The database must already exist. With option B, finish step 4 first.
+The database must already exist. Finish step 4 first.
 
 The commands below follow the public Claude Code documentation on MCP: <https://code.claude.com/docs/en/mcp>. Check that page if an option has changed.
 

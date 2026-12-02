@@ -19,7 +19,4 @@
 - PR preflight rejects event files without a pull request carrying base/head SHAs with a controlled error instead of a Python traceback.
 - Close the MCP store and exit within 2000 ms when the client disconnects, instead of crashing on EPIPE.
 - Return typed InvalidParams for malformed, oversized, unknown and task-augmented MCP calls before any storage read.
-- Add an FTS5 index per namespace to the store. A read-only server over a preview database that has no index now answers `UNAVAILABLE`.
-- Add an optional `expires_at` to the scope file. An expired identity gets `IDENTITY_EXPIRED` from the CLI and from the MCP server. Its spec is still not approved: the change is held for the owner's decision.
-- Add the local installer `scripts/install_local.sh` and the offline guard `scripts/offline_check.sh`.
 - Docs: ADR-003 (SQLite/FTS5 store), the SC-006 approval receipt and the proposed SC-008 spec for MCP proposals.
