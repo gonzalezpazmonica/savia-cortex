@@ -114,13 +114,19 @@ export class Store {
         PRIMARY KEY(principal, namespace, operation, request_key)
       ) STRICT;
     `);
-    fts.createSchema(this.db);
-    // A base written without indexes (the preview schema, or an index dropped by hand)
-    // gets them rebuilt from records before any command runs. Nothing is written otherwise.
-    if (fts.missingIndexes(this.db).length > 0) {
-      this.transaction(() => {
-        for (const namespace of fts.missingIndexes(this.db)) fts.rebuild(this.db, namespace);
-      });
+    try {
+      fts.createSchema(this.db);
+      // A base written without indexes (the preview schema, or an index dropped by hand)
+      // gets them rebuilt from records before any command runs. Nothing is written otherwise.
+      const missing = fts.missingIndexes(this.db);
+      if (missing.length > 0) {
+        this.transaction(() => {
+          for (const namespace of missing) fts.rebuild(this.db, namespace);
+        });
+      }
+    } catch (error) {
+      this.db.close();
+      throw error instanceof CortexError ? error : new CortexError('UNAVAILABLE');
     }
   }
 
@@ -173,18 +179,13 @@ export class Store {
   }
 
   private search(namespace: string, query: string, limit: number) {
+    // Without an index (a read-only base written before indexes) the namespace is scanned
+    // with main's rule: a complete answer, the same path as queries under 3 characters.
     const table = fts.indexTable(this.db, namespace);
-    if (!table) {
-      // Never a partial answer: records without their index are unavailable until rebuilt.
-      if (this.db.prepare('SELECT 1 FROM records WHERE namespace=? LIMIT 1').get(namespace)) {
-        throw new CortexError('UNAVAILABLE');
-      }
-      return [];
-    }
     // The index proposes candidates only; main's rule decides on the canonical row.
-    const candidates = fts.indexable(query) ?
+    const candidates = table && fts.indexable(query) ?
       `rowid IN (SELECT rowid FROM ${table} WHERE ${table} MATCH ?) AND` : '';
-    const params = fts.indexable(query) ? [fts.phrase(query)] : [];
+    const params = table && fts.indexable(query) ? [fts.phrase(query)] : [];
     return this.db.prepare(`
       SELECT id AS record_id, version, source_ref, observed_at FROM records
       WHERE ${candidates} namespace=? AND withdrawn_at IS NULL AND instr(lower(text),lower(?))>0

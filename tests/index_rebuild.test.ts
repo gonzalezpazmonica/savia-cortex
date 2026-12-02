@@ -3,7 +3,7 @@
 // together with records. Synthetic data only, in temporary directories.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -121,7 +121,7 @@ test('a revoked record stays out after restart and index rebuild (SC-006 AC4)', 
   rejects(() => open(database, store => store.rebuildIndex('one'), true), 'UNAVAILABLE');
 });
 
-test('a hand-dropped index is UNAVAILABLE read-only and rebuilt on the next write open', t => {
+test('a hand-dropped index is scanned read-only and rebuilt on the next write open', t => {
   const dir = directory(t);
   const database = join(dir, 'store.sqlite');
   const expected = open(database, store => {
@@ -139,11 +139,10 @@ test('a hand-dropped index is UNAVAILABLE read-only and rebuilt on the next writ
     return table;
   });
 
-  // Read-only (MCP): never a partial result, never a write to the file.
+  // Read-only (MCP): a complete answer from records (review P1-1), never a write to the file.
   const bytes = readFileSync(database);
-  for (const query of ['harbour', 'ha']) {
-    rejects(() => open(database, store => store.execute(ONE, 'search', {query, limit: 50}), true), 'UNAVAILABLE');
-  }
+  assert.deepEqual(open(database, store => search(store, ONE, 'harbour'), true), expected.one);
+  assert.deepEqual(open(database, store => search(store, ONE, 'ha'), true), expected.short);
   assert.deepEqual(open(database, store => search(store, TWO, 'harbour'), true), expected.two);
   assert.deepEqual(open(database, store => search(store, {...ONE, namespace: 'empty'}, 'harbour'), true),
     {hits: [], truncated: false});
@@ -174,8 +173,8 @@ test('a base written without indexes (preview schema) is indexed on the first wr
     insert.run('one', 'gone', 2, 'fixture:gone', at, at, null, at);
     insert.run('two', 'other', 1, 'fixture:other', at, '2026-11-28T12:00:01.000Z', 'quiet ledger entry', null);
   });
-  rejects(() => open(database, store => store.execute(ONE, 'search', {query: 'ledger', limit: 5}), true),
-    'UNAVAILABLE');
+  // Review P1-1: no index and read-only is a complete scan with main's rule, not UNAVAILABLE.
+  assert.deepEqual(open(database, store => ids(store, ONE, 'ledger'), true), ['live']);
   open(database, () => undefined);
   direct(database, db => {
     assert.deepEqual([indexed(db, 'one'), indexed(db, 'two')], [1, 1]);
@@ -307,7 +306,12 @@ test('a failed rebuild on open is a typed CortexError and the base stays openabl
       BEGIN SELECT RAISE(ABORT, 'injected'); END`);
     db.exec('DELETE FROM namespaces');
   });
+  const openHandles = () => readdirSync('/proc/self/fd')
+    .map(fd => { try { return readlinkSync('/proc/self/fd/' + fd); } catch { return ''; } })
+    .filter(target => target === database).length;
+  const before = openHandles();
   rejects(() => new Store(database), 'UNAVAILABLE');
+  assert.equal(openHandles(), before, 'the failed open leaked its database handle');
   direct(database, db => {
     db.exec('DROP TRIGGER inject_rebuild');
     assert.equal(indexTable(db, 'one'), undefined);
