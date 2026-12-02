@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Record the owner's 2026-12-02 decision in the SC-006 receipt: SQLite with FTS5 accepted as the G1 dependency, and the implementation scope (PR #47 and PR #49) authorized. EC-02 entry conditions are met; G1 is not.
+- Record the owner's 2026-12-02 decision in the SC-006 receipt: SQLite with FTS5 accepted as the G1 dependency, and the implementation scope (PR #47 and PR #60, which replaces the closed PR #49) authorized. EC-02 entry conditions are met; G1 is not.
 - Initial design baseline: execution boundaries, proposed specifications, contracts, roadmap and pull-request workflow.
 - No runtime implementation or gate completion is claimed.
 - Define the v0.1 gates, governed decision revision, reuse strategy and comparative evaluation.
