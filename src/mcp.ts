@@ -1,18 +1,17 @@
 import { readFileSync } from 'node:fs';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
+import { Protocol } from '@modelcontextprotocol/sdk/shared/protocol.js';
 import {
   CallToolRequestSchema, ErrorCode, ListToolsRequestSchema, McpError, RequestSchema,
   type CallToolResult, type Tool,
 } from '@modelcontextprotocol/sdk/types.js';
-import { CortexError, object, scopeFrom, Store } from './store.ts';
+import { CortexError, scopeFrom, Store } from './store.ts';
 
-// Keep the original argument keys for the allowlist. Server still validates the MCP call.
-const cortexCallSchema = CallToolRequestSchema.extend({
-  params: RequestSchema.shape.params.unwrap().extend(
-    CallToolRequestSchema.shape.params.pick({name: true, task: true}).shape,
-  ),
-});
+// Accept any tools/call params so that every malformed call reaches the handler
+// and gets the same typed Cortex denial. The handler validates name, task and arguments.
+const cortexCallSchema = CallToolRequestSchema.extend({params: RequestSchema.shape.params});
+type Params = Record<string, unknown> | undefined;
 
 const status = {status: 'ready', mode: 'reference-read-only'};
 
@@ -76,6 +75,21 @@ function invalidInput(): McpError {
   return new McpError(ErrorCode.InvalidParams, 'Invalid Cortex tool arguments', {code: 'INVALID_INPUT'});
 }
 
+// docs/contracts/mcp-v0.md declares exit within 2000 ms of a disconnect; force it before that.
+const SHUTDOWN_FORCE_MS = 1500;
+
+// Diagnostics are best effort; a closed stderr must not crash the server.
+process.stderr.on('error', () => {});
+
+// The server declares no tasks capability. The SDK answers a task-augmented call
+// with InternalError before any handler runs; report it as invalid arguments instead.
+class CortexServer extends Server {
+  protected override assertTaskHandlerCapability(method: string): void {
+    if (method === 'tools/call') throw invalidInput();
+    super.assertTaskHandlerCapability(method);
+  }
+}
+
 function diagnostic(code: string) {
   process.stderr.write(JSON.stringify({error: code}) + '\n');
 }
@@ -90,19 +104,33 @@ async function main() {
   }
 
   const scope = scopeFrom(JSON.parse(readFileSync(scopePath, 'utf8')));
-  const server = new Server({name: 'savia-cortex', version: '0.1.0-preview'}, {
+  const server = new CortexServer({name: 'savia-cortex', version: '0.1.0-preview'}, {
     capabilities: {tools: {}},
   });
   const transport = new StdioServerTransport(process.stdin, process.stdout, {maxBufferSize: 256 * 1024});
 
   const store = new Store(databasePath, true);
-  server.onclose = () => store.close();
+  let storeOpen = true;
+  const closeStore = () => {
+    if (!storeOpen) return;
+    storeOpen = false;
+    store.close();
+  };
+  server.onclose = closeStore;
   server.onerror = () => diagnostic('MCP_PROTOCOL_ERROR');
   server.setRequestHandler(ListToolsRequestSchema, () => ({tools}));
-  server.setRequestHandler(cortexCallSchema, ({params}) => {
-    if (params.task) throw invalidInput();
-    const args = object(params.arguments ?? {});
-    switch (params.name) {
+  // Server.setRequestHandler wraps tools/call in its own schema check, which answers
+  // malformed calls with an untyped InvalidParams that echoes the schema error.
+  // Register on Protocol directly; results here are fixed shapes built by result().
+  Protocol.prototype.setRequestHandler.call(server, cortexCallSchema, ({params}: {params: Params}) => {
+    const call = params ?? {};
+    if (typeof call.name !== 'string' || call.task !== undefined) throw invalidInput();
+    if (call.name !== 'cortex_status' && call.name !== 'cortex_search') {
+      throw new McpError(ErrorCode.InvalidParams, 'Unknown Cortex tool', {code: 'UNKNOWN_TOOL'});
+    }
+    const args = (call.arguments === undefined ? {} : call.arguments) as Record<string, unknown>;
+    if (!args || typeof args !== 'object' || Array.isArray(args)) throw invalidInput();
+    switch (call.name) {
       case 'cortex_status':
         if (Object.keys(args).length > 0) throw invalidInput();
         return result(status);
@@ -115,8 +143,6 @@ async function main() {
           diagnostic('UNAVAILABLE');
           return {isError: true, content: [{type: 'text', text: 'UNAVAILABLE'}]};
         }
-      default:
-        throw new McpError(ErrorCode.InvalidParams, 'Unknown Cortex tool', {code: 'UNKNOWN_TOOL'});
     }
   });
 
@@ -126,7 +152,24 @@ async function main() {
     await server.close();
     throw error;
   }
-  process.stdin.once('end', () => void server.close().catch(() => diagnostic('UNAVAILABLE')));
+
+  // A disconnect is stdin EOF or a failed write to a client that went away (EPIPE).
+  // In-flight responses are dropped: the server is read-only, so there is nothing to checkpoint.
+  let shuttingDown = false;
+  const shutdown = () => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    setTimeout(() => {
+      diagnostic('SHUTDOWN_DEADLINE');
+      process.exit(1);
+    }, SHUTDOWN_FORCE_MS).unref();
+    void server.close().catch(() => diagnostic('UNAVAILABLE')).finally(() => {
+      closeStore();
+      process.stderr.write(JSON.stringify({event: 'SHUTDOWN', store: storeOpen ? 'open' : 'closed'}) + '\n');
+    });
+  };
+  process.stdout.on('error', shutdown);
+  process.stdin.once('end', shutdown);
 }
 
 main().catch(error => {

@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { DatabaseSync } from 'node:sqlite';
+import { DatabaseSync, type StatementSync } from 'node:sqlite';
 import * as fts from './fts.ts';
 
 type Dict = Record<string, unknown>;
@@ -82,6 +82,10 @@ function validateRecord(value: unknown): RecordRow {
 export class Store {
   private readonly db: DatabaseSync;
   private readonly readOnly: boolean;
+  // Held for the life of the store as defence in depth: before the engines floor
+  // (22.16.0) node:sqlite finalized a statement that only its iterator references
+  // if the GC ran mid-export.
+  private exportRows?: StatementSync;
 
   constructor(path: string, readOnly = false) {
     this.readOnly = readOnly;
@@ -236,10 +240,11 @@ export class Store {
       case 'export': {
         const records: RecordRow[] = [];
         let bytes = 0;
-        const rows = this.db.prepare(`
+        this.exportRows ??= this.db.prepare(`
           SELECT id,version,source_ref,observed_at,recorded_at,text,withdrawn_at
           FROM records WHERE namespace=? ORDER BY id LIMIT ?
-        `).iterate(namespace, MAX_BUNDLE_RECORDS + 1);
+        `);
+        const rows = this.exportRows.iterate(namespace, MAX_BUNDLE_RECORDS + 1);
         for (const row of rows) {
           const record = validateRecord(row);
           bytes += Buffer.byteLength(JSON.stringify(record), 'utf8');
@@ -285,6 +290,8 @@ export class Store {
           return {restored: records.length};
         });
       }
+      default:
+        throw new CortexError('INVALID_INPUT');
     }
   }
 }

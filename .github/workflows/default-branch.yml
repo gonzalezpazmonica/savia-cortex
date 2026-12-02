@@ -18,11 +18,30 @@ jobs:
           persist-credentials: false
       - name: Verify merged repository
         run: python3 scripts/validate_repo.py
+
+  # Separate job: a repository validation failure must not skip the suite.
+  cortex-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        # floor: the minimum declared by engines.node in package.json; reference: the pinned 22.23.3.
+        runtime: [floor, reference]
+    name: cortex-tests (node ${{ matrix.runtime }})
+    steps:
+      - name: Check out source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Read the Node.js floor from engines.node
+        id: floor
+        run: jq -re '"version=" + (.engines.node | capture("^>=(?<v>[0-9]+\\.[0-9]+\\.[0-9]+)$").v)' package.json >> "$GITHUB_OUTPUT"
       - name: Set up Node.js
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version: '22.23.3'
+          node-version: ${{ matrix.runtime == 'floor' && steps.floor.outputs.version || '22.23.3' }}
       - name: Install locked runtime dependencies
         run: npm ci --ignore-scripts --no-audit --no-fund
-      - name: Test the merged runtime
+      - name: Run the full test suite
         run: npm test
