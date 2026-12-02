@@ -129,7 +129,7 @@ home=$(cd -- "$home" && pwd -P)
 
 # scope.json, mcp.json and the store are written by one Node step so JSON escaping is exact.
 "$node_bin" --disable-warning=ExperimentalWarning --experimental-strip-types --input-type=module -e '
-  import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
+  import { chmodSync, existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
   import { join } from "node:path";
   import { pathToFileURL } from "node:url";
   const [root, home, principal, namespace] = process.argv.slice(1);
@@ -155,21 +155,28 @@ home=$(cd -- "$home" && pwd -P)
   } else {
     writeFileSync(files.scope, scopeText, {mode: 0o600});
   }
+  chmodSync(files.scope, 0o600);
   if (existsSync(files.db) && statSync(files.db).size > 0) {
     say(`kept existing non-empty database ${files.db}; it was not modified.`);
   } else {
     new Store(files.db).close();
     say(`initialized ${files.db}.`);
   }
+  chmodSync(files.db, 0o600);
   const args = ["--disable-warning=ExperimentalWarning", "--experimental-strip-types",
     join(root, "src/mcp.ts"), files.scope, files.db];
   const mcpText = JSON.stringify({mcpServers: {"savia-cortex": {command: process.execPath, args}}}, null, 2) + "\n";
-  if (existsSync(files.mcp) && readFileSync(files.mcp, "utf8") === mcpText) {
+  if (existsSync(files.mcp)) {
+    if (readFileSync(files.mcp, "utf8") !== mcpText) {
+      say(`${files.mcp} already exists with different content; nothing was changed. Remove it to regenerate.`);
+      process.exit(1);
+    }
     say(`kept existing ${files.mcp}.`);
   } else {
     writeFileSync(files.mcp, mcpText, {mode: 0o600});
     say(`wrote ${files.mcp}.`);
   }
+  chmodSync(files.mcp, 0o600);
 ' "$root" "$home" "$principal" "$namespace"
 
 for name in scope.json cortex.sqlite mcp.json; do
