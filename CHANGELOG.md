@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- SC-003 (MCP stdio interface) approved by the owner on 2026-12-02, with its approval receipt. No acceptance scenario is claimed as met.
 - Initial design baseline: execution boundaries, proposed specifications, contracts, roadmap and pull-request workflow.
 - No runtime implementation or gate completion is claimed.
 - Define the v0.1 gates, governed decision revision, reuse strategy and comparative evaluation.
