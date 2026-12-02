@@ -63,3 +63,7 @@ test('the receipt records what the dependency review covered (review P2-2)', () 
     ['license', /MIT/],
   ] as const) assert.match(text, pattern, `receipt does not record: ${what}`);
 });
+
+test('the receipt says the two pieces are two successive EC-02 cycles (review P2-3)', () => {
+  assert.match(receipt(), /two (successive )?EC-02 cycles, one per PR/i);
+});
