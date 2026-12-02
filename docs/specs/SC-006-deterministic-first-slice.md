@@ -1,6 +1,6 @@
 # SC-006 — First deterministic vertical slice
 
-**Status:** PROPOSED · **Gate:** G1 · **Depends on:** SC-005 decision
+**Status:** APPROVED by the owner on 2026-12-01 (interactive question) · [Approval receipt](../contracts/receipts/SC-006-approval.md) · **Gate:** G1 · **Depends on:** SC-005 decision
 
 This storage slice is an internal milestone. The release scenario and its additional guarantees are defined in [SC-007](SC-007-revisable-decisions.md) and the [release contract](../releases/v0.1.md).
 

@@ -1,6 +1,6 @@
 # ADR-002 — Reuse Vaults through its standalone interfaces
 
-**Status:** proposed, based on static inspection. Dependency adoption waits for the compatibility spike.
+**Status:** superseded for v0.1 by [ADR-003](ADR-003-sqlite-fts5-store.md).
 
 ## Proposed split
 
