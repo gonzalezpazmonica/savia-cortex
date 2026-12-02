@@ -157,7 +157,10 @@ test('install_local gives the engines message with a real old Node that rejects 
     const result = install(root, home, {PATH: bin});
     assert.notEqual(result.status, 0);
     assert.equal(result.stdout, '');
-    assert.match(result.stderr, /Node 18\.19\.0 is below the engines requirement ">=22\.13\.0"/);
+    const engines = (JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as
+      {engines: {node: string}}).engines.node;
+    assert.ok(result.stderr.includes(
+      `Node 18.19.0 is below the engines requirement "${engines}"`), result.stderr);
     assert.equal(existsSync(home), false);
   });
 

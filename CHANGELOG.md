@@ -20,3 +20,4 @@
 - Close the MCP store and exit within 2000 ms when the client disconnects, instead of crashing on EPIPE.
 - Return typed InvalidParams for malformed, oversized, unknown and task-augmented MCP calls before any storage read.
 - Docs: ADR-003 (SQLite/FTS5 store), the SC-006 approval receipt and the proposed SC-008 spec for MCP proposals.
+- Add an idempotent `scripts/install_local.sh` and an offline check (`scripts/offline_check.sh`, with strace fallback) for a local Cortex install.
