@@ -32,11 +32,17 @@ test('one coherent Node.js floor story: 22.16.0 everywhere it is stated (P2-3)',
   assert.match(guide, new RegExp(floor.replaceAll('.', '\\.')));
 });
 
+test('identity expiry is implemented where the status documents say it is (P2-2, P2-3)', () => {
+  assert.ok(read('src/identity.ts').includes('expiresAt'));
+  assert.match(read('src/cli.ts'), /IDENTITY_EXPIRED/);
+  assert.match(read('src/mcp.ts'), /IDENTITY_EXPIRED/);
+  assert.match(read('docs/contracts/mcp-v0.md'), /IDENTITY_EXPIRED/);
+  assert.match(read('docs/guides/local-claude-code.md'), /expires_at/);
+  assert.match(read('docs/guides/local-claude-code.md'), /IDENTITY_EXPIRED/);
+});
+
 test('status documents do not describe code that is not in the tree', () => {
   const log = read('CHANGELOG.md');
-  // IDENTITY_EXPIRED and expires_at are implemented in src/identity.ts, so the CHANGELOG may name them.
-  assert.ok(readFileSync(new URL('../src/identity.ts', import.meta.url), 'utf8').includes('expiresAt'));
   assert.doesNotMatch(log, /install_local|offline_check/);
-  assert.doesNotMatch(read('docs/contracts/mcp-v0.md'), /IDENTITY_EXPIRED/);
   assert.doesNotMatch(read('docs/guides/local-claude-code.md'), /install_local|offline_check/);
 });

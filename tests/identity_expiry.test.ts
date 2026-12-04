@@ -189,6 +189,29 @@ test('the MCP server checks expiry on every tools/call, not only at launch', {ti
   assert.deepEqual(tools.map(tool => tool.name).sort(), ['cortex_search', 'cortex_status']);
 });
 
+test('expires_at accepts exactly the instants the store accepts as timestamps (P2-5)', () => {
+  const cases = [
+    '2026-11-30T10:00:00Z', '2026-11-30T10:00:00.5Z', '2026-11-30T10:00:00.123Z', '2026-11-30T10:00:00.1234Z',
+    '2026-02-29T10:00:00Z', '2028-02-29T10:00:00Z', '2026-13-01T00:00:00Z', '2026-11-30T24:00:00Z',
+    '2026-11-30T10:00:60Z', '2026-11-30T10:00:00+00:00', '2026-11-30 10:00:00Z', '2026-11-30T10:00:00z',
+    '2026-11-30', '', ' 2026-11-30T10:00:00Z', 'x'.repeat(40),
+  ];
+  const store = new Store(':memory:');
+  try {
+    cases.forEach((value, i) => {
+      let storeAccepts = true;
+      try {
+        store.execute(base, 'observe', {...observation, observed_at: value, idempotency_key: `k${i}`});
+      } catch { storeAccepts = false; }
+      let identityAccepts = true;
+      try { identityFrom({...base, expires_at: value}); } catch { identityAccepts = false; }
+      assert.equal(identityAccepts, storeAccepts, JSON.stringify(value));
+    });
+  } finally {
+    store.close();
+  }
+});
+
 test('the MCP server starts with an already expired identity but refuses every call', {timeout: 15_000}, async t => {
   const dir = workdir(t);
   const client = new Client({name: 'cortex-identity-test', version: '1.0.0'});
