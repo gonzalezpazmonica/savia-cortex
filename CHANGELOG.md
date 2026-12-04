@@ -20,3 +20,5 @@
 - Close the MCP store and exit within 2000 ms when the client disconnects, instead of crashing on EPIPE.
 - Return typed InvalidParams for malformed, oversized, unknown and task-augmented MCP calls before any storage read.
 - Docs: ADR-003 (SQLite/FTS5 store), the SC-006 approval receipt and the proposed SC-008 spec for MCP proposals.
+- Keep one FTS5 index per namespace, rebuilt from the canonical records table, with isolation and rebuild tests.
+- Answer a read-only search on a base without an index by scanning the namespace with the canonical rule, instead of UNAVAILABLE; close the database and raise a typed `UNAVAILABLE` when the rebuild on open fails.
