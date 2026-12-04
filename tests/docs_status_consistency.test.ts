@@ -74,3 +74,33 @@ test('the receipt reflects that PR #47 merged and only PR #60 awaits review (Cod
   assert.match(text, /PR #60[^\n]*(still )?(needs|awaits|pending)[^\n]*(independent )?review/i);
   assert.doesNotMatch(text, /Each still needs an independent review before merge/);
 });
+
+test('CHANGELOG keeps both the SC-006 receipt line and the SC-003 approval line after merging main (review P2-1)', () => {
+  const log = read('CHANGELOG.md');
+  assert.doesNotMatch(log, /^(<<<<<<<|=======|>>>>>>>)/m);
+  assert.match(log, /SC-006 receipt/);
+  assert.match(log, /SC-003 \(MCP stdio interface\) approved/);
+});
+
+test('the receipt does not tie node:sqlite being experimental to --experimental-strip-types (review P2-A)', () => {
+  const text = receipt();
+  assert.doesNotMatch(text, /experimental[^\n]*--experimental-strip-types/i);
+  assert.match(text, /ExperimentalWarning/);
+  assert.match(text, /--disable-warning=ExperimentalWarning/);
+});
+
+test('the receipt states SQLite is public domain, not MIT (review P2-B)', () => {
+  const text = receipt();
+  assert.doesNotMatch(text, /license MIT, as Node/);
+  assert.match(text, /SQLite[^\n]*public domain/i);
+});
+
+test('the receipt says the 22.16.0 floor is not verified for FTS5 (review P2-C)', () => {
+  assert.match(receipt(), /22\.16\.0[^\n]*not (yet )?verified[^\n]*FTS5|FTS5[^\n]*22\.16\.0[^\n]*not (yet )?verified/i);
+});
+
+test('ADR-003 says the EC-02 entry conditions are met, not that EC-02 is met (review P2-D)', () => {
+  const adr = read('docs/adr/ADR-003-sqlite-fts5-store.md');
+  assert.doesNotMatch(adr, /so EC-02 is met/);
+  assert.match(adr, /EC-02 entry conditions are met/);
+});
