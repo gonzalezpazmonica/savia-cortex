@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Record the owner's 2026-12-02 decision in the SC-006 receipt: SQLite with FTS5 accepted as the G1 dependency, and the implementation scope (PR #47 and PR #60, which replaces the closed PR #49) authorized. EC-02 entry conditions are met; G1 is not.
+- SC-003 (MCP stdio interface) approved by the owner on 2026-12-02, with its approval receipt. No acceptance scenario is claimed as met.
 - Initial design baseline: execution boundaries, proposed specifications, contracts, roadmap and pull-request workflow.
 - No runtime implementation or gate completion is claimed.
 - Define the v0.1 gates, governed decision revision, reuse strategy and comparative evaluation.
@@ -21,3 +22,5 @@
 - Close the MCP store and exit within 2000 ms when the client disconnects, instead of crashing on EPIPE.
 - Return typed InvalidParams for malformed, oversized, unknown and task-augmented MCP calls before any storage read.
 - Docs: ADR-003 (SQLite/FTS5 store), the SC-006 approval receipt and the proposed SC-008 spec for MCP proposals.
+- Keep one FTS5 index per namespace, rebuilt from the canonical records table, with isolation and rebuild tests.
+- Answer a read-only search on a base without an index by scanning the namespace with the canonical rule, instead of UNAVAILABLE; close the database and raise a typed `UNAVAILABLE` when the rebuild on open fails.

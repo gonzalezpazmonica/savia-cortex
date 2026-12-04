@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { DatabaseSync, type StatementSync } from 'node:sqlite';
+import * as fts from './fts.ts';
 
 type Dict = Record<string, unknown>;
 type Scope = { principal: string; namespace: string };
@@ -80,22 +81,25 @@ function validateRecord(value: unknown): RecordRow {
 
 export class Store {
   private readonly db: DatabaseSync;
+  private readonly readOnly: boolean;
   // Held for the life of the store as defence in depth: before the engines floor
   // (22.16.0) node:sqlite finalized a statement that only its iterator references
   // if the GC ran mid-export.
   private exportRows?: StatementSync;
 
   constructor(path: string, readOnly = false) {
+    this.readOnly = readOnly;
     this.db = new DatabaseSync(path, {readOnly});
     this.db.exec('PRAGMA busy_timeout = 3000');
-    if (readOnly) {
-      try {
+    try {
+      fts.assertFts5(this.db, () => new CortexError('UNAVAILABLE'));
+      if (readOnly) {
         this.db.prepare('SELECT namespace,id,version,source_ref,observed_at,recorded_at,text,withdrawn_at FROM records LIMIT 0');
-      } catch (error) {
-        this.db.close();
-        throw error;
+        return;
       }
-      return;
+    } catch (error) {
+      this.db.close();
+      throw error;
     }
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS records (
@@ -110,6 +114,27 @@ export class Store {
         PRIMARY KEY(principal, namespace, operation, request_key)
       ) STRICT;
     `);
+    try {
+      fts.createSchema(this.db);
+      // A base written without indexes (the preview schema, or an index dropped by hand)
+      // gets them rebuilt from records before any command runs. Nothing is written otherwise.
+      const missing = fts.missingIndexes(this.db);
+      if (missing.length > 0) {
+        this.transaction(() => {
+          for (const namespace of missing) fts.rebuild(this.db, namespace);
+        });
+      }
+    } catch (error) {
+      this.db.close();
+      throw error instanceof CortexError ? error : new CortexError('UNAVAILABLE');
+    }
+  }
+
+  // Rebuild one namespace index from the canonical records table; returns the indexed count.
+  rebuildIndex(namespace: string): number {
+    if (this.readOnly) throw new CortexError('UNAVAILABLE');
+    const name = bounded(namespace, 128);
+    return this.transaction(() => fts.rebuild(this.db, name));
   }
 
   close() { this.db.close(); }
@@ -146,11 +171,26 @@ export class Store {
   }
 
   private insert(namespace: string, row: RecordRow) {
-    this.db.prepare(`
+    return this.db.prepare(`
       INSERT INTO records(namespace,id,version,source_ref,observed_at,recorded_at,text,withdrawn_at)
       VALUES(?,?,?,?,?,?,?,?)
     `).run(namespace, row.id, row.version, row.source_ref, row.observed_at,
-      row.recorded_at, row.text, row.withdrawn_at);
+      row.recorded_at, row.text, row.withdrawn_at).lastInsertRowid;
+  }
+
+  private search(namespace: string, query: string, limit: number) {
+    // Without an index (a read-only base written before indexes) the namespace is scanned
+    // with main's rule: a complete answer, the same path as queries under 3 characters.
+    const table = fts.indexTable(this.db, namespace);
+    // The index proposes candidates only; main's rule decides on the canonical row.
+    const candidates = table && fts.indexable(query) ?
+      `rowid IN (SELECT rowid FROM ${table} WHERE ${table} MATCH ?) AND` : '';
+    const params = table && fts.indexable(query) ? [fts.phrase(query)] : [];
+    return this.db.prepare(`
+      SELECT id AS record_id, version, source_ref, observed_at FROM records
+      WHERE ${candidates} namespace=? AND withdrawn_at IS NULL AND instr(lower(text),lower(?))>0
+      ORDER BY recorded_at DESC, id ASC LIMIT ?
+    `).all(...params, namespace, query, limit + 1);
   }
 
   execute(scope: Scope, operation: Command, input: unknown) {
@@ -167,21 +207,19 @@ export class Store {
         return this.write(scope, operation, bounded(data.idempotency_key, 256),
           [source_ref, observed_at, text], () => {
             const id = randomUUID();
-            this.insert(namespace, {
+            const table = fts.ensureIndex(this.db, namespace);
+            const rowid = this.insert(namespace, {
               id, version: 1, source_ref, observed_at, text,
               recorded_at: new Date().toISOString(), withdrawn_at: null
             });
+            fts.indexRecord(this.db, table, rowid, text);
             return {record_id: id, version: 1, receipt: randomUUID()};
           });
       }
       case 'search': {
         const query = bounded(data.query, 1024);
         const limit = integer(data.limit, 1, 50);
-        const rows = this.db.prepare(`
-          SELECT id AS record_id, version, source_ref, observed_at FROM records
-          WHERE namespace=? AND withdrawn_at IS NULL AND instr(lower(text),lower(?))>0
-          ORDER BY recorded_at DESC, id ASC LIMIT ?
-        `).all(namespace, query, limit + 1);
+        const rows = this.search(namespace, query, limit);
         return {hits: rows.slice(0, limit), truncated: rows.length > limit};
       }
       case 'revoke': {
@@ -189,10 +227,11 @@ export class Store {
         const version = integer(data.expected_version, 1, Number.MAX_SAFE_INTEGER);
         const reason = bounded(data.reason, 1024);
         return this.write(scope, operation, bounded(data.idempotency_key, 256), [id, version, reason], () => {
-          const current = this.db.prepare('SELECT version FROM records WHERE namespace=? AND id=?').get(namespace, id);
+          const current = this.db.prepare('SELECT rowid, version FROM records WHERE namespace=? AND id=?').get(namespace, id);
           if (!current) throw new CortexError('NOT_FOUND');
           if (current.version !== version) throw new CortexError('STALE_VERSION');
           if (version !== 1) throw new CortexError('ALREADY_REVOKED');
+          fts.unindexRecord(this.db, fts.ensureIndex(this.db, namespace), current.rowid as number);
           this.db.prepare(`
             UPDATE records SET version=2, text=NULL, withdrawn_at=? WHERE namespace=? AND id=?
           `).run(new Date().toISOString(), namespace, id);
@@ -248,6 +287,7 @@ export class Store {
             throw new CortexError('TARGET_NOT_EMPTY');
           }
           for (const record of records) this.insert(namespace, record);
+          fts.rebuild(this.db, namespace);
           return {restored: records.length};
         });
       }

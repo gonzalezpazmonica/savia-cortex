@@ -1,6 +1,6 @@
 # SC-003 — MCP stdio interface
 
-**Status:** PROPOSED · **Version:** 0.1 · **Implementation:** read-only reference preview
+**Status:** APPROVED by the owner on 2026-12-02 (interactive question) · [Approval receipt](../contracts/receipts/SC-003-approval.md) · **Version:** 0.1 · **Implementation:** read-only reference preview
 
 ## Goal
 
