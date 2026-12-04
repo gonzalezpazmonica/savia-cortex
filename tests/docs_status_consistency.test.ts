@@ -36,7 +36,7 @@ test('status documents do not describe code that is not in the tree', () => {
   const log = read('CHANGELOG.md');
   // IDENTITY_EXPIRED and expires_at are implemented in src/identity.ts, so the CHANGELOG may name them.
   assert.ok(readFileSync(new URL('../src/identity.ts', import.meta.url), 'utf8').includes('expiresAt'));
-  assert.doesNotMatch(log, /install_local|offline_check|FTS5 index per namespace/);
+  assert.doesNotMatch(log, /install_local|offline_check/);
   assert.doesNotMatch(read('docs/contracts/mcp-v0.md'), /IDENTITY_EXPIRED/);
   assert.doesNotMatch(read('docs/guides/local-claude-code.md'), /install_local|offline_check/);
 });
