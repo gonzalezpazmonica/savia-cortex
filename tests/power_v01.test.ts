@@ -61,3 +61,14 @@ test('the script output is deterministic and matches the published report', () =
   const report = readFileSync('docs/research/v0.1-power-analysis.md', 'utf8');
   assert.ok(report.includes(first.trim()), 'the report must embed the script output verbatim');
 });
+
+test('the report does not cite unverifiable internal documents', () => {
+  const report = readFileSync('docs/research/v0.1-power-analysis.md', 'utf8');
+  assert.doesNotMatch(report, /internal review|thesis-soundness/i);
+});
+
+test('CHANGELOG.md ends with exactly one newline (git diff --check clean)', () => {
+  const changelog = readFileSync('CHANGELOG.md', 'utf8');
+  assert.ok(changelog.endsWith('\n'));
+  assert.ok(!changelog.endsWith('\n\n'), 'no blank line at end of file');
+});
