@@ -24,4 +24,3 @@
 - Keep one FTS5 index per namespace, rebuilt from the canonical records table, with isolation and rebuild tests.
 - Answer a read-only search on a base without an index by scanning the namespace with the canonical rule, instead of UNAVAILABLE; close the database and raise a typed `UNAVAILABLE` when the rebuild on open fails.
 - Add a deterministic power analysis for the v0.1 comparative evaluation (`scripts/power_v01.ts`, `docs/research/v0.1-power-analysis.md`), checked byte for byte by a test.
-
