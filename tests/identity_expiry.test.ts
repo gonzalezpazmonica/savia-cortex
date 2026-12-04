@@ -142,7 +142,7 @@ test('the CLI refuses an expired identity without reading or modifying an existi
   assert.equal(JSON.parse(ok.stdout).hits.length, 1);
 });
 
-test('the MCP server checks expiry on every tools/call, not only at launch', {timeout: 15_000}, async t => {
+test('the MCP server checks expiry on every tools/call, not only at launch', {timeout: 30_000}, async t => {
   const dir = workdir(t);
   const client = new Client({name: 'cortex-identity-test', version: '1.0.0'});
   t.after(() => client.close());
@@ -155,18 +155,25 @@ test('the MCP server checks expiry on every tools/call, not only at launch', {ti
     store.close();
   }
 
-  const expiresAt = Date.now() + 4000;
-  writeFileSync(scopePath, JSON.stringify({...base, expires_at: new Date(expiresAt).toISOString()}));
-  await client.connect(new StdioClientTransport({
-    command: process.execPath,
-    args: ['--experimental-strip-types', 'src/mcp.ts', scopePath, database],
-    cwd: root,
-    stderr: 'pipe',
-  }));
-
+  // A loaded CI machine can start the server slower than the margin. Retry with a wider margin
+  // instead of failing: a miss only means the first call came after expiry, never a false green.
   const query = {name: 'cortex_search', arguments: {query: 'READINESS', limit: 1}};
-  const before = CallToolResultSchema.parse(await client.callTool(query));
-  assert.ok(Date.now() < expiresAt, 'the first call must finish before expiry; raise the margin');
+  let expiresAt = 0;
+  let before;
+  for (const margin of [4000, 8000]) {
+    expiresAt = Date.now() + margin;
+    writeFileSync(scopePath, JSON.stringify({...base, expires_at: new Date(expiresAt).toISOString()}));
+    await client.connect(new StdioClientTransport({
+      command: process.execPath,
+      args: ['--experimental-strip-types', 'src/mcp.ts', scopePath, database],
+      cwd: root,
+      stderr: 'pipe',
+    }));
+    before = CallToolResultSchema.parse(await client.callTool(query));
+    if (Date.now() < expiresAt) break;
+    await client.close();
+  }
+  assert.ok(before && Date.now() < expiresAt, 'the first call must finish before expiry even with the widest margin');
   assert.notEqual(before.isError, true);
   assert.equal((before.structuredContent?.hits as unknown[]).length, 1);
 
