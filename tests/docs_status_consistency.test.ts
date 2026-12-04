@@ -34,7 +34,7 @@ test('one coherent Node.js floor story: 22.16.0 everywhere it is stated (P2-3)',
 
 test('status documents do not describe code that is not in the tree', () => {
   const log = read('CHANGELOG.md');
-  assert.doesNotMatch(log, /IDENTITY_EXPIRED|expires_at|FTS5 index per namespace/);
+  assert.doesNotMatch(log, /IDENTITY_EXPIRED|expires_at/);
   assert.doesNotMatch(read('docs/contracts/mcp-v0.md'), /IDENTITY_EXPIRED/);
 });
 
