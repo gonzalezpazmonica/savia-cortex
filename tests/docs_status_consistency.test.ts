@@ -67,3 +67,10 @@ test('the receipt records what the dependency review covered (review P2-2)', () 
 test('the receipt says the two pieces are two successive EC-02 cycles (review P2-3)', () => {
   assert.match(receipt(), /two (successive )?EC-02 cycles, one per PR/i);
 });
+
+test('the receipt reflects that PR #47 merged and only PR #60 awaits review (Codex pre-merge P2)', () => {
+  const text = receipt();
+  assert.match(text, /PR #47[^\n]*merged/i);
+  assert.match(text, /PR #60[^\n]*(still )?(needs|awaits|pending)[^\n]*(independent )?review/i);
+  assert.doesNotMatch(text, /Each still needs an independent review before merge/);
+});
