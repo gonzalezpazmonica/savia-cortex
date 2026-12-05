@@ -51,7 +51,7 @@ Run every `npm run cortex` command in this guide from `~/savia-cortex`.
 
 A Cortex *home* is a folder with three things:
 
-- `scope.json` says who you are (the *principal*) and which collection you work in (the *namespace*). Cortex only shows records from that namespace.
+- `scope.json` says who you are (the *principal*) and which collection you work in (the *namespace*). Cortex only shows records from that namespace. It may also have an optional `expires_at` (UTC with `Z`, for example `"2027-01-31T00:00:00Z"`). From that moment Cortex refuses every tool call and every command with `IDENTITY_EXPIRED`. Claude Code can still list the tools. Without the field the scope never expires. Any other key in `scope.json` is `INVALID_INPUT`, so a misspelled `expires_at` cannot silently disable expiry.
 - `cortex.sqlite` is the database.
 - `mcp.json` describes how to start the MCP server for Claude Code.
 
@@ -315,6 +315,7 @@ The command-line tool prints errors as JSON on standard error, for example `{"er
 |---|---|---|
 | `Usage: cortex <observe\|search\|revoke\|export\|restore> <scope.json> <database>` | An argument is missing. | Pass the operation, the scope file and the database, in that order. |
 | `{"error":"INVALID_INPUT"}` | The JSON is broken, a field is missing or empty, the date is not in UTC with `Z`, or `limit` is outside 1 to 50. | Compare your input with the examples above. |
+| `{"error":"IDENTITY_EXPIRED"}` | `scope.json` has an `expires_at` that has already passed. Claude Code shows the same word as the tool result. | Set a later `expires_at` in UTC with `Z` (for example `"2027-01-31T00:00:00Z"`), or remove the field to have no expiry. |
 | `{"error":"CONFLICT"}` | You reused an idempotency key with different content. | Use a new `idempotency_key` for a new request. |
 | `{"error":"UNAUTHORIZED"}` | The input or the export names a namespace other than the one in `scope.json`. | Remove the `namespace` field from your input, or restore with the scope used for the export. |
 | `{"error":"NOT_FOUND"}` | No record with that `record_id` in this namespace. | Copy the `record_id` from the `observe` answer. |

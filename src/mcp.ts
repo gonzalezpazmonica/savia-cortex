@@ -1,4 +1,3 @@
-import { readFileSync } from 'node:fs';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { Protocol } from '@modelcontextprotocol/sdk/shared/protocol.js';
@@ -6,7 +5,8 @@ import {
   CallToolRequestSchema, ErrorCode, ListToolsRequestSchema, McpError, RequestSchema,
   type CallToolResult, type Tool,
 } from '@modelcontextprotocol/sdk/types.js';
-import { CortexError, scopeFrom, Store } from './store.ts';
+import { isExpired, loadIdentity } from './identity.ts';
+import { CortexError, Store } from './store.ts';
 
 // Accept any tools/call params so that every malformed call reaches the handler
 // and gets the same typed Cortex denial. The handler validates name, task and arguments.
@@ -83,9 +83,21 @@ process.stderr.on('error', () => {});
 
 // The server declares no tasks capability. The SDK answers a task-augmented call
 // with InternalError before any handler runs; report it as invalid arguments instead.
+// An expired identity refuses before any other validation, so a task-augmented call passes
+// through to the handler, which answers IDENTITY_EXPIRED without disclosing anything.
 class CortexServer extends Server {
+  private readonly expired: () => boolean;
+
+  constructor(info: ConstructorParameters<typeof Server>[0], options: ConstructorParameters<typeof Server>[1], expired: () => boolean) {
+    super(info, options);
+    this.expired = expired;
+  }
+
   protected override assertTaskHandlerCapability(method: string): void {
-    if (method === 'tools/call') throw invalidInput();
+    if (method === 'tools/call') {
+      if (this.expired()) return;
+      throw invalidInput();
+    }
     super.assertTaskHandlerCapability(method);
   }
 }
@@ -103,10 +115,11 @@ async function main() {
     return;
   }
 
-  const scope = scopeFrom(JSON.parse(readFileSync(scopePath, 'utf8')));
+  const identity = loadIdentity(scopePath);
+  const {scope} = identity;
   const server = new CortexServer({name: 'savia-cortex', version: '0.1.0-preview'}, {
     capabilities: {tools: {}},
-  });
+  }, () => isExpired(identity));
   const transport = new StdioServerTransport(process.stdin, process.stdout, {maxBufferSize: 256 * 1024});
 
   const store = new Store(databasePath, true);
@@ -123,6 +136,7 @@ async function main() {
   // malformed calls with an untyped InvalidParams that echoes the schema error.
   // Register on Protocol directly; results here are fixed shapes built by result().
   Protocol.prototype.setRequestHandler.call(server, cortexCallSchema, ({params}: {params: Params}) => {
+    if (isExpired(identity)) return {isError: true, content: [{type: 'text', text: 'IDENTITY_EXPIRED'}]};
     const call = params ?? {};
     if (typeof call.name !== 'string' || call.task !== undefined) throw invalidInput();
     if (call.name !== 'cortex_status' && call.name !== 'cortex_search') {

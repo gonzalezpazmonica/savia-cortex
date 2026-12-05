@@ -27,6 +27,10 @@ Promotion, policy mutation, shell, arbitrary SQL, arbitrary file access and arbi
 
 `{schema_version, request_id, status, data, provenance, warnings, receipt_ref}`. Errors are typed and do not reveal the existence of unauthorized objects. Inputs and outputs are bounded and schema validated.
 
+## Identity expiry
+
+The scope file may carry an optional `expires_at` (RFC 3339 UTC with a literal `Z`). Without it the identity does not expire. A malformed value makes the server exit at startup with `INVALID_INPUT`. Any other key in the scope file (anything besides `principal`, `namespace` and `expires_at`, for example a misspelled `expiresAt`) also makes the server exit at startup with `INVALID_INPUT`, so a typo can never leave the identity without expiry. The server checks the clock on every `tools/call`, including unknown tool names. From `expires_at` on, it answers `{"isError": true, "content": [{"type": "text", "text": "IDENTITY_EXPIRED"}]}` and returns no data and does not read the store. Discovery (`tools/list`) keeps answering. The command-line tool refuses the same identity with `{"error":"IDENTITY_EXPIRED"}` before it opens the database.
+
 ## Authorization and integrity
 
 Identity derives from the configured process/client boundary, not a model-supplied principal field. Apply ACL before search and ranking. Writes require an explicit scope, idempotency key and expected version. Tool annotations and prompt text are not enforcement. Client interoperability is `SUPPORTED`, `LIMITED`, `NOT_TESTED` or `BLOCKED` per client/version and is never inferred from protocol compatibility alone.
