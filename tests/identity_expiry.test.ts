@@ -263,9 +263,26 @@ test('the MCP server exits with INVALID_INPUT for a malformed expires_at', t => 
   assert.equal(existsSync(database), false);
 });
 
+function expiryWiringProblems(source: string): string[] {
+  const problems: string[] = [];
+  if (/expired\s*:\s*\(\)\s*=>\s*boolean\s*=\s*\(\)\s*=>\s*false/.test(source)) problems.push('fail-open default');
+  if (/server\.expired\s*=/.test(source)) problems.push('external assignment');
+  if (!/new CortexServer\([^)]*\(\)\s*=>\s*isExpired\(identity\)/s.test(source)) problems.push('not wired');
+  return problems;
+}
+
 test('CortexServer receives its expiry check through the constructor and has no fail-open default', () => {
   const source = readFileSync(join(root, 'src/mcp.ts'), 'utf8');
-  assert.doesNotMatch(source, /expired\s*:\s*\(\)\s*=>\s*boolean\s*=\s*\(\)\s*=>\s*false/);
-  assert.doesNotMatch(source, /server\.expired\s*=/);
-  assert.match(source, /new CortexServer\([^)]*\(\)\s*=>\s*isExpired\(identity\)/s);
+  assert.deepEqual(expiryWiringProblems(source), []);
+});
+
+test('the expiry wiring guard accepts equivalent refactors and still rejects a fail-open check', () => {
+  const source = readFileSync(join(root, 'src/mcp.ts'), 'utf8');
+  const wired = '() => isExpired(identity)';
+  assert.ok(source.includes(wired));
+  const extracted = source.replace(`}, ${wired});`, '}, check);').replace('  const server =', `  const check = ${wired};\n  const server =`);
+  assert.notEqual(extracted, source);
+  assert.deepEqual(expiryWiringProblems(extracted), []);
+  assert.notDeepEqual(expiryWiringProblems(source.replace(`}, ${wired});`, '}, () => false);')), []);
+  assert.notDeepEqual(expiryWiringProblems(source.replace(`}, ${wired});`, '});')), []);
 });
