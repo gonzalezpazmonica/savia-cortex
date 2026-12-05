@@ -86,7 +86,12 @@ process.stderr.on('error', () => {});
 // An expired identity refuses before any other validation, so a task-augmented call passes
 // through to the handler, which answers IDENTITY_EXPIRED without disclosing anything.
 class CortexServer extends Server {
-  expired: () => boolean = () => false;
+  private readonly expired: () => boolean;
+
+  constructor(info: ConstructorParameters<typeof Server>[0], options: ConstructorParameters<typeof Server>[1], expired: () => boolean) {
+    super(info, options);
+    this.expired = expired;
+  }
 
   protected override assertTaskHandlerCapability(method: string): void {
     if (method === 'tools/call') {
@@ -114,8 +119,7 @@ async function main() {
   const {scope} = identity;
   const server = new CortexServer({name: 'savia-cortex', version: '0.1.0-preview'}, {
     capabilities: {tools: {}},
-  });
-  server.expired = () => isExpired(identity);
+  }, () => isExpired(identity));
   const transport = new StdioServerTransport(process.stdin, process.stdout, {maxBufferSize: 256 * 1024});
 
   const store = new Store(databasePath, true);
