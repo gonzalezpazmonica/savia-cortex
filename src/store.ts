@@ -40,7 +40,7 @@ function integer(value: unknown, min: number, max: number): number {
   return value;
 }
 
-function timestamp(value: unknown): string {
+export function timestamp(value: unknown): string {
   const text = bounded(value, 32);
   const m = /^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d{1,3}))?Z$/.exec(text);
   if (!m) throw new CortexError('INVALID_INPUT');

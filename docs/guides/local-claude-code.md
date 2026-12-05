@@ -51,7 +51,7 @@ Run every `npm run cortex` command in this guide from `~/savia-cortex`.
 
 A Cortex *home* is a folder with three things:
 
-- `scope.json` says who you are (the *principal*) and which collection you work in (the *namespace*). Cortex only shows records from that namespace. It may also have an optional `expires_at` (UTC with `Z`, for example `"2027-01-31T00:00:00Z"`). From that moment Cortex refuses every request with `IDENTITY_EXPIRED`. Without the field the scope never expires.
+- `scope.json` says who you are (the *principal*) and which collection you work in (the *namespace*). Cortex only shows records from that namespace. It may also have an optional `expires_at` (UTC with `Z`, for example `"2027-01-31T00:00:00Z"`). From that moment Cortex refuses every tool call and every command with `IDENTITY_EXPIRED`. Claude Code can still list the tools. Without the field the scope never expires.
 - `cortex.sqlite` is the database.
 - `mcp.json` describes how to start the MCP server for Claude Code.
 
