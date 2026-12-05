@@ -267,7 +267,11 @@ function expiryWiringProblems(source: string): string[] {
   const problems: string[] = [];
   if (/expired\s*:\s*\(\)\s*=>\s*boolean\s*=\s*\(\)\s*=>\s*false/.test(source)) problems.push('fail-open default');
   if (/server\.expired\s*=/.test(source)) problems.push('external assignment');
-  if (!/new CortexServer\([^)]*\(\)\s*=>\s*isExpired\(identity\)/s.test(source)) problems.push('not wired');
+  // The third constructor argument must be present and must not be a constant check.
+  if (!/new CortexServer\([\s\S]*?\},\s*[A-Za-z_$(][^;]*\)\s*;/.test(source)) problems.push('no expiry argument');
+  if (/new CortexServer\([\s\S]*?\},\s*\(\)\s*=>\s*(?:false|true)\s*\)/.test(source)) problems.push('constant check');
+  // Whatever is passed must come from isExpired(identity).
+  if (!/=>\s*isExpired\(identity\)/.test(source)) problems.push('not derived from isExpired(identity)');
   return problems;
 }
 
