@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- SC-003 (MCP stdio interface) approved by the owner on 2026-12-02, with its approval receipt. No acceptance scenario is claimed as met.
 - Initial design baseline: execution boundaries, proposed specifications, contracts, roadmap and pull-request workflow.
 - No runtime implementation or gate completion is claimed.
 - Define the v0.1 gates, governed decision revision, reuse strategy and comparative evaluation.
@@ -21,5 +22,8 @@
 - Return typed InvalidParams for malformed, oversized, unknown and task-augmented MCP calls before any storage read.
 - Docs: ADR-003 (SQLite/FTS5 store), the SC-006 approval receipt and the proposed SC-008 spec for MCP proposals.
 - Reject scope identities past their optional `expires_at` in the CLI (`IDENTITY_EXPIRED`) and in MCP tool calls. Document `IDENTITY_EXPIRED` and `expires_at` in the MCP contract and the local guide; pin `expires_at` parsing to the store timestamp rules with a parity test.
+- Add an idempotent `scripts/install_local.sh` and an offline check (`scripts/offline_check.sh`, with strace fallback) for a local Cortex install.
+- `scripts/install_local.sh` now refuses a foreign `mcp.json` and forces mode 0600 on files that already existed; the docs-status guard checks that named scripts exist instead of banning their names.
 - Keep one FTS5 index per namespace, rebuilt from the canonical records table, with isolation and rebuild tests.
 - Answer a read-only search on a base without an index by scanning the namespace with the canonical rule, instead of UNAVAILABLE; close the database and raise a typed `UNAVAILABLE` when the rebuild on open fails.
+- Docs: propose SC-007 annex A1, a source-withdrawal slice without inference. It stays PROPOSED and starts only after G1 closes.
