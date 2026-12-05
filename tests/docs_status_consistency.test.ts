@@ -68,11 +68,14 @@ test('the receipt says the two pieces are two successive EC-02 cycles (review P2
   assert.match(receipt(), /two (successive )?EC-02 cycles, one per PR/i);
 });
 
-test('the receipt reflects that PR #47 merged and only PR #60 awaits review (Codex pre-merge P2)', () => {
+test('the receipt records both EC-02 cycles (#47 and #60) as merged, as dated facts (review P2-H)', () => {
   const text = receipt();
   assert.match(text, /PR #47[^\n]*merged/i);
-  assert.match(text, /PR #60[^\n]*(still )?(needs|awaits|pending)[^\n]*(independent )?review/i);
+  assert.match(text, /PR #60[^\n]*merged/i);
+  assert.doesNotMatch(text, /#60 is still open/i);
+  assert.doesNotMatch(text, /PR #60[^\n]*(still )?(needs|awaits|pending)[^\n]*review/i);
   assert.doesNotMatch(text, /Each still needs an independent review before merge/);
+  assert.match(text, /G1 is not met/);
 });
 
 test('CHANGELOG keeps both the SC-006 receipt line and the SC-003 approval line after merging main (review P2-1)', () => {
@@ -99,7 +102,7 @@ test('the receipt says the 22.16.0 floor is not verified for FTS5 (review P2-C)'
   assert.match(receipt(), /22\.16\.0[^\n]*not (yet )?verified[^\n]*FTS5|FTS5[^\n]*22\.16\.0[^\n]*not (yet )?verified/i);
 });
 
-test('ROADMAP marks G1 as IN PROGRESS once the first EC-02 cycle merged (review P2-G)', () => {
+test('ROADMAP marks G1 as IN PROGRESS once EC-02 cycles merged (review P2-G)', () => {
   const row = read('ROADMAP.md').split('\n').find((l) => l.startsWith('| G1 '));
   assert.ok(row, 'G1 row missing');
   assert.match(row, /IN PROGRESS\s*\|\s*$/);
