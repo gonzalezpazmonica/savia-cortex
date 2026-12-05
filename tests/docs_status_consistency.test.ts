@@ -85,6 +85,13 @@ test('the receipt records both EC-02 cycles (#47 and #60) as merged, as dated fa
   assert.match(text, /G1 is not met/);
 });
 
+test('the receipt links both merges by commit and says the 2026-12-02 grant reference is not recorded (review P2-2)', () => {
+  const text = receipt();
+  assert.match(text, /PR #47[^\n]*`32364d5`/);
+  assert.match(text, /PR #60[^\n]*`552aef6`/);
+  assert.match(text, /grant reference: not recorded/i);
+});
+
 test('CHANGELOG keeps both the SC-006 receipt line and the SC-003 approval line after merging main (review P2-1)', () => {
   const log = read('CHANGELOG.md');
   assert.doesNotMatch(log, /^(<<<<<<<|=======|>>>>>>>)/m);
