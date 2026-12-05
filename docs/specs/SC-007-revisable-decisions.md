@@ -2,6 +2,8 @@
 
 **Status:** PROPOSED · **Dependencies:** SC-005, SC-006, SC-003
 
+A proposed first slice, not approved and gated on G1, is in [annex A1](SC-007-A1-source-withdrawal-slice.md).
+
 ## Records
 
 An episode carries namespace, stable ID, content hash, source reference, source group, classification, purpose and recorded time. A claim version carries its valid interval, recorded time, support and contradiction references, state and predecessor. A candidate stores the exact proposed patch, target base version, evidence refs with versions, policy revision, frozen evaluation ID and expiry. A decision receipt records the selected version, sources, alternatives, unresolved conflict and omissions within the budget. Derived records retain dependency IDs and versions. An unknown date or unknown source independence remains explicit.
