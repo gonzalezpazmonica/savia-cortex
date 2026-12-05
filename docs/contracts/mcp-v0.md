@@ -29,7 +29,7 @@ Promotion, policy mutation, shell, arbitrary SQL, arbitrary file access and arbi
 
 ## Identity expiry
 
-The scope file may carry an optional `expires_at` (RFC 3339 UTC with a literal `Z`). Without it the identity does not expire. A malformed value makes the server exit at startup with `INVALID_INPUT`. The server checks the clock on every `tools/call`, including unknown tool names. From `expires_at` on, it answers `{"isError": true, "content": [{"type": "text", "text": "IDENTITY_EXPIRED"}]}` and returns no data and does not read the store. Discovery (`tools/list`) keeps answering. The command-line tool refuses the same identity with `{"error":"IDENTITY_EXPIRED"}` before it opens the database.
+The scope file may carry an optional `expires_at` (RFC 3339 UTC with a literal `Z`). Without it the identity does not expire. A malformed value makes the server exit at startup with `INVALID_INPUT`. Any other key in the scope file (anything besides `principal`, `namespace` and `expires_at`, for example a misspelled `expiresAt`) also makes the server exit at startup with `INVALID_INPUT`, so a typo can never leave the identity without expiry. The server checks the clock on every `tools/call`, including unknown tool names. From `expires_at` on, it answers `{"isError": true, "content": [{"type": "text", "text": "IDENTITY_EXPIRED"}]}` and returns no data and does not read the store. Discovery (`tools/list`) keeps answering. The command-line tool refuses the same identity with `{"error":"IDENTITY_EXPIRED"}` before it opens the database.
 
 ## Authorization and integrity
 
