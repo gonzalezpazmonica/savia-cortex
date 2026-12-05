@@ -23,3 +23,4 @@
 - Docs: ADR-003 (SQLite/FTS5 store), the SC-006 approval receipt and the proposed SC-008 spec for MCP proposals.
 - Keep one FTS5 index per namespace, rebuilt from the canonical records table, with isolation and rebuild tests.
 - Answer a read-only search on a base without an index by scanning the namespace with the canonical rule, instead of UNAVAILABLE; close the database and raise a typed `UNAVAILABLE` when the rebuild on open fails.
+- Docs: propose SC-007 annex A1, a source-withdrawal slice without inference. It stays PROPOSED and starts only after G1 closes.
