@@ -99,6 +99,13 @@ test('the receipt says the 22.16.0 floor is not verified for FTS5 (review P2-C)'
   assert.match(receipt(), /22\.16\.0[^\n]*not (yet )?verified[^\n]*FTS5|FTS5[^\n]*22\.16\.0[^\n]*not (yet )?verified/i);
 });
 
+test('ROADMAP marks G1 as IN PROGRESS once the first EC-02 cycle merged (review P2-G)', () => {
+  const row = read('ROADMAP.md').split('\n').find((l) => l.startsWith('| G1 '));
+  assert.ok(row, 'G1 row missing');
+  assert.match(row, /IN PROGRESS\s*\|\s*$/);
+  assert.doesNotMatch(row, /NOT STARTED/);
+});
+
 test('ADR-003 says the EC-02 entry conditions are met, not that EC-02 is met (review P2-D)', () => {
   const adr = read('docs/adr/ADR-003-sqlite-fts5-store.md');
   assert.doesNotMatch(adr, /so EC-02 is met/);
