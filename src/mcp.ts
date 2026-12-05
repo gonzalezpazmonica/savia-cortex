@@ -83,9 +83,16 @@ process.stderr.on('error', () => {});
 
 // The server declares no tasks capability. The SDK answers a task-augmented call
 // with InternalError before any handler runs; report it as invalid arguments instead.
+// An expired identity refuses before any other validation, so a task-augmented call passes
+// through to the handler, which answers IDENTITY_EXPIRED without disclosing anything.
 class CortexServer extends Server {
+  expired: () => boolean = () => false;
+
   protected override assertTaskHandlerCapability(method: string): void {
-    if (method === 'tools/call') throw invalidInput();
+    if (method === 'tools/call') {
+      if (this.expired()) return;
+      throw invalidInput();
+    }
     super.assertTaskHandlerCapability(method);
   }
 }
@@ -108,6 +115,7 @@ async function main() {
   const server = new CortexServer({name: 'savia-cortex', version: '0.1.0-preview'}, {
     capabilities: {tools: {}},
   });
+  server.expired = () => isExpired(identity);
   const transport = new StdioServerTransport(process.stdin, process.stdout, {maxBufferSize: 256 * 1024});
 
   const store = new Store(databasePath, true);

@@ -144,8 +144,8 @@ test('the CLI refuses an expired identity without reading or modifying an existi
 
 test('the MCP server checks expiry on every tools/call, not only at launch', {timeout: 30_000}, async t => {
   const dir = workdir(t);
-  const client = new Client({name: 'cortex-identity-test', version: '1.0.0'});
-  t.after(() => client.close());
+  const clients: Client[] = [];
+  t.after(async () => { await Promise.all(clients.map(c => c.close())); });
   const scopePath = join(dir, 'scope.json');
   const database = join(dir, 'store.sqlite');
   const store = new Store(database);
@@ -160,9 +160,13 @@ test('the MCP server checks expiry on every tools/call, not only at launch', {ti
   const query = {name: 'cortex_search', arguments: {query: 'READINESS', limit: 1}};
   let expiresAt = 0;
   let before;
+  let client!: Client;
   for (const margin of [4000, 8000]) {
     expiresAt = Date.now() + margin;
     writeFileSync(scopePath, JSON.stringify({...base, expires_at: new Date(expiresAt).toISOString()}));
+    // A fresh Client per attempt: a closed one is not a supported thing to reconnect (r2 P2-8).
+    client = new Client({name: 'cortex-identity-test', version: '1.0.0'});
+    clients.push(client);
     await client.connect(new StdioClientTransport({
       command: process.execPath,
       args: ['--experimental-strip-types', 'src/mcp.ts', scopePath, database],
@@ -185,6 +189,8 @@ test('the MCP server checks expiry on every tools/call, not only at launch', {ti
     {name: 'cortex_status', arguments: {}},
     {name: 'cortex_search', arguments: {query: 'READINESS', limit: 1, namespace: 'two'}},
     {name: 'no_such_tool', arguments: {}},
+    // Expiry is the first check: a task-augmented call is IDENTITY_EXPIRED, not INVALID_INPUT (r2 P2-9).
+    {name: 'cortex_search', arguments: {query: 'READINESS', limit: 1}, task: {}},
   ]) {
     const after = await client.callTool(call);
     assert.deepEqual(after, expired, call.name);
