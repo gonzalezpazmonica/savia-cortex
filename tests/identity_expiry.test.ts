@@ -267,12 +267,50 @@ function expiryWiringProblems(source: string): string[] {
   const problems: string[] = [];
   if (/expired\s*:\s*\(\)\s*=>\s*boolean\s*=\s*\(\)\s*=>\s*false/.test(source)) problems.push('fail-open default');
   if (/server\.expired\s*=/.test(source)) problems.push('external assignment');
-  // The third constructor argument must be present and must not be a constant check.
-  if (!/new CortexServer\([\s\S]*?\},\s*[A-Za-z_$(][^;]*\)\s*;/.test(source)) problems.push('no expiry argument');
-  if (/new CortexServer\([\s\S]*?\},\s*\(\)\s*=>\s*(?:false|true)\s*\)/.test(source)) problems.push('constant check');
-  // Whatever is passed must come from isExpired(identity).
-  if (!/=>\s*isExpired\(identity\)/.test(source)) problems.push('not derived from isExpired(identity)');
+  // Only the third constructor argument counts; text elsewhere in the file proves nothing.
+  const args = constructorArguments(source, 'new CortexServer(');
+  if (args.length !== 3) {
+    problems.push('no expiry argument');
+    return problems;
+  }
+  let check = args[2];
+  if (/^[A-Za-z_$][\w$]*$/.test(check)) {
+    // A named check is accepted only through its own definition.
+    const definition = new RegExp(`(?:const|let)\\s+${check.replace(/\$/g, '\\$')}\\s*(?::[^=]+)?=\\s*([^;]+);`).exec(source);
+    if (!definition) {
+      problems.push('unresolved expiry argument');
+      return problems;
+    }
+    check = definition[1].trim();
+  }
+  if (/^\(\)\s*=>\s*(?:false|true)$/.test(check)) problems.push('constant check');
+  else if (!/^\(\)\s*=>\s*isExpired\(identity\)$/.test(check)) problems.push('not derived from isExpired(identity)');
   return problems;
+}
+
+// Splits the arguments of the first call that starts with `opening`, honouring nesting.
+function constructorArguments(source: string, opening: string): string[] {
+  const start = source.indexOf(opening);
+  if (start < 0) return [];
+  const args: string[] = [];
+  let depth = 1;
+  let current = '';
+  for (let i = start + opening.length; i < source.length; i++) {
+    const c = source[i];
+    if ('([{'.includes(c)) depth++;
+    else if (')]}'.includes(c)) {
+      depth--;
+      if (depth === 0) {
+        if (current.trim()) args.push(current.trim());
+        return args;
+      }
+    }
+    if (c === ',' && depth === 1) {
+      args.push(current.trim());
+      current = '';
+    } else current += c;
+  }
+  return [];
 }
 
 test('CortexServer receives its expiry check through the constructor and has no fail-open default', () => {
