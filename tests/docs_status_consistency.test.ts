@@ -53,6 +53,12 @@ test('expires_at is validated by the store timestamp validator, not a copy (r1 P
   assert.doesNotMatch(read('src/identity.ts'), /\\d\{4\}-\\d\\d-\\d\\dT/);
 });
 
+test('identity.ts imports timestamp from the store, however a copy would be spelled (r2 P2-10)', () => {
+  const source = read('src/identity.ts');
+  assert.match(source, /import\s*\{[^}]*\btimestamp\b[^}]*\}\s*from\s*'\.\/store\.ts'/);
+  assert.doesNotMatch(source, /\[0-9\]\{4\}|\\d\{4\}|\bDate\.UTC\b/);
+});
+
 test('status documents only name scripts that exist in the tree', () => {
   for (const file of ['CHANGELOG.md', 'docs/guides/local-claude-code.md']) {
     for (const [script] of read(file).matchAll(/scripts\/[\w.-]+\.sh/g)) {
