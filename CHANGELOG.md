@@ -21,6 +21,8 @@
 - Close the MCP store and exit within 2000 ms when the client disconnects, instead of crashing on EPIPE.
 - Return typed InvalidParams for malformed, oversized, unknown and task-augmented MCP calls before any storage read.
 - Docs: ADR-003 (SQLite/FTS5 store), the SC-006 approval receipt and the proposed SC-008 spec for MCP proposals.
+- Add an idempotent `scripts/install_local.sh` and an offline check (`scripts/offline_check.sh`, with strace fallback) for a local Cortex install.
+- `scripts/install_local.sh` now refuses a foreign `mcp.json` and forces mode 0600 on files that already existed; the docs-status guard checks that named scripts exist instead of banning their names.
 - Keep one FTS5 index per namespace, rebuilt from the canonical records table, with isolation and rebuild tests.
 - Answer a read-only search on a base without an index by scanning the namespace with the canonical rule, instead of UNAVAILABLE; close the database and raise a typed `UNAVAILABLE` when the rebuild on open fails.
 - Docs: propose SC-007 annex A1, a source-withdrawal slice without inference. It stays PROPOSED and starts only after G1 closes.
