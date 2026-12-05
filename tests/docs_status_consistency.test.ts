@@ -41,6 +41,18 @@ test('identity expiry is implemented where the status documents say it is (P2-2,
   assert.match(read('docs/guides/local-claude-code.md'), /IDENTITY_EXPIRED/);
 });
 
+test('the guide does not claim expiry refuses discovery, which keeps answering (r1 P2-5)', () => {
+  const guide = read('docs/guides/local-claude-code.md');
+  assert.doesNotMatch(guide, /refuses every request/);
+  assert.match(guide, /refuses every tool call and every command[^\n]*IDENTITY_EXPIRED/);
+});
+
+test('expires_at is validated by the store timestamp validator, not a copy (r1 P2-3)', async () => {
+  const store = await import('../src/store.ts');
+  assert.equal(typeof (store as Record<string, unknown>).timestamp, 'function');
+  assert.doesNotMatch(read('src/identity.ts'), /\\d\{4\}-\\d\\d-\\d\\dT/);
+});
+
 test('status documents only name scripts that exist in the tree', () => {
   for (const file of ['CHANGELOG.md', 'docs/guides/local-claude-code.md']) {
     for (const [script] of read(file).matchAll(/scripts\/[\w.-]+\.sh/g)) {
