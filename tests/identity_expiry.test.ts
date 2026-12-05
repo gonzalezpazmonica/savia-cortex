@@ -282,6 +282,25 @@ test('the MCP server exits with INVALID_INPUT for a malformed expires_at', t => 
   assert.equal(existsSync(database), false);
 });
 
+test('the MCP server exits with INVALID_INPUT for an unknown scope key (r1 P2-16)', t => {
+  const dir = workdir(t);
+  const scopePath = join(dir, 'scope.json');
+  const database = join(dir, 'store.sqlite');
+  writeFileSync(scopePath, JSON.stringify({...base, expiresAt: '2020-01-01T00:00:00Z'}));
+  const run = spawnSync(process.execPath, [
+    '--disable-warning=ExperimentalWarning', '--experimental-strip-types', 'src/mcp.ts', scopePath, database,
+  ], {cwd: root, input: '', encoding: 'utf8', timeout: 10_000});
+  assert.equal(run.status, 1);
+  assert.equal(run.stdout, '');
+  assert.deepEqual(JSON.parse(run.stderr), {error: 'INVALID_INPUT'});
+  assert.equal(existsSync(database), false);
+});
+
+test('the MCP contract states that unknown scope keys are rejected at startup (r1 P2-16)', () => {
+  const contract = readFileSync(join(root, 'docs/contracts/mcp-v0.md'), 'utf8');
+  assert.match(contract, /any other key[^.]*`INVALID_INPUT`/i);
+});
+
 function expiryWiringProblems(source: string): string[] {
   const problems: string[] = [];
   if (/expired\s*:\s*\(\)\s*=>\s*boolean\s*=\s*\(\)\s*=>\s*false/.test(source)) problems.push('fail-open default');
