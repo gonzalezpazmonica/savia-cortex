@@ -66,3 +66,86 @@ test('status documents only name scripts that exist in the tree', () => {
     }
   }
 });
+
+const receipt = () => read('docs/contracts/receipts/SC-006-approval.md');
+
+test('the EC-02 grant names the live PR #60, not the closed #49 (review P1-1)', () => {
+  assert.match(receipt(), /PR #60[^\n]*replac\w+[^\n]*#49/i);
+  assert.doesNotMatch(receipt(), /\(PR #49\)/);
+  const log = read('CHANGELOG.md');
+  assert.match(log, /#60/);
+  assert.doesNotMatch(log, /PR #47 and PR #49/);
+});
+
+test('ROADMAP no longer says the EC-02 dependency review and scope are missing (review P2-1)', () => {
+  assert.doesNotMatch(read('ROADMAP.md'), /still needs the dependency review/);
+});
+
+test('the receipt records what the dependency review covered (review P2-2)', () => {
+  const text = receipt();
+  for (const [what, pattern] of [
+    ['node:sqlite built into Node', /node:sqlite/],
+    ['Node floor from package.json', /22\.16\.0/],
+    ['experimental status', /experimental/i],
+    ['FTS5 compiled into Node SQLite', /FTS5[^\n]*(compiled|bundled|built)/i],
+    ['license', /MIT/],
+  ] as const) assert.match(text, pattern, `receipt does not record: ${what}`);
+});
+
+test('the receipt says the two pieces are two successive EC-02 cycles (review P2-3)', () => {
+  assert.match(receipt(), /two (successive )?EC-02 cycles, one per PR/i);
+});
+
+test('the receipt records both EC-02 cycles (#47 and #60) as merged, as dated facts (review P2-H)', () => {
+  const text = receipt();
+  assert.match(text, /PR #47[^\n]*merged/i);
+  assert.match(text, /PR #60[^\n]*merged/i);
+  assert.doesNotMatch(text, /#60 is still open/i);
+  assert.doesNotMatch(text, /PR #60[^\n]*(still )?(needs|awaits|pending)[^\n]*review/i);
+  assert.doesNotMatch(text, /Each still needs an independent review before merge/);
+  assert.match(text, /G1 is not met/);
+});
+
+test('the receipt links both merges by commit and says the 2026-12-02 grant reference is not recorded (review P2-2)', () => {
+  const text = receipt();
+  assert.match(text, /PR #47[^\n]*`32364d5`/);
+  assert.match(text, /PR #60[^\n]*`552aef6`/);
+  assert.match(text, /grant reference: not recorded/i);
+});
+
+test('CHANGELOG keeps both the SC-006 receipt line and the SC-003 approval line after merging main (review P2-1)', () => {
+  const log = read('CHANGELOG.md');
+  assert.doesNotMatch(log, /^(<<<<<<<|=======|>>>>>>>)/m);
+  assert.match(log, /SC-006 receipt/);
+  assert.match(log, /SC-003 \(MCP stdio interface\) approved/);
+});
+
+test('the receipt does not tie node:sqlite being experimental to --experimental-strip-types (review P2-A)', () => {
+  const text = receipt();
+  assert.doesNotMatch(text, /experimental[^\n]*--experimental-strip-types/i);
+  assert.match(text, /ExperimentalWarning/);
+  assert.match(text, /--disable-warning=ExperimentalWarning/);
+});
+
+test('the receipt states SQLite is public domain, not MIT (review P2-B)', () => {
+  const text = receipt();
+  assert.doesNotMatch(text, /license MIT, as Node/);
+  assert.match(text, /SQLite[^\n]*public domain/i);
+});
+
+test('the receipt says the 22.16.0 floor is not verified for FTS5 (review P2-C)', () => {
+  assert.match(receipt(), /22\.16\.0[^\n]*not (yet )?verified[^\n]*FTS5|FTS5[^\n]*22\.16\.0[^\n]*not (yet )?verified/i);
+});
+
+test('ROADMAP marks G1 as IN PROGRESS once EC-02 cycles merged (review P2-G)', () => {
+  const row = read('ROADMAP.md').split('\n').find((l) => l.startsWith('| G1 '));
+  assert.ok(row, 'G1 row missing');
+  assert.match(row, /IN PROGRESS\s*\|\s*$/);
+  assert.doesNotMatch(row, /NOT STARTED/);
+});
+
+test('ADR-003 says the EC-02 entry conditions are met, not that EC-02 is met (review P2-D)', () => {
+  const adr = read('docs/adr/ADR-003-sqlite-fts5-store.md');
+  assert.doesNotMatch(adr, /so EC-02 is met/);
+  assert.match(adr, /EC-02 entry conditions are met/);
+});

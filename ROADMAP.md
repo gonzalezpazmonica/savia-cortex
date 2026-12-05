@@ -6,12 +6,12 @@ Sequence is controlled by evidence and gates, not calendar dates. Statuses descr
 
 - The SC-005 capability ledger and the FTS5 probes it relies on are merged.
 - Verify the SC-005 acceptance criteria against the merged ledger. SC-005 stays PROPOSED until then.
-- Record the G0 closing review. SC-006 is approved ([receipt](docs/contracts/receipts/SC-006-approval.md)); entry to G1 (EC-02) still needs the dependency review and the implementation scope recorded.
+- Record the G0 closing review. SC-006 is approved ([receipt](docs/contracts/receipts/SC-006-approval.md)); EC-02 entry conditions are met: on 2026-12-02 the owner recorded the dependency review and the implementation scope in the receipt. G1 itself is not met.
 
 | Stage | Outcome | Exit evidence | Status |
 |---|---|---|---|
 | G0 — Mandate and AS-IS | Freeze scope, inventory reusable components, verify licenses and references | Public/private boundary, authority matrix, candidate ledger with pinned revisions, open decisions | IN PROGRESS |
-| G1 — Deterministic core | Installable local service; namespaces, provenance, temporal claims, access checks, lexical retrieval, export/restore | Clean install; reproducible tests; ACL-before-retrieval; revocation and restore evidence; no model or network required | NOT STARTED |
+| G1 — Deterministic core | Installable local service; namespaces, provenance, temporal claims, access checks, lexical retrieval, export/restore | Clean install; reproducible tests; ACL-before-retrieval; revocation and restore evidence; no model or network required | IN PROGRESS |
 | G2 — MCP stdio | Read and proposal tools with versioned schemas and scoped identity | Protocol conformance against a real client; denial, cancellation, limits and error-path evidence | NOT STARTED |
 | G2-CIR — Inference profiles | Optional adapters for eligible subscription or API use, plus offline-degraded behavior | Provider/plan/purpose eligibility evidence; budget, cancellation, quota, swap, no-recursion and no-local-model gates | NOT STARTED |
 | G3 — Integrity and security | Concurrency, migrations, isolation, revocation, backup and threat probes | Adversarial results, restore drill, unresolved risks and explicit limitations | NOT STARTED |
