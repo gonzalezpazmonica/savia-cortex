@@ -290,3 +290,15 @@ test('the expiry wiring guard accepts equivalent refactors and still rejects a f
   assert.notDeepEqual(expiryWiringProblems(source.replace(`}, ${wired});`, '}, () => false);')), []);
   assert.notDeepEqual(expiryWiringProblems(source.replace(`}, ${wired});`, '});')), []);
 });
+
+test('the expiry wiring guard inspects the constructor argument, not the rest of the file', () => {
+  const source = readFileSync(join(root, 'src/mcp.ts'), 'utf8');
+  const wired = '() => isExpired(identity)';
+  // Missing argument while another matching arrow survives elsewhere in the file.
+  const missing = source.replace(`}, ${wired});`, '});') + `\nconst unrelated = ${wired};\n`;
+  assert.notDeepEqual(expiryWiringProblems(missing), []);
+  // A constant check passed through a variable while another matching arrow survives.
+  const viaVariable = source.replace(`}, ${wired});`, '}, check);').replace('  const server =', '  const check = () => false;\n  const server =')
+    + `\nconst unrelated = ${wired};\n`;
+  assert.notDeepEqual(expiryWiringProblems(viaVariable), []);
+});
