@@ -262,3 +262,10 @@ test('the MCP server exits with INVALID_INPUT for a malformed expires_at', t => 
   assert.deepEqual(JSON.parse(run.stderr), {error: 'INVALID_INPUT'});
   assert.equal(existsSync(database), false);
 });
+
+test('CortexServer receives its expiry check through the constructor and has no fail-open default', () => {
+  const source = readFileSync(join(root, 'src/mcp.ts'), 'utf8');
+  assert.doesNotMatch(source, /expired\s*:\s*\(\)\s*=>\s*boolean\s*=\s*\(\)\s*=>\s*false/);
+  assert.doesNotMatch(source, /server\.expired\s*=/);
+  assert.match(source, /new CortexServer\([^)]*\(\)\s*=>\s*isExpired\(identity\)/s);
+});
