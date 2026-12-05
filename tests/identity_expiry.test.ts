@@ -82,6 +82,25 @@ for (const value of malformed) {
   });
 }
 
+// A misspelled key must not silently leave the identity without expiry (r1/r2 P2-6).
+for (const key of ['expiresAt', 'expires-at', 'Expires_At', 'expiry', 'extra']) {
+  test(`a scope file with the unknown key ${JSON.stringify(key)} is INVALID_INPUT, not unexpiring`, () => {
+    assert.throws(() => identityFrom({...base, [key]: '2020-01-01T00:00:00Z'}), {code: 'INVALID_INPUT'});
+  });
+}
+
+test('the CLI refuses a scope file with a misspelled expiry key before touching the database', t => {
+  const dir = workdir(t);
+  const scopePath = join(dir, 'scope.json');
+  const database = join(dir, 'store.sqlite');
+  writeFileSync(scopePath, JSON.stringify({...base, expiresAt: '2020-01-01T00:00:00Z'}));
+  const run = cli(['search', scopePath, database], JSON.stringify({query: 'readiness', limit: 1}));
+  assert.equal(run.status, 1);
+  assert.equal(run.stdout, '');
+  assert.deepEqual(JSON.parse(run.stderr), {error: 'INVALID_INPUT'});
+  assert.equal(existsSync(database), false);
+});
+
 test('the CLI rejects a malformed expires_at with INVALID_INPUT before touching the database', t => {
   const dir = workdir(t);
   const scopePath = join(dir, 'scope.json');
@@ -275,10 +294,16 @@ function expiryWiringProblems(source: string): string[] {
   }
   let check = args[2];
   if (/^[A-Za-z_$][\w$]*$/.test(check)) {
-    // A named check is accepted only through its own definition.
-    const definition = new RegExp(`(?:const|let)\\s+${check.replace(/\$/g, '\\$')}\\s*(?::[^=]+)?=\\s*([^;]+);`).exec(source);
-    if (!definition) {
+    // A named check is accepted only through its own single, never reassigned definition (r2 P2-15).
+    const name = check.replace(/\$/g, '\\$');
+    const declarations = [...source.matchAll(new RegExp(`(?:const|let|var|function)\\s+${name}\\b`, 'g'))];
+    const definition = new RegExp(`const\\s+${name}\\s*(?::[^=]+)?=\\s*([^;]+);`).exec(source);
+    if (!definition || declarations.length !== 1) {
       problems.push('unresolved expiry argument');
+      return problems;
+    }
+    if (new RegExp(`(?<![\\w$.])${name}\\s*=(?!=|>)`).test(source.replace(definition[0], ''))) {
+      problems.push('reassigned expiry argument');
       return problems;
     }
     check = definition[1].trim();
@@ -339,4 +364,16 @@ test('the expiry wiring guard inspects the constructor argument, not the rest of
   const viaVariable = source.replace(`}, ${wired});`, '}, check);').replace('  const server =', '  const check = () => false;\n  const server =')
     + `\nconst unrelated = ${wired};\n`;
   assert.notDeepEqual(expiryWiringProblems(viaVariable), []);
+});
+
+test('the expiry wiring guard resolves the name once and rejects decoys and reassignment (r2 P2-15)', () => {
+  const source = readFileSync(join(root, 'src/mcp.ts'), 'utf8');
+  const wired = '() => isExpired(identity)';
+  const named = source.replace(`}, ${wired});`, '}, check);');
+  // Decoy: a module-level honest `check` while the one passed to the constructor is constant.
+  const decoy = `const check = ${wired};\n` + named.replace('  const server =', '  const check = () => false;\n  const server =');
+  assert.notDeepEqual(expiryWiringProblems(decoy), []);
+  // Reassignment after an honest definition.
+  const reassigned = named.replace('  const server =', `  let check = ${wired};\n  check = () => false;\n  const server =`);
+  assert.notDeepEqual(expiryWiringProblems(reassigned), []);
 });

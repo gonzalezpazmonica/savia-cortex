@@ -1,5 +1,7 @@
 import { readFileSync } from 'node:fs';
-import { object, scopeFrom, timestamp } from './store.ts';
+import { CortexError, object, scopeFrom, timestamp } from './store.ts';
+
+const KEYS = ['principal', 'namespace', 'expires_at'];
 
 export type Identity = {
   scope: ReturnType<typeof scopeFrom>;
@@ -16,6 +18,10 @@ function utcInstant(value: unknown): number {
 
 export function identityFrom(value: unknown): Identity {
   const config = object(value);
+  // An unknown key (for example a misspelled expires_at) must not leave the identity unexpiring.
+  for (const key of Object.keys(config)) {
+    if (!KEYS.includes(key)) throw new CortexError('INVALID_INPUT');
+  }
   const scope = scopeFrom(config);
   return {scope, expiresAt: Object.hasOwn(config, 'expires_at') ? utcInstant(config.expires_at) : null};
 }
