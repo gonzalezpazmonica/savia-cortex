@@ -29,3 +29,4 @@
 - Answer a read-only search on a base without an index by scanning the namespace with the canonical rule, instead of UNAVAILABLE; close the database and raise a typed `UNAVAILABLE` when the rebuild on open fails.
 - Add a deterministic power analysis for the v0.1 comparative evaluation (`scripts/power_v01.ts`, `docs/research/v0.1-power-analysis.md`), checked byte for byte by a test.
 - Docs: propose SC-007 annex A1, a source-withdrawal slice without inference. It stays PROPOSED and starts only after G1 closes.
+- Add `docs/research/adversarial-case-conformance.md`, a documentation-only table that crosses 20 adversarial cases from an external proposal of the operator (2026-12-07) with the SC-006, SC-007, annex A1, SC-004, SC-002 and v0.1 criteria. It records 8 covered, 8 partial and 4 gaps, and lists proposals for after G1. No spec or criterion changes.
