@@ -1,6 +1,6 @@
 # Cortex: una memoria capaz de rectificar
 
-**Tesis de investigación v0.1 · 5 de diciembre de 2026 · Propuesta para Savia Cortex y Savia Labs**  
+**Tesis de investigación v0.1 · 5 de diciembre de 2026 · Propuesta para Savia Cortex y Savia Labs**
 **Estado:** investigación formulada. Experimentos por prerregistrar; ningún resultado ni cambio de política. Ruta propuesta: `docs/research/cognitive-process-simulation.md` en Cortex.
 
 ## Resumen
@@ -94,4 +94,3 @@ H2–H4 son cartera, no trabajo encargado. H1 es la única candidata al primer e
 Abrir la línea de investigación, no cuatro líneas de implementación. La primera entrega de desarrollo, si se autoriza tras G1, sería **un caso reproducible de rectificación por afirmación** dentro de A1 y una comparación honesta con Markdown. Sin EEG, sin simular sentimientos, sin autoconceder permisos, sin nueva dependencia, sin tocar CI obligatoria y sin sacar a Savia Claude Linux de la cola de fusiones.
 
 La pregunta que decide el futuro de esta línea es concreta: **cuando cambia lo que sabemos, ¿puede Cortex cambiar de criterio sin olvidar lo que sigue siendo válido ni exigirte que reconstruyas el porqué?** Si no puede demostrarlo, más memoria o una respuesta más convincente no son avances suficientes.
-
