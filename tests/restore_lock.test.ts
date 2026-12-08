@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { type ChildProcess, spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
+import * as lockModule from '../src/restore_lock.ts';
 import { CortexError, Store } from '../src/store.ts';
 
 // Restore takes an exclusive lock of the store for as long as it runs (decision of
@@ -181,4 +182,44 @@ test('CORTEX_RESTORE_WAIT_MS must be a positive integer', {timeout: 30_000}, t =
     const run = cliRun(h, 'observe', observation, {CORTEX_RESTORE_WAIT_MS: bad});
     assert.deepEqual(JSON.parse(run.stderr), {error: 'INVALID_INPUT'}, `value ${JSON.stringify(bad)}`);
   }
+});
+
+function deadPid(): string {
+  return spawnSync(process.execPath, ['-e', 'process.stdout.write(String(process.pid))'], {encoding: 'utf8'}).stdout;
+}
+
+test('retiring an orphan lock never removes a live lock that replaced it in between (review r1 P2-2)', {timeout: 30_000}, t => {
+  const h = setup(t);
+  const lock = lockOf(h.database);
+  writeFileSync(lock, `${deadPid()}\n`);
+  // Another waiter retires the orphan and takes the lock between our read and our rename.
+  const cleared = lockModule.clearIfStale(lock, () => {
+    unlinkSync(lock);
+    writeFileSync(lock, `${process.pid}\n`);
+  });
+  assert.equal(cleared, false, 'a live lock is present, so the lock is not gone');
+  assert.equal(readFileSync(lock, 'utf8').trim(), String(process.pid), 'the live lock is still in place');
+  assert.deepEqual(readdirSync(h.dir).filter(name => name.includes('.stale-')), [], 'no grave is left behind');
+});
+
+test('an empty lock older than the grace period is retired instead of blocking the store (review r1 P2-3)', {timeout: 30_000}, t => {
+  const h = setup(t);
+  new Store(h.database).close();
+  const lock = lockOf(h.database);
+  // A restore killed between creating the lock and writing its pid.
+  writeFileSync(lock, '');
+  const old = new Date(Date.now() - 3_600_000);
+  utimesSync(lock, old, old);
+  const run = cliRun(h, 'observe', observation, {CORTEX_RESTORE_WAIT_MS: '2000'});
+  assert.equal(run.status, 0, run.stderr);
+  assert.equal(existsSync(lock), false);
+});
+
+test('a fresh empty lock is still an owner between create and write, and is waited for', {timeout: 30_000}, t => {
+  const h = setup(t);
+  new Store(h.database).close();
+  writeFileSync(lockOf(h.database), '');
+  assert.throws(() => new Store(h.database, false, undefined, undefined, {restoreWaitMs: 200}),
+    {code: 'RESTORE_IN_PROGRESS'});
+  assert.equal(existsSync(lockOf(h.database)), true);
 });

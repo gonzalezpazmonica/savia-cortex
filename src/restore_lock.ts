@@ -50,7 +50,7 @@ function alive(pid: number): boolean {
 }
 
 // Removes the lock when its owner is gone. Returns true when the lock is absent afterwards.
-function clearIfStale(lock: string): boolean {
+export function clearIfStale(lock: string): boolean {
   const pid = ownerOf(lock);
   // Unreadable or half-written content: the owner is between create and write; not stale.
   if (pid === undefined) return ownerExists(lock) === false;

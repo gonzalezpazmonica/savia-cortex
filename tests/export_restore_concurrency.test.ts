@@ -7,7 +7,10 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
-import { BUSY_TIMEOUT_MS, Store } from '../src/store.ts';
+import { Store } from '../src/store.ts';
+import {
+  CHILD_TIMEOUT_MS, EXPORT_RACE_TIMEOUT_MS, RACE_ROUNDS, RACE_TIMEOUT_MS, roundBudget, STARTUP_MS,
+} from './race_budget.ts';
 
 // Races between real CLI processes on one SQLite file for restore and export.
 // Concurrent observe/revoke writers alone are covered by concurrent_writes.test.ts.
@@ -17,17 +20,6 @@ type Job = { database: string; command: string; input: unknown; after?: number }
 type Row = Record<string, unknown>;
 
 const one = {principal: 'fixture', namespace: 'one'};
-// Node needs a moment to boot and block on stdin in src/cli.ts; every child of
-// a race is spawned first and the stdins are then released together.
-const STARTUP_MS = 1200;
-// Worst case of one round: boot, then a writer that makes the last process wait the whole
-// busy_timeout, plus slack for the commits themselves.
-const SLACK_MS = 2000;
-const roundBudget = STARTUP_MS + BUSY_TIMEOUT_MS + SLACK_MS;
-const CHILD_TIMEOUT_MS = roundBudget + 3000;
-const RACE_ROUNDS = 3;
-const RACE_TIMEOUT_MS = RACE_ROUNDS * roundBudget + 3000;
-
 function sha(value: unknown): string {
   return createHash('sha256').update(JSON.stringify(value)).digest('hex');
 }
@@ -218,7 +210,7 @@ test('restore racing observe on an empty store: either order, never a partial bu
   h.noOrphans();
 });
 
-test('export racing revokes yields self-consistent bundles and touches no other namespace', {timeout: 20_000}, async t => {
+test('export racing revokes yields self-consistent bundles and touches no other namespace', {timeout: EXPORT_RACE_TIMEOUT_MS}, async t => {
   const h = harness(t);
   const SIZE = 40, REVOKERS = 16, EXPORTERS = 8, ROUNDS = 2;
   for (let round = 0; round < ROUNDS; round++) {
