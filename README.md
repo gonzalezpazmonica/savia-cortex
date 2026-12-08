@@ -82,6 +82,11 @@ python3 scripts/validate_repo.py
 
 The pull request workflow checks the description, changelog and proposed merge. A second workflow checks the default branch after integration. These checks cover the repository artifacts available today. Runtime acceptance belongs to the corresponding implementation slices.
 
+### Operating notes for the CLI
+
+- When another process holds the database write lock, a command waits up to 10 seconds and then fails with `{"error":"UNAVAILABLE"}`. It never retries without a limit and never reports success for a command that did not run.
+- `CORTEX_DIAGNOSE=1` is optional and off by default. When set, an unexpected `UNAVAILABLE` adds a second stderr line `{"cause":{...}}` with the original SQLite or Node.js error. That line can expose internal messages, so enable it only while diagnosing.
+
 ## Documentation
 
 | If you want to understand… | Start here |

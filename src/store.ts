@@ -14,6 +14,16 @@ type Command = 'observe' | 'search' | 'revoke' | 'export' | 'restore';
 const MAX_BUNDLE_RECORDS = 4096;
 export const MAX_BUNDLE_BYTES = 8 * 1024 * 1024;
 
+// How long a connection waits for another process's write lock before failing with
+// UNAVAILABLE (cause SQLITE_BUSY). A restore holds the lock for several back-to-back commits
+// (schema, then data) and each commit is bound by fsync, so on a slow or shared disk the sum
+// outlasted the old 3 s and a racing observe failed (CI run 48041144262). The wait stays
+// bounded: it never retries forever and never turns the failure into a success.
+export const BUSY_TIMEOUT_MS = 10_000;
+// A read-only store belongs to the MCP server, whose single thread cannot answer anything
+// else while it waits, so it keeps the shorter wait (tests/mcp_live_visibility.test.ts).
+export const READ_BUSY_TIMEOUT_MS = 3_000;
+
 export class CortexError extends Error {
   readonly code: string;
   // Optional human-readable explanation. Only startup failures that the operator can fix
@@ -94,15 +104,16 @@ export class Store {
   // if the GC ran mid-export.
   private exportRows?: StatementSync;
 
-  constructor(path: string, readOnly = false, runtimeProblem: () => string | undefined = fts5Problem) {
+  constructor(path: string, readOnly = false, runtimeProblem: () => string | undefined = fts5Problem,
+              busyTimeoutMs = readOnly ? READ_BUSY_TIMEOUT_MS : BUSY_TIMEOUT_MS) {
     // Fail closed before the caller's database file is opened or created.
     const problem = runtimeProblem();
     if (problem !== undefined) throw new CortexError('UNAVAILABLE', problem);
     this.readOnly = readOnly;
     this.db = new DatabaseSync(path, {readOnly});
-    this.db.exec('PRAGMA busy_timeout = 3000');
+    this.db.exec(`PRAGMA busy_timeout = ${Math.trunc(busyTimeoutMs)}`);
     try {
-      fts.assertFts5(this.db, () => new CortexError('UNAVAILABLE'));
+      fts.assertFts5(this.db, cause => new CortexError('UNAVAILABLE', undefined, cause));
       if (readOnly) {
         this.db.prepare('SELECT namespace,id,version,source_ref,observed_at,recorded_at,text,withdrawn_at FROM records LIMIT 0');
         return;

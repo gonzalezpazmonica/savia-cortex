@@ -73,9 +73,9 @@ test('with CORTEX_DIAGNOSE=1 an unexpected failure also names its original cause
 });
 
 test('with CORTEX_DIAGNOSE=1 an expected CortexError adds nothing', t => {
-  const {scope} = setup(t);
+  const {dir, scope} = setup(t);
   const run = spawnSync(process.execPath, [
-    '--disable-warning=ExperimentalWarning', '--experimental-strip-types', cli, 'observe', scope, join(tmpdir(), 'unused.sqlite'),
+    '--disable-warning=ExperimentalWarning', '--experimental-strip-types', cli, 'observe', scope, join(dir, 'unused.sqlite'),
   ], {input: '{"not":"an observation"}', encoding: 'utf8', env: {...process.env, CORTEX_DIAGNOSE: '1'}, timeout: 15_000});
   assert.equal(run.status, 1);
   assert.equal(run.stderr.split('\n').length, 2, run.stderr);

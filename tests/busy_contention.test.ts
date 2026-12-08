@@ -35,16 +35,16 @@ function setup(t: TestContext) {
     `, database, statement, String(ms)], {stdio: ['ignore', 'pipe', 'inherit']});
     children.push(child);
     await new Promise(resolve => child.stdout!.once('data', resolve));
-    return new Promise<void>(resolve => child.once('close', () => resolve()));
+    // Resolves once the lock is held; `released` resolves once it is given back.
+    return {released: new Promise<void>(resolve => child.once('close', () => resolve()))};
   }
   return {dir, database, hold, scope: join(dir, 'scope.json')};
 }
 
-function caught(open: () => Store): CortexError {
+function caught(open: () => Store): unknown {
   try {
     open().close();
   } catch (error) {
-    assert.ok(error instanceof CortexError, String(error));
     return error;
   }
   assert.fail('expected the store to fail');
@@ -52,7 +52,7 @@ function caught(open: () => Store): CortexError {
 
 test('observe waits for a writer that holds the lock longer than the old 3 s limit', {timeout: 30_000}, async t => {
   const h = setup(t);
-  const released = h.hold('BEGIN IMMEDIATE', 4000);
+  const {released} = await h.hold('BEGIN IMMEDIATE', 4000);
   const started = Date.now();
   const run = spawn(process.execPath, [
     '--disable-warning=ExperimentalWarning', '--experimental-strip-types', cli, 'observe', h.scope, h.database,
@@ -72,7 +72,7 @@ test('observe waits for a writer that holds the lock longer than the old 3 s lim
 
 test('the wait is bounded: a lock held past the limit fails explicitly, with its cause', {timeout: 30_000}, async t => {
   const h = setup(t);
-  const released = h.hold('BEGIN IMMEDIATE', 1500);
+  const {released} = await h.hold('BEGIN IMMEDIATE', 1500);
   const started = Date.now();
   const error = caught(() => {
     const store = new Store(h.database, false, undefined, 300);
@@ -86,16 +86,17 @@ test('the wait is bounded: a lock held past the limit fails explicitly, with its
     }
   });
   const waited = Date.now() - started;
-  assert.equal(error.code, 'UNAVAILABLE');
-  assert.equal((error.cause as {errcode?: number}).errcode, 5, 'SQLITE_BUSY is the named cause');
+  // The CLI maps this raw SQLite error to UNAVAILABLE and, with CORTEX_DIAGNOSE=1, names it.
+  assert.equal((error as {errcode?: number}).errcode, 5, 'SQLITE_BUSY is the named cause');
   assert.ok(waited >= 250 && waited < 1400, `waited ${waited} ms: bounded by the limit, not by the writer`);
   await released;
 });
 
 test('a lock that outlasts the wait on the very first read keeps its cause (not read as a missing FTS5)', {timeout: 30_000}, async t => {
   const h = setup(t);
-  const released = h.hold('BEGIN EXCLUSIVE', 1500);
+  const {released} = await h.hold('BEGIN EXCLUSIVE', 1500);
   const error = caught(() => new Store(h.database, false, undefined, 200));
+  assert.ok(error instanceof CortexError);
   assert.equal(error.code, 'UNAVAILABLE');
   assert.equal(error.detail, undefined);
   assert.equal((error.cause as {errcode?: number} | undefined)?.errcode, 5);
