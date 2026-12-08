@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { DatabaseSync, type StatementSync } from 'node:sqlite';
 import * as fts from './fts.ts';
+import { fts5Problem } from './runtime.ts';
 
 type Dict = Record<string, unknown>;
 type Scope = { principal: string; namespace: string };
@@ -15,9 +16,13 @@ export const MAX_BUNDLE_BYTES = 8 * 1024 * 1024;
 
 export class CortexError extends Error {
   readonly code: string;
-  constructor(code: string) {
+  // Optional human-readable explanation. Only startup failures that the operator can fix
+  // carry one; it never contains caller data.
+  readonly detail?: string;
+  constructor(code: string, detail?: string) {
     super(code);
     this.code = code;
+    this.detail = detail;
   }
 }
 
@@ -87,7 +92,10 @@ export class Store {
   // if the GC ran mid-export.
   private exportRows?: StatementSync;
 
-  constructor(path: string, readOnly = false) {
+  constructor(path: string, readOnly = false, runtimeProblem: () => string | undefined = fts5Problem) {
+    // Fail closed before the caller's database file is opened or created.
+    const problem = runtimeProblem();
+    if (problem !== undefined) throw new CortexError('UNAVAILABLE', problem);
     this.readOnly = readOnly;
     this.db = new DatabaseSync(path, {readOnly});
     this.db.exec('PRAGMA busy_timeout = 3000');

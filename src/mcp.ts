@@ -102,8 +102,8 @@ class CortexServer extends Server {
   }
 }
 
-function diagnostic(code: string) {
-  process.stderr.write(JSON.stringify({error: code}) + '\n');
+function diagnostic(code: string, detail?: string) {
+  process.stderr.write(JSON.stringify(detail === undefined ? {error: code} : {error: code, detail}) + '\n');
 }
 
 async function main() {
@@ -188,6 +188,7 @@ async function main() {
 
 main().catch(error => {
   diagnostic(error instanceof CortexError ? error.code :
-    error instanceof SyntaxError ? 'INVALID_INPUT' : 'UNAVAILABLE');
+    error instanceof SyntaxError ? 'INVALID_INPUT' : 'UNAVAILABLE',
+  error instanceof CortexError ? error.detail : undefined);
   process.exitCode = 1;
 });

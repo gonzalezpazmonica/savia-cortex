@@ -40,6 +40,7 @@ async function main() {
 main().catch(error => {
   const code = error instanceof CortexError ? error.code :
     error instanceof SyntaxError || error instanceof TypeError ? 'INVALID_INPUT' : 'UNAVAILABLE';
-  process.stderr.write(JSON.stringify({error: code}) + '\n');
+  const detail = error instanceof CortexError ? error.detail : undefined;
+  process.stderr.write(JSON.stringify(detail === undefined ? {error: code} : {error: code, detail}) + '\n');
   process.exitCode = 1;
 });
