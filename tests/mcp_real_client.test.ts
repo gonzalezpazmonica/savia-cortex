@@ -158,7 +158,6 @@ test('A5: stdout holds only protocol frames, checked on the bytes the server wro
     const run = await teedClient(log, scopePath, database, ...method);
     const refused = index >= 3;
     assert.equal(run.code, refused ? 1 : 0, run.stderr);
-    assert.match(run.stderr, /v1 is deprecated/, 'the client banner goes to stderr');
     if (!refused) {
       JSON.parse(run.stdout); // throws if the client's stdout holds anything but one document
       assert.ok(run.stdout.trimStart().startsWith('{'), 'no banner or log line before the document');
@@ -186,6 +185,16 @@ test('A5: stdout holds only protocol frames, checked on the bytes the server wro
   }
   assert.equal(seen.size, 1, 'one client identity across the runs');
   t.diagnostic(`client identity seen by the server: ${[...seen][0]}`);
+});
+
+// Isolated on purpose: this pins a third-party message, not server behavior. If a patch release rewords it,
+// only this test breaks, and the fix is to update the pattern here.
+test('the pinned v1 client announces its deprecation on stderr, never on stdout', {timeout: 60_000}, async t => {
+  const {scopePath, database} = fixture(t);
+  const run = await client(scopePath, database, '--method', 'tools/list');
+  assert.equal(run.code, 0, run.stderr);
+  assert.match(run.stderr, /v1 is deprecated/);
+  assert.doesNotMatch(run.stdout, /deprecated/);
 });
 
 test('the client reads the store read-only: a session leaves the database bytes unchanged', {timeout: 60_000}, async t => {
@@ -229,6 +238,6 @@ test('the G2 plan no longer calls the inspector a client that is not the server\
 
 test('the client banner is checked on its own, so a patch release that rewords it does not break the A5 test (review P2-5)', () => {
   const source = readFileSync(join(root, 'tests', 'mcp_real_client.test.ts'), 'utf8');
-  const a5 = source.slice(source.indexOf("test('A5:"), source.indexOf("test('the client reads the store read-only"));
+  const a5 = source.slice(source.indexOf("test('A5:"), source.indexOf('// Isolated on purpose'));
   assert.doesNotMatch(a5, /deprecated/, 'the A5 test must not depend on the banner text');
 });
