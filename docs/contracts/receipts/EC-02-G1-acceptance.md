@@ -85,6 +85,30 @@ Misses and failures: none of the six criteria failed. Criterion 4 rests on the r
 7. A first draft of my observation script failed on a quoting error and was fixed and rerun; the results above are from the successful run. No test or source file was changed.
 8. Branch: a scratch branch was created by mistake at the start and deleted before any commit. The work is on the branch named above.
 
+## Re-run
+
+Cycle EC-02, fourth task, closing Deviations 3 and 4. Run on 2026-12-08, from 08:40:10Z, on branch `agent/test-20261208-cortex-guion-g1` at commit `5ac3c1b64c373c4b4f3f559fa279a5b418e0ed47` (worktree clean), Linux x86_64, Node v22.23.3. Paid calls: 0. Fixtures: synthetic only. This section changes none of the earlier observations. Deviations 3 and 4 above stay as written, as the record of what was seen at `879a6fd`.
+
+| # | What | Observed |
+|---|---|---|
+| R1 | Full SC-006 scenario inside `unshare --user --net sh -c '<canary>; node scripts/sc006_scenario.ts <empty dir>'`, in this worktree | Inside: uid 65534, interfaces: `lo` only. Canary `net.connect(80, "1.1.1.1")`: `ENETUNREACH`. Scenario exit 0, `result: PASS`, `commit` `5ac3c1b64c373c4b4f3f559fa279a5b418e0ed47`, `worktree_clean: true`. 12 steps PASS, 0 `NOT_RUN`, 0 FAIL |
+| R2 | The `index_rebuild` step inside R1 | Before: index rows alpha 0, beta 1. After deleting both index tables from the database file: no index table for either namespace. After the next CLI search (write open rebuilds from records): alpha 0, beta 1 rows. The four searches (limit 50, both scopes) before and after are identical. Alpha: 0 hits (revoked record stays out). Beta: exactly its own record id |
+| R3 | `bash scripts/offline_check.sh` (auto) on this host | exit 2, nothing run: `FAIL CLOSED: the namespace probe 'unshare --user --net --map-current-user -- true' failed ...`, and a hint that `CORTEX_OFFLINE_MODE=strace` runs the weaker path. This is the host that denies the mapped variant (Deviation 4), so the script now stops instead of silently using strace |
+| R4 | `CORTEX_OFFLINE_MODE=strace bash scripts/offline_check.sh` | exit 0. Output says `mode 2 (strace), WEAKER than mode 1`, `0 IPv4/IPv6 network call(s)`, and `PASS (weaker path) ... network attempts are detected, not denied, so this is not a namespace-isolated result` |
+| R5 | `npm ci --ignore-scripts && npm test`, `python3 scripts/validate_repo.py`, `python3 scripts/pr_plan.py --base origin/main --body-file <draft>` | recorded in the PR hand-off, not repeated here |
+
+What changed in the code:
+
+- Deviation 3: `scripts/sc006_scenario.ts` now runs `index_rebuild` for real (delete, rebuild from the store, compare). `tests/sc006_acceptance.test.ts` asserts it is PASS with the observed index counts, and that no step is `NOT_RUN`. I did not add a `PASS_WITH_GAPS` result: no step is `NOT_RUN` any more, and the first proposal for it is left open.
+- Deviation 4: `scripts/offline_check.sh` in auto mode fails closed (exit 2) when the `--map-current-user` probe fails. It does not fall back to the unmapped namespace, because `scripts/test_offline.sh` itself needs the mapped variant. The unmapped run is done by hand (R1). Strace mode only runs when requested and says in its output that it is weaker. `tests/offline_check_probe.test.ts` covers both with a stub `unshare`.
+
+Failures and misses recorded:
+
+- The new tests were committed failing first (commit "tests en rojo"): 3 of 3 failed as expected.
+- After the scenario change, `tests/sc006_acceptance.test.ts` failed with `32 CLI commands exceed the outer guard`. The guard `MAX_CLI_COMMANDS` was raised from 28 to 32. The scenario itself was PASS.
+- The first full run of `npm test` had 1 failure of 318: my own strace-wording test expected `not deny` while the script said `not denied`. The test was fixed to match the output.
+- The namespace mode of `offline_check.sh` still cannot pass on this host (R3), by design. It was not run end to end through `test_offline.sh` here, so that path has no new observation. Linux ARM64 stays unverified.
+
 ## Proposal
 
 All six SC-006 acceptance criteria were observed as met on `879a6fd`, on Linux x86_64, with one point: criterion 4 rests on the reproducible tests, because the recorded scenario step `index_rebuild` is `NOT_RUN`. Criterion 1 was met in a real network namespace (step 8) and by strace. **I propose that G1 can be considered met** if the owner accepts that point. The alternative is to hold G1 until the proposed scenario fix (Deviation 3) runs. The decision is the owner's. This receipt does not change the status of G1, the ROADMAP or the SC-006 approval receipt (which still says "G1 is not met").

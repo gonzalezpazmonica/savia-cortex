@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Close the G1 acceptance deviations 3 and 4: the SC-006 scenario's `index_rebuild` step now runs (delete the indexes, rebuild from the store, same results, namespaces still filtered), and `scripts/offline_check.sh` fails closed when the `--map-current-user` namespace probe is denied, naming the weaker strace path as an explicit opt-in that says it is weaker. The receipt gains a "Re-run" section with the full scenario inside `unshare --user --net` (12 steps PASS).
 - Record the EC-02 G1 acceptance run in `docs/contracts/receipts/EC-02-G1-acceptance.md`: install, offline run in a real network namespace (`unshare --user --net`) and under strace, 311 passing tests, namespace filtering, revocation and restore on `879a6fd` (x86_64). It proposes G1 as met, with one point (criterion 4 rests on the reproducible tests); the owner decides, and no status changes. `tests/g1_acceptance_receipt.test.ts` keeps the receipt from claiming what was not observed.
 - Record the owner's 2026-12-02 decision in the SC-006 receipt: SQLite with FTS5 accepted as the G1 dependency, and the implementation scope (PR #47 and PR #60, which replaces the closed PR #49) authorized; both EC-02 cycles (#47 on 2026-12-04, #60 on 2026-12-05) are merged. EC-02 entry conditions are met; G1 is not.
 - SC-003 (MCP stdio interface) approved by the owner on 2026-12-02, with its approval receipt. No acceptance scenario is claimed as met.
