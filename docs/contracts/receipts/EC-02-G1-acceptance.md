@@ -117,7 +117,7 @@ Failures and misses recorded:
 
 Added to close the review finding that criterion 1 had no evidence on a single commit. This section is the current evidence for criterion 1. The earlier sections (steps 1 to 8 at `879a6fd`, the Re-run at `5ac3c1b`) stay as history.
 
-**Tested commit: `5a74c8035a38fdedab029c6637b45df333868e2d`.** This receipt cannot cite its own commit. The commit that adds this section has `5a74c80` as its parent, and the only change after the tested tree is this receipt file (this section and two "History" notes). No script, source or test file changed after the run.
+**Tested commit: `5a74c8035a38fdedab029c6637b45df333868e2d`.** This receipt cannot cite its own commit. The commits after the tested tree (`5a74c80`) change only this receipt, `CHANGELOG.md` and `tests/g1_acceptance_receipt.test.ts` (3 tests that read this receipt). No script or `src/` file changed after the run: `git diff 5a74c80 HEAD -- scripts src` is empty. At HEAD `npm test` runs 321 tests: the 318 of the tested tree plus those 3.
 
 - Date: 2026-12-08, from 09:27:58Z to 09:28:43Z. Linux x86_64, Node v22.23.3, SQLite 3.51.3. Paid calls: 0. Fixtures: synthetic only.
 - Setup: a fresh `git clone --no-hardlinks` of this worktree into a new temporary directory, `git checkout --detach 5a74c80`. Worktree clean, no `node_modules`. Every command below ran in that clone, in order.
