@@ -1,6 +1,6 @@
 # G2 grant — decision packet for the owner
 
-**Status:** for decision. Nothing here is decided. Every recommendation is a proposal to accept or reject in an interactive question.
+**Status:** DECIDED on 2026-12-08 by interactive question; see the [EC-04 grant receipt](../contracts/receipts/EC-04-grant.md). Decision 1 option A, decision 2 option B (license permitting), decision 3 as recommended, decision 4 with grant reference "not recorded". The text below is the packet as it was put to the operator.
 
 You are asked what the grant for [EC-04](../contracts/cycles.md#ec-04--g2-mcp-stdio) authorizes. The slices are in the [G2 plan](g2-mcp-stdio.md).
 

@@ -95,8 +95,9 @@ node_bin=$(node -p process.execPath) || exit 1
 ' "$version" || exit 1
 
 if [[ ! -d node_modules ]]; then
-  say "node_modules is missing; running npm ci --ignore-scripts."
-  npm ci --ignore-scripts --no-audit --no-fund >&2
+  say "node_modules is missing; running npm ci --ignore-scripts --omit=dev."
+  # Development dependencies (test tools such as the MCP inspector) are not part of a user install.
+  npm ci --ignore-scripts --omit=dev --no-audit --no-fund >&2
 fi
 
 # Validate the scope before touching the file system.
