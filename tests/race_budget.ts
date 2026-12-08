@@ -1,3 +1,4 @@
+import { RESTORE_WAIT_MS } from '../src/restore_lock.ts';
 import { BUSY_TIMEOUT_MS } from '../src/store.ts';
 
 // Time budget of the CLI race tests. Kept in one module so a test can check that it covers
@@ -5,11 +6,12 @@ import { BUSY_TIMEOUT_MS } from '../src/store.ts';
 // Node needs a moment to boot and block on stdin in src/cli.ts.
 export const STARTUP_MS = 1200;
 export const SLACK_MS = 2000;
-// Worst case of one round: boot, then a writer that makes the last process wait the whole
-// busy_timeout, plus slack for the commits themselves.
-export const roundBudget = STARTUP_MS + BUSY_TIMEOUT_MS + SLACK_MS;
+// Worst case of one round: boot, a wait for the restore lock when the store opens and again
+// before BEGIN IMMEDIATE, then the whole busy_timeout in the window those waits cannot close,
+// plus slack for the commits themselves.
+export const roundBudget = STARTUP_MS + 2 * RESTORE_WAIT_MS + BUSY_TIMEOUT_MS + SLACK_MS;
 export const CHILD_TIMEOUT_MS = roundBudget + 3000;
 export const RACE_ROUNDS = 3;
 export const RACE_TIMEOUT_MS = RACE_ROUNDS * roundBudget + 3000;
 export const EXPORT_ROUNDS = 2;
-export const EXPORT_RACE_TIMEOUT_MS = 20_000;
+export const EXPORT_RACE_TIMEOUT_MS = EXPORT_ROUNDS * roundBudget + 3000;

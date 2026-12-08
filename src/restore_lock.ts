@@ -11,7 +11,7 @@
 // removed by the next process that meets it. PID reuse by an unrelated live process would keep
 // such a lock alive until that process ends; the wait is bounded, so the effect is a typed
 // error, never a hang.
-import { closeSync, openSync, readFileSync, renameSync, unlinkSync, writeSync } from 'node:fs';
+import { closeSync, linkSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeSync } from 'node:fs';
 import { CortexError } from './errors.ts';
 
 export const RESTORE_WAIT_MS = 10_000;
@@ -49,18 +49,65 @@ function alive(pid: number): boolean {
   }
 }
 
+// A restore killed between creating the lock and writing its pid leaves an empty file. A
+// live owner writes the pid within microseconds, so an empty lock this old has no owner.
+export const EMPTY_LOCK_GRACE_MS = 5_000;
+
+function contentOf(lock: string): string | undefined {
+  try {
+    return readFileSync(lock, 'utf8');
+  } catch {
+    return undefined;
+  }
+}
+
+function isOrphan(lock: string, content: string): boolean {
+  const text = content.trim();
+  if (text === '') {
+    // Between create and write the owner is alive; only an old empty file is an orphan.
+    try {
+      return Date.now() - statSync(lock).mtimeMs > EMPTY_LOCK_GRACE_MS;
+    } catch {
+      return false;
+    }
+  }
+  const pid = Number(text);
+  return Number.isSafeInteger(pid) && pid > 0 && !alive(pid);
+}
+
 // Removes the lock when its owner is gone. Returns true when the lock is absent afterwards.
-export function clearIfStale(lock: string): boolean {
-  const pid = ownerOf(lock);
-  // Unreadable or half-written content: the owner is between create and write; not stale.
-  if (pid === undefined) return ownerExists(lock) === false;
-  if (alive(pid)) return false;
+// `afterRead` is a test seam that runs between reading the owner and removing the file.
+export function clearIfStale(lock: string, afterRead?: () => void): boolean {
+  const content = contentOf(lock);
+  if (content === undefined) return ownerExists(lock) === false;
+  if (!isOrphan(lock, content)) return false;
+  afterRead?.();
   const grave = `${lock}.stale-${process.pid}-${Date.now()}`;
   try {
     renameSync(lock, grave);
-    unlinkSync(grave);
   } catch {
     // Somebody else removed or replaced it first; the caller looks again.
+    return ownerExists(lock) === false;
+  }
+  // The rename takes whatever file sits at the path now. If it is not the orphan we judged,
+  // it is a live lock that replaced it: put it back and report the lock as present.
+  if (contentOf(grave) !== content) {
+    try {
+      linkSync(grave, lock);
+    } catch {
+      // A newer lock already took the path; this one has nowhere to return to.
+    }
+    try {
+      unlinkSync(grave);
+    } catch {
+      // Nothing left to remove.
+    }
+    return false;
+  }
+  try {
+    unlinkSync(grave);
+  } catch {
+    // Already gone.
   }
   return true;
 }
