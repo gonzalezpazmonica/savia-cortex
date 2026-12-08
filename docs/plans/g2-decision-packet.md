@@ -7,14 +7,14 @@ You are asked what the grant for [EC-04](../contracts/cycles.md#ec-04--g2-mcp-st
 ## State today
 
 - SC-003 is approved. G2 is NOT STARTED. EC-04 has no grant.
-- G1 is not decided. The acceptance receipt is PR #64, still open. EC-04 entry needs your decision on it first.
+- G1 is met: you decided it on 2026-12-08 on the acceptance receipt (merged in PR #64). That EC-04 entry condition is satisfied. EC-04 stays PROPOSED until you grant G2.
 - SC-008 (proposals) is PROPOSED with four open decisions. Without it, only read tools can be built.
 
 ## Decision 1 — Scope of the grant
 
 | Option | Authorizes | For | Against |
 |---|---|---|---|
-| A. Read side only | S1 to S4, one slice per four-hour cycle (about four cycles), then S8 for the read side | No SC-008 decision needed. Starts as soon as G1 is decided. Reversible by closing PRs | G2 cannot close: the roadmap exit asks for read **and** proposal tools |
+| A. Read side only | S1 to S4, one slice per four-hour cycle (about four cycles), then S8 for the read side | No SC-008 decision needed. Starts as soon as you grant it (G1 is decided). Reversible by closing PRs | G2 cannot close: the roadmap exit asks for read **and** proposal tools |
 | B. Whole of G2 | S1 to S8 | One grant and one receipt | Proposals need SC-008 answered first, so it cannot start in full. Largest surface in one grant |
 | C. Defer | Nothing | No cost | G3 and G4 wait. The `src/mcp.ts` preview stays as it is |
 

@@ -6,12 +6,12 @@ Sequence is controlled by evidence and gates, not calendar dates. Statuses descr
 
 - The SC-005 capability ledger and the FTS5 probes it relies on are merged.
 - Verify the SC-005 acceptance criteria against the merged ledger. SC-005 stays PROPOSED until then.
-- Record the G0 closing review. SC-006 is approved ([receipt](docs/contracts/receipts/SC-006-approval.md)); EC-02 entry conditions are met: on 2026-12-02 the owner recorded the dependency review and the implementation scope in the receipt. G1 itself is not met.
+- Record the G0 closing review. SC-006 is approved ([receipt](docs/contracts/receipts/SC-006-approval.md)); EC-02 entry conditions are met: on 2026-12-02 the owner recorded the dependency review and the implementation scope in the receipt. G1 was decided as met by the owner on 2026-12-08 ([acceptance receipt](docs/contracts/receipts/EC-02-G1-acceptance.md)).
 
 | Stage | Outcome | Exit evidence | Status |
 |---|---|---|---|
 | G0 — Mandate and AS-IS | Freeze scope, inventory reusable components, verify licenses and references | Public/private boundary, authority matrix, candidate ledger with pinned revisions, open decisions | IN PROGRESS |
-| G1 — Deterministic core | Installable local service; namespaces, provenance, temporal claims, access checks, lexical retrieval, export/restore | Clean install; reproducible tests; ACL-before-retrieval; revocation and restore evidence; no model or network required | IN PROGRESS |
+| G1 — Deterministic core | Installable local service; namespaces, provenance, temporal claims, access checks, lexical retrieval, export/restore | Clean install; reproducible tests; ACL-before-retrieval; revocation and restore evidence; no model or network required | MET (2026-12-08, [receipt](docs/contracts/receipts/EC-02-G1-acceptance.md)) |
 | G2 — MCP stdio | Read and proposal tools with versioned schemas and scoped identity | Protocol conformance against a real client; denial, cancellation, limits and error-path evidence | NOT STARTED |
 | G2-CIR — Inference profiles | Optional adapters for eligible subscription or API use, plus offline-degraded behavior | Provider/plan/purpose eligibility evidence; budget, cancellation, quota, swap, no-recursion and no-local-model gates | NOT STARTED |
 | G3 — Integrity and security | Concurrency, migrations, isolation, revocation, backup and threat probes | Adversarial results, restore drill, unresolved risks and explicit limitations | NOT STARTED |
@@ -25,7 +25,7 @@ The [v0.1 release contract](docs/releases/v0.1.md) maps the founding requirement
 ## Next reviewable deliveries
 
 1. **G0:** Build the reuse ledger and bring the storage choice to interactive review. [SC-005](docs/specs/SC-005-reuse-audit.md)
-2. **G1:** Deliver a local ingest → search → revoke → restore flow on synthetic data. [SC-006](docs/specs/SC-006-deterministic-first-slice.md). SC-006 was approved by the owner on 2026-12-01 ([approval receipt](docs/contracts/receipts/SC-006-approval.md)). G1 stays open until the acceptance run is recorded.
+2. **G1:** Deliver a local ingest → search → revoke → restore flow on synthetic data. [SC-006](docs/specs/SC-006-deterministic-first-slice.md). SC-006 was approved by the owner on 2026-12-01 ([approval receipt](docs/contracts/receipts/SC-006-approval.md)). The acceptance run is recorded ([receipt](docs/contracts/receipts/EC-02-G1-acceptance.md)) and the owner decided G1 is met on 2026-12-08. An intermittent restore-versus-observe race test on Node 22.16 stays in follow-up (PR #66 branch); it does not reopen G1.
 3. **G2:** Expose the approved core through MCP stdio and record client compatibility. [SC-003](docs/specs/SC-003-mcp-stdio.md)
 4. **G3/G4:** Demonstrate the complete decision and learning loop with independently authorized promotion. [SC-007](docs/specs/SC-007-revisable-decisions.md)
 5. **G2-CIR/G5:** Qualify external inference and run the frozen comparison. [Evaluation protocol](docs/research/v0.1-evaluation.md)

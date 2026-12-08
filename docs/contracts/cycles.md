@@ -36,7 +36,7 @@ Record cycle ID, spec revision, grant reference, branch and commit, start and en
 **Status: PROPOSED.** This is a candidate. It is not granted and no G2 work may run under it. It becomes usable only when the owner records a grant for it in an interactive decision (see the [G2 decision packet](../plans/g2-decision-packet.md)). The slice plan is [g2-mcp-stdio.md](../plans/g2-mcp-stdio.md).
 
 - **Entry:** all of the following, recorded:
-  1. G1 is met. That is a decision for the owner, taken on the G1 acceptance receipt (PR #64, still open when this was written). Until then G1 is IN PROGRESS and this entry condition is not met.
+  1. G1 is met. Met on 2026-12-08: the owner decided it by interactive question on the [G1 acceptance receipt](receipts/EC-02-G1-acceptance.md). A race test in follow-up does not reopen it.
   2. [SC-003](../specs/SC-003-mcp-stdio.md) is approved (met on 2026-12-02, [receipt](receipts/SC-003-approval.md)).
   3. The grant names which slices it covers. Proposal tools (`cortex_propose_*`) additionally need [SC-008](../specs/SC-008-mcp-proposals.md) approved with its four open decisions answered. Without that, the grant covers read tools only.
   4. Any new dependency has been reviewed and accepted by the owner. None is assumed.

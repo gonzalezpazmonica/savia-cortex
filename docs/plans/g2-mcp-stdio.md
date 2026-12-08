@@ -85,7 +85,7 @@ S1 to S4 need no SC-008 decision and cover the read side. S5 to S7 are blocked u
 
 - **Covers:** the whole of the [EC-04 outputs](../contracts/cycles.md#ec-04--g2-mcp-stdio): runs every granted slice's tests, then the real-client scenario inside a network namespace (`unshare --user --map-current-user --net`, as `scripts/test_offline.sh` does), and writes the execution receipt with commit, OS, architecture, client and protocol versions, commands, results, misses and deviations. Updates the SC-003 compatibility table and the clients that stay NOT_TESTED.
 - **Tests:** a script under `scripts/` that fails if the namespace has an interface besides loopback, plus a test that the receipt names every EC-04 evidence category (as `sc006_acceptance.test.ts` does for G1).
-- **Dependencies:** all granted slices merged. G1 decided by the owner.
+- **Dependencies:** all granted slices merged. G1 met (owner decision, 2026-12-08).
 - **Out:** changing the ROADMAP status of G2. The receipt may propose it; the owner decides. A release, HTTP, remote identity and the G2-CIR profiles.
 
 ## Not scheduled

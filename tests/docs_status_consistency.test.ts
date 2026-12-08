@@ -103,7 +103,7 @@ test('the receipt records both EC-02 cycles (#47 and #60) as merged, as dated fa
   assert.doesNotMatch(text, /#60 is still open/i);
   assert.doesNotMatch(text, /PR #60[^\n]*(still )?(needs|awaits|pending)[^\n]*review/i);
   assert.doesNotMatch(text, /Each still needs an independent review before merge/);
-  assert.match(text, /G1 is not met/);
+  assert.match(text, /G1 is met/);
 });
 
 test('the receipt links both merges by commit and says the 2026-12-02 grant reference is not recorded (review P2-2)', () => {
@@ -137,11 +137,11 @@ test('the receipt says the 22.16.0 floor is not verified for FTS5 (review P2-C)'
   assert.match(receipt(), /22\.16\.0[^\n]*not (yet )?verified[^\n]*FTS5|FTS5[^\n]*22\.16\.0[^\n]*not (yet )?verified/i);
 });
 
-test('ROADMAP marks G1 as IN PROGRESS once EC-02 cycles merged (review P2-G)', () => {
+test('ROADMAP marks G1 as MET with the 2026-12-08 owner decision and the receipt link', () => {
   const row = read('ROADMAP.md').split('\n').find((l) => l.startsWith('| G1 '));
   assert.ok(row, 'G1 row missing');
-  assert.match(row, /IN PROGRESS\s*\|\s*$/);
-  assert.doesNotMatch(row, /NOT STARTED/);
+  assert.match(row, /MET \(2026-12-08, \[receipt\]\(docs\/contracts\/receipts\/EC-02-G1-acceptance\.md\)\)\s*\|\s*$/);
+  assert.doesNotMatch(row, /NOT STARTED|IN PROGRESS/);
 });
 
 test('ADR-003 says the EC-02 entry conditions are met, not that EC-02 is met (review P2-D)', () => {
