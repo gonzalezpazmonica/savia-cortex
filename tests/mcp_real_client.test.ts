@@ -207,3 +207,28 @@ test('the SC-003 compatibility record has the real-client row, with its limits a
   assert.match(spec, /Apache-2\.0/);
   assert.match(spec, /Savia, Codex, Claude Code and OpenCode remain NOT_TESTED/);
 });
+
+test('the SC-003 record quotes the whole license, the audit warnings and the untested Node floor (review P2-1, P2-3, P2-4)', () => {
+  const spec = readFileSync(join(root, 'docs', 'specs', 'SC-003-mcp-stdio.md'), 'utf8');
+  assert.match(spec, /CC-BY-4\.0/, 'the LICENSE also licenses documentation (except specifications) under CC-BY-4.0');
+  assert.match(spec, /npm audit/, 'the advisories the dependency adds are recorded');
+  assert.match(spec, /6 high/);
+  assert.match(spec, /3 moderate/);
+  assert.match(spec, /development only|dev-only|only in development/i);
+  assert.match(spec, /Node(\.js)? 22\.16[^\n]*(not run|not been run|NOT_TESTED|pending)/i, 'the declared Node floor was not run with the client');
+});
+
+test('the G2 plan no longer calls the inspector a client that is not the server\'s SDK (review P2-2)', () => {
+  const plan = readFileSync(join(root, 'docs', 'plans', 'g2-mcp-stdio.md'), 'utf8');
+  assert.doesNotMatch(plan, /through a client that is not the server's own SDK/);
+  assert.doesNotMatch(plan, /a client that is not the server's SDK\s*\|/);
+  assert.doesNotMatch(plan, /Not verified in this cycle \(to be read at the pinned version\)/);
+  assert.match(plan, /same (TypeScript )?SDK/i, 'the plan says the inspector shares the server SDK');
+  assert.match(plan, /hand-written client[^\n]*(protocol independence|independen)/i, 'A1 independence rests on the hand-written client');
+});
+
+test('the client banner is checked on its own, so a patch release that rewords it does not break the A5 test (review P2-5)', () => {
+  const source = readFileSync(join(root, 'tests', 'mcp_real_client.test.ts'), 'utf8');
+  const a5 = source.slice(source.indexOf("test('A5:"), source.indexOf("test('the client reads the store read-only"));
+  assert.doesNotMatch(a5, /deprecated/, 'the A5 test must not depend on the banner text');
+});
