@@ -7,10 +7,10 @@ Fields follow the "Execution receipt" section of the [cycle contracts](../cycles
 | Cycle ID | EC-02 — G1 deterministic vertical slice, acceptance run. Third EC-02 cycle after PR #47 and PR #60 |
 | Spec revision | [SC-006](../../specs/SC-006-deterministic-first-slice.md), approved revision `cd3cfba` (blob `ca23aac1e572b5921c02c3eba682643d19c1086f`), see the [approval receipt](SC-006-approval.md). The run used the file as on main at `879a6fd` |
 | Grant reference | not recorded. The 2026-12-02 owner decisions were interactive answers with no immutable link (see the approval receipt). This run was started by the owner's instruction for the acceptance run, also with no link |
-| Branch and commit | Branch `agent/test-20261208-cortex-g1-aceptacion`, created from `origin/main` at `879a6fd82e692174f04c4b953b334c3515ab11a5`. All checks ran against that commit. This receipt is the only change on the branch |
+| Branch and commit | Branch `agent/test-20261208-cortex-g1-aceptacion`, created from `origin/main` at `879a6fd82e692174f04c4b953b334c3515ab11a5`. The first run (steps 1 to 8) ran against that commit, where this receipt was the only change. The branch later gained script and test changes (see Re-run); the current evidence is the Final run at `5a74c80` |
 | Start and end | Start 2026-12-08T07:56:18Z. Last check finished 2026-12-08T07:58:19Z. End of the cycle (receipt written, PR opened): 2026-12-08T07:59:06Z |
 | Budget consumed | Paid calls: 0. Tasks: 1. Working time: well under the four-hour limit (about two minutes of checks, plus writing this receipt). Private data: none, synthetic fixtures only |
-| Effects observed | Temporary directories under `/tmp` (deleted at the end of the run; see Rollback). `node_modules` in this worktree (not committed). One new file on the branch (this receipt), plus a CHANGELOG line. Network: see Deviations, items 1 and 2 |
+| Effects observed | Temporary directories under `/tmp` (deleted at the end of the run; see Rollback). `node_modules` in this worktree (not committed). In the first run, one new file on the branch (this receipt) plus a CHANGELOG line; later commits add scripts and tests (see Re-run). Network: see Deviations, items 1 and 2 |
 | Rollback status | Not needed. Close the PR to discard this receipt. The temporary install and stores under `/tmp` hold only synthetic data and were removed |
 
 ## Environment
@@ -68,13 +68,13 @@ The exact list is the six items of the SC-006 "Acceptance" section, plus the G1 
 | 1 | A clean install runs the full scenario with network denied and no GPU or model dependencies | **Met** | Current evidence: the "Final run" section, on one commit (F1 to F5). History: steps 1, 8, 2, 5, 6 (at `879a6fd`). Step 8 ran the full scenario in a real network namespace (`unshare --user --net`, only `lo`, canary `ENETUNREACH`). Steps 2, 5 and 6 add a second, independent denial: strace `connect()` injection with a trace showing 0 IPv4/IPv6 `connect`/`sendto`/`sendmsg`/`sendmmsg` calls. Only the `scripts/offline_check.sh` namespace mode could not run, because its probe needs `--map-current-user` (step 3, Deviation 4). Provisioning (`npm ci`) is outside the offline claim, see Deviations. |
 | 2 | Identical text in two namespaces yields only the caller's records and counts. Unauthorized revoke changes zero records | **Met** | Scenario steps `search_each_scope` and `revoke_from_foreign_scope` PASS. Step 7 observations above |
 | 3 | Duplicate ingestion produces one durable record. A competing stale revocation creates no extra version | **Met** | Scenario steps `duplicate_ingest`, `revoke_stale_version`, `competing_stale_revocation` PASS. Step 7 |
-| 4 | After revocation, restart and index rebuild, the record stays out of ordinary results | **Met by the reproducible tests, not by the recorded scenario** | The scenario step `index_rebuild` is `NOT_RUN` (Deviation 3). Restart is PASS in the scenario. Restart and rebuild are covered by `tests/index_rebuild.test.ts` (its first test is "a revoked record stays out after restart and index rebuild (SC-006 AC4)") and `tests/fts_namespace_isolation.test.ts`, both in the 311 passing tests (step 4). Step 7 agrees but is not reproducible |
+| 4 | After revocation, restart and index rebuild, the record stays out of ordinary results | **Met by the recorded scenario and by the reproducible tests** | Current evidence: Final run F5 at `5a74c80`: the scenario step `index_rebuild` is PASS (index rebuilt, 12 steps PASS, 0 `NOT_RUN`), and restart is PASS. Details in Re-run R2. The tests `tests/index_rebuild.test.ts` and `tests/fts_namespace_isolation.test.ts` are in the 318 passing tests (F4). History: at `879a6fd` the step was `NOT_RUN` (Deviation 3) and the criterion rested on tests only |
 | 5 | Export and restore preserve source references, versions and revocation. A damaged bundle leaves the target empty | **Met** | Scenario steps `export`, `restore_into_empty`, `restore_damaged_bundle` PASS. Step 7 |
 | 6 | Evidence records commit, OS/architecture, install steps, commands, fixtures and observed results. Linux ARM64 stays unverified | **Met by this receipt** | Commit, OS, architecture, Node, SQLite, steps, commands, fixtures and results above. ARM64: unverified |
-| — | Reproducible tests | **Met** | Step 4: 311/311 |
+| — | Reproducible tests | **Met** | Final run F4: 318/318 (history: step 4, 311/311) |
 | — | EC-02 limits (zero paid calls, synthetic fixtures, one task) | **Met** | Budget row. Deviations 1 and 2 are the only network effects |
 
-Misses and failures: none of the six criteria failed. Criterion 4 rests on the reproducible tests, because the recorded scenario skips the rebuild step (Deviation 3). That is the point for the owner to weigh. Review round 1 corrected an earlier claim that a network namespace was unavailable: it is available, and step 8 used it.
+Misses and failures: none of the six criteria failed. At `879a6fd` criterion 4 rested on tests because the scenario skipped the rebuild step (Deviation 3); the Final run closes that, with `index_rebuild` PASS. Review round 1 corrected an earlier claim that a network namespace was unavailable: it is available, and step 8 used it.
 
 ## Deviations
 
@@ -140,12 +140,12 @@ Criterion 1 on one commit: **met** at `5a74c80` (clean install F1, full scenario
 
 ## Proposal
 
-All six SC-006 acceptance criteria were observed as met on `879a6fd`, on Linux x86_64, with one point: criterion 4 rests on the reproducible tests, because the recorded scenario step `index_rebuild` is `NOT_RUN`. Criterion 1 was met in a real network namespace (step 8) and by strace. **I propose that G1 can be considered met** if the owner accepts that point. The alternative is to hold G1 until the proposed scenario fix (Deviation 3) runs. The decision is the owner's. This receipt does not change the status of G1, the ROADMAP or the SC-006 approval receipt (which still says "G1 is not met").
+All six SC-006 acceptance criteria are met on the tested commit `5a74c80` (Final run), on Linux x86_64: 12 scenario steps PASS including `index_rebuild` (index rebuilt), 318 tests pass, and the automatic offline check fails closed when the namespace probe fails. Criterion 1 was met in a real network namespace (F5). **I propose that G1 can be considered met.** The decision is the owner's. This receipt does not change the status of G1, the ROADMAP or the SC-006 approval receipt (which still says "G1 is not met"). Limits that stay: Linux ARM64 is unverified, and the namespace mode of `offline_check.sh` has no end-to-end observation on this host (F2).
 
 ## Open decisions
 
-- Owner: accept or reject G1 on this evidence, and whether the reproducible tests are enough for criterion 4.
-- Owner: whether to schedule the scenario fix (Deviation 3) and the `offline_check.sh` fallback to an unmapped namespace (Deviation 4).
+- Owner: accept or reject G1 on this evidence.
+- Owner: whether `offline_check.sh` should also support an unmapped namespace. It now fails closed in auto mode (Deviation 4 is closed as failing closed, not as a fallback).
 - Owner: the `cross-spawn` finding (Deviation 2) and the `node:sqlite` experimental status stay open.
 - Ordering of `search` by relevance or by date, and case folding for non-ASCII text, are still pending (see the SC-006 approval receipt).
 - Linux ARM64 is unverified.
