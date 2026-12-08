@@ -11,7 +11,7 @@
 - El primer experimento debe congelar de antemano el SHA, el guion de eventos, las preguntas, los resultados esperados por afirmación y la puntuación. La unidad es el escenario independiente. Cualquier reaparición de material retirado en A1 es un fallo del control y no se compensa con una media mejor. Cero casos observados no prueban riesgo cero. Los resultados posibles son prometedor, negativo o inconcluso, y los tres se documentan.
 - La tesis avisa de que este piloto, más estrecho, no hereda la potencia del análisis de #56 ni prueba superioridad general.
 
-**Referencias.** Este documento no añade referencias externas. La tesis cita trabajos previos (mantenimiento de justificaciones, memoria con citas) y algún preprint; aquí no se reabrió ninguno y ningún criterio depende de ellos. En concreto, el preprint «Agent Zero Memory» que la tesis cita como antecedente no ha sido verificado en este documento y se trata como **no verificado**.
+**Referencias.** Este documento no añade referencias externas. La tesis cita trabajos previos (mantenimiento de justificaciones, memoria con citas) y algún preprint; aquí no se reabrió ninguno y ningún criterio depende de ellos. En concreto, el preprint «Agent Zero Memory» que la tesis cita como antecedente no ha sido verificado en este documento y se trata como **no verificado**. La tesis (`cognitive-process-simulation.md`) le da el enlace arXiv 2608.29606; ese enlace no se comprobó aquí (no se abrió, no se contrastó con el título ni con el contenido).
 
 ## 2. Hipótesis
 
