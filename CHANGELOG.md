@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Record the EC-02 G1 acceptance run in `docs/contracts/receipts/EC-02-G1-acceptance.md`: install, strace-denied offline run, 311 passing tests, namespace filtering, revocation and restore on `879a6fd` (x86_64). It proposes G1 as met, with two limits; the owner decides, and no status changes.
 - Record the owner's 2026-12-02 decision in the SC-006 receipt: SQLite with FTS5 accepted as the G1 dependency, and the implementation scope (PR #47 and PR #60, which replaces the closed PR #49) authorized; both EC-02 cycles (#47 on 2026-12-04, #60 on 2026-12-05) are merged. EC-02 entry conditions are met; G1 is not.
 - SC-003 (MCP stdio interface) approved by the owner on 2026-12-02, with its approval receipt. No acceptance scenario is claimed as met.
 - Initial design baseline: execution boundaries, proposed specifications, contracts, roadmap and pull-request workflow.
