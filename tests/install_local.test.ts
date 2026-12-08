@@ -113,6 +113,24 @@ test('install_local runs npm ci only when node_modules is missing', {timeout: 20
   assert.equal(readFileSync(env.NPM_LOG, 'utf8').trim().split('\n').length, 1);
 });
 
+test('install_local installs without development dependencies (the test-only MCP client stays out)',
+  {timeout: 20_000}, t => {
+    const work = workdir(t);
+    const repo = join(work, 'repo');
+    mkdirSync(join(repo, 'scripts'), {recursive: true});
+    for (const name of ['package.json', 'package-lock.json', 'src', 'scripts/install_local.sh']) {
+      cpSync(join(root, name), join(repo, name), {recursive: true});
+    }
+    const bin = join(work, 'bin');
+    mkdirSync(bin);
+    writeFileSync(join(bin, 'npm'), '#!/bin/sh\necho "$*" >> "$NPM_LOG"\nmkdir node_modules\n');
+    chmodSync(join(bin, 'npm'), 0o755);
+    const env = {PATH: `${bin}${delimiter}${nodeDir}`, NPM_LOG: join(work, 'npm.log')};
+    const result = install(repo, join(work, 'home'), env);
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(readFileSync(env.NPM_LOG, 'utf8'), /^ci .*--omit=dev\b/);
+  });
+
 test('install_local refuses a Node below engines or without FTS5 before creating anything',
   {timeout: 20_000}, t => {
     const work = workdir(t);
