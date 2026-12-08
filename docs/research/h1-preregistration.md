@@ -1,6 +1,6 @@
 # H1: prerregistro de retirar una fuente sin perder lo que sigue respaldado
 
-**Estado:** borrador de prerregistro, 2026-12-08. **No está congelado y no se ha ejecutado nada.** No cambia ninguna spec, contrato ni criterio, no reclama ninguna puerta y no implementa nada. Se congela solo cuando la operadora responde las decisiones de la sección 10. El experimento corre después de G1 (que sigue abierto), después de que exista el slice A1 (spec PROPOSED) y con su propio grant.
+**Estado:** borrador de prerregistro, 2026-12-08. **No está congelado y no se ha ejecutado nada.** No cambia ninguna spec, contrato ni criterio, no reclama ninguna puerta y no implementa nada. Se congela solo cuando la operadora responde las decisiones de la sección 10. El experimento corre después de G1 (ya cumplido, recibo EC-02-G1-acceptance del 2026-12-08), con G2 en curso solo para lectura (EC-04 concedido para el lado de lectura, recibo EC-04-grant), después de que exista el slice A1 (spec PROPOSED) y con su propio grant.
 
 **Origen:** la [tesis v0.1](cognitive-process-simulation.md), sección 5, hipótesis H1 y «Primer experimento». Este documento no repite la spec [A1](../specs/SC-007-A1-source-withdrawal-slice.md): fija el diseño de medición que la tesis dejó por prerregistrar. Usa el [protocolo de evaluación](v0.1-evaluation.md) y el [análisis de potencia](v0.1-power-analysis.md) (#56).
 
@@ -183,11 +183,11 @@ Si se activa un veto se publica igual el resto de recuentos. Un defecto corregid
 
 ## 10. Ciclo, grant y decisión que se pide
 
-**Qué se necesita antes.** (1) G1 cerrado con la ejecución de aceptación de SC-006. (2) Slice A1 implementado, lo que necesita su propia aprobación de spec y su propio alcance autorizado. Hoy A1 es PROPOSED y SC-007 también. Ninguna de las dos cosas existe todavía.
+**Qué se necesita antes.** (1) G1 cerrado con la ejecución de aceptación de SC-006: ya cumplido el 2026-12-08 (recibo EC-02-G1-acceptance). G2 está en curso solo para lectura (EC-04, recibo EC-04-grant) y este experimento no depende de él. (2) Slice A1 implementado, lo que necesita su propia aprobación de spec y su propio alcance autorizado. Hoy A1 es PROPOSED y SC-007 también. La segunda no existe todavía.
 
-**Ciclo propuesto: uno nuevo, no EC-02.** EC-02 está ligado a SC-006 (una rama, almacenamiento y órdenes locales de SC-006), y sus condiciones de entrada ya constan como cumplidas por la #58. Ampliarlo a A1 y a una evaluación cambiaría su alcance, y el propio contrato dice que un cambio de alcance exige un contrato revisado y una decisión interactiva. Se propone un candidato **EC-04 «H1, comparación determinista»**, escrito aquí solo como propuesta y que no queda registrado en `docs/contracts/cycles.md`:
+**Ciclo propuesto: uno nuevo, no EC-02.** EC-02 está ligado a SC-006 (una rama, almacenamiento y órdenes locales de SC-006), y sus condiciones de entrada ya constan como cumplidas por la #58. Ampliarlo a A1 y a una evaluación cambiaría su alcance, y el propio contrato dice que un cambio de alcance exige un contrato revisado y una decisión interactiva. Se propone un candidato **EC-05 «H1, comparación determinista»** (EC-04 ya es G2 MCP stdio), escrito aquí solo como propuesta y que no queda registrado en `docs/contracts/cycles.md`:
 
-- **Entrada:** G1 cerrado, A1 implementado y aprobado, este prerregistro congelado con sus decisiones, hashes del generador, de los fixtures y del oráculo publicados, evaluador distinto del implementador de C.
+- **Entrada:** G1 cerrado (cumplido), A1 implementado y aprobado, este prerregistro congelado con sus decisiones, hashes del generador, de los fixtures y del oráculo publicados, evaluador distinto del implementador de C.
 - **Alcance:** una rama, fixtures sintéticos, ejecución local de los dos brazos y del puntuador. Cero llamadas de pago, cero egreso, sin red tras el aprovisionamiento, sin modelo, sin datos privados.
 - **Límites:** una tarea activa, hasta cuatro horas de trabajo por ciclo; el cómputo es de segundos a minutos.
 - **Salidas:** recuentos por escenario y familia, `b` y `c`, intervalos, M1 a M4, hashes, versiones y comandos, y un recibo de ejecución con el resultado (prometedor, negativo, inconcluso), conservando los fallos y los empates.
@@ -204,7 +204,7 @@ Alternativa descartada por ahora: ejecutarlo dentro de EC-03 (cualificación de 
 | D3 | ¿Se confirma el umbral del 25 % de reducción de M4, o se propone otro? | Confirmar o cambiar; no hay base empírica para ninguna cifra |
 | D4 | ¿Se adopta la lectura estricta de «al menos 10 puntos» (potencia cercana a 0,52) o la de diseño? | Mantener la estricta por fidelidad al protocolo y declarar su techo; la de diseño daría un criterio más generoso |
 | D5 | ¿Se acepta tamaño 168, semilla de holdout `20261208` y semilla de repetición `20261209`? | Sí; generar escenarios no cuesta atención humana |
-| D6 | ¿Se solicita un EC-04 nuevo cuando G1 y A1 estén cerrados? | Sí, en vez de ampliar EC-02 |
+| D6 | ¿Se solicita un EC-05 nuevo cuando A1 esté implementado (G1 ya está cerrado)? | Sí, en vez de ampliar EC-02 |
 
 Hasta que respondan, este documento queda en borrador y no hay nada que ejecutar.
 

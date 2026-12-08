@@ -13,7 +13,7 @@ import { CLI_TIMEOUT_MS } from '../scripts/sc006_limits.ts';
 // scripts/sc006_scenario.ts), so a hung command becomes a FAIL step with evidence.
 // The outer guard only has to outlast those bounded commands, which run one after
 // another; a fixed figure below their sum fires on a loaded host with nothing hung.
-const MAX_CLI_COMMANDS = 28;
+const MAX_CLI_COMMANDS = 32;
 test('SC-006 scenario walks the CLI end to end and emits a reproducible receipt', t => {
   const dir = mkdtempSync(join(tmpdir(), 'cortex-sc006-'));
   t.after(() => rmSync(dir, {recursive: true, force: true}));
@@ -90,9 +90,18 @@ test('SC-006 scenario walks the CLI end to end and emits a reproducible receipt'
   assert.equal(restart.alpha_hits, 0);
   assert.equal(restart.record.version, 2);
   assert.equal(restart.record.text, null);
+  // AC4: the index is deleted and rebuilt from the store; the step really ran and checked the effect.
   const rebuild = steps.get('index_rebuild');
-  assert.equal(rebuild.status, 'NOT_RUN');
-  assert.match(rebuild.reason, /cortex-fts5-namespace-index/);
+  assert.equal(rebuild.status, 'PASS');
+  assert.equal(rebuild.reason, undefined);
+  assert.ok(rebuild.commands.length >= 4, 'rebuild step must search before and after');
+  assert.deepEqual(rebuild.observed.indexes_before, {alpha: 0, beta: 1});
+  assert.deepEqual(rebuild.observed.indexes_after_delete, {alpha: null, beta: null});
+  assert.deepEqual(rebuild.observed.indexes_after_rebuild, {alpha: 0, beta: 1});
+  assert.equal(rebuild.observed.same_results, true);
+  assert.equal(rebuild.observed.alpha_hits, 0);
+  assert.deepEqual(rebuild.observed.beta_hit_ids, [observed.beta.record_id]);
+  assert.equal(receipt.steps.some((step: {status: string}) => step.status === 'NOT_RUN'), false);
   // AC5: export and restore preserve source refs, versions and revocation.
   const exported = steps.get('export').observed;
   assert.equal(exported.records, 1);

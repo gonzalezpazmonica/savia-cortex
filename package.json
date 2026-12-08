@@ -13,5 +13,8 @@
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.2"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/inspector": "1.0.8"
   }
 }
