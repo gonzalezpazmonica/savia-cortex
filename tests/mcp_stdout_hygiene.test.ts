@@ -187,7 +187,7 @@ test('malformed stdio frames leave stdout pure, stderr minimal and the server se
   }
 
   const search = await request('tools/call', {name: 'cortex_search', arguments: {query: 'readiness', limit: 5}}, 'all cases');
-  const content = (search.result as {structuredContent?: {hits: Array<{record_id: string}>}})?.structuredContent;
+  const content = (search.result as {structuredContent?: {data: {hits: Array<{record_id: string}>}}})?.structuredContent?.data;
   assert.ok(content, `scoped search after all cases failed: ${JSON.stringify(search)}`);
   assert.deepEqual(content.hits.map(hit => hit.record_id), [own], 'search stays within the configured namespace');
 

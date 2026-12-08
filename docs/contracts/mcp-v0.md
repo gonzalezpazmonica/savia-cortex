@@ -38,7 +38,38 @@ Promotion, policy mutation, shell, arbitrary SQL, arbitrary file access and arbi
 
 ## Common response
 
-`{schema_version, request_id, status, data, provenance, warnings, receipt_ref}`. Errors are typed and do not reveal the existence of unauthorized objects. Inputs and outputs are bounded and schema validated.
+`{schema_version, request_id, status, data, provenance, warnings, receipt_ref}`. Errors are typed and do not reveal the existence of unauthorized objects. Inputs and outputs are bounded and schema validated. The read tools ship the part of it described under [Schema version](#schema-version).
+
+## Schema version
+
+Every tool output is an envelope with four closed fields: `schema_version` (the string `"1"`), `status` (`"ok"`), `data` (the tool's own closed object) and `warnings` (an empty array in version `"1"`). `structuredContent` is the envelope and the text content is its JSON. Each tool's `outputSchema` pins `schema_version` and `status` with `const` and sets `additionalProperties: false`; each tool declares `_meta.schema_version`. A client that sees another value must not parse `data`.
+
+Version `"1"` is the first version. The unversioned preview returned `data` bare (`{status, mode}` and `{hits, truncated}`); moving to the envelope is a **schema version change**, recorded here and in the CHANGELOG, not a silent edit. Adding a field, removing one or changing a bound is a new version.
+
+`request_id`, `provenance` and `receipt_ref` of the common response are **not shipped** in `"1"`: a read has no receipt or provenance chain to report, and the JSON-RPC `id` already correlates a call. They arrive with the write tools (S6), under their own schema version.
+
+Error answers are not wrapped. Their form is fixed by the table below and they carry no `structuredContent`, so a refusal cannot be taken for an empty result.
+
+## Error table
+
+The set is closed. These are all the codes the server emits. `jsonrpc` is a JSON-RPC error with code -32602 and `error.data` equal to `{"code": "<CODE>"}` and nothing else. `tool-result` is `{"isError": true, "content": [{"type": "text", "text": "<CODE>"}]}` with no `structuredContent`. No body carries payload text, a path, another namespace or storage detail, and every one of them leaves the server serving.
+
+| Code | Form | Effect |
+|---|---|---|
+| `INVALID_INPUT` | jsonrpc | The arguments broke the closed input schema or a bound. Refused before any store read. |
+| `UNKNOWN_TOOL` | jsonrpc | The tool name is not published. Refused before any store read. |
+| `IDENTITY_EXPIRED` | tool-result | The launch identity is past `expires_at`. Checked first on every call; no store read, no data. |
+| `UNAVAILABLE` | tool-result | The store failed. Redacted: the code only, no detail; the server keeps serving. |
+| `DEADLINE_EXCEEDED` | tool-result | The search took longer than the per-call deadline. The late result is dropped whole. |
+| `WORK_CAP_EXCEEDED` | tool-result | The search would examine more rows than the work cap. Refused before the scan. |
+
+Reserved, not emitted in `"1"`:
+
+| Code | Form | Effect |
+|---|---|---|
+| `NOT_FOUND` | reserved | For `cortex_get` (slice S4, SC-003 A4): an absent id and an unauthorized id will share it, byte for byte. Added when the tool exists. |
+
+A frame over the transport buffer is a transport limit, not a tool error: the SDK reports a protocol error, the server logs `MCP_PROTOCOL_ERROR` on stderr and answers no tool result. A replayed write needs a write tool and is out of the read-side grant. The table is checked against `src/mcp_schema.ts` by `tests/mcp_error_table.test.ts`, which reaches every row through the wire.
 
 ## Identity expiry
 

@@ -26,7 +26,7 @@ function fixture(t: TestContext, opts: {expiresAt?: string, bigRows?: number} = 
   t.after(() => rmSync(dir, {recursive: true, force: true}));
   const scopePath = join(dir, 'scope.json');
   const database = join(dir, 'store.sqlite');
-  const scope = {principal: 'fixture', namespace: 'one'};
+  const scope = {principal: 'fixture', namespace: opts.bigRows ? 'big' : 'one'}; // unindexed rows live in 'big': a scan-path namespace
   writeFileSync(scopePath, JSON.stringify(opts.expiresAt ? {...scope, expires_at: opts.expiresAt} : scope), {mode: 0o600});
   const store = new Store(database);
   try {
@@ -43,7 +43,7 @@ function fixture(t: TestContext, opts: {expiresAt?: string, bigRows?: number} = 
       raw.exec('BEGIN');
       const insert = raw.prepare('INSERT INTO records(namespace,id,version,source_ref,observed_at,recorded_at,text,withdrawn_at) VALUES(?,?,?,?,?,?,?,NULL)');
       for (let i = 0; i < opts.bigRows; i++) {
-        insert.run('one', `r${i}`, 1, `fixture:${i}`, '2026-12-01T10:00:00Z', '2026-12-01T10:00:00.000Z', `synthetic padding row ${i} with filler words`);
+        insert.run('big', `r${i}`, 1, `fixture:${i}`, '2026-12-01T10:00:00Z', '2026-12-01T10:00:00.000Z', `synthetic padding row ${i} with filler words`);
       }
       raw.exec('COMMIT');
     } finally {

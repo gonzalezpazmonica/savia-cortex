@@ -118,12 +118,12 @@ test('A1: a third-party client initializes, discovers exactly the allowed tools 
   }
 
   const status = json(await client(scopePath, database, ...call('cortex_status', {}))) as {structuredContent: Json};
-  assert.deepEqual(status.structuredContent, {status: 'ready', mode: 'reference-read-only'});
+  assert.deepEqual(status.structuredContent.data, {status: 'ready', mode: 'reference-read-only'});
 
   const search = json(await client(scopePath, database, ...call('cortex_search', {query: PHRASE, limit: 5}))) as
-    {structuredContent: {hits: Array<{record_id: string}>, truncated: boolean}};
-  assert.deepEqual(search.structuredContent.hits.map(hit => hit.record_id), [own]);
-  assert.equal(search.structuredContent.truncated, false);
+    {structuredContent: {data: {hits: Array<{record_id: string}>, truncated: boolean}}};
+  assert.deepEqual(search.structuredContent.data.hits.map(hit => hit.record_id), [own]);
+  assert.equal(search.structuredContent.data.truncated, false);
   assert.ok(!JSON.stringify(search).includes(foreign), 'a record of another namespace must not appear');
 });
 
@@ -288,9 +288,9 @@ test('S2: the same client gets the unchanged answer under default limits and und
   const {scopePath, database, own} = fixture(t);
   for (const env of [{}, {CORTEX_MCP_DEADLINE_MS: '30000', CORTEX_MCP_WORK_CAP: '10'}]) {
     const search = json(await limitedClient(env, scopePath, database, ...call('cortex_search', {query: PHRASE, limit: 5}))) as
-      {structuredContent: {hits: Array<{record_id: string}>, truncated: boolean}};
-    assert.deepEqual(search.structuredContent.hits.map(hit => hit.record_id), [own]);
-    assert.equal(search.structuredContent.truncated, false);
+      {structuredContent: {data: {hits: Array<{record_id: string}>, truncated: boolean}}};
+    assert.deepEqual(search.structuredContent.data.hits.map(hit => hit.record_id), [own]);
+    assert.equal(search.structuredContent.data.truncated, false);
   }
 });
 

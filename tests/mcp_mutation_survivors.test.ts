@@ -138,7 +138,8 @@ test('published tool schemas are closed, read-only and match the bounds the serv
   assert.equal(await denied(client, 'cortex_search', {limit: 1}), true, 'query is required');
 
   // Results never exceed the largest limit, and the output bound says so.
-  const hits = (search.outputSchema?.properties as Record<string, {maxItems: number}>).hits;
+  const data = (search.outputSchema?.properties as Record<string, {properties: Record<string, {maxItems: number}>}>).data;
+  const hits = data.properties.hits;
   assert.equal(hits.maxItems, limit.maximum);
 });
 
@@ -148,12 +149,12 @@ test('search forwards the caller limit and tool results mirror structuredContent
 
   const two = CallToolResultSchema.parse(await client.callTool({name: 'cortex_search', arguments: {query: 'readiness', limit: 2}}));
   assert.notEqual(two.isError, true);
-  const content = two.structuredContent as {hits: unknown[], truncated: boolean};
+  const content = (two.structuredContent as {data: {hits: unknown[], truncated: boolean}}).data;
   assert.equal(content.hits.length, 2);
   assert.equal(content.truncated, true);
 
   const three = CallToolResultSchema.parse(await client.callTool({name: 'cortex_search', arguments: {query: 'readiness', limit: 3}}));
-  assert.deepEqual([(three.structuredContent as {hits: unknown[]}).hits.length, three.structuredContent?.truncated], [3, false]);
+  assert.deepEqual([(three.structuredContent as {data: {hits: unknown[]}}).data.hits.length, (three.structuredContent?.data as {truncated: boolean}).truncated], [3, false]);
 
   const status = CallToolResultSchema.parse(await client.callTool({name: 'cortex_status', arguments: {}}));
   for (const result of [two, three, status]) {
@@ -186,7 +187,7 @@ test('a storage failure is an UNAVAILABLE tool error with a redacted stderr code
   assert.doesNotMatch(stderr(), /records|readiness|no such table|SQLITE_/, 'no storage detail leaks');
 
   const status = CallToolResultSchema.parse(await client.callTool({name: 'cortex_status', arguments: {}}));
-  assert.equal(status.structuredContent?.status, 'ready');
+  assert.equal((status.structuredContent?.data as {status: string}).status, 'ready');
 });
 
 async function launch(t: T, args: string[]) {

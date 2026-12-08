@@ -163,7 +163,7 @@ test('MCP rejects invalid, oversized and unknown calls as typed InvalidParams be
 
   // The server is still serving after every denial.
   const status = CallToolResultSchema.parse(await client.callTool({name: 'cortex_status', arguments: {}}));
-  assert.equal(status.structuredContent?.status, 'ready');
+  assert.equal((status.structuredContent?.data as {status: string}).status, 'ready');
 });
 
 test('a foreign record is denied exactly like an absent one', {timeout: 20_000}, async t => {
@@ -183,7 +183,7 @@ test('a foreign record is denied exactly like an absent one', {timeout: 20_000},
     return {structuredContent, content, isError};
   };
   const absent = await search('no such text anywhere');
-  assert.deepEqual(absent.structuredContent, {hits: [], truncated: false});
+  assert.deepEqual(absent.structuredContent?.data, {hits: [], truncated: false});
   assert.deepEqual(await search('foreign marker'), absent, 'text stored only in another namespace');
   assert.deepEqual(await search(other), absent, 'a foreign record id used as a query');
   await client.close();

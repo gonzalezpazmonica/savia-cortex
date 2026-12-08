@@ -204,9 +204,11 @@ test('an MCP stdio client written without the SDK completes initialize, discover
   const search = await client.request('search-1', 'tools/call',
     {name: 'cortex_search', arguments: {query: PHRASE.toUpperCase(), limit: 50}});
   assert.equal(search.error, undefined, JSON.stringify(search.error));
-  const searchResult = search.result as {isError?: boolean, structuredContent: {hits: Json[], truncated: boolean}, content: Array<{type: string, text: string}>};
+  const searchResult = search.result as {isError?: boolean, structuredContent: {schema_version: string, status: string, data: {hits: Json[], truncated: boolean}}, content: Array<{type: string, text: string}>};
   assert.notEqual(searchResult.isError, true, JSON.stringify(searchResult));
-  const {hits, truncated} = searchResult.structuredContent;
+  assert.equal(searchResult.structuredContent.schema_version, '1');
+  assert.equal(searchResult.structuredContent.status, 'ok');
+  const {hits, truncated} = searchResult.structuredContent.data;
   assert.equal(truncated, false);
   assert.deepEqual(hits.map(hit => hit.record_id), [kept.record_id],
     `expected only the active alpha record; foreign=${foreign.record_id} revoked=${revoked.record_id}`);

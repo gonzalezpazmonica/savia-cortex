@@ -3,10 +3,11 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { Protocol } from '@modelcontextprotocol/sdk/shared/protocol.js';
 import {
   CallToolRequestSchema, ErrorCode, ListToolsRequestSchema, McpError, RequestSchema,
-  type CallToolResult, type Tool,
+  type CallToolResult,
 } from '@modelcontextprotocol/sdk/types.js';
 import { isExpired, loadIdentity } from './identity.ts';
 import { readBudget } from './mcp_budget.ts';
+import { STATUS, TOOLS, envelope } from './mcp_schema.ts';
 import { CortexError, Store } from './store.ts';
 
 // Accept any tools/call params so that every malformed call reaches the handler
@@ -14,61 +15,8 @@ import { CortexError, Store } from './store.ts';
 const cortexCallSchema = CallToolRequestSchema.extend({params: RequestSchema.shape.params});
 type Params = Record<string, unknown> | undefined;
 
-const status = {status: 'ready', mode: 'reference-read-only'};
-
-const tools: Tool[] = [
-  {
-    name: 'cortex_status',
-    description: 'Report whether the local Cortex reference server is ready.',
-    inputSchema: {type: 'object', properties: {}, additionalProperties: false},
-    outputSchema: {
-      type: 'object',
-      properties: {status: {const: status.status}, mode: {const: status.mode}},
-      required: ['status', 'mode'],
-      additionalProperties: false,
-    },
-    annotations: {readOnlyHint: true},
-  },
-  {
-    name: 'cortex_search',
-    description: 'Search active records in the namespace configured at launch.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        query: {
-          type: 'string', minLength: 1, maxLength: 1024,
-          description: 'Nonblank query without NUL characters, up to 1024 UTF-8 bytes.',
-        },
-        limit: {type: 'integer', minimum: 1, maximum: 50},
-      },
-      required: ['query', 'limit'],
-      additionalProperties: false,
-    },
-    outputSchema: {
-      type: 'object',
-      properties: {
-        hits: {
-          type: 'array', maxItems: 50,
-          items: {
-            type: 'object',
-            properties: {
-              record_id: {type: 'string'}, version: {type: 'integer'},
-              source_ref: {type: 'string'}, observed_at: {type: 'string'},
-            },
-            required: ['record_id', 'version', 'source_ref', 'observed_at'],
-            additionalProperties: false,
-          },
-        },
-        truncated: {type: 'boolean'},
-      },
-      required: ['hits', 'truncated'],
-      additionalProperties: false,
-    },
-    annotations: {readOnlyHint: true},
-  },
-];
-
-function result(structuredContent: Record<string, unknown>): CallToolResult {
+function result(data: Record<string, unknown>): CallToolResult {
+  const structuredContent = envelope(data);
   return {structuredContent, content: [{type: 'text', text: JSON.stringify(structuredContent)}]};
 }
 
@@ -133,7 +81,7 @@ async function main() {
   };
   server.onclose = closeStore;
   server.onerror = () => diagnostic('MCP_PROTOCOL_ERROR');
-  server.setRequestHandler(ListToolsRequestSchema, () => ({tools}));
+  server.setRequestHandler(ListToolsRequestSchema, () => ({tools: TOOLS}));
   // Server.setRequestHandler wraps tools/call in its own schema check, which answers
   // malformed calls with an untyped InvalidParams that echoes the schema error.
   // Register on Protocol directly; results here are fixed shapes built by result().
@@ -147,7 +95,7 @@ async function main() {
     if (isExpired(identity)) return {isError: true, content: [{type: 'text', text: 'IDENTITY_EXPIRED'}]};
     const call = params ?? {};
     if (typeof call.name !== 'string' || call.task !== undefined) throw invalidInput();
-    if (call.name !== 'cortex_status' && call.name !== 'cortex_search') {
+    if (!TOOLS.some(tool => tool.name === call.name)) {
       throw new McpError(ErrorCode.InvalidParams, 'Unknown Cortex tool', {code: 'UNKNOWN_TOOL'});
     }
     const args = (call.arguments === undefined ? {} : call.arguments) as Record<string, unknown>;
@@ -155,7 +103,7 @@ async function main() {
     switch (call.name) {
       case 'cortex_status':
         if (Object.keys(args).length > 0) throw invalidInput();
-        return result(status);
+        return result(STATUS);
       case 'cortex_search':
         if (Object.keys(args).some(key => key !== 'query' && key !== 'limit')) throw invalidInput();
         try {

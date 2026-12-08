@@ -165,7 +165,7 @@ test('a scoped search session carries no server-initiated requests on stdout', {
 
   const search = await server.request('tools/call', {name: 'cortex_search', arguments: {query: 'capability', limit: 5}});
   assert.equal(search.error, undefined, JSON.stringify(search.error));
-  const hits = (search.result as {structuredContent: {hits: Array<{record_id: string}>}}).structuredContent.hits;
+  const hits = (search.result as {structuredContent: {data: {hits: Array<{record_id: string}>}}}).structuredContent.data.hits;
   assert.deepEqual(hits.map(hit => hit.record_id), [own], `only the configured namespace is searched, not ${other}`);
   await server.request('tools/call', {name: 'cortex_status', arguments: {}});
   await server.request('ping');
