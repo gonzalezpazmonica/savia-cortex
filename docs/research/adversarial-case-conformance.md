@@ -70,6 +70,19 @@ These are proposals in text. No spec or criterion is changed by this document, a
 
 Each proposal is a candidate for a spec change that needs the operator's decision and, for approved text, a new approval.
 
+### Annexes drafted for the four gaps
+
+The four candidate gaps now have a PROPOSED annex each. Every annex states that it amends nothing in force, has a negative scenario with a closed-failure outcome, and names the cycle and gate that would run it after G1. No spec text or status changes.
+
+| Ref | Annex | Gate that would run it |
+|---|---|---|
+| G-1 | `specs/SC-007-A2-cache-policy-revision.md` | G3 |
+| G-2 | `specs/SC-007-A3-deletion-receipt.md` | G3 |
+| G-3 | `specs/SC-006-A1-unknown-schema-restore.md` | G3 |
+| G-4 | `specs/SC-007-A4-source-validity.md` | G3 and G4, after A1 |
+
+G-2 is drafted around two things a receipt must not hide: a copy that remains, and an erasure task that has not finished.
+
 ## Limits
 
 The table compares spec text. It runs no test and measures nothing. It was written from my reading of the specs on 2026-12-07 and could miss a criterion in a document I did not read. The proposal's schemas, evaluation protocol and cost model were not used.
