@@ -149,3 +149,17 @@ test('ADR-003 says the EC-02 entry conditions are met, not that EC-02 is met (re
   assert.doesNotMatch(adr, /so EC-02 is met/);
   assert.match(adr, /EC-02 entry conditions are met/);
 });
+
+test('the H1 preregistration CHANGELOG entry does not say G1 stays open (review P1)', () => {
+  const entry = read('CHANGELOG.md').split('\n').find((l) => l.includes('docs/research/h1-preregistration.md'));
+  assert.ok(entry, 'CHANGELOG entry for the H1 preregistration missing');
+  assert.doesNotMatch(entry, /G1 stays open/);
+  assert.match(entry, /G1 is met/);
+  assert.match(entry, /G2[^.]*reading only/);
+});
+
+test('the H1 preregistration notes that the thesis arXiv link for the preprint is not checked here (review P2)', () => {
+  const text = read('docs/research/h1-preregistration.md');
+  assert.match(text, /2608\.29606/);
+  assert.match(text, /2608\.29606[^\n]*(not checked|no se comprob|not verified|no verificad)/i);
+});
