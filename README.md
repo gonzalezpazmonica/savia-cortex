@@ -86,6 +86,7 @@ The pull request workflow checks the description, changelog and proposed merge. 
 
 - When another process holds the database write lock, a command waits up to 10 seconds and then fails with `{"error":"UNAVAILABLE"}`. It never retries without a limit and never reports success for a command that did not run.
 - `CORTEX_DIAGNOSE=1` is optional and off by default. When set, an unexpected `UNAVAILABLE` adds a second stderr line `{"cause":{...}}` with the original SQLite or Node.js error. That line can expose internal messages, so enable it only while diagnosing.
+- `CORTEX_RESTORE_WAIT_MS` (positive integer, default 10000) is the longest an operation waits for a running `restore`. `restore` holds an exclusive lock file `<database>.restore-lock` while it runs; every other open of the database waits for it and, past the deadline, fails with `{"error":"RESTORE_IN_PROGRESS","detail":...}`. The lock is always released, also when the restore fails; a lock left by a killed process is detected by its pid and removed. The read-only MCP server waits at most 3 s.
 
 ## Documentation
 

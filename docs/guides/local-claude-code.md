@@ -323,6 +323,7 @@ The command-line tool prints errors as JSON on standard error, for example `{"er
 | `{"error":"ALREADY_REVOKED"}` | The record was already withdrawn. | Nothing to do. |
 | `{"error":"INVALID_BUNDLE"}` | The export file is damaged, edited or from another namespace. | Export again from the original database. |
 | `{"error":"TARGET_NOT_EMPTY"}` | Restore needs an empty database. | Restore to a new file name. |
+| `{"error":"RESTORE_IN_PROGRESS",...}` | A restore of this database is still running. | Retry later, or raise `CORTEX_RESTORE_WAIT_MS`. |
 | `{"error":"LIMIT_EXCEEDED"}` | The input or the export is larger than 8 MiB, or has more than 4,096 records. | Split the data. Larger exports are not supported yet. |
 | `{"error":"UNAVAILABLE"}` | Cortex could not open or use the files. | Check the paths, and that the database exists and you can read it. |
 

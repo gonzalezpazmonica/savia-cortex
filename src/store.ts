@@ -1,7 +1,11 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { DatabaseSync, type StatementSync } from 'node:sqlite';
 import * as fts from './fts.ts';
+import { CortexError } from './errors.ts';
+import { acquireRestoreLock, READ_RESTORE_WAIT_MS, RESTORE_WAIT_MS, type RestoreLock, waitForRestore } from './restore_lock.ts';
 import { fts5Problem } from './runtime.ts';
+
+export { CortexError };
 
 type Dict = Record<string, unknown>;
 type Scope = { principal: string; namespace: string };
@@ -23,20 +27,6 @@ export const BUSY_TIMEOUT_MS = 10_000;
 // A read-only store belongs to the MCP server, whose single thread cannot answer anything
 // else while it waits, so it keeps the shorter wait (tests/mcp_live_visibility.test.ts).
 export const READ_BUSY_TIMEOUT_MS = 3_000;
-
-export class CortexError extends Error {
-  readonly code: string;
-  // Optional human-readable explanation. Only startup failures that the operator can fix
-  // carry one; it never contains caller data.
-  readonly detail?: string;
-  // The raw error this one stands in for. Never printed unless the operator opts in
-  // with CORTEX_DIAGNOSE=1 (see src/cli.ts).
-  constructor(code: string, detail?: string, cause?: unknown) {
-    super(code, cause === undefined ? undefined : {cause});
-    this.code = code;
-    this.detail = detail;
-  }
-}
 
 export function object(value: unknown): Dict {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
@@ -96,21 +86,49 @@ function validateRecord(value: unknown): RecordRow {
   return record;
 }
 
+export type StoreOptions = {
+  // Take the exclusive restore lock before the database is opened and keep it until close().
+  // The CLI sets it for `restore`, so even the schema statements of the open are covered.
+  exclusive?: boolean;
+  // Longest wait for a restore that holds the lock; default RESTORE_WAIT_MS (READ_ for a
+  // read-only store). Past it the open fails with RESTORE_IN_PROGRESS.
+  restoreWaitMs?: number;
+  // Test seam: called inside a restore while the lock is held and its transaction is open.
+  pauseWhileLocked?: () => void;
+};
+
 export class Store {
   private readonly db: DatabaseSync;
   private readonly readOnly: boolean;
+  private readonly path: string;
+  private readonly waitMs: number;
+  private readonly pause?: () => void;
+  private lock?: RestoreLock;
+  private restoring = false;
   // Held for the life of the store as defence in depth: before the engines floor
   // (22.16.0) node:sqlite finalized a statement that only its iterator references
   // if the GC ran mid-export.
   private exportRows?: StatementSync;
 
   constructor(path: string, readOnly = false, runtimeProblem: () => string | undefined = fts5Problem,
-              busyTimeoutMs = readOnly ? READ_BUSY_TIMEOUT_MS : BUSY_TIMEOUT_MS) {
+              busyTimeoutMs = readOnly ? READ_BUSY_TIMEOUT_MS : BUSY_TIMEOUT_MS,
+              options: StoreOptions = {}) {
     // Fail closed before the caller's database file is opened or created.
     const problem = runtimeProblem();
     if (problem !== undefined) throw new CortexError('UNAVAILABLE', problem);
     this.readOnly = readOnly;
-    this.db = new DatabaseSync(path, {readOnly});
+    this.path = path;
+    this.waitMs = options.restoreWaitMs ?? (readOnly ? READ_RESTORE_WAIT_MS : RESTORE_WAIT_MS);
+    this.pause = options.pauseWhileLocked;
+    // Before the file is opened: wait for a running restore, or become the one.
+    if (options.exclusive && !readOnly) this.lock = acquireRestoreLock(path, this.waitMs);
+    else waitForRestore(path, this.waitMs);
+    try {
+      this.db = new DatabaseSync(path, {readOnly});
+    } catch (error) {
+      this.lock?.release();
+      throw error;
+    }
     this.db.exec(`PRAGMA busy_timeout = ${Math.trunc(busyTimeoutMs)}`);
     try {
       fts.assertFts5(this.db, cause => new CortexError('UNAVAILABLE', undefined, cause));
@@ -120,6 +138,7 @@ export class Store {
       }
     } catch (error) {
       this.db.close();
+      this.lock?.release();
       throw error;
     }
     this.db.exec(`
@@ -147,6 +166,7 @@ export class Store {
       }
     } catch (error) {
       this.db.close();
+      this.lock?.release();
       throw error instanceof CortexError ? error : new CortexError('UNAVAILABLE', undefined, error);
     }
   }
@@ -158,9 +178,19 @@ export class Store {
     return this.transaction(() => fts.rebuild(this.db, name));
   }
 
-  close() { this.db.close(); }
+  close() {
+    try {
+      this.db.close();
+    } finally {
+      this.lock?.release();
+      this.lock = undefined;
+    }
+  }
 
   private transaction<T>(apply: () => T): T {
+    // A restore that started after this store was opened is waited for here too, before the
+    // write lock is asked for; the remaining window is covered by busy_timeout.
+    if (!this.lock && !this.restoring) waitForRestore(this.path, this.waitMs);
     this.db.exec('BEGIN IMMEDIATE');
     try {
       const value = apply();
@@ -302,18 +332,32 @@ export class Store {
             new Set(records.map(row => row.id)).size !== records.length) {
           throw new CortexError('INVALID_BUNDLE');
         }
-        return this.transaction(() => {
-          if (this.db.prepare('SELECT 1 FROM records LIMIT 1').get() ||
-              this.db.prepare('SELECT 1 FROM receipts LIMIT 1').get()) {
-            throw new CortexError('TARGET_NOT_EMPTY');
-          }
-          for (const record of records) this.insert(namespace, record);
-          fts.rebuild(this.db, namespace);
-          return {restored: records.length};
-        });
+        // Restore owns the lock for as long as it runs; a store opened without it takes it now
+        // and gives it back whatever the outcome.
+        const own = this.lock ? undefined : acquireRestoreLock(this.path, this.waitMs);
+        this.restoring = true;
+        try {
+          return this.restoreLocked(namespace, records);
+        } finally {
+          this.restoring = false;
+          own?.release();
+        }
       }
       default:
         throw new CortexError('INVALID_INPUT');
     }
+  }
+
+  private restoreLocked(namespace: string, records: RecordRow[]) {
+    return this.transaction(() => {
+      if (this.db.prepare('SELECT 1 FROM records LIMIT 1').get() ||
+          this.db.prepare('SELECT 1 FROM receipts LIMIT 1').get()) {
+        throw new CortexError('TARGET_NOT_EMPTY');
+      }
+      for (const record of records) this.insert(namespace, record);
+      fts.rebuild(this.db, namespace);
+      this.pause?.();
+      return {restored: records.length};
+    });
   }
 }
