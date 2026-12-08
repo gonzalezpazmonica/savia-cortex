@@ -33,7 +33,7 @@ Example output:
 v22.23.3
 ```
 
-If the number is lower than 22.16.0, update Node.js first.
+If the number is lower than 22.16.0, update Node.js first. Releases before 22.16.0 ship a SQLite without FTS5, which Cortex needs. Use an official Node.js build: if the SQLite in your Node.js cannot run FTS5, the command-line tool and the MCP server stop at start with `UNAVAILABLE` and a `detail` line that says so, and they create no database.
 
 ## 2. Get the code
 
