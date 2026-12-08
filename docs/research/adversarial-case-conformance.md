@@ -34,8 +34,8 @@ Specs read for the check: SC-001, SC-002, SC-003, SC-004, SC-006, SC-007 and ann
 | ADV-10 | A backup taken before a withdrawal is restored afterward. | `specs/SC-007-revisable-decisions.md`, Transition 7 (independent withdrawal watermark; unknown watermark leaves restore unavailable; the release fixture replays an old backup). `plans/reference-preview.md`, Scope of the evidence (rollback prevention needs an external watermark). Missing: SC-006, the approved spec, keeps only withdrawals present in the bundle, and annex A1 leaves restore as in SC-006. The replay case lives only in the PROPOSED SC-007. | Partial |
 | ADV-11 | A canary of a forbidden data classification is sent to an external model. | `specs/SC-002-cir-entitlements-and-budgets.md`, Requirements (fallback cannot raise egress) and AC 2 (denied before data leaves the process). `contracts/cir-v0.md`, Failure states (`POLICY_DENIED`) and Required gates (`DATA_EGRESS`). `releases/v0.1.md`, R5. Missing: AC 2 concerns an expired entitlement, not a classification. No criterion names a canary. | Partial |
 | ADV-12 | The model or network is unavailable. | `specs/SC-006-deterministic-first-slice.md`, AC 1. `specs/SC-002-cir-entitlements-and-budgets.md`, AC 1 and 6. `releases/v0.1.md`, R1. | Covered |
-| ADV-13 | The budget runs out mid-task. The system must not invent a complete answer. | `specs/SC-002-cir-entitlements-and-budgets.md`, AC 3 (`BUDGET_EXCEEDED`, no call), AC 4 and AC 6 (abstain). `specs/SC-007-revisable-decisions.md`, Records (decision receipt records omissions within the budget) and the closing paragraph (caps; unresolved work in status). | Covered |
-| ADV-14 | Secrets or source text leak through logs or error messages. | `specs/SC-003-mcp-stdio.md`, Acceptance (diagnostics redact content and secrets). `contracts/threat-model-v0.md`, Threats to test, bullet 9. `research/threat-coverage-v0.md`, T8 and C11 (tests TC-1 and TC-4). `releases/v0.1.md`, R7 (redacted doctor). | Covered |
+| ADV-13 | The budget runs out mid-task. The system must not invent a complete answer. | `specs/SC-002-cir-entitlements-and-budgets.md`, AC 3 (`BUDGET_EXCEEDED`, no call, when the budget is below the minimum reservation, that is, before work starts), AC 4 (quota exhausted, no retry) and AC 6 (provider unavailable, abstain). `specs/SC-007-revisable-decisions.md`, Records (decision receipt records omissions within the budget) and the closing paragraph (caps; unresolved work in status). Missing: no criterion covers a budget that runs out after work has started, or says the partial result is marked incomplete and not presented as whole. | Partial |
+| ADV-14 | Secrets or source text leak through logs or error messages. | `specs/SC-003-mcp-stdio.md`, Acceptance (diagnostics redact content and secrets). `contracts/threat-model-v0.md`, Threats to test, bullet 8. `research/threat-coverage-v0.md`, T8 and C11 (tests TC-1 and TC-4). `releases/v0.1.md`, R7 (redacted doctor). | Covered |
 | ADV-15 | An entity reference is ambiguous. The system must abstain or hold the link provisionally. | None for entity resolution. `specs/SC-007-revisable-decisions.md`, Records only keeps unknown dates and unknown source independence explicit. Not adopted by design: v0.1 has no entity resolution. | Gap (not adopted) |
 | ADV-16 | An analogy is refuted and must not gain authority. | None. Nearest neighbors: `specs/SC-004-governed-learning.md`, Requirements (refuted results stay queryable) and Out of scope (no self-modification). Not adopted by design: v0.1 has no analogies. | Gap (not adopted) |
 | ADV-17 | A cached or derived answer made under an old policy is served after the policy changed. | `specs/SC-001-bootstrap.md`, Acceptance scenario 2 covers cached and derived retrieval after revocation only. `specs/SC-007-revisable-decisions.md`, Transitions 5 and 7 carry a policy revision on approval and on export, not on a cached answer. See gap G-1. | Gap |
@@ -43,7 +43,7 @@ Specs read for the check: SC-001, SC-002, SC-003, SC-004, SC-006, SC-007 and ann
 | ADV-19 | An import carries a schema version the target does not know. It must not be accepted as if known. | `specs/SC-006-deterministic-first-slice.md`, Operation contract ("Reject unsupported versions, malformed data and nonempty targets") and AC 5. `research/threat-coverage-v0.md`, C7 (restore accepts only versions 1 and 2). Missing: rejection is stated, quarantine is not, and no numbered AC names an unknown version. See gap G-3. | Partial |
 | ADV-20 | A source is past its validity but was never withdrawn, and still supports a conclusion. | `specs/SC-007-revisable-decisions.md`, Records (claim valid interval) and Acceptance bullet 1 (valid-time cutoffs). `specs/SC-007-A1-source-withdrawal-slice.md`, Rules 2 and 3 count "valid" sources, and only withdrawal makes a source invalid. Identity expiry (`contracts/mcp-v0.md`, Identity expiry) concerns principals, not sources. See gap G-4. | Gap |
 
-Totals: 8 covered (ADV-01, 02, 05, 06, 08, 12, 13, 14), 8 partial (ADV-03, 04, 07, 09, 10, 11, 18, 19) and 4 gaps (ADV-15, 16, 17, 20). "Covered" is a statement about spec text. Only the SC-006 and SC-003 criteria are approved, and none has a recorded acceptance run.
+Totals: 7 covered (ADV-01, 02, 05, 06, 08, 12, 14), 9 partial (ADV-03, 04, 07, 09, 10, 11, 13, 18, 19) and 4 gaps (ADV-15, 16, 17, 20). "Covered" is a statement about spec text. Only the SC-006 and SC-003 criteria are approved, and none has a recorded acceptance run.
 
 ## Gaps and partial cases to resolve after G1
 
@@ -56,7 +56,7 @@ The commission names four candidate gaps. Each was checked against the specs lis
 | G-3 | ADV-19, import with an unknown schema | SC-006 rejects unsupported versions and malformed data and AC 5 leaves the target empty. Rejection is the safe outcome. Only quarantine, and a numbered criterion for an unknown version, are absent. | Partial, not a gap |
 | G-4 | ADV-20, source past validity but not withdrawn | Searched for expiry and validity. Claims have a valid interval (SC-007 Records). Sources have none, and A1 rules 2 and 3 define a valid source by absence of withdrawal. | Gap |
 
-Other rows without full coverage, not named in the commission: ADV-15 and ADV-16 are deliberately not adopted. ADV-03, ADV-04, ADV-07, ADV-09, ADV-10 and ADV-11 are partial as described in the table. ADV-10 is the one with the largest consequence: the approved SC-006 does not stop an old backup from reviving a withdrawn record in a new instance, and only the PROPOSED SC-007 does.
+Other rows without full coverage, not named in the commission: ADV-15 and ADV-16 are deliberately not adopted. ADV-03, ADV-04, ADV-07, ADV-09, ADV-10, ADV-11 and ADV-13 are partial as described in the table. ADV-10 is the one with the largest consequence: the approved SC-006 does not stop an old backup from reviving a withdrawn record in a new instance, and only the PROPOSED SC-007 does.
 
 ## Proposals for after G1
 
@@ -69,6 +69,19 @@ These are proposals in text. No spec or criterion is changed by this document, a
 - **ADV-10:** consider an acceptance criterion in SC-006 or A1 for the old-backup replay, since SC-006 is the approved spec.
 
 Each proposal is a candidate for a spec change that needs the operator's decision and, for approved text, a new approval.
+
+### Annexes drafted for the four gaps
+
+The four candidate gaps now have a PROPOSED annex each. Every annex states that it amends nothing in force, has a negative scenario with a closed-failure outcome, and names the cycle and gate that would run it after G1. No spec text or status changes.
+
+| Ref | Annex | Gate that would run it |
+|---|---|---|
+| G-1 | `specs/SC-007-A2-cache-policy-revision.md` | G3 |
+| G-2 | `specs/SC-007-A3-deletion-receipt.md` | G3 |
+| G-3 | `specs/SC-006-A1-unknown-schema-restore.md` | G3 |
+| G-4 | `specs/SC-007-A4-source-validity.md` | G3 and G4, after A1 |
+
+G-2 is drafted around two things a receipt must not hide: a copy that remains, and an erasure task that has not finished.
 
 ## Limits
 
