@@ -31,7 +31,7 @@ Each test must fail before the implementation and pass after it, using the A1 fo
 | A4-6 | Set the clock earlier than the latest recorded instant | Claims that depend on an expiring source are denied |
 | A4-7 | Expire a source and search, read context, explain and cite | The claim is marked stale in all four. No result shows it as current |
 | A4-8 | Restart after expiry | A4-7 still holds |
-| A4-9 | Renew S4 citing a reason | Claim returns to `current` through G-B, with the renewal recorded |
+| A4-9 | Renew S4 citing a reason | With threshold 2, claim returns to `current` through groups G-A (S1, S2) and G-B (S4), with the renewal recorded |
 | A4-10 | Request that spans the expiry instant | The reply is consistent with the start instant. The next request shows the expiry |
 
 The negative scenarios are A4-1, A4-4 to A4-7 and A4-10. Their expected outcome is a closed failure: stale, abstention, denial or rejection, never a current conclusion resting on an expired source.
