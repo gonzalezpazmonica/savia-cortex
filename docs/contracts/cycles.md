@@ -33,7 +33,7 @@ Record cycle ID, spec revision, grant reference, branch and commit, start and en
 
 ## EC-04 — G2 MCP stdio
 
-**Status: PROPOSED.** This is a candidate. It is not granted and no G2 work may run under it. It becomes usable only when the owner records a grant for it in an interactive decision (see the [G2 decision packet](../plans/g2-decision-packet.md)). The slice plan is [g2-mcp-stdio.md](../plans/g2-mcp-stdio.md).
+**Status: GRANTED for the read side only (S1 to S4 and S8 for that part), 2026-12-08.** The operator decided it by interactive question on the [G2 decision packet](../plans/g2-decision-packet.md); the record is the [EC-04 grant receipt](receipts/EC-04-grant.md) (grant reference: not recorded, interactive answer). S5 to S7 (proposal store, proposal tools, acceptance channel) are not granted: they wait for SC-008 approved and a revised EC-04. The slice plan is [g2-mcp-stdio.md](../plans/g2-mcp-stdio.md).
 
 - **Entry:** all of the following, recorded:
   1. G1 is met. Met on 2026-12-08: the owner decided it by interactive question on the [G1 acceptance receipt](receipts/EC-02-G1-acceptance.md). A race test in follow-up does not reopen it.
