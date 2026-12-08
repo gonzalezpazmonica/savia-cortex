@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -31,21 +31,22 @@ function observe(scope: string, database: string, diagnose: boolean) {
 }
 
 // Two ways the store fails with a raw error: at open (a directory is not a database)
-// and inside the constructor's schema step (a view squats on a table name).
+// and inside the constructor's try block (the file is read-only and lacks the
+// namespaces table, so the schema step cannot write).
 function failures(dir: string) {
-  const squatted = join(dir, 'squatted.sqlite');
-  const db = new DatabaseSync(squatted);
+  const readonly = join(dir, 'readonly.sqlite');
+  const db = new DatabaseSync(readonly);
   db.exec(`CREATE TABLE records (namespace TEXT NOT NULL, id TEXT NOT NULL, version INTEGER NOT NULL,
     source_ref TEXT NOT NULL, observed_at TEXT NOT NULL, recorded_at TEXT NOT NULL,
     text TEXT, withdrawn_at TEXT, PRIMARY KEY(namespace, id)) STRICT;
     CREATE TABLE receipts (principal TEXT NOT NULL, namespace TEXT NOT NULL, operation TEXT NOT NULL,
     request_key TEXT NOT NULL, payload_hash TEXT NOT NULL, response TEXT NOT NULL,
-    PRIMARY KEY(principal, namespace, operation, request_key)) STRICT;
-    CREATE VIEW namespaces AS SELECT 1 AS id`);
+    PRIMARY KEY(principal, namespace, operation, request_key)) STRICT`);
   db.close();
+  chmodSync(readonly, 0o444);
   const directory = join(dir, 'is-a-directory');
   mkdirSync(directory);
-  return {'open': directory, 'schema step': squatted};
+  return {'open': directory, 'schema step': readonly};
 }
 
 test('without CORTEX_DIAGNOSE the stderr of an unexpected failure stays exactly {"error":"UNAVAILABLE"}', t => {

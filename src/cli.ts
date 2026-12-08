@@ -42,5 +42,14 @@ main().catch(error => {
     error instanceof SyntaxError || error instanceof TypeError ? 'INVALID_INPUT' : 'UNAVAILABLE';
   const detail = error instanceof CortexError ? error.detail : undefined;
   process.stderr.write(JSON.stringify(detail === undefined ? {error: code} : {error: code, detail}) + '\n');
+  // Opt-in: the original cause is otherwise lost behind the generic code, which made an
+  // intermittent CI failure undiagnosable. Never on by default.
+  if (process.env.CORTEX_DIAGNOSE === '1' && code === 'UNAVAILABLE') {
+    const raw = error instanceof CortexError ? error.cause : error;
+    if (raw !== undefined) {
+      const {name, message, errcode, errstr} = raw as {name?: unknown; message?: unknown; errcode?: unknown; errstr?: unknown};
+      process.stderr.write(JSON.stringify({cause: {name: String(name), message: String(message), errcode, errstr}}) + '\n');
+    }
+  }
   process.exitCode = 1;
 });

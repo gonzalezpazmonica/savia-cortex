@@ -43,7 +43,9 @@ function harness(t: {after: (fn: () => void) => void}) {
     const child = spawn(process.execPath, [
       '--disable-warning=ExperimentalWarning', '--experimental-strip-types', 'src/cli.ts',
       job.command, scope, job.database,
-    ], {stdio: ['pipe', 'pipe', 'pipe'], timeout: CHILD_TIMEOUT_MS, killSignal: 'SIGKILL'});
+    ], {stdio: ['pipe', 'pipe', 'pipe'], timeout: CHILD_TIMEOUT_MS, killSignal: 'SIGKILL',
+      // An unexpected UNAVAILABLE then names its cause in the failing assertion.
+      env: {...process.env, CORTEX_DIAGNOSE: '1'}});
     children.push(child);
     let stdout = '';
     let stderr = '';
