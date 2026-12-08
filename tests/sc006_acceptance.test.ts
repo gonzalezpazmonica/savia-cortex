@@ -13,7 +13,7 @@ import { CLI_TIMEOUT_MS } from '../scripts/sc006_limits.ts';
 // scripts/sc006_scenario.ts), so a hung command becomes a FAIL step with evidence.
 // The outer guard only has to outlast those bounded commands, which run one after
 // another; a fixed figure below their sum fires on a loaded host with nothing hung.
-const MAX_CLI_COMMANDS = 28;
+const MAX_CLI_COMMANDS = 32;
 test('SC-006 scenario walks the CLI end to end and emits a reproducible receipt', t => {
   const dir = mkdtempSync(join(tmpdir(), 'cortex-sc006-'));
   t.after(() => rmSync(dir, {recursive: true, force: true}));

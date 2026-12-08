@@ -45,6 +45,6 @@ test('an explicit strace run says in its own output that the path is weaker than
   if (run.status === 2) { t.skip('strace connect injection is not usable here'); return; }
   assert.equal(run.status, 0, output);
   assert.match(output, /WEAKER/);
-  assert.match(output, /detects.*does not deny|not deny/i);
+  assert.match(output, /detected, not denied/);
   assert.match(output, /PASS \(weaker path\)/);
 });

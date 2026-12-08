@@ -14,6 +14,7 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
+import { indexTable } from '../src/fts.ts';
 import { CLI_TIMEOUT_MS } from './sc006_limits.ts';
 
 type Dict = Record<string, any>;
@@ -173,10 +174,42 @@ step('restart', ['AC4'], 'Fresh processes reopen the database file after revocat
     return {alpha_hits, record};
   });
 
-steps.push({id: 'index_rebuild', ac: ['AC4'], description: 'Rebuild the search index from canonical records.',
-  commands: [], expected: 'revoked record stays out of ordinary results after rebuild', observed: {},
-  status: 'NOT_RUN', reason: 'No index rebuild command exists at this commit; the step is added by ' +
-    'cortex-fts5-namespace-index and is not simulated here.'});
+step('index_rebuild', ['AC4'], 'Delete the search indexes, then rebuild them from the store.',
+  'same results after the rebuild; revoked record absent; namespaces still filtered', (log, check) => {
+    const scopes = ['alpha', 'beta'] as const;
+    const searchAll = () => Object.fromEntries(scopes.map(scope =>
+      [scope, ok(cli('search', scope, 'cortex.db', {...fixtures.query, limit: 50}, log))]));
+    const indexRows = (db: DatabaseSync) => Object.fromEntries(scopes.map(scope => {
+      const table = indexTable(db, scope);
+      return [scope, table ? Number((db.prepare(`SELECT count(*) AS c FROM ${table}`).get() as Dict).c) : null];
+    }));
+    const onDatabase = <T>(use: (db: DatabaseSync) => T): T => {
+      const db = new DatabaseSync(join(work, 'cortex.db'));
+      try { return use(db); } finally { db.close(); }
+    };
+    const before = searchAll();
+    const indexes_before = onDatabase(indexRows);
+    const indexes_after_delete = onDatabase(db => {
+      for (const scope of scopes) {
+        const table = indexTable(db, scope);
+        if (table) db.exec(`DROP TABLE ${table}`);
+      }
+      return indexRows(db);
+    });
+    // The next write open of the store rebuilds every missing index from records.
+    const after = searchAll();
+    const indexes_after_rebuild = onDatabase(indexRows);
+    const same_results = same(before, after);
+    const alpha_hits = after.alpha?.hits.length;
+    const beta_hit_ids = after.beta?.hits.map((hit: Dict) => hit.record_id);
+    check(same(indexes_before, {alpha: 0, beta: 1}), 'indexes before the delete are not alpha 0 and beta 1');
+    check(same(indexes_after_delete, {alpha: null, beta: null}), 'the indexes were not deleted');
+    check(same(indexes_after_rebuild, {alpha: 0, beta: 1}), 'the indexes were not rebuilt from the store');
+    check(same_results, 'searches differ after the rebuild');
+    check(alpha_hits === 0, 'revoked record visible after the rebuild');
+    check(same(beta_hit_ids, [ids.beta?.record_id]), 'beta does not see exactly its own record after the rebuild');
+    return {indexes_before, indexes_after_delete, indexes_after_rebuild, same_results, alpha_hits, beta_hit_ids};
+  });
 
 let bundle: Dict | null = null;
 step('export', ['AC5'], 'Export the alpha namespace.',
