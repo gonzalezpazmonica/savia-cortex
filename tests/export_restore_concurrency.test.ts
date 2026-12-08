@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
-import { Store } from '../src/store.ts';
+import { BUSY_TIMEOUT_MS, Store } from '../src/store.ts';
 
 // Races between real CLI processes on one SQLite file for restore and export.
 // Concurrent observe/revoke writers alone are covered by concurrent_writes.test.ts.
@@ -21,6 +21,11 @@ const one = {principal: 'fixture', namespace: 'one'};
 // a race is spawned first and the stdins are then released together.
 const STARTUP_MS = 1200;
 const CHILD_TIMEOUT_MS = 15_000;
+const RACE_TIMEOUT_MS = 20_000;
+// Worst case of one round: boot, then a writer that makes the last process wait the whole
+// busy_timeout, plus slack for the commits themselves.
+const SLACK_MS = 2000;
+const roundBudget = STARTUP_MS + BUSY_TIMEOUT_MS + SLACK_MS;
 
 function sha(value: unknown): string {
   return createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -146,7 +151,12 @@ function coherent(record: Row) {
   }
 }
 
-test('concurrent restores of one bundle: exactly one wins, the rest are TARGET_NOT_EMPTY', {timeout: 20_000}, async t => {
+test('the timeouts of the races cover the worst busy wait, so a slow disk cannot end as a test timeout', () => {
+  assert.ok(CHILD_TIMEOUT_MS >= roundBudget, `child timeout ${CHILD_TIMEOUT_MS} < one round ${roundBudget}`);
+  assert.ok(RACE_TIMEOUT_MS >= 3 * roundBudget, `race timeout ${RACE_TIMEOUT_MS} < 3 rounds ${3 * roundBudget}`);
+});
+
+test('concurrent restores of one bundle: exactly one wins, the rest are TARGET_NOT_EMPTY', {timeout: RACE_TIMEOUT_MS}, async t => {
   const h = harness(t);
   const source = bundle(120);
   const ROUNDS = 3, TARGETS = 4, RESTORERS = 4;
@@ -167,7 +177,7 @@ test('concurrent restores of one bundle: exactly one wins, the rest are TARGET_N
   h.noOrphans();
 });
 
-test('restore racing observe on an empty store: either order, never a partial bundle', {timeout: 20_000}, async t => {
+test('restore racing observe on an empty store: either order, never a partial bundle', {timeout: RACE_TIMEOUT_MS}, async t => {
   const h = harness(t);
   const source = bundle(120);
   const ROUNDS = 3, TARGETS = 6;
