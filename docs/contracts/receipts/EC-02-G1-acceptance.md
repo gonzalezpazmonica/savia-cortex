@@ -4,12 +4,12 @@ Fields follow the "Execution receipt" section of the [cycle contracts](../cycles
 
 | Field | Value |
 |---|---|
-| Cycle ID | EC-02 — G1 deterministic vertical slice, acceptance run. Third EC-02 cycle after PR #47 and PR #60 |
+| Cycle ID | EC-02 — G1 deterministic vertical slice, acceptance run. Opened after PR #47 and PR #60; later runs on this branch are listed under Re-run and Final run |
 | Spec revision | [SC-006](../../specs/SC-006-deterministic-first-slice.md), approved revision `cd3cfba` (blob `ca23aac1e572b5921c02c3eba682643d19c1086f`), see the [approval receipt](SC-006-approval.md). The run used the file as on main at `879a6fd` |
 | Grant reference | not recorded. The 2026-12-02 owner decisions were interactive answers with no immutable link (see the approval receipt). This run was started by the owner's instruction for the acceptance run, also with no link |
 | Branch and commit | Branch `agent/test-20261208-cortex-g1-aceptacion`, created from `origin/main` at `879a6fd82e692174f04c4b953b334c3515ab11a5`. The first run (steps 1 to 8) ran against that commit, where this receipt was the only change. The branch later gained script and test changes (see Re-run); the current evidence is the Final run at `5a74c80` |
-| Start and end | Start 2026-12-08T07:56:18Z. Last check finished 2026-12-08T07:58:19Z. End of the cycle (receipt written, PR opened): 2026-12-08T07:59:06Z |
-| Budget consumed | Paid calls: 0. Tasks: 1. Working time: well under the four-hour limit (about two minutes of checks, plus writing this receipt). Private data: none, synthetic fixtures only |
+| Start and end | First run: start 2026-12-08T07:56:18Z, last check 07:58:19Z, receipt written and PR opened 07:59:06Z. Re-run: from 08:40:10Z (end not recorded). Final run: 09:27:58Z to 09:28:43Z |
+| Budget consumed | Paid calls: 0. Tasks: not recorded (three runs on this branch; the Re-run is called the fourth task of EC-02). Working time: not recorded in total; the first run took about two minutes of checks plus writing this receipt. Private data: none, synthetic fixtures only |
 | Effects observed | Temporary directories under `/tmp` (deleted at the end of the run; see Rollback). `node_modules` in this worktree (not committed). In the first run, one new file on the branch (this receipt) plus a CHANGELOG line; later commits add scripts and tests (see Re-run). Network: see Deviations, items 1 and 2 |
 | Rollback status | Not needed. Close the PR to discard this receipt. The temporary install and stores under `/tmp` hold only synthetic data and were removed |
 
