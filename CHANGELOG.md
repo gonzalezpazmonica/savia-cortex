@@ -29,3 +29,4 @@
 - Answer a read-only search on a base without an index by scanning the namespace with the canonical rule, instead of UNAVAILABLE; close the database and raise a typed `UNAVAILABLE` when the rebuild on open fails.
 - Add a deterministic power analysis for the v0.1 comparative evaluation (`scripts/power_v01.ts`, `docs/research/v0.1-power-analysis.md`), checked byte for byte by a test.
 - Docs: propose SC-007 annex A1, a source-withdrawal slice without inference. It stays PROPOSED and starts only after G1 closes.
+- Docs: propose EC-04 (G2 MCP stdio) as a candidate contract, with a slice plan and a decision packet for the owner. It is not granted and G2 stays NOT STARTED. G1 is not decided yet, so the entry condition is unmet.
