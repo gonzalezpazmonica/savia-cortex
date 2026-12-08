@@ -3,6 +3,7 @@ import { spawn } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { test, type TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { Store } from '../src/store.ts';
@@ -53,15 +54,20 @@ function client(scopePath: string, database: string, ...method: string[]) {
   return launch(['src/mcp.ts', scopePath, database], method);
 }
 
+/** Same, with S2 limits in the environment (the client forwards its whole environment to the server). */
+function limitedClient(env: Record<string, string>, scopePath: string, database: string, ...method: string[]) {
+  return launch(['src/mcp.ts', scopePath, database], method, env);
+}
+
 /** Same, with a tee in front of the server that copies the server's stdout to `log`. */
 function teedClient(log: string, scopePath: string, database: string, ...method: string[]) {
   return launch(['tests/mcp_tee_server.ts', log, scopePath, database], method);
 }
 
-function launch(server: string[], method: string[]) {
+function launch(server: string[], method: string[], env: Record<string, string> = {}) {
   const child = spawn(process.execPath, [CLIENT_BIN, '--cli', process.execPath,
     '--disable-warning=ExperimentalWarning', '--experimental-strip-types', ...server, ...method],
-  {cwd: root, stdio: ['ignore', 'pipe', 'pipe']});
+  {cwd: root, stdio: ['ignore', 'pipe', 'pipe'], env: {...process.env, ...env}});
   const timer = setTimeout(() => child.kill('SIGKILL'), 20_000);
   let stdout = '';
   let stderr = '';
@@ -240,4 +246,50 @@ test('the client banner is checked on its own, so a patch release that rewords i
   const source = readFileSync(join(root, 'tests', 'mcp_real_client.test.ts'), 'utf8');
   const a5 = source.slice(source.indexOf("test('A5:"), source.indexOf('// Isolated on purpose'));
   assert.doesNotMatch(a5, /deprecated/, 'the A5 test must not depend on the banner text');
+});
+
+// G2 slice S2: limits observed through the third-party client. One method per process, so this client cannot send
+// notifications/cancelled; cancellation is covered by tests/mcp_cancellation.test.ts (hand-written client).
+function bigFixture(t: TestContext) {
+  const base = fixture(t);
+  const scopePath = join(base.dir, 'big-scope.json');
+  writeFileSync(scopePath, JSON.stringify({principal: 'fixture', namespace: 'big'}), {mode: 0o600});
+  const raw = new DatabaseSync(base.database);
+  try {
+    raw.exec('BEGIN');
+    const insert = raw.prepare('INSERT INTO records(namespace,id,version,source_ref,observed_at,recorded_at,text,withdrawn_at) VALUES(?,?,?,?,?,?,?,NULL)');
+    for (let i = 0; i < 60_000; i++) {
+      insert.run('big', `r${i}`, 1, `fixture:${i}`, '2026-12-01T10:00:00Z', '2026-12-01T10:00:00.000Z', `synthetic padding row ${i} with filler words`);
+    }
+    raw.exec('COMMIT');
+  } finally {
+    raw.close();
+  }
+  return {scopePath, database: base.database};
+}
+
+test('S2: through the third-party client a call over the deadline and a call over the work cap are typed tool errors, with no data', {timeout: 120_000}, async t => {
+  const {scopePath, database} = bigFixture(t);
+  const cases: Array<[string, Record<string, string>]> = [
+    ['DEADLINE_EXCEEDED', {CORTEX_MCP_DEADLINE_MS: '1', CORTEX_MCP_WORK_CAP: '1000000'}],
+    ['WORK_CAP_EXCEEDED', {CORTEX_MCP_WORK_CAP: '1000'}],
+  ];
+  for (const [code, env] of cases) {
+    const run = await limitedClient(env, scopePath, database, ...call('cortex_search', {query: 'zz', limit: 5}));
+    const reply = JSON.parse(run.stdout) as {isError?: boolean, structuredContent?: unknown, content: Array<{text: string}>};
+    assert.equal(reply.isError, true, `${code}: exit ${run.code}, stderr ${run.stderr}`);
+    assert.equal(reply.structuredContent, undefined, `${code}: no partial hits`);
+    assert.deepEqual(reply.content.map(c => c.text), [code]);
+    assert.doesNotMatch(run.stdout, /synthetic|big|fixture/);
+  }
+});
+
+test('S2: the same client gets the unchanged answer under default limits and under limits that are not reached', {timeout: 60_000}, async t => {
+  const {scopePath, database, own} = fixture(t);
+  for (const env of [{}, {CORTEX_MCP_DEADLINE_MS: '30000', CORTEX_MCP_WORK_CAP: '10'}]) {
+    const search = json(await limitedClient(env, scopePath, database, ...call('cortex_search', {query: PHRASE, limit: 5}))) as
+      {structuredContent: {hits: Array<{record_id: string}>, truncated: boolean}};
+    assert.deepEqual(search.structuredContent.hits.map(hit => hit.record_id), [own]);
+    assert.equal(search.structuredContent.truncated, false);
+  }
 });
