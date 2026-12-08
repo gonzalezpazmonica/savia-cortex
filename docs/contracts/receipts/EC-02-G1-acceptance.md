@@ -26,6 +26,8 @@ Fields follow the "Execution receipt" section of the [cycle contracts](../cycles
 
 ## Steps, commands and observed results
 
+*History: this section records the first run at `879a6fd`. The final run on one commit is in "Final run" below.*
+
 The install and the scenario ran in a copy of the commit made with `git archive HEAD`, in a temporary directory (`$T`). The tests and the second scenario run used this worktree.
 
 | # | Command (paths shortened) | Observed |
@@ -63,7 +65,7 @@ The exact list is the six items of the SC-006 "Acceptance" section, plus the G1 
 
 | # | Criterion | Result | Evidence |
 |---|---|---|---|
-| 1 | A clean install runs the full scenario with network denied and no GPU or model dependencies | **Met** | Steps 1, 8 (main evidence), 2, 5, 6. Step 8 ran the full scenario in a real network namespace (`unshare --user --net`, only `lo`, canary `ENETUNREACH`). Steps 2, 5 and 6 add a second, independent denial: strace `connect()` injection with a trace showing 0 IPv4/IPv6 `connect`/`sendto`/`sendmsg`/`sendmmsg` calls. Only the `scripts/offline_check.sh` namespace mode could not run, because its probe needs `--map-current-user` (step 3, Deviation 4). Provisioning (`npm ci`) is outside the offline claim, see Deviations. |
+| 1 | A clean install runs the full scenario with network denied and no GPU or model dependencies | **Met** | Current evidence: the "Final run" section, on one commit (F1 to F5). History: steps 1, 8, 2, 5, 6 (at `879a6fd`). Step 8 ran the full scenario in a real network namespace (`unshare --user --net`, only `lo`, canary `ENETUNREACH`). Steps 2, 5 and 6 add a second, independent denial: strace `connect()` injection with a trace showing 0 IPv4/IPv6 `connect`/`sendto`/`sendmsg`/`sendmmsg` calls. Only the `scripts/offline_check.sh` namespace mode could not run, because its probe needs `--map-current-user` (step 3, Deviation 4). Provisioning (`npm ci`) is outside the offline claim, see Deviations. |
 | 2 | Identical text in two namespaces yields only the caller's records and counts. Unauthorized revoke changes zero records | **Met** | Scenario steps `search_each_scope` and `revoke_from_foreign_scope` PASS. Step 7 observations above |
 | 3 | Duplicate ingestion produces one durable record. A competing stale revocation creates no extra version | **Met** | Scenario steps `duplicate_ingest`, `revoke_stale_version`, `competing_stale_revocation` PASS. Step 7 |
 | 4 | After revocation, restart and index rebuild, the record stays out of ordinary results | **Met by the reproducible tests, not by the recorded scenario** | The scenario step `index_rebuild` is `NOT_RUN` (Deviation 3). Restart is PASS in the scenario. Restart and rebuild are covered by `tests/index_rebuild.test.ts` (its first test is "a revoked record stays out after restart and index rebuild (SC-006 AC4)") and `tests/fts_namespace_isolation.test.ts`, both in the 311 passing tests (step 4). Step 7 agrees but is not reproducible |
@@ -87,6 +89,8 @@ Misses and failures: none of the six criteria failed. Criterion 4 rests on the r
 
 ## Re-run
 
+*History: recorded at `5ac3c1b`, before the final run. The final run supersedes it as the evidence for criterion 1.*
+
 Cycle EC-02, fourth task, closing Deviations 3 and 4. Run on 2026-12-08, from 08:40:10Z, on branch `agent/test-20261208-cortex-guion-g1` at commit `5ac3c1b64c373c4b4f3f559fa279a5b418e0ed47` (worktree clean), Linux x86_64, Node v22.23.3. Paid calls: 0. Fixtures: synthetic only. This section changes none of the earlier observations. Deviations 3 and 4 above stay as written, as the record of what was seen at `879a6fd`.
 
 | # | What | Observed |
@@ -108,6 +112,31 @@ Failures and misses recorded:
 - After the scenario change, `tests/sc006_acceptance.test.ts` failed with `32 CLI commands exceed the outer guard`. The guard `MAX_CLI_COMMANDS` was raised from 28 to 32. The scenario itself was PASS.
 - The first full run of `npm test` had 1 failure of 318: my own strace-wording test expected `not deny` while the script said `not denied`. The test was fixed to match the output.
 - The namespace mode of `offline_check.sh` still cannot pass on this host (R3), by design. It was not run end to end through `test_offline.sh` here, so that path has no new observation. Linux ARM64 stays unverified.
+
+## Final run
+
+Added to close the review finding that criterion 1 had no evidence on a single commit. This section is the current evidence for criterion 1. The earlier sections (steps 1 to 8 at `879a6fd`, the Re-run at `5ac3c1b`) stay as history.
+
+**Tested commit: `5a74c8035a38fdedab029c6637b45df333868e2d`.** This receipt cannot cite its own commit. The commit that adds this section has `5a74c80` as its parent, and the only change after the tested tree is this receipt file (this section and two "History" notes). No script, source or test file changed after the run.
+
+- Date: 2026-12-08, from 09:27:58Z to 09:28:43Z. Linux x86_64, Node v22.23.3, SQLite 3.51.3. Paid calls: 0. Fixtures: synthetic only.
+- Setup: a fresh `git clone --no-hardlinks` of this worktree into a new temporary directory, `git checkout --detach 5a74c80`. Worktree clean, no `node_modules`. Every command below ran in that clone, in order.
+
+| # | Command | Observed |
+|---|---|---|
+| F1 | `bash scripts/install_local.sh --home <T>/home --principal operator-synth --namespace alpha` | Ran `npm ci --ignore-scripts` (95 packages, about 1 s total), initialized `cortex.sqlite`, wrote `scope.json` and `mcp.json`. The three files are mode 0600 in a 0700 directory. It printed the `claude mcp add` command. Completed without error |
+| F2 | `bash scripts/offline_check.sh` | exit 2, `FAIL CLOSED`: the `--map-current-user` probe failed on this host (AppArmor), nothing was run. This is the designed behaviour, not a pass |
+| F3 | `CORTEX_OFFLINE_MODE=strace bash scripts/offline_check.sh` | exit 0. `mode 2 (strace), WEAKER than mode 1`, `0 IPv4/IPv6 network call(s), 0 successful connect(s)`, `PASS (weaker path)`. Network attempts are detected, not denied, so this is not a namespace-isolated result |
+| F4 | `npm ci --ignore-scripts && npm test` | exit 0. 318 tests, 318 pass, 0 fail, 0 cancelled, 0 skipped, about 19 s. `npm ci` printed an audit notice (the `cross-spawn` finding of Deviation 2); nothing was changed |
+| F5 | `unshare --user --net sh -c '<id; interfaces; canary; node scripts/sc006_scenario.ts <empty dir>>'` | Inside: uid 65534, interfaces: `lo` only, canary `net.connect(80, "1.1.1.1")` gave `ENETUNREACH`. Scenario exit 0, `result: PASS`, `commit` `5a74c8035a38fdedab029c6637b45df333868e2d`, `worktree_clean: true`. 12 steps PASS, 0 `NOT_RUN`, 0 FAIL, including `index_rebuild` |
+
+Notes and misses:
+
+- The scenario ran twice in the same clone and namespace setup. The first run exited 0 with `result: PASS`, but my output was truncated to the last lines, so I reran it capturing the whole report. F5 is that second run.
+- F2 does not show namespace isolation through the script. The isolation evidence is F5, run by hand with the unmapped `unshare --user --net`. `offline_check.sh` in namespace mode still has no end-to-end observation on this host. Linux ARM64 stays unverified.
+- `python3 scripts/validate_repo.py` and `scripts/pr_plan.py` were not part of this clean-clone run. They are run on the PR branch and reported in the hand-off.
+
+Criterion 1 on one commit: **met** at `5a74c80` (clean install F1, full scenario in a real network namespace F5, 318/318 tests F4, strace path F3), with the F2 limit above. The decision on G1 stays with the owner.
 
 ## Proposal
 
