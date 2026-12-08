@@ -20,12 +20,13 @@ const one = {principal: 'fixture', namespace: 'one'};
 // Node needs a moment to boot and block on stdin in src/cli.ts; every child of
 // a race is spawned first and the stdins are then released together.
 const STARTUP_MS = 1200;
-const CHILD_TIMEOUT_MS = 15_000;
-const RACE_TIMEOUT_MS = 20_000;
 // Worst case of one round: boot, then a writer that makes the last process wait the whole
 // busy_timeout, plus slack for the commits themselves.
 const SLACK_MS = 2000;
 const roundBudget = STARTUP_MS + BUSY_TIMEOUT_MS + SLACK_MS;
+const CHILD_TIMEOUT_MS = roundBudget + 3000;
+const RACE_ROUNDS = 3;
+const RACE_TIMEOUT_MS = RACE_ROUNDS * roundBudget + 3000;
 
 function sha(value: unknown): string {
   return createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -153,13 +154,13 @@ function coherent(record: Row) {
 
 test('the timeouts of the races cover the worst busy wait, so a slow disk cannot end as a test timeout', () => {
   assert.ok(CHILD_TIMEOUT_MS >= roundBudget, `child timeout ${CHILD_TIMEOUT_MS} < one round ${roundBudget}`);
-  assert.ok(RACE_TIMEOUT_MS >= 3 * roundBudget, `race timeout ${RACE_TIMEOUT_MS} < 3 rounds ${3 * roundBudget}`);
+  assert.ok(RACE_TIMEOUT_MS >= RACE_ROUNDS * roundBudget, `race timeout ${RACE_TIMEOUT_MS} < ${RACE_ROUNDS} rounds ${RACE_ROUNDS * roundBudget}`);
 });
 
 test('concurrent restores of one bundle: exactly one wins, the rest are TARGET_NOT_EMPTY', {timeout: RACE_TIMEOUT_MS}, async t => {
   const h = harness(t);
   const source = bundle(120);
-  const ROUNDS = 3, TARGETS = 4, RESTORERS = 4;
+  const ROUNDS = RACE_ROUNDS, TARGETS = 4, RESTORERS = 4;
   for (let round = 0; round < ROUNDS; round++) {
     const targets = Array.from({length: TARGETS}, h.database);
     const runs = await h.race(targets.flatMap(database =>
@@ -180,7 +181,7 @@ test('concurrent restores of one bundle: exactly one wins, the rest are TARGET_N
 test('restore racing observe on an empty store: either order, never a partial bundle', {timeout: RACE_TIMEOUT_MS}, async t => {
   const h = harness(t);
   const source = bundle(120);
-  const ROUNDS = 3, TARGETS = 6;
+  const ROUNDS = RACE_ROUNDS, TARGETS = 6;
   const observation = {source_ref: 'fixture:racer', observed_at: '2026-11-28T13:00:00Z',
     text: 'observation racing a restore', idempotency_key: 'racer'};
   for (let round = 0; round < ROUNDS; round++) {
