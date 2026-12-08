@@ -25,11 +25,12 @@ test('the receipt records the full scenario run in a real network namespace, wit
 });
 
 test('the receipt proposes that offline_check.sh falls back to the unmapped namespace (r1 P1-1)', () => {
-  assert.match(receipt, /offline_check\.sh[^\n]*(without|no)[^\n]*(uid )?map/i);
+  assert.match(receipt, /offline_check\.sh`? also try `unshare --user --net` without a uid map/);
 });
 
 test('criterion 4 cites the reproducible tests as its main evidence (r1 P2-1)', () => {
-  const row = receipt.split('\n').find(l => l.startsWith('| 4 |')) ?? '';
+  const row = receipt.split('\n').find(l => l.startsWith('| 4 | After revocation')) ?? '';
+  assert.notEqual(row, '', 'criterion 4 row not found');
   assert.match(row, /tests\/index_rebuild\.test\.ts/);
   assert.match(row, /tests\/fts_namespace_isolation\.test\.ts/);
   assert.doesNotMatch(row, /Met by direct observation/);
