@@ -41,3 +41,35 @@ test('the receipt does not claim the bm25 score was unchanged on six decimals (r
   assert.doesNotMatch(receipt, /did not change \(both reads/);
   assert.match(receipt, /fts_namespace_isolation\.test\.ts[^\n]*bm25|bm25[^\n]*fts_namespace_isolation\.test\.ts/);
 });
+
+// Review r2 of cortex-g1-aceptacion: texts that froze at the first run.
+const changelog = readFileSync(new URL('../CHANGELOG.md', import.meta.url), 'utf8');
+const row = (name: string) => receipt.split('\n').find(l => l.startsWith(`| ${name} |`)) ?? '';
+
+test('the CHANGELOG entry for the receipt matches the final run (r2 P1-1)', () => {
+  const entry = changelog.split('\n').find(l => l.includes('EC-02-G1-acceptance.md')) ?? '';
+  assert.notEqual(entry, '', 'CHANGELOG entry not found');
+  assert.doesNotMatch(entry, /311/);
+  assert.doesNotMatch(entry, /one point/);
+  assert.match(entry, /318 passing tests/);
+  assert.match(entry, /index_rebuild/);
+});
+
+test('the receipt does not claim a task count it cannot support (r2 P2-1)', () => {
+  const cycle = row('Cycle ID');
+  const budget = row('Budget consumed');
+  assert.notEqual(cycle, '', 'Cycle ID row not found');
+  assert.doesNotMatch(cycle, /Third EC-02 cycle/);
+  assert.doesNotMatch(budget, /Tasks: 1\b/);
+  assert.match(budget, /Tasks: not recorded/);
+  assert.doesNotMatch(budget, /well under the four-hour limit/);
+});
+
+test('the start-and-end row covers every run or is marked as the first run (r2 P2-2)', () => {
+  const r = row('Start and end');
+  assert.notEqual(r, '', 'Start and end row not found');
+  assert.match(r, /first run/i);
+  assert.match(r, /08:40:10Z/);
+  assert.match(r, /09:27:58Z/);
+  assert.match(r, /09:28:43Z/);
+});
