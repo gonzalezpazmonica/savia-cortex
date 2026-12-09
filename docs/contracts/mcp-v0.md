@@ -52,13 +52,14 @@ Error answers are not wrapped. Their form is fixed by the table below and they c
 
 ## Error table
 
-The set is closed. These are all the codes the server emits. `jsonrpc` is a JSON-RPC error with code -32602 and `error.data` equal to `{"code": "<CODE>"}` and nothing else. `tool-result` is `{"isError": true, "content": [{"type": "text", "text": "<CODE>"}]}` with no `structuredContent`. No body carries payload text, a path, another namespace or storage detail, and every one of them leaves the server serving.
+The set is closed. These are all the codes the server emits, for tool calls and for protocol requests alike. `protocol` is a JSON-RPC error with the standard code -32601 and the fixed message `Method not found`, no `data`. A request the SDK rejects before the handler (bad params of `tools/list` or `initialize`) is rewritten to `INVALID_INPUT`, never an untyped -32603. `jsonrpc` is a JSON-RPC error with code -32602 and `error.data` equal to `{"code": "<CODE>"}` and nothing else. `tool-result` is `{"isError": true, "content": [{"type": "text", "text": "<CODE>"}]}` with no `structuredContent`. No body carries payload text, a path, another namespace or storage detail, and every one of them leaves the server serving.
 
 | Code | Form | Effect |
 |---|---|---|
 | `INVALID_INPUT` | jsonrpc | The arguments broke the closed input schema or a bound. Refused before any store read. |
 | `NOT_FOUND` | tool-result | `cortex_get` found no record with that id in the launch namespace. An absent id and an id of another namespace give this same answer, byte for byte. |
 | `UNKNOWN_TOOL` | jsonrpc | The tool name is not published. Refused before any store read. |
+| `METHOD_NOT_FOUND` | protocol | The method is not served (resources, prompts, completion, logging, tasks or anything unknown). Nothing is read. |
 | `IDENTITY_EXPIRED` | tool-result | The launch identity is past `expires_at`. Checked first on every call; no store read, no data. |
 | `UNAVAILABLE` | tool-result | The store failed. Redacted: the code only, no detail; the server keeps serving. |
 | `DEADLINE_EXCEEDED` | tool-result | The search took longer than the per-call deadline. The late result is dropped whole. |
