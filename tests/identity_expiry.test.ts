@@ -218,7 +218,7 @@ test('the MCP server checks expiry on every tools/call, not only at launch', {ti
 
   // Discovery keeps answering after expiry.
   const {tools} = await client.listTools();
-  assert.deepEqual(tools.map(tool => tool.name).sort(), ['cortex_search', 'cortex_status']);
+  assert.deepEqual(tools.map(tool => tool.name).sort(), ['cortex_get', 'cortex_search', 'cortex_status']);
 });
 
 test('expires_at accepts exactly the instants the store accepts as timestamps (P2-5)', () => {

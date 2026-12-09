@@ -70,7 +70,7 @@ test('cortex_search answers in the envelope; hits and truncated move under data'
 test('published schemas are versioned and closed: output schemas require the envelope keys and pin the version', async t => {
   const client = await connect(t);
   const {tools} = await client.listTools();
-  assert.deepEqual(tools.map(tool => tool.name).sort(), ['cortex_search', 'cortex_status']);
+  assert.deepEqual(tools.map(tool => tool.name).sort(), ['cortex_get', 'cortex_search', 'cortex_status']);
   for (const tool of tools) {
     const out = tool.outputSchema as Json;
     assert.equal(out.additionalProperties, false, `${tool.name} output closed`);
