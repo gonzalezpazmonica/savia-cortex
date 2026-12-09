@@ -149,12 +149,12 @@ test('a normal call is unchanged under the default limits', async t => {
   const rpc = new Rpc(t, scopePath, database);
   await rpc.start();
   rpc.write(status(2), search(3, 'harbor lantern'));
-  assert.deepEqual((await rpc.reply(2)).result.structuredContent, {status: 'ready', mode: 'reference-read-only'});
+  assert.deepEqual((await rpc.reply(2)).result.structuredContent.data, {status: 'ready', mode: 'reference-read-only'});
   const found = (await rpc.reply(3)).result;
   assert.equal(found.isError, undefined);
-  assert.equal(found.structuredContent.hits.length, 1);
-  assert.equal(found.structuredContent.truncated, false);
-  assert.deepEqual(Object.keys(found.structuredContent).sort(), ['hits', 'truncated']);
+  assert.equal(found.structuredContent.data.hits.length, 1);
+  assert.equal(found.structuredContent.data.truncated, false);
+  assert.deepEqual(Object.keys(found.structuredContent.data).sort(), ['hits', 'truncated']);
   rpc.child.stdin!.end();
   await rpc.exited;
   assert.equal(rpc.child.exitCode, 0);
@@ -170,7 +170,7 @@ test('deadline: a scan over a large namespace that outlasts the deadline answers
   rpc.write(search(2, 'zz'));          // under 3 characters: full scan of the namespace
   assert.equal(errorText(await rpc.reply(2)), 'DEADLINE_EXCEEDED');
   rpc.write(status(3));
-  assert.equal((await rpc.reply(3)).result.structuredContent.status, 'ready');
+  assert.equal((await rpc.reply(3)).result.structuredContent.data.status, 'ready');
   assert.match(rpc.stderr, /"error":"DEADLINE_EXCEEDED"/);
   assert.doesNotMatch(rpc.stderr, /synthetic|zz|big/, 'diagnostics carry the code only');
   rpc.child.stdin!.end();
@@ -235,7 +235,7 @@ test('cancel of a pending request: no reply, no store read, the others in the sa
   const rpc = new Rpc(t, scopePath, database);
   await rpc.start();
   rpc.write(search(2, 'harbor lantern'), search(3, 'harbor lantern'), cancel(2, 'user changed their mind'));
-  assert.equal((await rpc.reply(3)).result.structuredContent.hits.length, 1);
+  assert.equal((await rpc.reply(3)).result.structuredContent.data.hits.length, 1);
   rpc.write(status(4));
   await rpc.reply(4);
   assert.equal(rpc.frames.some(f => f.id === 2), false, 'a cancelled request gets no response');
@@ -294,7 +294,7 @@ test('a cancelled request id can be reused by the next request', async t => {
   await rpc.reply(3);
   rpc.write(search(2, 'harbor lantern'));
   const again = await rpc.reply(2);
-  assert.equal(again.result.structuredContent.hits.length, 1);
+  assert.equal(again.result.structuredContent.data.hits.length, 1);
   rpc.child.stdin!.end();
   await rpc.exited;
 });

@@ -72,14 +72,15 @@ test('official MCP client discovers scoped read-only tools and sees withdrawals 
   const status = CallToolResultSchema.parse(await client.callTool({name: 'cortex_status', arguments: {}}));
   assert.notEqual(status.isError, true);
   assert.ok(status.structuredContent);
-  assert.equal(status.structuredContent.status, 'ready');
-  assert.equal(status.structuredContent.mode, 'reference-read-only');
+  assert.equal(status.structuredContent.schema_version, '1');
+  assert.deepEqual(status.structuredContent.data, {status: 'ready', mode: 'reference-read-only'});
+  assert.equal((status.structuredContent.data as {mode: string}).mode, 'reference-read-only');
 
   const query = {query: 'READINESS', limit: 1};
   const search = CallToolResultSchema.parse(await client.callTool({name: 'cortex_search', arguments: query}));
   assert.notEqual(search.isError, true);
   assert.ok(search.structuredContent);
-  const {hits, truncated} = search.structuredContent;
+  const {hits, truncated} = search.structuredContent.data as {hits: Array<{record_id: string}>, truncated: boolean};
   assert.ok(Array.isArray(hits));
   assert.deepEqual(hits.map(hit => hit.record_id), [recordId]);
   assert.equal(truncated, false);
@@ -110,13 +111,13 @@ test('official MCP client discovers scoped read-only tools and sees withdrawals 
 
   const afterWithdrawal = CallToolResultSchema.parse(await client.callTool({name: 'cortex_search', arguments: query}));
   assert.notEqual(afterWithdrawal.isError, true);
-  assert.deepEqual(afterWithdrawal.structuredContent, {hits: [], truncated: false});
+  assert.deepEqual(afterWithdrawal.structuredContent?.data, {hits: [], truncated: false});
 
   const control = CallToolResultSchema.parse(await client.callTool({
     name: 'cortex_search', arguments: {...query, query: 'checklist'},
   }));
   assert.notEqual(control.isError, true);
-  const controlHits = control.structuredContent?.hits;
+  const controlHits = (control.structuredContent?.data as {hits: Array<{record_id: string}>} | undefined)?.hits;
   assert.ok(Array.isArray(controlHits));
   assert.deepEqual(controlHits.map(hit => hit.source_ref), ['fixture:control']);
 });

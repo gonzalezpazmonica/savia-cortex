@@ -63,16 +63,16 @@ const code = (file: string, name: string, pattern: RegExp): Target =>
 
 const SEARCH_MAX = [
   code('src/store.ts', 'integer(data.limit, 1, max) in search', /integer\(data\.limit,\s*\d+,\s*([^)]+)\)/),
-  code('src/mcp.ts', 'cortex_search inputSchema limit.maximum', /limit:\s*\{[^}]*maximum:\s*([\d* ]+?)\s*[,}]/),
+  code('src/mcp_schema.ts', 'cortex_search inputSchema limit.maximum', /limit:\s*\{[^}]*maximum:\s*([\d* ]+?)\s*[,}]/),
 ];
 const SEARCH_MIN = [
   code('src/store.ts', 'integer(data.limit, min, 50) in search', /integer\(data\.limit,\s*(\d+),/),
-  code('src/mcp.ts', 'cortex_search inputSchema limit.minimum', /limit:\s*\{[^}]*minimum:\s*([\d* ]+?)\s*[,}]/),
+  code('src/mcp_schema.ts', 'cortex_search inputSchema limit.minimum', /limit:\s*\{[^}]*minimum:\s*([\d* ]+?)\s*[,}]/),
 ];
 const QUERY_BYTES = [
   code('src/store.ts', 'bounded(data.query, n) in search', /bounded\(data\.query,\s*([^)]+)\)/),
-  code('src/mcp.ts', 'cortex_search inputSchema query.maxLength', /query:\s*\{[^}]*maxLength:\s*([\d* ]+?)\s*[,}]/),
-  code('src/mcp.ts', 'cortex_search inputSchema query.description', /up to (\d+) UTF-8 bytes/),
+  code('src/mcp_schema.ts', 'cortex_search inputSchema query.maxLength', /query:\s*\{[^}]*maxLength:\s*([\d* ]+?)\s*[,}]/),
+  code('src/mcp_schema.ts', 'cortex_search inputSchema query.description', /up to (\d+) UTF-8 bytes/),
 ];
 const TEXT_BYTES = [
   code('src/store.ts', 'bounded(data.text, n) in observe', /bounded\(data\.text,\s*([^)]+)\)/),
