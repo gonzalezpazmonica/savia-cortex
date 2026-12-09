@@ -28,20 +28,30 @@ function locate(name: string): string {
 }
 const bash = locate('bash');
 
+// The guard in the script reads the real /proc/self/net/dev of the namespace, with no override.
+// Runs that must get past the guard therefore need a real namespace: unshare is a wrapper that
+// enters one (without --map-current-user, which many hosts deny) and the test skips if the host
+// forbids it. The interface check itself is tested on fixture files, as a function.
+const guard = 'scripts/g2_net_guard.sh';
+const realUnshare = locate('unshare');
+const realReadlink = locate('readlink');
+const hostAllowsNamespace = spawnSync(realUnshare, ['--user', '--net', '--', 'true']).status === 0;
+const enterReal = 'args=(); for a in "$@"; do [[ $a == --map-current-user ]] || args+=("$a"); done\nexec ' + JSON.stringify(realUnshare) + ' "${args[@]}"\n';
+const needsNamespace = hostAllowsNamespace ? {} : {skip: 'host forbids user and network namespaces'};
+const realTools = {unshare: enterReal, readlink: `exec ${JSON.stringify(realReadlink)} "$@"\n`};
+
 const header = 'Inter-|   Receive\n face |bytes    packets\n';
 const loopback = '    lo:       0       0\n';
 const passthrough = 'while (($#)) && [[ $1 != -- ]]; do shift; done\nshift\nexec "$@"\n';
 // readlink answers "host" once and "isolated" afterwards: unshare "moved" the process.
 const movingReadlink = 'n=$(cat "$FAKE_DIR/readlinks" 2>/dev/null || echo 0)\necho $((n+1)) > "$FAKE_DIR/readlinks"\necho "net:[$((n+1))]"\n';
 
-function sandbox(t: TestContext, fakes: Record<string, string>, devFile: string = header + loopback) {
+function sandbox(t: TestContext, fakes: Record<string, string>) {
   const dir = mkdtempSync(join(tmpdir(), 'cortex-g2-accept-'));
   t.after(() => rmSync(dir, {recursive: true, force: true}));
   const bin = join(dir, 'bin');
   mkdirSync(bin);
   const calls = join(dir, 'node-calls');
-  const dev = join(dir, 'net-dev');
-  writeFileSync(dev, devFile);
   const tools: Record<string, string> = {
     bash: `exec ${JSON.stringify(bash)} "$@"\n`,
     uname: 'echo Linux\n',
@@ -54,7 +64,7 @@ function sandbox(t: TestContext, fakes: Record<string, string>, devFile: string 
   };
   for (const [name, body] of Object.entries(tools)) writeFileSync(join(bin, name), `#!${bash}\n${body}`, {mode: 0o755});
   const run = spawnSync(bash, [script], {
-    encoding: 'utf8', env: {PATH: bin, HOME: dir, TMPDIR: dir, FAKE_DIR: dir, CORTEX_NET_DEV: dev},
+    encoding: 'utf8', env: {PATH: bin, HOME: dir, TMPDIR: dir, FAKE_DIR: dir},
   });
   assert.ifError(run.error);
   const nodeCalls = existsSync(calls) ? readFileSync(calls, 'utf8').trim().split('\n').filter(call => call !== '--version') : [];
@@ -75,27 +85,47 @@ test('when unshare keeps the host network namespace, nothing runs', t => {
   assert.deepEqual(run.nodeCalls, []);
 });
 
-test('any interface besides loopback fails the run before a test starts', t => {
+function check(t: TestContext, devFile: string | null) {
+  const dir = mkdtempSync(join(tmpdir(), 'cortex-g2-guard-'));
+  t.after(() => rmSync(dir, {recursive: true, force: true}));
+  const file = join(dir, 'net-dev');
+  if (devFile !== null) writeFileSync(file, devFile);
+  const run = spawnSync(bash, ['-c', 'source "$1" && cortex_check_interfaces "$2"', 'check', guard, file], {encoding: 'utf8'});
+  assert.ifError(run.error);
+  return run;
+}
+
+test('the interface check accepts a list with loopback only', t => {
+  const run = check(t, header + loopback);
+  assert.equal(run.status, 0, run.stderr);
+  assert.equal(run.stderr, '');
+});
+
+test('the interface check rejects any interface besides loopback', t => {
   for (const extra of ['  eth0:       0       0\n', 'wlan0: 1 2\n', ' lo1:       0       0\n']) {
-    const run = sandbox(t, {}, header + loopback + extra);
+    const run = check(t, header + loopback + extra);
     assert.equal(run.status, 1, `${extra}: ${run.stderr}`);
     assert.equal(run.stderr, extraInterface, extra);
-    assert.deepEqual(run.nodeCalls, [], extra);
   }
 });
 
-test('an interface list with no loopback, or one that cannot be read, fails closed', t => {
-  assert.equal(sandbox(t, {}, header).status, 1);
-  const unreadable = sandbox(t, {});
-  assert.equal(unreadable.status, 0);
-  const run = spawnSync(bash, [script], {
-    encoding: 'utf8', env: {PATH: join(tmpdir(), 'none'), CORTEX_NET_DEV: '/nonexistent/net-dev'},
-  });
-  assert.notEqual(run.status, 0);
+test('the interface check fails closed on a list with no loopback or one that cannot be read', t => {
+  const none = check(t, header);
+  assert.equal(none.status, 1);
+  assert.equal(none.stderr, 'Offline verification found no loopback interface.\n');
+  assert.notEqual(check(t, null).status, 0);
 });
 
-test('slice tests of S1 to S4 run in order, then the real-client scenario, all with the experimental strip flag', t => {
-  const run = sandbox(t, {});
+test('the script has no override of the interface list and always reads the real one', () => {
+  const text = readFileSync(script, 'utf8');
+  assert.doesNotMatch(text, /CORTEX_NET_DEV/);
+  assert.match(text, /cortex_check_interfaces \/proc\/self\/net\/dev/);
+  const withEnv = spawnSync(bash, ['-c', 'grep -c CORTEX_NET_DEV "$1" "$2" || true', 'x', script, guard], {encoding: 'utf8'});
+  assert.doesNotMatch(withEnv.stdout, /:[1-9]/);
+});
+
+test('slice tests of S1 to S4 run in order, then the real-client scenario, all with the experimental strip flag', needsNamespace, t => {
+  const run = sandbox(t, realTools);
   assert.equal(run.status, 0, run.stderr);
   const files = run.nodeCalls.map(call => call.split(' ').filter(arg => arg.startsWith('tests/')));
   assert.equal(files.length, 5, run.nodeCalls.join('\n'));
@@ -110,21 +140,21 @@ test('slice tests of S1 to S4 run in order, then the real-client scenario, all w
   assert.match(run.stdout, /interfaces: lo only/);
 });
 
-test('a failing slice stops the run: later slices and the real client do not start, and the status is not zero', t => {
+test('a failing slice stops the run: later slices and the real client do not start, and the status is not zero', needsNamespace, t => {
   const failSecond = 'printf \'%s\\n\' "$*" >> "$FAKE_DIR/node-calls"\n[[ "$*" == *mcp_limits* ]] && exit 1\nexit 0\n';
-  const run = sandbox(t, {node: failSecond});
+  const run = sandbox(t, {...realTools, node: failSecond});
   assert.notEqual(run.status, 0);
   assert.equal(run.nodeCalls.length, 2);
   assert.doesNotMatch(run.nodeCalls.join('\n'), /mcp_real_client|mcp_get/);
 });
 
-test('the namespace uses --map-current-user, and falls back to the unmapped one only when the host denies it, saying so', t => {
-  const log = 'echo "$*" >> "$FAKE_DIR/unshare-calls"\n' + passthrough;
-  const mapped = sandbox(t, {unshare: log});
+test('the namespace uses --map-current-user, and falls back to the unmapped one only when the host denies it, saying so', needsNamespace, t => {
+  const log = 'echo "$*" >> "$FAKE_DIR/unshare-calls"\n' + enterReal;
+  const mapped = sandbox(t, {...realTools, unshare: log});
   assert.equal(mapped.status, 0, mapped.stderr);
   assert.match(mapped.stdout, /--map-current-user/);
-  const denyMap = 'echo "$*" >> "$FAKE_DIR/unshare-calls"\n[[ "$*" == *--map-current-user* ]] && exit 1\n' + passthrough;
-  const fallback = sandbox(t, {unshare: denyMap});
+  const denyMap = 'echo "$*" >> "$FAKE_DIR/unshare-calls"\n[[ "$*" == *--map-current-user* ]] && exit 1\n' + enterReal;
+  const fallback = sandbox(t, {...realTools, unshare: denyMap});
   assert.equal(fallback.status, 0, fallback.stderr);
   assert.match(fallback.stdout, /uid map denied by this host; fallback: unshare --user --net/);
   const neither = sandbox(t, {unshare: 'exit 1\n'});
