@@ -20,6 +20,11 @@ export const SOURCES = {
     text: 'marbelt-independent-cold-run: a different pipeline shows a similar drop with a cold cache.'},
   S5: {group: 'G-D', token: 'tessaly-no-clear-drop',
     text: 'tessaly-no-clear-drop: another team measured no clear drop.'},
+  // Derived copies for the chain tests of the review fix: no group of their own.
+  S6: {group: null, token: 'velkorin-second-hand-copy',
+    text: 'velkorin-second-hand-copy: a summary of the copy of the warm-cache report.'},
+  S7: {group: null, token: 'ostrand-third-hand-quote',
+    text: 'ostrand-third-hand-quote: a quote of the summary of the copy of the warm-cache report.'},
 } as const;
 export type SourceKey = keyof typeof SOURCES;
 export const STATEMENT = 'the CI improvement should be promoted (synthetic claim)';

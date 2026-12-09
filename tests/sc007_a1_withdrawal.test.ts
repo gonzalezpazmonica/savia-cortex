@@ -366,3 +366,145 @@ test('inputs: malformed claims and withdrawals are denied without effect', t => 
   bad('withdraw', {reason_record_id: w.ids.S3, group: 'G-NONE'}, 'NOT_FOUND');
   assert.equal(w.run('search', {query: 'zorvex', limit: 5}).hits.length, 1);
 });
+
+// Review fix (PR #74, HOLD): rule 5 reaches what is derived from a withdrawn source, at any depth.
+const CHAIN = ['velkorin', 'ostrand', 'zorvex-copy-other-channel'];
+
+test('rule 5 (depth 1): a source derived from a withdrawn one does not count and its text is not served', t => {
+  const w = world(t);
+  w.observe('S1', 'S2', 'S3', 'S4');
+  const claim = w.claim({support: [w.ref('S1'), {record_id: w.ids.S2, derived_from: w.ids.S1}, w.ref('S4')]});
+  assert.deepEqual(w.view(claim).support.groups, ['G-A', 'G-B']);
+  w.withdraw('S3', {record_ids: w.ids_of('S1')});
+  const status = w.view(claim);
+  assert.deepEqual(status.support.groups, ['G-B']);
+  assert.equal(status.support.count, 1);
+  assertAbsent(everything(w, claim, TOKENS.concat(CHAIN)), ['S1', 'S2'], w.ids_of('S1', 'S2'));
+  assert.ok(everything(w, claim, TOKENS).includes(SOURCES.S4.token));
+});
+
+test('rule 5 (depth 1): the derived source alone gives no support once its origin is withdrawn', t => {
+  const w = world(t);
+  w.observe('S1', 'S2', 'S3');
+  const claim = w.claim({support: [w.ref('S1'), {record_id: w.ids.S2, derived_from: w.ids.S1}]});
+  w.withdraw('S3', {record_ids: w.ids_of('S1')});
+  const status = w.view(claim);
+  assert.equal(status.state, 'abstain');
+  assert.equal(status.conclusion, undefined);
+  assert.equal(status.support.count, 0);
+  assertAbsent(everything(w, claim, TOKENS), ['S1', 'S2'], w.ids_of('S1', 'S2'));
+});
+
+test('rule 5 (depth 3): a chain of derived sources disappears with its origin, in every view and in search', t => {
+  const w = world(t);
+  w.observe('S1', 'S2', 'S3', 'S4', 'S6', 'S7');
+  const claim = w.claim({support: [
+    w.ref('S1'), {record_id: w.ids.S2, derived_from: w.ids.S1},
+    {record_id: w.ids.S6, derived_from: w.ids.S2}, {record_id: w.ids.S7, derived_from: w.ids.S6}, w.ref('S4'),
+  ]});
+  assert.deepEqual(w.view(claim).support.groups, ['G-A', 'G-B']);
+  w.withdraw('S3', {record_ids: w.ids_of('S1')});
+  const gone = w.ids_of('S1', 'S2', 'S6', 'S7');
+  assert.deepEqual(w.view(claim).support.groups, ['G-B']);
+  assertAbsent(everything(w, claim, TOKENS.concat(CHAIN)), ['S1', 'S2', 'S6', 'S7'], gone);
+  w.reopen();
+  assertAbsent(everything(w, claim, TOKENS.concat(CHAIN)), ['S1', 'S2', 'S6', 'S7'], gone);
+  assert.equal(w.store.rebuildIndex(scope.namespace), 2);
+  assertAbsent(everything(w, claim, TOKENS.concat(CHAIN)), ['S1', 'S2', 'S6', 'S7'], gone);
+});
+
+test('rule 5: a deep chain is not cut at a fixed depth', t => {
+  const w = world(t);
+  w.observe('S1', 'S3');
+  const ids = [w.ids.S1];
+  const support: Dict[] = [w.ref('S1')];
+  for (let i = 0; i < 12; i++) {
+    const id = w.run('observe', {idempotency_key: key(), source_ref: 'deep:' + i, observed_at: OBSERVED_AT, text: 'deepcopy-' + i}).record_id;
+    support.push({record_id: id, derived_from: ids[i]});
+    ids.push(id);
+  }
+  const claim = w.claim({support});
+  w.withdraw('S3', {record_ids: [ids[0]]});
+  assert.equal(w.view(claim).state, 'abstain');
+  assert.deepEqual(w.run('search', {query: 'deepcopy', limit: 50}).hits, []);
+});
+
+test('rule 5: a derived source whose origin is only revoked (SC-006) is not counted or served either', t => {
+  const w = world(t);
+  w.observe('S1', 'S2', 'S4');
+  const claim = w.claim({support: [w.ref('S1'), {record_id: w.ids.S2, derived_from: w.ids.S1}, w.ref('S4')]});
+  w.run('revoke', {idempotency_key: key(), record_id: w.ids.S1, expected_version: 1, reason: 'test'});
+  assert.deepEqual(w.view(claim).support.groups, ['G-B']);
+  assertAbsent(everything(w, claim, TOKENS.concat(CHAIN)), ['S1', 'S2'], w.ids_of('S1', 'S2'));
+});
+
+test('rule 4: when the derivation traversal exceeds its bound the claims are denied until recomputation', t => {
+  const w = world(t, undefined, {traversalBound: 2});
+  w.observe('S1', 'S2', 'S3', 'S4', 'S6', 'S7');
+  const claim = w.claim({support: [
+    w.ref('S1'), {record_id: w.ids.S2, derived_from: w.ids.S1},
+    {record_id: w.ids.S6, derived_from: w.ids.S2}, {record_id: w.ids.S7, derived_from: w.ids.S6}, w.ref('S4'),
+  ]});
+  const other = w.claim({support: [w.ref('S4')]});
+  w.store.close();
+  w.store = new Store(w.path, false, {
+    traversalBound: 2, afterWithdrawalRecorded: () => { throw new Error('stop'); },
+  });
+  assert.throws(() => w.withdraw('S3', {record_ids: w.ids_of('S1')}), /stop/);
+  assert.equal(w.view(claim).state, 'denied');
+  assert.equal(w.view(other).state, 'denied');
+  assert.deepEqual(w.run('search', {query: 'zorvex', limit: 5}).hits, []);
+  assert.deepEqual(w.run('search', {query: 'velkorin', limit: 5}).hits, []);
+  assert.deepEqual(w.run('search', {query: 'ostrand', limit: 5}).hits, []);
+  w.run('recompute');
+  assert.deepEqual(w.view(claim).support.groups, ['G-B']);
+  assertAbsent(everything(w, claim, TOKENS.concat(CHAIN)), ['S1', 'S2', 'S6', 'S7'], w.ids_of('S1', 'S2', 'S6', 'S7'));
+});
+
+// P2: the conclusion text of a claim. A statement the operator typed is served on the strength of the
+// groups. A statement that is the text of a source, or that the operator declares taken from one
+// (`statement_from`), is derived from it: once that source is withdrawn, the text is not served.
+test('P2: a conclusion identical to the text of a withdrawn source is not served', t => {
+  const w = world(t);
+  w.observe('S1', 'S3', 'S4');
+  const claim = w.run('claim_add', {
+    idempotency_key: key(), statement: ' ' + SOURCES.S1.text.toUpperCase() + ' ', support: [w.ref('S1'), w.ref('S4')],
+  }).claim_id;
+  assert.equal(w.view(claim).conclusion?.trim(), SOURCES.S1.text.toUpperCase());
+  w.withdraw('S3', {record_ids: w.ids_of('S1')});
+  const status = w.view(claim);
+  assert.equal(status.state, 'current');
+  assert.deepEqual(status.support.groups, ['G-B']);
+  assert.equal(status.conclusion, undefined);
+  assert.equal(JSON.stringify(everything(w, claim, [])).toLowerCase().includes('zorvex'), false);
+  w.reopen();
+  assert.equal(w.view(claim).conclusion, undefined);
+});
+
+test('P2: a conclusion declared taken from a source, or from a source derived from it, is withheld with it', t => {
+  const w = world(t);
+  w.observe('S1', 'S2', 'S3', 'S4');
+  const claim = w.run('claim_add', {
+    idempotency_key: key(), statement: 'a paraphrase of the first report', statement_from: [w.ids.S2],
+    support: [w.ref('S1'), {record_id: w.ids.S2, derived_from: w.ids.S1}, w.ref('S4')],
+  }).claim_id;
+  assert.equal(w.view(claim).conclusion, 'a paraphrase of the first report');
+  w.withdraw('S3', {record_ids: w.ids_of('S1')});
+  assert.equal(w.view(claim).state, 'current');
+  assert.equal(w.view(claim).conclusion, undefined);
+});
+
+test('P2: a conclusion the operator wrote stays served after an unrelated withdrawal', t => {
+  const w = world(t);
+  w.observe('S1', 'S3', 'S4');
+  const claim = w.claim({support: [w.ref('S1'), w.ref('S4')]});
+  w.withdraw('S3', {record_ids: w.ids_of('S1')});
+  assert.equal(w.view(claim).conclusion, STATEMENT);
+});
+
+test('P2: a malformed statement_from is denied', t => {
+  const w = world(t);
+  w.observe('S1');
+  assert.throws(() => w.run('claim_add', {idempotency_key: key(), statement: 's', statement_from: ['missing'], support: [w.ref('S1')]}), {code: 'NOT_FOUND'});
+  assert.throws(() => w.run('claim_add', {idempotency_key: key(), statement: 's', statement_from: 'x', support: [w.ref('S1')]}), {code: 'INVALID_INPUT'});
+});
