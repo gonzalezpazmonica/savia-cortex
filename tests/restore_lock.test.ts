@@ -1,0 +1,225 @@
+import assert from 'node:assert/strict';
+import { type ChildProcess, spawn, spawnSync } from 'node:child_process';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test, { type TestContext } from 'node:test';
+import * as lockModule from '../src/restore_lock.ts';
+import { CortexError, Store } from '../src/store.ts';
+
+// Restore takes an exclusive lock of the store for as long as it runs (decision of
+// 2026-12-08). Every other open waits for it up to a deadline and then fails with the typed
+// RESTORE_IN_PROGRESS. The restore is paused on purpose while it holds the lock, so the
+// contention is the same on every machine and no timing race decides the outcome.
+const root = new URL('..', import.meta.url).pathname;
+const cli = join(root, 'src/cli.ts');
+const storeModule = join(root, 'src/store.ts');
+const scope = {principal: 'fixture', namespace: 'one'};
+const lockOf = (database: string) => database + '.restore-lock';
+
+function bundle() {
+  const store = new Store(':memory:');
+  try {
+    for (let i = 0; i < 3; i++) {
+      store.execute(scope, 'observe', {source_ref: `fixture:${i}`, observed_at: '2026-11-28T12:00:00Z',
+        text: `lock note ${i}`, idempotency_key: `seed-${i}`});
+    }
+    return JSON.parse(JSON.stringify(store.execute(scope, 'export', {})));
+  } finally {
+    store.close();
+  }
+}
+
+function setup(t: TestContext) {
+  const dir = mkdtempSync(join(tmpdir(), 'cortex-restore-lock-'));
+  const children: ChildProcess[] = [];
+  t.after(() => {
+    for (const child of children) child.kill('SIGKILL');
+    rmSync(dir, {recursive: true, force: true});
+  });
+  const database = join(dir, 'store');
+  const scopeFile = join(dir, 'scope.json');
+  writeFileSync(scopeFile, JSON.stringify(scope));
+  const bundleFile = join(dir, 'bundle.json');
+  writeFileSync(bundleFile, JSON.stringify(bundle()));
+
+  // A restore in another process that stops for `pauseMs` while it holds the lock.
+  // `locked` resolves when it is paused inside the lock; `closed` resolves with its exit code.
+  function pausedRestore(pauseMs: number, fail = false) {
+    const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning',
+      '--experimental-strip-types', '--input-type=module', '-e', `
+      const {Store} = await import(${JSON.stringify(storeModule)});
+      const {readFileSync} = await import('node:fs');
+      const [database, bundleFile, pause, fail] = process.argv.slice(1);
+      const store = new Store(database, false, undefined, undefined, {exclusive: true,
+        pauseWhileLocked() {
+          process.stdout.write('locked\\n');
+          Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Number(pause));
+          if (fail === '1') throw new Error('restore failed half way');
+        }});
+      try {
+        store.execute(${JSON.stringify(scope)}, 'restore', JSON.parse(readFileSync(bundleFile, 'utf8')));
+      } finally {
+        store.close();
+      }
+    `, database, bundleFile, String(pauseMs), fail ? '1' : '0'], {stdio: ['ignore', 'pipe', 'pipe']});
+    children.push(child);
+    const locked = new Promise<void>(resolve => child.stdout!.once('data', () => resolve()));
+    const closed = new Promise<number | null>(resolve => child.once('close', code => resolve(code)));
+    return {locked, closed};
+  }
+  return {dir, database, scopeFile, bundleFile, pausedRestore};
+}
+
+function cliRun(h: ReturnType<typeof setup>, command: string, input: unknown, env: Record<string, string> = {}) {
+  return spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', '--experimental-strip-types',
+    cli, command, h.scopeFile, h.database], {input: JSON.stringify(input), encoding: 'utf8',
+    env: {...process.env, ...env}});
+}
+
+const observation = {source_ref: 'fixture:racer', observed_at: '2026-11-28T13:00:00Z',
+  text: 'observation during a restore', idempotency_key: 'racer'};
+
+test('while a restore holds the lock, an open past its deadline fails with RESTORE_IN_PROGRESS', {timeout: 30_000}, async t => {
+  const h = setup(t);
+  const restore = h.pausedRestore(1500);
+  await restore.locked;
+  assert.ok(existsSync(lockOf(h.database)), 'the restore lock file exists while it runs');
+  const started = Date.now();
+  let error: unknown;
+  try {
+    new Store(h.database, false, undefined, undefined, {restoreWaitMs: 200}).close();
+  } catch (caught) {
+    error = caught;
+  }
+  assert.ok(error instanceof CortexError, String(error));
+  assert.equal(error.code, 'RESTORE_IN_PROGRESS');
+  assert.match(error.detail ?? '', /restore is in progress/);
+  assert.ok(Date.now() - started >= 150, 'it waited for the deadline before failing');
+  assert.equal(await restore.closed, 0);
+});
+
+test('observe waits for a restore that ends inside the deadline and then succeeds', {timeout: 30_000}, async t => {
+  const h = setup(t);
+  const restore = h.pausedRestore(1200);
+  await restore.locked;
+  const started = Date.now();
+  const run = cliRun(h, 'observe', observation, {CORTEX_RESTORE_WAIT_MS: '15000', CORTEX_DIAGNOSE: '1'});
+  assert.equal(run.status, 0, run.stderr);
+  assert.equal(run.stderr, '');
+  assert.ok(Date.now() - started >= 500, 'observe waited for the lock');
+  assert.equal(JSON.parse(run.stdout).version, 1);
+  assert.equal(await restore.closed, 0);
+  const store = new Store(h.database, true);
+  try {
+    const hits = store.execute(scope, 'export', {}) as {records: unknown[]};
+    assert.equal(hits.records.length, 4, 'the whole bundle plus the observation, nothing partial');
+  } finally {
+    store.close();
+  }
+});
+
+test('observe gets the typed error when the restore outlasts its deadline', {timeout: 30_000}, async t => {
+  const h = setup(t);
+  const restore = h.pausedRestore(1500);
+  await restore.locked;
+  const run = cliRun(h, 'observe', observation, {CORTEX_RESTORE_WAIT_MS: '200'});
+  assert.equal(run.status, 1);
+  assert.equal(run.stdout, '');
+  const printed = JSON.parse(run.stderr);
+  assert.equal(printed.error, 'RESTORE_IN_PROGRESS');
+  assert.match(printed.detail, /restore is in progress/);
+  assert.equal(await restore.closed, 0);
+});
+
+test('a restore that fails half way releases the lock', {timeout: 30_000}, async t => {
+  const h = setup(t);
+  const restore = h.pausedRestore(100, true);
+  await restore.locked;
+  assert.notEqual(await restore.closed, 0, 'the restore failed');
+  assert.equal(existsSync(lockOf(h.database)), false, 'the lock file is gone');
+  const run = cliRun(h, 'observe', observation, {CORTEX_RESTORE_WAIT_MS: '200'});
+  assert.equal(run.status, 0, run.stderr);
+  // The failed restore rolled back: only the observation is stored.
+  const store = new Store(h.database, true);
+  try {
+    assert.equal((store.execute(scope, 'export', {}) as {records: unknown[]}).records.length, 1);
+  } finally {
+    store.close();
+  }
+});
+
+test('a restore refused with TARGET_NOT_EMPTY, and one with an invalid bundle, release the lock', {timeout: 30_000}, t => {
+  const h = setup(t);
+  assert.equal(cliRun(h, 'observe', observation).status, 0);
+  const refused = cliRun(h, 'restore', bundle());
+  assert.deepEqual(JSON.parse(refused.stderr), {error: 'TARGET_NOT_EMPTY'});
+  assert.equal(existsSync(lockOf(h.database)), false);
+  const invalid = cliRun(h, 'restore', {schema_version: 1});
+  assert.deepEqual(JSON.parse(invalid.stderr), {error: 'INVALID_BUNDLE'});
+  assert.equal(existsSync(lockOf(h.database)), false);
+  // An exclusive store that is never closed by its caller still frees the lock when the
+  // restore itself throws: execute() owns the lock it takes.
+  const store = new Store(h.database, false, undefined, undefined, {exclusive: true});
+  assert.throws(() => store.execute(scope, 'restore', {schema_version: 1}), {code: 'INVALID_BUNDLE'});
+  store.close();
+  assert.equal(existsSync(lockOf(h.database)), false);
+});
+
+test('a lock left by a killed restore does not block the store', {timeout: 30_000}, t => {
+  const h = setup(t);
+  new Store(h.database).close();
+  const dead = spawnSync(process.execPath, ['-e', 'process.stdout.write(String(process.pid))'], {encoding: 'utf8'});
+  writeFileSync(lockOf(h.database), `${dead.stdout}\n`);
+  const run = cliRun(h, 'observe', observation, {CORTEX_RESTORE_WAIT_MS: '2000'});
+  assert.equal(run.status, 0, run.stderr);
+  assert.equal(existsSync(lockOf(h.database)), false);
+});
+
+test('CORTEX_RESTORE_WAIT_MS must be a positive integer', {timeout: 30_000}, t => {
+  const h = setup(t);
+  for (const bad of ['0', '-5', 'abc', '1.5', '']) {
+    const run = cliRun(h, 'observe', observation, {CORTEX_RESTORE_WAIT_MS: bad});
+    assert.deepEqual(JSON.parse(run.stderr), {error: 'INVALID_INPUT'}, `value ${JSON.stringify(bad)}`);
+  }
+});
+
+function deadPid(): string {
+  return spawnSync(process.execPath, ['-e', 'process.stdout.write(String(process.pid))'], {encoding: 'utf8'}).stdout;
+}
+
+test('retiring an orphan lock never removes a live lock that replaced it in between (review r1 P2-2)', {timeout: 30_000}, t => {
+  const h = setup(t);
+  const lock = lockOf(h.database);
+  writeFileSync(lock, `${deadPid()}\n`);
+  // Another waiter retires the orphan and takes the lock between our read and our rename.
+  const cleared = lockModule.clearIfStale(lock, () => {
+    unlinkSync(lock);
+    writeFileSync(lock, `${process.pid}\n`);
+  });
+  assert.equal(cleared, false, 'a live lock is present, so the lock is not gone');
+  assert.equal(readFileSync(lock, 'utf8').trim(), String(process.pid), 'the live lock is still in place');
+  assert.deepEqual(readdirSync(h.dir).filter(name => name.includes('.stale-')), [], 'no grave is left behind');
+});
+
+test('an empty lock older than the grace period is retired instead of blocking the store (review r1 P2-3)', {timeout: 30_000}, t => {
+  const h = setup(t);
+  new Store(h.database).close();
+  const lock = lockOf(h.database);
+  // A restore killed between creating the lock and writing its pid.
+  writeFileSync(lock, '');
+  const old = new Date(Date.now() - 3_600_000);
+  utimesSync(lock, old, old);
+  const run = cliRun(h, 'observe', observation, {CORTEX_RESTORE_WAIT_MS: '2000'});
+  assert.equal(run.status, 0, run.stderr);
+  assert.equal(existsSync(lock), false);
+});
+
+test('a fresh empty lock is still an owner between create and write, and is waited for', {timeout: 30_000}, t => {
+  const h = setup(t);
+  new Store(h.database).close();
+  writeFileSync(lockOf(h.database), '');
+  assert.throws(() => new Store(h.database, false, undefined, undefined, {restoreWaitMs: 200}),
+    {code: 'RESTORE_IN_PROGRESS'});
+  assert.equal(existsSync(lockOf(h.database)), true);
+});

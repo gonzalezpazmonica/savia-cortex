@@ -4,7 +4,8 @@ import { test } from 'node:test';
 
 // The store needs FTS5 from the SQLite that ships inside node:sqlite.
 // Official Node.js 22.14.0 and 22.15.1 builds lack it ("no such module: fts5");
-// 22.16.0 is the first release in the supported line that has it.
+// 22.16.0 is the first release in the supported line that has it (nodejs/node#57621,
+// verified with the official 22.15.1 and 22.16.0 binaries on 2026-12-08, see ADR-003).
 // The trigram tokenizer backs case-insensitive substring search per namespace.
 
 const ROWS: Array<[number, string]> = [

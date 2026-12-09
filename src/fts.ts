@@ -18,14 +18,17 @@ import type { DatabaseSync } from 'node:sqlite';
 export const MIN_INDEXED_QUERY = 3;
 const TOKENIZE = "tokenize='trigram case_sensitive 0'";
 
-type Unavailable = () => Error;
+type Unavailable = (cause?: unknown) => Error;
 
-// FTS5 registers fts5_source_id(); without the module the statement does not prepare.
+// FTS5 registers fts5_source_id(); without the module the statement does not prepare
+// ("no such function"). Any other failure here (a lock that outlasted busy_timeout, an I/O
+// error) is not a missing module: it keeps its original error as the cause.
 export function assertFts5(db: DatabaseSync, unavailable: Unavailable) {
   try {
     db.prepare('SELECT fts5_source_id()').get();
-  } catch {
-    throw unavailable();
+  } catch (error) {
+    const missing = error instanceof Error && /no such function/i.test(error.message);
+    throw unavailable(missing ? undefined : error);
   }
 }
 

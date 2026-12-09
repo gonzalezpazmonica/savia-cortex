@@ -33,7 +33,7 @@ Example output:
 v22.23.3
 ```
 
-If the number is lower than 22.16.0, update Node.js first.
+If the number is lower than 22.16.0, update Node.js first. Releases before 22.16.0 ship a SQLite without FTS5, which Cortex needs. Use an official Node.js build: if the SQLite in your Node.js cannot run FTS5, the command-line tool and the MCP server stop at start with `UNAVAILABLE` and a `detail` line that says so, and they create no database.
 
 ## 2. Get the code
 
@@ -323,6 +323,7 @@ The command-line tool prints errors as JSON on standard error, for example `{"er
 | `{"error":"ALREADY_REVOKED"}` | The record was already withdrawn. | Nothing to do. |
 | `{"error":"INVALID_BUNDLE"}` | The export file is damaged, edited or from another namespace. | Export again from the original database. |
 | `{"error":"TARGET_NOT_EMPTY"}` | Restore needs an empty database. | Restore to a new file name. |
+| `{"error":"RESTORE_IN_PROGRESS",...}` | A restore of this database is still running. | Retry later, or raise `CORTEX_RESTORE_WAIT_MS`. |
 | `{"error":"LIMIT_EXCEEDED"}` | The input or the export is larger than 8 MiB, or has more than 4,096 records. | Split the data. Larger exports are not supported yet. |
 | `{"error":"UNAVAILABLE"}` | Cortex could not open or use the files. | Check the paths, and that the database exists and you can read it. |
 
