@@ -101,12 +101,17 @@ export function descendants(db: DatabaseSync, namespace: string, roots: string[]
 
 type RefRow = Ref & {version: number};
 
-export function refsOf(db: DatabaseSync, namespace: string, claim: string): RefRow[] {
-  return db.prepare(`
+// Rule 5 at the root: every reader of a claim's references goes through here, and a reference whose
+// id is in the namespace-wide set derived from a withdrawn source is cut (version 2), whichever claim
+// holds it and whether or not the withdrawal has been settled yet.
+export function refsOf(db: DatabaseSync, namespace: string, claim: string,
+  hidden: Set<string> = derivedFromWithdrawn(db, namespace)): RefRow[] {
+  const rows = db.prepare(`
     SELECT r.record_id, r.kind, r.group_id, r.derived_from, rec.version
     FROM claim_refs r JOIN records rec ON rec.namespace=r.namespace AND rec.id=r.record_id
     WHERE r.namespace=? AND r.claim_id=? ORDER BY r.rowid
   `).all(namespace, claim) as RefRow[];
+  return rows.map(r => (r.version === 1 && hidden.has(r.record_id) ? {...r, version: 2} : r));
 }
 
 // The group of a reference: its own, else the group of the source it declares, else unknown.
@@ -193,8 +198,9 @@ export function groupMembers(db: DatabaseSync, namespace: string, group: string,
   const rows = db.prepare('SELECT claim_id FROM claim_refs WHERE namespace=? GROUP BY claim_id').all(namespace);
   if (rows.length > bound) return undefined;
   const members = new Set<string>();
+  const hidden = derivedFromWithdrawn(db, namespace);
   for (const row of rows) {
-    const refs = refsOf(db, namespace, String(row.claim_id));
+    const refs = refsOf(db, namespace, String(row.claim_id), hidden);
     for (const ref of refs) if (groupOf(refs, ref) === group) members.add(ref.record_id);
   }
   return [...members].sort();
