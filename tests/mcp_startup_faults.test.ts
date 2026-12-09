@@ -165,7 +165,8 @@ test('a read-only Store closes its handle when the records table is missing', t 
   const db = new DatabaseSync(noRecords);
   db.exec(`CREATE TABLE other (value TEXT); INSERT INTO other VALUES ('${MARKER}')`);
   db.close();
+  // The runtime probe opens its own in-memory handle; stub it so only the store handle is counted.
   const close = t.mock.method(DatabaseSync.prototype, 'close');
-  assert.throws(() => new Store(noRecords, true), /no such table: records/);
+  assert.throws(() => new Store(noRecords, true, () => undefined), /no such table: records/);
   assert.equal(close.mock.callCount(), 1);
 });

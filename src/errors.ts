@@ -1,0 +1,13 @@
+export class CortexError extends Error {
+  readonly code: string;
+  // Optional human-readable explanation. Only startup failures that the operator can fix
+  // carry one; it never contains caller data.
+  readonly detail?: string;
+  // The raw error this one stands in for. Never printed unless the operator opts in
+  // with CORTEX_DIAGNOSE=1 (see src/cli.ts).
+  constructor(code: string, detail?: string, cause?: unknown) {
+    super(code, cause === undefined ? undefined : {cause});
+    this.code = code;
+    this.detail = detail;
+  }
+}
