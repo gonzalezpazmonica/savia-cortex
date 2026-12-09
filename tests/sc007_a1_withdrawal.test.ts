@@ -561,3 +561,62 @@ test('r1 P2: a conclusion equal to two identical sources stays bound to both: wi
   w.withdraw('S3', {record_ids: [copy]});
   assert.equal(w.view(claim).conclusion, undefined);
 });
+
+// Review r2 (HOLD): claims created or regrouped in the interrupted window.
+function interrupted(w: World) {
+  w.store.close();
+  w.store = new Store(w.path, false, {traversalBound: 0, afterWithdrawalRecorded: () => { throw new Error('stop'); }});
+}
+
+function windowScene(t: any) {
+  const w = world(t, undefined, {traversalBound: 0});
+  w.observe('S1', 'S3', 'S4');
+  const copy = w.run('observe', {idempotency_key: key(), source_ref: 'fixture:copy', observed_at: OBSERVED_AT, text: 'zzcopy text'}).record_id;
+  w.claim({support: [{...w.ref('S1'), group: 'G'}, {record_id: copy, derived_from: w.ids.S1}]});
+  // The same source reused in a second claim, without the declared origin.
+  const reused = w.run('claim_add', {idempotency_key: key(), statement: 'plain', support: [w.ref('S4')]}).claim_id;
+  interrupted(w);
+  assert.throws(() => w.withdraw('S3', {record_ids: w.ids_of('S1')}), /stop/);
+  return {w, copy, reused};
+}
+
+test('r2 P2: a claim added in the interrupted window does not serve the text of a source derived from the withdrawn one', t => {
+  const {w, copy} = windowScene(t);
+  assert.deepEqual(w.run('search', {query: 'zzcopy', limit: 5}).hits, []);
+  const added = w.run('claim_add', {idempotency_key: key(), statement: 'later', support: [{record_id: copy, group: 'K'}, w.ref('S4')]}).claim_id;
+  for (const view of ['status', 'context', 'explanation', 'citations']) {
+    const out = JSON.stringify(w.view(added, view));
+    assert.equal(out.includes('zzcopy'), false, view);
+    assert.equal(out.includes(copy), false, view);
+  }
+  assert.equal(w.view(added, 'status').support.count, 1);
+});
+
+test('r2 P2: claim_group in the interrupted window does not make a derived source count or reappear', t => {
+  const {w, copy} = windowScene(t);
+  const added = w.run('claim_add', {idempotency_key: key(), statement: 'later', support: [{record_id: copy}, w.ref('S4')]}).claim_id;
+  w.run('claim_group', {idempotency_key: key(), claim_id: added, record_id: copy, group: 'K'});
+  assert.equal(JSON.stringify(w.view(added, 'context')).includes('zzcopy'), false);
+  assert.deepEqual(w.view(added, 'status').support.groups, [w.ref('S4').group].filter(Boolean));
+});
+
+test('r2 property: after a withdrawal no public operation returns text of a withdrawn or derived source', t => {
+  const {w, copy, reused} = windowScene(t);
+  const added = w.run('claim_add', {idempotency_key: key(), statement: 'later', support: [{record_id: copy, group: 'K'}, w.ref('S4')]}).claim_id;
+  const forbidden = [SOURCES.S1.text, 'zzcopy'];
+  const outputs: Record<string, unknown>[] = [
+    w.run('search', {query: 'zzcopy', limit: 5}), w.run('search', {query: SOURCES.S1.token, limit: 5}), w.run('export'),
+  ];
+  for (const id of [added, reused]) {
+    for (const view of ['status', 'context', 'explanation', 'citations']) outputs.push(w.view(id, view));
+  }
+  const text = outputs.map(o => JSON.stringify(o));
+  for (const out of text) for (const bad of forbidden) assert.equal(out.includes(bad), false, bad);
+  // Same after settling.
+  w.run('recompute');
+  for (const id of [added, reused]) {
+    for (const view of ['status', 'context', 'explanation', 'citations']) {
+      for (const bad of forbidden) assert.equal(JSON.stringify(w.view(id, view)).includes(bad), false, bad);
+    }
+  }
+});
