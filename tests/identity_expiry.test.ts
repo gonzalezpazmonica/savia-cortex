@@ -263,7 +263,7 @@ test('the MCP server starts with an already expired identity but refuses every c
     cwd: root,
     stderr: 'pipe',
   }));
-  assert.equal((await client.listTools()).tools.length, 2);
+  assert.equal((await client.listTools()).tools.length, 3);
   const after = await client.callTool({name: 'cortex_search', arguments: {query: 'READINESS', limit: 1}});
   assert.deepEqual(after, {isError: true, content: [{type: 'text', text: 'IDENTITY_EXPIRED'}]});
 });

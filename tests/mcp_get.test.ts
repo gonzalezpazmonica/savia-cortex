@@ -233,7 +233,7 @@ test('id limits: length 1 to 128 and the charset A-Z a-z 0-9 . _ : - ; everythin
   assert.deepEqual(await notFound('Az09._:-'), NOT_FOUND_TEXT, 'the whole charset is allowed');
   const bad: unknown[] = [
     '', 'a'.repeat(129), 'a'.repeat(4096), ' ', ' a', 'a ', 'a b', 'a\0b', 'a\nb', 'a\tb', 'a/b', 'a\\b', '../a', 'a%', '%', 'a*', "a'b", 'a"b',
-    'a;b', "a' OR '1'='1", 'a--', 'é', 'aé', '\u{1F600}', '\ud800', 'a\u202eb', 'a\u0000',
+    'a;b', "a' OR '1'='1", 'a#', 'é', 'aé', '\u{1F600}', '\ud800', 'a\u202eb', 'a\u0000',
     undefined, null, 0, 1, true, false, [], ['a'], {}, {record_id: 'a'},
   ];
   for (const value of bad) {
