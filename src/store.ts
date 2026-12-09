@@ -6,6 +6,7 @@ import { acquireRestoreLock, READ_RESTORE_WAIT_MS, RESTORE_WAIT_MS, type Restore
 import { fts5Problem } from './runtime.ts';
 
 export { CortexError };
+import type { Budget } from './mcp_budget.ts';
 
 type Dict = Record<string, unknown>;
 type Scope = { principal: string; namespace: string };
@@ -229,7 +230,7 @@ export class Store {
       row.recorded_at, row.text, row.withdrawn_at).lastInsertRowid;
   }
 
-  private search(namespace: string, query: string, limit: number) {
+  private search(namespace: string, query: string, limit: number, budget?: Budget) {
     // Without an index (a read-only base written before indexes) the namespace is scanned
     // with main's rule: a complete answer, the same path as queries under 3 characters.
     const table = fts.indexTable(this.db, namespace);
@@ -237,14 +238,26 @@ export class Store {
     const candidates = table && fts.indexable(query) ?
       `rowid IN (SELECT rowid FROM ${table} WHERE ${table} MATCH ?) AND` : '';
     const params = table && fts.indexable(query) ? [fts.phrase(query)] : [];
-    return this.db.prepare(`
+    const started = performance.now();
+    if (budget) {
+      // Rows the search would examine, counted up to cap+1 so the count itself is bounded.
+      const examined = this.db.prepare(table && fts.indexable(query) ?
+        `SELECT count(*) AS n FROM (SELECT rowid FROM ${table} WHERE ${table} MATCH ? LIMIT ?)` :
+        'SELECT count(*) AS n FROM (SELECT 1 FROM records WHERE namespace=? LIMIT ?)')
+        .get(...(table && fts.indexable(query) ? params : [namespace]), budget.workCap + 1);
+      if (Number(examined?.n) > budget.workCap) throw new CortexError('WORK_CAP_EXCEEDED');
+    }
+    const rows = this.db.prepare(`
       SELECT id AS record_id, version, source_ref, observed_at FROM records
       WHERE ${candidates} namespace=? AND withdrawn_at IS NULL AND instr(lower(text),lower(?))>0
       ORDER BY recorded_at DESC, id ASC LIMIT ?
     `).all(...params, namespace, query, limit + 1);
+    // A running statement cannot be interrupted, so a late answer is dropped whole, never returned.
+    if (budget && performance.now() - started > budget.deadlineMs) throw new CortexError('DEADLINE_EXCEEDED');
+    return rows;
   }
 
-  execute(scope: Scope, operation: Command, input: unknown) {
+  execute(scope: Scope, operation: Command, input: unknown, budget?: Budget) {
     const data = object(input);
     if (data.namespace !== undefined && data.namespace !== scope.namespace) {
       throw new CortexError('UNAUTHORIZED');
@@ -270,7 +283,7 @@ export class Store {
       case 'search': {
         const query = bounded(data.query, 1024);
         const limit = integer(data.limit, 1, 50);
-        const rows = this.search(namespace, query, limit);
+        const rows = this.search(namespace, query, limit, budget);
         return {hits: rows.slice(0, limit), truncated: rows.length > limit};
       }
       case 'revoke': {

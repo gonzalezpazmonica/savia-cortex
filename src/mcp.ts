@@ -6,6 +6,7 @@ import {
   type CallToolResult, type Tool,
 } from '@modelcontextprotocol/sdk/types.js';
 import { isExpired, loadIdentity } from './identity.ts';
+import { readBudget } from './mcp_budget.ts';
 import { CortexError, Store } from './store.ts';
 
 // Accept any tools/call params so that every malformed call reaches the handler
@@ -117,6 +118,7 @@ async function main() {
 
   const identity = loadIdentity(scopePath);
   const {scope} = identity;
+  const budget = readBudget(process.env);
   const server = new CortexServer({name: 'savia-cortex', version: '0.1.0-preview'}, {
     capabilities: {tools: {}},
   }, () => isExpired(identity));
@@ -135,7 +137,13 @@ async function main() {
   // Server.setRequestHandler wraps tools/call in its own schema check, which answers
   // malformed calls with an untyped InvalidParams that echoes the schema error.
   // Register on Protocol directly; results here are fixed shapes built by result().
-  Protocol.prototype.setRequestHandler.call(server, cortexCallSchema, ({params}: {params: Params}) => {
+  Protocol.prototype.setRequestHandler.call(server, cortexCallSchema, ({params}: {params: Params}, extra: {signal: AbortSignal}) => {
+    // notifications/cancelled reached a request that has not started: skip the read. The SDK sends no reply
+    // for an aborted request. A request already running is never interrupted (the store handle is synchronous).
+    if (extra.signal.aborted) {
+      process.stderr.write(JSON.stringify({event: 'CANCELLED_BEFORE_SERVE'}) + '\n');
+      return {};
+    }
     if (isExpired(identity)) return {isError: true, content: [{type: 'text', text: 'IDENTITY_EXPIRED'}]};
     const call = params ?? {};
     if (typeof call.name !== 'string' || call.task !== undefined) throw invalidInput();
@@ -151,9 +159,13 @@ async function main() {
       case 'cortex_search':
         if (Object.keys(args).some(key => key !== 'query' && key !== 'limit')) throw invalidInput();
         try {
-          return result(store.execute(scope, 'search', {query: args.query, limit: args.limit}));
+          return result(store.execute(scope, 'search', {query: args.query, limit: args.limit}, budget));
         } catch (error) {
           if (error instanceof CortexError && error.code === 'INVALID_INPUT') throw invalidInput();
+          if (error instanceof CortexError && (error.code === 'DEADLINE_EXCEEDED' || error.code === 'WORK_CAP_EXCEEDED')) {
+            diagnostic(error.code);
+            return {isError: true, content: [{type: 'text', text: error.code}]};
+          }
           diagnostic('UNAVAILABLE');
           return {isError: true, content: [{type: 'text', text: 'UNAVAILABLE'}]};
         }

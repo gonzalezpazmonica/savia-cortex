@@ -103,7 +103,7 @@ test('the receipt records both EC-02 cycles (#47 and #60) as merged, as dated fa
   assert.doesNotMatch(text, /#60 is still open/i);
   assert.doesNotMatch(text, /PR #60[^\n]*(still )?(needs|awaits|pending)[^\n]*review/i);
   assert.doesNotMatch(text, /Each still needs an independent review before merge/);
-  assert.match(text, /G1 is not met/);
+  assert.match(text, /G1 is met/);
 });
 
 test('the receipt links both merges by commit and says the 2026-12-02 grant reference is not recorded (review P2-2)', () => {
@@ -137,15 +137,29 @@ test('the receipt says the 22.16.0 floor is not verified for FTS5 (review P2-C)'
   assert.match(receipt(), /22\.16\.0[^\n]*not (yet )?verified[^\n]*FTS5|FTS5[^\n]*22\.16\.0[^\n]*not (yet )?verified/i);
 });
 
-test('ROADMAP marks G1 as IN PROGRESS once EC-02 cycles merged (review P2-G)', () => {
+test('ROADMAP marks G1 as MET with the 2026-12-08 owner decision and the receipt link', () => {
   const row = read('ROADMAP.md').split('\n').find((l) => l.startsWith('| G1 '));
   assert.ok(row, 'G1 row missing');
-  assert.match(row, /IN PROGRESS\s*\|\s*$/);
-  assert.doesNotMatch(row, /NOT STARTED/);
+  assert.match(row, /MET \(2026-12-08, \[receipt\]\(docs\/contracts\/receipts\/EC-02-G1-acceptance\.md\)\)\s*\|\s*$/);
+  assert.doesNotMatch(row, /NOT STARTED|IN PROGRESS/);
 });
 
 test('ADR-003 says the EC-02 entry conditions are met, not that EC-02 is met (review P2-D)', () => {
   const adr = read('docs/adr/ADR-003-sqlite-fts5-store.md');
   assert.doesNotMatch(adr, /so EC-02 is met/);
   assert.match(adr, /EC-02 entry conditions are met/);
+});
+
+test('the H1 preregistration CHANGELOG entry does not say G1 stays open (review P1)', () => {
+  const entry = read('CHANGELOG.md').split('\n').find((l) => l.includes('docs/research/h1-preregistration.md'));
+  assert.ok(entry, 'CHANGELOG entry for the H1 preregistration missing');
+  assert.doesNotMatch(entry, /G1 stays open/);
+  assert.match(entry, /G1 is met/);
+  assert.match(entry, /G2[^.]*reading only/);
+});
+
+test('the H1 preregistration notes that the thesis arXiv link for the preprint is not checked here (review P2)', () => {
+  const text = read('docs/research/h1-preregistration.md');
+  assert.match(text, /2608\.29606/);
+  assert.match(text, /2608\.29606[^\n]*(not checked|no se comprob|not verified|no verificad)/i);
 });
