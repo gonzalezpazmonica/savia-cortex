@@ -31,7 +31,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # floor: the minimum declared by engines.node in package.json; reference: the pinned 22.23.3.
+        # floor: the minimum declared by engines.node in package.json (FTS5 verified there, ADR-003 amendment); reference: the pinned 22.23.3.
         runtime: [floor, reference]
     name: cortex-tests (node ${{ matrix.runtime }})
     steps:
