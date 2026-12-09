@@ -8,6 +8,13 @@
 //   `unknown` and adds no support until the operator states its group.
 // - state: current (groups >= threshold), stale (0 < groups < threshold), abstain (no group) (rule 3).
 //   `pending` marks a claim whose recomputation has not finished: it is served as `denied` (rule 4).
+// - Rule 5 reaches what is derived from a withdrawn source, at any depth: a source whose chain of
+//   `derived_from` meets a withdrawn source does not count and is not served. The withdrawal also
+//   withdraws those sources, within a traversal bound; past it the claims are denied (rule 4).
+// - The conclusion text is the operator's own statement unless it is derived from a source: its text
+//   equals a source's text (compared exactly, ignoring case and outer whitespace; nothing is inferred),
+//   or the operator names the sources it was taken from (`statement_from`). It is withheld once any of
+//   them is withdrawn or derived from a withdrawn source.
 // - Nothing here reads a record's text to decide anything. Text is only served for valid sources.
 import type { DatabaseSync } from 'node:sqlite';
 
@@ -15,7 +22,6 @@ export const MAX_CLAIMS = 4096;
 export const MAX_REFS = 64;
 export const MAX_THRESHOLD = 64;
 export const DEFAULT_TRAVERSAL_BOUND = 1024;
-const MAX_CHAIN = 8;
 
 export type Ref = {record_id: string; kind: 'support' | 'contradiction'; group_id: string | null; derived_from: string | null};
 export type Evaluation = {
@@ -35,6 +41,11 @@ export const SCHEMA = `
     group_id TEXT, derived_from TEXT, PRIMARY KEY(namespace, claim_id, record_id)
   ) STRICT;
   CREATE INDEX IF NOT EXISTS claim_refs_by_record ON claim_refs(namespace, record_id);
+  CREATE INDEX IF NOT EXISTS claim_refs_by_origin ON claim_refs(namespace, derived_from);
+  CREATE TABLE IF NOT EXISTS statement_sources (
+    namespace TEXT NOT NULL, claim_id TEXT NOT NULL, record_id TEXT NOT NULL,
+    PRIMARY KEY(namespace, claim_id, record_id)
+  ) STRICT;
   CREATE TABLE IF NOT EXISTS withdrawals (
     namespace TEXT NOT NULL, id TEXT NOT NULL, reason_record_id TEXT NOT NULL,
     recorded_at TEXT NOT NULL, PRIMARY KEY(namespace, id)
@@ -46,7 +57,46 @@ export const SCHEMA = `
 `;
 
 export function hasClaims(db: DatabaseSync): boolean {
-  return db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='claims'").get() !== undefined;
+  return db.prepare("SELECT COUNT(*) AS n FROM sqlite_schema WHERE type='table' AND name IN ('claims','statement_sources')")
+    .get()!.n === 2;
+}
+
+// Ids of the sources derived, at any depth, from a withdrawn source (a record that is no longer
+// version 1), in any claim of the namespace. A SQL set, usable as `id NOT IN (...)` in search.
+export const DERIVED_FROM_WITHDRAWN = `
+  WITH RECURSIVE hidden(id) AS (
+    SELECT c.record_id FROM claim_refs c
+    JOIN records o ON o.namespace=c.namespace AND o.id=c.derived_from
+    WHERE c.namespace=? AND o.version<>1
+    UNION
+    SELECT c.record_id FROM claim_refs c JOIN hidden h ON c.derived_from=h.id WHERE c.namespace=?
+  ) SELECT id FROM hidden`;
+
+export function derivedFromWithdrawn(db: DatabaseSync, namespace: string): Set<string> {
+  return new Set(db.prepare(DERIVED_FROM_WITHDRAWN).all(namespace, namespace).map(r => String(r.id)));
+}
+
+// Sources derived, at any depth, from the given ones, in any claim. Undefined when the
+// traversal would visit more than `bound` sources: the affected set is then unknown.
+export function descendants(db: DatabaseSync, namespace: string, roots: string[], bound: number): string[] | undefined {
+  const seen = new Set(roots);
+  const found: string[] = [];
+  const find = db.prepare('SELECT DISTINCT record_id FROM claim_refs WHERE namespace=? AND derived_from=?');
+  for (let next = [...roots]; next.length > 0;) {
+    const level: string[] = [];
+    for (const id of next) {
+      for (const row of find.all(namespace, id)) {
+        const child = String(row.record_id);
+        if (seen.has(child)) continue;
+        seen.add(child);
+        found.push(child);
+        level.push(child);
+        if (found.length > bound) return undefined;
+      }
+    }
+    next = level;
+  }
+  return found;
 }
 
 type RefRow = Ref & {version: number};
@@ -64,19 +114,35 @@ export function refsOf(db: DatabaseSync, namespace: string, claim: string): RefR
 // cycle or a missing origin is unknown.
 export function groupOf(refs: Ref[], ref: Ref): string | null {
   const byRecord = new Map(refs.map(r => [r.record_id, r]));
+  const seen = new Set<string>();
   let current: Ref | undefined = ref;
-  for (let hop = 0; current && hop <= MAX_CHAIN; hop++) {
+  while (current && !seen.has(current.record_id)) {
     if (current.group_id !== null) return current.group_id;
+    seen.add(current.record_id);
     current = current.derived_from === null ? undefined : byRecord.get(current.derived_from);
   }
   return null;
+}
+
+// Rule 5: a reference is cut when its source or any source up its `derived_from` chain is withdrawn.
+// The chain lives inside one claim (at most MAX_REFS entries), so the walk always completes.
+export function cut(refs: RefRow[], ref: RefRow): boolean {
+  const byRecord = new Map(refs.map(r => [r.record_id, r]));
+  const seen = new Set<string>();
+  let current: RefRow | undefined = ref;
+  while (current && !seen.has(current.record_id)) {
+    if (current.version !== 1) return true;
+    seen.add(current.record_id);
+    current = current.derived_from === null ? undefined : byRecord.get(current.derived_from);
+  }
+  return false;
 }
 
 export function evaluate(refs: RefRow[], threshold: number): Evaluation {
   const groups = new Set<string>();
   const unknown: string[] = [];
   for (const ref of refs) {
-    if (ref.kind !== 'support' || ref.version !== 1) continue;
+    if (ref.kind !== 'support' || cut(refs, ref)) continue;
     const group = groupOf(refs, ref);
     if (group === null) unknown.push(ref.record_id);
     else groups.add(group);
@@ -101,13 +167,13 @@ export function recomputePending(db: DatabaseSync, namespace: string): number {
 // Claims that rest on any of the sources, or every claim of the namespace when the
 // traversal would exceed its bound (the affected set is then unknown, so all are denied).
 // Marks them stale and pending in the caller's transaction.
-export function markDependents(db: DatabaseSync, namespace: string, records: string[], bound: number): number {
+export function markDependents(db: DatabaseSync, namespace: string, records: string[], bound: number, incomplete = false): number {
   const claims = new Set<string>();
-  let complete = true;
+  let complete = !incomplete;
   const find = db.prepare(`
     SELECT DISTINCT claim_id FROM claim_refs WHERE namespace=? AND record_id=? AND kind='support'
   `);
-  for (const record of records) {
+  for (const record of complete ? records : []) {
     for (const row of find.all(namespace, record)) {
       claims.add(String(row.claim_id));
       if (claims.size > bound) { complete = false; break; }
@@ -146,7 +212,7 @@ export function view(db: DatabaseSync, namespace: string, claim: string, which: 
   const refs = refsOf(db, namespace, claim);
   const ev = evaluate(refs, Number(row.threshold));
   const text = db.prepare('SELECT source_ref, observed_at, text FROM records WHERE namespace=? AND id=?');
-  const sources = (kind: Ref['kind']): Source[] => refs.filter(r => r.kind === kind && r.version === 1).map(r => {
+  const sources = (kind: Ref['kind']): Source[] => refs.filter(r => r.kind === kind && !cut(refs, r)).map(r => {
     const rec = text.get(namespace, r.record_id)!;
     return {record_id: r.record_id, source_ref: String(rec.source_ref), observed_at: String(rec.observed_at),
       text: rec.text === null ? null : String(rec.text), group: groupOf(refs, r)};
@@ -154,12 +220,18 @@ export function view(db: DatabaseSync, namespace: string, claim: string, which: 
   const support = sources('support');
   const contradiction = sources('contradiction');
   const base = {claim_id: claim, state: ev.state};
+  // The conclusion is withheld when its text is derived from a source that is withdrawn or cut.
+  const derived = db.prepare('SELECT record_id FROM statement_sources WHERE namespace=? AND claim_id=?').all(namespace, claim);
+  const hidden = derived.length > 0 ? derivedFromWithdrawn(db, namespace) : new Set<string>();
+  const version = db.prepare('SELECT version FROM records WHERE namespace=? AND id=?');
+  const statementCut = derived.some(r => hidden.has(String(r.record_id)) || version.get(namespace, String(r.record_id))?.version !== 1);
   const strip = (s: Source) => ({record_id: s.record_id, source_ref: s.source_ref, observed_at: s.observed_at, group: s.group});
   switch (which) {
     case 'status': {
       return {
         ...base, threshold: Number(row.threshold),
-        ...(ev.state === 'current' ? {conclusion: String(row.statement)} : {}),
+        ...(ev.state === 'current' && !statementCut ? {conclusion: String(row.statement)} : {}),
+        ...(statementCut ? {conclusion_withheld: 'derived from a withdrawn source'} : {}),
         support: {count: ev.groups.length, groups: ev.groups},
         unknown_independence: ev.unknown,
         contradiction_count: contradiction.length,

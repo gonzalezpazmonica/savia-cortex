@@ -194,6 +194,21 @@ export class Store {
     `).run(new Date().toISOString(), namespace, id);
   }
 
+  // Rule 5 at recomputation: whatever still derives from a withdrawn source, past the bound of the
+  // withdrawal itself or through a plain revoke, is withdrawn now. Runs inside the caller's transaction.
+  private settleDerived(namespace: string) {
+    if (!claims.hasClaims(this.db)) return;
+    const row = this.db.prepare('SELECT rowid, version FROM records WHERE namespace=? AND id=?');
+    for (const id of claims.derivedFromWithdrawn(this.db, namespace)) {
+      const record = row.get(namespace, id);
+      if (record?.version === 1) this.withdrawRecord(namespace, id, record.rowid as number);
+    }
+  }
+
+  private recompute(namespace: string): number {
+    return this.transaction(() => { this.settleDerived(namespace); return claims.recomputePending(this.db, namespace); });
+  }
+
   private search(namespace: string, query: string, limit: number) {
     // Without an index (a read-only base written before indexes) the namespace is scanned
     // with main's rule: a complete answer, the same path as queries under 3 characters.
@@ -205,8 +220,9 @@ export class Store {
     return this.db.prepare(`
       SELECT id AS record_id, version, source_ref, observed_at FROM records
       WHERE ${candidates} namespace=? AND withdrawn_at IS NULL AND instr(lower(text),lower(?))>0
+      ${claims.hasClaims(this.db) ? `AND id NOT IN (${claims.DERIVED_FROM_WITHDRAWN})` : ''}
       ORDER BY recorded_at DESC, id ASC LIMIT ?
-    `).all(...params, namespace, query, limit + 1);
+    `).all(...params, namespace, query, ...(claims.hasClaims(this.db) ? [namespace, namespace] : []), limit + 1);
   }
 
   private claimRefs(namespace: string, value: unknown, kind: claims.Ref['kind']): claims.Ref[] {
@@ -249,7 +265,10 @@ export class Store {
         const statement = bounded(data.statement, 4096);
         const threshold = data.threshold === undefined ? 1 : integer(data.threshold, 1, claims.MAX_THRESHOLD);
         const key = bounded(data.idempotency_key, 256);
-        const payload = [statement, threshold, data.support ?? null, data.contradiction ?? null];
+        const from = data.statement_from === undefined ? [] : data.statement_from;
+        if (!Array.isArray(from) || from.length > claims.MAX_REFS) throw new CortexError('INVALID_INPUT');
+        const sources = from.map(value => bounded(value, 128));
+        const payload = [statement, threshold, data.support ?? null, data.contradiction ?? null, sources];
         return this.write(scope, operation, key, payload, () => {
           const refs = [...this.claimRefs(namespace, data.support, 'support'),
             ...this.claimRefs(namespace, data.contradiction, 'contradiction')];
@@ -259,12 +278,23 @@ export class Store {
               refs.some(ref => ref.derived_from !== null && (ref.derived_from === ref.record_id || !names.has(ref.derived_from)))) {
             throw new CortexError('INVALID_INPUT');
           }
+          // The conclusion text is derived from a source when the operator says so, or when it is that
+          // source's text (exact comparison; nothing is inferred). Recorded now: a withdrawal erases the text.
+          const derived = new Set(sources);
+          for (const record of derived) {
+            if (!this.db.prepare('SELECT 1 FROM records WHERE namespace=? AND id=?').get(namespace, record)) throw new CortexError('NOT_FOUND');
+          }
+          for (const row of this.db.prepare(`
+            SELECT id FROM records WHERE namespace=? AND version=1
+              AND lower(trim(text, ' ' || char(9, 10, 13)))=lower(trim(?, ' ' || char(9, 10, 13)))
+          `).all(namespace, statement)) derived.add(String(row.id));
           const count = this.db.prepare('SELECT COUNT(*) AS n FROM claims WHERE namespace=?').get(namespace)!;
           if (Number(count.n) >= claims.MAX_CLAIMS) throw new CortexError('LIMIT_EXCEEDED');
           const id = randomUUID();
           this.db.prepare('INSERT INTO claims VALUES(?,?,?,?,?,0)').run(namespace, id, statement, threshold, 'abstain');
           const insert = this.db.prepare('INSERT INTO claim_refs VALUES(?,?,?,?,?,?)');
           for (const ref of refs) insert.run(namespace, id, ref.record_id, ref.kind, ref.group_id, ref.derived_from);
+          for (const record of derived) this.db.prepare('INSERT INTO statement_sources VALUES(?,?,?)').run(namespace, id, record);
           claims.recomputeClaim(this.db, namespace, id, threshold);
           return {record_id: id, claim_id: id, version: 1, receipt: randomUUID()} as Receipt & {claim_id: string};
         });
@@ -299,9 +329,14 @@ export class Store {
           const cited = this.db.prepare('SELECT version FROM records WHERE namespace=? AND id=?').get(namespace, reason);
           if (!cited) throw new CortexError('NOT_FOUND');
           if (cited.version !== 1) throw new CortexError('ALREADY_REVOKED');
-          const targets = group === undefined ? ids : claims.groupMembers(this.db, namespace, group, bound);
-          if (targets === undefined) throw new CortexError('LIMIT_EXCEEDED');
-          if (targets.length === 0) throw new CortexError('NOT_FOUND');
+          const named = group === undefined ? ids : claims.groupMembers(this.db, namespace, group, bound);
+          if (named === undefined) throw new CortexError('LIMIT_EXCEEDED');
+          if (named.length === 0) throw new CortexError('NOT_FOUND');
+          // Rule 5: what is derived from a withdrawn source is withdrawn with it, at any depth. If the
+          // traversal passes its bound the derived set is unknown: every claim is denied (rule 4) and
+          // reads hide what derives from a withdrawn source until recomputation.
+          const below = claims.descendants(this.db, namespace, named, bound);
+          const targets = [...named, ...(below ?? [])];
           // The cited record is a reason, never support, contradiction or a withdrawn source.
           const asEvidence = this.db.prepare('SELECT 1 FROM claim_refs WHERE namespace=? AND record_id=?').get(namespace, reason);
           if (targets.includes(reason) || asEvidence) throw new CortexError('INVALID_INPUT');
@@ -314,16 +349,16 @@ export class Store {
           const withdrawal = randomUUID();
           this.db.prepare('INSERT INTO withdrawals VALUES(?,?,?,?)').run(namespace, withdrawal, reason, new Date().toISOString());
           for (const id of targets) this.db.prepare('INSERT INTO withdrawal_sources VALUES(?,?,?)').run(namespace, withdrawal, id);
-          const marked = claims.markDependents(this.db, namespace, live, bound);
+          const marked = claims.markDependents(this.db, namespace, live, bound, below === undefined);
           return {record_id: withdrawal, withdrawal_id: withdrawal, version: 2, withdrawn: live.length,
             claims_marked: marked, receipt: randomUUID()} as Receipt;
         });
         this.options.afterWithdrawalRecorded?.();
-        this.transaction(() => claims.recomputePending(this.db, namespace));
+        this.recompute(namespace);
         return receipt;
       }
       case 'recompute':
-        return {recomputed: this.transaction(() => claims.recomputePending(this.db, namespace))};
+        return {recomputed: this.recompute(namespace)};
       default:
         throw new CortexError('INVALID_INPUT');
     }
@@ -368,6 +403,7 @@ export class Store {
           if (current.version !== version) throw new CortexError('STALE_VERSION');
           if (version !== 1) throw new CortexError('ALREADY_REVOKED');
           this.withdrawRecord(namespace, id, current.rowid as number);
+          this.settleDerived(namespace);
           return {record_id: id, version: 2, receipt: randomUUID()};
         });
       }
