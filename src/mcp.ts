@@ -88,6 +88,17 @@ async function main() {
   }, () => isExpired(identity));
   const transport = new StdioServerTransport(process.stdin, process.stdout, {maxBufferSize: 256 * 1024});
 
+  // Protocol requests the SDK rejects itself (bad params of tools/list, initialize...) come back as an untyped
+  // -32603 that echoes the schema error. Rewrite them to the table's INVALID_INPUT; -32601 is METHOD_NOT_FOUND.
+  const send = transport.send.bind(transport);
+  transport.send = (message, options) => {
+    const error = (message as {error?: {code: number, message: string, data?: unknown}}).error;
+    if (error && error.code !== ErrorCode.MethodNotFound && !(error.data as {code?: string} | undefined)?.code) {
+      return send({...message, error: {code: ErrorCode.InvalidParams, message: 'Invalid Cortex request', data: {code: 'INVALID_INPUT'}}} as typeof message, options);
+    }
+    return send(message, options);
+  };
+
   const store = new Store(databasePath, true);
   let storeOpen = true;
   const closeStore = () => {
