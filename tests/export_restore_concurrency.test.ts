@@ -8,6 +8,9 @@ import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { Store } from '../src/store.ts';
+import {
+  CHILD_TIMEOUT_MS, EXPORT_RACE_TIMEOUT_MS, RACE_ROUNDS, RACE_TIMEOUT_MS, roundBudget, STARTUP_MS,
+} from './race_budget.ts';
 
 // Races between real CLI processes on one SQLite file for restore and export.
 // Concurrent observe/revoke writers alone are covered by concurrent_writes.test.ts.
@@ -17,11 +20,6 @@ type Job = { database: string; command: string; input: unknown; after?: number }
 type Row = Record<string, unknown>;
 
 const one = {principal: 'fixture', namespace: 'one'};
-// Node needs a moment to boot and block on stdin in src/cli.ts; every child of
-// a race is spawned first and the stdins are then released together.
-const STARTUP_MS = 1200;
-const CHILD_TIMEOUT_MS = 15_000;
-
 function sha(value: unknown): string {
   return createHash('sha256').update(JSON.stringify(value)).digest('hex');
 }
@@ -43,7 +41,9 @@ function harness(t: {after: (fn: () => void) => void}) {
     const child = spawn(process.execPath, [
       '--disable-warning=ExperimentalWarning', '--experimental-strip-types', 'src/cli.ts',
       job.command, scope, job.database,
-    ], {stdio: ['pipe', 'pipe', 'pipe'], timeout: CHILD_TIMEOUT_MS, killSignal: 'SIGKILL'});
+    ], {stdio: ['pipe', 'pipe', 'pipe'], timeout: CHILD_TIMEOUT_MS, killSignal: 'SIGKILL',
+      // An unexpected UNAVAILABLE then names its cause in the failing assertion.
+      env: {...process.env, CORTEX_DIAGNOSE: '1'}});
     children.push(child);
     let stdout = '';
     let stderr = '';
@@ -144,10 +144,15 @@ function coherent(record: Row) {
   }
 }
 
-test('concurrent restores of one bundle: exactly one wins, the rest are TARGET_NOT_EMPTY', {timeout: 20_000}, async t => {
+test('the timeouts of the races cover the worst busy wait, so a slow disk cannot end as a test timeout', () => {
+  assert.ok(CHILD_TIMEOUT_MS >= roundBudget, `child timeout ${CHILD_TIMEOUT_MS} < one round ${roundBudget}`);
+  assert.ok(RACE_TIMEOUT_MS >= RACE_ROUNDS * roundBudget, `race timeout ${RACE_TIMEOUT_MS} < ${RACE_ROUNDS} rounds ${RACE_ROUNDS * roundBudget}`);
+});
+
+test('concurrent restores of one bundle: exactly one wins, the rest are TARGET_NOT_EMPTY', {timeout: RACE_TIMEOUT_MS}, async t => {
   const h = harness(t);
   const source = bundle(120);
-  const ROUNDS = 3, TARGETS = 4, RESTORERS = 4;
+  const ROUNDS = RACE_ROUNDS, TARGETS = 4, RESTORERS = 4;
   for (let round = 0; round < ROUNDS; round++) {
     const targets = Array.from({length: TARGETS}, h.database);
     const runs = await h.race(targets.flatMap(database =>
@@ -165,10 +170,10 @@ test('concurrent restores of one bundle: exactly one wins, the rest are TARGET_N
   h.noOrphans();
 });
 
-test('restore racing observe on an empty store: either order, never a partial bundle', {timeout: 20_000}, async t => {
+test('restore racing observe on an empty store: either order, never a partial bundle', {timeout: RACE_TIMEOUT_MS}, async t => {
   const h = harness(t);
   const source = bundle(120);
-  const ROUNDS = 3, TARGETS = 6;
+  const ROUNDS = RACE_ROUNDS, TARGETS = 6;
   const observation = {source_ref: 'fixture:racer', observed_at: '2026-11-28T13:00:00Z',
     text: 'observation racing a restore', idempotency_key: 'racer'};
   for (let round = 0; round < ROUNDS; round++) {
@@ -205,7 +210,7 @@ test('restore racing observe on an empty store: either order, never a partial bu
   h.noOrphans();
 });
 
-test('export racing revokes yields self-consistent bundles and touches no other namespace', {timeout: 20_000}, async t => {
+test('export racing revokes yields self-consistent bundles and touches no other namespace', {timeout: EXPORT_RACE_TIMEOUT_MS}, async t => {
   const h = harness(t);
   const SIZE = 40, REVOKERS = 16, EXPORTERS = 8, ROUNDS = 2;
   for (let round = 0; round < ROUNDS; round++) {

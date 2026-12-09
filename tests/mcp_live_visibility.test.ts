@@ -89,7 +89,7 @@ async function call(live: Live, name: string, args: Record<string, unknown>): Pr
 async function search(live: Live, query: string) {
   const result = await call(live, 'cortex_search', {query, limit: 50});
   assert.notEqual(result.isError, true, JSON.stringify(result));
-  const {hits, truncated} = result.structuredContent as {hits: {record_id: string}[]; truncated: boolean};
+  const {hits, truncated} = (result.structuredContent as {data: {hits: {record_id: string}[]; truncated: boolean}}).data;
   assert.equal(truncated, false);
   return hits.map(hit => hit.record_id).sort();
 }
@@ -231,12 +231,12 @@ test('a live MCP search during an open BEGIN IMMEDIATE ends in bounded time with
     assert.deepEqual(blocked.content, [{type: 'text', text: 'UNAVAILABLE'}]);
     assert.equal(blocked.structuredContent, undefined);
   } else {
-    const hits = (blocked.structuredContent as {hits: {record_id: string}[]}).hits;
+    const hits = (blocked.structuredContent as {data: {hits: {record_id: string}[]}}).data.hits;
     assert.deepEqual(hits.map(hit => hit.record_id), [committed]);
   }
   // The server is still responsive while the lock is held ...
   const status = await call(live, 'cortex_status', {});
-  assert.deepEqual(status.structuredContent, {status: 'ready', mode: 'reference-read-only'});
+  assert.deepEqual(status.structuredContent?.data, {status: 'ready', mode: 'reference-read-only'});
   await exclusive.release();
   // ... and serves the next search once it is released, without the rolled-back rows.
   assert.deepEqual(await search(live, 'beacon'), [committed]);

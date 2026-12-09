@@ -31,7 +31,7 @@ class World {
   readonly ids = {} as Record<SourceKey, string>;
   constructor(path = dbPath(), options?: Dict) {
     this.path = path;
-    this.store = new Store(path, false, options as never);
+    this.store = new Store(path, false, undefined, undefined, options as never);
   }
   run(op: string, input: Dict = {}): Dict {
     return this.store.execute(scope, op as never, input) as Dict;
@@ -237,7 +237,7 @@ test('A1-7: when dependency traversal exceeds its bound every claim of the names
   const original = w.run;
   let interrupted = false;
   w.store.close();
-  w.store = new Store(w.path, false, {
+  w.store = new Store(w.path, false, undefined, undefined, {
     traversalBound: 2, afterWithdrawalRecorded: () => { interrupted = true; throw new Error('stop'); },
   });
   assert.throws(() => w.withdraw('S3', {record_ids: w.ids_of('S2')}), /stop/);
@@ -447,7 +447,7 @@ test('rule 4: when the derivation traversal exceeds its bound the claims are den
   ]});
   const other = w.claim({support: [w.ref('S4')]});
   w.store.close();
-  w.store = new Store(w.path, false, {
+  w.store = new Store(w.path, false, undefined, undefined, {
     traversalBound: 2, afterWithdrawalRecorded: () => { throw new Error('stop'); },
   });
   assert.throws(() => w.withdraw('S3', {record_ids: w.ids_of('S1')}), /stop/);
@@ -517,7 +517,7 @@ test('r1 P1: export in the interrupted window does not serve the text of sources
     w.ref('S1'), {record_id: w.ids.S2, derived_from: w.ids.S1}, {record_id: w.ids.S6, derived_from: w.ids.S2}, w.ref('S4'),
   ]});
   w.store.close();
-  w.store = new Store(w.path, false, {
+  w.store = new Store(w.path, false, undefined, undefined, {
     traversalBound: 1, afterWithdrawalRecorded: () => { throw new Error('stop'); },
   });
   assert.throws(() => w.withdraw('S3', {record_ids: w.ids_of('S1')}), /stop/);
@@ -545,7 +545,7 @@ test('r1 P2: a source derived from a withdrawn one does not count as a valid sou
   w.observe('S1', 'S2', 'S3', 'S4');
   w.claim({support: [w.ref('S1'), {record_id: w.ids.S2, derived_from: w.ids.S1}, w.ref('S4')]});
   w.store.close();
-  w.store = new Store(w.path, false, {traversalBound: 1, afterWithdrawalRecorded: () => { throw new Error('stop'); }});
+  w.store = new Store(w.path, false, undefined, undefined, {traversalBound: 1, afterWithdrawalRecorded: () => { throw new Error('stop'); }});
   assert.throws(() => w.withdraw('S3', {record_ids: w.ids_of('S1')}), /stop/);
   // S2 is derived from the withdrawn S1 and already hidden: a statement equal to it is the operator's text.
   const claim = w.run('claim_add', {idempotency_key: key(), statement: SOURCES.S2.text, support: [w.ref('S4')]}).claim_id;
@@ -565,7 +565,7 @@ test('r1 P2: a conclusion equal to two identical sources stays bound to both: wi
 // Review r2 (HOLD): claims created or regrouped in the interrupted window.
 function interrupted(w: World) {
   w.store.close();
-  w.store = new Store(w.path, false, {traversalBound: 0, afterWithdrawalRecorded: () => { throw new Error('stop'); }});
+  w.store = new Store(w.path, false, undefined, undefined, {traversalBound: 0, afterWithdrawalRecorded: () => { throw new Error('stop'); }});
 }
 
 function windowScene(t: any) {

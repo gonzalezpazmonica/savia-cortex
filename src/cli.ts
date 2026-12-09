@@ -15,6 +15,14 @@ async function readInput() {
   return JSON.parse(new TextDecoder('utf-8', {fatal: true}).decode(Buffer.concat(chunks)));
 }
 
+// How long to wait for a running restore before failing with RESTORE_IN_PROGRESS.
+function restoreWaitFromEnv(): number | undefined {
+  const raw = process.env.CORTEX_RESTORE_WAIT_MS;
+  if (raw === undefined) return undefined;
+  if (!/^[1-9]\d{0,8}$/.test(raw)) throw new CortexError('INVALID_INPUT');
+  return Number(raw);
+}
+
 async function main() {
   process.umask(0o077);
   const args = process.argv.slice(2);
@@ -29,7 +37,8 @@ async function main() {
   if (isExpired(identity)) throw new CortexError('IDENTITY_EXPIRED');
   const {scope} = identity;
   const input = await readInput();
-  const store = new Store(databasePath);
+  const store = new Store(databasePath, false, undefined, undefined,
+    {exclusive: command === 'restore', restoreWaitMs: restoreWaitFromEnv()});
   try {
     process.stdout.write(JSON.stringify(store.execute(scope, command, input)) + '\n');
   } finally {
@@ -40,6 +49,16 @@ async function main() {
 main().catch(error => {
   const code = error instanceof CortexError ? error.code :
     error instanceof SyntaxError || error instanceof TypeError ? 'INVALID_INPUT' : 'UNAVAILABLE';
-  process.stderr.write(JSON.stringify({error: code}) + '\n');
+  const detail = error instanceof CortexError ? error.detail : undefined;
+  process.stderr.write(JSON.stringify(detail === undefined ? {error: code} : {error: code, detail}) + '\n');
+  // Opt-in: the original cause is otherwise lost behind the generic code, which made an
+  // intermittent CI failure undiagnosable. Never on by default.
+  if (process.env.CORTEX_DIAGNOSE === '1' && code === 'UNAVAILABLE') {
+    const raw = error instanceof CortexError ? error.cause : error;
+    if (raw !== undefined) {
+      const {name, message, errcode, errstr} = raw as {name?: unknown; message?: unknown; errcode?: unknown; errstr?: unknown};
+      process.stderr.write(JSON.stringify({cause: {name: String(name), message: String(message), errcode, errstr}}) + '\n');
+    }
+  }
   process.exitCode = 1;
 });

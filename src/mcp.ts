@@ -3,10 +3,11 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { Protocol } from '@modelcontextprotocol/sdk/shared/protocol.js';
 import {
   CallToolRequestSchema, ErrorCode, ListToolsRequestSchema, McpError, RequestSchema,
-  type CallToolResult, type Tool,
+  type CallToolResult,
 } from '@modelcontextprotocol/sdk/types.js';
 import { isExpired, loadIdentity } from './identity.ts';
 import { readBudget } from './mcp_budget.ts';
+import { STATUS, TOOLS, envelope } from './mcp_schema.ts';
 import { CortexError, Store } from './store.ts';
 
 // Accept any tools/call params so that every malformed call reaches the handler
@@ -14,61 +15,8 @@ import { CortexError, Store } from './store.ts';
 const cortexCallSchema = CallToolRequestSchema.extend({params: RequestSchema.shape.params});
 type Params = Record<string, unknown> | undefined;
 
-const status = {status: 'ready', mode: 'reference-read-only'};
-
-const tools: Tool[] = [
-  {
-    name: 'cortex_status',
-    description: 'Report whether the local Cortex reference server is ready.',
-    inputSchema: {type: 'object', properties: {}, additionalProperties: false},
-    outputSchema: {
-      type: 'object',
-      properties: {status: {const: status.status}, mode: {const: status.mode}},
-      required: ['status', 'mode'],
-      additionalProperties: false,
-    },
-    annotations: {readOnlyHint: true},
-  },
-  {
-    name: 'cortex_search',
-    description: 'Search active records in the namespace configured at launch.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        query: {
-          type: 'string', minLength: 1, maxLength: 1024,
-          description: 'Nonblank query without NUL characters, up to 1024 UTF-8 bytes.',
-        },
-        limit: {type: 'integer', minimum: 1, maximum: 50},
-      },
-      required: ['query', 'limit'],
-      additionalProperties: false,
-    },
-    outputSchema: {
-      type: 'object',
-      properties: {
-        hits: {
-          type: 'array', maxItems: 50,
-          items: {
-            type: 'object',
-            properties: {
-              record_id: {type: 'string'}, version: {type: 'integer'},
-              source_ref: {type: 'string'}, observed_at: {type: 'string'},
-            },
-            required: ['record_id', 'version', 'source_ref', 'observed_at'],
-            additionalProperties: false,
-          },
-        },
-        truncated: {type: 'boolean'},
-      },
-      required: ['hits', 'truncated'],
-      additionalProperties: false,
-    },
-    annotations: {readOnlyHint: true},
-  },
-];
-
-function result(structuredContent: Record<string, unknown>): CallToolResult {
+function result(data: Record<string, unknown>): CallToolResult {
+  const structuredContent = envelope(data);
   return {structuredContent, content: [{type: 'text', text: JSON.stringify(structuredContent)}]};
 }
 
@@ -103,8 +51,8 @@ class CortexServer extends Server {
   }
 }
 
-function diagnostic(code: string) {
-  process.stderr.write(JSON.stringify({error: code}) + '\n');
+function diagnostic(code: string, detail?: string) {
+  process.stderr.write(JSON.stringify(detail === undefined ? {error: code} : {error: code, detail}) + '\n');
 }
 
 async function main() {
@@ -124,6 +72,17 @@ async function main() {
   }, () => isExpired(identity));
   const transport = new StdioServerTransport(process.stdin, process.stdout, {maxBufferSize: 256 * 1024});
 
+  // Protocol requests the SDK rejects itself (bad params of tools/list, initialize...) come back as an untyped
+  // -32603 that echoes the schema error. Rewrite them to the table's INVALID_INPUT; -32601 is METHOD_NOT_FOUND.
+  const send = transport.send.bind(transport);
+  transport.send = (message, options) => {
+    const error = (message as {error?: {code: number, message: string, data?: unknown}}).error;
+    if (error && error.code !== ErrorCode.MethodNotFound && !(error.data as {code?: string} | undefined)?.code) {
+      return send({...message, error: {code: ErrorCode.InvalidParams, message: 'Invalid Cortex request', data: {code: 'INVALID_INPUT'}}} as typeof message, options);
+    }
+    return send(message, options);
+  };
+
   const store = new Store(databasePath, true);
   let storeOpen = true;
   const closeStore = () => {
@@ -133,7 +92,7 @@ async function main() {
   };
   server.onclose = closeStore;
   server.onerror = () => diagnostic('MCP_PROTOCOL_ERROR');
-  server.setRequestHandler(ListToolsRequestSchema, () => ({tools}));
+  server.setRequestHandler(ListToolsRequestSchema, () => ({tools: TOOLS}));
   // Server.setRequestHandler wraps tools/call in its own schema check, which answers
   // malformed calls with an untyped InvalidParams that echoes the schema error.
   // Register on Protocol directly; results here are fixed shapes built by result().
@@ -147,7 +106,7 @@ async function main() {
     if (isExpired(identity)) return {isError: true, content: [{type: 'text', text: 'IDENTITY_EXPIRED'}]};
     const call = params ?? {};
     if (typeof call.name !== 'string' || call.task !== undefined) throw invalidInput();
-    if (call.name !== 'cortex_status' && call.name !== 'cortex_search') {
+    if (!TOOLS.some(tool => tool.name === call.name)) {
       throw new McpError(ErrorCode.InvalidParams, 'Unknown Cortex tool', {code: 'UNKNOWN_TOOL'});
     }
     const args = (call.arguments === undefined ? {} : call.arguments) as Record<string, unknown>;
@@ -155,7 +114,7 @@ async function main() {
     switch (call.name) {
       case 'cortex_status':
         if (Object.keys(args).length > 0) throw invalidInput();
-        return result(status);
+        return result(STATUS);
       case 'cortex_search':
         if (Object.keys(args).some(key => key !== 'query' && key !== 'limit')) throw invalidInput();
         try {
@@ -200,6 +159,7 @@ async function main() {
 
 main().catch(error => {
   diagnostic(error instanceof CortexError ? error.code :
-    error instanceof SyntaxError ? 'INVALID_INPUT' : 'UNAVAILABLE');
+    error instanceof SyntaxError ? 'INVALID_INPUT' : 'UNAVAILABLE',
+  error instanceof CortexError ? error.detail : undefined);
   process.exitCode = 1;
 });

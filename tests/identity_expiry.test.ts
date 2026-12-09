@@ -198,7 +198,7 @@ test('the MCP server checks expiry on every tools/call, not only at launch', {ti
   }
   assert.ok(before && Date.now() < expiresAt, 'the first call must finish before expiry even with the widest margin');
   assert.notEqual(before.isError, true);
-  assert.equal((before.structuredContent?.hits as unknown[]).length, 1);
+  assert.equal(((before.structuredContent?.data as {hits: unknown[]}).hits).length, 1);
 
   await delay(Math.max(0, expiresAt - Date.now()) + 50);
 

@@ -43,6 +43,8 @@
 | T9 | Evaluator manipulation promotes an unsafe candidate | **out of v0.1** | No evaluator or promotion code | — |
 | T10 | Resource exhaustion causes unbounded retries, queue growth or storage corruption | **partial** | Input bounds (`src/store.ts:30-40`), stdin cap 8 MiB (`src/cli.ts:12`), export/restore caps (`src/store.ts:12-13`, `:200-218`, `:222`), search `limit` 1–50 (`:175`), lock wait bounded by `busy_timeout` (`:86`), rollback on failure (`:113-123`); MCP frame cap (`src/mcp.ts:96`). No retry loop or queue exists | #20 (whole file); #14 `cli_surface.test.ts:64-69`; `tests/reference.test.ts:72-88` (main); #19 `search_export.test.ts:194-207`; #18 `restore_bundle.test.ts:134-140`; #15; #16 `:149-177`; bounded lock wait: **TC-4**; MCP limits: **pending #12** |
 
+> Update 2026-12-08: the CLI `busy_timeout` is now `BUSY_TIMEOUT_MS` = 10 000 ms (`src/store.ts:22`); the read-only MCP server keeps `READ_BUSY_TIMEOUT_MS` = 3 000 ms (`:25`). The `src/store.ts:86` and `busy_timeout 3000` references in T10 and in the TC-4 mutation M6 below describe the report as dated, not the current code.
+
 ## Baseline controls to specify and verify
 
 | # | Control | Status | Code in main | Tests |

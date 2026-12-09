@@ -80,4 +80,31 @@ The storage and retrieval ports of ADR-001 limit this cost to the adapter. The c
 
 - G0 stays IN PROGRESS. The SC-005 capability ledger (#10) is merged. See [ROADMAP](../../ROADMAP.md).
 - SC-005 stays PROPOSED. SC-006 was approved by the owner on 2026-12-01. On 2026-12-02 the owner recorded the dependency review and the implementation scope, so the EC-02 entry conditions are met (see the SC-006 receipt). G1 was decided as met by the owner on 2026-12-08, on the EC-02 acceptance receipt.
-- Ordering by relevance, the exact runtime floor and any matching differences are separate owner decisions.
+- Ordering by relevance and any matching differences are separate owner decisions. The runtime floor is recorded in the amendment below; the owner has not been asked to change it.
+
+## Amendment 2026-12-08 — runtime floor verified for FTS5
+
+This amendment closes the gap left by the consequence "FTS5 sets a runtime floor": `engines` named `>=22.16.0`, but FTS5 had only been checked on 22.23.3 and (as absent) on 22.14.0. It changes no decision. Option A stands.
+
+**What was verified.** Whether the `node:sqlite` of an official Node.js build can create and query the FTS5 table with the trigram tokenizer that the store uses (`tokenize='trigram case_sensitive 0'`).
+
+**How.** Two sources, checked against each other:
+
+1. Primary source, the Node.js 22 changelog ([CHANGELOG_V22.md](https://github.com/nodejs/node/blob/main/doc/changelogs/CHANGELOG_V22.md)). The 22.16.0 section lists `sqlite: enable common flags` ([nodejs/node#57621](https://github.com/nodejs/node/pull/57621), merged 2025-04-04). The diff of that pull request adds `SQLITE_ENABLE_FTS5` (with FTS3, RTREE and others) to `deps/sqlite/sqlite.gyp`. No earlier 22.x section lists it. The changelog line does not say "FTS5", so it is evidence of the cause, not a check of the result.
+2. Direct observation on 2026-12-08, Linux x86-64, official binaries from `nodejs.org/dist` downloaded to a temporary directory and checked against the published `SHASUMS256.txt` (nothing was installed). Each ran `CREATE VIRTUAL TABLE … USING fts5(body, tokenize='trigram case_sensitive 0')` on an in-memory database:
+
+| Node.js | SQLite | FTS5 table with trigram tokenizer |
+|---|---|---|
+| 22.15.1 | 3.49.1 | `no such module: fts5` |
+| 22.16.0 | 3.49.1 | created and queried |
+
+   On 22.16.0 the full suite also passed: `npm ci --ignore-scripts && npm test`, 318 of 318 tests.
+
+**Result.** The lowest verified release is 22.16.0. `engines.node` stays `>=22.16.0`, now with FTS5 verified, not only the garbage-collection fix. The CI job `cortex-tests (node floor)` installs the version read from `engines.node`, so it tests that same release.
+
+**Limits.**
+- 22.14.0 is taken from #8 (SQLite 3.47.2, no FTS5) and was not re-run. 22.15.0 was not run; the changelog places the FTS5 flag only in 22.16.0.
+- Releases between 22.16.0 and 22.23.3 were not each run. 22.23.2 and 22.23.3 were observed on 2026-11-29 or 2026-11-30 (see the local reference preview) and the reference runtime is 22.23.3. A Node.js 22.x release above the floor that was built without FTS5 is covered by the startup check below, not by `engines`.
+- One platform: Linux x86-64, official builds. Distribution packages and other platforms are not verified. Not verified: ARM64, macOS, Windows.
+
+**Startup check.** `src/runtime.ts` creates and queries an FTS5 trigram table in a throwaway in-memory database before the store opens the caller's file. If that fails, the CLI and the MCP server exit with the existing `UNAVAILABLE` code plus a `detail` line that names the Node.js version, the cause and the required floor. No database file is created. `tests/runtime_startup.test.ts` covers the check directly and through the CLI and MCP processes with a `node:sqlite` that lacks FTS5. `scripts/install_local.sh` keeps its own earlier check.
