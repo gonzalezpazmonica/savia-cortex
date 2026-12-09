@@ -183,7 +183,7 @@ test('malformed stdio frames leave stdout pure, stderr minimal and the server se
   for (const {label, frame, ids} of cases) {
     for (const id of ids) sentIds.add(id);
     child.stdin.write(frame);
-    assert.deepEqual(await toolNames(label), ['cortex_search', 'cortex_status'], label);
+    assert.deepEqual(await toolNames(label), ['cortex_get', 'cortex_search', 'cortex_status'], label);
   }
 
   const search = await request('tools/call', {name: 'cortex_search', arguments: {query: 'readiness', limit: 5}}, 'all cases');

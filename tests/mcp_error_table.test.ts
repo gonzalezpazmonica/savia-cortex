@@ -125,6 +125,14 @@ const reach: Record<string, Reach> = {
     const rpc = new Rpc(t, f.scopePath, f.database, {CORTEX_MCP_DEADLINE_MS: '1', CORTEX_MCP_WORK_CAP: '1000000'}); await rpc.start();
     return {...await rpc.call(2, 'cortex_search', {query: SECRET_QUERY, limit: 5}), dir: f.dir, rpc};
   },
+  async NOT_FOUND(t) {
+    const f = fixture(t); const rpc = new Rpc(t, f.scopePath, f.database); await rpc.start();
+    // An id that exists only in another namespace: the answer must say nothing more than for an absent id.
+    const other = new DatabaseSync(f.database, {readOnly: true});
+    const {id} = other.prepare('SELECT id FROM records WHERE namespace=?').get(OTHER_NAMESPACE) as {id: string};
+    other.close();
+    return {...await rpc.call(2, 'cortex_get', {record_id: id}), dir: f.dir, rpc};
+  },
   async METHOD_NOT_FOUND(t) {
     const f = fixture(t); const rpc = new Rpc(t, f.scopePath, f.database); await rpc.start();
     rpc.write({jsonrpc: '2.0', id: 2, method: 'resources/list'});
@@ -149,15 +157,16 @@ test('the error table is a closed set: every row has a unique code, a known form
   assert.equal(SCHEMA_VERSION, '1');
   const codes = ERROR_TABLE.map(row => row.code);
   assert.deepEqual(codes, [...new Set(codes)], 'codes are unique');
-  assert.deepEqual([...codes].sort(), ['DEADLINE_EXCEEDED', 'IDENTITY_EXPIRED', 'INVALID_INPUT', 'METHOD_NOT_FOUND', 'UNAVAILABLE', 'UNKNOWN_TOOL', 'WORK_CAP_EXCEEDED']);
+  assert.deepEqual([...codes].sort(), ['DEADLINE_EXCEEDED', 'IDENTITY_EXPIRED', 'INVALID_INPUT', 'METHOD_NOT_FOUND', 'NOT_FOUND', 'UNAVAILABLE', 'UNKNOWN_TOOL', 'WORK_CAP_EXCEEDED']);
   for (const row of ERROR_TABLE) {
     assert.match(row.code, /^[A-Z][A-Z_]+$/);
     assert.ok(row.form === 'jsonrpc' || row.form === 'tool-result' || row.form === 'protocol', row.code);
     assert.ok(row.effect.length > 20, `${row.code} states its effect`);
   }
-  // NOT_FOUND is for cortex_get (S4, A4). It is reserved, not reachable here, and not in the emitted set.
-  assert.deepEqual(RESERVED_ERRORS.map(row => row.code), ['NOT_FOUND']);
-  assert.ok(!codes.includes('NOT_FOUND'));
+  // NOT_FOUND was reserved in S3 and is emitted since S4 by cortex_get (A4): nothing is reserved any more.
+  assert.deepEqual(RESERVED_ERRORS, []);
+  assert.ok(codes.includes('NOT_FOUND'));
+  assert.equal(ERROR_TABLE.find(row => row.code === 'NOT_FOUND')?.form, 'tool-result');
 });
 
 test('every code of the table is reached through the wire, in the declared form', {timeout: 120_000}, async t => {
