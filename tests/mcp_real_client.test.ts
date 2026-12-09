@@ -118,12 +118,12 @@ test('A1: a third-party client initializes, discovers exactly the allowed tools 
   }
 
   const status = json(await client(scopePath, database, ...call('cortex_status', {}))) as {structuredContent: Json};
-  assert.deepEqual(status.structuredContent, {status: 'ready', mode: 'reference-read-only'});
+  assert.deepEqual(status.structuredContent.data, {status: 'ready', mode: 'reference-read-only'});
 
   const search = json(await client(scopePath, database, ...call('cortex_search', {query: PHRASE, limit: 5}))) as
-    {structuredContent: {hits: Array<{record_id: string}>, truncated: boolean}};
-  assert.deepEqual(search.structuredContent.hits.map(hit => hit.record_id), [own]);
-  assert.equal(search.structuredContent.truncated, false);
+    {structuredContent: {data: {hits: Array<{record_id: string}>, truncated: boolean}}};
+  assert.deepEqual(search.structuredContent.data.hits.map(hit => hit.record_id), [own]);
+  assert.equal(search.structuredContent.data.truncated, false);
   assert.ok(!JSON.stringify(search).includes(foreign), 'a record of another namespace must not appear');
 });
 
@@ -288,8 +288,53 @@ test('S2: the same client gets the unchanged answer under default limits and und
   const {scopePath, database, own} = fixture(t);
   for (const env of [{}, {CORTEX_MCP_DEADLINE_MS: '30000', CORTEX_MCP_WORK_CAP: '10'}]) {
     const search = json(await limitedClient(env, scopePath, database, ...call('cortex_search', {query: PHRASE, limit: 5}))) as
-      {structuredContent: {hits: Array<{record_id: string}>, truncated: boolean}};
-    assert.deepEqual(search.structuredContent.hits.map(hit => hit.record_id), [own]);
-    assert.equal(search.structuredContent.truncated, false);
+      {structuredContent: {data: {hits: Array<{record_id: string}>, truncated: boolean}}};
+    assert.deepEqual(search.structuredContent.data.hits.map(hit => hit.record_id), [own]);
+    assert.equal(search.structuredContent.data.truncated, false);
   }
+});
+
+// G2 slice S3: the envelope and the typed errors as a third-party client sees them. No network is involved:
+// the client launches the server on stdio (scripts/test_mcp_real_client_offline.sh runs this file in a network namespace).
+test('S3: the third-party client reads the versioned envelope and the published output schemas', {timeout: 60_000}, async t => {
+  const {scopePath, database, own} = fixture(t);
+  const list = json(await client(scopePath, database, '--method', 'tools/list')) as {tools: Array<{name: string, outputSchema: Json, _meta?: Json}>};
+  for (const tool of list.tools) {
+    assert.deepEqual((tool.outputSchema.properties as Json).schema_version, {const: '1'}, tool.name);
+    assert.equal(tool._meta?.schema_version, '1', tool.name);
+  }
+  const status = json(await client(scopePath, database, ...call('cortex_status', {}))) as {structuredContent: Json};
+  assert.deepEqual(status.structuredContent, {schema_version: '1', status: 'ok', warnings: [], data: {status: 'ready', mode: 'reference-read-only'}});
+  const search = json(await client(scopePath, database, ...call('cortex_search', {query: PHRASE, limit: 5}))) as {structuredContent: Json};
+  assert.equal(search.structuredContent.schema_version, '1');
+  assert.deepEqual((search.structuredContent.data as {hits: Array<{record_id: string}>}).hits.map(hit => hit.record_id), [own]);
+});
+
+test('S3: through the third-party client, invalid input and an unknown tool are distinct typed denials and echo nothing of the payload', {timeout: 60_000}, async t => {
+  const {scopePath, database} = fixture(t);
+  // The inspector prints the JSON-RPC code and message but not the error's data member, so the typed code in
+  // `data` is asserted with the hand-written client (tests/mcp_error_table.test.ts). Here: code and message.
+  const cases: Array<[string, string, Record<string, string | number>]> = [
+    ['Invalid Cortex tool arguments', 'cortex_search', {query: 'zebra-payload-marker', limit: 0}],
+    ['Invalid Cortex tool arguments', 'cortex_search', {query: 'zebra-payload-marker', limit: 1, namespace: 'beta'}],
+    ['Unknown Cortex tool', 'cortex_nope', {}],
+  ];
+  for (const [message, tool, args] of cases) {
+    const run = await client(scopePath, database, ...call(tool, args));
+    assert.equal(run.code, 1, run.stderr);
+    assert.match(run.stdout + run.stderr, new RegExp(`MCP error -32602: MCP error -32602: ${message}\\n`));
+    assert.equal(run.stdout, '', 'a denial writes no result to the client output');
+    assert.doesNotMatch(run.stderr, /zebra|beta|store\.sqlite|SQLITE/, `${message}: no payload or path in the answer`);
+  }
+});
+
+test('S3: through the third-party client an expired identity is a typed tool error with no data', {timeout: 60_000}, async t => {
+  const {dir, database} = fixture(t);
+  const scopePath = join(dir, 'expired-scope.json');
+  writeFileSync(scopePath, JSON.stringify({principal: 'fixture', namespace: 'alpha', expires_at: '2020-01-01T00:00:00Z'}), {mode: 0o600});
+  const reply = JSON.parse((await client(scopePath, database, ...call('cortex_search', {query: PHRASE, limit: 5}))).stdout) as
+    {isError?: boolean, structuredContent?: unknown, content: Array<{text: string}>};
+  assert.equal(reply.isError, true);
+  assert.equal(reply.structuredContent, undefined);
+  assert.deepEqual(reply.content.map(c => c.text), ['IDENTITY_EXPIRED']);
 });
