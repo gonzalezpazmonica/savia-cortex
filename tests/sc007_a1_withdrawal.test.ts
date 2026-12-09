@@ -8,7 +8,7 @@ import {
   assertNoNetworkAttempts, denyNetwork, OBSERVED_AT, scope, SOURCES, STATEMENT, type SourceKey,
 } from './fixtures/sc007_a1_scene.ts';
 
-// SC-007 annex A1, tests A1-1 to A1-10, on the synthetic founding scene.
+// SC-007 annex A1, tests A1-1 to A1-12 and the review fixes, on the synthetic founding scene.
 // No model, no network, no vector index, no provider: only the SC-006 store.
 denyNetwork();
 after(assertNoNetworkAttempts);
@@ -507,4 +507,57 @@ test('P2: a malformed statement_from is denied', t => {
   w.observe('S1');
   assert.throws(() => w.run('claim_add', {idempotency_key: key(), statement: 's', statement_from: ['missing'], support: [w.ref('S1')]}), {code: 'NOT_FOUND'});
   assert.throws(() => w.run('claim_add', {idempotency_key: key(), statement: 's', statement_from: 'x', support: [w.ref('S1')]}), {code: 'INVALID_INPUT'});
+});
+
+// Review r1 (HOLD): the window between recording a withdrawal and recomputing it.
+test('r1 P1: export in the interrupted window does not serve the text of sources derived from a withdrawn one', t => {
+  const w = world(t, undefined, {traversalBound: 1});
+  w.observe('S1', 'S2', 'S3', 'S4', 'S6');
+  w.claim({support: [
+    w.ref('S1'), {record_id: w.ids.S2, derived_from: w.ids.S1}, {record_id: w.ids.S6, derived_from: w.ids.S2}, w.ref('S4'),
+  ]});
+  w.store.close();
+  w.store = new Store(w.path, false, {
+    traversalBound: 1, afterWithdrawalRecorded: () => { throw new Error('stop'); },
+  });
+  assert.throws(() => w.withdraw('S3', {record_ids: w.ids_of('S1')}), /stop/);
+  assert.deepEqual(w.run('search', {query: 'velkorin', limit: 5}).hits, []);
+  const exported = JSON.stringify(w.run('export'));
+  for (const name of ['S1', 'S2', 'S6'] as const) assert.equal(exported.includes(SOURCES[name].token), false, name);
+  assert.equal(exported.includes(SOURCES.S4.token), true);
+});
+
+test('r1 P2: the statement comparison folds non-ASCII case and Unicode whitespace', t => {
+  const w = world(t);
+  const text = 'árbol de decisión: la caché fría anula la mejora (sintético)';
+  const source = w.run('observe', {idempotency_key: key(), source_ref: 'fixture:es', observed_at: OBSERVED_AT, text}).record_id;
+  w.observe('S3', 'S4');
+  const claim = w.run('claim_add', {
+    idempotency_key: key(), statement: ' ÁRBOL DE DECISIÓN: LA CACHÉ FRÍA ANULA LA MEJORA (SINTÉTICO) ',
+    support: [{record_id: source}, w.ref('S4')],
+  }).claim_id;
+  w.withdraw('S3', {record_ids: [source]});
+  assert.equal(w.view(claim).conclusion, undefined);
+});
+
+test('r1 P2: a source derived from a withdrawn one does not count as a valid source for the statement comparison', t => {
+  const w = world(t, undefined, {traversalBound: 1});
+  w.observe('S1', 'S2', 'S3', 'S4');
+  w.claim({support: [w.ref('S1'), {record_id: w.ids.S2, derived_from: w.ids.S1}, w.ref('S4')]});
+  w.store.close();
+  w.store = new Store(w.path, false, {traversalBound: 1, afterWithdrawalRecorded: () => { throw new Error('stop'); }});
+  assert.throws(() => w.withdraw('S3', {record_ids: w.ids_of('S1')}), /stop/);
+  // S2 is derived from the withdrawn S1 and already hidden: a statement equal to it is the operator's text.
+  const claim = w.run('claim_add', {idempotency_key: key(), statement: SOURCES.S2.text, support: [w.ref('S4')]}).claim_id;
+  w.run('recompute');
+  assert.equal(w.view(claim).conclusion, SOURCES.S2.text);
+});
+
+test('r1 P2: a conclusion equal to two identical sources stays bound to both: withdrawing one keeps it withheld', t => {
+  const w = world(t);
+  w.observe('S1', 'S3', 'S4');
+  const copy = w.run('observe', {idempotency_key: key(), source_ref: 'fixture:copy', observed_at: OBSERVED_AT, text: SOURCES.S1.text}).record_id;
+  const claim = w.run('claim_add', {idempotency_key: key(), statement: SOURCES.S1.text, support: [w.ref('S4')]}).claim_id;
+  w.withdraw('S3', {record_ids: [copy]});
+  assert.equal(w.view(claim).conclusion, undefined);
 });
