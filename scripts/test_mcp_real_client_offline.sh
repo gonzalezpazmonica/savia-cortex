@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# G2 slice S1 acceptance run: the real-client MCP conformance test inside a new
+# G2 slices S1 and S2 acceptance run: the real-client MCP conformance test and the S2 limits and cancellation tests inside a new
 # network namespace, so the run cannot reach the network. Packages must already be
 # installed (npm ci --ignore-scripts happens before, with network, and is recorded).
 set -euo pipefail
@@ -22,6 +22,6 @@ unshare --user --net -- bash -euo pipefail -c '
       exit 1
     fi
   done < /proc/net/dev
-  printf "Real-client MCP conformance in an isolated Linux network namespace (%s, node %s, interfaces: lo only)\n" "$(uname -m)" "$(node --version)"
-  exec node --experimental-strip-types --test tests/mcp_real_client.test.ts
+  printf "Real-client MCP conformance (S1) and limits and cancellation (S2) in an isolated Linux network namespace (%s, node %s, interfaces: lo only)\n" "$(uname -m)" "$(node --version)"
+  exec node --experimental-strip-types --test tests/mcp_real_client.test.ts tests/mcp_cancellation.test.ts
 ' cortex-offline "$host_net_namespace"
