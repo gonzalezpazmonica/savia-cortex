@@ -69,9 +69,11 @@ function world(t: {after: (fn: () => void) => void}, path?: string, options?: Di
   return w;
 }
 
-// Everything the slice can serve about a claim and the namespace, as one string.
+// What the slice serves about a claim and the namespace, as one string. SC-006 keeps a
+// withdrawal marker (the id, no text) in the export, so the export is checked with ids blanked.
 function everything(w: World, claim: string, queries: string[]): string {
-  const served: unknown[] = [w.run('export')];
+  const bundle = w.run('export');
+  const served: unknown[] = [bundle.records.map((r: Dict) => ({...r, id: ''}))];
   for (const view of ['status', 'context', 'explanation', 'citations']) served.push(w.view(claim, view));
   for (const query of queries) served.push(w.run('search', {query, limit: 50}));
   return JSON.stringify(served);
@@ -220,25 +222,30 @@ test('A1-7: retrying the interrupted withdrawal with its key completes the recom
 });
 
 test('A1-7: when dependency traversal exceeds its bound every claim of the namespace is denied until recomputation', t => {
-  const w = world(t, undefined, {traversalBound: 1});
+  const w = world(t, undefined, {traversalBound: 2});
   w.observe('S1', 'S2', 'S3', 'S4');
   const a = w.claim({support: [w.ref('S1')]});
   const b = w.claim({support: [w.ref('S1'), w.ref('S4')]});
   const c = w.claim({support: [w.ref('S4')]});
+  // Two dependents are within the bound: only they are recomputed.
   w.withdraw('S3', {record_ids: w.ids_of('S1')});
-  assert.equal(w.view(a).state, 'abstain');
-  assert.equal(w.view(b).state, 'current');
-  assert.equal(w.view(c).state, 'current');
-  w.observe('S5');
+  assert.deepEqual([a, b, c].map(id => w.view(id).state), ['abstain', 'current', 'current']);
   const d = w.claim({support: [w.ref('S2')]});
   const e = w.claim({support: [w.ref('S2'), w.ref('S4')]});
-  const f = w.claim({support: [w.ref('S4')]});
-  w.withdraw('S3', {record_ids: w.ids_of('S2')});
-  assert.equal(w.view(d).state, 'denied');
-  assert.equal(w.view(e).state, 'denied');
-  assert.equal(w.view(f).state, 'denied');
-  assert.deepEqual(w.run('recompute'), {recomputed: 3});
-  assert.deepEqual([d, e, f].map(id => w.view(id).state), ['abstain', 'current', 'current']);
+  const f = w.claim({support: [w.ref('S2'), w.ref('S4')], threshold: 2});
+  // Three dependents exceed it: the affected set is unknown, so no claim is served.
+  const original = w.run;
+  let interrupted = false;
+  w.store.close();
+  w.store = new Store(w.path, false, {
+    traversalBound: 2, afterWithdrawalRecorded: () => { interrupted = true; throw new Error('stop'); },
+  });
+  assert.throws(() => w.withdraw('S3', {record_ids: w.ids_of('S2')}), /stop/);
+  assert.ok(interrupted && original);
+  assert.deepEqual([a, b, c, d, e, f].map(id => w.view(id).state), Array(6).fill('denied'));
+  assert.deepEqual(w.run('recompute'), {recomputed: 6});
+  assert.deepEqual([a, b, c, d, e, f].map(id => w.view(id).state),
+    ['abstain', 'current', 'current', 'abstain', 'current', 'stale']);
 });
 
 test('A1-8: the contradiction S5 is shown with both permitted sources and never changes the claim state', t => {

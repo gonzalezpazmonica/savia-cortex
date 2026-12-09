@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { DatabaseSync, type StatementSync } from 'node:sqlite';
+import * as claims from './claims.ts';
 import * as fts from './fts.ts';
 
 type Dict = Record<string, unknown>;
@@ -9,7 +10,11 @@ type RecordRow = {
   recorded_at: string; text: string | null; withdrawn_at: string | null;
 };
 type Receipt = { record_id: string; version: number; receipt: string };
-type Command = 'observe' | 'search' | 'revoke' | 'export' | 'restore';
+type Command = 'observe' | 'search' | 'revoke' | 'export' | 'restore' |
+  'claim_add' | 'claim_group' | 'claim_view' | 'withdraw' | 'recompute';
+// Test seams of the SC-007 A1 slice. `afterWithdrawalRecorded` runs between the committed
+// withdrawal and its recomputation: a throw there is a deterministic interruption.
+export type StoreOptions = {afterWithdrawalRecorded?: () => void; traversalBound?: number};
 const MAX_BUNDLE_RECORDS = 4096;
 export const MAX_BUNDLE_BYTES = 8 * 1024 * 1024;
 
@@ -82,13 +87,15 @@ function validateRecord(value: unknown): RecordRow {
 export class Store {
   private readonly db: DatabaseSync;
   private readonly readOnly: boolean;
+  private readonly options: StoreOptions;
   // Held for the life of the store as defence in depth: before the engines floor
   // (22.16.0) node:sqlite finalized a statement that only its iterator references
   // if the GC ran mid-export.
   private exportRows?: StatementSync;
 
-  constructor(path: string, readOnly = false) {
+  constructor(path: string, readOnly = false, options: StoreOptions = {}) {
     this.readOnly = readOnly;
+    this.options = options;
     this.db = new DatabaseSync(path, {readOnly});
     this.db.exec('PRAGMA busy_timeout = 3000');
     try {
@@ -113,6 +120,7 @@ export class Store {
         payload_hash TEXT NOT NULL, response TEXT NOT NULL,
         PRIMARY KEY(principal, namespace, operation, request_key)
       ) STRICT;
+      ${claims.SCHEMA}
     `);
     try {
       fts.createSchema(this.db);
@@ -178,6 +186,14 @@ export class Store {
       row.recorded_at, row.text, row.withdrawn_at).lastInsertRowid;
   }
 
+  // SC-006 revocation: the text is erased and unindexed in the caller's transaction.
+  private withdrawRecord(namespace: string, id: string, rowid: number) {
+    fts.unindexRecord(this.db, fts.ensureIndex(this.db, namespace), rowid);
+    this.db.prepare(`
+      UPDATE records SET version=2, text=NULL, withdrawn_at=? WHERE namespace=? AND id=?
+    `).run(new Date().toISOString(), namespace, id);
+  }
+
   private search(namespace: string, query: string, limit: number) {
     // Without an index (a read-only base written before indexes) the namespace is scanned
     // with main's rule: a complete answer, the same path as queries under 3 characters.
@@ -191,6 +207,126 @@ export class Store {
       WHERE ${candidates} namespace=? AND withdrawn_at IS NULL AND instr(lower(text),lower(?))>0
       ORDER BY recorded_at DESC, id ASC LIMIT ?
     `).all(...params, namespace, query, limit + 1);
+  }
+
+  private claimRefs(namespace: string, value: unknown, kind: claims.Ref['kind']): claims.Ref[] {
+    if (value === undefined) return [];
+    if (!Array.isArray(value) || value.length > claims.MAX_REFS) throw new CortexError('INVALID_INPUT');
+    return value.map(item => {
+      const ref = object(item);
+      const record_id = bounded(ref.record_id, 128);
+      const row = this.db.prepare('SELECT version FROM records WHERE namespace=? AND id=?').get(namespace, record_id);
+      if (!row) throw new CortexError('NOT_FOUND');
+      if (row.version !== 1) throw new CortexError('ALREADY_REVOKED');
+      return {
+        record_id, kind,
+        group_id: ref.group === undefined ? null : bounded(ref.group, 128),
+        derived_from: ref.derived_from === undefined ? null : bounded(ref.derived_from, 128),
+      };
+    });
+  }
+
+  private claimRow(namespace: string, id: string) {
+    const row = this.db.prepare('SELECT threshold FROM claims WHERE namespace=? AND id=?').get(namespace, id);
+    if (!row) throw new CortexError('NOT_FOUND');
+    return Number(row.threshold);
+  }
+
+  private claimCommand(scope: Scope, operation: Command, data: Dict) {
+    const namespace = scope.namespace;
+    // A base written before the slice has no claim tables: reads see no claims, nothing is created.
+    if (this.readOnly && operation !== 'claim_view') throw new CortexError('UNAVAILABLE');
+    switch (operation) {
+      case 'claim_view': {
+        const id = bounded(data.claim_id, 128);
+        const which = bounded(data.view, 32);
+        if (!['status', 'context', 'explanation', 'citations'].includes(which)) throw new CortexError('INVALID_INPUT');
+        const served = claims.hasClaims(this.db) ? claims.view(this.db, namespace, id, which) : undefined;
+        if (!served) throw new CortexError('NOT_FOUND');
+        return served;
+      }
+      case 'claim_add': {
+        const statement = bounded(data.statement, 4096);
+        const threshold = data.threshold === undefined ? 1 : integer(data.threshold, 1, claims.MAX_THRESHOLD);
+        const key = bounded(data.idempotency_key, 256);
+        const payload = [statement, threshold, data.support ?? null, data.contradiction ?? null];
+        return this.write(scope, operation, key, payload, () => {
+          const refs = [...this.claimRefs(namespace, data.support, 'support'),
+            ...this.claimRefs(namespace, data.contradiction, 'contradiction')];
+          const names = new Set(refs.map(ref => ref.record_id));
+          // One role per source, and a declared origin must be a source of the same claim.
+          if (names.size !== refs.length ||
+              refs.some(ref => ref.derived_from !== null && (ref.derived_from === ref.record_id || !names.has(ref.derived_from)))) {
+            throw new CortexError('INVALID_INPUT');
+          }
+          const count = this.db.prepare('SELECT COUNT(*) AS n FROM claims WHERE namespace=?').get(namespace)!;
+          if (Number(count.n) >= claims.MAX_CLAIMS) throw new CortexError('LIMIT_EXCEEDED');
+          const id = randomUUID();
+          this.db.prepare('INSERT INTO claims VALUES(?,?,?,?,?,0)').run(namespace, id, statement, threshold, 'abstain');
+          const insert = this.db.prepare('INSERT INTO claim_refs VALUES(?,?,?,?,?,?)');
+          for (const ref of refs) insert.run(namespace, id, ref.record_id, ref.kind, ref.group_id, ref.derived_from);
+          claims.recomputeClaim(this.db, namespace, id, threshold);
+          return {record_id: id, claim_id: id, version: 1, receipt: randomUUID()} as Receipt & {claim_id: string};
+        });
+      }
+      case 'claim_group': {
+        // The operator states the group of a source whose independence was unknown (rule 2).
+        const id = bounded(data.claim_id, 128);
+        const record = bounded(data.record_id, 128);
+        const group = bounded(data.group, 128);
+        return this.write(scope, operation, bounded(data.idempotency_key, 256), [id, record, group], () => {
+          const threshold = this.claimRow(namespace, id);
+          const done = this.db.prepare('UPDATE claim_refs SET group_id=? WHERE namespace=? AND claim_id=? AND record_id=?')
+            .run(group, namespace, id, record);
+          if (done.changes === 0) throw new CortexError('NOT_FOUND');
+          claims.recomputeClaim(this.db, namespace, id, threshold);
+          return {record_id: id, version: 1, receipt: randomUUID()};
+        });
+      }
+      case 'withdraw': {
+        const reason = bounded(data.reason_record_id, 128);
+        const key = bounded(data.idempotency_key, 256);
+        const named = data.record_ids;
+        const group = data.group === undefined ? undefined : bounded(data.group, 128);
+        if ((named === undefined) === (group === undefined)) throw new CortexError('INVALID_INPUT');
+        const ids = named === undefined ? [] : (Array.isArray(named) && named.length >= 1 && named.length <= claims.MAX_REFS ?
+          named.map(value => bounded(value, 128)) : (() => { throw new CortexError('INVALID_INPUT'); })());
+        if (new Set(ids).size !== ids.length) throw new CortexError('INVALID_INPUT');
+        const bound = this.options.traversalBound ?? claims.DEFAULT_TRAVERSAL_BOUND;
+        // Record first: the sources are disabled and every dependent claim is marked stale and
+        // pending in one transaction, before any other result can be served (rule 4).
+        const receipt = this.write(scope, operation, key, [ids, group ?? null, reason], () => {
+          const cited = this.db.prepare('SELECT version FROM records WHERE namespace=? AND id=?').get(namespace, reason);
+          if (!cited) throw new CortexError('NOT_FOUND');
+          if (cited.version !== 1) throw new CortexError('ALREADY_REVOKED');
+          const targets = group === undefined ? ids : claims.groupMembers(this.db, namespace, group, bound);
+          if (targets === undefined) throw new CortexError('LIMIT_EXCEEDED');
+          if (targets.length === 0) throw new CortexError('NOT_FOUND');
+          // The cited record is a reason, never support, contradiction or a withdrawn source.
+          const asEvidence = this.db.prepare('SELECT 1 FROM claim_refs WHERE namespace=? AND record_id=?').get(namespace, reason);
+          if (targets.includes(reason) || asEvidence) throw new CortexError('INVALID_INPUT');
+          const live: string[] = [];
+          for (const id of targets) {
+            const row = this.db.prepare('SELECT rowid, version FROM records WHERE namespace=? AND id=?').get(namespace, id);
+            if (!row) throw new CortexError('NOT_FOUND');
+            if (row.version === 1) { this.withdrawRecord(namespace, id, row.rowid as number); live.push(id); }
+          }
+          const withdrawal = randomUUID();
+          this.db.prepare('INSERT INTO withdrawals VALUES(?,?,?,?)').run(namespace, withdrawal, reason, new Date().toISOString());
+          for (const id of targets) this.db.prepare('INSERT INTO withdrawal_sources VALUES(?,?,?)').run(namespace, withdrawal, id);
+          const marked = claims.markDependents(this.db, namespace, live, bound);
+          return {record_id: withdrawal, withdrawal_id: withdrawal, version: 2, withdrawn: live.length,
+            claims_marked: marked, receipt: randomUUID()} as Receipt;
+        });
+        this.options.afterWithdrawalRecorded?.();
+        this.transaction(() => claims.recomputePending(this.db, namespace));
+        return receipt;
+      }
+      case 'recompute':
+        return {recomputed: this.transaction(() => claims.recomputePending(this.db, namespace))};
+      default:
+        throw new CortexError('INVALID_INPUT');
+    }
   }
 
   execute(scope: Scope, operation: Command, input: unknown) {
@@ -231,13 +367,12 @@ export class Store {
           if (!current) throw new CortexError('NOT_FOUND');
           if (current.version !== version) throw new CortexError('STALE_VERSION');
           if (version !== 1) throw new CortexError('ALREADY_REVOKED');
-          fts.unindexRecord(this.db, fts.ensureIndex(this.db, namespace), current.rowid as number);
-          this.db.prepare(`
-            UPDATE records SET version=2, text=NULL, withdrawn_at=? WHERE namespace=? AND id=?
-          `).run(new Date().toISOString(), namespace, id);
+          this.withdrawRecord(namespace, id, current.rowid as number);
           return {record_id: id, version: 2, receipt: randomUUID()};
         });
       }
+      case 'claim_add': case 'claim_group': case 'claim_view': case 'withdraw': case 'recompute':
+        return this.claimCommand(scope, operation, data);
       case 'export': {
         const records: RecordRow[] = [];
         let bytes = 0;
