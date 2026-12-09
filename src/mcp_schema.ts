@@ -7,17 +7,19 @@ import type { Tool } from '@modelcontextprotocol/sdk/types.js';
 /** Version of every tool input and output schema. Moving from the unversioned preview to the envelope is version "1". */
 export const SCHEMA_VERSION = '1';
 
-export type ErrorForm = 'jsonrpc' | 'tool-result';
+export type ErrorForm = 'jsonrpc' | 'tool-result' | 'protocol';
 export type ErrorRow = {code: string, form: ErrorForm, effect: string};
 
 /**
  * The closed set of codes the server emits. `jsonrpc`: a JSON-RPC error, code -32602, with `error.data = {code}`.
+ * `protocol`: a JSON-RPC error whose code is the standard one (-32601) and whose body is the fixed text "Method not found".
  * `tool-result`: a tool result with `isError: true`, one text item holding the code, and no `structuredContent`.
  * No body carries payload text, paths, other namespaces or storage detail.
  */
 export const ERROR_TABLE: readonly ErrorRow[] = [
   {code: 'INVALID_INPUT', form: 'jsonrpc', effect: 'The arguments broke the closed input schema or a bound. Refused before any store read.'},
   {code: 'UNKNOWN_TOOL', form: 'jsonrpc', effect: 'The tool name is not published. Refused before any store read.'},
+  {code: 'METHOD_NOT_FOUND', form: 'protocol', effect: 'The method is not served (resources, prompts, completion, logging, tasks or anything unknown). Nothing is read.'},
   {code: 'IDENTITY_EXPIRED', form: 'tool-result', effect: 'The launch identity is past expires_at. Checked first on every call; no store read, no data.'},
   {code: 'UNAVAILABLE', form: 'tool-result', effect: 'The store failed. Redacted: the code only, no detail; the server keeps serving.'},
   {code: 'DEADLINE_EXCEEDED', form: 'tool-result', effect: 'The search took longer than the per-call deadline. The late result is dropped whole.'},

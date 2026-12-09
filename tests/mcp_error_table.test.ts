@@ -125,6 +125,11 @@ const reach: Record<string, Reach> = {
     const rpc = new Rpc(t, f.scopePath, f.database, {CORTEX_MCP_DEADLINE_MS: '1', CORTEX_MCP_WORK_CAP: '1000000'}); await rpc.start();
     return {...await rpc.call(2, 'cortex_search', {query: SECRET_QUERY, limit: 5}), dir: f.dir, rpc};
   },
+  async METHOD_NOT_FOUND(t) {
+    const f = fixture(t); const rpc = new Rpc(t, f.scopePath, f.database); await rpc.start();
+    rpc.write({jsonrpc: '2.0', id: 2, method: 'resources/list'});
+    return {...await rpc.reply(2), dir: f.dir, rpc};
+  },
   async WORK_CAP_EXCEEDED(t) {
     const f = fixture(t, {bigRows: 2000});
     const rpc = new Rpc(t, f.scopePath, f.database, {CORTEX_MCP_WORK_CAP: '10'}); await rpc.start();
@@ -134,6 +139,7 @@ const reach: Record<string, Reach> = {
 
 /** The code an answer carries, in whichever form it came. */
 function codeOf(frame: Json): {code: string, form: string} {
+  if (frame.error?.code === -32601) return {code: 'METHOD_NOT_FOUND', form: 'protocol'};
   if (frame.error) return {code: frame.error.data?.code, form: 'jsonrpc'};
   assert.equal(frame.result.isError, true, `not an error: ${JSON.stringify(frame)}`);
   return {code: frame.result.content[0].text, form: 'tool-result'};
@@ -143,10 +149,10 @@ test('the error table is a closed set: every row has a unique code, a known form
   assert.equal(SCHEMA_VERSION, '1');
   const codes = ERROR_TABLE.map(row => row.code);
   assert.deepEqual(codes, [...new Set(codes)], 'codes are unique');
-  assert.deepEqual([...codes].sort(), ['DEADLINE_EXCEEDED', 'IDENTITY_EXPIRED', 'INVALID_INPUT', 'UNAVAILABLE', 'UNKNOWN_TOOL', 'WORK_CAP_EXCEEDED']);
+  assert.deepEqual([...codes].sort(), ['DEADLINE_EXCEEDED', 'IDENTITY_EXPIRED', 'INVALID_INPUT', 'METHOD_NOT_FOUND', 'UNAVAILABLE', 'UNKNOWN_TOOL', 'WORK_CAP_EXCEEDED']);
   for (const row of ERROR_TABLE) {
     assert.match(row.code, /^[A-Z][A-Z_]+$/);
-    assert.ok(row.form === 'jsonrpc' || row.form === 'tool-result', row.code);
+    assert.ok(row.form === 'jsonrpc' || row.form === 'tool-result' || row.form === 'protocol', row.code);
     assert.ok(row.effect.length > 20, `${row.code} states its effect`);
   }
   // NOT_FOUND is for cortex_get (S4, A4). It is reserved, not reachable here, and not in the emitted set.
@@ -159,6 +165,33 @@ test('every code of the table is reached through the wire, in the declared form'
   for (const row of ERROR_TABLE) {
     const {frame} = await reach[row.code](t);
     assert.deepEqual(codeOf(frame), {code: row.code, form: row.form}, row.code);
+  }
+});
+
+// P2 of the S3 review: the table claims to hold every code the server emits, so walk the MCP requests the
+// server answers (supported, unsupported and malformed) and require each error to be a row of the table.
+test('every error the server emits for any MCP request is a row of the table, in its form', {timeout: 60_000}, async t => {
+  const f = fixture(t); const rpc = new Rpc(t, f.scopePath, f.database); await rpc.start();
+  const requests: Array<[string, unknown]> = [
+    ['resources/list', {}], ['resources/templates/list', {}], ['resources/read', {uri: 'file:///etc/hostname'}],
+    ['resources/subscribe', {uri: 'x'}], ['prompts/list', {}], ['prompts/get', {name: 'x'}],
+    ['completion/complete', {}], ['logging/setLevel', {level: 'debug'}], ['tasks/list', {}], ['no/such', {}],
+    ['tools/list', {cursor: 5}], ['initialize', undefined], ['initialize', {}],
+    ['tools/call', {}], ['tools/call', undefined], ['tools/call', {name: 5}], ['tools/call', {name: 'nope'}],
+    ['tools/call', {name: 'cortex_search', arguments: {query: 5, limit: 'x'}}], ['tools/call', {name: 'cortex_status', arguments: []}],
+  ];
+  const table = new Map(ERROR_TABLE.map(row => [row.code, row.form]));
+  let id = 100;
+  for (const [method, params] of requests) {
+    const mine = ++id;
+    rpc.write(params === undefined ? {jsonrpc: '2.0', id: mine, method} : {jsonrpc: '2.0', id: mine, method, params});
+    const {frame, line} = await rpc.reply(mine);
+    if (!frame.error && !frame.result?.isError) continue;
+    const label = `${method} ${JSON.stringify(params)} -> ${line.slice(0, 200)}`;
+    const got = codeOf(frame);
+    assert.ok(table.has(got.code), `code outside the table: ${label}`);
+    assert.equal(table.get(got.code), got.form, label);
+    assert.ok(!/expected|invalid_type|path/.test(line), `schema detail leaked: ${label}`);
   }
 });
 
@@ -206,7 +239,7 @@ test('the contract publishes the same table and the same schema version as src/m
   const contract = readFileSync(join(root, 'docs', 'contracts', 'mcp-v0.md'), 'utf8');
   const section = contract.split(/^## /m).find(s => s.startsWith('Error table'));
   assert.ok(section, 'mcp-v0.md has an "Error table" section');
-  const rows = [...section.matchAll(/^\| `([A-Z_]+)` \| (jsonrpc|tool-result) \|/gm)].map(m => [m[1], m[2]]);
+  const rows = [...section.matchAll(/^\| `([A-Z_]+)` \| (jsonrpc|tool-result|protocol) \|/gm)].map(m => [m[1], m[2]]);
   assert.deepEqual(rows, ERROR_TABLE.map(row => [row.code, row.form]), 'same codes, same forms, same order');
   const reserved = [...section.matchAll(/^\| `([A-Z_]+)` \| reserved \|/gm)].map(m => m[1]);
   assert.deepEqual(reserved, RESERVED_ERRORS.map(row => row.code));
