@@ -7,8 +7,8 @@
 # Namespace: `unshare --user --map-current-user --net`, as scripts/test_offline.sh. A host
 # that denies the uid map gets `unshare --user --net` instead, and the output says so; the
 # receipt must record which one ran.
-# CORTEX_NET_DEV (default /proc/net/dev) is the interface list the guard reads; tests point
-# it at a fixture because they cannot create a real interface.
+# The guard (scripts/g2_net_guard.sh) always reads the namespace's own /proc/self/net/dev;
+# there is no override. Tests feed fixtures to the guard function, not to this script.
 set -euo pipefail
 
 if [[ "$(uname -s)" != Linux ]] || ! command -v unshare >/dev/null; then
@@ -35,21 +35,8 @@ unshare $mode -- bash -euo pipefail -c '
     echo "Offline verification failed to enter a new network namespace." >&2
     exit 1
   fi
-  seen_loopback=no
-  while IFS=: read -r interface counters; do
-    if [[ -n "$counters" ]]; then
-      if [[ "${interface//[[:space:]]/}" == lo ]]; then
-        seen_loopback=yes
-      else
-        echo "Offline verification found an unexpected network interface." >&2
-        exit 1
-      fi
-    fi
-  done < "${CORTEX_NET_DEV:-/proc/net/dev}"
-  if [[ "$seen_loopback" != yes ]]; then
-    echo "Offline verification found no loopback interface." >&2
-    exit 1
-  fi
+  source scripts/g2_net_guard.sh
+  cortex_check_interfaces /proc/self/net/dev || exit 1
   printf "%s\n" "$2"
   printf "G2 acceptance (EC-04 read side) in an isolated Linux network namespace (%s, node %s, interfaces: lo only)\n" "$(uname -m)" "$(node --version)"
   run() {
