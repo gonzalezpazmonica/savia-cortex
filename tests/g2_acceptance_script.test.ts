@@ -45,6 +45,8 @@ function sandbox(t: TestContext, fakes: Record<string, string>, devFile: string 
   const tools: Record<string, string> = {
     bash: `exec ${JSON.stringify(bash)} "$@"\n`,
     uname: 'echo Linux\n',
+    true: 'exit 0\n',
+    cat: `exec ${JSON.stringify(locate('cat'))} "$@"\n`,
     readlink: movingReadlink,
     unshare: passthrough,
     node: `printf '%s\\n' "$*" >> "$FAKE_DIR/node-calls"\n`,
@@ -55,7 +57,7 @@ function sandbox(t: TestContext, fakes: Record<string, string>, devFile: string 
     encoding: 'utf8', env: {PATH: bin, HOME: dir, TMPDIR: dir, FAKE_DIR: dir, CORTEX_NET_DEV: dev},
   });
   assert.ifError(run.error);
-  const nodeCalls = existsSync(calls) ? readFileSync(calls, 'utf8').trim().split('\n') : [];
+  const nodeCalls = existsSync(calls) ? readFileSync(calls, 'utf8').trim().split('\n').filter(call => call !== '--version') : [];
   return {...run, nodeCalls};
 }
 

@@ -19,7 +19,7 @@ const fields: Array<[string, RegExp]> = [
   ['protocol version', /^\| Protocol version \| \d{4}-\d{2}-\d{2} \|/m],
   ['commands', /^## Commands\n[\s\S]*?```/m],
   ['results', /^## Results\n/m],
-  ['misses and deviations', /^## Misses and deviations\n(?!\s*(\n##|$))/m],
+  ['misses and deviations', /^## Misses and deviations\n+(?!##)\S/m],
 ];
 const categories: Array<[string, RegExp]> = [
   ['protocol conformance against a real client', /^\| E1 \| Protocol conformance against a real client \| (PASS|MISS|NOT_RUN) \|/m],
@@ -56,16 +56,16 @@ test('the example is a synthetic fixture: it sits in tests/fixtures, says so, an
   assert.deepEqual(readdirSync(new URL('../docs/contracts/receipts/', import.meta.url)).filter(name => /example/i.test(name)), []);
 });
 
-test('dropping any category or field from the example is detected', () => {
+test('dropping any category, field or section from the example is detected', () => {
   const text = readFileSync(example, 'utf8');
+  const lines = text.split('\n');
   for (const [name, pattern] of [...fields, ...categories]) {
-    const without = text.split('\n').filter((line, i, all) => !pattern.test(line) && !(name === 'commands' && /^```/.test(line))).join('\n');
-    if (name === 'commands' || name === 'results' || name === 'misses and deviations') {
-      assert.ok(missing(text.replace(/^## (Commands|Results|Misses and deviations)\n/gm, '## X\n')).includes(name), name);
-    } else {
-      assert.ok(missing(without).includes(name), name);
-    }
+    const kept = /^(commands|results|misses and deviations)$/.test(name)
+      ? text.replace(/^## (Commands|Results|Misses and deviations)\n/gm, '## Other\n')
+      : lines.filter(line => !pattern.test(line)).join('\n');
+    assert.ok(missing(kept).includes(name), name);
   }
+  assert.ok(missing(text.replace(/^## Misses and deviations\n[\s\S]*$/m, '## Misses and deviations\n')).includes('misses and deviations'));
 });
 
 test('a category without a status is not accepted', () => {
