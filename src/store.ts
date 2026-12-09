@@ -284,10 +284,14 @@ export class Store {
           for (const record of derived) {
             if (!this.db.prepare('SELECT 1 FROM records WHERE namespace=? AND id=?').get(namespace, record)) throw new CortexError('NOT_FOUND');
           }
-          for (const row of this.db.prepare(`
-            SELECT id FROM records WHERE namespace=? AND version=1
-              AND lower(trim(text, ' ' || char(9, 10, 13)))=lower(trim(?, ' ' || char(9, 10, 13)))
-          `).all(namespace, statement)) derived.add(String(row.id));
+          // Compared in JS: SQLite folds only ASCII case and trims only ASCII blanks. Sources already
+          // derived from a withdrawn one are not valid sources.
+          const fold = (value: string) => value.normalize('NFC').trim().toLowerCase();
+          const wanted = fold(statement);
+          const hidden = claims.hasClaims(this.db) ? claims.derivedFromWithdrawn(this.db, namespace) : new Set<string>();
+          for (const row of this.db.prepare('SELECT id, text FROM records WHERE namespace=? AND version=1').iterate(namespace)) {
+            if (!hidden.has(String(row.id)) && fold(String(row.text)) === wanted) derived.add(String(row.id));
+          }
           const count = this.db.prepare('SELECT COUNT(*) AS n FROM claims WHERE namespace=?').get(namespace)!;
           if (Number(count.n) >= claims.MAX_CLAIMS) throw new CortexError('LIMIT_EXCEEDED');
           const id = randomUUID();
@@ -417,8 +421,13 @@ export class Store {
           FROM records WHERE namespace=? ORDER BY id LIMIT ?
         `);
         const rows = this.exportRows.iterate(namespace, MAX_BUNDLE_RECORDS + 1);
+        // Whatever derives from a withdrawn source is already withdrawn for every read, even before
+        // the recomputation has recorded it: the export shows it as withdrawn too, without its text.
+        const hidden = claims.hasClaims(this.db) ? claims.derivedFromWithdrawn(this.db, namespace) : new Set<string>();
         for (const row of rows) {
-          const record = validateRecord(row);
+          const masked = row.version === 1 && hidden.has(String(row.id)) ?
+            {...row, version: 2, text: null, withdrawn_at: new Date().toISOString()} : row;
+          const record = validateRecord(masked);
           bytes += Buffer.byteLength(JSON.stringify(record), 'utf8');
           if (records.length === MAX_BUNDLE_RECORDS || bytes > MAX_BUNDLE_BYTES) {
             throw new CortexError('LIMIT_EXCEEDED');
