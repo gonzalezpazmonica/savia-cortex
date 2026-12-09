@@ -1,6 +1,6 @@
 # SC-007 annex A1 — Source-withdrawal slice without inference
 
-**Status:** PROPOSED. This annex amends nothing in force. [SC-007](SC-007-revisable-decisions.md) stays PROPOSED and this slice is not approved. **Entry condition:** G1 closed, that is, the [SC-006](SC-006-deterministic-first-slice.md) acceptance run recorded. Until then nothing here is implemented, scheduled or claimed.
+**Status:** APPROVED (2026-12-09, approved by the owner). This annex amends nothing in force. [SC-007](SC-007-revisable-decisions.md) stays PROPOSED. **Entry condition:** G1 closed, that is, the [SC-006](SC-006-deterministic-first-slice.md) acceptance run recorded. Until then nothing here is implemented, scheduled or claimed.
 
 ## Purpose
 
