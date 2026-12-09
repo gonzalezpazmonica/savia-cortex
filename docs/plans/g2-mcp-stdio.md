@@ -2,7 +2,7 @@
 
 **Status:** S1 to S4 and S8 (read side) are granted under [EC-04](../contracts/cycles.md#ec-04--g2-mcp-stdio) ([grant receipt](../contracts/receipts/EC-04-grant.md), 2026-12-08); S5 to S7 are not granted. G2 is IN PROGRESS in the [roadmap](../../ROADMAP.md). The plan claims no acceptance scenario as met: the evidence of each slice is in its pull request and, at the end, in the S8 receipt.
 
-Contract and spec: [SC-003](../specs/SC-003-mcp-stdio.md) (approved 2026-12-02), [MCP contract v0](../contracts/mcp-v0.md) (names and schemas not frozen) and, for proposals, [SC-008](../specs/SC-008-mcp-proposals.md) (PROPOSED).
+Contract and spec: [SC-003](../specs/SC-003-mcp-stdio.md) (approved 2026-12-02), [MCP contract v0](../contracts/mcp-v0.md) (names and schemas not frozen) and, for proposals, [SC-008](../specs/SC-008-mcp-proposals.md) (APPROVED 2026-12-09).
 
 Items of SC-003 "Acceptance scenarios" are cited by their order in that section: **A1** conforming client; **A2** invalid and oversized payloads; **A3** forged namespace/principal, expired identity, replayed write; **A4** unauthorized id looks like an absent id; **A5** stdout holds only protocol frames; **A6** disconnect within the deadline. Requirements are cited as **Req** with the bullet's first words.
 
@@ -22,12 +22,12 @@ Each estimate below is a planning guess against the four-hour cycle, not a measu
 | S2 Cancellation and call deadline | S1 | **Partly.** New code in `src/mcp.ts` (small). |
 | S3 Versioned envelope and error set | S1 | **No.** Changes tool output shapes. |
 | S4 `cortex_get` and equal denial | S3 | **No.** New tool and a new store read. |
-| S5 Proposal store | SC-008 approved | **No.** New storage code. No MCP change. |
+| S5 Proposal store | SC-008 approved (2026-12-09) | **No.** New storage code. No MCP change. |
 | S6 Proposal tools over MCP | S3, S5 | **No.** New tools, and the server gains a write handle (decision 1 of SC-008). |
 | S7 Operator acceptance channel and status | S5, S6 | **No.** CLI code, and the status tool if SC-008 decision 4 keeps it. |
 | S8 Acceptance run and receipt | all granted slices | **Yes**, runs the server as it stands then. Scripts and docs. |
 
-S1 to S4 need no SC-008 decision and cover the read side. S5 to S7 are blocked until the owner approves SC-008 and answers its four decisions.
+S1 to S4 need no SC-008 decision and cover the read side. SC-008 was approved on 2026-12-09 with its four decisions, so S5 to S7 are no longer blocked by it. The grant of EC-04 still covers only the read side (see the status line).
 
 ### S1 — Real-client conformance on the preview
 
@@ -71,21 +71,21 @@ S1 to S4 need no SC-008 decision and cover the read side. S5 to S7 are blocked u
 - **Dependencies:** S3 envelope.
 - **Out:** `cortex_context` and `cortex_explain` from the MCP contract (see [Not scheduled](#not-scheduled)); listing or pagination of records.
 
-### S5 — Proposal store (blocked on SC-008)
+### S5 — Proposal store (SC-008 approved)
 
-- **Covers:** Req "Mutations are staged proposals requiring provenance, idempotency key and expected version" at the storage layer; the storage half of A3 ("replayed write … without duplicate effects"). Shape follows SC-008 decision 1, as the owner answers it. Under the recommended option the store is a separate file the MCP process can write and the main database stays read-only.
+- **Covers:** Req "Mutations are staged proposals requiring provenance, idempotency key and expected version" at the storage layer; the storage half of A3 ("replayed write … without duplicate effects"). Shape follows SC-008 decision 1 (option A, decided 2026-12-09): the store is a separate file the MCP process can write and the main database stays read-only.
 - **Tests:** `tests/proposal_store.test.ts` (new): idempotent replay returns the original receipt, same key with another payload is `CONFLICT`, same key for another principal or namespace is independent, quota and size ceilings from SC-008, immutability of stored proposals, refusal to start when both paths name the same file, file modes.
 - **Dependencies:** SC-008 approved with decisions 1 and 3; S3 error table.
 - **Out:** MCP tools; acceptance; export and restore of proposals (SC-008 open question).
 
-### S6 — Proposal tools over MCP (blocked on SC-008)
+### S6 — Proposal tools over MCP (SC-008 approved)
 
 - **Covers:** A3 in full for writes (forged namespace/principal, expired identity including an identical replay after expiry, replayed write); A2 on write payloads; Req "Identity comes from configured process/client context"; the order of checks in SC-008.
 - **Tests:** `tests/mcp_propose.test.ts` (new): both tools through the real client, every SC-008 error code, size limits, the database bytes of the main store unchanged after a proposal session (an extension of the existing "MCP-only session leaves the database unchanged" test), no tool or argument can accept or reject.
 - **Dependencies:** S3, S5.
 - **Out:** accepting or rejecting; promotion; any state change in the canonical records.
 
-### S7 — Acceptance channel and proposal status (blocked on SC-008)
+### S7 — Acceptance channel and proposal status (SC-008 approved)
 
 - **Covers:** the part of the SC-003 Requirements and SC-008 user scenario that says only a local channel accepts: Req "Mutations are staged proposals". Also A3 for the apply step (no duplicate effect after a crash and repeat).
 - **Tests:** `tests/proposals_cli.test.ts` (new): list, show, accept bound to the payload hash, reject, accept with a stale version → `FAILED` with no change, repeat after a simulated crash applies once, no MCP tool reaches the same function. `cortex_proposal_status` tests only if SC-008 decision 4 keeps it.
