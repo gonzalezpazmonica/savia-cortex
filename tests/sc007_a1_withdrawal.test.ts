@@ -1,0 +1,361 @@
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, test } from 'node:test';
+import { Store } from '../src/store.ts';
+import {
+  assertNoNetworkAttempts, denyNetwork, OBSERVED_AT, scope, SOURCES, STATEMENT, type SourceKey,
+} from './fixtures/sc007_a1_scene.ts';
+
+// SC-007 annex A1, tests A1-1 to A1-10, on the synthetic founding scene.
+// No model, no network, no vector index, no provider: only the SC-006 store.
+denyNetwork();
+after(assertNoNetworkAttempts);
+
+type Dict = Record<string, any>;
+const dirs: string[] = [];
+after(() => { for (const dir of dirs) rmSync(dir, {recursive: true, force: true}); });
+function dbPath(): string {
+  const dir = mkdtempSync(join(tmpdir(), 'cortex-a1-'));
+  dirs.push(dir);
+  return join(dir, 'a1.db');
+}
+
+let counter = 0;
+const key = () => 'k-' + (++counter);
+
+class World {
+  store: Store;
+  readonly path: string;
+  readonly ids = {} as Record<SourceKey, string>;
+  constructor(path = dbPath(), options?: Dict) {
+    this.path = path;
+    this.store = new Store(path, false, options as never);
+  }
+  run(op: string, input: Dict = {}): Dict {
+    return this.store.execute(scope, op as never, input) as Dict;
+  }
+  observe(...names: SourceKey[]) {
+    for (const name of names) {
+      this.ids[name] = this.run('observe', {
+        idempotency_key: key(), source_ref: 'fixture:' + name, observed_at: OBSERVED_AT, text: SOURCES[name].text,
+      }).record_id;
+    }
+  }
+  claim(spec: {threshold?: number; support?: Dict[]; contradiction?: Dict[]}): string {
+    const input: Dict = {idempotency_key: key(), statement: STATEMENT, ...spec};
+    return this.run('claim_add', input).claim_id;
+  }
+  ref(name: SourceKey, extra: Dict = {}) {
+    return {record_id: this.ids[name], ...(SOURCES[name].group ? {group: SOURCES[name].group} : {}), ...extra};
+  }
+  view(claim_id: string, view = 'status'): Dict {
+    return this.run('claim_view', {claim_id, view});
+  }
+  withdraw(reason: SourceKey, target: Dict): Dict {
+    return this.run('withdraw', {idempotency_key: key(), reason_record_id: this.ids[reason], ...target});
+  }
+  ids_of(...names: SourceKey[]) { return names.map(n => this.ids[n]); }
+  reopen() {
+    this.store.close();
+    this.store = new Store(this.path);
+  }
+}
+
+function world(t: {after: (fn: () => void) => void}, path?: string, options?: Dict) {
+  const w = new World(path, options);
+  t.after(() => { try { w.store.close(); } catch { /* already closed */ } });
+  return w;
+}
+
+// Everything the slice can serve about a claim and the namespace, as one string.
+function everything(w: World, claim: string, queries: string[]): string {
+  const served: unknown[] = [w.run('export')];
+  for (const view of ['status', 'context', 'explanation', 'citations']) served.push(w.view(claim, view));
+  for (const query of queries) served.push(w.run('search', {query, limit: 50}));
+  return JSON.stringify(served);
+}
+function assertAbsent(served: string, names: SourceKey[], ids: string[]) {
+  for (const name of names) {
+    assert.equal(served.includes(SOURCES[name].token), false, `${name} text token served`);
+    assert.equal(served.includes(SOURCES[name].text), false, `${name} text served`);
+  }
+  for (const id of ids) assert.equal(served.includes(id), false, 'withdrawn source id served');
+}
+const TOKENS = ['zorvex', 'warm cache', 'sample pipeline', 'drop'];
+
+test('A1-1: S1 and S2 in the same group count as one group', t => {
+  const w = world(t);
+  w.observe('S1', 'S2');
+  const claim = w.claim({support: [w.ref('S1'), w.ref('S2')]});
+  const status = w.view(claim);
+  assert.equal(status.support.count, 1);
+  assert.deepEqual(status.support.groups, ['G-A']);
+  assert.equal(status.state, 'current');
+});
+
+test('A1-2: two groups, withdraw one, threshold 1: stays current with the remaining group', t => {
+  const w = world(t);
+  w.observe('S1', 'S3', 'S4');
+  const claim = w.claim({threshold: 1, support: [w.ref('S1'), w.ref('S4')]});
+  assert.equal(w.view(claim).support.count, 2);
+  w.withdraw('S3', {record_ids: w.ids_of('S1')});
+  const status = w.view(claim);
+  assert.equal(status.state, 'current');
+  assert.deepEqual(status.support.groups, ['G-B']);
+  assert.equal(status.conclusion, STATEMENT);
+});
+
+test('A1-3: two groups, withdraw one, threshold 2: stale and not served as a conclusion', t => {
+  const w = world(t);
+  w.observe('S1', 'S3', 'S4');
+  const claim = w.claim({threshold: 2, support: [w.ref('S1'), w.ref('S4')]});
+  assert.equal(w.view(claim).state, 'current');
+  w.withdraw('S3', {record_ids: w.ids_of('S1')});
+  const status = w.view(claim);
+  assert.equal(status.state, 'stale');
+  assert.equal(status.conclusion, undefined);
+  assert.deepEqual(status.support.groups, ['G-B']);
+  assert.equal(JSON.stringify(w.view(claim, 'context')).includes(STATEMENT), false);
+});
+
+test('A1-4: a single source withdrawn: the system abstains and never reports a current conclusion', t => {
+  const w = world(t);
+  w.observe('S1', 'S3');
+  const claim = w.claim({support: [w.ref('S1')]});
+  assert.equal(w.view(claim).state, 'current');
+  w.withdraw('S3', {record_ids: w.ids_of('S1')});
+  const status = w.view(claim);
+  assert.equal(status.state, 'abstain');
+  assert.equal(status.conclusion, undefined);
+  assert.equal(status.support.count, 0);
+});
+
+test('A1-5: after A1-2, A1-3 and A1-4 the withdrawn source and its text are absent from search, context, explanation and citations', t => {
+  for (const threshold of [1, 2]) {
+    const w = world(t);
+    w.observe('S1', 'S2', 'S3', 'S4');
+    const claim = w.claim({threshold, support: [w.ref('S1'), w.ref('S2'), w.ref('S4')]});
+    w.withdraw('S3', {group: 'G-A'});
+    assertAbsent(everything(w, claim, TOKENS), ['S1', 'S2'], w.ids_of('S1', 'S2'));
+    // The permitted source is still served: the check is not vacuous.
+    assert.ok(everything(w, claim, TOKENS).includes(SOURCES.S4.token));
+  }
+  const w = world(t);
+  w.observe('S1', 'S3');
+  const claim = w.claim({support: [w.ref('S1')]});
+  w.withdraw('S3', {record_ids: w.ids_of('S1')});
+  assertAbsent(everything(w, claim, TOKENS), ['S1'], w.ids_of('S1'));
+  // The explanation may cite the reason record, which is neither support nor contradiction.
+  assert.ok(JSON.stringify(w.view(claim, 'explanation')).includes(w.ids.S3));
+});
+
+test('A1-6: restart and index rebuild after a withdrawal keep A1-5 true', t => {
+  const w = world(t);
+  w.observe('S1', 'S2', 'S3', 'S4');
+  const claim = w.claim({threshold: 2, support: [w.ref('S1'), w.ref('S2'), w.ref('S4')]});
+  w.withdraw('S3', {group: 'G-A'});
+  const gone = w.ids_of('S1', 'S2');
+  w.reopen();
+  assertAbsent(everything(w, claim, TOKENS), ['S1', 'S2'], gone);
+  assert.equal(w.view(claim).state, 'stale');
+  assert.ok(w.run('search', {query: 'marbelt', limit: 5}).hits.length === 1);
+  assert.equal(w.store.rebuildIndex(scope.namespace), 2);
+  assertAbsent(everything(w, claim, TOKENS), ['S1', 'S2'], gone);
+  assert.equal(w.view(claim).state, 'stale');
+});
+
+test('A1-7: an interruption between recording the withdrawal and recomputing denies the affected claims', t => {
+  const path = dbPath();
+  let concurrent: Dict | undefined;
+  let other: Store | undefined;
+  const w = world(t, path, {
+    afterWithdrawalRecorded: () => {
+      // A concurrent reader on its own connection, while the recompute has not run.
+      other = new Store(path, true);
+      concurrent = other.execute(scope, 'claim_view', {claim_id: claims.affected, view: 'status'}) as Dict;
+      throw new Error('injected interruption');
+    },
+  });
+  t.after(() => other?.close());
+  w.observe('S1', 'S3', 'S4');
+  const claims = {
+    affected: w.claim({threshold: 1, support: [w.ref('S1'), w.ref('S4')]}),
+    unaffected: w.claim({support: [w.ref('S4')]}),
+  };
+  assert.throws(() => w.withdraw('S3', {record_ids: w.ids_of('S1')}), /injected interruption/);
+  assert.equal(concurrent?.state, 'denied');
+  assert.equal(concurrent?.conclusion, undefined);
+  // Same process, and after a restart: never current, no detail served.
+  for (let round = 0; round < 2; round++) {
+    for (const view of ['status', 'context', 'explanation', 'citations']) {
+      const served = w.view(claims.affected, view);
+      assert.equal(served.state, 'denied');
+      assert.equal(JSON.stringify(served).includes(SOURCES.S4.token), false);
+    }
+    assert.equal(w.view(claims.unaffected).state, 'current');
+    assert.equal(JSON.stringify(w.run('search', {query: 'zorvex', limit: 5}).hits), '[]');
+    w.reopen();
+  }
+  // Recomputation succeeds explicitly and lifts the denial with the true state.
+  assert.deepEqual(w.run('recompute'), {recomputed: 1});
+  const status = w.view(claims.affected);
+  assert.equal(status.state, 'current');
+  assert.deepEqual(status.support.groups, ['G-B']);
+});
+
+test('A1-7: retrying the interrupted withdrawal with its key completes the recompute without a second withdrawal', t => {
+  let interrupt = true;
+  const w = world(t, undefined, {afterWithdrawalRecorded: () => { if (interrupt) throw new Error('injected interruption'); }});
+  w.observe('S1', 'S3', 'S4');
+  const claim = w.claim({threshold: 2, support: [w.ref('S1'), w.ref('S4')]});
+  const input = {idempotency_key: 'retry-1', reason_record_id: w.ids.S3, record_ids: w.ids_of('S1')};
+  assert.throws(() => w.run('withdraw', input), /injected interruption/);
+  assert.equal(w.view(claim).state, 'denied');
+  interrupt = false;
+  const receipt = w.run('withdraw', input);
+  assert.equal(receipt.withdrawn, 1);
+  assert.equal(w.view(claim).state, 'stale');
+});
+
+test('A1-7: when dependency traversal exceeds its bound every claim of the namespace is denied until recomputation', t => {
+  const w = world(t, undefined, {traversalBound: 1});
+  w.observe('S1', 'S2', 'S3', 'S4');
+  const a = w.claim({support: [w.ref('S1')]});
+  const b = w.claim({support: [w.ref('S1'), w.ref('S4')]});
+  const c = w.claim({support: [w.ref('S4')]});
+  w.withdraw('S3', {record_ids: w.ids_of('S1')});
+  assert.equal(w.view(a).state, 'abstain');
+  assert.equal(w.view(b).state, 'current');
+  assert.equal(w.view(c).state, 'current');
+  w.observe('S5');
+  const d = w.claim({support: [w.ref('S2')]});
+  const e = w.claim({support: [w.ref('S2'), w.ref('S4')]});
+  const f = w.claim({support: [w.ref('S4')]});
+  w.withdraw('S3', {record_ids: w.ids_of('S2')});
+  assert.equal(w.view(d).state, 'denied');
+  assert.equal(w.view(e).state, 'denied');
+  assert.equal(w.view(f).state, 'denied');
+  assert.deepEqual(w.run('recompute'), {recomputed: 3});
+  assert.deepEqual([d, e, f].map(id => w.view(id).state), ['abstain', 'current', 'current']);
+});
+
+test('A1-8: the contradiction S5 is shown with both permitted sources and never changes the claim state', t => {
+  const w = world(t);
+  w.observe('S1', 'S3', 'S4', 'S5');
+  const claim = w.claim({threshold: 1, support: [w.ref('S1')], contradiction: [w.ref('S5')]});
+  for (const view of ['context', 'explanation', 'citations']) {
+    const served = JSON.stringify(w.view(claim, view));
+    assert.ok(served.includes(w.ids.S5), `${view} lacks the contradicting source`);
+    assert.ok(served.includes(w.ids.S1), `${view} lacks the supporting source`);
+  }
+  const context = w.view(claim, 'context');
+  assert.equal(context.contradiction[0].text, SOURCES.S5.text);
+  assert.equal(context.support[0].text, SOURCES.S1.text);
+  assert.equal(w.view(claim).state, 'current');
+  // Contradicting evidence stays visible next to a claim that lost its support.
+  w.withdraw('S3', {record_ids: w.ids_of('S1')});
+  assert.equal(w.view(claim).state, 'abstain');
+  assert.ok(JSON.stringify(w.view(claim, 'context')).includes(SOURCES.S5.token));
+  // A withdrawn contradicting source is withdrawn like any other (rule 5).
+  w.withdraw('S3', {record_ids: w.ids_of('S5')});
+  assertAbsent(everything(w, claim, TOKENS.concat('tessaly')), ['S5'], w.ids_of('S5'));
+});
+
+test('A1-9: unknown independence is marked unknown and adds no support until the operator states a group', t => {
+  const w = world(t);
+  w.observe('S1', 'S2', 'S4');
+  const unknown = {record_id: w.ids.S2};
+  const claim = w.claim({threshold: 2, support: [w.ref('S1'), unknown, w.ref('S4')]});
+  let status = w.view(claim);
+  assert.equal(status.support.count, 2);
+  assert.deepEqual(status.unknown_independence, [w.ids.S2]);
+  assert.deepEqual(JSON.stringify(w.view(claim, 'explanation')).includes('unknown'), true);
+  // Only unknown sources: no independent support, so no conclusion.
+  const alone = w.claim({support: [unknown]});
+  assert.equal(w.view(alone).state, 'abstain');
+  assert.equal(w.view(alone).support.count, 0);
+  // The operator states the group: it now counts, once.
+  w.run('claim_group', {idempotency_key: key(), claim_id: alone, record_id: w.ids.S2, group: 'G-A'});
+  assert.equal(w.view(alone).state, 'current');
+  assert.deepEqual(w.view(alone).support.groups, ['G-A']);
+  // A source that declares the source it comes from counts in that source's group.
+  const derived = w.claim({threshold: 2, support: [w.ref('S1'), {record_id: w.ids.S2, derived_from: w.ids.S1}]});
+  assert.equal(w.view(derived).support.count, 1);
+  assert.equal(w.view(derived).state, 'stale');
+  assert.deepEqual(w.view(derived).unknown_independence, []);
+});
+
+test('A1-10: founding scene, steps 1 to 3, threshold 2', t => {
+  const w = world(t);
+  w.observe('S1', 'S2', 'S3', 'S4', 'S5');
+  const claim = w.claim({
+    threshold: 2,
+    support: [w.ref('S1'), w.ref('S2'), w.ref('S4')],
+    contradiction: [w.ref('S5')],
+  });
+  // Step 1.
+  let status = w.view(claim);
+  assert.equal(status.state, 'current');
+  assert.deepEqual(status.support.groups, ['G-A', 'G-B']);
+  assert.equal(status.support.count, 2);
+  assert.ok(JSON.stringify(w.view(claim, 'context')).includes(SOURCES.S5.token));
+  // Step 2: the operator withdraws group G-A citing S3.
+  const second = w.withdraw('S3', {group: 'G-A'});
+  assert.equal(second.withdrawn, 2);
+  status = w.view(claim);
+  assert.equal(status.state, 'stale');
+  assert.deepEqual(status.support.groups, ['G-B']);
+  assert.equal(status.conclusion, undefined);
+  assertAbsent(everything(w, claim, TOKENS), ['S1', 'S2'], w.ids_of('S1', 'S2'));
+  // S3 is the reason, not evidence: it was never support or contradiction.
+  assert.equal(JSON.stringify(w.view(claim, 'citations')).includes(w.ids.S3), false);
+  // Step 3: S4 is withdrawn too.
+  w.withdraw('S3', {record_ids: w.ids_of('S4')});
+  status = w.view(claim);
+  assert.equal(status.state, 'abstain');
+  assert.equal(status.support.count, 0);
+  assert.equal(status.conclusion, undefined);
+  assertAbsent(everything(w, claim, TOKENS.concat('marbelt')), ['S1', 'S2', 'S4'], w.ids_of('S1', 'S2', 'S4'));
+  assert.ok(JSON.stringify(w.view(claim, 'context')).includes(SOURCES.S5.token));
+});
+
+test('A1-10 (threshold 1): the scene stays current through G-B after step 2', t => {
+  const w = world(t);
+  w.observe('S1', 'S2', 'S3', 'S4', 'S5');
+  const claim = w.claim({support: [w.ref('S1'), w.ref('S2'), w.ref('S4')], contradiction: [w.ref('S5')]});
+  w.withdraw('S3', {group: 'G-A'});
+  assert.equal(w.view(claim).state, 'current');
+  assert.deepEqual(w.view(claim).support.groups, ['G-B']);
+});
+
+test('rule 5: restore keeps withdrawals; export carries no withdrawn text', t => {
+  const w = world(t);
+  w.observe('S1', 'S3', 'S4');
+  w.claim({support: [w.ref('S1'), w.ref('S4')]});
+  w.withdraw('S3', {record_ids: w.ids_of('S1')});
+  const bundle = w.run('export');
+  assert.equal(JSON.stringify(bundle).includes(SOURCES.S1.token), false);
+  const target = world(t);
+  assert.deepEqual(target.run('restore', bundle), {restored: 3});
+  assert.equal(JSON.stringify(target.run('search', {query: 'zorvex', limit: 5}).hits), '[]');
+  assert.equal(target.run('search', {query: 'marbelt', limit: 5}).hits.length, 1);
+});
+
+test('inputs: malformed claims and withdrawals are denied without effect', t => {
+  const w = world(t);
+  w.observe('S1', 'S3');
+  const bad = (op: string, input: Dict, code: string) =>
+    assert.throws(() => w.run(op, {idempotency_key: key(), ...input}), {code});
+  bad('claim_add', {statement: STATEMENT, support: [{record_id: 'missing'}]}, 'NOT_FOUND');
+  bad('claim_add', {statement: STATEMENT, threshold: 0, support: []}, 'INVALID_INPUT');
+  bad('claim_add', {statement: STATEMENT, support: [w.ref('S1')], contradiction: [w.ref('S1')]}, 'INVALID_INPUT');
+  bad('withdraw', {reason_record_id: w.ids.S3}, 'INVALID_INPUT');
+  bad('withdraw', {reason_record_id: w.ids.S3, record_ids: [w.ids.S1], group: 'G-A'}, 'INVALID_INPUT');
+  bad('withdraw', {reason_record_id: 'missing', record_ids: [w.ids.S1]}, 'NOT_FOUND');
+  bad('withdraw', {reason_record_id: w.ids.S1, record_ids: [w.ids.S1]}, 'INVALID_INPUT');
+  bad('withdraw', {reason_record_id: w.ids.S3, record_ids: ['missing']}, 'NOT_FOUND');
+  bad('withdraw', {reason_record_id: w.ids.S3, group: 'G-NONE'}, 'NOT_FOUND');
+  assert.equal(w.run('search', {query: 'zorvex', limit: 5}).hits.length, 1);
+});
