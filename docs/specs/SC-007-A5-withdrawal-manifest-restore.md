@@ -29,7 +29,7 @@ This matters for reading the criteria, so it comes first.
 
 Each test must fail before the implementation and pass after it, on the A1 synthetic fixture, with network denied.
 
-The independent Codex tests in `tests/withdrawal_codex.test.ts` (branch `agent/codex-tdd-cortex-restore-retirada-20261210`) are acceptance criteria, as follows. Their file and title are cited; this annex does not copy or alter them.
+A5-8 and A5-9 are regression guards that cite tests already committed in `tests/sc007_a1_withdrawal.test.ts`, by title. A5-10 describes two scenarios in prose: an independent draft of tests for them exists only as an uncommitted file in a reviewer's worktree and is in no branch, so this annex does not cite it. Slice S4 commits those tests to the repository first; until then A5-10 has no verifiable test.
 
 | ID | Test | Expected |
 |---|---|---|
@@ -40,15 +40,15 @@ The independent Codex tests in `tests/withdrawal_codex.test.ts` (branch `agent/c
 | A5-5 | Restore a v2 bundle whose manifest names a source still carrying its text in the bundle (hand-built) | The source is restored withdrawn: `get` text `null`, absent from search and export |
 | A5-6 | Target already holds a withdrawal for a source in the bundle, then restore | The source is restored withdrawn. The union rule holds. No withdrawal is lost |
 | A5-7 | Restart the restored store and rebuild the index | A5-5 and A5-6 still hold |
-| A5-8 | Codex `a later export restores only the withdrawn representation` | Passes, unchanged. Regression guard for A1 rule 5 |
-| A5-9 | Codex tests `an interrupted withdrawal is hidden immediately…`, `recompute and restart cannot restore a pending claim…` and `claim views and later exports omit a withdrawn source…` | Pass, unchanged. Regression guards for A1 rules 4 and 5 |
-| A5-10 | Codex tests `a pre-withdrawal export cannot restore a retired source as searchable` and `…as readable with get` | **Not closed by the manifest alone** (see "What this annex can and cannot close"). They pass only when the target already holds the withdrawal under rule 6. Until the operator decides the open point on that route, they stay as recorded known failures and this annex does not claim them |
+| A5-8 | `tests/sc007_a1_withdrawal.test.ts`, `rule 5: restore keeps withdrawals; export carries no withdrawn text` | Passes, unchanged. Regression guard for A1 rule 5 |
+| A5-9 | Same file: the `A1-7` interrupted-withdrawal tests, `r6: every text read path hides the derived set in the interrupted window` and `r2 property: after a withdrawal no public operation returns text of a withdrawn or derived source` | Pass, unchanged. Regression guards for A1 rules 4 and 5 |
+| A5-10 | Scenarios (no committed test yet, see above): export, then withdraw, then restore the earlier bundle into a fresh store, and check `search` and `get` | **Not closed by the manifest alone** (see "What this annex can and cannot close"). They pass only when the target already holds the withdrawal under rule 6. Until the operator decides the open point on that route, they stay as recorded known failures and this annex does not claim them |
 
 The negative scenarios are A5-2, A5-3, A5-4, A5-5, A5-6 and A5-10. Their expected outcome is a closed failure or a withdrawn representation: invalid bundle, an explicit not-covered mark, or a withdrawn record, never a withdrawn source's text served as current. A5-10 records the one scenario this annex leaves open.
 
 ## What this annex does not cover
 
-- A bundle exported before a withdrawal restored into a target that has not learned that withdrawal. This is the audit's reproduction and the first two Codex tests; see A5-10.
+- A bundle exported before a withdrawal restored into a target that has not learned that withdrawal. This is the audit's reproduction and the two scenarios of A5-10.
 - A v1 bundle already exported. It keeps no manifest and cannot be repaired by this annex.
 - Withdrawals between instances shared automatically, or a registry outside the database. Both are option (c) of the restore note and an architecture decision. This annex defines neither.
 - Restoring into a non-empty target. `TARGET_NOT_EMPTY` stays.
@@ -65,7 +65,7 @@ Estimates are for planning, not commitments, and include tests and review.
 | S1 | Manifest in export, v2 schema version, hashes (rules 1 to 3), tests A5-1 to A5-3 | 1 day |
 | S2 | Restore applies manifest and target withdrawals, closed failure (rules 4, 7), tests A5-5 to A5-7 | 1 to 1.5 days |
 | S3 | v1 not-covered mark in reply and receipt, warning (rule 5), test A5-4 | 0.5 day |
-| S4 | Wire the Codex tests as criteria, A5-8 to A5-10, and record the known failures | 0.5 day |
+| S4 | Commit tests for the A5-10 scenarios, wire A5-8 to A5-10, and record the known failures | 0.5 day |
 | S5 | Only if the operator picks a route for rule 6: how the target learns a withdrawal before restore | not estimated until decided |
 
 ## Cycle and gate
@@ -75,5 +75,5 @@ No cycle contract covers this annex today. It would run in a future cycle contra
 ## Open points for the operator
 
 - **Restore of a v1 bundle.** Options: (a) restore and warn, without blocking, as proposed; (b) block with a typed failure unless the operator passes an explicit acknowledgement; (c) reject v1 outright. Option (c) breaks every bundle already exported and touches SC-006. The proposal takes (a).
-- **How the target learns a withdrawal before restore** (rule 6, and the Codex tests in A5-10). Options: (a) accept that a withdrawal is per instance and a bundle exported earlier does not inherit it, and record the two Codex tests as accepted known failures; (b) an operator step that applies a withdrawal-only manifest to an empty target before restore; (c) a registry outside the database, shared between instances. (b) and (c) are the only ways to close A5-10, and (c) is an architecture decision.
+- **How the target learns a withdrawal before restore** (rule 6, and the scenarios in A5-10). Options: (a) accept that a withdrawal is per instance and a bundle exported earlier does not inherit it, and record the two scenarios as accepted known failures; (b) an operator step that applies a withdrawal-only manifest to an empty target before restore; (c) a registry outside the database, shared between instances. (b) and (c) are the only ways to close A5-10, and (c) is an architecture decision.
 - Whether the manifest should list the reason record identifier. The proposal omits it, so the manifest stays free of anything but source ids and revisions.
