@@ -1,6 +1,6 @@
 # G2 plan — MCP stdio, by slice
 
-**Status:** S1 to S4 and S8 (read side) are granted under [EC-04](../contracts/cycles.md#ec-04--g2-mcp-stdio) ([grant receipt](../contracts/receipts/EC-04-grant.md), 2026-12-08); S5 to S7 are not granted. G2 is IN PROGRESS in the [roadmap](../../ROADMAP.md). The plan claims no acceptance scenario as met: the evidence of each slice is in its pull request and, at the end, in the S8 receipt.
+**Status:** S1 to S4 and S8 (read side) are granted under [EC-04](../contracts/cycles.md#ec-04--g2-mcp-stdio) ([grant receipt](../contracts/receipts/EC-04-grant.md), 2026-12-08); S5 is proposed in the [S5 grant receipt](../contracts/receipts/EC-04-S5-grant.md) (pending the operator's review and merge of PR #77); S6 and S7 are not granted. G2 is IN PROGRESS in the [roadmap](../../ROADMAP.md). The plan claims no acceptance scenario as met: the evidence of each slice is in its pull request and, at the end, in the S8 receipt.
 
 Contract and spec: [SC-003](../specs/SC-003-mcp-stdio.md) (approved 2026-12-02), [MCP contract v0](../contracts/mcp-v0.md) (names and schemas not frozen) and, for proposals, [SC-008](../specs/SC-008-mcp-proposals.md) (APPROVED 2026-12-09).
 

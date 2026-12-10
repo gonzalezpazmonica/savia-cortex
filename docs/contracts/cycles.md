@@ -33,7 +33,7 @@ Record cycle ID, spec revision, grant reference, branch and commit, start and en
 
 ## EC-04 — G2 MCP stdio
 
-**Status: GRANTED for the read side only (S1 to S4 and S8 for that part), 2026-12-08.** The operator decided it by interactive question on the [G2 decision packet](../plans/g2-decision-packet.md); the record is the [EC-04 grant receipt](receipts/EC-04-grant.md) (grant reference: not recorded, interactive answer). S5 to S7 (proposal store, proposal tools, acceptance channel) are not granted: they wait for SC-008 approved and a revised EC-04. The slice plan is [g2-mcp-stdio.md](../plans/g2-mcp-stdio.md).
+**Status: GRANTED for the read side only (S1 to S4 and S8 for that part), 2026-12-08.** The operator decided it by interactive question on the [G2 decision packet](../plans/g2-decision-packet.md); the record is the [EC-04 grant receipt](receipts/EC-04-grant.md) (grant reference: not recorded, interactive answer). S5 (proposal store) is proposed in the [S5 grant receipt](receipts/EC-04-S5-grant.md) (SC-008 approved 2026-12-09; the operator validates it by merging PR #77). S6 and S7 (proposal tools, acceptance channel) are not granted: they wait for a revised EC-04. The slice plan is [g2-mcp-stdio.md](../plans/g2-mcp-stdio.md).
 
 - **Entry:** all of the following, recorded:
   1. G1 is met. Met on 2026-12-08: the owner decided it by interactive question on the [G1 acceptance receipt](receipts/EC-02-G1-acceptance.md). A race test in follow-up does not reopen it.

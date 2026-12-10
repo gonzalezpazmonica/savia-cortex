@@ -1,6 +1,6 @@
 # SC-008 — MCP proposals with local acceptance
 
-**Status:** APPROVED (2026-12-09, decision of the owner by interactive question; four decisions taken, see [Decisions](#decisions)) · **Version:** 0.2 · **Implementation:** none yet (S5 proposal store in progress; no tool, no acceptance channel) · **Gate:** G2 · **Depends on:** SC-003, SC-006, SC-007
+**Status:** APPROVED (2026-12-09, decision of the owner by interactive question; four decisions taken, see [Decisions](#decisions)) · **Version:** 0.2 · **Implementation:** none yet (S5 proposal store in progress, [grant receipt](../contracts/receipts/EC-04-S5-grant.md) proposed; no tool, no acceptance channel) · **Gate:** G2 · **Depends on:** SC-003, SC-006, SC-007
 
 [SC-003](SC-003-mcp-stdio.md) requires that "mutations are staged proposals requiring provenance, idempotency key and expected version". It does not say where proposals are stored, who accepts them, or how acceptance works. This spec defines that contract. Four design decisions were open. The owner took them on 2026-12-09, as recorded in [Decisions](#decisions) and [Minor questions](#minor-questions-decided). The options not chosen stay in the text with their reasons. This approval does not mark any acceptance criterion as met.
 
