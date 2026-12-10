@@ -542,3 +542,65 @@ test('creating through an unavailable path fails closed as UNAVAILABLE', () => {
     assert.equal(code(() => new ProposalStore(join(box.dir, 'isdir'), {mainPath: box.main})), 'UNAVAILABLE');
   } finally { box.done(); }
 });
+
+// Review of PR #77 (Codex), three findings.
+test('the path swapped for a link to the main database between the check and the open is refused', () => {
+  const box = sandbox();
+  try {
+    const seed = new Store(box.main);
+    seed.close();
+    const before = readFileSync(box.main);
+    for (const prior of [false, true]) {
+      if (prior) writeFileSync(box.proposals, '', {mode: 0o600});
+      const swap = () => { rmSync(box.proposals, {force: true}); symlinkSync(box.main, box.proposals); };
+      assert.equal(code(() => new ProposalStore(box.proposals, {mainPath: box.main, beforeOpen: swap})), 'INVALID_INPUT', String(prior));
+      assert.deepEqual(readFileSync(box.main), before);
+      rmSync(box.proposals, {force: true});
+    }
+    // A hard link to the main database put in place in that window is refused as well.
+    const hard = () => { rmSync(box.proposals, {force: true}); linkSync(box.main, box.proposals); };
+    assert.equal(code(() => new ProposalStore(box.proposals, {mainPath: box.main, beforeOpen: hard})), 'INVALID_INPUT');
+    assert.deepEqual(readFileSync(box.main), before);
+  } finally { box.done(); }
+});
+
+test('a restore with an invalid bundle leaves the pending proposals untouched', () => {
+  const box = sandbox();
+  try {
+    const scope = join(box.dir, 'scope.json');
+    writeFileSync(scope, JSON.stringify(alice));
+    const {store} = open(box);
+    const mine = store.create(alice, 'observe', observe('a', 'a')) as {proposal_id: string};
+    store.close();
+    const bad = {schema_version: 1, namespace: 'one', records: [], record_hashes: [], sha256: 'not-the-hash'};
+    const result = spawnSync(process.execPath,
+      ['--disable-warning=ExperimentalWarning', '--experimental-strip-types', join(import.meta.dirname, '..', 'src', 'cli.ts'), 'restore', scope, box.main],
+      {input: JSON.stringify(bad), env: {...process.env, CORTEX_PROPOSALS_DB: box.proposals}, encoding: 'utf8'});
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /INVALID_BUNDLE/);
+    const after = open(box).store;
+    assert.equal(after.show(mine.proposal_id).state, 'PENDING');
+    assert.equal(after.show(mine.proposal_id).failure_code, null);
+    after.close();
+  } finally { box.done(); }
+});
+
+test('CORTEX_PROPOSAL_TTL_MS sets the deadline of a new store: default, valid value, invalid value', () => {
+  const box = sandbox();
+  try {
+    const lifetime = (env: Record<string, string | undefined>, extra: Record<string, unknown> = {}) => {
+      rmSync(box.proposals, {force: true});
+      const {store} = open(box, {env, ...extra});
+      const receipt = store.create(alice, 'observe', observe('t', 't'));
+      store.close();
+      return Date.parse(receipt.expires_at) - Date.parse(receipt.proposed_at);
+    };
+    assert.equal(lifetime({}), 7 * DAY);
+    assert.equal(lifetime({CORTEX_PROPOSAL_TTL_MS: '3600000'}), 3_600_000);
+    // An explicit option of the caller wins over the environment.
+    assert.equal(lifetime({CORTEX_PROPOSAL_TTL_MS: '3600000'}, {ttlMs: 120_000}), 120_000);
+    rmSync(box.proposals, {force: true});
+    assert.equal(code(() => open(box, {env: {CORTEX_PROPOSAL_TTL_MS: 'soon'}})), 'INVALID_INPUT');
+    assert.equal(existsSync(box.proposals), false);
+  } finally { box.done(); }
+});

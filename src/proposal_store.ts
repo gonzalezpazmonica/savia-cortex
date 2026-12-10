@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { closeSync, constants, fchmodSync, lstatSync, openSync, readlinkSync, realpathSync, statSync } from 'node:fs';
+import { closeSync, constants, fchmodSync, fstatSync, lstatSync, openSync, readlinkSync, realpathSync, statSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { CortexError } from './errors.ts';
@@ -31,6 +31,10 @@ export type ProposalOptions = {
   ttlMs?: number;
   maxPending?: number;
   maxBytes?: number;
+  // Environment the TTL is read from; the process environment by default.
+  env?: Record<string, string | undefined>;
+  // Test seam: runs between the checks on the path and the open of the database.
+  beforeOpen?: () => void;
 };
 
 export type ProposalMeta = {clientName?: string; clientVersion?: string};
@@ -88,24 +92,49 @@ function refuseMainDatabase(proposals: string, main: string) {
   }
 }
 
-// Create the file for its owner only, or accept one that already is. A file open to the group or
-// to others is refused rather than tightened: the operator decides what happened to it.
-function prepareFile(path: string) {
-  let existing;
-  try { existing = lstatSync(path); } catch { existing = undefined; }
-  if (existing) {
-    if (existing.isSymbolicLink()) throw new CortexError('INVALID_INPUT', 'proposal store path is a symbolic link');
-    if (!existing.isFile() || (existing.mode & 0o077) !== 0) {
-      throw new CortexError('UNAVAILABLE', 'proposal store is not a regular file reserved to its owner');
-    }
-    return;
-  }
+// Open the file for its owner only (creating it if absent) and decide on the descriptor, not on
+// the name: O_NOFOLLOW refuses a link as the last component, and fstat looks at the object that
+// was actually opened. A file open to the group or to others is refused rather than tightened:
+// the operator decides what happened to it. The caller closes the descriptor.
+function openChecked(path: string, main: string): number {
+  let fd: number;
   try {
-    const fd = openSync(path, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
-    try { fchmodSync(fd, 0o600); } finally { closeSync(fd); }
+    fd = openSync(path, constants.O_RDWR | constants.O_CREAT | constants.O_NOFOLLOW, 0o600);
   } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ELOOP') {
+      throw new CortexError('INVALID_INPUT', 'proposal store path is a symbolic link');
+    }
     throw new CortexError('UNAVAILABLE', undefined, error);
   }
+  try {
+    const own = fstatSync(fd, {bigint: true});
+    if (!own.isFile() || (Number(own.mode) & 0o077) !== 0) {
+      throw new CortexError('UNAVAILABLE', 'proposal store is not a regular file reserved to its owner');
+    }
+    refuseSameFile(own, main);
+    return fd;
+  } catch (error) {
+    closeSync(fd);
+    throw error;
+  }
+}
+
+function refuseSameFile(own: {dev: bigint; ino: bigint}, main: string) {
+  let other;
+  try { other = statSync(main, {bigint: true}); } catch { return; }
+  if (own.dev === other.dev && own.ino === other.ino) {
+    throw new CortexError('INVALID_INPUT', 'proposal store path is the main database or one of its files');
+  }
+}
+
+// After SQLite has opened the name: it must still be the very file the descriptor holds.
+function confirmStillSame(fd: number, path: string, main: string) {
+  const own = fstatSync(fd, {bigint: true});
+  let now;
+  try { now = lstatSync(path, {bigint: true}); } catch (error) { throw new CortexError('UNAVAILABLE', undefined, error); }
+  if (now.isSymbolicLink()) throw new CortexError('INVALID_INPUT', 'proposal store path is a symbolic link');
+  if (now.dev !== own.dev || now.ino !== own.ino) throw new CortexError('INVALID_INPUT', 'proposal store path changed while it was opened');
+  refuseSameFile(own, main);
 }
 
 function sha(value: unknown): string {
@@ -168,7 +197,7 @@ export class ProposalStore {
 
   constructor(path: string, options: ProposalOptions) {
     this.now = options.now ?? Date.now;
-    this.ttlMs = options.ttlMs === undefined ? DEFAULT_TTL_MS : integer(options.ttlMs, 1, MAX_TTL_MS);
+    this.ttlMs = options.ttlMs === undefined ? proposalTtlFromEnv(options.env ?? process.env) : integer(options.ttlMs, 1, MAX_TTL_MS);
     this.maxPending = options.maxPending === undefined ? MAX_PENDING_PER_PRINCIPAL :
       integer(options.maxPending, 1, MAX_PENDING_PER_PRINCIPAL);
     this.maxBytes = options.maxBytes === undefined ? MAX_STORE_BYTES : integer(options.maxBytes, 1, MAX_STORE_BYTES);
@@ -177,11 +206,23 @@ export class ProposalStore {
     }
     // Everything above this line runs before the proposal file exists.
     refuseMainDatabase(path, options.mainPath);
-    prepareFile(path);
+    const fd = openChecked(path, options.mainPath);
     try {
-      this.db = new DatabaseSync(path);
-    } catch (error) {
-      throw new CortexError('UNAVAILABLE', undefined, error);
+      options.beforeOpen?.();
+      try {
+        this.db = new DatabaseSync(path);
+      } catch (error) {
+        throw new CortexError('UNAVAILABLE', undefined, error);
+      }
+      try {
+        // Nothing has been written through the handle yet.
+        confirmStillSame(fd, path, options.mainPath);
+      } catch (error) {
+        this.db.close();
+        throw error;
+      }
+    } finally {
+      closeSync(fd);
     }
     try {
       this.db.exec(`PRAGMA busy_timeout = ${BUSY_MS}`);

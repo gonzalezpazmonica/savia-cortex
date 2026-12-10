@@ -44,8 +44,6 @@ async function main() {
   const proposalsPath = command === 'restore' ? process.env.CORTEX_PROPOSALS_DB : undefined;
   const proposals = proposalsPath ? new ProposalStore(proposalsPath, {mainPath: databasePath}) : undefined;
   try {
-    // Before the restore, so a failure half way leaves no proposal that survives it.
-    proposals?.invalidateNamespace(scope.namespace);
     const store = new Store(databasePath, false, undefined, undefined,
       {exclusive: command === 'restore', restoreWaitMs: restoreWaitFromEnv()});
     try {
@@ -53,8 +51,9 @@ async function main() {
     } finally {
       store.close();
     }
-    // Again after it: a proposal written while the restore ran is ended too. If this step
-    // fails the restore stands, and the command still exits with an error.
+    // Only once the restore has validated and applied: a rejected restore changes nothing, so
+    // it must not end any proposal. If this step fails the restore stands, and the command
+    // still exits with an error.
     proposals?.invalidateNamespace(scope.namespace);
   } finally {
     proposals?.close();
