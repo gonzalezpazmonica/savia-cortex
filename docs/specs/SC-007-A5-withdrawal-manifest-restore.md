@@ -1,6 +1,6 @@
 # SC-007 annex A5 — Withdrawal manifest in the export bundle, applied at restore
 
-**Status:** PROPOSED. This annex amends nothing in force. [SC-007](SC-007-revisable-decisions.md) and [annex A1](SC-007-A1-source-withdrawal-slice.md) stay as they are and this annex is not approved. **Entry condition:** G1 closed, that is, the [SC-006](SC-006-deterministic-first-slice.md) acceptance run recorded, A1 approved (it is, since 2026-12-09, and is implemented in #74), and the operator's approval of this text. Until then nothing here is implemented, scheduled or claimed. The operator chose this route on 2026-12-10 ("Anexo con manifiesto") among the options in [the restore-after-withdrawal note](../research/restore-retirada-decision.md).
+**Status:** PROPOSED. This annex amends nothing in force. [SC-007](SC-007-revisable-decisions.md) and [annex A1](SC-007-A1-source-withdrawal-slice.md) stay as they are and this annex is not approved. **Entry condition:** G1 closed, that is, the [SC-006](SC-006-deterministic-first-slice.md) acceptance run recorded, A1 approved (it is, since 2026-12-09, and is implemented in #74), and the operator's approval of this text. Until then nothing here is implemented, scheduled or claimed. The operator chose this route on 2026-12-10 ("Anexo con manifiesto") among the options in the restore-after-withdrawal note (`docs/research/restore-retirada-decision.md`, commit 6f22e77 on branch `agent/fix-20261210-cortex-restore-retirada`, not yet merged).
 
 ## Why
 
@@ -29,7 +29,7 @@ This matters for reading the criteria, so it comes first.
 
 Each test must fail before the implementation and pass after it, on the A1 synthetic fixture, with network denied.
 
-The independent Codex tests in `/home/monica/savia/projects/savia-cortex-wt-codex-tdd-cortex-restore-retirada/tests/withdrawal_codex.test.ts` (branch `agent/codex-tdd-cortex-restore-retirada-20261210`) are acceptance criteria, as follows. Their file and title are cited; this annex does not copy or alter them.
+The independent Codex tests in `tests/withdrawal_codex.test.ts` (branch `agent/codex-tdd-cortex-restore-retirada-20261210`) are acceptance criteria, as follows. Their file and title are cited; this annex does not copy or alter them.
 
 | ID | Test | Expected |
 |---|---|---|
