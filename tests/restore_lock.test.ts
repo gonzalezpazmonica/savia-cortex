@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { type ChildProcess, spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, renameSync, readFileSync, rmSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
@@ -199,6 +199,25 @@ test('retiring an orphan lock never removes a live lock that replaced it in betw
   });
   assert.equal(cleared, false, 'a live lock is present, so the lock is not gone');
   assert.equal(readFileSync(lock, 'utf8').trim(), String(process.pid), 'the live lock is still in place');
+  assert.deepEqual(readdirSync(h.dir).filter(name => name.includes('.stale-')), [], 'no grave is left behind');
+});
+
+test('an empty orphan replaced by a fresh empty lock is not retired: identity, not content (audit P2, PR #66)', {timeout: 30_000}, t => {
+  const h = setup(t);
+  const lock = lockOf(h.database);
+  writeFileSync(lock, '');
+  const old = new Date(Date.now() - 3_600_000);
+  utimesSync(lock, old, old);
+  // Between our read and our rename the orphan is retired and a live restore creates its own
+  // lock, still empty (it has not written its pid yet). Same path, same content, other file.
+  // The orphan is kept under another name so the new file cannot reuse its inode number.
+  const cleared = lockModule.clearIfStale(lock, () => {
+    renameSync(lock, `${lock}.kept`);
+    writeFileSync(lock, '');
+  });
+  assert.equal(cleared, false, 'a live lock is present, so the lock is not gone');
+  assert.equal(existsSync(lock), true, 'the live empty lock is still in place');
+  assert.equal(readFileSync(lock, 'utf8'), '');
   assert.deepEqual(readdirSync(h.dir).filter(name => name.includes('.stale-')), [], 'no grave is left behind');
 });
 
