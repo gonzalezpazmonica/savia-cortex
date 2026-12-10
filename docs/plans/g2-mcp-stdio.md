@@ -95,6 +95,7 @@ S1 to S4 need no SC-008 decision and cover the read side. SC-008 was approved on
 ### S8 — Acceptance run and receipt
 
 - **Covers:** the whole of the [EC-04 outputs](../contracts/cycles.md#ec-04--g2-mcp-stdio): runs every granted slice's tests, then the real-client scenario inside a network namespace (`unshare --user --map-current-user --net`, as `scripts/test_offline.sh` does), and writes the execution receipt with commit, OS, architecture, client and protocol versions, commands, results, misses and deviations. Updates the SC-003 compatibility table and the clients that stay NOT_TESTED.
+- **Status:** run side built in its own pull request: `scripts/test_g2_acceptance.sh`, `tests/g2_acceptance_script.test.ts`, `tests/g2_acceptance_receipt.test.ts` and the example receipt in `tests/fixtures/`. The execution receipt itself is not written: it needs S2 to S4 merged and runs on `main`.
 - **Tests:** a script under `scripts/` that fails if the namespace has an interface besides loopback, plus a test that the receipt names every EC-04 evidence category (as `sc006_acceptance.test.ts` does for G1).
 - **Dependencies:** all granted slices merged. G1 met (owner decision, 2026-12-08).
 - **Out:** changing the ROADMAP status of G2. The receipt may propose it; the owner decides. A release, HTTP, remote identity and the G2-CIR profiles.

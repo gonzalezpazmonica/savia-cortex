@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { DatabaseSync, type StatementSync } from 'node:sqlite';
+import { DatabaseSync } from 'node:sqlite';
+import * as claims from './claims.ts';
 import * as fts from './fts.ts';
 import { CortexError } from './errors.ts';
 import { acquireRestoreLock, READ_RESTORE_WAIT_MS, RESTORE_WAIT_MS, type RestoreLock, waitForRestore } from './restore_lock.ts';
@@ -15,7 +16,8 @@ type RecordRow = {
   recorded_at: string; text: string | null; withdrawn_at: string | null;
 };
 type Receipt = { record_id: string; version: number; receipt: string };
-type Command = 'observe' | 'search' | 'get' | 'revoke' | 'export' | 'restore';
+type Command = 'observe' | 'search' | 'get' | 'revoke' | 'export' | 'restore' |
+  'claim_add' | 'claim_group' | 'claim_view' | 'withdraw' | 'recompute';
 const MAX_BUNDLE_RECORDS = 4096;
 export const MAX_BUNDLE_BYTES = 8 * 1024 * 1024;
 
@@ -69,6 +71,16 @@ export function scopeFrom(value: unknown): Scope {
   return {principal: bounded(config.principal, 128), namespace: bounded(config.namespace, 128)};
 }
 
+// How a record is shown to any reader: a row the visibility rule hides (claims.hiddenRow, selected as
+// `hidden`) is shown as withdrawn, without its text, whether or not the withdrawal has been settled.
+// A row already stored as withdrawn is left as stored: export re-validates it and fails closed if its
+// text survived, while `get` never serves text of a hidden row.
+function redact(row: RecordRow & {hidden: number}, keepStored = false): RecordRow {
+  const {hidden, ...record} = row;
+  if (hidden && record.version === 1) return {...record, version: 2, text: null, withdrawn_at: new Date().toISOString()};
+  return hidden && !keepStored ? {...record, text: null} : record;
+}
+
 function validateRecord(value: unknown): RecordRow {
   const row = object(value);
   const record = {
@@ -96,6 +108,10 @@ export type StoreOptions = {
   restoreWaitMs?: number;
   // Test seam: called inside a restore while the lock is held and its transaction is open.
   pauseWhileLocked?: () => void;
+  // Test seams of the SC-007 A1 slice. `afterWithdrawalRecorded` runs between the committed
+  // withdrawal and its recomputation: a throw there is a deterministic interruption.
+  afterWithdrawalRecorded?: () => void;
+  traversalBound?: number;
 };
 
 export class Store {
@@ -106,10 +122,10 @@ export class Store {
   private readonly pause?: () => void;
   private lock?: RestoreLock;
   private restoring = false;
+  private readonly options: StoreOptions;
   // Held for the life of the store as defence in depth: before the engines floor
   // (22.16.0) node:sqlite finalized a statement that only its iterator references
   // if the GC ran mid-export.
-  private exportRows?: StatementSync;
 
   constructor(path: string, readOnly = false, runtimeProblem: () => string | undefined = fts5Problem,
               busyTimeoutMs = readOnly ? READ_BUSY_TIMEOUT_MS : BUSY_TIMEOUT_MS,
@@ -118,6 +134,7 @@ export class Store {
     const problem = runtimeProblem();
     if (problem !== undefined) throw new CortexError('UNAVAILABLE', problem);
     this.readOnly = readOnly;
+    this.options = options;
     this.path = path;
     this.waitMs = options.restoreWaitMs ?? (readOnly ? READ_RESTORE_WAIT_MS : RESTORE_WAIT_MS);
     this.pause = options.pauseWhileLocked;
@@ -154,6 +171,7 @@ export class Store {
         payload_hash TEXT NOT NULL, response TEXT NOT NULL,
         PRIMARY KEY(principal, namespace, operation, request_key)
       ) STRICT;
+      ${claims.SCHEMA}
     `);
     try {
       fts.createSchema(this.db);
@@ -230,6 +248,29 @@ export class Store {
       row.recorded_at, row.text, row.withdrawn_at).lastInsertRowid;
   }
 
+  // SC-006 revocation: the text is erased and unindexed in the caller's transaction.
+  private withdrawRecord(namespace: string, id: string, rowid: number) {
+    fts.unindexRecord(this.db, fts.ensureIndex(this.db, namespace), rowid);
+    this.db.prepare(`
+      UPDATE records SET version=2, text=NULL, withdrawn_at=? WHERE namespace=? AND id=?
+    `).run(new Date().toISOString(), namespace, id);
+  }
+
+  // Rule 5 at recomputation: whatever still derives from a withdrawn source, past the bound of the
+  // withdrawal itself or through a plain revoke, is withdrawn now. Runs inside the caller's transaction.
+  private settleDerived(namespace: string) {
+    if (!claims.hasClaims(this.db)) return;
+    const row = this.db.prepare('SELECT rowid, version FROM records WHERE namespace=? AND id=?');
+    for (const id of claims.derivedFromWithdrawn(this.db, namespace)) {
+      const record = row.get(namespace, id);
+      if (record?.version === 1) this.withdrawRecord(namespace, id, record.rowid as number);
+    }
+  }
+
+  private recompute(namespace: string): number {
+    return this.transaction(() => { this.settleDerived(namespace); return claims.recomputePending(this.db, namespace); });
+  }
+
   private search(namespace: string, query: string, limit: number, budget?: Budget) {
     // Without an index (a read-only base written before indexes) the namespace is scanned
     // with main's rule: a complete answer, the same path as queries under 3 characters.
@@ -247,14 +288,158 @@ export class Store {
         .get(...(table && fts.indexable(query) ? params : [namespace]), budget.workCap + 1);
       if (Number(examined?.n) > budget.workCap) throw new CortexError('WORK_CAP_EXCEEDED');
     }
+    const rule = claims.hiddenRow(this.db);
     const rows = this.db.prepare(`
       SELECT id AS record_id, version, source_ref, observed_at FROM records
-      WHERE ${candidates} namespace=? AND withdrawn_at IS NULL AND instr(lower(text),lower(?))>0
+      WHERE ${candidates} namespace=? AND text IS NOT NULL AND instr(lower(text),lower(?))>0 AND NOT ${rule.sql}
       ORDER BY recorded_at DESC, id ASC LIMIT ?
-    `).all(...params, namespace, query, limit + 1);
+    `).all(...params, namespace, query, ...rule.bind(namespace), limit + 1);
     // A running statement cannot be interrupted, so a late answer is dropped whole, never returned.
     if (budget && performance.now() - started > budget.deadlineMs) throw new CortexError('DEADLINE_EXCEEDED');
     return rows;
+  }
+
+  private claimRefs(namespace: string, value: unknown, kind: claims.Ref['kind']): claims.Ref[] {
+    if (value === undefined) return [];
+    if (!Array.isArray(value) || value.length > claims.MAX_REFS) throw new CortexError('INVALID_INPUT');
+    return value.map(item => {
+      const ref = object(item);
+      const record_id = bounded(ref.record_id, 128);
+      const row = this.db.prepare('SELECT version FROM records WHERE namespace=? AND id=?').get(namespace, record_id);
+      if (!row) throw new CortexError('NOT_FOUND');
+      if (row.version !== 1) throw new CortexError('ALREADY_REVOKED');
+      return {
+        record_id, kind,
+        group_id: ref.group === undefined ? null : bounded(ref.group, 128),
+        derived_from: ref.derived_from === undefined ? null : bounded(ref.derived_from, 128),
+      };
+    });
+  }
+
+  private claimRow(namespace: string, id: string) {
+    const row = this.db.prepare('SELECT threshold FROM claims WHERE namespace=? AND id=?').get(namespace, id);
+    if (!row) throw new CortexError('NOT_FOUND');
+    return Number(row.threshold);
+  }
+
+  private claimCommand(scope: Scope, operation: Command, data: Dict) {
+    const namespace = scope.namespace;
+    // A base written before the slice has no claim tables: reads see no claims, nothing is created.
+    if (this.readOnly && operation !== 'claim_view') throw new CortexError('UNAVAILABLE');
+    switch (operation) {
+      case 'claim_view': {
+        const id = bounded(data.claim_id, 128);
+        const which = bounded(data.view, 32);
+        if (!['status', 'context', 'explanation', 'citations'].includes(which)) throw new CortexError('INVALID_INPUT');
+        const served = claims.hasClaims(this.db) ? claims.view(this.db, namespace, id, which) : undefined;
+        if (!served) throw new CortexError('NOT_FOUND');
+        return served;
+      }
+      case 'claim_add': {
+        const statement = bounded(data.statement, 4096);
+        const threshold = data.threshold === undefined ? 1 : integer(data.threshold, 1, claims.MAX_THRESHOLD);
+        const key = bounded(data.idempotency_key, 256);
+        const from = data.statement_from === undefined ? [] : data.statement_from;
+        if (!Array.isArray(from) || from.length > claims.MAX_REFS) throw new CortexError('INVALID_INPUT');
+        const sources = from.map(value => bounded(value, 128));
+        const payload = [statement, threshold, data.support ?? null, data.contradiction ?? null, sources];
+        return this.write(scope, operation, key, payload, () => {
+          const refs = [...this.claimRefs(namespace, data.support, 'support'),
+            ...this.claimRefs(namespace, data.contradiction, 'contradiction')];
+          const names = new Set(refs.map(ref => ref.record_id));
+          // One role per source, and a declared origin must be a source of the same claim.
+          if (names.size !== refs.length ||
+              refs.some(ref => ref.derived_from !== null && (ref.derived_from === ref.record_id || !names.has(ref.derived_from)))) {
+            throw new CortexError('INVALID_INPUT');
+          }
+          // The conclusion text is derived from a source when the operator says so, or when it is that
+          // source's text (exact comparison; nothing is inferred). Recorded now: a withdrawal erases the text.
+          const derived = new Set(sources);
+          for (const record of derived) {
+            if (!this.db.prepare('SELECT 1 FROM records WHERE namespace=? AND id=?').get(namespace, record)) throw new CortexError('NOT_FOUND');
+          }
+          // Compared in JS: SQLite folds only ASCII case and trims only ASCII blanks. Sources already
+          // derived from a withdrawn one are not valid sources.
+          const fold = (value: string) => value.normalize('NFC').trim().toLowerCase();
+          const wanted = fold(statement);
+          const hidden = claims.hasClaims(this.db) ? claims.derivedFromWithdrawn(this.db, namespace) : new Set<string>();
+          for (const row of this.db.prepare('SELECT id, text FROM records WHERE namespace=? AND version=1').iterate(namespace)) {
+            if (!hidden.has(String(row.id)) && fold(String(row.text)) === wanted) derived.add(String(row.id));
+          }
+          const count = this.db.prepare('SELECT COUNT(*) AS n FROM claims WHERE namespace=?').get(namespace)!;
+          if (Number(count.n) >= claims.MAX_CLAIMS) throw new CortexError('LIMIT_EXCEEDED');
+          const id = randomUUID();
+          this.db.prepare('INSERT INTO claims VALUES(?,?,?,?,?,0)').run(namespace, id, statement, threshold, 'abstain');
+          const insert = this.db.prepare('INSERT INTO claim_refs VALUES(?,?,?,?,?,?)');
+          for (const ref of refs) insert.run(namespace, id, ref.record_id, ref.kind, ref.group_id, ref.derived_from);
+          for (const record of derived) this.db.prepare('INSERT INTO statement_sources VALUES(?,?,?)').run(namespace, id, record);
+          claims.recomputeClaim(this.db, namespace, id, threshold);
+          return {record_id: id, claim_id: id, version: 1, receipt: randomUUID()} as Receipt & {claim_id: string};
+        });
+      }
+      case 'claim_group': {
+        // The operator states the group of a source whose independence was unknown (rule 2).
+        const id = bounded(data.claim_id, 128);
+        const record = bounded(data.record_id, 128);
+        const group = bounded(data.group, 128);
+        return this.write(scope, operation, bounded(data.idempotency_key, 256), [id, record, group], () => {
+          const threshold = this.claimRow(namespace, id);
+          const done = this.db.prepare('UPDATE claim_refs SET group_id=? WHERE namespace=? AND claim_id=? AND record_id=?')
+            .run(group, namespace, id, record);
+          if (done.changes === 0) throw new CortexError('NOT_FOUND');
+          claims.recomputeClaim(this.db, namespace, id, threshold);
+          return {record_id: id, version: 1, receipt: randomUUID()};
+        });
+      }
+      case 'withdraw': {
+        const reason = bounded(data.reason_record_id, 128);
+        const key = bounded(data.idempotency_key, 256);
+        const named = data.record_ids;
+        const group = data.group === undefined ? undefined : bounded(data.group, 128);
+        if ((named === undefined) === (group === undefined)) throw new CortexError('INVALID_INPUT');
+        const ids = named === undefined ? [] : (Array.isArray(named) && named.length >= 1 && named.length <= claims.MAX_REFS ?
+          named.map(value => bounded(value, 128)) : (() => { throw new CortexError('INVALID_INPUT'); })());
+        if (new Set(ids).size !== ids.length) throw new CortexError('INVALID_INPUT');
+        const bound = this.options.traversalBound ?? claims.DEFAULT_TRAVERSAL_BOUND;
+        // Record first: the sources are disabled and every dependent claim is marked stale and
+        // pending in one transaction, before any other result can be served (rule 4).
+        const receipt = this.write(scope, operation, key, [ids, group ?? null, reason], () => {
+          const cited = this.db.prepare('SELECT version FROM records WHERE namespace=? AND id=?').get(namespace, reason);
+          if (!cited) throw new CortexError('NOT_FOUND');
+          if (cited.version !== 1) throw new CortexError('ALREADY_REVOKED');
+          const named = group === undefined ? ids : claims.groupMembers(this.db, namespace, group, bound);
+          if (named === undefined) throw new CortexError('LIMIT_EXCEEDED');
+          if (named.length === 0) throw new CortexError('NOT_FOUND');
+          // Rule 5: what is derived from a withdrawn source is withdrawn with it, at any depth. If the
+          // traversal passes its bound the derived set is unknown: every claim is denied (rule 4) and
+          // reads hide what derives from a withdrawn source until recomputation.
+          const below = claims.descendants(this.db, namespace, named, bound);
+          const targets = [...named, ...(below ?? [])];
+          // The cited record is a reason, never support, contradiction or a withdrawn source.
+          const asEvidence = this.db.prepare('SELECT 1 FROM claim_refs WHERE namespace=? AND record_id=?').get(namespace, reason);
+          if (targets.includes(reason) || asEvidence) throw new CortexError('INVALID_INPUT');
+          const live: string[] = [];
+          for (const id of targets) {
+            const row = this.db.prepare('SELECT rowid, version FROM records WHERE namespace=? AND id=?').get(namespace, id);
+            if (!row) throw new CortexError('NOT_FOUND');
+            if (row.version === 1) { this.withdrawRecord(namespace, id, row.rowid as number); live.push(id); }
+          }
+          const withdrawal = randomUUID();
+          this.db.prepare('INSERT INTO withdrawals VALUES(?,?,?,?)').run(namespace, withdrawal, reason, new Date().toISOString());
+          for (const id of targets) this.db.prepare('INSERT INTO withdrawal_sources VALUES(?,?,?)').run(namespace, withdrawal, id);
+          const marked = claims.markDependents(this.db, namespace, live, bound, below === undefined);
+          return {record_id: withdrawal, withdrawal_id: withdrawal, version: 2, withdrawn: live.length,
+            claims_marked: marked, receipt: randomUUID()} as Receipt;
+        });
+        this.options.afterWithdrawalRecorded?.();
+        this.recompute(namespace);
+        return receipt;
+      }
+      case 'recompute':
+        return {recomputed: this.recompute(namespace)};
+      default:
+        throw new CortexError('INVALID_INPUT');
+    }
   }
 
   execute(scope: Scope, operation: Command, input: unknown, budget?: Budget) {
@@ -290,14 +475,15 @@ export class Store {
         // The ACL is the query: the row is selected by (namespace, id), so a row of another namespace is never read
         // and an absent id and a foreign id are the same empty result and the same error.
         const id = bounded(data.record_id, 128);
+        const rule = claims.hiddenRow(this.db);
         const row = this.db.prepare(`
-          SELECT id,version,source_ref,observed_at,recorded_at,text,withdrawn_at
+          SELECT id,version,source_ref,observed_at,recorded_at,text,withdrawn_at,${rule.sql} AS hidden
           FROM records WHERE namespace=? AND id=?
-        `).get(namespace, id) as Omit<RecordRow, 'text'> & {text: string | null} | undefined;
+        `).get(...rule.bind(namespace), namespace, id) as (RecordRow & {hidden: number}) | undefined;
         if (!row) throw new CortexError('NOT_FOUND');
-        // A withdrawn record is redacted as in export: its text is null (revoke clears it, and this keeps it so).
-        return {record_id: row.id, version: row.version, source_ref: row.source_ref, observed_at: row.observed_at,
-          recorded_at: row.recorded_at, text: row.withdrawn_at === null ? row.text : null, withdrawn_at: row.withdrawn_at};
+        const shown = redact(row);
+        return {record_id: shown.id, version: shown.version, source_ref: shown.source_ref, observed_at: shown.observed_at,
+          recorded_at: shown.recorded_at, text: shown.text, withdrawn_at: shown.withdrawn_at};
       }
       case 'revoke': {
         const id = bounded(data.record_id, 128);
@@ -308,23 +494,23 @@ export class Store {
           if (!current) throw new CortexError('NOT_FOUND');
           if (current.version !== version) throw new CortexError('STALE_VERSION');
           if (version !== 1) throw new CortexError('ALREADY_REVOKED');
-          fts.unindexRecord(this.db, fts.ensureIndex(this.db, namespace), current.rowid as number);
-          this.db.prepare(`
-            UPDATE records SET version=2, text=NULL, withdrawn_at=? WHERE namespace=? AND id=?
-          `).run(new Date().toISOString(), namespace, id);
+          this.withdrawRecord(namespace, id, current.rowid as number);
+          this.settleDerived(namespace);
           return {record_id: id, version: 2, receipt: randomUUID()};
         });
       }
+      case 'claim_add': case 'claim_group': case 'claim_view': case 'withdraw': case 'recompute':
+        return this.claimCommand(scope, operation, data);
       case 'export': {
         const records: RecordRow[] = [];
         let bytes = 0;
-        this.exportRows ??= this.db.prepare(`
-          SELECT id,version,source_ref,observed_at,recorded_at,text,withdrawn_at
+        const rule = claims.hiddenRow(this.db);
+        const rows = this.db.prepare(`
+          SELECT id,version,source_ref,observed_at,recorded_at,text,withdrawn_at,${rule.sql} AS hidden
           FROM records WHERE namespace=? ORDER BY id LIMIT ?
-        `);
-        const rows = this.exportRows.iterate(namespace, MAX_BUNDLE_RECORDS + 1);
+        `).iterate(...rule.bind(namespace), namespace, MAX_BUNDLE_RECORDS + 1) as Iterable<RecordRow & {hidden: number}>;
         for (const row of rows) {
-          const record = validateRecord(row);
+          const record = validateRecord(redact(row, true));
           bytes += Buffer.byteLength(JSON.stringify(record), 'utf8');
           if (records.length === MAX_BUNDLE_RECORDS || bytes > MAX_BUNDLE_BYTES) {
             throw new CortexError('LIMIT_EXCEEDED');
