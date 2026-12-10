@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { DatabaseSync, type StatementSync } from 'node:sqlite';
+import { DatabaseSync } from 'node:sqlite';
 import * as claims from './claims.ts';
 import * as fts from './fts.ts';
 import { CortexError } from './errors.ts';
@@ -71,6 +71,16 @@ export function scopeFrom(value: unknown): Scope {
   return {principal: bounded(config.principal, 128), namespace: bounded(config.namespace, 128)};
 }
 
+// How a record is shown to any reader: a row the visibility rule hides (claims.hiddenRow, selected as
+// `hidden`) is shown as withdrawn, without its text, whether or not the withdrawal has been settled.
+// A row already stored as withdrawn is left as stored: export re-validates it and fails closed if its
+// text survived, while `get` never serves text of a hidden row.
+function redact(row: RecordRow & {hidden: number}, keepStored = false): RecordRow {
+  const {hidden, ...record} = row;
+  if (hidden && record.version === 1) return {...record, version: 2, text: null, withdrawn_at: new Date().toISOString()};
+  return hidden && !keepStored ? {...record, text: null} : record;
+}
+
 function validateRecord(value: unknown): RecordRow {
   const row = object(value);
   const record = {
@@ -116,7 +126,6 @@ export class Store {
   // Held for the life of the store as defence in depth: before the engines floor
   // (22.16.0) node:sqlite finalized a statement that only its iterator references
   // if the GC ran mid-export.
-  private exportRows?: StatementSync;
 
   constructor(path: string, readOnly = false, runtimeProblem: () => string | undefined = fts5Problem,
               busyTimeoutMs = readOnly ? READ_BUSY_TIMEOUT_MS : BUSY_TIMEOUT_MS,
@@ -279,12 +288,12 @@ export class Store {
         .get(...(table && fts.indexable(query) ? params : [namespace]), budget.workCap + 1);
       if (Number(examined?.n) > budget.workCap) throw new CortexError('WORK_CAP_EXCEEDED');
     }
+    const rule = claims.hiddenRow(this.db);
     const rows = this.db.prepare(`
       SELECT id AS record_id, version, source_ref, observed_at FROM records
-      WHERE ${candidates} namespace=? AND withdrawn_at IS NULL AND instr(lower(text),lower(?))>0
-      ${claims.hasClaims(this.db) ? `AND id NOT IN (${claims.DERIVED_FROM_WITHDRAWN})` : ''}
+      WHERE ${candidates} namespace=? AND text IS NOT NULL AND instr(lower(text),lower(?))>0 AND NOT ${rule.sql}
       ORDER BY recorded_at DESC, id ASC LIMIT ?
-    `).all(...params, namespace, query, ...(claims.hasClaims(this.db) ? [namespace, namespace] : []), limit + 1);
+    `).all(...params, namespace, query, ...rule.bind(namespace), limit + 1);
     // A running statement cannot be interrupted, so a late answer is dropped whole, never returned.
     if (budget && performance.now() - started > budget.deadlineMs) throw new CortexError('DEADLINE_EXCEEDED');
     return rows;
@@ -466,14 +475,15 @@ export class Store {
         // The ACL is the query: the row is selected by (namespace, id), so a row of another namespace is never read
         // and an absent id and a foreign id are the same empty result and the same error.
         const id = bounded(data.record_id, 128);
+        const rule = claims.hiddenRow(this.db);
         const row = this.db.prepare(`
-          SELECT id,version,source_ref,observed_at,recorded_at,text,withdrawn_at
+          SELECT id,version,source_ref,observed_at,recorded_at,text,withdrawn_at,${rule.sql} AS hidden
           FROM records WHERE namespace=? AND id=?
-        `).get(namespace, id) as Omit<RecordRow, 'text'> & {text: string | null} | undefined;
+        `).get(...rule.bind(namespace), namespace, id) as (RecordRow & {hidden: number}) | undefined;
         if (!row) throw new CortexError('NOT_FOUND');
-        // A withdrawn record is redacted as in export: its text is null (revoke clears it, and this keeps it so).
-        return {record_id: row.id, version: row.version, source_ref: row.source_ref, observed_at: row.observed_at,
-          recorded_at: row.recorded_at, text: row.withdrawn_at === null ? row.text : null, withdrawn_at: row.withdrawn_at};
+        const shown = redact(row);
+        return {record_id: shown.id, version: shown.version, source_ref: shown.source_ref, observed_at: shown.observed_at,
+          recorded_at: shown.recorded_at, text: shown.text, withdrawn_at: shown.withdrawn_at};
       }
       case 'revoke': {
         const id = bounded(data.record_id, 128);
@@ -494,18 +504,13 @@ export class Store {
       case 'export': {
         const records: RecordRow[] = [];
         let bytes = 0;
-        this.exportRows ??= this.db.prepare(`
-          SELECT id,version,source_ref,observed_at,recorded_at,text,withdrawn_at
+        const rule = claims.hiddenRow(this.db);
+        const rows = this.db.prepare(`
+          SELECT id,version,source_ref,observed_at,recorded_at,text,withdrawn_at,${rule.sql} AS hidden
           FROM records WHERE namespace=? ORDER BY id LIMIT ?
-        `);
-        const rows = this.exportRows.iterate(namespace, MAX_BUNDLE_RECORDS + 1);
-        // Whatever derives from a withdrawn source is already withdrawn for every read, even before
-        // the recomputation has recorded it: the export shows it as withdrawn too, without its text.
-        const hidden = claims.hasClaims(this.db) ? claims.derivedFromWithdrawn(this.db, namespace) : new Set<string>();
+        `).iterate(...rule.bind(namespace), namespace, MAX_BUNDLE_RECORDS + 1) as Iterable<RecordRow & {hidden: number}>;
         for (const row of rows) {
-          const masked = row.version === 1 && hidden.has(String(row.id)) ?
-            {...row, version: 2, text: null, withdrawn_at: new Date().toISOString()} : row;
-          const record = validateRecord(masked);
+          const record = validateRecord(redact(row, true));
           bytes += Buffer.byteLength(JSON.stringify(record), 'utf8');
           if (records.length === MAX_BUNDLE_RECORDS || bytes > MAX_BUNDLE_BYTES) {
             throw new CortexError('LIMIT_EXCEEDED');

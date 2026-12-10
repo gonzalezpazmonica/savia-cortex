@@ -620,3 +620,52 @@ test('r2 property: after a withdrawal no public operation returns text of a with
     }
   }
 });
+
+// Review r6 (HOLD, P1): `get` served the text of a source derived from a withdrawn one while the
+// withdrawal was recorded but not yet settled. One visibility rule serves every text read.
+function derivedWindow(t: any) {
+  const w = world(t, undefined, {traversalBound: 1});
+  w.observe('S1', 'S2', 'S3', 'S4', 'S6');
+  const claim = w.claim({support: [
+    w.ref('S1'), {record_id: w.ids.S2, derived_from: w.ids.S1}, {record_id: w.ids.S6, derived_from: w.ids.S2}, w.ref('S4'),
+  ]});
+  w.store.close();
+  w.store = new Store(w.path, false, undefined, undefined, {
+    traversalBound: 1, afterWithdrawalRecorded: () => { throw new Error('stop'); },
+  });
+  assert.throws(() => w.withdraw('S3', {record_ids: w.ids_of('S1')}), /stop/);
+  return {w, claim};
+}
+
+test('r6 P1: get in the interrupted window does not return the text of a derived source', t => {
+  const {w} = derivedWindow(t);
+  for (const name of ['S1', 'S2', 'S6'] as const) {
+    const got = w.run('get', {record_id: w.ids[name]});
+    assert.equal(got.text, null, name);
+    assert.equal(got.version, 2, name);
+    assert.notEqual(got.withdrawn_at, null, name);
+    assert.equal(JSON.stringify(got).includes(SOURCES[name].token), false, name);
+  }
+  // A record outside the cut set is still served.
+  assert.equal(w.run('get', {record_id: w.ids.S4}).text, SOURCES.S4.text);
+});
+
+test('r6: every text read path hides the derived set in the interrupted window', t => {
+  const {w, claim} = derivedWindow(t);
+  const hidden = ['S1', 'S2', 'S6'] as const;
+  const paths: Record<string, string> = {
+    get: JSON.stringify(hidden.map(n => w.run('get', {record_id: w.ids[n]}))),
+    search: JSON.stringify(hidden.map(n => w.run('search', {query: SOURCES[n].token, limit: 50}))),
+    export: JSON.stringify(w.run('export').records.map((r: Dict) => ({...r, id: ''}))),
+    view: JSON.stringify(['status', 'context', 'explanation', 'citations'].map(v => w.view(claim, v))),
+  };
+  for (const [path, out] of Object.entries(paths)) {
+    for (const name of hidden) {
+      assert.equal(out.includes(SOURCES[name].token), false, `${path}: ${name}`);
+      assert.equal(out.includes(SOURCES[name].text), false, `${path}: ${name}`);
+    }
+  }
+  // After settling, the same answers.
+  w.run('recompute');
+  assert.equal(w.run('get', {record_id: w.ids.S2}).text, null);
+});

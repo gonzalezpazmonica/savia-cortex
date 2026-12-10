@@ -72,6 +72,16 @@ export const DERIVED_FROM_WITHDRAWN = `
     SELECT c.record_id FROM claim_refs c JOIN hidden h ON c.derived_from=h.id WHERE c.namespace=?
   ) SELECT id FROM hidden`;
 
+// The one visibility rule for a record's text, as a SQL expression over a `records` row: hidden when
+// the record is withdrawn, or when it belongs to the cut set (derived, at any depth, from a withdrawn
+// source), whether or not the withdrawal has been settled yet. Every read of record text (search, get,
+// export, claim views) goes through here; nothing else decides it. `bind` gives its parameters.
+export function hiddenRow(db: DatabaseSync): {sql: string; bind: (namespace: string) => string[]} {
+  return hasClaims(db) ?
+    {sql: `(withdrawn_at IS NOT NULL OR version<>1 OR id IN (${DERIVED_FROM_WITHDRAWN}))`, bind: ns => [ns, ns]} :
+    {sql: '(withdrawn_at IS NOT NULL OR version<>1)', bind: () => []};
+}
+
 export function derivedFromWithdrawn(db: DatabaseSync, namespace: string): Set<string> {
   return new Set(db.prepare(DERIVED_FROM_WITHDRAWN).all(namespace, namespace).map(r => String(r.id)));
 }
@@ -217,9 +227,11 @@ export function view(db: DatabaseSync, namespace: string, claim: string, which: 
   if (row.pending === 1) return {claim_id: claim, state: 'denied'};
   const refs = refsOf(db, namespace, claim);
   const ev = evaluate(refs, Number(row.threshold));
-  const text = db.prepare('SELECT source_ref, observed_at, text FROM records WHERE namespace=? AND id=?');
+  const rule = hiddenRow(db);
+  const text = db.prepare(`SELECT source_ref, observed_at, CASE WHEN ${rule.sql} THEN NULL ELSE text END AS text
+    FROM records WHERE namespace=? AND id=?`);
   const sources = (kind: Ref['kind']): Source[] => refs.filter(r => r.kind === kind && !cut(refs, r)).map(r => {
-    const rec = text.get(namespace, r.record_id)!;
+    const rec = text.get(...rule.bind(namespace), namespace, r.record_id)!;
     return {record_id: r.record_id, source_ref: String(rec.source_ref), observed_at: String(rec.observed_at),
       text: rec.text === null ? null : String(rec.text), group: groupOf(refs, r)};
   });
