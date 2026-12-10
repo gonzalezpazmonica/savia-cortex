@@ -1,8 +1,8 @@
 # SC-008 — MCP proposals with local acceptance
 
-**Status:** PROPOSED · **Version:** 0.1 · **Implementation:** none · **Gate:** G2 · **Depends on:** SC-003, SC-006, SC-007
+**Status:** APPROVED (2026-12-09, decision of the owner by interactive question; four decisions taken, see [Decisions](#decisions)) · **Version:** 0.2 · **Implementation:** none yet (S5 proposal store in progress, [grant receipt](../contracts/receipts/EC-04-S5-grant.md) proposed; no tool, no acceptance channel) · **Gate:** G2 · **Depends on:** SC-003, SC-006, SC-007
 
-[SC-003](SC-003-mcp-stdio.md) requires that "mutations are staged proposals requiring provenance, idempotency key and expected version". It does not say where proposals are stored, who accepts them, or how acceptance works. This spec defines that contract. It leaves four design decisions open for the operator. None of them is approved here. The recommendations below are proposals only.
+[SC-003](SC-003-mcp-stdio.md) requires that "mutations are staged proposals requiring provenance, idempotency key and expected version". It does not say where proposals are stored, who accepts them, or how acceptance works. This spec defines that contract. Four design decisions were open. The owner took them on 2026-12-09, as recorded in [Decisions](#decisions) and [Minor questions](#minor-questions-decided). The options not chosen stay in the text with their reasons. This approval does not mark any acceptance criterion as met.
 
 ## Current state
 
@@ -104,15 +104,15 @@ Fixed values are set at implementation. They must be explicit, tested and below 
 
 ### Identity expiry
 
-If the scope file carries `expires_at` and that time has passed, every proposal tool fails at step 2, as does an identical replay. Fail closed: a replay after expiry does not return the original receipt. If the field is absent, there is no expiry. Whether acceptance also requires that the proposer's identity is still valid is listed in [Questions not decided here](#questions-not-decided-here).
+If the scope file carries `expires_at` and that time has passed, every proposal tool fails at step 2, as does an identical replay. Fail closed: a replay after expiry does not return the original receipt. If the field is absent, there is no expiry. Whether acceptance also requires that the proposer's identity is still valid is decided in [Minor questions decided](#minor-questions-decided): it does.
 
 ### Proposal states
 
 `PENDING` → `ACCEPTED` | `REJECTED` | `EXPIRED` | `FAILED`. All four end states are terminal. `FAILED` records an acceptance attempt that the in-transaction recheck refused, for example with `STALE_VERSION`. It stores the code and applies no change. Only the local channel moves a proposal out of `PENDING`. Expiry, if adopted, can do so too.
 
-## Open decisions
+## Decisions
 
-Each option is described the same way: what it gives, what it costs, and what reverting costs. Nothing below is approved. A **Recommendation** is a proposal for the operator to accept or reject interactively.
+Each option is described the same way: what it gives, what it costs, and what reverting costs. Each decision records the option the owner chose on 2026-12-09 (interactive question, no grant link recorded). The other options are kept, with their reasons, so a later change can see what was weighed.
 
 ### Decision 1 — Where proposals are stored
 
@@ -131,7 +131,9 @@ Each option is described the same way: what it gives, what it costs, and what re
 - Against: quotas, idempotency lookups and races need a custom implementation. It adds path, symlink and partial-write threats from the [threat model](../contracts/threat-model-v0.md#threats-to-test). Restore and listing get slower as the spool grows.
 - Cost to revert: low for the data, medium for the code written around the filesystem.
 
-**Recommendation (not approved):** Option A, with the server refusing paths that resolve to the main database file, and file modes limited to the owner.
+**Decided (2026-12-09): option A.** A separate proposal database that the MCP process can write. The main database stays read-only for the MCP process. The server rejects a proposal-store path that resolves to the main database file (the same path, or a link that resolves to it), and the proposal file is created with a mode only the owner can use.
+
+Recommendation before the decision, kept: Option A, with the server refusing paths that resolve to the main database file, and file modes limited to the owner.
 
 ### Decision 2 — Acceptance channel
 
@@ -150,7 +152,9 @@ Each option is described the same way: what it gives, what it costs, and what re
 - Against: a pseudo-terminal defeats it, so it is not a security boundary. It is hard to test without new dependencies.
 - Cost to revert: low.
 
-**Recommendation (not approved):** Option A for G2, documented as not resisting an agent that runs with the operator's shell. Option B stays the target for SC-007 promotion.
+**Decided (2026-12-09): option A.** Commands of the local CLI: `proposals list`, `proposals show`, `proposals accept <id> --hash <payload_hash>` and `proposals reject <id>`. This does not resist an agent that runs with the operator's shell, and the documentation must say so. Option B stays the target for the promotion of [SC-007](SC-007-revisable-decisions.md).
+
+Recommendation before the decision, kept: Option A for G2, documented as not resisting an agent that runs with the operator's shell. Option B stays the target for SC-007 promotion.
 
 ### Decision 3 — Expiry of pending proposals
 
@@ -169,7 +173,9 @@ Each option is described the same way: what it gives, what it costs, and what re
 - Against: short-lived identities produce proposals that expire almost at once. It couples the meaning of expiry to configuration that may change between launches.
 - Cost to revert: low.
 
-**Recommendation (not approved):** Option B with a configurable TTL. Whether to add the cap from Option C depends on the open question about the proposer's identity at acceptance.
+**Decided (2026-12-09): option B.** A TTL set by operator configuration (default 7 days), applied lazily. The client cannot set it. The cap of option C is not adopted.
+
+Recommendation before the decision, kept: Option B with a configurable TTL. Whether to add the cap from Option C depends on the open question about the proposer's identity at acceptance.
 
 ### Decision 4 — What the proposer sees afterwards
 
@@ -188,9 +194,20 @@ Each option is described the same way: what it gives, what it costs, and what re
 - Against: text written by the operator flows into model context. That creates a channel for private details and for unintended instructions, and it needs its own bounds and redaction.
 - Cost to revert: medium.
 
-**Recommendation (not approved):** Option B.
+**Decided (2026-12-09): option B.** `cortex_proposal_status`, limited to the same principal and namespace, with no operator notes. An unknown id and another principal's id give the same response.
 
-## Questions not decided here
+Recommendation before the decision, kept: Option B.
+
+## Minor questions decided
+
+Decided on 2026-12-09, each with the strictest option:
+
+- Acceptance requires that the proposer's identity is still valid when the operator accepts. The accept command checks the scope `expires_at` of the proposing principal and namespace; an expired identity ends the proposal as `FAILED` with the identity-expiry code and changes no record.
+- After a rejection or an expiry, the proposal store keeps only the payload hash and the metadata. The payload text is erased in the same transaction that sets the end state.
+- A restore or an import of a namespace invalidates the pending proposals of that namespace: they end as `FAILED` with `NAMESPACE_RESTORED`. The proposal store is still not exported.
+- An observe proposal carries no reference to a "related record". Such a reference would need its own scope checks and is not part of this contract.
+
+Original questions, kept:
 
 - Does acceptance require that the proposer's identity is still valid when the operator accepts?
 - After rejection or expiry, does the proposal store keep the payload text, or only its hash and metadata?
@@ -199,7 +216,7 @@ Each option is described the same way: what it gives, what it costs, and what re
 
 ## Acceptance criteria
 
-All criteria run offline, on synthetic data, with no model and no network. They use the official SDK client from the existing MCP suite, plus the local channel chosen in decision 2. Criteria marked *(D1-A)*, *(D3)* or *(D4-B)* apply only if that option is chosen.
+All criteria run offline, on synthetic data, with no model and no network. They use the official SDK client from the existing MCP suite, plus the local channel chosen in decision 2. Criteria marked *(D1-A)*, *(D3)* or *(D4-B)* apply because those options were chosen.
 
 1. Tool discovery lists the proposal tools with input and output schemas and `additionalProperties: false`. No MCP tool, resource or prompt accepts, rejects, edits or lists other principals' proposals. Calling an unpublished name such as `cortex_accept_proposal` returns `UNKNOWN_TOOL`.
 2. **A proposal never changes records without local acceptance.** Take the namespace export `sha256` and the row counts of `records` and `receipts`. Then submit valid, replayed, conflicting and invalid proposals of both kinds. Afterwards all three values are unchanged and `cortex_search` returns the same hits.
