@@ -19,3 +19,15 @@ test('P1-1: every local markdown link in A5 resolves to a file in the repo', () 
 test('P2-1: A5 does not cite absolute paths of the operator machine', () => {
   assert.doesNotMatch(annex, /\/home\/[a-z]+\//);
 });
+
+test('P2-2: every test file A5 cites exists in this repository tree', () => {
+  const cited = [...annex.matchAll(/`((?:tests\/)[\w./-]+\.test\.ts)`/g)].map((m) => m[1]);
+  assert.ok(cited.length > 0);
+  for (const f of cited) {
+    assert.ok(existsSync(new URL(`../${f}`, import.meta.url)), `cited test file not in repo: ${f}`);
+  }
+});
+
+test('P2-3: A5 does not rely on a branch-only test as acceptance criterion', () => {
+  assert.doesNotMatch(annex, /withdrawal_codex/);
+});
