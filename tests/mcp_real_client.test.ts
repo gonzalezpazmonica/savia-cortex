@@ -22,7 +22,7 @@ const CLIENT_PACKAGE = '@modelcontextprotocol/inspector';
 const CLIENT_VERSION = '1.0.8';
 const CLIENT_BIN = join(root, 'node_modules', CLIENT_PACKAGE, 'cli', 'build', 'cli.js');
 const PHRASE = 'harbor lantern';
-const ALLOWED_TOOLS = ['cortex_search', 'cortex_status'];
+const ALLOWED_TOOLS = ['cortex_get', 'cortex_search', 'cortex_status'];
 
 type Json = Record<string, unknown>;
 type Run = {code: number | null, stdout: string, stderr: string};
@@ -333,6 +333,52 @@ test('S3: through the third-party client an expired identity is a typed tool err
   const scopePath = join(dir, 'expired-scope.json');
   writeFileSync(scopePath, JSON.stringify({principal: 'fixture', namespace: 'alpha', expires_at: '2020-01-01T00:00:00Z'}), {mode: 0o600});
   const reply = JSON.parse((await client(scopePath, database, ...call('cortex_search', {query: PHRASE, limit: 5}))).stdout) as
+    {isError?: boolean, structuredContent?: unknown, content: Array<{text: string}>};
+  assert.equal(reply.isError, true);
+  assert.equal(reply.structuredContent, undefined);
+  assert.deepEqual(reply.content.map(c => c.text), ['IDENTITY_EXPIRED']);
+});
+
+// G2 slice S4: cortex_get and the equal denial as a third-party client sees them. No network is involved.
+// The client prints the whole tool result, so the NOT_FOUND text and the absence of any data are observed here.
+test('S4: through the third-party client cortex_get returns the own record, in the envelope', {timeout: 60_000}, async t => {
+  const {scopePath, database, own} = fixture(t);
+  const run = json(await client(scopePath, database, ...call('cortex_get', {record_id: own}))) as {structuredContent: Json};
+  const body = run.structuredContent as {schema_version: string, status: string, warnings: unknown[], data: Json};
+  assert.equal(body.schema_version, '1');
+  assert.equal(body.status, 'ok');
+  assert.deepEqual(Object.keys(body.data).sort(), ['observed_at', 'record_id', 'recorded_at', 'source_ref', 'text', 'version', 'withdrawn_at']);
+  assert.equal(body.data.record_id, own);
+  assert.equal(body.data.text, `${PHRASE} kept in alpha`);
+  const list = json(await client(scopePath, database, '--method', 'tools/list')) as {tools: Array<{name: string, outputSchema: Json}>};
+  assert.ok(list.tools.some(tool => tool.name === 'cortex_get'), 'cortex_get is published');
+});
+
+test('S4: through the third-party client an absent id and an id of another namespace are the same bytes, with no data', {timeout: 60_000}, async t => {
+  const {scopePath, database, foreign} = fixture(t);
+  const absent = await client(scopePath, database, ...call('cortex_get', {record_id: '00000000-0000-4000-8000-000000000000'}));
+  const other = await client(scopePath, database, ...call('cortex_get', {record_id: foreign}));
+  assert.equal(absent.code, 0, absent.stderr);
+  assert.equal(other.stdout, absent.stdout, 'a foreign id differs from an absent id');
+  const reply = JSON.parse(absent.stdout) as {isError?: boolean, structuredContent?: unknown, content: Array<{text: string}>};
+  assert.equal(reply.isError, true);
+  assert.equal(reply.structuredContent, undefined);
+  assert.deepEqual(reply.content.map(c => c.text), ['NOT_FOUND']);
+  assert.doesNotMatch(other.stdout + other.stderr, /beta|kept in|fixture:/i, 'nothing of the other namespace');
+});
+
+test('S4: through the third-party client a forged namespace, a forged principal and a bad id are InvalidParams, and an expired identity is typed', {timeout: 60_000}, async t => {
+  const {dir, scopePath, database, own} = fixture(t);
+  for (const args of [{record_id: own, namespace: 'beta'}, {record_id: own, principal: 'other'}, {record_id: 'a b'}, {record_id: 'x'.repeat(129)}]) {
+    const run = await client(scopePath, database, ...call('cortex_get', args));
+    assert.equal(run.code, 1, JSON.stringify(args));
+    assert.equal(run.stdout, '');
+    assert.match(run.stderr, /MCP error -32602: MCP error -32602: Invalid Cortex tool arguments\n/);
+    assert.doesNotMatch(run.stderr, /harbor|beta|alpha|store\.sqlite/i);
+  }
+  const expired = join(dir, 'expired-scope.json');
+  writeFileSync(expired, JSON.stringify({principal: 'fixture', namespace: 'alpha', expires_at: '2020-01-01T00:00:00Z'}), {mode: 0o600});
+  const reply = JSON.parse((await client(expired, database, ...call('cortex_get', {record_id: own}))).stdout) as
     {isError?: boolean, structuredContent?: unknown, content: Array<{text: string}>};
   assert.equal(reply.isError, true);
   assert.equal(reply.structuredContent, undefined);

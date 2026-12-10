@@ -66,7 +66,7 @@ test('official MCP client discovers scoped read-only tools and sees withdrawals 
   assert.deepEqual(client.getServerCapabilities(), {tools: {}});
 
   const {tools, nextCursor} = await client.listTools();
-  assert.deepEqual(tools.map(tool => tool.name).sort(), ['cortex_search', 'cortex_status']);
+  assert.deepEqual(tools.map(tool => tool.name).sort(), ['cortex_get', 'cortex_search', 'cortex_status']);
   assert.equal(nextCursor, undefined);
 
   const status = CallToolResultSchema.parse(await client.callTool({name: 'cortex_status', arguments: {}}));

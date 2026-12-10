@@ -7,7 +7,7 @@ import {
 } from '@modelcontextprotocol/sdk/types.js';
 import { isExpired, loadIdentity } from './identity.ts';
 import { readBudget } from './mcp_budget.ts';
-import { STATUS, TOOLS, envelope } from './mcp_schema.ts';
+import { RECORD_ID, STATUS, TOOLS, envelope } from './mcp_schema.ts';
 import { CortexError, Store } from './store.ts';
 
 // Accept any tools/call params so that every malformed call reaches the handler
@@ -18,6 +18,22 @@ type Params = Record<string, unknown> | undefined;
 function result(data: Record<string, unknown>): CallToolResult {
   const structuredContent = envelope(data);
   return {structuredContent, content: [{type: 'text', text: JSON.stringify(structuredContent)}]};
+}
+
+/** Runs one store read and maps its failures to the closed error set. NOT_FOUND carries no diagnostic, so it is the same for an absent and a foreign id. */
+function read(run: () => unknown): CallToolResult {
+  try {
+    return result(run() as Record<string, unknown>);
+  } catch (error) {
+    if (error instanceof CortexError && error.code === 'INVALID_INPUT') throw invalidInput();
+    if (error instanceof CortexError && error.code === 'NOT_FOUND') return {isError: true, content: [{type: 'text', text: 'NOT_FOUND'}]};
+    if (error instanceof CortexError && (error.code === 'DEADLINE_EXCEEDED' || error.code === 'WORK_CAP_EXCEEDED')) {
+      diagnostic(error.code);
+      return {isError: true, content: [{type: 'text', text: error.code}]};
+    }
+    diagnostic('UNAVAILABLE');
+    return {isError: true, content: [{type: 'text', text: 'UNAVAILABLE'}]};
+  }
 }
 
 function invalidInput(): McpError {
@@ -117,17 +133,15 @@ async function main() {
         return result(STATUS);
       case 'cortex_search':
         if (Object.keys(args).some(key => key !== 'query' && key !== 'limit')) throw invalidInput();
-        try {
-          return result(store.execute(scope, 'search', {query: args.query, limit: args.limit}, budget));
-        } catch (error) {
-          if (error instanceof CortexError && error.code === 'INVALID_INPUT') throw invalidInput();
-          if (error instanceof CortexError && (error.code === 'DEADLINE_EXCEEDED' || error.code === 'WORK_CAP_EXCEEDED')) {
-            diagnostic(error.code);
-            return {isError: true, content: [{type: 'text', text: error.code}]};
-          }
-          diagnostic('UNAVAILABLE');
-          return {isError: true, content: [{type: 'text', text: 'UNAVAILABLE'}]};
+        return read(() => store.execute(scope, 'search', {query: args.query, limit: args.limit}, budget));
+      case 'cortex_get': {
+        // Closed input: record_id alone. A namespace or principal argument is refused before any lookup.
+        const keys = Object.keys(args);
+        if (keys.length !== 1 || keys[0] !== 'record_id' || typeof args.record_id !== 'string' || !RECORD_ID.test(args.record_id)) {
+          throw invalidInput();
         }
+        return read(() => store.execute(scope, 'get', {record_id: args.record_id}));
+      }
     }
   });
 

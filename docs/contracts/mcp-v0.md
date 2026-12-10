@@ -27,7 +27,7 @@ When a limit is hit the answer is a tool result `{"isError": true, "content": [{
 
 - `cortex_status`: version and redacted health.
 - `cortex_search`: scoped search with bounded query, time and result limit.
-- `cortex_get`: read authorized objects by stable identifier.
+- `cortex_get`: read authorized objects by stable identifier (built, see [cortex_get](#cortex_get)).
 - `cortex_context`: build a bounded, versioned view; no implicit write.
 - `cortex_explain`: show evidence, dependencies, conflicts and uncertainty.
 - `cortex_observe`: stage an observation with provenance.
@@ -57,6 +57,7 @@ The set is closed. These are all the codes the server emits, for tool calls and 
 | Code | Form | Effect |
 |---|---|---|
 | `INVALID_INPUT` | jsonrpc | The arguments broke the closed input schema or a bound. Refused before any store read. |
+| `NOT_FOUND` | tool-result | `cortex_get` found no record with that id in the launch namespace. An absent id and an id of another namespace give this same answer, byte for byte. |
 | `UNKNOWN_TOOL` | jsonrpc | The tool name is not published. Refused before any store read. |
 | `METHOD_NOT_FOUND` | protocol | The method is not served (resources, prompts, completion, logging, tasks or anything unknown). Nothing is read. |
 | `IDENTITY_EXPIRED` | tool-result | The launch identity is past `expires_at`. Checked first on every call; no store read, no data. |
@@ -64,13 +65,17 @@ The set is closed. These are all the codes the server emits, for tool calls and 
 | `DEADLINE_EXCEEDED` | tool-result | The search took longer than the per-call deadline. The late result is dropped whole. |
 | `WORK_CAP_EXCEEDED` | tool-result | The search would examine more rows than the work cap. Refused before the scan. |
 
-Reserved, not emitted in `"1"`:
-
-| Code | Form | Effect |
-|---|---|---|
-| `NOT_FOUND` | reserved | For `cortex_get` (slice S4, SC-003 A4): an absent id and an unauthorized id will share it, byte for byte. Added when the tool exists. |
+Nothing is reserved in `"1"`. `NOT_FOUND` was reserved in the first version of this table (slice S3) and is emitted since slice S4.
 
 A frame over the transport buffer is a transport limit, not a tool error: the SDK reports a protocol error, the server logs `MCP_PROTOCOL_ERROR` on stderr and answers no tool result. A replayed write needs a write tool and is out of the read-side grant. The table is checked against `src/mcp_schema.ts` by `tests/mcp_error_table.test.ts`, which reaches every row through the wire.
+
+## cortex_get
+
+`cortex_get` reads one record by id in the launch namespace. Input: `{"record_id": "<id>"}` and nothing else (closed schema). The id is 1 to 128 characters of `A-Z a-z 0-9 . _ : -`; anything else, a missing or non-string id, or any other argument (including `namespace` and `principal`, whatever the value) is `INVALID_INPUT` before any store read. Identity expiry is checked first, as for every tool, so an expired identity gets `IDENTITY_EXPIRED` whatever the arguments.
+
+Output, in the envelope, `data`: `record_id`, `version`, `source_ref`, `observed_at`, `recorded_at`, `text`, `withdrawn_at`, all required, no other field. A withdrawn record (version 2) is returned redacted as in an export: `text` is `null` and `withdrawn_at` is set. The tool is read-only and never writes.
+
+The namespace is part of the lookup, not a check after it: the store selects by namespace and id together, so a row of another namespace is never read. A record id that is absent and one that belongs to another namespace (withdrawn or not) both get `NOT_FOUND`: the same tool result, `{"isError": true, "content": [{"type": "text", "text": "NOT_FOUND"}]}`, byte for byte, with no `structuredContent` and no stderr diagnostic. The two cases share one code path with nothing in the answer that depends on the time the lookup took or on the row. What this does not claim: the equal answer is about the visible bytes. Response time is not measured or equalized, and no test compares timings; both cases are a failed primary-key lookup on `(namespace, id)`, which is the only reason to expect them to cost the same. The id charset also leaves out ids that a restore could have stored (the store accepts any well-formed text within its own id bound): such a record cannot be fetched by id, though search still lists it.
 
 ## Identity expiry
 

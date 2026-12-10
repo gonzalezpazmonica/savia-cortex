@@ -16,7 +16,7 @@ type RecordRow = {
   recorded_at: string; text: string | null; withdrawn_at: string | null;
 };
 type Receipt = { record_id: string; version: number; receipt: string };
-type Command = 'observe' | 'search' | 'revoke' | 'export' | 'restore' |
+type Command = 'observe' | 'search' | 'get' | 'revoke' | 'export' | 'restore' |
   'claim_add' | 'claim_group' | 'claim_view' | 'withdraw' | 'recompute';
 const MAX_BUNDLE_RECORDS = 4096;
 export const MAX_BUNDLE_BYTES = 8 * 1024 * 1024;
@@ -461,6 +461,19 @@ export class Store {
         const limit = integer(data.limit, 1, 50);
         const rows = this.search(namespace, query, limit, budget);
         return {hits: rows.slice(0, limit), truncated: rows.length > limit};
+      }
+      case 'get': {
+        // The ACL is the query: the row is selected by (namespace, id), so a row of another namespace is never read
+        // and an absent id and a foreign id are the same empty result and the same error.
+        const id = bounded(data.record_id, 128);
+        const row = this.db.prepare(`
+          SELECT id,version,source_ref,observed_at,recorded_at,text,withdrawn_at
+          FROM records WHERE namespace=? AND id=?
+        `).get(namespace, id) as Omit<RecordRow, 'text'> & {text: string | null} | undefined;
+        if (!row) throw new CortexError('NOT_FOUND');
+        // A withdrawn record is redacted as in export: its text is null (revoke clears it, and this keeps it so).
+        return {record_id: row.id, version: row.version, source_ref: row.source_ref, observed_at: row.observed_at,
+          recorded_at: row.recorded_at, text: row.withdrawn_at === null ? row.text : null, withdrawn_at: row.withdrawn_at};
       }
       case 'revoke': {
         const id = bounded(data.record_id, 128);
