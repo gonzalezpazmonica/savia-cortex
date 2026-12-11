@@ -218,7 +218,7 @@ test('the MCP server checks expiry on every tools/call, not only at launch', {ti
 
   // Discovery keeps answering after expiry.
   const {tools} = await client.listTools();
-  assert.deepEqual(tools.map(tool => tool.name).sort(), ['cortex_search', 'cortex_status']);
+  assert.deepEqual(tools.map(tool => tool.name).sort(), ['cortex_get', 'cortex_search', 'cortex_status']);
 });
 
 test('expires_at accepts exactly the instants the store accepts as timestamps (P2-5)', () => {
@@ -263,7 +263,7 @@ test('the MCP server starts with an already expired identity but refuses every c
     cwd: root,
     stderr: 'pipe',
   }));
-  assert.equal((await client.listTools()).tools.length, 2);
+  assert.equal((await client.listTools()).tools.length, 3);
   const after = await client.callTool({name: 'cortex_search', arguments: {query: 'READINESS', limit: 1}});
   assert.deepEqual(after, {isError: true, content: [{type: 'text', text: 'IDENTITY_EXPIRED'}]});
 });

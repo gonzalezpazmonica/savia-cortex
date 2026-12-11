@@ -114,7 +114,7 @@ test('initialize advertises tools only, under the savia-cortex name; ping and to
   const list = await server.request('tools/list', {});
   assert.equal(list.error, undefined, JSON.stringify(list.error));
   const tools = (list.result as {tools: Array<{name: string}>}).tools;
-  assert.deepEqual(tools.map(tool => tool.name).sort(), ['cortex_search', 'cortex_status']);
+  assert.deepEqual(tools.map(tool => tool.name).sort(), ['cortex_get', 'cortex_search', 'cortex_status']);
 });
 
 test('resource, prompt, completion and logging methods are MethodNotFound without leaking data or paths', {timeout: 15_000}, async t => {

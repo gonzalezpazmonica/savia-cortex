@@ -1,14 +1,14 @@
 # G2 plan — MCP stdio, by slice
 
-**Status:** S1 to S4 and S8 (read side) are granted under [EC-04](../contracts/cycles.md#ec-04--g2-mcp-stdio) ([grant receipt](../contracts/receipts/EC-04-grant.md), 2026-12-08); S5 to S7 are not granted. G2 is IN PROGRESS in the [roadmap](../../ROADMAP.md). The plan claims no acceptance scenario as met: the evidence of each slice is in its pull request and, at the end, in the S8 receipt.
+**Status:** S1 to S4 and S8 (read side) are granted under [EC-04](../contracts/cycles.md#ec-04--g2-mcp-stdio) ([grant receipt](../contracts/receipts/EC-04-grant.md), 2026-12-08); S5 is proposed in the [S5 grant receipt](../contracts/receipts/EC-04-S5-grant.md) (pending the operator's review and merge of PR #77); S6 and S7 are not granted. G2 is IN PROGRESS in the [roadmap](../../ROADMAP.md). The plan claims no acceptance scenario as met: the evidence of each slice is in its pull request and, at the end, in the S8 receipt.
 
-Contract and spec: [SC-003](../specs/SC-003-mcp-stdio.md) (approved 2026-12-02), [MCP contract v0](../contracts/mcp-v0.md) (names and schemas not frozen) and, for proposals, [SC-008](../specs/SC-008-mcp-proposals.md) (PROPOSED).
+Contract and spec: [SC-003](../specs/SC-003-mcp-stdio.md) (approved 2026-12-02), [MCP contract v0](../contracts/mcp-v0.md) (names and schemas not frozen) and, for proposals, [SC-008](../specs/SC-008-mcp-proposals.md) (APPROVED 2026-12-09).
 
 Items of SC-003 "Acceptance scenarios" are cited by their order in that section: **A1** conforming client; **A2** invalid and oversized payloads; **A3** forged namespace/principal, expired identity, replayed write; **A4** unauthorized id looks like an absent id; **A5** stdout holds only protocol frames; **A6** disconnect within the deadline. Requirements are cited as **Req** with the bullet's first words.
 
 ## Starting point
 
-`src/mcp.ts` is a read-only preview. It publishes `cortex_status` and `cortex_search`, opens the store read-only, takes identity from the scope file, checks `expires_at` on every call, and answers with typed `INVALID_INPUT`, `UNKNOWN_TOOL`, `IDENTITY_EXPIRED` and `UNAVAILABLE`. It answers resources, prompts, completion and logging with MethodNotFound. It has no write tool, no `cortex_get`, no cancellation handling, no schema version field and no proposal store. The `Store` has no read-by-id operation.
+`src/mcp.ts` is a read-only preview. It publishes `cortex_status` and `cortex_search` (S4 adds `cortex_get`), opens the store read-only, takes identity from the scope file, checks `expires_at` on every call, and answers with typed `INVALID_INPUT`, `UNKNOWN_TOOL`, `IDENTITY_EXPIRED` and `UNAVAILABLE`. It answers resources, prompts, completion and logging with MethodNotFound. It has no write tool, no `cortex_get`, no cancellation handling, no schema version field and no proposal store. The `Store` has no read-by-id operation.
 
 Existing evidence the slices build on: `tests/mcp.test.ts` (SDK client), `tests/mcp_independent_client.test.ts` (hand-written client, same repository), `tests/mcp_limits.test.ts`, `tests/mcp_stdout_hygiene.test.ts`, `tests/mcp_disconnect.test.ts`, `tests/identity_expiry.test.ts`, `tests/mcp_capability_surface.test.ts`, `tests/mcp_live_visibility.test.ts`.
 
@@ -22,12 +22,12 @@ Each estimate below is a planning guess against the four-hour cycle, not a measu
 | S2 Cancellation and call deadline | S1 | **Partly.** New code in `src/mcp.ts` (small). |
 | S3 Versioned envelope and error set | S1 | **No.** Changes tool output shapes. |
 | S4 `cortex_get` and equal denial | S3 | **No.** New tool and a new store read. |
-| S5 Proposal store | SC-008 approved | **No.** New storage code. No MCP change. |
+| S5 Proposal store | SC-008 approved (2026-12-09) | **No.** New storage code. No MCP change. |
 | S6 Proposal tools over MCP | S3, S5 | **No.** New tools, and the server gains a write handle (decision 1 of SC-008). |
 | S7 Operator acceptance channel and status | S5, S6 | **No.** CLI code, and the status tool if SC-008 decision 4 keeps it. |
 | S8 Acceptance run and receipt | all granted slices | **Yes**, runs the server as it stands then. Scripts and docs. |
 
-S1 to S4 need no SC-008 decision and cover the read side. S5 to S7 are blocked until the owner approves SC-008 and answers its four decisions.
+S1 to S4 need no SC-008 decision and cover the read side. SC-008 was approved on 2026-12-09 with its four decisions, so S5 to S7 are no longer blocked by it. The grant of EC-04 still covers only the read side (see the status line).
 
 ### S1 — Real-client conformance on the preview
 
@@ -54,34 +54,38 @@ S1 to S4 need no SC-008 decision and cover the read side. S5 to S7 are blocked u
 - **Deliberate limits (stated, not hidden):**
   - `request_id`, `provenance` and `receipt_ref` of the common response are not shipped: a read has no receipt or provenance, and the JSON-RPC id correlates the call. They come with the write tools.
   - Error answers keep the forms they had (JSON-RPC -32602 with `data.code`, or a tool result with the code as text). They are not wrapped, so a refusal carries no `structuredContent`. The third-party client prints the JSON-RPC code and message but not `data`, so the typed `data.code` is observed with the hand-written client only.
-  - `NOT_FOUND` (A4) is listed as reserved for S4 and is not emitted: no tool can produce it yet. Replayed writes (A3) need a write tool and are outside the read-side grant. Both stay open.
+  - `NOT_FOUND` (A4) was listed as reserved for S4 and not emitted in S3 (S4 now emits it). Replayed writes (A3) need a write tool and are outside the read-side grant. Both stay open.
 - **Tests:** `tests/mcp_envelope.test.ts` (new): the envelope on both tools, text mirrors structure, published schemas are closed and versioned, the SDK client validates both outputs. `tests/mcp_error_table.test.ts` (new): every code reached through the wire in its declared form, no error body carries payload text, a path, another namespace or storage detail, a server that keeps serving after each error, A2 payloads, and the contract table tied to `src/mcp_schema.ts`. `tests/mcp_real_client.test.ts` gains three cases (envelope and schemas, typed denials, expired identity) with the third-party client, no network. Existing tests moved from the bare shape to `data`. The tests were committed failing before the change.
 - **Dependencies:** none. The validator the plan floated (`ajv`) was not declared: the SDK client validates `structuredContent` against the published `outputSchema` and the tests assert the schemas' keys by hand.
 - **Out:** new tools; renaming existing tools; freezing the contract. The contract stays "proposed" until the owner says otherwise.
 
 ### S4 — `cortex_get` and equal denial
 
+- **Status:** built in its own pull request under the [EC-04 grant](../contracts/receipts/EC-04-grant.md), stacked on S3. Evidence is in that pull request, not claimed here as an acceptance result. A1, A2 (beyond the new tool's own bounds), A5 and A6 are not claimed by this slice.
 - **Covers:** A4 (unauthorized id and absent id give the same visible shape); A3 for read tools (forged namespace or principal argument rejected without disclosure; expired identity refuses `cortex_get`); Req "ACL checks precede lookup, ranking, explanation and pagination".
 - **Work:** a read-by-id operation in `Store` that filters by namespace in the query itself, and the `cortex_get` tool with a closed schema (`record_id` only). Withdrawn records come back redacted as in normal reads.
 - **Tests:** `tests/mcp_get.test.ts` (new): own record, absent id, id of a record in another namespace and a withdrawn record (byte-identical error for the absent and foreign cases, including timing-independent fields), forged `namespace` and `principal` arguments, expired identity, id length and charset limits. Extends `fts_namespace_isolation.test.ts` style fixtures.
+- **What it does:** `Store.execute(scope, 'get', {record_id})` selects by `namespace=? AND id=?`, so a foreign row is never read, and throws `NOT_FOUND` for an absent and a foreign id alike. `cortex_get` takes `record_id` only (1 to 128 characters of `A-Z a-z 0-9 . _ : -`, enforced by the server and published as `pattern`) and answers in the S3 envelope with the seven fields of a record; a withdrawn record has `text: null`. `NOT_FOUND` moves from reserved to the emitted set (seven codes, tool-result form, no stderr diagnostic). Contract text: [cortex_get](../contracts/mcp-v0.md#cortex_get).
+- **Deliberate limits (stated, not hidden):** equal denial is about the visible bytes; response time is not measured. The id charset is narrower than what the store accepts, so a restored record with another character in its id cannot be fetched (search still lists it). `NOT_FOUND` has no `structuredContent`, like the other refusals. Replayed writes (A3) stay open: they need a write tool.
+- **Tests:** also `tests/mcp_real_client.test.ts` gains three cases with the third-party client (own record, byte-identical `NOT_FOUND` for absent and foreign ids, forged arguments and expired identity); `tests/mcp_error_table.test.ts` reaches `NOT_FOUND` through the wire; tool-list assertions in existing tests now expect three tools; `tests/mcp_limits.test.ts` no longer uses `cortex_get` as an example of an unknown tool. The tests were committed failing before the change.
 - **Dependencies:** S3 envelope.
 - **Out:** `cortex_context` and `cortex_explain` from the MCP contract (see [Not scheduled](#not-scheduled)); listing or pagination of records.
 
-### S5 — Proposal store (blocked on SC-008)
+### S5 — Proposal store (SC-008 approved)
 
-- **Covers:** Req "Mutations are staged proposals requiring provenance, idempotency key and expected version" at the storage layer; the storage half of A3 ("replayed write … without duplicate effects"). Shape follows SC-008 decision 1, as the owner answers it. Under the recommended option the store is a separate file the MCP process can write and the main database stays read-only.
+- **Covers:** Req "Mutations are staged proposals requiring provenance, idempotency key and expected version" at the storage layer; the storage half of A3 ("replayed write … without duplicate effects"). Shape follows SC-008 decision 1 (option A, decided 2026-12-09): the store is a separate file the MCP process can write and the main database stays read-only.
 - **Tests:** `tests/proposal_store.test.ts` (new): idempotent replay returns the original receipt, same key with another payload is `CONFLICT`, same key for another principal or namespace is independent, quota and size ceilings from SC-008, immutability of stored proposals, refusal to start when both paths name the same file, file modes.
 - **Dependencies:** SC-008 approved with decisions 1 and 3; S3 error table.
 - **Out:** MCP tools; acceptance; export and restore of proposals (SC-008 open question).
 
-### S6 — Proposal tools over MCP (blocked on SC-008)
+### S6 — Proposal tools over MCP (SC-008 approved)
 
 - **Covers:** A3 in full for writes (forged namespace/principal, expired identity including an identical replay after expiry, replayed write); A2 on write payloads; Req "Identity comes from configured process/client context"; the order of checks in SC-008.
 - **Tests:** `tests/mcp_propose.test.ts` (new): both tools through the real client, every SC-008 error code, size limits, the database bytes of the main store unchanged after a proposal session (an extension of the existing "MCP-only session leaves the database unchanged" test), no tool or argument can accept or reject.
 - **Dependencies:** S3, S5.
 - **Out:** accepting or rejecting; promotion; any state change in the canonical records.
 
-### S7 — Acceptance channel and proposal status (blocked on SC-008)
+### S7 — Acceptance channel and proposal status (SC-008 approved)
 
 - **Covers:** the part of the SC-003 Requirements and SC-008 user scenario that says only a local channel accepts: Req "Mutations are staged proposals". Also A3 for the apply step (no duplicate effect after a crash and repeat).
 - **Tests:** `tests/proposals_cli.test.ts` (new): list, show, accept bound to the payload hash, reject, accept with a stale version → `FAILED` with no change, repeat after a simulated crash applies once, no MCP tool reaches the same function. `cortex_proposal_status` tests only if SC-008 decision 4 keeps it.
@@ -91,6 +95,7 @@ S1 to S4 need no SC-008 decision and cover the read side. S5 to S7 are blocked u
 ### S8 — Acceptance run and receipt
 
 - **Covers:** the whole of the [EC-04 outputs](../contracts/cycles.md#ec-04--g2-mcp-stdio): runs every granted slice's tests, then the real-client scenario inside a network namespace (`unshare --user --map-current-user --net`, as `scripts/test_offline.sh` does), and writes the execution receipt with commit, OS, architecture, client and protocol versions, commands, results, misses and deviations. Updates the SC-003 compatibility table and the clients that stay NOT_TESTED.
+- **Status:** run side built in its own pull request: `scripts/test_g2_acceptance.sh`, `tests/g2_acceptance_script.test.ts`, `tests/g2_acceptance_receipt.test.ts` and the example receipt in `tests/fixtures/`. The execution receipt itself is not written: it needs S2 to S4 merged and runs on `main`.
 - **Tests:** a script under `scripts/` that fails if the namespace has an interface besides loopback, plus a test that the receipt names every EC-04 evidence category (as `sc006_acceptance.test.ts` does for G1).
 - **Dependencies:** all granted slices merged. G1 met (owner decision, 2026-12-08).
 - **Out:** changing the ROADMAP status of G2. The receipt may propose it; the owner decides. A release, HTTP, remote identity and the G2-CIR profiles.
