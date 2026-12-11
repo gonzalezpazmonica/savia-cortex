@@ -31,3 +31,15 @@ test('P2-2: every test file A5 cites exists in this repository tree', () => {
 test('P2-3: A5 does not rely on a branch-only test as acceptance criterion', () => {
   assert.doesNotMatch(annex, /withdrawal_codex/);
 });
+
+test('A5 declares the pre-withdrawal bundle case out of scope, with its reason', () => {
+  assert.match(annex, /^## Fuera de alcance/m);
+  const section = annex.split(/^## Fuera de alcance/m)[1].split(/^## /m)[0];
+  assert.match(section, /exported before a withdrawal/);
+  assert.match(section, /Reason:/);
+});
+
+test('A5 requires restore of a bundle without manifest to warn, as a verifiable criterion', () => {
+  assert.match(annex, /WITHDRAWALS_NOT_COVERED/);
+  assert.match(annex, /\| A5-4 \|[^\n]*WITHDRAWALS_NOT_COVERED/);
+});
