@@ -42,7 +42,7 @@ test('A5 declares the pre-withdrawal bundle case out of scope, with its reason',
 test('r1-P1: A5 does not claim a restore into the instance that withdrew (TARGET_NOT_EMPTY forbids it)', () => {
   assert.doesNotMatch(annex, /target's own withdrawals/i);
   assert.doesNotMatch(annex, /\bunion\b/i);
-  assert.doesNotMatch(annex, /\| A5-6 \|/);
+  assert.match(annex, /\| A5-6 \|[^\n]*TARGET_NOT_EMPTY/);
   assert.match(annex, /TARGET_NOT_EMPTY/);
   const scope = annex.split(/^## Scope/m)[1].split(/^## /m)[0];
   assert.doesNotMatch(scope, /keeps its own withdrawals when it exports and when it restores/);
