@@ -1,6 +1,6 @@
 # SC-007 annex A5 — Withdrawal manifest in the export bundle, applied at restore
 
-**Status:** PROPOSED. This annex amends nothing in force. [SC-007](SC-007-revisable-decisions.md) and [annex A1](SC-007-A1-source-withdrawal-slice.md) stay as they are and this annex is not approved. **Entry condition:** G1 closed, that is, the [SC-006](SC-006-deterministic-first-slice.md) acceptance run recorded, A1 approved (it is, since 2026-12-09, and is implemented in #74), and the operator's approval of this text. Until then nothing here is implemented, scheduled or claimed. The operator chose this route on 2026-12-10 ("Anexo con manifiesto") among the options considered after the Codex audit.
+**Status:** APPROVED (2026-12-11, approved by the operator by interactive question on 2026-12-11). This annex amends nothing in force. [SC-007](SC-007-revisable-decisions.md) stays PROPOSED and [annex A1](SC-007-A1-source-withdrawal-slice.md) stays as it is. **Entry condition:** G1 closed, that is, the [SC-006](SC-006-deterministic-first-slice.md) acceptance run recorded, A1 approved (it is, since 2026-12-09, and is implemented in #74), and the operator's approval of this text. Until then nothing here is implemented, scheduled or claimed. The operator chose this route on 2026-12-10 ("Anexo con manifiesto") among the options considered after the Codex audit.
 
 ## Why
 
