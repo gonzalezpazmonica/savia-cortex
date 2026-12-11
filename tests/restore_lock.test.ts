@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { type ChildProcess, spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
@@ -222,4 +222,30 @@ test('a fresh empty lock is still an owner between create and write, and is wait
   assert.throws(() => new Store(h.database, false, undefined, undefined, {restoreWaitMs: 200}),
     {code: 'RESTORE_IN_PROGRESS'});
   assert.equal(existsSync(lockOf(h.database)), true);
+});
+
+test('retiring an old empty lock never removes a fresh empty lock that replaced it (review r2 P2)', {timeout: 30_000}, t => {
+  const h = setup(t);
+  const lock = lockOf(h.database);
+  writeFileSync(lock, '');
+  const old = new Date(Date.now() - 3_600_000);
+  utimesSync(lock, old, old);
+  // Another waiter retires the old file and a new restore creates an identical (empty) one.
+  const cleared = lockModule.clearIfStale(lock, () => {
+    const fresh = lock + '.fresh';
+    writeFileSync(fresh, '');
+    renameSync(fresh, lock);
+  });
+  assert.equal(cleared, false, 'a new lock is present, so the lock is not gone');
+  assert.ok(existsSync(lock), 'the new lock was not deleted');
+  assert.deepEqual(readdirSync(h.dir).filter(name => name.includes('.stale-')), [], 'no grave is left behind');
+});
+
+test('retiring an orphan lock reports the lock present when a live one appears right after (review r2 P2)', {timeout: 30_000}, t => {
+  const h = setup(t);
+  const lock = lockOf(h.database);
+  writeFileSync(lock, `${deadPid()}\n`);
+  const cleared = lockModule.clearIfStale(lock, undefined, () => writeFileSync(lock, `${process.pid}\n`));
+  assert.equal(cleared, false, 'true would let waitForRestore proceed under a live lock');
+  assert.equal(readFileSync(lock, 'utf8').trim(), String(process.pid));
 });
