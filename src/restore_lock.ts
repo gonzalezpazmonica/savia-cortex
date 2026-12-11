@@ -125,7 +125,9 @@ export function clearIfStale(lock: string, afterRead?: () => void): boolean {
   } catch {
     // Already gone.
   }
-  return true;
+  // Between the rename and here the path was free: another process may have taken the lock.
+  // Look again and report the lock as gone only if nothing sits at the path now.
+  return !ownerExists(lock);
 }
 
 function ownerExists(lock: string): boolean {
