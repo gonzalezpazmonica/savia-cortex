@@ -12,6 +12,7 @@
 // such a lock alive until that process ends; the wait is bounded, so the effect is a typed
 // error, never a hang.
 import { closeSync, linkSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeSync } from 'node:fs';
+import type { BigIntStats } from 'node:fs';
 import { CortexError } from './errors.ts';
 
 export const RESTORE_WAIT_MS = 10_000;
@@ -75,11 +76,24 @@ function isOrphan(lock: string, content: string): boolean {
   return Number.isSafeInteger(pid) && pid > 0 && !alive(pid);
 }
 
+// Identity of one lock file: two files with the same bytes (two empty locks, two locks of the
+// same pid) are still different files, so the content alone cannot tell them apart.
+function identityOf(file: string): string | undefined {
+  try {
+    const st: BigIntStats = statSync(file, {bigint: true});
+    return `${st.dev}:${st.ino}:${st.birthtimeNs}:${st.mtimeNs}:${st.size}`;
+  } catch {
+    return undefined;
+  }
+}
+
 // Removes the lock when its owner is gone. Returns true when the lock is absent afterwards.
-// `afterRead` is a test seam that runs between reading the owner and removing the file.
-export function clearIfStale(lock: string, afterRead?: () => void): boolean {
+// `afterRead` and `afterRename` are test seams: they run between judging the owner and moving
+// the file away, and right after the file was moved away.
+export function clearIfStale(lock: string, afterRead?: () => void, afterRename?: () => void): boolean {
+  const before = identityOf(lock);
   const content = contentOf(lock);
-  if (content === undefined) return ownerExists(lock) === false;
+  if (content === undefined || before === undefined) return ownerExists(lock) === false;
   if (!isOrphan(lock, content)) return false;
   afterRead?.();
   const grave = `${lock}.stale-${process.pid}-${Date.now()}`;
@@ -89,9 +103,10 @@ export function clearIfStale(lock: string, afterRead?: () => void): boolean {
     // Somebody else removed or replaced it first; the caller looks again.
     return ownerExists(lock) === false;
   }
+  afterRename?.();
   // The rename takes whatever file sits at the path now. If it is not the orphan we judged,
   // it is a live lock that replaced it: put it back and report the lock as present.
-  if (contentOf(grave) !== content) {
+  if (identityOf(grave) !== before) {
     try {
       linkSync(grave, lock);
     } catch {
@@ -109,7 +124,8 @@ export function clearIfStale(lock: string, afterRead?: () => void): boolean {
   } catch {
     // Already gone.
   }
-  return true;
+  // A new lock may have been created since the rename: only an absent path means free.
+  return ownerExists(lock) === false;
 }
 
 function ownerExists(lock: string): boolean {
