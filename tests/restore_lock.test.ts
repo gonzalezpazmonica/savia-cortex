@@ -202,6 +202,22 @@ test('retiring an orphan lock never removes a live lock that replaced it in betw
   assert.deepEqual(readdirSync(h.dir).filter(name => name.includes('.stale-')), [], 'no grave is left behind');
 });
 
+test('retiring an old empty orphan never removes a fresh empty lock that replaced it (audit P2)', {timeout: 30_000}, t => {
+  const h = setup(t);
+  const lock = lockOf(h.database);
+  writeFileSync(lock, '');
+  const old = new Date(Date.now() - 3_600_000);
+  utimesSync(lock, old, old);
+  // A new owner creates its lock (still empty, same content) between our read and our rename.
+  const cleared = lockModule.clearIfStale(lock, () => {
+    unlinkSync(lock);
+    writeFileSync(lock, '');
+  });
+  assert.equal(cleared, false, 'a live lock is present, so the lock is not gone');
+  assert.equal(existsSync(lock), true, 'the fresh lock is still in place');
+  assert.deepEqual(readdirSync(h.dir).filter(name => name.includes('.stale-')), [], 'no grave is left behind');
+});
+
 test('an empty lock older than the grace period is retired instead of blocking the store (review r1 P2-3)', {timeout: 30_000}, t => {
   const h = setup(t);
   new Store(h.database).close();
