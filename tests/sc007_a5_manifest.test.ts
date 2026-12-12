@@ -101,6 +101,38 @@ test('A5-3: an entry for an absent record, or a revision above the record\'s, is
   const above = structuredClone(bundle);
   above.withdrawals = [{source_id: source, revision: 3}];
   rejected(seal(above), 'revision above');
+  // Positive control: the same bundle, sealed and unaltered, restores. Without it the rejections above
+  // would also pass on a restore that refuses every v2 bundle (review r1, P2-1).
+  const control = new Store(':memory:');
+  try {
+    assert.deepEqual(control.execute(scope, 'restore', seal(structuredClone(bundle))), {restored: 3});
+  } finally { control.close(); }
+});
+
+test('A5-2: the bundle sha256 covers the manifest (entries reordered, hashes recomputed, seal kept)', () => {
+  const store = new Store(':memory:');
+  let bundle: Dict;
+  try {
+    const first = observe(store, 'source:a', secret);
+    const second = observe(store, 'source:b', secret + ' two');
+    const reason = observe(store, 'source:r', 'reason');
+    store.execute(scope, 'withdraw', {record_ids: [first, second], reason_record_id: reason, idempotency_key: 'w2'});
+    bundle = store.execute(scope, 'export', {}) as Dict;
+  } finally { store.close(); }
+  assert.equal(bundle.withdrawals.length, 2);
+  // Every other check passes: shape, records and hashes agree. Only the seal over the manifest differs.
+  const b = structuredClone(bundle);
+  b.withdrawals.reverse();
+  b.withdrawal_hashes = b.withdrawals.map(sha);
+  rejected(b, 'manifest changed under an unchanged seal');
+});
+
+test('A5 review r1 P2-5: a record in version 2 that the manifest does not list is INVALID_BUNDLE', () => {
+  const {bundle} = withdrawn();
+  const b = structuredClone(bundle);
+  b.withdrawals = [];
+  b.withdrawal_hashes = [];
+  rejected(seal(b), 'withdrawn record missing from the manifest');
 });
 
 test('v2 round trip: restore accepts a sealed v2 bundle and a later export is identical', () => {
