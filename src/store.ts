@@ -89,6 +89,9 @@ function verifiedManifest(data: Record<string, unknown>, records: RecordRow[]): 
     seen.add(source_id);
     return {source_id, revision};
   });
+  // Rule 1 says the manifest lists every withdrawal: a record already in version 2 that it omits is a
+  // manifest that does not match its records.
+  for (const [id, version] of versions) if (version === 2 && !seen.has(id)) throw bad();
   const hashes = manifest.map(sha);
   if (!Array.isArray(data.withdrawal_hashes) || data.withdrawal_hashes.length !== hashes.length ||
       hashes.some((hash, index) => hash !== (data.withdrawal_hashes as unknown[])[index])) throw bad();
