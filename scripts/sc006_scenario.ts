@@ -216,7 +216,7 @@ step('export', ['AC5'], 'Export the alpha namespace.',
   'one versioned record with its hash, source reference and revocation', (log, check) => {
     bundle = exportOf('alpha', 'cortex.db', log);
     const record = bundle?.records[0];
-    check(bundle?.schema_version === 1 && bundle?.namespace === 'alpha', 'unexpected bundle header');
+    check(bundle?.schema_version === 2 && bundle?.namespace === 'alpha', 'unexpected bundle header');
     check(bundle?.records.length === 1 && bundle?.record_hashes.length === 1, 'unexpected bundle size');
     check(record?.source_ref === obs.source_ref, 'source reference lost');
     check(record?.version === 2 && record?.withdrawn_at !== null, 'revocation state lost');

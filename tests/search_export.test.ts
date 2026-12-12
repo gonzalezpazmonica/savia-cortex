@@ -29,7 +29,9 @@ function row(id: string, recorded_at: string, text: string | null, withdrawn_at:
 
 function bundle(namespace: string, records: Row[]) {
   const record_hashes = records.map(sha);
-  const body = {schema_version: 1, namespace, records, record_hashes};
+  const withdrawals = records.filter((r: any) => r.version === 2).map((r: any) => ({source_id: r.id, revision: r.version}));
+  const withdrawal_hashes = withdrawals.map(sha);
+  const body = {schema_version: 2, namespace, records, record_hashes, withdrawals, withdrawal_hashes};
   return {...body, sha256: sha(body)};
 }
 

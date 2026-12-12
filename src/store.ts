@@ -66,6 +66,35 @@ function sha(value: unknown): string {
   return createHash('sha256').update(JSON.stringify(value)).digest('hex');
 }
 
+type Withdrawal = {source_id: string; revision: number};
+
+// The manifest of a v2 bundle, or INVALID_BUNDLE: a closed shape (id and revision, nothing else), no
+// duplicates, every entry naming a record of the bundle at a revision the record has reached, and
+// hashes that match the entries.
+function verifiedManifest(data: Record<string, unknown>, records: RecordRow[]): Withdrawal[] {
+  const bad = () => new CortexError('INVALID_BUNDLE');
+  const list = data.withdrawals;
+  if (!Array.isArray(list) || list.length > MAX_BUNDLE_RECORDS) throw bad();
+  const versions = new Map(records.map(row => [row.id, row.version]));
+  const seen = new Set<string>();
+  const manifest = list.map((entry): Withdrawal => {
+    if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) throw bad();
+    const keys = Object.keys(entry).sort();
+    const {source_id, revision} = entry as Record<string, unknown>;
+    if (keys.length !== 2 || keys[0] !== 'revision' || keys[1] !== 'source_id' ||
+        typeof source_id !== 'string' || typeof revision !== 'number' || !Number.isInteger(revision) ||
+        revision < 2 || seen.has(source_id)) throw bad();
+    const version = versions.get(source_id);
+    if (version === undefined || revision > version) throw bad();
+    seen.add(source_id);
+    return {source_id, revision};
+  });
+  const hashes = manifest.map(sha);
+  if (!Array.isArray(data.withdrawal_hashes) || data.withdrawal_hashes.length !== hashes.length ||
+      hashes.some((hash, index) => hash !== (data.withdrawal_hashes as unknown[])[index])) throw bad();
+  return manifest;
+}
+
 export function scopeFrom(value: unknown): Scope {
   const config = object(value);
   return {principal: bounded(config.principal, 128), namespace: bounded(config.namespace, 128)};
@@ -517,7 +546,11 @@ export class Store {
           }
           records.push(record);
         }
-        const bundle = {schema_version: 1, namespace, records, record_hashes: records.map(sha)};
+        // A5 rule 1: the manifest lists, for every record shown as withdrawn, its id and the revision it
+        // was withdrawn at. Ids and revisions only: no text, no reason, no claim content.
+        const withdrawals = records.filter(row => row.version === 2).map(row => ({source_id: row.id, revision: row.version}));
+        const bundle = {schema_version: 2, namespace, records, record_hashes: records.map(sha),
+          withdrawals, withdrawal_hashes: withdrawals.map(sha)};
         const result = {...bundle, sha256: sha(bundle)};
         if (Buffer.byteLength(JSON.stringify(result), 'utf8') >= MAX_BUNDLE_BYTES) {
           throw new CortexError('LIMIT_EXCEEDED');
@@ -525,7 +558,8 @@ export class Store {
         return result;
       }
       case 'restore': {
-        if (data.schema_version !== 1 || data.namespace !== namespace ||
+        const version = data.schema_version;
+        if ((version !== 1 && version !== 2) || data.namespace !== namespace ||
             !Array.isArray(data.records) || data.records.length > MAX_BUNDLE_RECORDS) {
           throw new CortexError('INVALID_BUNDLE');
         }
@@ -540,9 +574,22 @@ export class Store {
         if (!Array.isArray(data.record_hashes) ||
             data.record_hashes.length !== record_hashes.length ||
             record_hashes.some((hash, index) => hash !== (data.record_hashes as unknown[])[index]) ||
-            data.sha256 !== sha({schema_version: 1, namespace, records, record_hashes}) ||
             new Set(records.map(row => row.id)).size !== records.length) {
           throw new CortexError('INVALID_BUNDLE');
+        }
+        // A5 rules 2 and 3: v1 has no manifest and its seal is unchanged; v2 must carry one, sealed with
+        // the bundle and checked against the records before anything is exposed.
+        if (version === 1) {
+          if ('withdrawals' in data || 'withdrawal_hashes' in data ||
+              data.sha256 !== sha({schema_version: 1, namespace, records, record_hashes})) {
+            throw new CortexError('INVALID_BUNDLE');
+          }
+        } else {
+          const withdrawals = verifiedManifest(data, records);
+          const withdrawal_hashes = withdrawals.map(sha);
+          if (data.sha256 !== sha({schema_version: 2, namespace, records, record_hashes, withdrawals, withdrawal_hashes})) {
+            throw new CortexError('INVALID_BUNDLE');
+          }
         }
         // Restore owns the lock for as long as it runs; a store opened without it takes it now
         // and gives it back whatever the outcome.

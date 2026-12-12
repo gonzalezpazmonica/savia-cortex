@@ -9,7 +9,7 @@ import { CortexError, Store } from '../src/store.ts';
 
 type Bundle = {
   schema_version: unknown; namespace: unknown; records: any;
-  record_hashes?: unknown; sha256: unknown;
+  record_hashes?: unknown; withdrawals?: any; withdrawal_hashes?: unknown; sha256: unknown;
 };
 
 const one = {principal: 'fixture', namespace: 'one'};
@@ -24,7 +24,11 @@ function sha(value: unknown): string {
 function reseal(bundle: Bundle): Bundle {
   const record_hashes = bundle.records.map(sha);
   const {schema_version, namespace, records} = bundle;
-  return {...bundle, record_hashes, sha256: sha({schema_version, namespace, records, record_hashes})};
+  if (schema_version !== 2) return {...bundle, record_hashes, sha256: sha({schema_version, namespace, records, record_hashes})};
+  const withdrawals = bundle.withdrawals;
+  const withdrawal_hashes = withdrawals.map(sha);
+  return {...bundle, record_hashes, withdrawal_hashes,
+    sha256: sha({schema_version, namespace, records, record_hashes, withdrawals, withdrawal_hashes})};
 }
 
 function source(scope = one): Bundle {
@@ -70,9 +74,10 @@ test('malformed manifests are INVALID_BUNDLE and leave the target empty and usab
   const clone = () => structuredClone(bundle);
   const cases: Array<[string, unknown]> = [];
 
-  // The original seal still matches with schema_version 2 because the digest
-  // is computed over the literal version 1: only the version check rejects it.
-  cases.push(['schema_version 2', {...clone(), schema_version: 2}]);
+  // The original seal does not match with schema_version 1 (the export is v2), and a v2 bundle
+  // relabelled as v1 is rejected for carrying a manifest; version 3 is not supported.
+  cases.push(['schema_version 1 on a v2 bundle', {...clone(), schema_version: 1}]);
+  cases.push(['schema_version 3', {...clone(), schema_version: 3}]);
   cases.push(['schema_version 0', {...clone(), schema_version: 0}]);
   cases.push(['schema_version "1"', {...clone(), schema_version: '1'}]);
   cases.push(['schema_version absent', (() => { const b: any = clone(); delete b.schema_version; return b; })()]);
@@ -133,6 +138,7 @@ test('malformed manifests are INVALID_BUNDLE and leave the target empty and usab
 
 test('exactly 4096 records is accepted at the boundary', t => {
   const bundle = source();
+  bundle.withdrawals = [];
   bundle.records = Array.from({length: 4096}, (_, i) => ({...bundle.records[0], id: 'r' + String(i).padStart(5, '0')}));
   const target = new Store(':memory:');
   t.after(() => target.close());
