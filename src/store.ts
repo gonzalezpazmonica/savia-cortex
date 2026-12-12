@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { appendFileSync, existsSync, readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import * as claims from './claims.ts';
 import * as fts from './fts.ts';
@@ -122,6 +123,8 @@ export class Store {
   private readonly pause?: () => void;
   private lock?: RestoreLock;
   private restoring = false;
+  // Ids withdrawn inside the open transaction; written to the side ledger just before COMMIT.
+  private pendingWithdrawn: Array<{namespace: string; id: string}> = [];
   private readonly options: StoreOptions;
   // Held for the life of the store as defence in depth: before the engines floor
   // (22.16.0) node:sqlite finalized a statement that only its iterator references
@@ -211,13 +214,17 @@ export class Store {
     // write lock is asked for; the remaining window is covered by busy_timeout.
     if (!this.lock && !this.restoring) waitForRestore(this.path, this.waitMs);
     this.db.exec('BEGIN IMMEDIATE');
+    this.pendingWithdrawn = [];
     try {
       const value = apply();
+      this.recordWithdrawn();
       this.db.exec('COMMIT');
       return value;
     } catch (error) {
       this.db.exec('ROLLBACK');
       throw error;
+    } finally {
+      this.pendingWithdrawn = [];
     }
   }
 
@@ -248,12 +255,41 @@ export class Store {
       row.recorded_at, row.text, row.withdrawn_at).lastInsertRowid;
   }
 
+  // Durable withdrawal ledger, next to the database file: append-only JSON lines {namespace,id}.
+  // A bundle exported before a withdrawal still carries the text; restore consults this ledger so the
+  // text does not come back (rule 5). It is written before COMMIT, so a failed write rolls the
+  // withdrawal back; the only residue of a failed COMMIT is a tombstone that over-redacts. It covers
+  // a restore at the same location; a restore on a machine without the file has nothing to consult.
+  // An in-memory base has no location, so it has no ledger either.
+  private ledgerPath() { return this.path === '' || this.path === ':memory:' ? undefined : this.path + '.withdrawn'; }
+
+  private recordWithdrawn() {
+    const file = this.ledgerPath();
+    if (file === undefined || this.pendingWithdrawn.length === 0) return;
+    appendFileSync(file, this.pendingWithdrawn.map(entry => JSON.stringify(entry) + '\n').join(''), {mode: 0o600});
+  }
+
+  private withdrawnIds(namespace: string): Set<string> {
+    const ids = new Set<string>();
+    const file = this.ledgerPath();
+    if (file === undefined || !existsSync(file)) return ids;
+    for (const line of readFileSync(file, 'utf8').split('\n')) {
+      if (!line) continue;
+      let entry: unknown;
+      try { entry = JSON.parse(line); } catch { throw new CortexError('UNAVAILABLE'); }
+      const {namespace: ns, id} = object(entry);
+      if (ns === namespace && typeof id === 'string') ids.add(id);
+    }
+    return ids;
+  }
+
   // SC-006 revocation: the text is erased and unindexed in the caller's transaction.
   private withdrawRecord(namespace: string, id: string, rowid: number) {
     fts.unindexRecord(this.db, fts.ensureIndex(this.db, namespace), rowid);
     this.db.prepare(`
       UPDATE records SET version=2, text=NULL, withdrawn_at=? WHERE namespace=? AND id=?
     `).run(new Date().toISOString(), namespace, id);
+    this.pendingWithdrawn.push({namespace, id});
   }
 
   // Rule 5 at recomputation: whatever still derives from a withdrawn source, past the bound of the
@@ -566,7 +602,12 @@ export class Store {
           this.db.prepare('SELECT 1 FROM receipts LIMIT 1').get()) {
         throw new CortexError('TARGET_NOT_EMPTY');
       }
-      for (const record of records) this.insert(namespace, record);
+      const withdrawn = this.withdrawnIds(namespace);
+      const now = new Date().toISOString();
+      for (const record of records) {
+        this.insert(namespace, record.version === 1 && withdrawn.has(record.id) ?
+          {...record, version: 2, text: null, withdrawn_at: now} : record);
+      }
       fts.rebuild(this.db, namespace);
       this.pause?.();
       return {restored: records.length};
