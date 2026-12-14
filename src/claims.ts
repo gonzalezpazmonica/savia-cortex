@@ -141,19 +141,33 @@ export function refsOf(db: DatabaseSync, namespace: string, claim: string,
   return rows.map(r => (r.version === 1 && hidden.has(r.record_id) ? {...r, version: 2} : r));
 }
 
-// The group of a reference: its own, else the group of the source it declares, else unknown.
-// A group label survives the withdrawal of the source that stated it. Chains are bounded; a
-// cycle or a missing origin is unknown.
+// The group of a reference: the group of the source it derives from (resolved first, up the chain to
+// the root that states one), else its own, else unknown. A source that derives from another is a copy
+// of it and counts in its group whatever it declares, so a conflicting stored label never adds a group.
+// A group label survives the withdrawal of the source that stated it. A cycle or a missing origin ends
+// the chain.
 export function groupOf(refs: Ref[], ref: Ref): string | null {
   const byRecord = new Map(refs.map(r => [r.record_id, r]));
   const seen = new Set<string>();
-  let current: Ref | undefined = ref;
-  while (current && !seen.has(current.record_id)) {
-    if (current.group_id !== null) return current.group_id;
+  const chain: Ref[] = [];
+  for (let current: Ref | undefined = ref; current && !seen.has(current.record_id);
+    current = current.derived_from === null ? undefined : byRecord.get(current.derived_from)) {
     seen.add(current.record_id);
-    current = current.derived_from === null ? undefined : byRecord.get(current.derived_from);
+    chain.unshift(current);
   }
+  for (const link of chain) if (link.group_id !== null) return link.group_id;
   return null;
+}
+
+// True when a reference states a group different from the one its origin resolves to. Refused when
+// written (claim_add, claim_group), so a claim never holds two groups for one copy.
+export function groupConflict(refs: Ref[]): boolean {
+  const byRecord = new Map(refs.map(r => [r.record_id, r]));
+  return refs.some(ref => {
+    const origin = ref.derived_from === null ? undefined : byRecord.get(ref.derived_from);
+    const group = origin === undefined ? null : groupOf(refs, origin);
+    return ref.group_id !== null && group !== null && ref.group_id !== group;
+  });
 }
 
 // Rule 5: a reference is cut when its source or any source up its `derived_from` chain is withdrawn.
@@ -299,6 +313,9 @@ export function view(db: DatabaseSync, namespace: string, claim: string, which: 
         JOIN records rec ON rec.namespace=w.namespace AND rec.id=w.reason_record_id AND rec.version=1
         WHERE w.namespace=? ORDER BY w.recorded_at, w.reason_record_id
       `).all(claim, namespace).map(r => ({reason_record_id: String(r.record_id), recorded_at: String(r.recorded_at)}));
+      // The reason is a record like any other: once the visibility rule hides it, it is not named.
+      const hiddenReasons = reasons.length > 0 ? derivedFromWithdrawn(db, namespace) : new Set<string>();
+      const named = reasons.filter(r => !hiddenReasons.has(r.reason_record_id));
       const byGroup = new Map<string, string[]>();
       for (const s of support) if (s.group !== null) byGroup.set(s.group, [...(byGroup.get(s.group) ?? []), s.record_id]);
       const missing = Math.max(0, Number(row.threshold) - ev.groups.length);
@@ -308,7 +325,7 @@ export function view(db: DatabaseSync, namespace: string, claim: string, which: 
         groups: [...byGroup].sort(([a], [b]) => (a < b ? -1 : 1)).map(([group, ids]) => ({group, sources: ids})),
         unknown_independence: ev.unknown,
         contradiction: contradiction.map(strip),
-        withdrawal_reasons: reasons,
+        withdrawal_reasons: named,
         rule: ev.state === 'current' ? 'valid groups meet the threshold'
           : ev.state === 'stale' ? 'valid groups are below the threshold; the claim is withheld as a conclusion'
             : 'no valid support remains; the system abstains',

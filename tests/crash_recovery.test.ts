@@ -30,6 +30,9 @@ import { writeSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 const spec = JSON.parse(process.env.CORTEX_CRASH_SPEC);
 const { Store } = await import(spec.store);
+// The store is opened first: creating a new base's schema is one transaction of its own, and the kill
+// belongs to the COMMIT of the operation under test, not to the one that creates the schema.
+const store = new Store(spec.database);
 const exec = DatabaseSync.prototype.exec;
 DatabaseSync.prototype.exec = function (sql) {
   if (sql.trim() === 'COMMIT') {
@@ -45,7 +48,6 @@ DatabaseSync.prototype.exec = function (sql) {
   }
   return exec.call(this, sql);
 };
-const store = new Store(spec.database);
 const result = store.execute(spec.scope, spec.operation, spec.input);
 writeSync(1, JSON.stringify({completed: result}) + '\\n');
 `;

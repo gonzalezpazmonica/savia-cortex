@@ -163,11 +163,10 @@ export class Store {
     this.db.exec(`PRAGMA busy_timeout = ${Math.trunc(busyTimeoutMs)}`);
     try {
       fts.assertFts5(this.db, cause => new CortexError('UNAVAILABLE', undefined, cause));
-      // Before anything is served or any table is created: an SC-007 install that lost a table is
-      // refused, never read as "no claims" nor repaired with an empty table (rule 5 would stop applying).
-      const broken = claims.schemaProblem(this.db);
-      if (broken !== undefined) throw new CortexError('UNAVAILABLE', broken);
       if (readOnly) {
+        // Before anything is served: an SC-007 install that lost a table is refused, never read as "no claims".
+        const broken = claims.schemaProblem(this.db);
+        if (broken !== undefined) throw new CortexError('UNAVAILABLE', broken);
         this.db.prepare('SELECT namespace,id,version,source_ref,observed_at,recorded_at,text,withdrawn_at FROM records LIMIT 0');
         return;
       }
@@ -176,6 +175,40 @@ export class Store {
       this.lock?.release();
       throw error;
     }
+    // One transaction for the check and the creation: a process that opens the same new base meanwhile
+    // waits for the write lock and then sees the whole schema, never half of it. An install that lost a
+    // claim table is refused here, before any table is created, so it is never repaired with an empty
+    // one (rule 5 would stop applying).
+    try {
+      this.db.exec('BEGIN IMMEDIATE');
+      const broken = claims.schemaProblem(this.db);
+      if (broken !== undefined) throw new CortexError('UNAVAILABLE', broken);
+      this.createSchema();
+      this.db.exec('COMMIT');
+    } catch (error) {
+      try { this.db.exec('ROLLBACK'); } catch { /* no transaction was open */ }
+      this.db.close();
+      this.lock?.release();
+      throw error; // raw, as the unwrapped CREATE statements threw it (the CLI names its cause)
+    }
+    try {
+      fts.createSchema(this.db);
+      // A base written without indexes (the preview schema, or an index dropped by hand)
+      // gets them rebuilt from records before any command runs. Nothing is written otherwise.
+      const missing = fts.missingIndexes(this.db);
+      if (missing.length > 0) {
+        this.transaction(() => {
+          for (const namespace of missing) fts.rebuild(this.db, namespace);
+        });
+      }
+    } catch (error) {
+      this.db.close();
+      this.lock?.release();
+      throw error instanceof CortexError ? error : new CortexError('UNAVAILABLE', undefined, error);
+    }
+  }
+
+  private createSchema() {
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS records (
         namespace TEXT NOT NULL, id TEXT NOT NULL, version INTEGER NOT NULL,
@@ -192,21 +225,6 @@ export class Store {
     `);
     if (Number(this.db.prepare('PRAGMA user_version').get()!.user_version) < claims.SCHEMA_VERSION) {
       this.db.exec(`PRAGMA user_version = ${claims.SCHEMA_VERSION}`);
-    }
-    try {
-      fts.createSchema(this.db);
-      // A base written without indexes (the preview schema, or an index dropped by hand)
-      // gets them rebuilt from records before any command runs. Nothing is written otherwise.
-      const missing = fts.missingIndexes(this.db);
-      if (missing.length > 0) {
-        this.transaction(() => {
-          for (const namespace of missing) fts.rebuild(this.db, namespace);
-        });
-      }
-    } catch (error) {
-      this.db.close();
-      this.lock?.release();
-      throw error instanceof CortexError ? error : new CortexError('UNAVAILABLE', undefined, error);
     }
   }
 
@@ -328,6 +346,11 @@ export class Store {
       const row = this.db.prepare('SELECT version FROM records WHERE namespace=? AND id=?').get(namespace, record_id);
       if (!row) throw new CortexError('NOT_FOUND');
       if (row.version !== 1) throw new CortexError('ALREADY_REVOKED');
+      // The record cited as the reason of a withdrawal is not evidence: it cannot become support or
+      // contradiction afterwards (the explanation would then name a record the rules may hide).
+      if (this.db.prepare('SELECT 1 FROM withdrawals WHERE namespace=? AND reason_record_id=?').get(namespace, record_id)) {
+        throw new CortexError('INVALID_INPUT');
+      }
       return {
         record_id, kind,
         group_id: ref.group === undefined ? null : bounded(ref.group, 128),
@@ -351,7 +374,15 @@ export class Store {
         const id = bounded(data.claim_id, 128);
         const which = bounded(data.view, 32);
         if (!['status', 'context', 'explanation', 'citations'].includes(which)) throw new CortexError('INVALID_INPUT');
-        const served = claims.hasClaims(this.db) ? claims.view(this.db, namespace, id, which, this.options.betweenViewReads) : undefined;
+        // One read transaction: the view reads support, sources and reasons from the same snapshot, so a
+        // withdrawal committed by another connection cannot land between its reads.
+        this.db.exec('BEGIN');
+        let served;
+        try {
+          served = claims.hasClaims(this.db) ? claims.view(this.db, namespace, id, which, this.options.betweenViewReads) : undefined;
+        } finally {
+          this.db.exec('COMMIT');
+        }
         if (!served) throw new CortexError('NOT_FOUND');
         return served;
       }
@@ -368,7 +399,7 @@ export class Store {
             ...this.claimRefs(namespace, data.contradiction, 'contradiction')];
           const names = new Set(refs.map(ref => ref.record_id));
           // One role per source, and a declared origin must be a source of the same claim.
-          if (names.size !== refs.length ||
+          if (names.size !== refs.length || claims.groupConflict(refs) ||
               refs.some(ref => ref.derived_from !== null && (ref.derived_from === ref.record_id || !names.has(ref.derived_from)))) {
             throw new CortexError('INVALID_INPUT');
           }
@@ -406,6 +437,8 @@ export class Store {
           const done = this.db.prepare('UPDATE claim_refs SET group_id=? WHERE namespace=? AND claim_id=? AND record_id=?')
             .run(group, namespace, id, record);
           if (done.changes === 0) throw new CortexError('NOT_FOUND');
+          // A copy counts in its origin's group: a label that disagrees with it (either way) is refused.
+          if (claims.groupConflict(claims.refsOf(this.db, namespace, id))) throw new CortexError('INVALID_INPUT');
           claims.recomputeClaim(this.db, namespace, id, threshold);
           return {record_id: id, version: 1, receipt: randomUUID()};
         });
