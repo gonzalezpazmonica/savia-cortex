@@ -99,6 +99,21 @@ export function hiddenRow(db: DatabaseSync): {sql: string; bind: (namespace: str
     {sql: '(withdrawn_at IS NOT NULL OR version<>1)', bind: () => []};
 }
 
+// The same cut set, with the date of the withdrawal that put each id in it: the `withdrawn_at` stored
+// on the withdrawn source it derives from (earliest when several). A read of a hidden record shows this
+// date, so it is the same on every read until the withdrawal settles.
+export function hiddenSince(db: DatabaseSync, namespace: string): Map<string, string> {
+  const rows = db.prepare(`
+    WITH RECURSIVE hidden(id, at) AS (
+      SELECT c.record_id, o.withdrawn_at FROM claim_refs c
+      JOIN records o ON o.namespace=c.namespace AND o.id=c.derived_from
+      WHERE c.namespace=? AND o.version<>1
+      UNION
+      SELECT c.record_id, h.at FROM claim_refs c JOIN hidden h ON c.derived_from=h.id WHERE c.namespace=?
+    ) SELECT id, MIN(at) AS at FROM hidden GROUP BY id`).all(namespace, namespace);
+  return new Map(rows.map(r => [String(r.id), r.at === null ? '' : String(r.at)]));
+}
+
 export function derivedFromWithdrawn(db: DatabaseSync, namespace: string): Set<string> {
   return new Set(db.prepare(DERIVED_FROM_WITHDRAWN).all(namespace, namespace).map(r => String(r.id)));
 }

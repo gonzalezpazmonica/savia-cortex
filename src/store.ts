@@ -86,9 +86,14 @@ export function scopeFrom(value: unknown): Scope {
 // `hidden`) is shown as withdrawn, without its text, whether or not the withdrawal has been settled.
 // A row already stored as withdrawn is left as stored: export re-validates it and fails closed if its
 // text survived, while `get` never serves text of a hidden row.
-function redact(row: RecordRow & {hidden: number}, keepStored = false): RecordRow {
+// The withdrawal date of a hidden live row is the persisted one of the withdrawal that caused it
+// (`since`), so two reads with no write in between return the same bytes.
+function redact(row: RecordRow & {hidden: number}, keepStored = false,
+  since: (id: string) => string | undefined = () => undefined): RecordRow {
   const {hidden, ...record} = row;
-  if (hidden && record.version === 1) return {...record, version: 2, text: null, withdrawn_at: new Date().toISOString()};
+  if (hidden && record.version === 1) {
+    return {...record, version: 2, text: null, withdrawn_at: since(record.id) || record.recorded_at};
+  }
   return hidden && !keepStored ? {...record, text: null} : record;
 }
 
@@ -318,15 +323,20 @@ export class Store {
       `rowid IN (SELECT rowid FROM ${table} WHERE ${table} MATCH ?) AND` : '';
     const params = table && fts.indexable(query) ? [fts.phrase(query)] : [];
     const started = performance.now();
+    const rule = claims.hiddenRow(this.db);
     if (budget) {
       // Rows the search would examine, counted up to cap+1 so the count itself is bounded.
-      const examined = this.db.prepare(table && fts.indexable(query) ?
-        `SELECT count(*) AS n FROM (SELECT rowid FROM ${table} WHERE ${table} MATCH ? LIMIT ?)` :
+      // Candidates the visibility rule hides are not counted: otherwise a term shared by hidden
+      // records would answer WORK_CAP_EXCEEDED where an absent term answers nothing, and the
+      // difference would tell the reader that hidden text contains the term.
+      const indexed = table && fts.indexable(query);
+      const examined = this.db.prepare(indexed ?
+        `SELECT count(*) AS n FROM (SELECT rowid FROM records
+          WHERE rowid IN (SELECT rowid FROM ${table} WHERE ${table} MATCH ?) AND namespace=? AND NOT ${rule.sql} LIMIT ?)` :
         'SELECT count(*) AS n FROM (SELECT 1 FROM records WHERE namespace=? LIMIT ?)')
-        .get(...(table && fts.indexable(query) ? params : [namespace]), budget.workCap + 1);
+        .get(...(indexed ? [...params, namespace, ...rule.bind(namespace)] : [namespace]), budget.workCap + 1);
       if (Number(examined?.n) > budget.workCap) throw new CortexError('WORK_CAP_EXCEEDED');
     }
-    const rule = claims.hiddenRow(this.db);
     const rows = this.db.prepare(`
       SELECT id AS record_id, version, source_ref, observed_at FROM records
       WHERE ${candidates} namespace=? AND text IS NOT NULL AND instr(lower(text),lower(?))>0 AND NOT ${rule.sql}
@@ -533,7 +543,8 @@ export class Store {
           FROM records WHERE namespace=? AND id=?
         `).get(...rule.bind(namespace), namespace, id) as (RecordRow & {hidden: number}) | undefined;
         if (!row) throw new CortexError('NOT_FOUND');
-        const shown = redact(row);
+        const since = row.hidden && row.version === 1 ? claims.hiddenSince(this.db, namespace) : new Map<string, string>();
+        const shown = redact(row, false, id => since.get(id));
         return {record_id: shown.id, version: shown.version, source_ref: shown.source_ref, observed_at: shown.observed_at,
           recorded_at: shown.recorded_at, text: shown.text, withdrawn_at: shown.withdrawn_at};
       }
@@ -557,12 +568,13 @@ export class Store {
         const records: RecordRow[] = [];
         let bytes = 0;
         const rule = claims.hiddenRow(this.db);
+        const since = claims.hasClaims(this.db) ? claims.hiddenSince(this.db, namespace) : new Map<string, string>();
         const rows = this.db.prepare(`
           SELECT id,version,source_ref,observed_at,recorded_at,text,withdrawn_at,${rule.sql} AS hidden
           FROM records WHERE namespace=? ORDER BY id LIMIT ?
         `).iterate(...rule.bind(namespace), namespace, MAX_BUNDLE_RECORDS + 1) as Iterable<RecordRow & {hidden: number}>;
         for (const row of rows) {
-          const record = validateRecord(redact(row, true));
+          const record = validateRecord(redact(row, true, id => since.get(id)));
           bytes += Buffer.byteLength(JSON.stringify(record), 'utf8');
           if (records.length === MAX_BUNDLE_RECORDS || bytes > MAX_BUNDLE_BYTES) {
             throw new CortexError('LIMIT_EXCEEDED');
