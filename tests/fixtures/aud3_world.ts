@@ -50,7 +50,7 @@ export class World {
     return this.run('withdraw', {idempotency_key: key(), reason_record_id: reason, ...target});
   }
   reopen(options?: Dict, readOnly = false) {
-    this.store.close();
+    try { this.store.close(); } catch { /* already closed */ }
     this.store = new Store(this.path, readOnly, undefined, undefined, options as never);
   }
 }
