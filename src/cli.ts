@@ -47,15 +47,23 @@ async function main() {
   try {
     const store = new Store(databasePath, false, undefined, undefined,
       {exclusive: command === 'restore', restoreWaitMs: restoreWaitFromEnv()});
+    let result: unknown;
     try {
-      process.stdout.write(JSON.stringify(store.execute(scope, command, input)) + '\n');
+      result = store.execute(scope, command, input);
     } finally {
       store.close();
     }
     // Only once the restore has validated and applied: a rejected restore changes nothing, so
-    // it must not end any proposal. If this step fails the restore stands, and the command
-    // still exits with an error.
-    proposals?.invalidateNamespace(scope.namespace);
+    // it must not end any proposal. If this step fails the restore stands and the command exits with
+    // an error that says so; the result line is printed only after the proposals really ended, so a
+    // success is never shown for a half-finished restore.
+    try {
+      proposals?.invalidateNamespace(scope.namespace);
+    } catch (error) {
+      throw new CortexError('UNAVAILABLE', 'the restore was applied but the pending proposals of the namespace were not ended; ' +
+        'they may refer to versions that no longer exist, so reject them before relying on them', error);
+    }
+    process.stdout.write(JSON.stringify(result) + '\n');
   } finally {
     proposals?.close();
   }
