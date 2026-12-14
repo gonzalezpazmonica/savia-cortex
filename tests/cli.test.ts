@@ -68,3 +68,60 @@ test('P1-4: control: plain paths still restore and end the proposals', () => {
   assert.equal(result.status, 0, result.stderr);
   assert.equal(result.stdout, '{"restored":0}\n');
 });
+
+// ---- P2-5: a restore never prints success before the proposals were really ended ------------
+
+function bundleOf(box: ReturnType<typeof sandbox>): unknown {
+  const source = join(box.dir, 'source.db');
+  const seed = cli('observe', box.scope, source, {source_ref: 's', observed_at: '2026-12-09T09:00:00Z', text: 'seed', idempotency_key: 'k'});
+  assert.equal(seed.status, 0, seed.stderr);
+  return JSON.parse(cli('export', box.scope, source, {}).stdout);
+}
+const proposal = {
+  text: 'synthetic observation', provenance: {source_ref: 'fixture:doc', observed_at: '2026-12-09T09:00:00Z'},
+  idempotency_key: 'p1', expected_version: 0,
+};
+
+test('P2-5: when the proposal store is busy the restore stands, no success line is printed and the error says what is left', () => {
+  const box = sandbox();
+  const bundle = bundleOf(box);
+  const store = new ProposalStore(box.proposals, {mainPath: box.main});
+  const made = store.create(alice, 'observe', proposal) as {proposal_id: string};
+  store.close();
+  const holder = new DatabaseSync(box.proposals);
+  holder.exec('BEGIN IMMEDIATE');
+  let result;
+  try {
+    result = cli('restore', box.scope, box.main, bundle, {CORTEX_PROPOSALS_DB: box.proposals});
+  } finally {
+    holder.exec('ROLLBACK');
+    holder.close();
+  }
+  assert.equal(result.status, 1);
+  assert.equal(result.stdout, '', 'a success line was printed although the proposals were not ended');
+  const error = JSON.parse(result.stderr.trim().split('\n')[0]);
+  assert.equal(error.error, 'UNAVAILABLE');
+  assert.match(String(error.detail), /restore was applied/);
+  assert.match(String(error.detail), /proposals/);
+  // The restore stands and the proposal is still pending: the operator was told, not misled.
+  const main = new DatabaseSync(box.main, {readOnly: true});
+  assert.equal(Number(main.prepare('SELECT COUNT(*) AS n FROM records').get()!.n), 1);
+  main.close();
+  const after = new ProposalStore(box.proposals, {mainPath: box.main});
+  assert.equal(after.show(made.proposal_id).state, 'PENDING');
+  after.close();
+});
+
+test('P2-5: control: with the proposal store free the restore prints its result once the proposals ended', () => {
+  const box = sandbox();
+  const bundle = bundleOf(box);
+  const store = new ProposalStore(box.proposals, {mainPath: box.main});
+  const made = store.create(alice, 'observe', proposal) as {proposal_id: string};
+  store.close();
+  const result = cli('restore', box.scope, box.main, bundle, {CORTEX_PROPOSALS_DB: box.proposals});
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout, '{"restored":1}\n');
+  const after = new ProposalStore(box.proposals, {mainPath: box.main});
+  assert.equal(after.show(made.proposal_id).state, 'FAILED');
+  after.close();
+});
