@@ -56,6 +56,23 @@ export const SCHEMA = `
   ) STRICT;
 `;
 
+// The base carries this `user_version` once the SC-007 tables exist. It tells a base written before
+// the slice (no tables, version 0: reads see no claims) from one that lost them (version set: rule 5
+// would silently stop applying).
+export const SCHEMA_VERSION = 1;
+const TABLES = ['claims', 'claim_refs', 'statement_sources', 'withdrawals', 'withdrawal_sources'];
+
+// Why the SC-007 schema cannot be trusted, or undefined when it is whole or was never created.
+// Checked before anything is served and before any table is created, and fails closed.
+export function schemaProblem(db: DatabaseSync): string | undefined {
+  const present = db.prepare(`SELECT COUNT(*) AS n FROM sqlite_schema WHERE type='table' AND name IN (${TABLES.map(() => '?').join(',')})`)
+    .get(...TABLES)!.n as number;
+  if (present === TABLES.length) return undefined;
+  if (present > 0) return 'SC-007 schema incomplete: a claim table is missing';
+  const version = Number(db.prepare('PRAGMA user_version').get()!.user_version);
+  return version >= SCHEMA_VERSION ? 'SC-007 schema missing: the claim tables were removed' : undefined;
+}
+
 export function hasClaims(db: DatabaseSync): boolean {
   return db.prepare("SELECT COUNT(*) AS n FROM sqlite_schema WHERE type='table' AND name IN ('claims','statement_sources')")
     .get()!.n === 2;

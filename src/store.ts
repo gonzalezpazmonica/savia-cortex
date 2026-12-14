@@ -161,6 +161,10 @@ export class Store {
     this.db.exec(`PRAGMA busy_timeout = ${Math.trunc(busyTimeoutMs)}`);
     try {
       fts.assertFts5(this.db, cause => new CortexError('UNAVAILABLE', undefined, cause));
+      // Before anything is served or any table is created: an SC-007 install that lost a table is
+      // refused, never read as "no claims" nor repaired with an empty table (rule 5 would stop applying).
+      const broken = claims.schemaProblem(this.db);
+      if (broken !== undefined) throw new CortexError('UNAVAILABLE', broken);
       if (readOnly) {
         this.db.prepare('SELECT namespace,id,version,source_ref,observed_at,recorded_at,text,withdrawn_at FROM records LIMIT 0');
         return;
@@ -184,6 +188,9 @@ export class Store {
       ) STRICT;
       ${claims.SCHEMA}
     `);
+    if (Number(this.db.prepare('PRAGMA user_version').get()!.user_version) < claims.SCHEMA_VERSION) {
+      this.db.exec(`PRAGMA user_version = ${claims.SCHEMA_VERSION}`);
+    }
     try {
       fts.createSchema(this.db);
       // A base written without indexes (the preview schema, or an index dropped by hand)
