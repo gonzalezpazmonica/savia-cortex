@@ -236,7 +236,7 @@ export function groupMembers(db: DatabaseSync, namespace: string, group: string,
 type Source = {record_id: string; source_ref: string; observed_at: string; text: string | null; group: string | null};
 
 // Every view starts from valid sources only (rule 5): a withdrawn source has no text and no id here.
-export function view(db: DatabaseSync, namespace: string, claim: string, which: string) {
+export function view(db: DatabaseSync, namespace: string, claim: string, which: string, between?: () => void) {
   const row = db.prepare('SELECT statement, threshold, state, pending FROM claims WHERE namespace=? AND id=?')
     .get(namespace, claim);
   if (!row) return undefined;
@@ -244,6 +244,7 @@ export function view(db: DatabaseSync, namespace: string, claim: string, which: 
   if (row.pending === 1) return {claim_id: claim, state: 'denied'};
   const refs = refsOf(db, namespace, claim);
   const ev = evaluate(refs, Number(row.threshold));
+  between?.();
   const rule = hiddenRow(db);
   const text = db.prepare(`SELECT source_ref, observed_at, CASE WHEN ${rule.sql} THEN NULL ELSE text END AS text
     FROM records WHERE namespace=? AND id=?`);

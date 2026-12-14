@@ -123,6 +123,8 @@ export type StoreOptions = {
   // withdrawal and its recomputation: a throw there is a deterministic interruption.
   afterWithdrawalRecorded?: () => void;
   traversalBound?: number;
+  // Test seam: called by a claim view between evaluating its support and reading its sources.
+  betweenViewReads?: () => void;
 };
 
 export class Store {
@@ -349,7 +351,7 @@ export class Store {
         const id = bounded(data.claim_id, 128);
         const which = bounded(data.view, 32);
         if (!['status', 'context', 'explanation', 'citations'].includes(which)) throw new CortexError('INVALID_INPUT');
-        const served = claims.hasClaims(this.db) ? claims.view(this.db, namespace, id, which) : undefined;
+        const served = claims.hasClaims(this.db) ? claims.view(this.db, namespace, id, which, this.options.betweenViewReads) : undefined;
         if (!served) throw new CortexError('NOT_FOUND');
         return served;
       }
