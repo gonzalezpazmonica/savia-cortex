@@ -62,6 +62,17 @@ export function timestamp(value: unknown): string {
   return canonical;
 }
 
+// Unicode White_Space at the ends of a text (JS `\s` lacks U+0085).
+const OUTER_SPACE = /^[\s\u0085]+|[\s\u0085]+$/gu;
+
+// The statement/source comparison key: NFC, outer Unicode whitespace removed, then full case
+// folding. JS has no fold primitive; upper-then-lower expands what folding expands (ß to ss,
+// final sigma) and is normalised again because case mapping can denormalise. It can only match
+// more texts than folding does, which for a withdrawal rule means withholding more, never less.
+export function foldStatement(value: string): string {
+  return value.normalize('NFC').replace(OUTER_SPACE, '').toUpperCase().toLowerCase().normalize('NFC');
+}
+
 function sha(value: unknown): string {
   return createHash('sha256').update(JSON.stringify(value)).digest('hex');
 }
@@ -360,11 +371,10 @@ export class Store {
           }
           // Compared in JS: SQLite folds only ASCII case and trims only ASCII blanks. Sources already
           // derived from a withdrawn one are not valid sources.
-          const fold = (value: string) => value.normalize('NFC').trim().toLowerCase();
-          const wanted = fold(statement);
+          const wanted = foldStatement(statement);
           const hidden = claims.hasClaims(this.db) ? claims.derivedFromWithdrawn(this.db, namespace) : new Set<string>();
           for (const row of this.db.prepare('SELECT id, text FROM records WHERE namespace=? AND version=1').iterate(namespace)) {
-            if (!hidden.has(String(row.id)) && fold(String(row.text)) === wanted) derived.add(String(row.id));
+            if (!hidden.has(String(row.id)) && foldStatement(String(row.text)) === wanted) derived.add(String(row.id));
           }
           const count = this.db.prepare('SELECT COUNT(*) AS n FROM claims WHERE namespace=?').get(namespace)!;
           if (Number(count.n) >= claims.MAX_CLAIMS) throw new CortexError('LIMIT_EXCEEDED');
