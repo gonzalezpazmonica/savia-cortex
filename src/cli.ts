@@ -1,5 +1,5 @@
 import { isExpired, loadIdentity } from './identity.ts';
-import { ProposalStore } from './proposal_store.ts';
+import { ProposalStore, refuseUriPath } from './proposal_store.ts';
 import { CortexError, MAX_BUNDLE_BYTES, Store } from './store.ts';
 
 const operations = ['observe', 'search', 'revoke', 'export', 'restore'] as const;
@@ -41,6 +41,7 @@ async function main() {
   // SC-008: a restore invalidates the pending proposals of the namespace. The proposal store is
   // only touched when the operator names it, and it is opened before the main database so that
   // a path that is the main database is refused before anything is created.
+  refuseUriPath(databasePath);
   const proposalsPath = command === 'restore' ? process.env.CORTEX_PROPOSALS_DB : undefined;
   const proposals = proposalsPath ? new ProposalStore(proposalsPath, {mainPath: databasePath}) : undefined;
   try {

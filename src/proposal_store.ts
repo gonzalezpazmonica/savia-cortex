@@ -76,6 +76,12 @@ function finalTarget(path: string): string {
   throw new CortexError('INVALID_INPUT', 'proposal store path has too many links');
 }
 
+// An SQLite URI (`file:`) names a database the path checks and the restore lock cannot resolve
+// (it can alias another path), so it is refused for both databases until they share a resolution.
+export function refuseUriPath(path: string) {
+  if (/^file:/i.test(path)) throw new CortexError('INVALID_INPUT', 'SQLite URI paths are not accepted; use a file path');
+}
+
 function refuseMainDatabase(proposals: string, main: string) {
   const target = finalTarget(proposals);
   const mainTarget = finalTarget(main);
@@ -204,6 +210,8 @@ export class ProposalStore {
     if (typeof path !== 'string' || !path || typeof options.mainPath !== 'string' || !options.mainPath) {
       throw new CortexError('INVALID_INPUT');
     }
+    refuseUriPath(path);
+    refuseUriPath(options.mainPath);
     // Everything above this line runs before the proposal file exists.
     refuseMainDatabase(path, options.mainPath);
     const fd = openChecked(path, options.mainPath);
