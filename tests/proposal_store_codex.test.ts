@@ -148,7 +148,7 @@ test('two processes opening the store concurrently create one idempotent proposa
     for (const worker of workers) worker.postMessage('go');
     const outcomes = await Promise.all(workers.map(worker => once(worker, 'message')));
     const receipts = outcomes.map(([message]) => (message as { receipt?: unknown; error?: unknown }).receipt);
-    assert.deepStrictEqual(receipts[0], receipts[1]);
+    assert.equal(receipts[0], receipts[1]);
     assert.ok(receipts[0]);
     const check = open(f.proposalPath, f.mainPath);
     try { assert.equal(check.list().length, 1); } finally { check.close(); }
