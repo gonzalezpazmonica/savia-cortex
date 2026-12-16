@@ -290,7 +290,13 @@ export class Store {
 
   private readLedger(file: string, strict: boolean): Array<{namespace: string; id: string}> {
     const out: Array<{namespace: string; id: string}> = [];
-    for (const line of readFileSync(file, 'utf8').split('\n')) {
+    let content: string;
+    try { content = readFileSync(file, 'utf8'); } catch (error) {
+      // Strict readers (restore) fail closed with the contract's error, not a raw EACCES/EISDIR.
+      if (strict) throw new CortexError('UNAVAILABLE');
+      throw error;
+    }
+    for (const line of content.split('\n')) {
       if (!line) continue;
       try {
         const {namespace, id} = object(JSON.parse(line));
