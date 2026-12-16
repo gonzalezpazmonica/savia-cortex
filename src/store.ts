@@ -38,13 +38,13 @@ export function object(value: unknown): Dict {
   return value as Dict;
 }
 
-function bounded(value: unknown, size: number): string {
+export function bounded(value: unknown, size: number): string {
   if (typeof value !== 'string' || !value.trim() || !value.isWellFormed() || value.includes('\0') ||
       Buffer.byteLength(value, 'utf8') > size) throw new CortexError('INVALID_INPUT');
   return value;
 }
 
-function integer(value: unknown, min: number, max: number): number {
+export function integer(value: unknown, min: number, max: number): number {
   if (typeof value !== 'number' || !Number.isSafeInteger(value) ||
       value < min || value > max) throw new CortexError('INVALID_INPUT');
   return value;
