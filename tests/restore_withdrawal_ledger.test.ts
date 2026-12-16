@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
@@ -192,8 +192,74 @@ test('P2: a mirror that cannot be read does not stop the Store from opening', ()
   mkdirSync(join(mirrors, mine));
   store = new Store(other);
   try {
-    assert.equal((store.execute(scope, 'search', {query: 'unreadmirror', limit: 5}) as {hits: unknown[]}).hits.length, 0);
+    // r1 P2-5: the old assertion searched a word this base never held, so it was 0 whatever happened.
+    // The Store must work: write a record and find it again.
+    observe(store, 'w', 'unreadmirrorword text');
+    assert.equal((store.execute(scope, 'search', {query: 'unreadmirrorword', limit: 5}) as {hits: unknown[]}).hits.length, 1);
   } finally { store.close(); }
+});
+
+test('P2-5: a mirror with mode 000 does not stop the Store from opening', { skip: process.getuid?.() === 0 }, () => {
+  const saved = process.env.CORTEX_STATE_DIR;
+  const state = mkdtempSync(join(tmpdir(), 'cortex-mode0-'));
+  dirs.push(state);
+  process.env.CORTEX_STATE_DIR = state;
+  const mirrors = join(state, 'withdrawn');
+  try {
+    const path = fresh();
+    let store = new Store(path);
+    const id = observe(store, 'a', 'modezero secret');
+    store.execute(scope, 'revoke', {idempotency_key: 'r', record_id: id, expected_version: 1, reason: 'x'});
+    store.close();
+    const files = readdirSync(mirrors).map(name => join(mirrors, name));
+    assert.equal(files.length, 1);
+    chmodSync(files[0], 0o000);
+    try {
+      store = new Store(path);
+      try { assert.equal((store.execute(scope, 'get', {record_id: id}) as Record<string, unknown>).text, null); } finally { store.close(); }
+    } finally { chmodSync(files[0], 0o600); }
+  } finally { process.env.CORTEX_STATE_DIR = saved; }
+});
+
+test('r1 P2-2: opening a base with no withdrawals leaves no mirror behind', () => {
+  const saved = process.env.CORTEX_STATE_DIR;
+  const state = mkdtempSync(join(tmpdir(), 'cortex-nomirror-'));
+  dirs.push(state);
+  process.env.CORTEX_STATE_DIR = state;
+  try {
+    const path = fresh();
+    new Store(path).close();
+    const store = new Store(path);
+    observe(store, 'a', 'nothing withdrawn');
+    store.close();
+    assert.deepEqual(existsSync(join(state, 'withdrawn')) ? readdirSync(join(state, 'withdrawn')) : [], []);
+    // the sibling ledger still exists, because withdrawnIds requires it
+    assert.ok(existsSync(path + '.withdrawn'));
+  } finally { process.env.CORTEX_STATE_DIR = saved; }
+});
+
+test('r1 P3: an empty CORTEX_STATE_DIR is treated as unset, not as the working directory', () => {
+  const saved = process.env.CORTEX_STATE_DIR;
+  const home = mkdtempSync(join(tmpdir(), 'cortex-emptystate-'));
+  dirs.push(home);
+  const cwd = process.cwd();
+  process.env.CORTEX_STATE_DIR = '';
+  const savedXdg = process.env.XDG_STATE_HOME;
+  process.env.XDG_STATE_HOME = home;
+  process.chdir(home);
+  try {
+    const path = fresh();
+    let store = new Store(path);
+    const id = observe(store, 'a', 'emptydirword secret');
+    store.execute(scope, 'revoke', {idempotency_key: 'r', record_id: id, expected_version: 1, reason: 'x'});
+    store.close();
+    assert.equal(existsSync(join(home, 'withdrawn')), false, 'nothing is written relative to the cwd');
+    assert.equal(readdirSync(join(home, 'savia-cortex', 'withdrawn')).length, 1);
+  } finally {
+    process.chdir(cwd);
+    process.env.CORTEX_STATE_DIR = saved;
+    if (savedXdg === undefined) delete process.env.XDG_STATE_HOME; else process.env.XDG_STATE_HOME = savedXdg;
+  }
 });
 
 test('P2: the mirror is keyed by the real file, so a symlink to the database finds the same mirror', () => {
