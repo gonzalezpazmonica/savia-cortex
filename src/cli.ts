@@ -1,4 +1,5 @@
 import { isExpired, loadIdentity } from './identity.ts';
+import { ProposalStore } from './proposal_store.ts';
 import { CortexError, MAX_BUNDLE_BYTES, Store } from './store.ts';
 
 const operations = ['observe', 'search', 'revoke', 'export', 'restore'] as const;
@@ -37,12 +38,25 @@ async function main() {
   if (isExpired(identity)) throw new CortexError('IDENTITY_EXPIRED');
   const {scope} = identity;
   const input = await readInput();
-  const store = new Store(databasePath, false, undefined, undefined,
-    {exclusive: command === 'restore', restoreWaitMs: restoreWaitFromEnv()});
+  // SC-008: a restore invalidates the pending proposals of the namespace. The proposal store is
+  // only touched when the operator names it, and it is opened before the main database so that
+  // a path that is the main database is refused before anything is created.
+  const proposalsPath = command === 'restore' ? process.env.CORTEX_PROPOSALS_DB : undefined;
+  const proposals = proposalsPath ? new ProposalStore(proposalsPath, {mainPath: databasePath}) : undefined;
   try {
-    process.stdout.write(JSON.stringify(store.execute(scope, command, input)) + '\n');
+    const store = new Store(databasePath, false, undefined, undefined,
+      {exclusive: command === 'restore', restoreWaitMs: restoreWaitFromEnv()});
+    try {
+      process.stdout.write(JSON.stringify(store.execute(scope, command, input)) + '\n');
+    } finally {
+      store.close();
+    }
+    // Only once the restore has validated and applied: a rejected restore changes nothing, so
+    // it must not end any proposal. If this step fails the restore stands, and the command
+    // still exits with an error.
+    proposals?.invalidateNamespace(scope.namespace);
   } finally {
-    store.close();
+    proposals?.close();
   }
 }
 
