@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { appendFileSync, existsSync, readFileSync } from 'node:fs';
+import { appendFileSync, closeSync, existsSync, openSync, readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import * as claims from './claims.ts';
 import * as fts from './fts.ts';
@@ -177,6 +177,11 @@ export class Store {
       ${claims.SCHEMA}
     `);
     try {
+      // A new (empty) base gets its ledger now, so that its absence later means loss, not novelty.
+      const file = this.ledgerPath();
+      if (file !== undefined && !existsSync(file) &&
+          !this.db.prepare('SELECT 1 FROM records LIMIT 1').get() &&
+          !this.db.prepare('SELECT 1 FROM receipts LIMIT 1').get()) closeSync(openSync(file, 'a', 0o600));
       fts.createSchema(this.db);
       // A base written without indexes (the preview schema, or an index dropped by hand)
       // gets them rebuilt from records before any command runs. Nothing is written otherwise.
@@ -259,7 +264,7 @@ export class Store {
   // A bundle exported before a withdrawal still carries the text; restore consults this ledger so the
   // text does not come back (rule 5). It is written before COMMIT, so a failed write rolls the
   // withdrawal back; the only residue of a failed COMMIT is a tombstone that over-redacts. It covers
-  // a restore at the same location; a restore on a machine without the file has nothing to consult.
+  // a restore at the same location; if the file is missing, restore fails closed (UNAVAILABLE) rather than assume nothing was withdrawn.
   // An in-memory base has no location, so it has no ledger either.
   private ledgerPath() { return this.path === '' || this.path === ':memory:' ? undefined : this.path + '.withdrawn'; }
 
@@ -272,7 +277,9 @@ export class Store {
   private withdrawnIds(namespace: string): Set<string> {
     const ids = new Set<string>();
     const file = this.ledgerPath();
-    if (file === undefined || !existsSync(file)) return ids;
+    if (file === undefined) return ids;
+    // Fail closed: a file-backed base whose ledger is gone cannot tell what was withdrawn.
+    if (!existsSync(file)) throw new CortexError('UNAVAILABLE');
     for (const line of readFileSync(file, 'utf8').split('\n')) {
       if (!line) continue;
       let entry: unknown;

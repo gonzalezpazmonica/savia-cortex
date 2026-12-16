@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
@@ -43,19 +43,29 @@ test('restore of a bundle exported before a revoke does not resurrect the text',
   } finally { store.close(); }
 });
 
-test('a withdrawal that rolls back leaves no tombstone', () => {
+test('restore fails closed when the ledger file is gone', () => {
   const path = fresh();
-  let store = new Store(path);
-  const id = observe(store, 'a', 'rollbackword text');
-  assert.throws(() => store.execute(scope, 'revoke', {
-    idempotency_key: 'r', record_id: id, expected_version: 9, reason: 'x'}), {code: 'STALE_VERSION'});
-  const bundle = store.execute(scope, 'export', {}) as Record<string, unknown>;
-  store.close();
-  wipe(path);
-  store = new Store(path);
+  const store = new Store(path);
   try {
-    store.execute(scope, 'restore', bundle);
-    assert.equal((store.execute(scope, 'get', {record_id: id}) as Record<string, unknown>).text, 'rollbackword text');
-    assert.equal(existsSync(path + '.withdrawn'), false);
+    const bundle = store.execute(scope, 'export', {}) as Record<string, unknown>;
+    rmSync(path + '.withdrawn');
+    assert.throws(() => store.execute(scope, 'restore', bundle), {code: 'UNAVAILABLE'});
+    assert.equal((store.execute(scope, 'search', {query: 'x', limit: 5}) as {hits: unknown[]}).hits.length, 0);
+  } finally { store.close(); }
+});
+
+test('a withdrawal whose COMMIT-time ledger write fails rolls back and keeps the text', () => {
+  const path = fresh();
+  const store = new Store(path);
+  try {
+    const id = observe(store, 'a', 'rollbackword text');
+    // Make the ledger unwritable: a directory in its place makes appendFileSync throw.
+    rmSync(path + '.withdrawn');
+    mkdirSync(path + '.withdrawn');
+    assert.throws(() => store.execute(scope, 'revoke', {
+      idempotency_key: 'r', record_id: id, expected_version: 1, reason: 'x'}));
+    const row = store.execute(scope, 'get', {record_id: id}) as Record<string, unknown>;
+    assert.equal(row.text, 'rollbackword text');
+    assert.equal(row.version, 1);
   } finally { store.close(); }
 });
