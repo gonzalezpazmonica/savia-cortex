@@ -185,6 +185,8 @@ test('P2: a mirror that cannot be read does not stop the Store from opening', ()
   const before = new Set(readdirSync(mirrors));
   const other = fresh();
   store = new Store(other);
+  const gone = observe(store, 'm', 'mirrorowner secret');
+  store.execute(scope, 'revoke', {idempotency_key: 'rm', record_id: gone, expected_version: 1, reason: 'x'});
   store.close();
   const mine = readdirSync(mirrors).find(name => !before.has(name)) as string;
   assert.ok(mine, 'the second base made its own mirror');

@@ -42,7 +42,7 @@ unshare $mode -- bash -euo pipefail -c '
   run() {
     printf "== %s\n" "$1"
     shift
-    node --experimental-strip-types --test "$@"
+    node --experimental-strip-types --import ./tests/support/state_dir.ts --test "$@"
   }
   run "slice S1: independent client, capability surface, stdout hygiene" \
     tests/mcp_independent_client.test.ts tests/mcp_capability_surface.test.ts tests/mcp_stdout_hygiene.test.ts

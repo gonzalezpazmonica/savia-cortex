@@ -273,7 +273,7 @@ export class Store {
   // is open makes restore fail closed (UNAVAILABLE). An in-memory base has no location, so no ledger.
   private ledgerPaths(): string[] {
     if (this.path === '' || this.path === ':memory:') return [];
-    const state = process.env.CORTEX_STATE_DIR ??
+    const state = process.env.CORTEX_STATE_DIR ||
       join(process.env.XDG_STATE_HOME || join(homedir(), '.local', 'state'), 'savia-cortex');
     let real = resolve(this.path);
     try { real = realpathSync(real); } catch {
@@ -326,7 +326,8 @@ export class Store {
     }
     files.forEach((file, i) => {
       const missing = [...known].filter(([k]) => !per[i].has(k)).map(([, e]) => e);
-      if (missing.length === 0 && existsSync(file)) return;
+      // The mirror is only created once something was withdrawn; the sibling ledger always exists.
+      if (missing.length === 0 && (existsSync(file) || this.isMirror(file))) return;
       try { this.appendLedger(file, missing); } catch (error) { if (!this.isMirror(file)) throw error; }
     });
   }
