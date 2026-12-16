@@ -276,7 +276,9 @@ export class Store {
     const state = process.env.CORTEX_STATE_DIR ??
       join(process.env.XDG_STATE_HOME || join(homedir(), '.local', 'state'), 'savia-cortex');
     let real = resolve(this.path);
-    try { real = join(realpathSync(dirname(real)), basename(real)); } catch { /* keep the resolved path */ }
+    try { real = realpathSync(real); } catch {
+      try { real = join(realpathSync(dirname(real)), basename(real)); } catch { /* keep the resolved path */ }
+    }
     const key = createHash('sha256').update(real).digest('hex');
     return [this.path + '.withdrawn', join(state, 'withdrawn', key + '.jsonl')];
   }
@@ -313,7 +315,9 @@ export class Store {
     const key = (e: {namespace: string; id: string}) => JSON.stringify([e.namespace, e.id]);
     const per = files.map(file => {
       const have = new Set<string>();
-      if (existsSync(file)) for (const e of this.readLedger(file, false)) { have.add(key(e)); known.set(key(e), e); }
+      try {
+        if (existsSync(file)) for (const e of this.readLedger(file, false)) { have.add(key(e)); known.set(key(e), e); }
+      } catch (error) { if (!this.isMirror(file)) throw error; }
       return have;
     });
     for (const r of this.db.prepare('SELECT namespace, id FROM records WHERE withdrawn_at IS NOT NULL').all()) {
