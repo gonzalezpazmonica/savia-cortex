@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
@@ -67,5 +67,62 @@ test('a withdrawal whose COMMIT-time ledger write fails rolls back and keeps the
     const row = store.execute(scope, 'get', {record_id: id}) as Record<string, unknown>;
     assert.equal(row.text, 'rollbackword text');
     assert.equal(row.version, 1);
+  } finally { store.close(); }
+});
+
+test('a base with withdrawals that loses its ledger rebuilds it from the records on open', () => {
+  const path = fresh();
+  let store = new Store(path);
+  const first = observe(store, 'a', 'firstgone text');
+  const second = observe(store, 'b', 'secondgone text');
+  const bundle = store.execute(scope, 'export', {}) as Record<string, unknown>;
+  store.execute(scope, 'revoke', {idempotency_key: 'r1', record_id: first, expected_version: 1, reason: 'x'});
+  store.close();
+  rmSync(path + '.withdrawn');
+  store = new Store(path);
+  store.execute(scope, 'revoke', {idempotency_key: 'r2', record_id: second, expected_version: 1, reason: 'x'});
+  store.close();
+  wipe(path);
+  store = new Store(path);
+  try {
+    store.execute(scope, 'restore', bundle);
+    for (const id of [first, second]) {
+      assert.equal((store.execute(scope, 'get', {record_id: id}) as Record<string, unknown>).text, null);
+    }
+  } finally { store.close(); }
+});
+
+test('a base created before the ledger existed gets its withdrawals written into it on open', () => {
+  const path = fresh();
+  let store = new Store(path);
+  const id = observe(store, 'a', 'legacygone text');
+  const bundle = store.execute(scope, 'export', {}) as Record<string, unknown>;
+  store.execute(scope, 'revoke', {idempotency_key: 'r', record_id: id, expected_version: 1, reason: 'x'});
+  store.close();
+  rmSync(path + '.withdrawn');
+  store = new Store(path);
+  store.close();
+  assert.match(readFileSync(path + '.withdrawn', 'utf8'), new RegExp(id));
+  wipe(path);
+  store = new Store(path);
+  try {
+    store.execute(scope, 'restore', bundle);
+    assert.equal((store.execute(scope, 'get', {record_id: id}) as Record<string, unknown>).text, null);
+  } finally { store.close(); }
+});
+
+test('the ledger is created owner-only', () => {
+  const path = fresh();
+  new Store(path).close();
+  assert.equal(statSync(path + '.withdrawn').mode & 0o777, 0o600);
+});
+
+test('a corrupt ledger line makes restore fail closed', () => {
+  const path = fresh();
+  const store = new Store(path);
+  try {
+    const bundle = store.execute(scope, 'export', {}) as Record<string, unknown>;
+    writeFileSync(path + '.withdrawn', 'not json\n');
+    assert.throws(() => store.execute(scope, 'restore', bundle), {code: 'UNAVAILABLE'});
   } finally { store.close(); }
 });
