@@ -505,7 +505,8 @@ test('restore through the CLI invalidates the pending proposals of that namespac
     const seed = run('observe', source, {source_ref: 's', observed_at: '2026-12-09T09:00:00Z', text: 'seed', idempotency_key: 'k'}, {CORTEX_PROPOSALS_DB: ''});
     assert.equal(seed.status, 0, seed.stderr);
     const bundle = JSON.parse(run('export', source, {}, {CORTEX_PROPOSALS_DB: ''}).stdout);
-    const {store} = open(box);
+    // The store runs on a fixed clock (T0) and the CLI child on the real one: a long TTL keeps the proposals from lapsing in between.
+    const {store} = open(box, {ttlMs: 366 * 86_400_000});
     const mine = store.create(alice, 'observe', observe('a', 'a')) as {proposal_id: string};
     const elsewhere = store.create({principal: 'alice', namespace: 'two'}, 'observe', observe('b', 'b')) as {proposal_id: string};
     store.close();
