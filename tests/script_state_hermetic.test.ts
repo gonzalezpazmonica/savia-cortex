@@ -26,6 +26,9 @@ for (const [name, args] of [
     const run = spawnSync(process.execPath, [...FLAGS, name, ...args.map(a => a === 'WORK' ? work : a)],
       {encoding: 'utf8', env: cleanEnv(home), timeout: 600_000});
     assert.ifError(run.error);
+    // P2-3: an empty HOME proves nothing if the script died before revoking anything.
+    assert.equal(run.status, 0, run.stderr);
+    if (name.endsWith('sc006_scenario.ts')) assert.equal(JSON.parse(run.stdout).result, 'PASS');
     assert.deepEqual(leftovers(home), []);
   });
 }
