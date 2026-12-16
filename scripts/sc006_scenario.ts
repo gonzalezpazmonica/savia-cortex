@@ -9,8 +9,8 @@
 // clock times, hashes) are replaced by stable labels so two hosts at the same
 // commit produce the same steps.
 import { spawnSync } from 'node:child_process';
-import { existsSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { existsSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
@@ -32,6 +32,11 @@ if (process.argv.length !== 3 || !work || !existsSync(work) || readdirSync(work)
   process.stderr.write('Usage: sc006_scenario.ts <existing empty directory>\n');
   process.exit(2);
 }
+
+// The withdrawal mirror goes to a private temporary state directory, never to the caller's HOME/XDG.
+const stateDir = mkdtempSync(join(tmpdir(), 'cortex-script-state-'));
+process.env.CORTEX_STATE_DIR = stateDir;
+process.on('exit', () => rmSync(stateDir, {recursive: true, force: true}));
 
 const fixtures = {
   scopes: {
