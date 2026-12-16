@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
@@ -170,6 +170,48 @@ test('P2: the mirror is keyed by the real path, so a symlinked path finds the sa
   wipe(real);
   rmSync(real + '.withdrawn');
   store = new Store(join(link, 'a.db'));
+  try {
+    store.execute(scope, 'restore', bundle);
+    assert.equal((store.execute(scope, 'get', {record_id: id}) as Record<string, unknown>).text, null);
+  } finally { store.close(); }
+});
+
+test('P2: a mirror that cannot be read does not stop the Store from opening', () => {
+  const path = fresh();
+  let store = new Store(path);
+  observe(store, 'a', 'unreadmirror text');
+  store.close();
+  const mirrors = join(process.env.CORTEX_STATE_DIR as string, 'withdrawn');
+  const before = new Set(readdirSync(mirrors));
+  const other = fresh();
+  store = new Store(other);
+  store.close();
+  const mine = readdirSync(mirrors).find(name => !before.has(name)) as string;
+  assert.ok(mine, 'the second base made its own mirror');
+  rmSync(join(mirrors, mine));
+  mkdirSync(join(mirrors, mine));
+  store = new Store(other);
+  try {
+    assert.equal((store.execute(scope, 'search', {query: 'unreadmirror', limit: 5}) as {hits: unknown[]}).hits.length, 0);
+  } finally { store.close(); }
+});
+
+test('P2: the mirror is keyed by the real file, so a symlink to the database finds the same mirror', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'cortex-filelink-'));
+  dirs.push(dir);
+  const target = join(dir, 'b.db');
+  const link = join(dir, 'a.db');
+  writeFileSync(target, '');
+  symlinkSync(target, link);
+  let store = new Store(link);
+  const id = observe(store, 'a', 'filelinkword secret');
+  const bundle = store.execute(scope, 'export', {}) as Record<string, unknown>;
+  store.execute(scope, 'revoke', {idempotency_key: 'r', record_id: id, expected_version: 1, reason: 'x'});
+  store.close();
+  wipe(target);
+  rmSync(link + '.withdrawn', {force: true});
+  rmSync(target + '.withdrawn', {force: true});
+  store = new Store(target);
   try {
     store.execute(scope, 'restore', bundle);
     assert.equal((store.execute(scope, 'get', {record_id: id}) as Record<string, unknown>).text, null);
