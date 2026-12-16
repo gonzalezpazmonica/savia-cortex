@@ -27,13 +27,19 @@ test('an unwritable state directory does not stop open, revoke or restore', () =
     const dir = mkdtempSync(join(tmpdir(), 'cortex-nostate-db-'));
     dirs.push(dir);
     const path = join(dir, 'a.db');
-    const store = new Store(path);
+    let store = new Store(path);
+    let id: string;
+    let bundle: Record<string, unknown>;
     try {
-      const id = (store.execute(scope, 'observe', {
+      id = (store.execute(scope, 'observe', {
         idempotency_key: 'a', source_ref: 'fixture:a', observed_at: AT, text: 'nostateword text'}) as {record_id: string}).record_id;
-      const bundle = store.execute(scope, 'export', {}) as Record<string, unknown>;
+      bundle = store.execute(scope, 'export', {}) as Record<string, unknown>;
       store.execute(scope, 'revoke', {idempotency_key: 'r', record_id: id, expected_version: 1, reason: 'x'});
       assert.match(readFileSync(path + '.withdrawn', 'utf8'), new RegExp(id));
+    } finally { store.close(); }
+    for (const suffix of ['', '-wal', '-shm', '-journal']) rmSync(path + suffix, {force: true});
+    store = new Store(path);
+    try {
       store.execute(scope, 'restore', bundle);
       assert.equal((store.execute(scope, 'get', {record_id: id}) as Record<string, unknown>).text, null);
     } finally { store.close(); }
