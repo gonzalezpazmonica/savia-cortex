@@ -7,7 +7,8 @@ import { Store } from '../src/store.ts';
 
 // Review fix (aud2-cortex-main2, P1): a bundle exported BEFORE a withdrawal must not bring the
 // withdrawn text back when it is restored into a fresh base at the same location.
-const dirs: string[] = [];
+process.env.CORTEX_STATE_DIR = mkdtempSync(join(tmpdir(), 'cortex-state-'));
+const dirs: string[] = [process.env.CORTEX_STATE_DIR];
 after(() => { for (const dir of dirs) rmSync(dir, {recursive: true, force: true}); });
 const scope = {principal: 'p', namespace: 'ns'};
 const AT = '2026-01-01T00:00:00Z';
@@ -124,5 +125,33 @@ test('a corrupt ledger line makes restore fail closed', () => {
     const bundle = store.execute(scope, 'export', {}) as Record<string, unknown>;
     writeFileSync(path + '.withdrawn', 'not json\n');
     assert.throws(() => store.execute(scope, 'restore', bundle), {code: 'UNAVAILABLE'});
+  } finally { store.close(); }
+});
+
+test('P1: a base lost together with its sibling ledger still redacts a pre-withdrawal bundle', () => {
+  const path = fresh();
+  let store = new Store(path);
+  const id = observe(store, 'a', 'bothlost secret');
+  const bundle = store.execute(scope, 'export', {}) as Record<string, unknown>;
+  store.execute(scope, 'revoke', {idempotency_key: 'r', record_id: id, expected_version: 1, reason: 'x'});
+  store.close();
+  wipe(path);
+  rmSync(path + '.withdrawn');
+  store = new Store(path);
+  try {
+    store.execute(scope, 'restore', bundle);
+    const row = store.execute(scope, 'get', {record_id: id}) as Record<string, unknown>;
+    assert.equal(row.text, null);
+    assert.deepEqual((store.execute(scope, 'search', {query: 'bothlost', limit: 5}) as {hits: unknown[]}).hits, []);
+  } finally { store.close(); }
+});
+
+test('P2: derived records withdrawn with their source are in the ledger', () => {
+  const path = fresh();
+  const store = new Store(path);
+  try {
+    const id = observe(store, 'a', 'srcword text');
+    store.execute(scope, 'revoke', {idempotency_key: 'r', record_id: id, expected_version: 1, reason: 'x'});
+    assert.match(readFileSync(path + '.withdrawn', 'utf8'), new RegExp(id));
   } finally { store.close(); }
 });

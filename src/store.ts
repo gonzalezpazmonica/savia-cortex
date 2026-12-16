@@ -1,5 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import * as claims from './claims.ts';
 import * as fts from './fts.ts';
@@ -177,15 +179,10 @@ export class Store {
       ${claims.SCHEMA}
     `);
     try {
-      // A base without its ledger (new, written before the ledger existed, or one that lost the
-      // file) gets it now, rebuilt from the withdrawals the base itself records: while the base
-      // exists it is the source of truth, so no earlier withdrawal is silently left out.
-      const file = this.ledgerPath();
-      if (file !== undefined && !existsSync(file)) {
-        const rows = this.db.prepare('SELECT namespace, id FROM records WHERE withdrawn_at IS NOT NULL').all();
-        writeFileSync(file, rows.map(r => JSON.stringify({namespace: r.namespace, id: r.id}) + '\n').join(''),
-          {mode: 0o600, flag: 'a'});
-      }
+      // Every withdrawal the base, its ledger or the state-dir mirror knows is written to all of
+      // them: while any of them survives no earlier withdrawal is silently left out (a base lost
+      // together with its ledger is rebuilt from the mirror, which lives outside the database glob).
+      this.syncLedgers();
       fts.createSchema(this.db);
       // A base written without indexes (the preview schema, or an index dropped by hand)
       // gets them rebuilt from records before any command runs. Nothing is written otherwise.
@@ -264,35 +261,75 @@ export class Store {
       row.recorded_at, row.text, row.withdrawn_at).lastInsertRowid;
   }
 
-  // Durable withdrawal ledger, next to the database file: append-only JSON lines {namespace,id}.
-  // A bundle exported before a withdrawal still carries the text; restore consults this ledger so the
-  // text does not come back (rule 5). It is written before COMMIT, so a failed write rolls the
-  // withdrawal back; the only residue of a failed COMMIT is a tombstone that over-redacts. It covers
-  // a restore at the same location. OPEN LIMIT: a base lost together with its ledger is
-  // indistinguishable from a new one (the ledger is recreated empty on open), so the retired text
-  // can return; closing that needs a signal that survives losing the base (a design decision).
-  // Only a ledger that vanishes while a Store is open makes restore fail closed (UNAVAILABLE).
-  // An in-memory base has no location, so it has no ledger either.
-  private ledgerPath() { return this.path === '' || this.path === ':memory:' ? undefined : this.path + '.withdrawn'; }
+  // Durable withdrawal ledger: append-only JSON lines {namespace,id}, kept in two places: next to the
+  // database (<database>.withdrawn) and mirrored under a state directory outside the database's own
+  // directory (CORTEX_STATE_DIR, else $XDG_STATE_HOME or ~/.local/state, then savia-cortex/withdrawn/
+  // <sha256 of the absolute path>.jsonl). A bundle exported before a withdrawal still carries the text;
+  // restore consults both so the text does not come back (rule 5). Both are written before COMMIT, so a
+  // failed write rolls the withdrawal back; the only residue of a failed COMMIT is a tombstone that
+  // over-redacts. On open each file is completed from the others and from the base, so losing the base
+  // together with its sibling ledger (rm a.db*) is covered by the mirror. OPEN LIMIT: losing the state
+  // directory too, or restoring on another machine, is not covered. A ledger that vanishes while a Store
+  // is open makes restore fail closed (UNAVAILABLE). An in-memory base has no location, so no ledger.
+  private ledgerPaths(): string[] {
+    if (this.path === '' || this.path === ':memory:') return [];
+    const state = process.env.CORTEX_STATE_DIR ??
+      join(process.env.XDG_STATE_HOME || join(homedir(), '.local', 'state'), 'savia-cortex');
+    const key = createHash('sha256').update(resolve(this.path)).digest('hex');
+    return [this.path + '.withdrawn', join(state, 'withdrawn', key + '.jsonl')];
+  }
+
+  private readLedger(file: string, strict: boolean): Array<{namespace: string; id: string}> {
+    const out: Array<{namespace: string; id: string}> = [];
+    for (const line of readFileSync(file, 'utf8').split('\n')) {
+      if (!line) continue;
+      try {
+        const {namespace, id} = object(JSON.parse(line));
+        if (typeof namespace === 'string' && typeof id === 'string') out.push({namespace, id});
+        else if (strict) throw new CortexError('UNAVAILABLE');
+      } catch (error) {
+        if (strict) throw error instanceof CortexError ? error : new CortexError('UNAVAILABLE');
+      }
+    }
+    return out;
+  }
+
+  private appendLedger(file: string, entries: Array<{namespace: string; id: string}>) {
+    mkdirSync(join(file, '..'), {recursive: true, mode: 0o700});
+    appendFileSync(file, entries.map(entry => JSON.stringify(entry) + '\n').join(''), {mode: 0o600});
+  }
+
+  private syncLedgers() {
+    const files = this.ledgerPaths();
+    if (files.length === 0) return;
+    const known = new Map<string, {namespace: string; id: string}>();
+    const key = (e: {namespace: string; id: string}) => JSON.stringify([e.namespace, e.id]);
+    const per = files.map(file => {
+      const have = new Set<string>();
+      if (existsSync(file)) for (const e of this.readLedger(file, false)) { have.add(key(e)); known.set(key(e), e); }
+      return have;
+    });
+    for (const r of this.db.prepare('SELECT namespace, id FROM records WHERE withdrawn_at IS NOT NULL').all()) {
+      const e = {namespace: String(r.namespace), id: String(r.id)};
+      known.set(key(e), e);
+    }
+    files.forEach((file, i) => {
+      const missing = [...known].filter(([k]) => !per[i].has(k)).map(([, e]) => e);
+      if (missing.length > 0 || !existsSync(file)) this.appendLedger(file, missing);
+    });
+  }
 
   private recordWithdrawn() {
-    const file = this.ledgerPath();
-    if (file === undefined || this.pendingWithdrawn.length === 0) return;
-    appendFileSync(file, this.pendingWithdrawn.map(entry => JSON.stringify(entry) + '\n').join(''), {mode: 0o600});
+    if (this.pendingWithdrawn.length === 0) return;
+    for (const file of this.ledgerPaths()) this.appendLedger(file, this.pendingWithdrawn);
   }
 
   private withdrawnIds(namespace: string): Set<string> {
     const ids = new Set<string>();
-    const file = this.ledgerPath();
-    if (file === undefined) return ids;
-    // Fail closed: a file-backed base whose ledger is gone cannot tell what was withdrawn.
-    if (!existsSync(file)) throw new CortexError('UNAVAILABLE');
-    for (const line of readFileSync(file, 'utf8').split('\n')) {
-      if (!line) continue;
-      let entry: unknown;
-      try { entry = JSON.parse(line); } catch { throw new CortexError('UNAVAILABLE'); }
-      const {namespace: ns, id} = object(entry);
-      if (ns === namespace && typeof id === 'string') ids.add(id);
+    for (const file of this.ledgerPaths()) {
+      // Fail closed: a file-backed base whose ledger is gone cannot tell what was withdrawn.
+      if (!existsSync(file)) throw new CortexError('UNAVAILABLE');
+      for (const e of this.readLedger(file, true)) if (e.namespace === namespace) ids.add(e.id);
     }
     return ids;
   }
