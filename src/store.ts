@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { appendFileSync, closeSync, existsSync, openSync, readFileSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import * as claims from './claims.ts';
 import * as fts from './fts.ts';
@@ -177,11 +177,15 @@ export class Store {
       ${claims.SCHEMA}
     `);
     try {
-      // A new (empty) base gets its ledger now, so that its absence later means loss, not novelty.
+      // A base without its ledger (new, written before the ledger existed, or one that lost the
+      // file) gets it now, rebuilt from the withdrawals the base itself records: while the base
+      // exists it is the source of truth, so no earlier withdrawal is silently left out.
       const file = this.ledgerPath();
-      if (file !== undefined && !existsSync(file) &&
-          !this.db.prepare('SELECT 1 FROM records LIMIT 1').get() &&
-          !this.db.prepare('SELECT 1 FROM receipts LIMIT 1').get()) closeSync(openSync(file, 'a', 0o600));
+      if (file !== undefined && !existsSync(file)) {
+        const rows = this.db.prepare('SELECT namespace, id FROM records WHERE withdrawn_at IS NOT NULL').all();
+        writeFileSync(file, rows.map(r => JSON.stringify({namespace: r.namespace, id: r.id}) + '\n').join(''),
+          {mode: 0o600, flag: 'a'});
+      }
       fts.createSchema(this.db);
       // A base written without indexes (the preview schema, or an index dropped by hand)
       // gets them rebuilt from records before any command runs. Nothing is written otherwise.
@@ -264,7 +268,10 @@ export class Store {
   // A bundle exported before a withdrawal still carries the text; restore consults this ledger so the
   // text does not come back (rule 5). It is written before COMMIT, so a failed write rolls the
   // withdrawal back; the only residue of a failed COMMIT is a tombstone that over-redacts. It covers
-  // a restore at the same location; if the file is missing, restore fails closed (UNAVAILABLE) rather than assume nothing was withdrawn.
+  // a restore at the same location. OPEN LIMIT: a base lost together with its ledger is
+  // indistinguishable from a new one (the ledger is recreated empty on open), so the retired text
+  // can return; closing that needs a signal that survives losing the base (a design decision).
+  // Only a ledger that vanishes while a Store is open makes restore fail closed (UNAVAILABLE).
   // An in-memory base has no location, so it has no ledger either.
   private ledgerPath() { return this.path === '' || this.path === ':memory:' ? undefined : this.path + '.withdrawn'; }
 
