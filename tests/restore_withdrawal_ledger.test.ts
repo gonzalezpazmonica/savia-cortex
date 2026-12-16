@@ -223,6 +223,26 @@ test('P2-5: a mirror with mode 000 does not stop the Store from opening', { skip
   } finally { process.env.CORTEX_STATE_DIR = saved; }
 });
 
+test('r1 P2-2 (round 3): restore with an unreadable mirror fails closed as UNAVAILABLE at Store level', () => {
+  const path = fresh();
+  let store = new Store(path);
+  const id = observe(store, 'a', 'unreadablerestore secret');
+  const bundle = store.execute(scope, 'export', {}) as Record<string, unknown>;
+  store.execute(scope, 'revoke', {idempotency_key: 'r', record_id: id, expected_version: 1, reason: 'x'});
+  store.close();
+  const mirrors = join(process.env.CORTEX_STATE_DIR as string, 'withdrawn');
+  const mine = readdirSync(mirrors).find(name => readFileSync(join(mirrors, name), 'utf8').includes(id)) as string;
+  assert.ok(mine, 'the base has its mirror');
+  wipe(path);
+  // a directory in place of the mirror is unreadable (EISDIR) whatever the user, root included
+  rmSync(join(mirrors, mine));
+  mkdirSync(join(mirrors, mine));
+  store = new Store(path);
+  try {
+    assert.throws(() => store.execute(scope, 'restore', bundle), {code: 'UNAVAILABLE'});
+  } finally { store.close(); }
+});
+
 test('r1 P2-2: opening a base with no withdrawals leaves no mirror behind', () => {
   const saved = process.env.CORTEX_STATE_DIR;
   const state = mkdtempSync(join(tmpdir(), 'cortex-nomirror-'));
