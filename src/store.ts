@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import * as claims from './claims.ts';
 import * as fts from './fts.ts';
@@ -275,9 +275,16 @@ export class Store {
     if (this.path === '' || this.path === ':memory:') return [];
     const state = process.env.CORTEX_STATE_DIR ??
       join(process.env.XDG_STATE_HOME || join(homedir(), '.local', 'state'), 'savia-cortex');
-    const key = createHash('sha256').update(resolve(this.path)).digest('hex');
+    let real = resolve(this.path);
+    try { real = join(realpathSync(dirname(real)), basename(real)); } catch { /* keep the resolved path */ }
+    const key = createHash('sha256').update(real).digest('hex');
     return [this.path + '.withdrawn', join(state, 'withdrawn', key + '.jsonl')];
   }
+
+  // The sibling ledger (first) is required; the state-dir mirror (second) is best effort: without a
+  // writable state directory the Store still opens and withdraws, and only the protection against
+  // losing the base and its sibling ledger together is absent.
+  private isMirror(file: string) { return file !== this.path + '.withdrawn'; }
 
   private readLedger(file: string, strict: boolean): Array<{namespace: string; id: string}> {
     const out: Array<{namespace: string; id: string}> = [];
@@ -315,20 +322,26 @@ export class Store {
     }
     files.forEach((file, i) => {
       const missing = [...known].filter(([k]) => !per[i].has(k)).map(([, e]) => e);
-      if (missing.length > 0 || !existsSync(file)) this.appendLedger(file, missing);
+      if (missing.length === 0 && existsSync(file)) return;
+      try { this.appendLedger(file, missing); } catch (error) { if (!this.isMirror(file)) throw error; }
     });
   }
 
   private recordWithdrawn() {
     if (this.pendingWithdrawn.length === 0) return;
-    for (const file of this.ledgerPaths()) this.appendLedger(file, this.pendingWithdrawn);
+    for (const file of this.ledgerPaths()) {
+      try { this.appendLedger(file, this.pendingWithdrawn); } catch (error) { if (!this.isMirror(file)) throw error; }
+    }
   }
 
   private withdrawnIds(namespace: string): Set<string> {
     const ids = new Set<string>();
     for (const file of this.ledgerPaths()) {
       // Fail closed: a file-backed base whose ledger is gone cannot tell what was withdrawn.
-      if (!existsSync(file)) throw new CortexError('UNAVAILABLE');
+      if (!existsSync(file)) {
+        if (this.isMirror(file)) continue;
+        throw new CortexError('UNAVAILABLE');
+      }
       for (const e of this.readLedger(file, true)) if (e.namespace === namespace) ids.add(e.id);
     }
     return ids;
