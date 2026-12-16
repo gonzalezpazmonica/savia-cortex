@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
@@ -146,12 +146,32 @@ test('P1: a base lost together with its sibling ledger still redacts a pre-withd
   } finally { store.close(); }
 });
 
-test('P2: derived records withdrawn with their source are in the ledger', () => {
+test('P2: a revoked source is in the ledger', () => {
   const path = fresh();
   const store = new Store(path);
   try {
     const id = observe(store, 'a', 'srcword text');
     store.execute(scope, 'revoke', {idempotency_key: 'r', record_id: id, expected_version: 1, reason: 'x'});
     assert.match(readFileSync(path + '.withdrawn', 'utf8'), new RegExp(id));
+  } finally { store.close(); }
+});
+
+test('P2: the mirror is keyed by the real path, so a symlinked path finds the same mirror', () => {
+  const real = fresh();
+  const link = mkdtempSync(join(tmpdir(), 'cortex-link-'));
+  dirs.push(link);
+  rmSync(link, {recursive: true});
+  symlinkSync(join(real, '..'), link);
+  let store = new Store(real);
+  const id = observe(store, 'a', 'linkgone secret');
+  const bundle = store.execute(scope, 'export', {}) as Record<string, unknown>;
+  store.execute(scope, 'revoke', {idempotency_key: 'r', record_id: id, expected_version: 1, reason: 'x'});
+  store.close();
+  wipe(real);
+  rmSync(real + '.withdrawn');
+  store = new Store(join(link, 'a.db'));
+  try {
+    store.execute(scope, 'restore', bundle);
+    assert.equal((store.execute(scope, 'get', {record_id: id}) as Record<string, unknown>).text, null);
   } finally { store.close(); }
 });

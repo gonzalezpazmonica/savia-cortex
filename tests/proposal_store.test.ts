@@ -330,6 +330,14 @@ test('the sidecar files of the main database are refused as a proposal path', ()
   } finally { box.done(); }
 });
 
+test('the withdrawal ledger of the main database is refused as a proposal path', () => {
+  const box = sandbox();
+  try {
+    assert.equal(code(() => new ProposalStore(box.main + '.withdrawn', {mainPath: box.main})), 'INVALID_INPUT');
+    assert.deepEqual(readdirSync(box.dir), []);
+  } finally { box.done(); }
+});
+
 test('the proposal file is created for the owner only, whatever the umask, and sidecars follow', () => {
   const box = sandbox();
   const previous = process.umask(0o000);
