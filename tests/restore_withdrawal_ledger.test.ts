@@ -317,6 +317,29 @@ test('default mirror location (operator decision 2026-12-17): $XDG_STATE_HOME/sa
   }
 });
 
+test('a relative XDG_STATE_HOME is ignored (XDG spec): the mirror falls back to ~/.local/state', () => {
+  const env = ['CORTEX_STATE_DIR', 'XDG_STATE_HOME', 'HOME'] as const;
+  const saved = Object.fromEntries(env.map((k) => [k, process.env[k]]));
+  const fakeHome = mkdtempSync(join(tmpdir(), 'cortex-relxdg-'));
+  dirs.push(fakeHome);
+  const cwd = process.cwd();
+  try {
+    delete process.env.CORTEX_STATE_DIR;
+    process.env.HOME = fakeHome;
+    process.env.XDG_STATE_HOME = 'relative-state';
+    process.chdir(fakeHome);
+    const store = new Store(fresh());
+    const id = observe(store, 'a', 'relxdgword secret');
+    store.execute(scope, 'revoke', {idempotency_key: 'r', record_id: id, expected_version: 1, reason: 'x'});
+    store.close();
+    assert.equal(existsSync(join(fakeHome, 'relative-state')), false, 'nothing is written relative to the cwd');
+    assert.equal(readdirSync(join(fakeHome, '.local', 'state', 'savia-cortex', 'withdrawn')).length, 1);
+  } finally {
+    process.chdir(cwd);
+    for (const k of env) { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]; }
+  }
+});
+
 test('P2: the mirror is keyed by the real file, so a symlink to the database finds the same mirror', () => {
   const dir = mkdtempSync(join(tmpdir(), 'cortex-filelink-'));
   dirs.push(dir);
