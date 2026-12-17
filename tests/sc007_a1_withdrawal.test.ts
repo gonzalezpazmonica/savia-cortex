@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
@@ -668,4 +668,13 @@ test('r6: every text read path hides the derived set in the interrupted window',
   // After settling, the same answers.
   w.run('recompute');
   assert.equal(w.run('get', {record_id: w.ids.S2}).text, null);
+});
+
+test('withdrawn source and its derived record are both in the restore ledger', t => {
+  const w = world(t);
+  w.observe('S1', 'S2', 'S3');
+  w.claim({support: [w.ref('S1'), {record_id: w.ids.S2, derived_from: w.ids.S1}]});
+  w.withdraw('S3', {record_ids: w.ids_of('S1')});
+  const ledger = readFileSync(w.path + '.withdrawn', 'utf8');
+  for (const id of w.ids_of('S1', 'S2')) assert.ok(ledger.includes(id), id);
 });
