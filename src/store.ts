@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, dirname, join, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import * as claims from './claims.ts';
 import * as fts from './fts.ts';
@@ -273,8 +273,10 @@ export class Store {
   // is open makes restore fail closed (UNAVAILABLE). An in-memory base has no location, so no ledger.
   private ledgerPaths(): string[] {
     if (this.path === '' || this.path === ':memory:') return [];
-    const state = process.env.CORTEX_STATE_DIR ||
-      join(process.env.XDG_STATE_HOME || join(homedir(), '.local', 'state'), 'savia-cortex');
+    // XDG spec: a relative XDG_STATE_HOME is invalid and must be ignored.
+    const xdg = process.env.XDG_STATE_HOME;
+    const base = xdg && isAbsolute(xdg) ? xdg : join(homedir(), '.local', 'state');
+    const state = process.env.CORTEX_STATE_DIR || join(base, 'savia-cortex');
     let real = resolve(this.path);
     try { real = realpathSync(real); } catch {
       try { real = join(realpathSync(dirname(real)), basename(real)); } catch { /* keep the resolved path */ }
