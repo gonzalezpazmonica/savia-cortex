@@ -290,6 +290,33 @@ test('r1 P3: an empty CORTEX_STATE_DIR is treated as unset, not as the working d
   }
 });
 
+test('default mirror location (operator decision 2026-12-17): $XDG_STATE_HOME/savia-cortex, else ~/.local/state/savia-cortex', () => {
+  const env = ['CORTEX_STATE_DIR', 'XDG_STATE_HOME', 'HOME'] as const;
+  const saved = Object.fromEntries(env.map((k) => [k, process.env[k]]));
+  const fakeHome = mkdtempSync(join(tmpdir(), 'cortex-defhome-'));
+  const xdg = mkdtempSync(join(tmpdir(), 'cortex-defxdg-'));
+  dirs.push(fakeHome, xdg);
+  const withdraw = () => {
+    const store = new Store(fresh());
+    const id = observe(store, 'a', 'defaultpathword secret');
+    store.execute(scope, 'revoke', {idempotency_key: 'r', record_id: id, expected_version: 1, reason: 'x'});
+    store.close();
+  };
+  try {
+    delete process.env.CORTEX_STATE_DIR;
+    process.env.HOME = fakeHome;
+    process.env.XDG_STATE_HOME = xdg;
+    withdraw();
+    assert.equal(readdirSync(join(xdg, 'savia-cortex', 'withdrawn')).length, 1);
+    assert.equal(existsSync(join(fakeHome, '.local')), false, 'XDG_STATE_HOME wins over the home');
+    delete process.env.XDG_STATE_HOME;
+    withdraw();
+    assert.equal(readdirSync(join(fakeHome, '.local', 'state', 'savia-cortex', 'withdrawn')).length, 1);
+  } finally {
+    for (const k of env) { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]; }
+  }
+});
+
 test('P2: the mirror is keyed by the real file, so a symlink to the database finds the same mirror', () => {
   const dir = mkdtempSync(join(tmpdir(), 'cortex-filelink-'));
   dirs.push(dir);
