@@ -285,3 +285,15 @@ test('waitForRestore keeps waiting when a live lock appears right after the orph
     syncBuiltinESMExports();
   }
 });
+
+// Outside the repository root a path resolved against the CWD points nowhere (review r1 P2-4).
+test('the adversarial lock suite does not depend on the working directory', {timeout: 60_000}, t => {
+  const h = setup(t);
+  const env = {...process.env};
+  delete env.NODE_TEST_CONTEXT; // otherwise the nested runner reports to this one and exits 0
+  const run = spawnSync(process.execPath, ['--experimental-strip-types', '--test', '--test-reporter=tap',
+    '--test-name-pattern=two synchronized restores', join(import.meta.dirname, 'restore_lock_adversarial.test.ts')],
+    {cwd: h.dir, env, encoding: 'utf8'});
+  assert.equal(run.status, 0, run.stdout + run.stderr);
+  assert.match(run.stdout, /^# pass 1$/m, 'the two-process test ran');
+});
