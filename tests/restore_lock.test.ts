@@ -286,6 +286,61 @@ test('waitForRestore keeps waiting when a live lock appears right after the orph
   }
 });
 
+// Retires an old empty orphan that is deleted and replaced by a fresh empty lock in between,
+// with fstat reporting the orphan's dev and ino for the replacement whenever `collides` says
+// so. `released` tells whether the descriptor used to judge the orphan was already closed.
+function retireWithInodeCollision(t: TestContext, collides: (released: boolean) => boolean) {
+  const h = setup(t);
+  const lock = lockOf(h.database);
+  writeFileSync(lock, '');
+  const old = new Date(Date.now() - 3_600_000);
+  utimesSync(lock, old, old);
+  const originalFstat = fs.fstatSync;
+  const originalClose = fs.closeSync;
+  let judged: {fd: number; dev: number; ino: number} | undefined;
+  let released = false;
+  let replaced = false;
+  fs.fstatSync = ((fd: number) => {
+    const stats = originalFstat(fd);
+    judged ??= {fd, dev: stats.dev, ino: stats.ino};
+    if (replaced && (released || fd !== judged.fd) && collides(released)) {
+      Object.assign(stats, {dev: judged.dev, ino: judged.ino});
+    }
+    return stats;
+  }) as typeof fs.fstatSync;
+  fs.closeSync = (fd: number) => {
+    if (fd === judged?.fd) released = true;
+    originalClose(fd);
+  };
+  syncBuiltinESMExports();
+  try {
+    const cleared = lockModule.clearIfStale(lock, () => {
+      unlinkSync(lock);
+      writeFileSync(lock, '');
+      replaced = true;
+    });
+    assert.equal(cleared, false, 'a new lock is present, so the lock is not gone');
+    assert.equal(existsSync(lock), true, 'the new empty lock is still in place');
+    assert.equal(readFileSync(lock, 'utf8'), '');
+    assert.deepEqual(readdirSync(h.dir).filter(name => name.includes('.stale-')), [], 'no grave is left behind');
+  } finally {
+    fs.fstatSync = originalFstat;
+    fs.closeSync = originalClose;
+    syncBuiltinESMExports();
+  }
+}
+
+// A filesystem such as ext4 hands a freed inode number to the next file, but never while a
+// descriptor still refers to the old one. tmpfs does not reuse numbers, so this is modelled.
+test('a new lock that reuses the inode of the orphan is not retired (Codex fusion112, PR #78)', {timeout: 30_000}, t => {
+  retireWithInodeCollision(t, released => released);
+});
+
+// Fail closed even where identity cannot be trusted at all: the judged orphan has no link left.
+test('a new lock is not retired even if dev, ino and content all match the deleted orphan (PR #78)', {timeout: 30_000}, t => {
+  retireWithInodeCollision(t, () => true);
+});
+
 // Outside the repository root a path resolved against the CWD points nowhere (review r1 P2-4).
 test('the adversarial lock suite does not depend on the working directory', {timeout: 60_000}, t => {
   const h = setup(t);
