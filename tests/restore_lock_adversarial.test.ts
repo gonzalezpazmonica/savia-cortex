@@ -38,7 +38,7 @@ function deadPid(): string {
   return spawnSync(process.execPath, ['-e', 'process.stdout.write(String(process.pid))'], { encoding: 'utf8' }).stdout;
 }
 
-test('dos restores sincronizados: uno adquiere y el otro recibe RESTORE_IN_PROGRESS', async () => {
+test('two synchronized restores: one acquires and the other gets RESTORE_IN_PROGRESS', async () => {
   const f = fixture();
   const source = `
     const { acquireRestoreLock } = await import(${JSON.stringify(moduleUrl)});
@@ -83,7 +83,7 @@ test('dos restores sincronizados: uno adquiere y el otro recibe RESTORE_IN_PROGR
   }
 });
 
-test('un cerrojo vivo no se borra aunque su contenido coincida con el dueño', () => {
+test('a live lock is not removed even when its content matches the owner', () => {
   const f = fixture();
   const lock = `${f.database}.restore-lock`;
   try {
@@ -93,7 +93,7 @@ test('un cerrojo vivo no se borra aunque su contenido coincida con el dueño', (
   } finally { f.cleanup(); }
 });
 
-test('un huérfano se retira cuando coinciden la identidad leída y la ruta', () => {
+test('an orphan is retired when the identity read and the path match', () => {
   const f = fixture();
   const lock = `${f.database}.restore-lock`;
   try {
@@ -103,7 +103,7 @@ test('un huérfano se retira cuando coinciden la identidad leída y la ruta', ()
   } finally { f.cleanup(); }
 });
 
-test('la retirada del huérfano no elimina un reemplazo de distinto inode con el mismo contenido', () => {
+test('retiring an orphan does not remove a replacement with another inode and the same content', () => {
   const f = fixture();
   const lock = `${f.database}.restore-lock`;
   const orphanPid = deadPid();
@@ -119,7 +119,7 @@ test('la retirada del huérfano no elimina un reemplazo de distinto inode con el
   } finally { f.cleanup(); }
 });
 
-test('una adquisición concurrente durante la retirada de un huérfano no se reporta como propia', () => {
+test('a concurrent acquisition during orphan retirement is not reported as our own', () => {
   const f = fixture();
   const lock = `${f.database}.restore-lock`;
   try {
@@ -147,7 +147,7 @@ test('una adquisición concurrente durante la retirada de un huérfano no se rep
   } finally { f.cleanup(); }
 });
 
-test('la ruta de lock por enlace simbólico compite con la ruta real', () => {
+test('a lock path reached through a symlink competes with the real path', () => {
   const f = fixture();
   const realLock = `${f.database}.restore-lock`;
   const aliasDatabase = join(f.dir, 'alias.db');
