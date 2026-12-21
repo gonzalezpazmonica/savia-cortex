@@ -497,13 +497,14 @@ test('restore through the CLI invalidates the pending proposals of that namespac
     const seed = run('observe', source, {source_ref: 's', observed_at: '2026-12-09T09:00:00Z', text: 'seed', idempotency_key: 'k'}, {CORTEX_PROPOSALS_DB: ''});
     assert.equal(seed.status, 0, seed.stderr);
     const bundle = JSON.parse(run('export', source, {}, {CORTEX_PROPOSALS_DB: ''}).stdout);
-    const {store} = open(box);
+    // The CLI child runs on the real clock: create the proposals on it too, or the fixed T0 expires them after the TTL.
+    const {store} = open(box, {now: Date.now});
     const mine = store.create(alice, 'observe', observe('a', 'a')) as {proposal_id: string};
     const elsewhere = store.create({principal: 'alice', namespace: 'two'}, 'observe', observe('b', 'b')) as {proposal_id: string};
     store.close();
     const restored = run('restore', box.main, bundle);
     assert.equal(restored.status, 0, restored.stderr);
-    const after = open(box).store;
+    const after = open(box, {now: Date.now}).store;
     assert.equal(after.show(mine.proposal_id).state, 'FAILED');
     assert.equal(after.show(mine.proposal_id).failure_code, 'NAMESPACE_RESTORED');
     assert.equal(after.show(elsewhere.proposal_id).state, 'PENDING');
