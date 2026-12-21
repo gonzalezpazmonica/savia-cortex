@@ -3,13 +3,13 @@ import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import { mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync, type PathLike } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { syncBuiltinESMExports } from 'node:module';
 import test from 'node:test';
 import { acquireRestoreLock, clearIfStale } from '../src/restore_lock.ts';
 
-const moduleUrl = pathToFileURL(resolve('src/restore_lock.ts')).href;
+const moduleUrl = pathToFileURL(join(import.meta.dirname, '..', 'src', 'restore_lock.ts')).href;
 
 function fixture() {
   const dir = mkdtempSync(join(tmpdir(), 'cortex-lock-adversarial-'));
