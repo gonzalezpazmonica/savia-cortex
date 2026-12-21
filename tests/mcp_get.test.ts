@@ -217,7 +217,7 @@ test('A3: an expired identity refuses cortex_get before validating or reading, f
 });
 
 test('an identity that expires between calls stops cortex_get on the next call', {timeout: 60_000}, async t => {
-  const soon = new Date(Date.now() + 2500).toISOString().replace(/\.\d{3}Z$/, 'Z');
+  const soon = new Date(Date.now() + 10_000).toISOString().replace(/\.\d{3}Z$/, 'Z');
   const {rpc, own} = await server(t, {expiresAt: soon});
   // A loaded CI runner can take seconds to bring the server up; the expiry window must absorb it.
   await new Promise(resolve => setTimeout(resolve, 3000));
