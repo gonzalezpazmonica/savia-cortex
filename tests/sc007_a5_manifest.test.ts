@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { appendFileSync, copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, copyFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
@@ -194,4 +194,63 @@ test('rule 12: a ledger that cannot take the new entry stops the withdrawal and 
   assert.match(JSON.parse(done.stderr).detail, /^WITHDRAWAL_LEDGER_UNREADABLE: /);
   // The revoke rolled back: nothing reports a withdrawal the ledger does not hold.
   assert.equal(from.ok('search', {query: 'stillhere', limit: 5}).hits.length, 1);
+});
+
+// Review r1 of the implementation (P2-2): a watermark is never reported for a ledger restore would refuse.
+function truncatedLedgerScene() {
+  const from = instance();
+  const id = from.observe('a', 'stillhere text');
+  appendFileSync(from.ledger, '{"namespace":');
+  const revoke = () => from.run('revoke', {idempotency_key: 'r', record_id: id, expected_version: 1, reason: 'x'});
+  const mirrored = () => {
+    const dir = join(from.state, 'withdrawn');
+    return existsSync(dir) ? readdirSync(dir).map((file) => readFileSync(join(dir, file), 'utf8')).join('') : '';
+  };
+  return {from, id, revoke, mirrored};
+}
+
+const unreadable = (done: {status: number | null; stdout: string; stderr: string}) => {
+  assert.equal(done.status, 1, `went through: ${done.stdout}`);
+  assert.equal(JSON.parse(done.stderr).error, 'UNAVAILABLE');
+  assert.match(JSON.parse(done.stderr).detail, /^WITHDRAWAL_LEDGER_UNREADABLE: /);
+};
+
+test('r1-P2-2: after reopening, a ledger with a malformed line still stops revoke and export', () => {
+  const {from, revoke} = truncatedLedgerScene();
+  for (let i = 0; i < 2; i++) unreadable(revoke());
+  unreadable(from.run('export', {}));
+});
+
+test('r1-P2-2: a revoke refused for a malformed ledger leaves no entry in the mirror', () => {
+  const {id, revoke, mirrored} = truncatedLedgerScene();
+  unreadable(revoke());
+  assert.ok(!mirrored().includes(id), 'the refused revoke is in the mirror');
+});
+
+test('r1-P2-2: the error says how to remove the line, and doing so lets revoke and restore work', () => {
+  const {from, id, revoke} = truncatedLedgerScene();
+  const bundle = (() => {
+    // A v1 bundle taken while the ledger was still good.
+    const good = readFileSync(from.ledger, 'utf8').replace('{"namespace":', '');
+    const bad = readFileSync(from.ledger, 'utf8');
+    writeFileSync(from.ledger, good);
+    const {records, record_hashes, namespace} = from.ok('export', {});
+    writeFileSync(from.ledger, bad);
+    return {schema_version: 1, namespace, records, record_hashes};
+  })();
+  const done = revoke();
+  unreadable(done);
+  assert.match(JSON.parse(done.stderr).detail, /delete the malformed line/);
+  const lines = readFileSync(from.ledger, 'utf8').split('\n').filter((line) => {
+    if (!line) return false;
+    try { JSON.parse(line); return true; } catch { return false; }
+  });
+  writeFileSync(from.ledger, lines.map((line) => line + '\n').join(''));
+  const ok = revoke();
+  assert.equal(ok.status, 0, ok.stderr);
+  const {watermark} = JSON.parse(ok.stdout);
+  assert.equal(watermark, markOf([id]));
+  const to = instance();
+  copyFileSync(from.ledger, to.ledger);
+  assert.deepEqual(to.ok('restore', {...bundle, sha256: sha(bundle)}, watermark), {restored: 1});
 });
