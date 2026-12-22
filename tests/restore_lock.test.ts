@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import {syncBuiltinESMExports} from 'node:module';
 import { type ChildProcess, spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
@@ -202,6 +204,41 @@ test('retiring an orphan lock never removes a live lock that replaced it in betw
   assert.deepEqual(readdirSync(h.dir).filter(name => name.includes('.stale-')), [], 'no grave is left behind');
 });
 
+test('an empty orphan replaced by a fresh empty lock is not retired: identity, not content (audit P2, PR #66)', {timeout: 30_000}, t => {
+  const h = setup(t);
+  const lock = lockOf(h.database);
+  writeFileSync(lock, '');
+  const old = new Date(Date.now() - 3_600_000);
+  utimesSync(lock, old, old);
+  // Between our read and our rename the orphan is retired and a live restore creates its own
+  // lock, still empty (it has not written its pid yet). Same path, same content, other file.
+  // The orphan is kept under another name so the new file cannot reuse its inode number.
+  const cleared = lockModule.clearIfStale(lock, () => {
+    renameSync(lock, `${lock}.kept`);
+    writeFileSync(lock, '');
+  });
+  assert.equal(cleared, false, 'a live lock is present, so the lock is not gone');
+  assert.equal(existsSync(lock), true, 'the live empty lock is still in place');
+  assert.equal(readFileSync(lock, 'utf8'), '');
+  assert.deepEqual(readdirSync(h.dir).filter(name => name.includes('.stale-')), [], 'no grave is left behind');
+});
+
+test('retiring an old empty orphan never removes a fresh empty lock that replaced it (audit P2)', {timeout: 30_000}, t => {
+  const h = setup(t);
+  const lock = lockOf(h.database);
+  writeFileSync(lock, '');
+  const old = new Date(Date.now() - 3_600_000);
+  utimesSync(lock, old, old);
+  // A new owner creates its lock (still empty, same content) between our read and our rename.
+  const cleared = lockModule.clearIfStale(lock, () => {
+    unlinkSync(lock);
+    writeFileSync(lock, '');
+  });
+  assert.equal(cleared, false, 'a live lock is present, so the lock is not gone');
+  assert.equal(existsSync(lock), true, 'the fresh lock is still in place');
+  assert.deepEqual(readdirSync(h.dir).filter(name => name.includes('.stale-')), [], 'no grave is left behind');
+});
+
 test('an empty lock older than the grace period is retired instead of blocking the store (review r1 P2-3)', {timeout: 30_000}, t => {
   const h = setup(t);
   new Store(h.database).close();
@@ -222,4 +259,138 @@ test('a fresh empty lock is still an owner between create and write, and is wait
   assert.throws(() => new Store(h.database, false, undefined, undefined, {restoreWaitMs: 200}),
     {code: 'RESTORE_IN_PROGRESS'});
   assert.equal(existsSync(lockOf(h.database)), true);
+});
+
+test('retiring an old empty lock never removes a fresh empty lock that replaced it (review r2 P2)', {timeout: 30_000}, t => {
+  const h = setup(t);
+  const lock = lockOf(h.database);
+  writeFileSync(lock, '');
+  const old = new Date(Date.now() - 3_600_000);
+  utimesSync(lock, old, old);
+  // Another waiter retires the old file and a new restore creates an identical (empty) one.
+  const cleared = lockModule.clearIfStale(lock, () => {
+    const fresh = lock + '.fresh';
+    writeFileSync(fresh, '');
+    renameSync(fresh, lock);
+  });
+  assert.equal(cleared, false, 'a new lock is present, so the lock is not gone');
+  assert.ok(existsSync(lock), 'the new lock was not deleted');
+  assert.deepEqual(readdirSync(h.dir).filter(name => name.includes('.stale-')), [], 'no grave is left behind');
+});
+
+test('retiring an orphan lock reports the lock present when a live one appears right after (review r2 P2)', {timeout: 30_000}, t => {
+  const h = setup(t);
+  const lock = lockOf(h.database);
+  writeFileSync(lock, `${deadPid()}\n`);
+  const cleared = lockModule.clearIfStale(lock, undefined, () => writeFileSync(lock, `${process.pid}\n`));
+  assert.equal(cleared, false, 'true would let waitForRestore proceed under a live lock');
+  assert.equal(readFileSync(lock, 'utf8').trim(), String(process.pid));
+});
+
+test('a lock taken right after the orphan is renamed away is not reported as gone (Codex fusion2, PR #78)', {timeout: 30_000}, t => {
+  const h = setup(t);
+  const lock = lockOf(h.database);
+  writeFileSync(lock, `${deadPid()}\n`);
+  const originalRename = fs.renameSync;
+  // Barrier exactly after the rename: the path is free and another process takes it before
+  // clearIfStale returns to its caller.
+  fs.renameSync = ((from: fs.PathLike, to: fs.PathLike) => {
+    originalRename(from, to);
+    if (String(from) === lock && String(to).startsWith(`${lock}.stale-`)) writeFileSync(lock, `${process.pid}\n`, {flag: 'wx'});
+  }) as typeof fs.renameSync;
+  syncBuiltinESMExports();
+  try {
+    assert.equal(lockModule.clearIfStale(lock), false, 'a live lock sits at the path, so the lock is not gone');
+    assert.equal(readFileSync(lock, 'utf8').trim(), String(process.pid), 'the live lock is untouched');
+    assert.deepEqual(readdirSync(h.dir).filter(name => name.includes('.stale-')), [], 'no grave is left behind');
+  } finally {
+    fs.renameSync = originalRename;
+    syncBuiltinESMExports();
+  }
+});
+
+test('waitForRestore keeps waiting when a live lock appears right after the orphan is retired (Codex fusion2, PR #78)', {timeout: 30_000}, t => {
+  const h = setup(t);
+  const lock = lockOf(h.database);
+  writeFileSync(lock, `${deadPid()}\n`);
+  const originalRename = fs.renameSync;
+  fs.renameSync = ((from: fs.PathLike, to: fs.PathLike) => {
+    originalRename(from, to);
+    if (String(from) === lock && String(to).startsWith(`${lock}.stale-`)) writeFileSync(lock, `${process.pid}\n`, {flag: 'wx'});
+  }) as typeof fs.renameSync;
+  syncBuiltinESMExports();
+  try {
+    assert.throws(() => lockModule.waitForRestore(h.database, 150), {code: 'RESTORE_IN_PROGRESS'});
+    assert.equal(existsSync(lock), true);
+  } finally {
+    fs.renameSync = originalRename;
+    syncBuiltinESMExports();
+  }
+});
+
+// Retires an old empty orphan that is deleted and replaced by a fresh empty lock in between,
+// with fstat reporting the orphan's dev and ino for the replacement whenever `collides` says
+// so. `released` tells whether the descriptor used to judge the orphan was already closed.
+function retireWithInodeCollision(t: TestContext, collides: (released: boolean) => boolean) {
+  const h = setup(t);
+  const lock = lockOf(h.database);
+  writeFileSync(lock, '');
+  const old = new Date(Date.now() - 3_600_000);
+  utimesSync(lock, old, old);
+  const originalFstat = fs.fstatSync;
+  const originalClose = fs.closeSync;
+  let judged: {fd: number; dev: number; ino: number} | undefined;
+  let released = false;
+  let replaced = false;
+  fs.fstatSync = ((fd: number) => {
+    const stats = originalFstat(fd);
+    judged ??= {fd, dev: stats.dev, ino: stats.ino};
+    if (replaced && (released || fd !== judged.fd) && collides(released)) {
+      Object.assign(stats, {dev: judged.dev, ino: judged.ino});
+    }
+    return stats;
+  }) as typeof fs.fstatSync;
+  fs.closeSync = (fd: number) => {
+    if (fd === judged?.fd) released = true;
+    originalClose(fd);
+  };
+  syncBuiltinESMExports();
+  try {
+    const cleared = lockModule.clearIfStale(lock, () => {
+      unlinkSync(lock);
+      writeFileSync(lock, '');
+      replaced = true;
+    });
+    assert.equal(cleared, false, 'a new lock is present, so the lock is not gone');
+    assert.equal(existsSync(lock), true, 'the new empty lock is still in place');
+    assert.equal(readFileSync(lock, 'utf8'), '');
+    assert.deepEqual(readdirSync(h.dir).filter(name => name.includes('.stale-')), [], 'no grave is left behind');
+  } finally {
+    fs.fstatSync = originalFstat;
+    fs.closeSync = originalClose;
+    syncBuiltinESMExports();
+  }
+}
+
+// A filesystem such as ext4 hands a freed inode number to the next file, but never while a
+// descriptor still refers to the old one. tmpfs does not reuse numbers, so this is modelled.
+test('a new lock that reuses the inode of the orphan is not retired (Codex fusion112, PR #78)', {timeout: 30_000}, t => {
+  retireWithInodeCollision(t, released => released);
+});
+
+// Fail closed even where identity cannot be trusted at all: the judged orphan has no link left.
+test('a new lock is not retired even if dev, ino and content all match the deleted orphan (PR #78)', {timeout: 30_000}, t => {
+  retireWithInodeCollision(t, () => true);
+});
+
+// Outside the repository root a path resolved against the CWD points nowhere (review r1 P2-4).
+test('the adversarial lock suite does not depend on the working directory', {timeout: 60_000}, t => {
+  const h = setup(t);
+  const env = {...process.env};
+  delete env.NODE_TEST_CONTEXT; // otherwise the nested runner reports to this one and exits 0
+  const run = spawnSync(process.execPath, ['--experimental-strip-types', '--test', '--test-reporter=tap',
+    '--test-name-pattern=two synchronized restores', join(import.meta.dirname, 'restore_lock_adversarial.test.ts')],
+    {cwd: h.dir, env, encoding: 'utf8'});
+  assert.equal(run.status, 0, run.stdout + run.stderr);
+  assert.match(run.stdout, /^# pass 1$/m, 'the two-process test ran');
 });
