@@ -145,6 +145,12 @@ test('A5-14: the ledger names the derived sources of an interrupted withdrawal, 
       {traversalBound: 1, afterWithdrawalRecorded: () => { throw new Error('interrupted'); }});
     assert.throws(() => run('withdraw', {idempotency_key: 'w', reason_record_id: reason, record_ids: [root]}), /interrupted/);
     store.close();
+    // Rule 12, read before anything reopens the database: the ledger itself names the source and all that
+    // derives from it, and nothing else. An empty search alone would not show that it is complete.
+    const named = readFileSync(from.ledger, 'utf8').split('\n').filter(Boolean)
+      .map((line) => JSON.parse(line) as {namespace: string; id: string})
+      .filter((entry) => entry.namespace === 'ns').map((entry) => entry.id);
+    assert.deepEqual([...new Set(named)].sort(), [root, child, grandchild].sort(), 'the ledger misses derived sources');
     const to = instance();
     copyFileSync(from.ledger, to.ledger);
     const done = to.run('restore', bundle, watermark(from.ledger));
