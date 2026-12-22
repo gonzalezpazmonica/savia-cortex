@@ -45,6 +45,8 @@ test('r1-P2-2: the CHANGELOG entry matches the annex (out of scope, warning), no
   const log = readFileSync(new URL('../CHANGELOG.md', import.meta.url), 'utf8');
   const entry = log.split('\n').find((l) => l.startsWith('- SC-007 annex A5')) ?? '';
   assert.ok(entry.length > 0);
+  // The entry under test is the drafted one: the amendment's «no longer out of scope» must not satisfy it.
+  assert.match(entry, /^- SC-007 annex A5 drafted/);
   assert.doesNotMatch(entry, /known failures/);
   assert.doesNotMatch(entry, /2026-12-10/);
   assert.match(entry, /WITHDRAWALS_NOT_COVERED/);
@@ -108,4 +110,36 @@ test('2026-12-22: the CHANGELOG records the amendment', () => {
   const entry = log.split('\n').find((l) => l.startsWith('- SC-007 annex A5 amended')) ?? '';
   assert.match(entry, /2026-12-22/);
   assert.match(entry, /not implemented/i);
+});
+
+// Review r1 of the amendment.
+const rule = (n: number) => section('Proposed rules').split('\n').find((l) => l.startsWith(`${n}. `)) ?? '';
+
+test('r1-amend P2-1: no watermark counts while the ledger is behind the visibility rule', () => {
+  assert.match(rule(12), /before it commits/);
+  assert.match(rule(12), /derived/);
+  assert.match(rule(12), /traversal bound/);
+  assert.match(rule(12), /UNAVAILABLE/);
+  assert.match(annex, /\| A5-14 \|[^\n]*derived/i);
+});
+
+test('r1-amend P2-2: the order dependence of the watermark is a declared limit, with a way to a new mark', () => {
+  const limit = section('Limit that remains');
+  assert.match(limit, /another order/);
+  assert.match(limit, /new watermark/);
+  assert.match(rule(11), /another order/);
+});
+
+test('r1-amend P2-3: rule 10 decides the empty ledger and the namespace with no withdrawals has a criterion', () => {
+  assert.doesNotMatch(rule(10), /is not a ledger for this rule/);
+  assert.match(rule(10), /empty ledger[^.]*zero/i);
+  assert.match(rule(10), /before (it|restore) opens the database/);
+  assert.match(annex, /\| A5-15 \|[^\n]*no withdrawal/i);
+});
+
+test('r1-amend P3: the other failing branches of rules 7 and 11 have criteria, and the drafting is an open point', () => {
+  assert.match(annex, /\| A5-16 \|[^\n]*WITHDRAWAL_LEDGER_UNREADABLE/);
+  assert.match(annex, /\| A5-17 \|[^\n]*WITHDRAWAL_WATERMARK_INVALID/);
+  assert.match(annex, /\| A5-18 \|[^\n]*v2 bundle[^\n]*WITHDRAWAL_LEDGER_STALE/);
+  assert.match(section('Open points for the operator'), /watermark format/);
 });

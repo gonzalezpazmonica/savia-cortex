@@ -5,6 +5,7 @@ import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileS
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
+import { Store } from '../src/store.ts';
 
 // Contract of SC-007 annex A5, rules 9 to 11 (amendment of 2026-12-22). The gate is NOT implemented:
 // its cases run and are reported as `todo`. A5_CONTRACT=enforce makes them count, which is what the
@@ -119,4 +120,75 @@ test('A5-13: ledger present but no watermark: restore stops and says why', RED, 
   const to = instance();
   copyFileSync(from.ledger, to.ledger);
   refuses(to, from.bundle, undefined, 'WITHDRAWAL_WATERMARK_MISSING');
+});
+
+// Review r1 of the amendment, P2-1: a withdrawal past the traversal bound, interrupted before recomputation.
+test('A5-14: the ledger names the derived sources of an interrupted withdrawal, so their text does not come back', RED, () => {
+  const from = instance();
+  const scope = {principal: 'p', namespace: 'ns'};
+  const state = process.env.CORTEX_STATE_DIR;
+  process.env.CORTEX_STATE_DIR = join(from.dir, 'state');
+  try {
+    let store = new Store(from.db);
+    const run = (op: Parameters<Store['execute']>[1], input: unknown) => store.execute(scope, op, input) as any;
+    const observe = (key: string, text: string) => run('observe',
+      {idempotency_key: key, source_ref: 'fixture:' + key, observed_at: '2026-01-01T00:00:00Z', text}).record_id as string;
+    const root = observe('root', 'rootgone text');
+    const child = observe('child', 'derivedgone one');
+    const grandchild = observe('grand', 'derivedgone two');
+    const reason = observe('why', 'reason text');
+    run('claim_add', {idempotency_key: 'c', statement: 's', support: [{record_id: root, group: 'g'},
+      {record_id: child, derived_from: root}, {record_id: grandchild, derived_from: child}]});
+    const bundle = run('export', {});
+    store.close();
+    store = new Store(from.db, false, undefined, undefined,
+      {traversalBound: 1, afterWithdrawalRecorded: () => { throw new Error('interrupted'); }});
+    assert.throws(() => run('withdraw', {idempotency_key: 'w', reason_record_id: reason, record_ids: [root]}), /interrupted/);
+    store.close();
+    const to = instance();
+    copyFileSync(from.ledger, to.ledger);
+    const done = to.run('restore', bundle, watermark(from.ledger));
+    assert.equal(done.status, 0, done.stderr);
+    assert.deepEqual(to.ok('search', {query: 'derivedgone', limit: 5}).hits, [], 'derived text came back');
+  } finally {
+    if (state === undefined) delete process.env.CORTEX_STATE_DIR;
+    else process.env.CORTEX_STATE_DIR = state;
+  }
+});
+
+const zeroMark = '0:' + createHash('sha256').update('').digest('hex');
+
+test('A5-15: a namespace with no withdrawals restores on a new instance with its empty ledger and the zero watermark', () => {
+  const from = instance();
+  from.ok('observe', {idempotency_key: 'a', source_ref: 'fixture:a', observed_at: '2026-01-01T00:00:00Z', text: 'plain kept text'});
+  const bundle = from.ok('export', {});
+  assert.equal(readFileSync(from.ledger, 'utf8'), '');
+  const to = instance();
+  copyFileSync(from.ledger, to.ledger);
+  const done = to.run('restore', bundle, zeroMark);
+  assert.equal(done.status, 0, done.stderr);
+  assert.equal(to.ok('search', {query: 'kept', limit: 5}).hits.length, 1);
+});
+
+test('A5-12: an empty ledger does not reach a watermark above zero', RED, () => {
+  const from = source();
+  const to = instance();
+  writeFileSync(to.ledger, '');
+  refuses(to, from.bundle, from.current, 'WITHDRAWAL_LEDGER_STALE');
+});
+
+test('A5-16: a ledger with a malformed line stops restore and says why', RED, () => {
+  const from = source();
+  const to = instance();
+  writeFileSync(to.ledger, readFileSync(from.ledger, 'utf8') + 'not json\n');
+  refuses(to, from.bundle, from.current, 'WITHDRAWAL_LEDGER_UNREADABLE');
+});
+
+test('A5-17: a watermark with an invalid format stops restore and says why', RED, () => {
+  const from = source();
+  for (const mark of ['2', 'x:' + 'a'.repeat(64), '2:abc']) {
+    const to = instance();
+    copyFileSync(from.ledger, to.ledger);
+    refuses(to, from.bundle, mark, 'WITHDRAWAL_WATERMARK_INVALID');
+  }
 });
