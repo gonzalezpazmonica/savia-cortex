@@ -148,5 +148,5 @@ test('impl-r1 P2-4: A5 does not say it amends nothing in force, and says what it
   const status = annex.split('\n').find((l) => l.startsWith('**Status:**')) ?? '';
   assert.doesNotMatch(status, /amends nothing in force/);
   assert.match(status, /changes the behaviour of `restore` and the bundle version of \[SC-006\]/);
-  assert.match(status, /SC-006[^.]*amendment[^.]*pending/);
+  assert.match(status, /amendment SC-006 needs[^.]*pending/);
 });

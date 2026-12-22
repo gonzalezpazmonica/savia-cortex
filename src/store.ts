@@ -101,7 +101,9 @@ const RECOVERY = {
   WITHDRAWAL_LEDGER_MISSING: 'there is no withdrawal ledger for this target. Copy the current ledger of the source ' +
     'instance to <database>.withdrawn and run restore again',
   WITHDRAWAL_LEDGER_UNREADABLE: 'the withdrawal ledger or its mirror cannot be read or has a malformed line. ' +
-    'Replace it with a good copy of the current ledger of the source instance and run the command again',
+    'On the instance that holds the database, delete the malformed line from <database>.withdrawn (or from the ' +
+    'mirror) and run the command again: opening the database adds back what it knows. Otherwise replace the file ' +
+    'with a good copy of the current ledger of the source instance',
   WITHDRAWAL_WATERMARK_MISSING: 'set CORTEX_WITHDRAWAL_WATERMARK to the latest watermark you retained, ' +
     'as reported by revoke, withdraw or export',
   WITHDRAWAL_WATERMARK_INVALID: 'CORTEX_WITHDRAWAL_WATERMARK is not of the form <count>:<64 lowercase hex digits>. ' +
@@ -416,6 +418,9 @@ export class Store {
 
   private recordWithdrawn() {
     if (this.pendingWithdrawn.length === 0) return;
+    // A ledger restore would refuse takes nothing: the write fails before any file records it.
+    const [sibling] = this.ledgerPaths();
+    if (sibling !== undefined && existsSync(sibling)) this.strictLedger(sibling);
     for (const file of this.ledgerPaths()) {
       try { this.appendLedger(file, this.pendingWithdrawn); } catch (error) { if (!this.isMirror(file)) throw error; }
     }
@@ -431,15 +436,18 @@ export class Store {
     }
   }
 
-  // Distinct ids of the namespace in one ledger file, in ledger order; a file that cannot be read whole fails.
-  private ledgerIds(file: string, namespace: string): string[] {
-    let entries: Array<{namespace: string; id: string}>;
+  // The entries of one ledger file; a file that cannot be read whole fails.
+  private strictLedger(file: string): Array<{namespace: string; id: string}> {
     try {
-      entries = this.readLedger(file, true);
+      return this.readLedger(file, true);
     } catch {
       throw gateError('WITHDRAWAL_LEDGER_UNREADABLE');
     }
-    return [...new Set(entries.filter(entry => entry.namespace === namespace).map(entry => entry.id))];
+  }
+
+  // Distinct ids of the namespace in one ledger file, in ledger order; a file that cannot be read whole fails.
+  private ledgerIds(file: string, namespace: string): string[] {
+    return [...new Set(this.strictLedger(file).filter(entry => entry.namespace === namespace).map(entry => entry.id))];
   }
 
   // Rule 9: the watermark a reply reports, from the sibling ledger (the file the operator carries). It is
@@ -452,11 +460,12 @@ export class Store {
       .all(namespace, ...rule.bind(namespace)).map(row => String(row.id));
     const [sibling] = this.ledgerPaths();
     if (sibling === undefined) return watermarkOf(hidden);
-    // Lines that cannot be parsed are left to the gate, which refuses such a ledger. Here the question
-    // is whether the ledger could be completed: an entry glued to a broken line is not in it.
+    // A namespace with records is a source: it is read as the gate reads it, so no watermark is reported
+    // for a ledger that restore would refuse. An empty one (a target not yet restored) has nothing to lose.
+    const source = this.db.prepare('SELECT 1 FROM records WHERE namespace=? LIMIT 1').get(namespace) !== undefined;
     let entries: Array<{namespace: string; id: string}>;
     try {
-      entries = this.readLedger(sibling, false);
+      entries = source ? this.strictLedger(sibling) : this.readLedger(sibling, false);
     } catch {
       throw gateError('WITHDRAWAL_LEDGER_UNREADABLE');
     }

@@ -75,8 +75,7 @@ test('malformed manifests are INVALID_BUNDLE and leave the target empty and usab
   const clone = () => structuredClone(bundle);
   const cases: Array<[string, unknown]> = [];
 
-  // The original seal still matches with schema_version 2 because the digest
-  // is computed over the literal version 1: only the version check rejects it.
+  // A v2 bundle relabelled as v1: its seal covers the v2 fields and it still carries a manifest.
   cases.push(['schema_version 1 on a v2 bundle', {...clone(), schema_version: 1}]);
   cases.push(['schema_version 3', {...clone(), schema_version: 3}]);
   cases.push(['schema_version 0', {...clone(), schema_version: 0}]);
