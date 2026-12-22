@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { CortexError, Store } from '../src/store.ts';
+import { carryLedger, ledgeredTarget } from './support/restore_gate.ts';
 
 type Bundle = {
   schema_version: unknown; namespace: unknown; records: any;
@@ -23,12 +24,14 @@ function sha(value: unknown): string {
 // the one reached instead of an earlier hash mismatch.
 function reseal(bundle: Bundle): Bundle {
   const record_hashes = bundle.records.map(sha);
-  const {schema_version, namespace, records} = bundle;
-  return {...bundle, record_hashes, sha256: sha({schema_version, namespace, records, record_hashes})};
+  // Everything the bundle carries besides these is sealed too (v2: manifest and watermark).
+  const {schema_version, namespace, records, record_hashes: _old, sha256: _seal, ...rest} = bundle;
+  return {...bundle, record_hashes, sha256: sha({schema_version, namespace, records, record_hashes, ...rest})};
 }
 
-function source(scope = one): Bundle {
-  const store = new Store(':memory:');
+// `from` receives the source database, whose ledger a target needs (SC-007 A5).
+function source(scope = one, from = ledgeredTarget()): Bundle {
+  const store = new Store(from);
   try {
     const observe = (text: string, key: string) => store.execute(scope, 'observe', {
       source_ref: 'fixture:' + key, observed_at: '2026-11-28T12:00:00Z', text, idempotency_key: key,
@@ -59,20 +62,23 @@ function empty(store: Store) {
 }
 
 test('resealing an unmodified bundle reproduces the export manifest', () => {
-  const bundle = source();
+  const from = ledgeredTarget();
+  const bundle = source(one, from);
   assert.deepEqual(reseal(structuredClone(bundle)), bundle);
 });
 
 test('malformed manifests are INVALID_BUNDLE and leave the target empty and usable', t => {
-  const bundle = source();
-  const target = new Store(':memory:');
+  const from = ledgeredTarget();
+  const bundle = source(one, from);
+  const target = new Store(ledgeredTarget(from));
   t.after(() => target.close());
   const clone = () => structuredClone(bundle);
   const cases: Array<[string, unknown]> = [];
 
   // The original seal still matches with schema_version 2 because the digest
   // is computed over the literal version 1: only the version check rejects it.
-  cases.push(['schema_version 2', {...clone(), schema_version: 2}]);
+  cases.push(['schema_version 1 on a v2 bundle', {...clone(), schema_version: 1}]);
+  cases.push(['schema_version 3', {...clone(), schema_version: 3}]);
   cases.push(['schema_version 0', {...clone(), schema_version: 0}]);
   cases.push(['schema_version "1"', {...clone(), schema_version: '1'}]);
   cases.push(['schema_version absent', (() => { const b: any = clone(); delete b.schema_version; return b; })()]);
@@ -132,18 +138,22 @@ test('malformed manifests are INVALID_BUNDLE and leave the target empty and usab
 });
 
 test('exactly 4096 records is accepted at the boundary', t => {
-  const bundle = source();
+  const from = ledgeredTarget();
+  const bundle = source(one, from);
   bundle.records = Array.from({length: 4096}, (_, i) => ({...bundle.records[0], id: 'r' + String(i).padStart(5, '0')}));
-  const target = new Store(':memory:');
+  const target = new Store(ledgeredTarget(from));
   t.after(() => target.close());
+  // Every clone is of a live record: nothing is withdrawn in this bundle.
+  Object.assign(bundle, {withdrawals: [], withdrawal_hashes: []});
   assert.deepEqual(target.execute(one, 'restore', reseal(bundle)), {restored: 4096});
 });
 
 test('a bundle from another namespace is UNAUTHORIZED before restore runs', t => {
+  const from = ledgeredTarget();
   // Current behavior: execute rejects input.namespace !== scope.namespace with
   // UNAUTHORIZED, so restore's own namespace check (INVALID_BUNDLE) is not reached.
-  const foreign = source(two);
-  const target = new Store(':memory:');
+  const foreign = source(two, from);
+  const target = new Store(ledgeredTarget(from));
   t.after(() => target.close());
   rejects(target, foreign, 'UNAUTHORIZED');
   empty(target);
@@ -152,16 +162,17 @@ test('a bundle from another namespace is UNAUTHORIZED before restore runs', t =>
 });
 
 test('a target holding only receipts is TARGET_NOT_EMPTY and keeps its state', t => {
+  const from = ledgeredTarget();
   const dir = mkdtempSync(join(tmpdir(), 'cortex-restore-'));
   t.after(() => rmSync(dir, {recursive: true, force: true}));
   const path = join(dir, 'target.db');
-  new Store(path).close();
+  new Store(carryLedger(path)).close();
   const raw = new DatabaseSync(path);
   raw.prepare('INSERT INTO receipts VALUES(?, ?, ?, ?, ?, ?)').run(
     'fixture', 'one', 'observe', 'orphan', sha('x'), JSON.stringify({record_id: 'x', version: 1, receipt: 'y'}));
   raw.close();
 
-  const bundle = source();
+  const bundle = source(one, from);
   const target = new Store(path);
   t.after(() => target.close());
   empty(target);
@@ -173,19 +184,21 @@ test('a target holding only receipts is TARGET_NOT_EMPTY and keeps its state', t
 });
 
 test('records in another namespace also make the target non-empty', t => {
-  const target = new Store(':memory:');
+  const from = ledgeredTarget();
+  const target = new Store(ledgeredTarget(from));
   t.after(() => target.close());
   target.execute(two, 'observe', {source_ref: 'fixture:two', observed_at: '2026-11-28T12:00:00Z',
     text: 'other', idempotency_key: 'k'});
-  rejects(target, source(), 'TARGET_NOT_EMPTY');
+  rejects(target, source(one, from), 'TARGET_NOT_EMPTY');
   empty(target);
 });
 
 test('a rejected duplicate-id restore leaves the target usable for a valid one', t => {
-  const bundle = source();
+  const from = ledgeredTarget();
+  const bundle = source(one, from);
   const duplicate = structuredClone(bundle);
   duplicate.records[2].id = duplicate.records[0].id;
-  const target = new Store(':memory:');
+  const target = new Store(ledgeredTarget(from));
   t.after(() => target.close());
   rejects(target, reseal(duplicate), 'INVALID_BUNDLE');
   empty(target);

@@ -271,10 +271,14 @@ Export to `backup.json`. `umask 077` keeps the file readable by you only:
 (umask 077; printf '{}\n' | npm run --silent cortex -- export ~/cortex-demo/scope.json ~/cortex-demo/cortex.sqlite > ~/cortex-demo/backup.json)
 ```
 
-Restore into a new, empty database with the same scope:
+A backup can be older than a withdrawal, so `restore` also needs two things that are not in the backup: the withdrawal ledger of the source (`cortex.sqlite.withdrawn`) and the latest watermark. `revoke` and `export` print the watermark as `watermark`. Keep it apart from the database and the backup.
+
+Restore into a new, empty database with the same scope. First copy the current ledger next to it, then pass the watermark (here it is read from the backup just written; for an older backup, use the latest one you kept):
 
 ```sh
-npm run --silent cortex -- restore ~/cortex-demo/scope.json ~/cortex-demo/restored.sqlite < ~/cortex-demo/backup.json
+cp ~/cortex-demo/cortex.sqlite.withdrawn ~/cortex-demo/restored.sqlite.withdrawn
+CORTEX_WITHDRAWAL_WATERMARK=$(node -p 'JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).watermark' ~/cortex-demo/backup.json) \
+  npm run --silent cortex -- restore ~/cortex-demo/scope.json ~/cortex-demo/restored.sqlite < ~/cortex-demo/backup.json
 ```
 
 Output:
@@ -323,6 +327,7 @@ The command-line tool prints errors as JSON on standard error, for example `{"er
 | `{"error":"ALREADY_REVOKED"}` | The record was already withdrawn. | Nothing to do. |
 | `{"error":"INVALID_BUNDLE"}` | The export file is damaged, edited or from another namespace. | Export again from the original database. |
 | `{"error":"TARGET_NOT_EMPTY"}` | Restore needs an empty database. | Restore to a new file name. |
+| `{"error":"UNAVAILABLE","detail":"WITHDRAWAL_..."}` | `restore` is missing the withdrawal ledger or the watermark, or they do not match. Nothing was restored. | Do what `detail` says. Do not use an older watermark. |
 | `{"error":"RESTORE_IN_PROGRESS",...}` | A restore of this database is still running. | Retry later, or raise `CORTEX_RESTORE_WAIT_MS`. |
 | `{"error":"LIMIT_EXCEEDED"}` | The input or the export is larger than 8 MiB, or has more than 4,096 records. | Split the data. Larger exports are not supported yet. |
 | `{"error":"UNAVAILABLE"}` | Cortex could not open or use the files. | Check the paths, and that the database exists and you can read it. |

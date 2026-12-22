@@ -9,7 +9,7 @@
 // clock times, hashes) are replaced by stable labels so two hosts at the same
 // commit produce the same steps.
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -221,7 +221,7 @@ step('export', ['AC5'], 'Export the alpha namespace.',
   'one versioned record with its hash, source reference and revocation', (log, check) => {
     bundle = exportOf('alpha', 'cortex.db', log);
     const record = bundle?.records[0];
-    check(bundle?.schema_version === 1 && bundle?.namespace === 'alpha', 'unexpected bundle header');
+    check(bundle?.schema_version === 2 && bundle?.namespace === 'alpha', 'unexpected bundle header');
     check(bundle?.records.length === 1 && bundle?.record_hashes.length === 1, 'unexpected bundle size');
     check(record?.source_ref === obs.source_ref, 'source reference lost');
     check(record?.version === 2 && record?.withdrawn_at !== null, 'revocation state lost');
@@ -230,13 +230,17 @@ step('export', ['AC5'], 'Export the alpha namespace.',
 
 step('restore_into_empty', ['AC5'], 'Restore the bundle into a new, empty database.',
   'one record restored; re-export equals the bundle; no ordinary hits', (log, check) => {
+    // SC-007 A5: restore needs the ledger of the source and the retained watermark.
+    copyFileSync(join(work, 'cortex.db.withdrawn'), join(work, 'restored.db.withdrawn'));
+    process.env.CORTEX_WITHDRAWAL_WATERMARK = String(bundle?.watermark);
     const restore = ok(cli('restore', 'alpha', 'restored.db', bundle, log));
     check(same(restore, {restored: 1}), 'restore did not report one record');
     const export_matches_source = !!bundle && same(exportOf('alpha', 'restored.db', log), bundle);
     check(export_matches_source, 'restored export differs from the bundle');
     const alpha_hits = ok(cli('search', 'alpha', 'restored.db', fixtures.query, log))?.hits.length;
     check(alpha_hits === 0, 'restore exposed the revoked record');
-    return {restore, export_matches_source, alpha_hits};
+    return {restore, export_matches_source, alpha_hits,
+      carried_ledger: 'cortex.db.withdrawn -> restored.db.withdrawn', required_watermark: bundle?.watermark};
   });
 
 step('restore_damaged_bundle', ['AC5'], 'Restore damaged bundles into empty databases.',
@@ -282,6 +286,7 @@ const normalize = (value: unknown): unknown => {
   if (typeof value === 'string') {
     if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(value)) return label('uuid', value);
     if (/^[0-9a-f]{64}$/.test(value)) return label('sha256', value);
+    if (/^\d+:[0-9a-f]{64}$/.test(value)) return label('watermark', value);
     if (/^\d{4}-\d\d-\d\dT[\d:.]+Z$/.test(value) && !fixed.has(value)) return label('time', value);
     return value;
   }

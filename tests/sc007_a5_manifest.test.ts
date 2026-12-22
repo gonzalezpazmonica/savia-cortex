@@ -1,0 +1,197 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { appendFileSync, copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, test } from 'node:test';
+
+// SC-007 annex A5: the manifest (rules 1 to 4 and 7), the watermark replies (rule 9) and the cases of
+// rules 10 to 12 that the gate contract (sc007_a5_restore_gate.test.ts) does not cover.
+
+const dirs: string[] = [];
+after(() => { for (const dir of dirs) rmSync(dir, {recursive: true, force: true}); });
+const sha = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+const zeroMark = '0:' + createHash('sha256').update('').digest('hex');
+const markOf = (ids: string[]) => `${ids.length}:${createHash('sha256').update(ids.map((id) => id + '\n').join('')).digest('hex')}`;
+
+function instance() {
+  const dir = mkdtempSync(join(tmpdir(), 'cortex-a5m-'));
+  dirs.push(dir);
+  const scope = join(dir, 'scope.json');
+  writeFileSync(scope, JSON.stringify({principal: 'p', namespace: 'ns'}));
+  const db = join(dir, 'a.db');
+  const state = join(dir, 'state');
+  const run = (op: string, input: unknown, watermark?: string) => {
+    const env: NodeJS.ProcessEnv = {...process.env, CORTEX_STATE_DIR: state, CORTEX_PROPOSALS_DB: ''};
+    delete env.CORTEX_WITHDRAWAL_WATERMARK;
+    if (watermark !== undefined) env.CORTEX_WITHDRAWAL_WATERMARK = watermark;
+    return spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', '--experimental-strip-types',
+      join(import.meta.dirname, '..', 'src', 'cli.ts'), op, scope, db], {input: JSON.stringify(input), env, encoding: 'utf8'});
+  };
+  const ok = (op: string, input: unknown, watermark?: string) => {
+    const done = run(op, input, watermark);
+    assert.equal(done.status, 0, done.stderr);
+    return JSON.parse(done.stdout);
+  };
+  const observe = (key: string, text: string) => ok('observe',
+    {idempotency_key: key, source_ref: 'fixture:' + key, observed_at: '2026-01-01T00:00:00Z', text}).record_id as string;
+  const revoke = (key: string, id: string) => ok('revoke', {idempotency_key: key, record_id: id, expected_version: 1, reason: 'x'});
+  return {dir, db, state, ledger: db + '.withdrawn', run, ok, observe, revoke};
+}
+
+// Recomputes every hash of a hand-built v2 bundle, so that only the intended defect is left.
+function reseal(bundle: any) {
+  const {namespace, records, withdrawals, watermark} = bundle;
+  const body = {schema_version: 2, namespace, records, record_hashes: records.map(sha),
+    withdrawals, withdrawal_hashes: withdrawals.map(sha), watermark};
+  return {...body, sha256: sha(body)};
+}
+
+// One withdrawn and one kept source, and the bundle exported after the withdrawal.
+function withdrawnScene() {
+  const from = instance();
+  const gone = from.observe('a', 'secretgone text');
+  const kept = from.observe('b', 'plain kept text');
+  from.revoke('r', gone);
+  const bundle = from.ok('export', {});
+  return {from, gone, kept, bundle, mark: markOf([gone])};
+}
+
+function refused(to: ReturnType<typeof instance>, bundle: unknown, mark: string, code: string) {
+  const done = to.run('restore', bundle, mark);
+  assert.equal(done.status, 1, `restore went through: ${done.stdout}`);
+  assert.equal(JSON.parse(done.stderr).error, code);
+  assert.deepEqual(to.ok('export', {}).records, [], 'a refused restore leaves the target empty');
+}
+
+test('A5-1: an export after a withdrawal is v2, names the source and its revision, and carries no text', () => {
+  const {gone, bundle, mark} = withdrawnScene();
+  assert.equal(bundle.schema_version, 2);
+  assert.deepEqual(bundle.withdrawals, [{record_id: gone, version: 2}]);
+  assert.deepEqual(bundle.withdrawal_hashes, bundle.withdrawals.map(sha));
+  assert.equal(bundle.watermark, mark);
+  assert.doesNotMatch(JSON.stringify(bundle), /secretgone/);
+  const none = instance();
+  assert.deepEqual(none.ok('export', {}).withdrawals, [], 'an empty manifest is written as an empty list');
+  assert.equal(none.ok('export', {}).watermark, zeroMark);
+});
+
+test('A5-2: a tampered or dropped manifest makes the bundle invalid', () => {
+  const {from, kept, bundle, mark} = withdrawnScene();
+  const {withdrawals, withdrawal_hashes, ...without} = bundle;
+  const cases = [
+    {...bundle, withdrawals: [{record_id: kept, version: 2}]},
+    {...bundle, withdrawals: []},
+    {...bundle, watermark: zeroMark},
+    without,
+    {...without, schema_version: 1},
+    {...bundle, schema_version: 1},
+    {...bundle, schema_version: 3},
+  ];
+  for (const damaged of cases) {
+    const to = instance();
+    copyFileSync(from.ledger, to.ledger);
+    refused(to, damaged, mark, 'INVALID_BUNDLE');
+  }
+});
+
+test('A5-3: a manifest entry for an absent record, or above the revision of the record, makes the bundle invalid', () => {
+  const {from, gone, kept, bundle, mark} = withdrawnScene();
+  for (const withdrawals of [
+    [...bundle.withdrawals, {record_id: 'absent', version: 2}],
+    [...bundle.withdrawals, {record_id: kept, version: 2}],
+    [{record_id: gone, version: 2}, {record_id: gone, version: 2}],
+    [{record_id: gone, version: 3}],
+  ]) {
+    const to = instance();
+    copyFileSync(from.ledger, to.ledger);
+    refused(to, reseal({...bundle, withdrawals}), mark, 'INVALID_BUNDLE');
+  }
+});
+
+test('A5-4: a v1 bundle restores with a current ledger and watermark, with what the ledger names withdrawn', () => {
+  const from = instance();
+  const gone = from.observe('a', 'oldgone text');
+  const kept = from.observe('b', 'plain kept text');
+  // The shape every bundle had before this annex.
+  const {records, record_hashes, namespace} = from.ok('export', {});
+  const v1 = {schema_version: 1, namespace, records, record_hashes};
+  from.revoke('r', gone);
+  const to = instance();
+  copyFileSync(from.ledger, to.ledger);
+  assert.deepEqual(to.ok('restore', {...v1, sha256: sha(v1)}, markOf([gone])), {restored: 2});
+  const text = new Map(to.ok('export', {}).records.map((r: any) => [r.id, r.text]));
+  assert.equal(text.get(gone), null);
+  assert.equal(text.get(kept), 'plain kept text');
+});
+
+test('A5-5 and A5-7: a source the manifest names is restored withdrawn and stays so after reopening', () => {
+  const from = instance();
+  const gone = from.observe('a', 'manifestgone text');
+  const bundle = from.ok('export', {});
+  const hand = reseal({...bundle, withdrawals: [{record_id: gone, version: 1}]});
+  const to = instance();
+  copyFileSync(from.ledger, to.ledger);
+  to.ok('restore', hand, zeroMark);
+  // Every command reopens the database, which rebuilds any missing index.
+  for (let i = 0; i < 2; i++) {
+    assert.deepEqual(to.ok('search', {query: 'manifestgone', limit: 5}).hits, []);
+    const [record] = to.ok('export', {}).records;
+    assert.equal(record.text, null);
+    assert.equal(record.version, 2);
+  }
+  assert.ok(readFileSync(to.ledger, 'utf8').includes(gone), 'what the manifest named is now in the ledger');
+});
+
+test('A5-6: restore into the instance that exported it is TARGET_NOT_EMPTY and its withdrawals stay', () => {
+  const {from, bundle, mark} = withdrawnScene();
+  const done = from.run('restore', bundle, mark);
+  assert.equal(done.status, 1);
+  assert.equal(JSON.parse(done.stderr).error, 'TARGET_NOT_EMPTY');
+  assert.deepEqual(from.ok('search', {query: 'secretgone', limit: 5}).hits, []);
+});
+
+test('A5-18: a watermark in a v2 bundle that the ledger does not reach stops restore', () => {
+  const {from, gone, bundle, mark} = withdrawnScene();
+  const to = instance();
+  copyFileSync(from.ledger, to.ledger);
+  const done = to.run('restore', reseal({...bundle, watermark: markOf([gone, 'later'])}), mark);
+  assert.equal(done.status, 1);
+  assert.match(JSON.parse(done.stderr).detail, /^WITHDRAWAL_LEDGER_STALE: /);
+});
+
+test('rule 9: revoke and export report the current watermark, also on a replayed request', () => {
+  const from = instance();
+  const first = from.observe('a', 'one');
+  const second = from.observe('b', 'two');
+  assert.equal(from.revoke('r1', first).watermark, markOf([first]));
+  assert.equal(from.revoke('r2', second).watermark, markOf([first, second]));
+  assert.equal(from.revoke('r1', first).watermark, markOf([first, second]));
+  assert.equal(from.ok('export', {}).watermark, markOf([first, second]));
+});
+
+test('rule 10: a refused restore creates neither the ledger nor the mirror, so retrying changes nothing', () => {
+  const {bundle, mark} = withdrawnScene();
+  const to = instance();
+  for (const required of [zeroMark, mark, zeroMark]) {
+    const done = to.run('restore', bundle, required);
+    assert.equal(done.status, 1);
+    assert.match(JSON.parse(done.stderr).detail, /^WITHDRAWAL_LEDGER_MISSING: /);
+    assert.equal(existsSync(to.ledger), false);
+    assert.equal(existsSync(join(to.state, 'withdrawn')), false);
+  }
+});
+
+test('rule 12: a ledger that cannot take the new entry stops the withdrawal and every watermark', () => {
+  const from = instance();
+  const id = from.observe('a', 'stillhere text');
+  // A truncated last line: whatever is appended is glued to it and is not an entry of the ledger.
+  appendFileSync(from.ledger, '{"namespace":');
+  const done = from.run('revoke', {idempotency_key: 'r', record_id: id, expected_version: 1, reason: 'x'});
+  assert.equal(done.status, 1, done.stdout);
+  assert.equal(JSON.parse(done.stderr).error, 'UNAVAILABLE');
+  assert.match(JSON.parse(done.stderr).detail, /^WITHDRAWAL_LEDGER_UNREADABLE: /);
+  // The revoke rolled back: nothing reports a withdrawal the ledger does not hold.
+  assert.equal(from.ok('search', {query: 'stillhere', limit: 5}).hits.length, 1);
+});

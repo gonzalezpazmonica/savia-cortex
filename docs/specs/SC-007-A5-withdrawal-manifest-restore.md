@@ -12,7 +12,7 @@ The operator decided by interactive question on 2026-12-22: «Que no vuelva». W
 
 Reason: the text approved on 2026-12-11 excluded that case («Fuera de alcance, declarado») and admitted that `get` and `search` on the new instance could return the withdrawn text. [SC-007](SC-007-revisable-decisions.md) decision 7 asks restore to reconcile the snapshot with an independently retained current withdrawal watermark and log before serving, and makes an old backup replayed after a withdrawal a release fixture. Declaring the case out of scope did not make the annex compatible with that decision.
 
-What changes: the exclusion is removed; rules 9 to 12 add the gate; rules 4 to 7 follow it. The warning of the former rule 5 for a v1 bundle is withdrawn, and with it the choice "restore and warn" (option (a) of the former open point): every bundle exported before this annex is v1, so letting it through with a warning would let the text come back. The gate reuses the withdrawal ledger that restore already reads (#81); it adds no second registry. The decision is the operator's; the watermark format, the environment variable and the failure codes are this annex's drafting of it, open to review. A review of the amendment, the same day, added rule 12, decided the empty ledger (rule 10) and declared the order dependence of the watermark; those are drafting too. Nothing in this amendment is implemented.
+What changes: the exclusion is removed; rules 9 to 12 add the gate; rules 4 to 7 follow it. The warning of the former rule 5 for a v1 bundle is withdrawn, and with it the choice "restore and warn" (option (a) of the former open point): every bundle exported before this annex is v1, so letting it through with a warning would let the text come back. The gate reuses the withdrawal ledger that restore already reads (#81); it adds no second registry. The decision is the operator's; the watermark format, the environment variable and the failure codes are this annex's drafting of it, open to review. A review of the amendment, the same day, added rule 12, decided the empty ledger (rule 10) and declared the order dependence of the watermark; those are drafting too. Nothing in this amendment was implemented when it was written; see [Implementation](#implementation).
 
 ## Scope
 
@@ -41,7 +41,7 @@ The manifest travels inside the bundle and lists the withdrawals in force when t
 
 Each test must fail before the implementation and pass after it, on the A1 synthetic fixture, with network denied.
 
-A5-8 and A5-9 are regression guards that cite tests already committed in `tests/sc007_a1_withdrawal.test.ts`, by title. The spec checks of this annex are in `tests/docs_sc007_a5.test.ts`. The red contract of rules 9 to 12 is `tests/sc007_a5_restore_gate.test.ts`: A5-10 passes today with the ledger of #81; A5-15 passes today too. A5-11 to A5-14, A5-16 and A5-17 run and fail, reported as `todo`, until the implementing cycle removes that mark (`A5_CONTRACT=enforce` makes them count now). A5-18 has no case yet: the field layout of a v2 bundle is not fixed.
+A5-8 and A5-9 are regression guards that cite tests already committed in `tests/sc007_a1_withdrawal.test.ts`, by title. The spec checks of this annex are in `tests/docs_sc007_a5.test.ts`. The contract of rules 9 to 12 is `tests/sc007_a5_restore_gate.test.ts` (A5-10 to A5-17). A5-1 to A5-7, A5-18 and the cases of rules 9, 10 and 12 are in `tests/sc007_a5_manifest.test.ts`. Restore tests of other subjects supply ledger and watermark through `tests/support/restore_gate.ts`.
 
 | ID | Test | Expected |
 |---|---|---|
@@ -96,7 +96,15 @@ Estimates are for planning, not commitments, and include tests and review.
 
 No cycle contract covers this annex today. It would run in a future cycle contract, written after the operator approves this text, against gate G3 (export and restore) together with the A1 slice already merged. It is not part of G1.
 
+## Implementation
+
+Rules 1 to 12 are implemented in `src/store.ts` (2026-12-22). No cycle contract in [cycles.md](../contracts/cycles.md) covers them: the work has no recorded cycle or gate receipt, and nothing here claims G3.
+
+A v2 bundle is `{schema_version: 2, namespace, records, record_hashes, withdrawals: [{record_id, version}], withdrawal_hashes, watermark, sha256}`; `sha256` covers every field before it, in that order. The reply of `revoke`, `withdraw` and `export` carries `watermark`. The stored idempotency receipt does not, so a replayed request reports the watermark in force.
+
 ## Open points for the operator
 
 - Whether the manifest should list the reason record identifier. The proposal omits it, so the manifest stays free of anything but source ids and revisions.
 - Confirmation of the drafting of the 2026-12-22 amendment, which the status line's approval does not cover: the watermark format, the environment variable, the failure codes, rule 12, the empty ledger of rule 10, and the order dependence as a declared limit.
+- Confirmation of the v2 field layout of [Implementation](#implementation), which the annex had left open.
+- The watermark a v2 bundle carries keeps the order of the ledger at its export. If that order is later lost, the bundle stays `WITHDRAWAL_LEDGER_STALE` even with a new required watermark, because rule 11 requires both.

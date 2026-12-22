@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { Store } from '../src/store.ts';
+import './support/restore_gate.ts';
 
 // Review fix (aud2-cortex-main2, P1): a bundle exported BEFORE a withdrawal must not bring the
 // withdrawn text back when it is restored into a fresh base at the same location.

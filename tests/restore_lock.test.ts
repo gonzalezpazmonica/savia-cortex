@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
 import * as lockModule from '../src/restore_lock.ts';
 import { CortexError, Store } from '../src/store.ts';
+import { carryLedger } from './support/restore_gate.ts';
 
 // Restore takes an exclusive lock of the store for as long as it runs (decision of
 // 2026-12-08). Every other open waits for it up to a deadline and then fails with the typed
@@ -39,7 +40,7 @@ function setup(t: TestContext) {
     for (const child of children) child.kill('SIGKILL');
     rmSync(dir, {recursive: true, force: true});
   });
-  const database = join(dir, 'store');
+  const database = carryLedger(join(dir, 'store'));
   const scopeFile = join(dir, 'scope.json');
   writeFileSync(scopeFile, JSON.stringify(scope));
   const bundleFile = join(dir, 'bundle.json');
