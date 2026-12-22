@@ -23,5 +23,5 @@ unshare --user --net -- bash -euo pipefail -c '
     fi
   done < /proc/net/dev
   printf "Real-client MCP conformance (S1), limits and cancellation (S2), envelope and error table (S3) in an isolated Linux network namespace (%s, node %s, interfaces: lo only)\n" "$(uname -m)" "$(node --version)"
-  exec node --experimental-strip-types --test tests/mcp_real_client.test.ts tests/mcp_cancellation.test.ts tests/mcp_envelope.test.ts tests/mcp_error_table.test.ts
+  exec node --experimental-strip-types --import ./tests/support/state_dir.ts --test tests/mcp_real_client.test.ts tests/mcp_cancellation.test.ts tests/mcp_envelope.test.ts tests/mcp_error_table.test.ts
 ' cortex-offline "$host_net_namespace"

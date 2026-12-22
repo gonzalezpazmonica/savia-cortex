@@ -1,4 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import * as claims from './claims.ts';
 import * as fts from './fts.ts';
@@ -122,6 +125,8 @@ export class Store {
   private readonly pause?: () => void;
   private lock?: RestoreLock;
   private restoring = false;
+  // Ids withdrawn inside the open transaction; written to the side ledger just before COMMIT.
+  private pendingWithdrawn: Array<{namespace: string; id: string}> = [];
   private readonly options: StoreOptions;
   // Held for the life of the store as defence in depth: before the engines floor
   // (22.16.0) node:sqlite finalized a statement that only its iterator references
@@ -174,6 +179,10 @@ export class Store {
       ${claims.SCHEMA}
     `);
     try {
+      // Every withdrawal the base, its ledger or the state-dir mirror knows is written to all of
+      // them: while any of them survives no earlier withdrawal is silently left out (a base lost
+      // together with its ledger is rebuilt from the mirror, which lives outside the database glob).
+      this.syncLedgers();
       fts.createSchema(this.db);
       // A base written without indexes (the preview schema, or an index dropped by hand)
       // gets them rebuilt from records before any command runs. Nothing is written otherwise.
@@ -211,13 +220,17 @@ export class Store {
     // write lock is asked for; the remaining window is covered by busy_timeout.
     if (!this.lock && !this.restoring) waitForRestore(this.path, this.waitMs);
     this.db.exec('BEGIN IMMEDIATE');
+    this.pendingWithdrawn = [];
     try {
       const value = apply();
+      this.recordWithdrawn();
       this.db.exec('COMMIT');
       return value;
     } catch (error) {
       this.db.exec('ROLLBACK');
       throw error;
+    } finally {
+      this.pendingWithdrawn = [];
     }
   }
 
@@ -248,12 +261,112 @@ export class Store {
       row.recorded_at, row.text, row.withdrawn_at).lastInsertRowid;
   }
 
+  // Durable withdrawal ledger: append-only JSON lines {namespace,id}, kept in two places: next to the
+  // database (<database>.withdrawn) and mirrored under a state directory outside the database's own
+  // directory (CORTEX_STATE_DIR, else $XDG_STATE_HOME or ~/.local/state, then savia-cortex/withdrawn/
+  // <sha256 of the absolute path>.jsonl). A bundle exported before a withdrawal still carries the text;
+  // restore consults both so the text does not come back (rule 5). Both are written before COMMIT, so a
+  // failed write rolls the withdrawal back; the only residue of a failed COMMIT is a tombstone that
+  // over-redacts. On open each file is completed from the others and from the base, so losing the base
+  // together with its sibling ledger (rm a.db*) is covered by the mirror. OPEN LIMIT: losing the state
+  // directory too, or restoring on another machine, is not covered. A ledger that vanishes while a Store
+  // is open makes restore fail closed (UNAVAILABLE). An in-memory base has no location, so no ledger.
+  private ledgerPaths(): string[] {
+    if (this.path === '' || this.path === ':memory:') return [];
+    // XDG spec: a relative XDG_STATE_HOME is invalid and must be ignored.
+    const xdg = process.env.XDG_STATE_HOME;
+    const base = xdg && isAbsolute(xdg) ? xdg : join(homedir(), '.local', 'state');
+    const state = process.env.CORTEX_STATE_DIR || join(base, 'savia-cortex');
+    let real = resolve(this.path);
+    try { real = realpathSync(real); } catch {
+      try { real = join(realpathSync(dirname(real)), basename(real)); } catch { /* keep the resolved path */ }
+    }
+    const key = createHash('sha256').update(real).digest('hex');
+    return [this.path + '.withdrawn', join(state, 'withdrawn', key + '.jsonl')];
+  }
+
+  // The sibling ledger (first) is required; the state-dir mirror (second) is best effort: without a
+  // writable state directory the Store still opens and withdraws, and only the protection against
+  // losing the base and its sibling ledger together is absent.
+  private isMirror(file: string) { return file !== this.path + '.withdrawn'; }
+
+  private readLedger(file: string, strict: boolean): Array<{namespace: string; id: string}> {
+    const out: Array<{namespace: string; id: string}> = [];
+    let content: string;
+    try { content = readFileSync(file, 'utf8'); } catch (error) {
+      // Strict readers (restore) fail closed with the contract's error, not a raw EACCES/EISDIR.
+      if (strict) throw new CortexError('UNAVAILABLE');
+      throw error;
+    }
+    for (const line of content.split('\n')) {
+      if (!line) continue;
+      try {
+        const {namespace, id} = object(JSON.parse(line));
+        if (typeof namespace === 'string' && typeof id === 'string') out.push({namespace, id});
+        else if (strict) throw new CortexError('UNAVAILABLE');
+      } catch (error) {
+        if (strict) throw error instanceof CortexError ? error : new CortexError('UNAVAILABLE');
+      }
+    }
+    return out;
+  }
+
+  private appendLedger(file: string, entries: Array<{namespace: string; id: string}>) {
+    mkdirSync(join(file, '..'), {recursive: true, mode: 0o700});
+    appendFileSync(file, entries.map(entry => JSON.stringify(entry) + '\n').join(''), {mode: 0o600});
+  }
+
+  private syncLedgers() {
+    const files = this.ledgerPaths();
+    if (files.length === 0) return;
+    const known = new Map<string, {namespace: string; id: string}>();
+    const key = (e: {namespace: string; id: string}) => JSON.stringify([e.namespace, e.id]);
+    const per = files.map(file => {
+      const have = new Set<string>();
+      try {
+        if (existsSync(file)) for (const e of this.readLedger(file, false)) { have.add(key(e)); known.set(key(e), e); }
+      } catch (error) { if (!this.isMirror(file)) throw error; }
+      return have;
+    });
+    for (const r of this.db.prepare('SELECT namespace, id FROM records WHERE withdrawn_at IS NOT NULL').all()) {
+      const e = {namespace: String(r.namespace), id: String(r.id)};
+      known.set(key(e), e);
+    }
+    files.forEach((file, i) => {
+      const missing = [...known].filter(([k]) => !per[i].has(k)).map(([, e]) => e);
+      // The mirror is only created once something was withdrawn; the sibling ledger always exists.
+      if (missing.length === 0 && (existsSync(file) || this.isMirror(file))) return;
+      try { this.appendLedger(file, missing); } catch (error) { if (!this.isMirror(file)) throw error; }
+    });
+  }
+
+  private recordWithdrawn() {
+    if (this.pendingWithdrawn.length === 0) return;
+    for (const file of this.ledgerPaths()) {
+      try { this.appendLedger(file, this.pendingWithdrawn); } catch (error) { if (!this.isMirror(file)) throw error; }
+    }
+  }
+
+  private withdrawnIds(namespace: string): Set<string> {
+    const ids = new Set<string>();
+    for (const file of this.ledgerPaths()) {
+      // Fail closed: a file-backed base whose ledger is gone cannot tell what was withdrawn.
+      if (!existsSync(file)) {
+        if (this.isMirror(file)) continue;
+        throw new CortexError('UNAVAILABLE');
+      }
+      for (const e of this.readLedger(file, true)) if (e.namespace === namespace) ids.add(e.id);
+    }
+    return ids;
+  }
+
   // SC-006 revocation: the text is erased and unindexed in the caller's transaction.
   private withdrawRecord(namespace: string, id: string, rowid: number) {
     fts.unindexRecord(this.db, fts.ensureIndex(this.db, namespace), rowid);
     this.db.prepare(`
       UPDATE records SET version=2, text=NULL, withdrawn_at=? WHERE namespace=? AND id=?
     `).run(new Date().toISOString(), namespace, id);
+    this.pendingWithdrawn.push({namespace, id});
   }
 
   // Rule 5 at recomputation: whatever still derives from a withdrawn source, past the bound of the
@@ -566,7 +679,12 @@ export class Store {
           this.db.prepare('SELECT 1 FROM receipts LIMIT 1').get()) {
         throw new CortexError('TARGET_NOT_EMPTY');
       }
-      for (const record of records) this.insert(namespace, record);
+      const withdrawn = this.withdrawnIds(namespace);
+      const now = new Date().toISOString();
+      for (const record of records) {
+        this.insert(namespace, record.version === 1 && withdrawn.has(record.id) ?
+          {...record, version: 2, text: null, withdrawn_at: now} : record);
+      }
       fts.rebuild(this.db, namespace);
       this.pause?.();
       return {restored: records.length};

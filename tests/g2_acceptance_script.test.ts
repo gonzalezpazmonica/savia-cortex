@@ -129,7 +129,7 @@ test('slice tests of S1 to S4 run in order, then the real-client scenario, all w
   assert.equal(run.status, 0, run.stderr);
   const files = run.nodeCalls.map(call => call.split(' ').filter(arg => arg.startsWith('tests/')));
   assert.equal(files.length, 5, run.nodeCalls.join('\n'));
-  for (const call of run.nodeCalls) assert.match(call, /^--experimental-strip-types --test /);
+  for (const call of run.nodeCalls) assert.match(call, /^--experimental-strip-types --import \.\/tests\/support\/state_dir\.ts --test /);
   assert.deepEqual(files[0], ['tests/mcp_independent_client.test.ts', 'tests/mcp_capability_surface.test.ts', 'tests/mcp_stdout_hygiene.test.ts']);
   assert.deepEqual(files[1], ['tests/mcp_limits.test.ts', 'tests/mcp_cancellation.test.ts', 'tests/mcp_disconnect.test.ts']);
   assert.deepEqual(files[2], ['tests/mcp_envelope.test.ts', 'tests/mcp_error_table.test.ts']);
