@@ -32,13 +32,6 @@ test('P2-3: A5 does not rely on a branch-only test as acceptance criterion', () 
   assert.doesNotMatch(annex, /withdrawal_codex/);
 });
 
-test('A5 declares the pre-withdrawal bundle case out of scope, with its reason', () => {
-  assert.match(annex, /^## Fuera de alcance/m);
-  const section = annex.split(/^## Fuera de alcance/m)[1].split(/^## /m)[0];
-  assert.match(section, /exported before a withdrawal/);
-  assert.match(section, /Reason:/);
-});
-
 test('r1-P1: A5 does not claim a restore into the instance that withdrew (TARGET_NOT_EMPTY forbids it)', () => {
   assert.doesNotMatch(annex, /target's own withdrawals/i);
   assert.doesNotMatch(annex, /\bunion\b/i);
@@ -78,12 +71,41 @@ test('r1-obs: the test titles A5-8 and A5-9 cite exist in the A1 test file', () 
   }
 });
 
-test('r1-obs: A5 notes it is weaker than the SC-007 independent withdrawal watermark', () => {
-  assert.match(annex, /independently retained/);
-  assert.match(annex, /watermark/i);
+// Amendment of 2026-12-22 (operator: what was withdrawn does not come back).
+const section = (title: string) => (annex.split(new RegExp(`^## ${title}`, 'm'))[1] ?? '').split(/^## /m)[0];
+
+test('2026-12-22: A5 no longer excludes a bundle exported before a withdrawal', () => {
+  assert.doesNotMatch(annex, /^## Fuera de alcance/m);
+  assert.match(section('Scope'), /every bundle/i);
+  assert.match(section('Scope'), /exported before a withdrawal/);
 });
 
-test('A5 requires restore of a bundle without manifest to warn, as a verifiable criterion', () => {
-  assert.match(annex, /WITHDRAWALS_NOT_COVERED/);
-  assert.match(annex, /\| A5-4 \|[^\n]*WITHDRAWALS_NOT_COVERED/);
+test('2026-12-22: the amendment is dated and gives its reason', () => {
+  const amendment = section('Amendment of 2026-12-22');
+  assert.match(amendment, /Que no vuelva/);
+  assert.match(amendment, /Reason:/);
+  assert.match(amendment, /decision 7/);
+});
+
+test('2026-12-22: restore requires a current watermark and a ledger independent of the bundle, and fails closed', () => {
+  const rules = section('Proposed rules');
+  for (const code of ['WITHDRAWAL_LEDGER_MISSING', 'WITHDRAWAL_WATERMARK_MISSING', 'WITHDRAWAL_LEDGER_STALE']) {
+    assert.ok(rules.includes(code), `rule missing: ${code}`);
+  }
+  assert.match(rules, /<database>\.withdrawn/);
+  // No successful restore may be left without coverage.
+  assert.doesNotMatch(rules, /WITHDRAWALS_NOT_COVERED|withdrawals_covered/);
+});
+
+test('2026-12-22: the three cases of a pre-withdrawal bundle on a new instance are acceptance criteria', () => {
+  assert.match(annex, /\| A5-10 \|[^\n]*ledger/i);
+  assert.match(annex, /\| A5-11 \|[^\n]*WITHDRAWAL_LEDGER_MISSING/);
+  assert.match(annex, /\| A5-12 \|[^\n]*WITHDRAWAL_LEDGER_STALE/);
+});
+
+test('2026-12-22: the CHANGELOG records the amendment', () => {
+  const log = readFileSync(new URL('../CHANGELOG.md', import.meta.url), 'utf8');
+  const entry = log.split('\n').find((l) => l.startsWith('- SC-007 annex A5 amended')) ?? '';
+  assert.match(entry, /2026-12-22/);
+  assert.match(entry, /not implemented/i);
 });
