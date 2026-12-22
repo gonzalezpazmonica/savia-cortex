@@ -81,7 +81,7 @@ function refuseMainDatabase(proposals: string, main: string) {
   const mainTarget = finalTarget(main);
   const refuse = () => new CortexError('INVALID_INPUT', 'proposal store path is the main database or one of its files');
   if (target === mainTarget) throw refuse();
-  for (const suffix of ['-wal', '-shm', '-journal', '.restore-lock']) if (target === mainTarget + suffix) throw refuse();
+  for (const suffix of ['-wal', '-shm', '-journal', '.restore-lock', '.withdrawn']) if (target === mainTarget + suffix) throw refuse();
   // A hard link has another name but the same file.
   try {
     const a = statSync(target, {bigint: true});

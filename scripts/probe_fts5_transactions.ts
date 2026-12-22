@@ -8,6 +8,11 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { Store } from '../src/store.ts';
 
+// The withdrawal mirror goes to a private temporary state directory, never to the caller's HOME/XDG.
+const stateDir = mkdtempSync(join(tmpdir(), 'cortex-script-state-'));
+process.env.CORTEX_STATE_DIR = stateDir;
+process.on('exit', () => rmSync(stateDir, {recursive: true, force: true}));
+
 type Row = Record<string, unknown>;
 const OBSERVED_AT = '2026-11-29T09:00:00Z';
 
