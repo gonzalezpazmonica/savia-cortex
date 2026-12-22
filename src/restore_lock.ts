@@ -55,8 +55,9 @@ export const EMPTY_LOCK_GRACE_MS = 5_000;
 
 // A lock file as it was read: its identity on disk (device and inode, from fstat on the open
 // descriptor, so it is the file that was read and not whatever sits at the path later) and
-// its content. Content alone cannot tell two empty locks apart.
-type Seen = {dev: number; ino: number; content: string};
+// its content. Content alone cannot tell two empty locks apart. The caller closes `fd`: while
+// it is open the filesystem cannot give the inode number of this file to a new one.
+type Seen = {fd: number; dev: number; ino: number; content: string};
 
 function seen(lock: string): Seen | undefined {
   let fd: number;
@@ -67,11 +68,22 @@ function seen(lock: string): Seen | undefined {
   }
   try {
     const {dev, ino} = fstatSync(fd);
-    return {dev, ino, content: readFileSync(fd, 'utf8')};
+    return {fd, dev, ino, content: readFileSync(fd, 'utf8')};
   } catch {
-    return undefined;
-  } finally {
     closeSync(fd);
+    return undefined;
+  }
+}
+
+// Whether the file taken from the path is the very orphan that was judged. `judged.fd` is
+// still open. A judged file with no link left was deleted, so whatever was taken is another
+// file even if dev, ino and content all match. Any doubt answers no.
+function isSameFile(judged: Seen, taken: Seen): boolean {
+  if (taken.dev !== judged.dev || taken.ino !== judged.ino || taken.content !== judged.content) return false;
+  try {
+    return fstatSync(judged.fd).nlink > 0;
+  } catch {
+    return false;
   }
 }
 
@@ -94,6 +106,14 @@ function isOrphan(lock: string, content: string): boolean {
 export function clearIfStale(lock: string, afterRead?: () => void): boolean {
   const judged = seen(lock);
   if (judged === undefined) return ownerExists(lock) === false;
+  try {
+    return retire(lock, judged, afterRead);
+  } finally {
+    closeSync(judged.fd);
+  }
+}
+
+function retire(lock: string, judged: Seen, afterRead?: () => void): boolean {
   if (!isOrphan(lock, judged.content)) return false;
   afterRead?.();
   const grave = `${lock}.stale-${process.pid}-${Date.now()}`;
@@ -104,10 +124,12 @@ export function clearIfStale(lock: string, afterRead?: () => void): boolean {
     return ownerExists(lock) === false;
   }
   // The rename takes whatever file sits at the path now. If it is not the orphan we judged
-  // (same device and inode, same content), it is a live lock that replaced it: put it back
-  // and report the lock as present.
+  // (see isSameFile), it is a live lock that replaced it: put it back and report the lock as
+  // present.
   const taken = seen(grave);
-  if (taken === undefined || taken.dev !== judged.dev || taken.ino !== judged.ino || taken.content !== judged.content) {
+  const same = taken !== undefined && isSameFile(judged, taken);
+  if (taken !== undefined) closeSync(taken.fd);
+  if (!same) {
     try {
       linkSync(grave, lock);
     } catch {
