@@ -11,8 +11,7 @@
 // removed by the next process that meets it. PID reuse by an unrelated live process would keep
 // such a lock alive until that process ends; the wait is bounded, so the effect is a typed
 // error, never a hang.
-import { closeSync, linkSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeSync } from 'node:fs';
-import type { BigIntStats } from 'node:fs';
+import { type BigIntStats, closeSync, fstatSync, linkSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeSync } from 'node:fs';
 import { CortexError } from './errors.ts';
 
 export const RESTORE_WAIT_MS = 10_000;
@@ -54,11 +53,42 @@ function alive(pid: number): boolean {
 // live owner writes the pid within microseconds, so an empty lock this old has no owner.
 export const EMPTY_LOCK_GRACE_MS = 5_000;
 
-function contentOf(lock: string): string | undefined {
+// A lock file as it was read: its identity on disk (from fstat on the open descriptor, so it
+// is the file that was read and not whatever sits at the path later) and its content. Two files
+// with the same bytes (two empty locks, two locks of the same pid) are still different files, so
+// the content alone cannot tell them apart. The caller closes `fd`: while it is open the
+// filesystem cannot give the inode number of this file to a new one.
+type Seen = {fd: number; stats: BigIntStats; content: string};
+
+function seen(lock: string): Seen | undefined {
+  let fd: number;
   try {
-    return readFileSync(lock, 'utf8');
+    fd = openSync(lock, 'r');
   } catch {
     return undefined;
+  }
+  try {
+    const stats = fstatSync(fd, {bigint: true});
+    return {fd, stats, content: readFileSync(fd, 'utf8')};
+  } catch {
+    closeSync(fd);
+    return undefined;
+  }
+}
+
+// Whether the file taken from the path is the very orphan that was judged: device, inode, birth
+// and modification time, size and content. `judged.fd` is still open. A judged file with no link
+// left was deleted, so whatever was taken is another file even if all of that matches. Any doubt
+// answers no.
+function isSameFile(judged: Seen, taken: Seen): boolean {
+  const a = judged.stats;
+  const b = taken.stats;
+  if (b.dev !== a.dev || b.ino !== a.ino || b.birthtimeNs !== a.birthtimeNs ||
+      b.mtimeNs !== a.mtimeNs || b.size !== a.size || taken.content !== judged.content) return false;
+  try {
+    return fstatSync(judged.fd).nlink > 0;
+  } catch {
+    return false;
   }
 }
 
@@ -91,10 +121,17 @@ function identityOf(file: string): string | undefined {
 // `afterRead` and `afterRename` are test seams: they run between judging the owner and moving
 // the file away, and right after the file was moved away.
 export function clearIfStale(lock: string, afterRead?: () => void, afterRename?: () => void): boolean {
-  const before = identityOf(lock);
-  const content = contentOf(lock);
-  if (content === undefined || before === undefined) return ownerExists(lock) === false;
-  if (!isOrphan(lock, content)) return false;
+  const judged = seen(lock);
+  if (judged === undefined) return ownerExists(lock) === false;
+  try {
+    return retire(lock, judged, afterRead, afterRename);
+  } finally {
+    closeSync(judged.fd);
+  }
+}
+
+function retire(lock: string, judged: Seen, afterRead?: () => void, afterRename?: () => void): boolean {
+  if (!isOrphan(lock, judged.content)) return false;
   afterRead?.();
   const grave = `${lock}.stale-${process.pid}-${Date.now()}`;
   try {
@@ -104,9 +141,13 @@ export function clearIfStale(lock: string, afterRead?: () => void, afterRename?:
     return ownerExists(lock) === false;
   }
   afterRename?.();
-  // The rename takes whatever file sits at the path now. If it is not the orphan we judged,
-  // it is a live lock that replaced it: put it back and report the lock as present.
-  if (identityOf(grave) !== before) {
+  // The rename takes whatever file sits at the path now. If it is not the orphan we judged
+  // (see isSameFile), it is a live lock that replaced it: put it back and report the lock as
+  // present.
+  const taken = seen(grave);
+  const same = taken !== undefined && isSameFile(judged, taken);
+  if (taken !== undefined) closeSync(taken.fd);
+  if (!same) {
     try {
       linkSync(grave, lock);
     } catch {
@@ -124,8 +165,9 @@ export function clearIfStale(lock: string, afterRead?: () => void, afterRename?:
   } catch {
     // Already gone.
   }
-  // A new lock may have been created since the rename: only an absent path means free.
-  return ownerExists(lock) === false;
+  // Between the rename and here the path was free: another process may have taken the lock.
+  // Look again and report the lock as gone only if nothing sits at the path now.
+  return !ownerExists(lock);
 }
 
 function ownerExists(lock: string): boolean {
