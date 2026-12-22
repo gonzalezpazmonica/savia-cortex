@@ -43,7 +43,7 @@ test('r1-P1: A5 does not claim a restore into the instance that withdrew (TARGET
 
 test('r1-P2-2: the CHANGELOG entry matches the annex (out of scope, warning), not the old known failures', () => {
   const log = readFileSync(new URL('../CHANGELOG.md', import.meta.url), 'utf8');
-  const entry = log.split('\n').find((l) => l.startsWith('- SC-007 annex A5')) ?? '';
+  const entry = log.split('\n').find((l) => l.startsWith('- SC-007 annex A5 drafted')) ?? '';
   assert.ok(entry.length > 0);
   // The entry under test is the drafted one: the amendment's «no longer out of scope» must not satisfy it.
   assert.match(entry, /^- SC-007 annex A5 drafted/);

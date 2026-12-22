@@ -7,9 +7,9 @@ import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { Store } from '../src/store.ts';
 
-// Contract of SC-007 annex A5, rules 9 to 11 (amendment of 2026-12-22). The gate is NOT implemented:
+// Contract of SC-007 annex A5, rules 9 to 12 (amendment of 2026-12-22). The gate is NOT implemented:
 // its cases run and are reported as `todo`. A5_CONTRACT=enforce makes them count, which is what the
-// implementing cycle does before it removes the switch. A5-10 passes today (the ledger of #81).
+// implementing cycle does before it removes the switch. A5-10 and A5-15 pass today (the ledger of #81).
 const RED = process.env.A5_CONTRACT === 'enforce' ? {} : {todo: 'SC-007-A5 gate: not implemented, future cycle'};
 
 const dirs: string[] = [];
