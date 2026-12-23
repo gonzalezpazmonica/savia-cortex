@@ -49,7 +49,7 @@ claude -p --model sonnet --mcp-config <tmp>/mcp.json --strict-mcp-config \
 
 | Command | Exit | Result |
 |---|---|---|
-| `npm test` | 0 | 589 tests: 579 pass, 0 fail, 1 skipped (the check of the final receipt, which does not exist yet), 9 TODO that fail by design (SC-007 A5 gate, not implemented) |
+| `npm test` | 0, not on every run (see below) | 589 tests: 579 pass, 0 fail, 1 skipped (the check of the final receipt, which does not exist yet), 9 TODO that fail by design (SC-007 A5 gate, not implemented) |
 | `scripts/test_g2_acceptance.sh` | 0 | 73 of 73 (6, 17, 13, 18, 19 per group). Also passed on `7e6a247`, before the changes of this branch |
 | `scripts/validate_repo.py` | 0 | Passed |
 | `scripts/test_offline.sh` | 1 | **Did not run:** the host denies writing `uid_map`, and that script has no fallback |
@@ -88,6 +88,7 @@ The live-withdrawal session used the `.mcp.json` shape of the guide (`node` from
 
 ## Misses and deviations
 
+- `npm test` is not stable on a loaded host. With a load average of 24 to 60 on 12 cores, 3 of 5 full runs at the commit above passed all but one or two tests: the A6 case of `tests/mcp_cancellation.test.ts` ("server outlived the disconnect deadline") and, once, "broken scope files fail with one typed line" of `tests/mcp_startup_faults.test.ts` (20 s timeout). The base `7e6a247` without this branch failed the same two in 2 of 3 runs. `mcp_cancellation.test.ts` alone passed 6 of 6, and the acceptance script passed every time. The cause was not investigated; the A6 deadline evidence (E3) depends on host load.
 - Replayed write (part of E2): not run, needs the write tools (S6, not granted).
 - Claude Code is a host client that needs a model and a network. EC-04 keeps such clients `NOT_TESTED` and outside its contract, so this run is complementary evidence and does not replace the inspector. Whether to record it is the operator's call. Proposed row for SC-003 if accepted: Claude Code 2.1.354, protocol 2025-11-25, stdio, `LIMITED`: headless mode only, the calls above, no cancellation, no resources.
 - Not tried: the interactive `/mcp` screen, the approval question for `.mcp.json`, reconnecting to `restored.sqlite` from `/mcp`, cloning from GitHub.
