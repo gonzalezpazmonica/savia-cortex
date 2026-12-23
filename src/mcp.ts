@@ -7,6 +7,7 @@ import {
 } from '@modelcontextprotocol/sdk/types.js';
 import { isExpired, loadIdentity } from './identity.ts';
 import { readBudget } from './mcp_budget.ts';
+import { openProposals, PROPOSAL_MAX_BUFFER } from './mcp_propose.ts';
 import { RECORD_ID, STATUS, TOOLS, envelope } from './mcp_schema.ts';
 import { CortexError, Store } from './store.ts';
 
@@ -73,8 +74,10 @@ function diagnostic(code: string, detail?: string) {
 
 async function main() {
   process.umask(0o077);
-  const [scopePath, databasePath] = process.argv.slice(2);
-  if (process.argv.length !== 4 || !scopePath || !databasePath) {
+  const [scopePath, databasePath, flag, proposalsPath] = process.argv.slice(2);
+  // The proposal tools exist only when the launch names a proposal store (docs/contracts/mcp-v0-proposals.md).
+  const proposing = process.argv.length === 6 && flag === '--proposals' && !!proposalsPath;
+  if (!(process.argv.length === 4 || proposing) || !scopePath || !databasePath) {
     process.stderr.write('Usage: node --experimental-strip-types src/mcp.ts <scope.json> <database>\n');
     process.exitCode = 2;
     return;
@@ -86,7 +89,7 @@ async function main() {
   const server = new CortexServer({name: 'savia-cortex', version: '0.1.0-preview'}, {
     capabilities: {tools: {}},
   }, () => isExpired(identity));
-  const transport = new StdioServerTransport(process.stdin, process.stdout, {maxBufferSize: 256 * 1024});
+  const transport = new StdioServerTransport(process.stdin, process.stdout, {maxBufferSize: proposing ? PROPOSAL_MAX_BUFFER : 256 * 1024});
 
   // Protocol requests the SDK rejects itself (bad params of tools/list, initialize...) come back as an untyped
   // -32603 that echoes the schema error. Rewrite them to the table's INVALID_INPUT; -32601 is METHOD_NOT_FOUND.
@@ -100,15 +103,21 @@ async function main() {
   };
 
   const store = new Store(databasePath, true);
+  const proposals = proposing ? openProposals({
+    path: proposalsPath, mainPath: databasePath, identity, records: store, diagnostic,
+    clientInfo: () => server.getClientVersion(),
+  }) : undefined;
+  const tools = proposals ? [...TOOLS, ...proposals.tools] : TOOLS;
   let storeOpen = true;
   const closeStore = () => {
     if (!storeOpen) return;
     storeOpen = false;
     store.close();
+    proposals?.close();
   };
   server.onclose = closeStore;
   server.onerror = () => diagnostic('MCP_PROTOCOL_ERROR');
-  server.setRequestHandler(ListToolsRequestSchema, () => ({tools: TOOLS}));
+  server.setRequestHandler(ListToolsRequestSchema, () => ({tools}));
   // Server.setRequestHandler wraps tools/call in its own schema check, which answers
   // malformed calls with an untyped InvalidParams that echoes the schema error.
   // Register on Protocol directly; results here are fixed shapes built by result().
@@ -119,8 +128,10 @@ async function main() {
       process.stderr.write(JSON.stringify({event: 'CANCELLED_BEFORE_SERVE'}) + '\n');
       return {};
     }
-    if (isExpired(identity)) return {isError: true, content: [{type: 'text', text: 'IDENTITY_EXPIRED'}]};
     const call = params ?? {};
+    // Proposal calls keep their own order of checks (SC-008): shape and size first, then expiry.
+    if (proposals?.serves(call.name)) return proposals.handle(call);
+    if (isExpired(identity)) return {isError: true, content: [{type: 'text', text: 'IDENTITY_EXPIRED'}]};
     if (typeof call.name !== 'string' || call.task !== undefined) throw invalidInput();
     if (!TOOLS.some(tool => tool.name === call.name)) {
       throw new McpError(ErrorCode.InvalidParams, 'Unknown Cortex tool', {code: 'UNKNOWN_TOOL'});
@@ -153,7 +164,8 @@ async function main() {
   }
 
   // A disconnect is stdin EOF or a failed write to a client that went away (EPIPE).
-  // In-flight responses are dropped: the server is read-only, so there is nothing to checkpoint.
+  // In-flight responses are dropped. There is nothing to checkpoint: the main database is read-only and
+  // a proposal is one synchronous transaction, committed or absent.
   let shuttingDown = false;
   const shutdown = () => {
     if (shuttingDown) return;

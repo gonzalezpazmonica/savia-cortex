@@ -187,9 +187,13 @@ test('discovery: closed and versioned schemas, no identity or decision argument,
     assert.deepEqual([...tool.inputSchema.required].sort(), Object.keys(tool.inputSchema.properties).sort(), tool.name);
     assert.doesNotMatch(Object.keys(tool.inputSchema.properties).join(' '),
       /namespace|principal|state|accept|reject|approv|decid|ttl|expires|proposal_id|path/i, tool.name);
-    assert.equal(tool.outputSchema.additionalProperties, false, tool.name);
-    assert.equal(tool.outputSchema.properties.data.additionalProperties, false, tool.name);
-    assert.deepEqual(tool.outputSchema.properties.data.properties.state, {const: 'PENDING'}, tool.name);
+    // Two closed forms: the envelope with the receipt, and the SC-008 refusal.
+    const [success, refused] = tool.outputSchema.oneOf;
+    assert.equal(success.additionalProperties, false, tool.name);
+    assert.equal(success.properties.data.additionalProperties, false, tool.name);
+    assert.deepEqual(success.properties.data.properties.state, {const: 'PENDING'}, tool.name);
+    assert.equal(refused.additionalProperties, false, tool.name);
+    assert.deepEqual(Object.keys(refused.properties), ['error'], tool.name);
     assert.equal(tool.annotations.readOnlyHint, false, tool.name);
     assert.equal(tool.annotations.destructiveHint, false, tool.name);
     assert.equal(tool._meta.schema_version, '1', tool.name);

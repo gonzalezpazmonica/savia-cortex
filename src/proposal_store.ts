@@ -8,7 +8,8 @@ import { bounded, integer, object, scopeFrom, timestamp } from './store.ts';
 // SC-008 decision 1 (option A): proposals live in a database of their own, so the process that
 // writes them never needs a write handle on the main database. This module opens only its own
 // file and never opens the main one; the main path is used to refuse a proposal path that is,
-// or resolves to, the same file. No MCP tool and no acceptance command is built on it yet.
+// or resolves to, the same file. The MCP proposal tools create through it (src/mcp_propose.ts);
+// no acceptance command is built on it yet.
 
 type Scope = {principal: string; namespace: string};
 type Tool = 'observe' | 'revoke';
@@ -31,6 +32,8 @@ export type ProposalOptions = {
   ttlMs?: number;
   maxPending?: number;
   maxBytes?: number;
+  // Longest wait for another process's lock on the proposal file; BUSY_MS by default.
+  busyMs?: number;
   // Environment the TTL is read from; the process environment by default.
   env?: Record<string, string | undefined>;
   // Test seam: runs between the checks on the path and the open of the database.
@@ -152,7 +155,8 @@ function provenance(value: unknown) {
 }
 
 // The canonical payload is every input field except the key; its hash is what acceptance binds to.
-function canonical(tool: unknown, input: unknown): {payload: Record<string, unknown>; key: string} {
+// Exported so that a caller can refuse a bad shape or size before any storage access.
+export function checkProposal(tool: unknown, input: unknown): {payload: Record<string, unknown>; key: string} {
   const data = object(input);
   if (tool === 'observe') {
     only(data, ['text', 'provenance', 'idempotency_key', 'expected_version']);
@@ -225,7 +229,8 @@ export class ProposalStore {
       closeSync(fd);
     }
     try {
-      this.db.exec(`PRAGMA busy_timeout = ${BUSY_MS}`);
+      const busyMs = options.busyMs === undefined ? BUSY_MS : integer(options.busyMs, 0, BUSY_MS);
+      this.db.exec(`PRAGMA busy_timeout = ${busyMs}`);
       // Erased text must not linger in freed pages of the file.
       this.db.exec('PRAGMA secure_delete = ON');
       this.db.exec(SCHEMA);
@@ -271,9 +276,12 @@ export class ProposalStore {
       WHERE state='PENDING' AND expires_at <= ?`).run(this.iso());
   }
 
-  create(scope: Scope, tool: Tool | string, input: unknown, meta: ProposalMeta = {}): ProposalReceipt {
+  // `admit` is the caller's own refusal of a new proposal (SC-008 order of checks, step 5): it runs
+  // after the idempotency lookup and the limits, so a replay is never re-judged, and inside the
+  // transaction that inserts. What it throws is the answer and nothing is stored.
+  create(scope: Scope, tool: Tool | string, input: unknown, meta: ProposalMeta = {}, admit?: () => void): ProposalReceipt {
     const {principal, namespace} = scopeFrom(scope);
-    const {payload, key} = canonical(tool, input);
+    const {payload, key} = checkProposal(tool, input);
     const operation = payload.operation as Tool;
     const clientName = meta.clientName === undefined ? null : bounded(meta.clientName, 256);
     const clientVersion = meta.clientVersion === undefined ? null : bounded(meta.clientVersion, 256);
@@ -289,15 +297,20 @@ export class ProposalStore {
       const pending = this.db.prepare(`SELECT count(*) AS n FROM proposals WHERE principal=? AND namespace=? AND state='PENDING'`)
         .get(principal, namespace);
       if (Number(pending?.n) >= this.maxPending) throw new CortexError('LIMIT_EXCEEDED');
-      const size = this.db.prepare('PRAGMA page_count').get()?.page_count as number *
-        (this.db.prepare('PRAGMA page_size').get()?.page_size as number);
+      // Pages freed by erased text are reused, so they do not count against the ceiling.
+      const pages = Number(this.db.prepare('PRAGMA page_count').get()?.page_count) -
+        Number(this.db.prepare('PRAGMA freelist_count').get()?.freelist_count);
+      const size = pages * Number(this.db.prepare('PRAGMA page_size').get()?.page_size);
       if (size + Buffer.byteLength(payloadJson, 'utf8') + ROW_OVERHEAD_BYTES > this.maxBytes) {
         throw new CortexError('LIMIT_EXCEEDED');
       }
-      const proposedAt = this.iso();
+      admit?.();
+      // One reading of the clock, so the lifetime is exactly the configured one.
+      const at = this.now();
+      const proposedAt = new Date(at).toISOString();
       const receipt: ProposalReceipt = {
         schema_version: 1, proposal_id: randomUUID(), operation, state: 'PENDING', payload_hash: hash,
-        proposed_at: proposedAt, expires_at: new Date(this.now() + this.ttlMs).toISOString(), receipt: randomUUID(),
+        proposed_at: proposedAt, expires_at: new Date(at + this.ttlMs).toISOString(), receipt: randomUUID(),
       };
       this.db.prepare(`INSERT INTO proposals(id, principal, namespace, operation, idempotency_key, state,
         payload_hash, payload, proposed_at, expires_at, decided_at, failure_code, client_name, client_version, receipt)
