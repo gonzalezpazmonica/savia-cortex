@@ -1,0 +1,52 @@
+import assert from 'node:assert/strict';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { CallToolResultSchema } from '@modelcontextprotocol/sdk/types.js';
+import { Store } from '../src/store.ts';
+
+// The unsigned EC-04 drafts are what the operator decides on: what they state about the code must hold.
+const root = fileURLToPath(new URL('..', import.meta.url));
+const read = (p: string) => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8');
+const draft = () => read('docs/contracts/drafts/EC-04-S5-S7-draft.md');
+const row = (text: string, start: string) => {
+  const line = text.split('\n').find((l) => l.startsWith(start));
+  assert.ok(line, `row ${start} present`);
+  return line;
+};
+
+test('revocation by expires_at needs a server restart, and the draft says so (r1 P1-1)', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'cortex-drafts-'));
+  t.after(() => rmSync(dir, {recursive: true, force: true}));
+  const scopeFile = join(dir, 'scope.json');
+  const database = join(dir, 'cortex.db');
+  const scope = {principal: 'fixture', namespace: 'one'};
+  writeFileSync(scopeFile, JSON.stringify(scope));
+  new Store(database).close();
+  const open = async () => {
+    const client = new Client({name: 'drafts-test', version: '0'});
+    await client.connect(new StdioClientTransport({command: process.execPath, cwd: root, stderr: 'ignore',
+      args: ['--disable-warning=ExperimentalWarning', '--experimental-strip-types', 'src/mcp.ts', scopeFile, database]}));
+    t.after(() => client.close());
+    return client;
+  };
+  const search = async (client: Client) => client.callTool(
+    {name: 'cortex_search', arguments: {query: 'release', limit: 5}}, CallToolResultSchema);
+
+  const running = await open();
+  writeFileSync(scopeFile, JSON.stringify({...scope, expires_at: '2000-01-01T00:00:00Z'}));
+  assert.notEqual((await search(running)).isError, true, 'the running server does not reread the scope file');
+  const relaunched = await search(await open());
+  assert.equal(relaunched.isError, true);
+  assert.match(JSON.stringify(relaunched.content), /IDENTITY_EXPIRED/);
+
+  const stopAll = row(draft(), '| Stop everything from that identity');
+  assert.match(stopAll, /stop or restart every running server/);
+  assert.match(stopAll, /reads the scope file only at launch/);
+  assert.match(stopAll, /CLI[^|]*same file/);
+  assert.match(row(draft(), '| Stop proposals now'), /stop the running server/i);
+});
