@@ -2,13 +2,13 @@
 
 This guide shows how to run Cortex on your own computer and let Claude Code search it. You do not need to know the project. Every step has a concrete example with made-up data.
 
-> **Status: NOT_TESTED with Claude Code.** The Cortex commands in this guide were run on Linux x86-64. Nobody has yet followed the Claude Code steps end to end. Treat the Claude Code part as a recipe to try, not a verified result. If you try it, please report what happened in an issue.
+> **Status: tried with Claude Code, not accepted as supported.** On 2026-12-23 Claude Code 2.1.354 on Linux x86-64 called the three tools without an interactive screen (`claude -p`), with made-up data. `claude mcp add`, `list`, `get` and `remove` were also run. Not tried: the `/mcp` screen, the approval question for `.mcp.json`, and cloning from GitHub (a local copy was used). The [compatibility record](../specs/SC-003-mcp-stdio.md#compatibility-record) still lists Claude Code as `NOT_TESTED` until the operator accepts it.
 
 ## What you get
 
 Cortex is a small local store for notes, called *observations*. Each observation has a text, a source and a date. You add, withdraw and back up observations with a command-line tool. Claude Code can then search them through the Model Context Protocol (MCP), a standard way for an assistant to call local tools.
 
-The connection is read-only. Claude Code can check that Cortex is ready and search it. It cannot add or change anything. You make every change yourself with the command-line tool.
+The connection is read-only. Claude Code can check that Cortex is ready, search it and read one record by its id. It cannot add or change anything. You make every change yourself with the command-line tool.
 
 Everything stays on your computer. Cortex makes no network calls and uses no AI model. Use only made-up data while you try it: this is a preview.
 
@@ -16,7 +16,7 @@ Everything stays on your computer. Cortex makes no network calls and uses no AI 
 
 You need:
 
-- **Node.js 22.16.0 or later.** The project's `package.json` asks for this. The automated tests use Node.js 22.23.3.
+- **Node.js 22.16.0 or later.** The project's `package.json` asks for this. The automated tests use Node.js 22.23.3; this guide was last run with 22.23.2.
 - **Git** and **npm**, to get the code and its single dependency.
 - **Linux on x86-64.** This is the only tested platform. ARM64 and macOS may work but are not verified. Windows is not covered.
 - **Claude Code**, installed and signed in, for steps 6 to 8.
@@ -34,6 +34,8 @@ v22.23.3
 ```
 
 If the number is lower than 22.16.0, update Node.js first. Releases before 22.16.0 ship a SQLite without FTS5, which Cortex needs. Use an official Node.js build: if the SQLite in your Node.js cannot run FTS5, the command-line tool and the MCP server stop at start with `UNAVAILABLE` and a `detail` line that says so, and they create no database.
+
+Some Linux distributions also build Node.js without TypeScript support. Cortex is written in TypeScript, so with such a build every command stops with `ERR_NO_TYPESCRIPT`, even if the version number is high enough. An official build avoids this.
 
 ## 2. Get the code
 
@@ -71,7 +73,7 @@ Output:
 {"principal":"demo-operator","namespace":"demo"}
 ```
 
-You write the Claude Code settings yourself in step 6.
+You write the Claude Code settings yourself in step 6. There is also a script, `bash scripts/install_local.sh --home DIR --principal P --namespace N`, that creates the home, an empty database and an `mcp.json` in one go (it names the server `savia-cortex`). This guide does the steps by hand.
 
 ## 4. Add a made-up observation
 
@@ -180,7 +182,7 @@ Create `.mcp.json` at the root of your project:
 }
 ```
 
-Claude Code replaces `${HOME}` with your home folder when it reads the file. If you used the install script, `~/cortex-demo/mcp.json` holds a server entry you can copy into this file.
+Claude Code replaces `${HOME}` with your home folder when it reads the file. If you used the install script, the `mcp.json` in the home you gave it holds a server entry you can copy into this file.
 
 The first time Claude Code finds a server in `.mcp.json`, it asks you to approve it. Approve `cortex` only if you wrote or checked the entry yourself.
 
@@ -200,7 +202,7 @@ Start Claude Code in your project and type:
 /mcp
 ```
 
-The list should show `cortex` as connected, with two tools: `cortex_status` and `cortex_search`. If it shows *failed* or *pending approval*, see [If something fails](#if-something-fails).
+The list should show `cortex` as connected, with three tools: `cortex_status`, `cortex_search` and `cortex_get`. If it shows *failed* or *pending approval*, see [If something fails](#if-something-fails).
 
 You can also ask:
 
@@ -211,8 +213,10 @@ Call the cortex_status tool and show me the result.
 The expected result is:
 
 ```text
-{"status":"ready","mode":"reference-read-only"}
+{"schema_version":"1","status":"ok","data":{"status":"ready","mode":"reference-read-only"},"warnings":[]}
 ```
+
+Every successful answer has this shape; the result itself is in `data` ([schema version](../contracts/mcp-v0.md#schema-version)).
 
 ## 8. Ask Claude Code to search
 
@@ -222,19 +226,28 @@ Ask in plain words, and name the tool to make it clear:
 Use cortex_search to look for "greenhouse" with a limit of 5. List the source and date of each hit.
 ```
 
-Claude Code may ask for permission before the first tool call. The tool answers with the same shape as step 5:
+Claude Code may ask for permission before the first tool call. The `data` of the answer has the same shape as step 5:
 
 ```text
-{"hits":[{"record_id":"a9338c92-…","version":1,"source_ref":"fixture:weather-note","observed_at":"2026-11-28T12:00:00.000Z"}],"truncated":false}
+{"schema_version":"1","status":"ok","data":{"hits":[{"record_id":"a9338c92-…","version":1,"source_ref":"fixture:weather-note","observed_at":"2026-11-28T12:00:00.000Z"}],"truncated":false},"warnings":[]}
 ```
 
-Claude Code sees only records in the namespace from `scope.json`. It cannot pick another namespace, and it does not receive the text of the notes.
+Search hits carry no text. To read a note, ask for it by its id:
+
+```text
+Use cortex_get on the record_id of that hit and show me the text.
+```
+
+`data` then holds `record_id`, `version`, `source_ref`, `observed_at`, `recorded_at`, `text` and `withdrawn_at`. An id that does not exist, or that belongs to another namespace, answers `NOT_FOUND`.
+
+Claude Code sees only records in the namespace from `scope.json` and cannot pick another one. The text it reads with `cortex_get` goes into your Claude Code conversation, so it reaches the model provider. This is one more reason to use made-up data only.
 
 ## 9. Withdraw the observation and check it is gone
 
-Withdrawing hides a record from search and removes its text from the database. Send the `record_id`, the version you expect (`1`), a reason and a new idempotency key:
+Withdrawing hides a record from search and removes its text from the database. Send the `record_id`, the version you expect (`1`), a reason and a new idempotency key. Go back to the Cortex folder first: step 6 moved you to your project, and there `npm run --silent` fails without printing anything.
 
 ```sh
+cd ~/savia-cortex
 RECORD_ID=$(node -p 'JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).record_id' ~/cortex-demo/observe.json)
 printf '{"record_id":"%s","expected_version":1,"reason":"demo cleanup","idempotency_key":"demo-revoke-1"}\n' "$RECORD_ID" |
   npm run --silent cortex -- revoke ~/cortex-demo/scope.json ~/cortex-demo/cortex.sqlite
@@ -259,7 +272,7 @@ Output:
 {"hits":[],"truncated":false}
 ```
 
-Repeat the question from step 8 in Claude Code. `cortex_search` should now return no hits. The server reads the database on every search, so you should not need to restart Claude Code.
+Repeat the question from step 8 in Claude Code. `cortex_search` should now return no hits, and `cortex_get` on the same id returns `"version":2` with `"text":null`. The server reads the database on every call, so you should not need to restart Claude Code. The note's text may still appear earlier in that conversation: withdrawing does not remove what was already read.
 
 ## 10. Export and restore
 
@@ -300,9 +313,9 @@ To let Claude Code use the restored copy, point the last path of the server comm
 
 ## What Cortex does not do yet
 
-- **No writes through Claude Code.** The MCP server only has `cortex_status` and `cortex_search`. Claude Code cannot add, withdraw or propose changes. Use the command-line tool.
+- **No writes through Claude Code.** The MCP server only has `cortex_status`, `cortex_search` and `cortex_get`. Claude Code cannot add, withdraw or propose changes. Use the command-line tool.
 - **No relevance ranking.** Search returns matching records newest first, at most 50.
-- **No text in search results.** Hits point to records but do not include their text.
+- **No text in search results.** Hits point to records; `cortex_get` returns the text of one.
 - **No network service.** There is no HTTP server. Cortex only runs as a local process started by Claude Code.
 - **Exports have limits.** At most 4,096 records and 8 MiB per export.
 - **Preview only.** Use made-up data. Data formats may change between versions.
@@ -337,9 +350,10 @@ In Claude Code:
 
   `{"error":"UNAVAILABLE"}` usually means the database does not exist yet or a path is wrong. Add an observation first (step 4) and use absolute paths. `{"error":"INVALID_INPUT"}` means `scope.json` is not valid. A warning that SQLite is an experimental feature is normal. If that warning is all you see and the command ends, the server command works, and the problem is in the Claude Code settings.
 - **`/mcp` shows pending approval.** Approve the `.mcp.json` server when Claude Code asks, or restart Claude Code in the project.
-- **A tool call fails with invalid arguments (`INVALID_INPUT`).** `cortex_search` accepts only `query` (1 to 1,024 bytes) and `limit` (1 to 50). Ask again with both.
-- **`UNKNOWN_TOOL`.** Only `cortex_status` and `cortex_search` exist. Writes go through the command-line tool.
-- **The search result says `UNAVAILABLE`.** The database could not be read. Check that the file still exists and that no other program has locked it for long.
+- **A tool call fails with invalid arguments (`INVALID_INPUT`).** `cortex_search` accepts only `query` (1 to 1,024 bytes) and `limit` (1 to 50), both required. `cortex_get` accepts only `record_id` (1 to 128 characters of `A-Z a-z 0-9 . _ : -`).
+- **`UNKNOWN_TOOL`.** Only `cortex_status`, `cortex_search` and `cortex_get` exist. Writes go through the command-line tool.
+- **`cortex_get` says `NOT_FOUND`.** No record with that id in your namespace. Copy the `record_id` from a search hit.
+- **A tool result says `UNAVAILABLE`.** The database could not be read. Check that the file still exists and that no other program has locked it for long.
 
 ## Learn more
 
