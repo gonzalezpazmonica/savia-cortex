@@ -7,6 +7,7 @@ import { Store } from '../src/store.ts';
 import {
   assertNoNetworkAttempts, denyNetwork, OBSERVED_AT, scope, SOURCES, STATEMENT, type SourceKey,
 } from './fixtures/sc007_a1_scene.ts';
+import { ledgeredTarget } from './support/restore_gate.ts';
 
 // SC-007 annex A1, tests A1-1 to A1-12 and the review fixes, on the synthetic founding scene.
 // No model, no network, no vector index, no provider: only the SC-006 store.
@@ -344,7 +345,9 @@ test('rule 5: restore keeps withdrawals; export carries no withdrawn text', t =>
   w.withdraw('S3', {record_ids: w.ids_of('S1')});
   const bundle = w.run('export');
   assert.equal(JSON.stringify(bundle).includes(SOURCES.S1.token), false);
-  const target = world(t);
+  // SC-007 A5: the harness supplies the ledger of the source and its watermark.
+  process.env.CORTEX_WITHDRAWAL_WATERMARK = bundle.watermark;
+  const target = world(t, ledgeredTarget(w.path));
   assert.deepEqual(target.run('restore', bundle), {restored: 3});
   assert.equal(JSON.stringify(target.run('search', {query: 'zorvex', limit: 5}).hits), '[]');
   assert.equal(target.run('search', {query: 'marbelt', limit: 5}).hits.length, 1);

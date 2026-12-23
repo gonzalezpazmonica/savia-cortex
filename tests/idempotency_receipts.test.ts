@@ -6,6 +6,8 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test, type TestContext } from 'node:test';
 import { CortexError, Store } from '../src/store.ts';
+import { carryLedger } from './support/restore_gate.ts';
+import * as fts from '../src/fts.ts';
 
 // Idempotency receipts of src/store.ts (table `receipts`), in a single process.
 // Every scenario runs against Store(':memory:') and against a temporary file
@@ -14,7 +16,9 @@ import { CortexError, Store } from '../src/store.ts';
 type Scope = { principal: string; namespace: string };
 type Backend = {
   name: string;
-  setup(t: TestContext): { store(): Store; reopen(): void; receipts(): number };
+  setup(t: TestContext): {
+    store(): Store; reopen(): void; receipts(): number; seed(source: ReturnType<typeof bundle>): void;
+  };
 };
 
 const backends: Backend[] = [
@@ -25,6 +29,15 @@ const backends: Backend[] = [
       t.after(() => store.close());
       return {
         store: () => store,
+        // A memory base has no ledger to restore with (SC-007 A5 rule 10): the record is written as
+        // restore writes it.
+        seed: source => {
+          const inner = store as unknown as {db: DatabaseSync; insert(namespace: string, row: object): number | bigint};
+          for (const row of source.records) {
+            const table = fts.ensureIndex(inner.db, 'one');
+            fts.indexRecord(inner.db, table, inner.insert('one', row), String(row.text));
+          }
+        },
         reopen: () => {},
         receipts: () => -1,
       };
@@ -34,7 +47,7 @@ const backends: Backend[] = [
     name: 'reopened file',
     setup(t) {
       const dir = mkdtempSync(join(tmpdir(), 'cortex-receipts-'));
-      const path = join(dir, 'store.sqlite');
+      const path = carryLedger(join(dir, 'store.sqlite'));
       let store = new Store(path);
       t.after(() => {
         store.close();
@@ -42,6 +55,7 @@ const backends: Backend[] = [
       });
       return {
         store: () => store,
+        seed: source => assert.deepEqual(store.execute(alice, 'restore', source), {restored: source.records.length}),
         reopen: () => {
           store.close();
           store = new Store(path);
@@ -153,7 +167,7 @@ for (const backend of backends) {
     if (s.receipts() !== -1) assert.equal(s.receipts(), 0);
     s.reopen();
     // restore only accepts a store with no records and no receipts.
-    assert.deepEqual(s.store().execute(alice, 'restore', bundle('one', 'fixture-id')), {restored: 1});
+    s.seed(bundle('one', 'fixture-id'));
     const receipt = s.store().execute(alice, 'revoke', revoke) as { record_id: string; version: number };
     assert.equal(receipt.record_id, 'fixture-id');
     assert.equal(receipt.version, 2);

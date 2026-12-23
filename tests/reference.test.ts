@@ -7,6 +7,7 @@ import v8 from 'node:v8';
 import { runInNewContext } from 'node:vm';
 import { test } from 'node:test';
 import { CortexError, Store } from '../src/store.ts';
+import { carryLedger } from './support/restore_gate.ts';
 
 test('local CLI preserves scope, withdrawal and integrity through restart and restore', t => {
   const dir = mkdtempSync(join(tmpdir(), 'cortex-reference-'));
@@ -60,6 +61,8 @@ test('local CLI preserves scope, withdrawal and integrity through restart and re
   assert.equal(bundle.record_hashes.length, 1);
   const altered = structuredClone(bundle);
   altered.records[0].source_ref = 'fixture:altered';
+  carryLedger(join(dir, 'restored'), join(dir, 'store'));
+  process.env.CORTEX_WITHDRAWAL_WATERMARK = bundle.watermark;
   invoke('restore', 'one', altered, 'restored', 'INVALID_BUNDLE');
   const invalidUnicode = structuredClone(bundle);
   invalidUnicode.records[0].source_ref = '\ud800';

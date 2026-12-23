@@ -14,6 +14,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { Store } from '../src/store.ts';
+import { carryLedger } from './support/restore_gate.ts';
 
 type Row = Record<string, unknown>;
 type Scope = { principal: string; namespace: string };
@@ -212,7 +213,7 @@ test('restore killed at COMMIT leaves an empty target and its retry restores the
   });
   const N = bundle.records.length;
   // TARGET_NOT_EMPTY looks at the whole file (D1, open), so the target base holds no other namespace.
-  const database = join(dir, 'target.db');
+  const database = carryLedger(join(dir, 'target.db'), source);
 
   const pending = crashAtCommit(database, main, 'restore', bundle);
   assert.equal(pending.records.length, N, 'the kill must land after every restored row');
