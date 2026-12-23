@@ -141,7 +141,10 @@ test('revoke retried after a lost response applies once; a new key is refused', 
   assert.deepEqual(state.records, afterLost, 'retries must not re-apply the revocation');
   const revokes = state.receipts.filter(row => row.operation === 'revoke');
   assert.equal(revokes.length, 1);
-  assert.deepEqual(JSON.parse(String(revokes[0].response)), a);
+  // The stored receipt has no watermark: each reply reports the one in force (SC-007 A5 rule 9).
+  const {watermark, ...stored} = a as Receipt & {watermark: string};
+  assert.match(watermark, /^1:[0-9a-f]{64}$/);
+  assert.deepEqual(JSON.parse(String(revokes[0].response)), stored);
 
   for (const [expected_version, code] of [[1, 'STALE_VERSION'], [2, 'ALREADY_REVOKED']] as const) {
     const fresh = await run(scope, db, 'revoke',

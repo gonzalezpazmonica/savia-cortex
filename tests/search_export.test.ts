@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { CortexError, Store } from '../src/store.ts';
+import { ledgeredTarget } from './support/restore_gate.ts';
 
 // Synthetic fixtures only. recorded_at is controlled by seeding the store
 // through restore with a bundle whose hashes are computed like the store does.
@@ -33,8 +34,16 @@ function bundle(namespace: string, records: Row[]) {
   return {...body, sha256: sha(body)};
 }
 
+// What export writes for these records when nothing is withdrawn (SC-007 A5: v2, empty manifest).
+function exported(namespace: string, records: Row[]) {
+  const {sha256, schema_version, ...rest} = bundle(namespace, records);
+  const body = {schema_version: 2, ...rest, withdrawals: [], withdrawal_hashes: [],
+    watermark: process.env.CORTEX_WITHDRAWAL_WATERMARK};
+  return {...body, sha256: sha(body)};
+}
+
 function seeded(t: {after: (fn: () => void) => void}, records: Row[]) {
-  const store = new Store(':memory:');
+  const store = new Store(ledgeredTarget());
   t.after(() => store.close());
   assert.deepEqual(store.execute(scope, 'restore', bundle(scope.namespace, records)),
     {restored: records.length});
@@ -188,7 +197,7 @@ test('export orders by id, redacts withdrawn records and is stable', t => {
 
 test('export of an empty namespace yields no records', t => {
   const store = seeded(t, [row('a', T1, 'only in one')]);
-  assert.deepEqual(store.execute(other, 'export', {}), bundle('two', []));
+  assert.deepEqual(store.execute(other, 'export', {}), exported('two', []));
 });
 
 test('export accepts 4096 records and rejects 4097 with LIMIT_EXCEEDED', t => {
@@ -198,7 +207,7 @@ test('export accepts 4096 records and rejects 4097 with LIMIT_EXCEEDED', t => {
   assert.equal(full.records.length, 4096);
   // Compare digests, not the whole bundle: a failing deep diff of 4096
   // records takes minutes to render.
-  assert.equal(full.sha256, bundle('one', records).sha256);
+  assert.equal(full.sha256, exported('one', records).sha256);
   store.execute(scope, 'observe', {
     source_ref: 'fixture:extra', observed_at: '2026-11-01T00:00:00Z', text: 't', idempotency_key: 'k',
   });

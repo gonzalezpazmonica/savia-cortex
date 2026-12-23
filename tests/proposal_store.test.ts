@@ -10,6 +10,7 @@ import {
   DEFAULT_TTL_MS, MAX_PENDING_PER_PRINCIPAL, MAX_STORE_BYTES, ProposalStore, proposalTtlFromEnv,
 } from '../src/proposal_store.ts';
 import { CortexError, Store } from '../src/store.ts';
+import { carryLedger } from './support/restore_gate.ts';
 
 const alice = {principal: 'alice', namespace: 'one'};
 const T0 = Date.parse('2026-12-09T10:00:00.000Z');
@@ -510,6 +511,7 @@ test('restore through the CLI invalidates the pending proposals of that namespac
     const mine = store.create(alice, 'observe', observe('a', 'a')) as {proposal_id: string};
     const elsewhere = store.create({principal: 'alice', namespace: 'two'}, 'observe', observe('b', 'b')) as {proposal_id: string};
     store.close();
+    carryLedger(box.main, source);
     const restored = run('restore', box.main, bundle);
     assert.equal(restored.status, 0, restored.stderr);
     const after = open(box).store;

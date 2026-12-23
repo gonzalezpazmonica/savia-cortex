@@ -11,6 +11,7 @@ import { Store } from '../src/store.ts';
 import {
   CHILD_TIMEOUT_MS, EXPORT_RACE_TIMEOUT_MS, RACE_ROUNDS, RACE_TIMEOUT_MS, roundBudget, STARTUP_MS,
 } from './race_budget.ts';
+import { carryLedger, ledgeredTarget } from './support/restore_gate.ts';
 
 // Races between real CLI processes on one SQLite file for restore and export.
 // Concurrent observe/revoke writers alone are covered by concurrent_writes.test.ts.
@@ -114,7 +115,8 @@ function strip(row: Row): Row {
 
 // A valid bundle of `size` records in namespace `one`, every fifth one revoked.
 function bundle(size: number) {
-  const store = new Store(':memory:');
+  const source = ledgeredTarget();
+  const store = new Store(source);
   try {
     for (let i = 0; i < size; i++) {
       const {record_id} = store.execute(one, 'observe', {
@@ -127,7 +129,7 @@ function bundle(size: number) {
       }
     }
     // Round-trip through JSON, as the bundle travels between CLI processes.
-    return JSON.parse(JSON.stringify(store.execute(one, 'export', {}))) as {records: Row[]};
+    return {source, bundle: JSON.parse(JSON.stringify(store.execute(one, 'export', {}))) as {records: Row[]}};
   } finally {
     store.close();
   }
@@ -151,10 +153,10 @@ test('the timeouts of the races cover the worst busy wait, so a slow disk cannot
 
 test('concurrent restores of one bundle: exactly one wins, the rest are TARGET_NOT_EMPTY', {timeout: RACE_TIMEOUT_MS}, async t => {
   const h = harness(t);
-  const source = bundle(120);
+  const {source: origin, bundle: source} = bundle(120);
   const ROUNDS = RACE_ROUNDS, TARGETS = 4, RESTORERS = 4;
   for (let round = 0; round < ROUNDS; round++) {
-    const targets = Array.from({length: TARGETS}, h.database);
+    const targets = Array.from({length: TARGETS}, () => carryLedger(h.database(), origin));
     const runs = await h.race(targets.flatMap(database =>
       Array.from({length: RESTORERS}, () => ({database, command: 'restore', input: source}))));
     for (const [index, database] of targets.entries()) {
@@ -172,12 +174,12 @@ test('concurrent restores of one bundle: exactly one wins, the rest are TARGET_N
 
 test('restore racing observe on an empty store: either order, never a partial bundle', {timeout: RACE_TIMEOUT_MS}, async t => {
   const h = harness(t);
-  const source = bundle(120);
+  const {source: origin, bundle: source} = bundle(120);
   const ROUNDS = RACE_ROUNDS, TARGETS = 6;
   const observation = {source_ref: 'fixture:racer', observed_at: '2026-11-28T13:00:00Z',
     text: 'observation racing a restore', idempotency_key: 'racer'};
   for (let round = 0; round < ROUNDS; round++) {
-    const targets = Array.from({length: TARGETS}, h.database);
+    const targets = Array.from({length: TARGETS}, () => carryLedger(h.database(), origin));
     // Restore spends a few ms verifying the bundle before it opens its write
     // transaction, so the observes are fed with growing lags to land on both
     // sides of it; the store alone decides the real order.
@@ -245,7 +247,10 @@ test('export racing revokes yields self-consistent bundles and touches no other 
       ...Array.from({length: EXPORTERS}, (_, i) => ({database, command: 'export', input: {}, after: i * 25})),
     ]);
     for (const [index, run] of runs.slice(0, REVOKERS).entries()) {
-      assert.deepEqual({...ok(run), receipt: null}, {record_id: victims[index], version: 2, receipt: null});
+      const reply = ok(run);
+      assert.match(reply.watermark, /^\d+:[0-9a-f]{64}$/);
+      assert.deepEqual({...reply, receipt: null, watermark: null},
+        {record_id: victims[index], version: 2, receipt: null, watermark: null});
     }
     const bundles = runs.slice(REVOKERS).map(ok);
     for (const exported of bundles) {
@@ -258,13 +263,25 @@ test('export racing revokes yields self-consistent bundles and touches no other 
     }
     assert.deepEqual(other(), before);
 
-    // Every exported bundle restores into a fresh store and reproduces itself.
-    const fresh = bundles.map(() => h.database());
+    // Every exported bundle restores into a fresh store with the current ledger: it reproduces itself,
+    // except that what was revoked after it was exported does not come back (SC-007 A5).
+    const fresh = bundles.map(() => carryLedger(h.database(), database));
     const restores = await h.race(bundles.map((input, index) =>
       ({database: fresh[index], command: 'restore', input})));
     for (const [index, run] of restores.entries()) {
       assert.deepEqual(ok(run), {restored: SIZE});
-      assert.deepEqual(rows(fresh[index]).map(strip), bundles[index].records);
+      const restored = rows(fresh[index]).map(strip);
+      assert.deepEqual(restored.map(row => row.id), bundles[index].records.map((row: Row) => row.id));
+      for (const [i, row] of restored.entries()) {
+        const exported: Row = bundles[index].records[i];
+        if (!victims.includes(row.id) || exported.version === 2) {
+          assert.deepEqual(row, exported);
+        } else {
+          coherent(row);
+          assert.equal(typeof row.withdrawn_at, 'string', 'a revoked text came back');
+          assert.deepEqual({...row, version: 1, text: exported.text, withdrawn_at: null}, exported);
+        }
+      }
     }
   }
   h.noOrphans();

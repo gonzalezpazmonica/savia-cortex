@@ -94,7 +94,9 @@ test('concurrent CLI writers on one SQLite file serialize without loss', {timeou
   const winners = revokes.filter(run => run.status === 0);
   const losers = revokes.filter(run => run.status !== 0);
   assert.equal(winners.length, 1, JSON.stringify(revokes));
-  assert.deepEqual({...ok(winners[0]), receipt: null}, {record_id: target, version: 2, receipt: null});
+  const won = ok(winners[0]);
+  assert.match(won.watermark, /^\d+:[0-9a-f]{64}$/);
+  assert.deepEqual({...won, receipt: null, watermark: null}, {record_id: target, version: 2, receipt: null, watermark: null});
   assert.equal(losers.length, 1);
   assert.equal(losers[0].status, 1);
   assert.equal(losers[0].stdout, '');
