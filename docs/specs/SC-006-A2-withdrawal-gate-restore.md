@@ -1,6 +1,6 @@
 # SC-006 annex A2 — Export and restore with the withdrawal gate of SC-007 A5
 
-**Status:** PROPOSED. DRAFT, not approved by anyone. This annex amends nothing in force: [SC-006](SC-006-deterministic-first-slice.md) stays APPROVED as written until the operator approves this text. **Entry condition:** PR #84, which implements [SC-007 annex A5](SC-007-A5-withdrawal-manifest-restore.md), is to be merged. If it is closed, this annex is discarded.
+**Status:** PROPOSED. DRAFT, not approved by anyone. This annex amends nothing in force: [SC-006](SC-006-deterministic-first-slice.md) stays APPROVED as written until the operator approves this text. **Entry condition:** met. PR #84, which implements [SC-007 annex A5](SC-007-A5-withdrawal-manifest-restore.md), was merged as `d862ddc` (head `bf5c60b`), so the code already behaves as below. If that merge is reverted, this annex is discarded.
 
 ## Why
 

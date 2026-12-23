@@ -15,7 +15,7 @@
 2. SC-008 approved, and **amended** for gaps G1, G2, G4, G5, G6, G7 and G15: erasure on `ACCEPTED` and `FAILED`, the scope file and principal used at acceptance, the binding to one main database and what a restore does to it, and recovery after a crash during acceptance. The text is drafted in [SC-008 annex A1](../../specs/SC-008-A1-acceptance-gaps.md), decision 7 of the operator. Not met.
 3. The operator's answers to the [open decisions](operadora-propuestas.md). Not met.
 4. No new dependency.
-5. PR #84 decided (merged or closed) before S7 starts: it changes what `revoke` replies and what `restore` needs.
+5. PR #84 is merged (`d862ddc`, head `bf5c60b`): `revoke` replies with the withdrawal watermark and `restore` needs the ledger and the watermark. S7 builds on that. Met.
 
 ## Scope, one slice per cycle, in this order
 
