@@ -82,3 +82,9 @@ test('a crash between apply and mark cannot end as expired, rejected or failed (
   assert.match(row(draft(), '| S5b |'), /G15/);
   assert.match(row(draft(), '2. SC-008 approved'), /G15/);
 });
+
+test('regularising #84 confirms every open point of A5, and the operator is told (r1 P2-3)', () => {
+  const entry = row(read('docs/contracts/drafts/EC-06-A5-coverage-draft.md'), '- **Entry:**');
+  assert.match(entry, /whether the manifest lists the reason record identifier/);
+  assert.match(row(read('docs/contracts/drafts/operadora-propuestas.md'), '| 5 |'), /exige confirmar los puntos abiertos/);
+});
