@@ -1,0 +1,112 @@
+// SC-009 relevance index: one ordinary FTS5 table per namespace, derived from `records`.
+//
+// - rel_ns_<id> (same integer id as the literal index) holds exactly the visible records:
+//   `title` (first non-blank line, without leading '#', plus source_ref), `body` (the rest) and
+//   the record id, keyed by records.rowid. It is an ordinary table with `secure-delete`, not a
+//   contentless one: deleted rows must not keep moving bm25 statistics.
+// - What is indexed are the terms produced here (lowercase, without diacritics, separated by
+//   spaces), and the `ascii` tokenizer only splits them: indexing and matching share one rule.
+// - `relevance_synced` holds the namespaces whose index is in step with the canonical tables.
+//   Triggers on `records` and `claim_refs` remove the mark on every change, whoever writes,
+//   including an older version of Cortex. Only the maintaining code puts it back.
+import type { DatabaseSync } from 'node:sqlite';
+import * as claims from './claims.ts';
+import { ensureNamespace, namespaceId, tableExists } from './fts.ts';
+
+const WATCHED = [['records', 'records'], ['refs', 'claim_refs']] as const;
+const EVENTS = [['insert', ['NEW']], ['update', ['OLD', 'NEW']], ['delete', ['OLD']]] as const;
+const TRIGGERS = WATCHED.flatMap(([short, table]) => EVENTS.map(([event, rows]) => ({
+  name: `relevance_${short}_${event}`,
+  sql: `CREATE TRIGGER relevance_${short}_${event} AFTER ${event.toUpperCase()} ON ${table} BEGIN ` +
+    rows.map(row => `DELETE FROM relevance_synced WHERE namespace=${row}.namespace; `).join('') + 'END',
+})));
+
+export function terms(text: string): string[] {
+  return text.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').normalize('NFC').match(/[\p{L}\p{N}]+/gu) ?? [];
+}
+
+export function fields(sourceRef: string, text: string): {title: string; body: string} {
+  const lines = text.split(/\r\n|\r|\n/);
+  const at = lines.findIndex(line => line.trim() !== '');
+  const heading = at < 0 ? '' : lines[at].trim().replace(/^#+/, '');
+  return {title: terms(`${heading} ${sourceRef}`).join(' '), body: terms(lines.slice(at + 1).join('\n')).join(' ')};
+}
+
+function schemaNames(db: DatabaseSync, type: string): Set<string> {
+  return new Set(db.prepare('SELECT name FROM sqlite_schema WHERE type=?').all(type).map(row => String(row.name)));
+}
+
+export function schemaReady(db: DatabaseSync): boolean {
+  const triggers = schemaNames(db, 'trigger');
+  return tableExists(db, 'relevance_synced') && TRIGGERS.every(trigger => triggers.has(trigger.name));
+}
+
+// Creates what is missing. Marks left before are dropped: while a trigger was absent nothing
+// recorded the writes. Must run inside the caller's write transaction.
+export function createSchema(db: DatabaseSync) {
+  if (schemaReady(db)) return;
+  db.exec('CREATE TABLE IF NOT EXISTS relevance_synced (namespace TEXT PRIMARY KEY) STRICT');
+  for (const trigger of TRIGGERS) db.exec(`DROP TRIGGER IF EXISTS ${trigger.name}; ${trigger.sql}`);
+  db.exec('DELETE FROM relevance_synced');
+}
+
+export function indexTable(db: DatabaseSync, namespace: string): string | undefined {
+  const id = namespaceId(db, namespace);
+  if (id === undefined) return undefined;
+  const table = 'rel_ns_' + id;
+  return tableExists(db, table) ? table : undefined;
+}
+
+// The index of a namespace when it can be answered from, else undefined. Read-only safe.
+export function syncedTable(db: DatabaseSync, namespace: string): string | undefined {
+  if (!schemaReady(db)) return undefined;
+  if (!db.prepare('SELECT 1 FROM relevance_synced WHERE namespace=?').get(namespace)) return undefined;
+  return indexTable(db, namespace);
+}
+
+export function markSynced(db: DatabaseSync, namespace: string) {
+  db.prepare('INSERT OR IGNORE INTO relevance_synced VALUES(?)').run(namespace);
+}
+
+export function add(db: DatabaseSync, table: string, rowid: number | bigint, id: string, sourceRef: string, text: string) {
+  const {title, body} = fields(sourceRef, text);
+  db.prepare(`INSERT INTO ${table}(rowid, title, body, record_id) VALUES(?,?,?,?)`).run(rowid, title, body, id);
+}
+
+// Drops from the index every record the visibility rule hides. Visibility only shrinks (a
+// version never goes back and claim references are only added), so this and `add` are enough.
+export function purge(db: DatabaseSync, namespace: string) {
+  const table = indexTable(db, namespace)!;
+  const rule = claims.hiddenRow(db);
+  db.prepare(`DELETE FROM ${table} WHERE rowid IN (SELECT rowid FROM records WHERE namespace=? AND ${rule.sql})`)
+    .run(namespace, ...rule.bind(namespace));
+}
+
+// Must run inside the caller's write transaction.
+export function rebuild(db: DatabaseSync, namespace: string) {
+  createSchema(db);
+  const table = 'rel_ns_' + ensureNamespace(db, namespace);
+  db.exec(`DROP TABLE IF EXISTS ${table}`);
+  db.exec(`CREATE VIRTUAL TABLE ${table} USING fts5(title, body, record_id UNINDEXED, tokenize='ascii')`);
+  db.prepare(`INSERT INTO ${table}(${table}, rank) VALUES('secure-delete', 1)`).run();
+  const rule = claims.hiddenRow(db);
+  const rows = db.prepare(`SELECT rowid AS key, id, source_ref, text FROM records
+    WHERE namespace=? AND text IS NOT NULL AND NOT ${rule.sql}`).all(namespace, ...rule.bind(namespace));
+  for (const row of rows) add(db, table, row.key as number, String(row.id), String(row.source_ref), String(row.text));
+  markSynced(db, namespace);
+}
+
+// The index of a namespace in step with the canonical tables, rebuilt when it is not.
+// Must run inside the caller's write transaction.
+export function ensure(db: DatabaseSync, namespace: string): string {
+  const table = syncedTable(db, namespace);
+  if (table) return table;
+  rebuild(db, namespace);
+  return indexTable(db, namespace)!;
+}
+
+export function outOfStep(db: DatabaseSync): string[] {
+  return db.prepare('SELECT DISTINCT namespace FROM records ORDER BY namespace').all()
+    .map(row => String(row.namespace))
+    .filter(namespace => syncedTable(db, namespace) === undefined);
+}

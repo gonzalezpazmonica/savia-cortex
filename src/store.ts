@@ -5,6 +5,7 @@ import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import * as claims from './claims.ts';
 import * as fts from './fts.ts';
+import * as relevance from './relevance.ts';
 import { CortexError } from './errors.ts';
 import { acquireRestoreLock, READ_RESTORE_WAIT_MS, RESTORE_WAIT_MS, type RestoreLock, waitForRestore } from './restore_lock.ts';
 import { fts5Problem } from './runtime.ts';
@@ -19,7 +20,7 @@ type RecordRow = {
   recorded_at: string; text: string | null; withdrawn_at: string | null;
 };
 type Receipt = { record_id: string; version: number; receipt: string };
-type Command = 'observe' | 'search' | 'get' | 'revoke' | 'export' | 'restore' |
+type Command = 'observe' | 'search' | 'find' | 'get' | 'revoke' | 'export' | 'restore' |
   'claim_add' | 'claim_group' | 'claim_view' | 'withdraw' | 'recompute';
 const MAX_BUNDLE_RECORDS = 4096;
 export const MAX_BUNDLE_BYTES = 8 * 1024 * 1024;
@@ -164,6 +165,8 @@ export class Store {
       this.lock?.release();
       throw error;
     }
+    // Freed pages are zeroed, so erased text and index terms do not linger in the file.
+    this.db.exec('PRAGMA secure_delete = ON');
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS records (
         namespace TEXT NOT NULL, id TEXT NOT NULL, version INTEGER NOT NULL,
@@ -192,6 +195,13 @@ export class Store {
           for (const namespace of missing) fts.rebuild(this.db, namespace);
         });
       }
+      // The relevance index (SC-009): created, and rebuilt where it is not in step with records.
+      if (!relevance.schemaReady(this.db) || relevance.outOfStep(this.db).length > 0) {
+        this.transaction(() => {
+          relevance.createSchema(this.db);
+          for (const namespace of relevance.outOfStep(this.db)) relevance.rebuild(this.db, namespace);
+        });
+      }
     } catch (error) {
       this.db.close();
       this.lock?.release();
@@ -203,7 +213,10 @@ export class Store {
   rebuildIndex(namespace: string): number {
     if (this.readOnly) throw new CortexError('UNAVAILABLE');
     const name = bounded(namespace, 128);
-    return this.transaction(() => fts.rebuild(this.db, name));
+    return this.transaction(() => {
+      relevance.rebuild(this.db, name);
+      return fts.rebuild(this.db, name);
+    });
   }
 
   close() {
@@ -245,12 +258,22 @@ export class Store {
         if (existing.payload_hash !== hash) throw new CortexError('CONFLICT');
         return JSON.parse(String(existing.response)) as Receipt;
       }
-      const result = apply();
+      const result = this.maintaining(scope.namespace, apply, operation !== 'observe');
       this.db.prepare('INSERT INTO receipts VALUES(?, ?, ?, ?, ?, ?)').run(
         ...identity, hash, JSON.stringify(result)
       );
       return result;
     });
+  }
+
+  // Runs a write with the relevance index of the namespace kept in step, in the caller's
+  // transaction: rebuilt first if something else changed the base, purged of what the write hid.
+  private maintaining<T>(namespace: string, apply: () => T, hides = true): T {
+    relevance.ensure(this.db, namespace);
+    const result = apply();
+    if (hides) relevance.purge(this.db, namespace);
+    relevance.markSynced(this.db, namespace);
+    return result;
   }
 
   private insert(namespace: string, row: RecordRow) {
@@ -381,7 +404,10 @@ export class Store {
   }
 
   private recompute(namespace: string): number {
-    return this.transaction(() => { this.settleDerived(namespace); return claims.recomputePending(this.db, namespace); });
+    return this.transaction(() => this.maintaining(namespace, () => {
+      this.settleDerived(namespace);
+      return claims.recomputePending(this.db, namespace);
+    }));
   }
 
   private search(namespace: string, query: string, limit: number, budget?: Budget) {
@@ -410,6 +436,44 @@ export class Store {
     // A running statement cannot be interrupted, so a late answer is dropped whole, never returned.
     if (budget && performance.now() - started > budget.deadlineMs) throw new CortexError('DEADLINE_EXCEEDED');
     return rows;
+  }
+
+  // SC-009: relevance search. It answers only from an index in step with the canonical tables,
+  // read in one snapshot; it never falls back to literal matching.
+  private find(namespace: string, query: string, limit: number) {
+    if (!this.readOnly && !relevance.syncedTable(this.db, namespace)) {
+      this.transaction(() => relevance.ensure(this.db, namespace));
+    }
+    this.db.exec('BEGIN');
+    try {
+      return this.findInSnapshot(namespace, query, limit);
+    } finally {
+      this.db.exec('COMMIT');
+    }
+  }
+
+  private findInSnapshot(namespace: string, query: string, limit: number) {
+    const table = relevance.syncedTable(this.db, namespace);
+    if (!table) {
+      if (this.db.prepare('SELECT 1 FROM records WHERE namespace=? LIMIT 1').get(namespace)) throw new CortexError('UNAVAILABLE');
+      return {hits: [], truncated: false};
+    }
+    const words = [...new Set(relevance.terms(query))];
+    if (words.length === 0) return {hits: [], truncated: false};
+    const rule = claims.hiddenRow(this.db);
+    const rows = this.db.prepare(`
+      WITH matched AS MATERIALIZED (
+        SELECT rowid AS key, record_id, bm25(${table}, 4.0, 1.0) AS score FROM ${table} WHERE ${table} MATCH ?
+      )
+      SELECT m.record_id AS indexed_id, id AS record_id, version, source_ref, observed_at, ${rule.sql} AS hidden
+      FROM matched m LEFT JOIN records ON records.rowid=m.key AND namespace=?
+      ORDER BY m.score, recorded_at DESC, id ASC LIMIT ?
+    `).all(words.map(word => `"${word}"`).join(' OR '), ...rule.bind(namespace), namespace, limit + 1);
+    const hits = rows.map(({indexed_id, hidden, ...hit}) => {
+      if (hit.record_id !== indexed_id || hidden) throw new CortexError('UNAVAILABLE');
+      return hit;
+    });
+    return {hits: hits.slice(0, limit), truncated: hits.length > limit};
   }
 
   private claimRefs(namespace: string, value: unknown, kind: claims.Ref['kind']): claims.Ref[] {
@@ -570,11 +634,13 @@ export class Store {
           [source_ref, observed_at, text], () => {
             const id = randomUUID();
             const table = fts.ensureIndex(this.db, namespace);
+            const relevant = relevance.ensure(this.db, namespace);
             const rowid = this.insert(namespace, {
               id, version: 1, source_ref, observed_at, text,
               recorded_at: new Date().toISOString(), withdrawn_at: null
             });
             fts.indexRecord(this.db, table, rowid, text);
+            relevance.add(this.db, relevant, rowid, id, source_ref, text);
             return {record_id: id, version: 1, receipt: randomUUID()};
           });
       }
@@ -584,6 +650,8 @@ export class Store {
         const rows = this.search(namespace, query, limit, budget);
         return {hits: rows.slice(0, limit), truncated: rows.length > limit};
       }
+      case 'find':
+        return this.find(namespace, bounded(data.query, 1024), integer(data.limit, 1, 50));
       case 'get': {
         // The ACL is the query: the row is selected by (namespace, id), so a row of another namespace is never read
         // and an absent id and a foreign id are the same empty result and the same error.
@@ -686,6 +754,7 @@ export class Store {
           {...record, version: 2, text: null, withdrawn_at: now} : record);
       }
       fts.rebuild(this.db, namespace);
+      relevance.rebuild(this.db, namespace);
       this.pause?.();
       return {restored: records.length};
     });
