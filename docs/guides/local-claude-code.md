@@ -2,7 +2,7 @@
 
 This guide shows how to run Cortex on your own computer and let Claude Code search it. You do not need to know the project. Every step has a concrete example with made-up data.
 
-> **Status: tried with Claude Code, not accepted as supported.** On 2026-12-23 Claude Code 2.1.354 on Linux x86-64 called the three tools without an interactive screen (`claude -p`), with made-up data. `claude mcp add`, `list`, `get` and `remove` were also run. Not tried: the `/mcp` screen, the approval question for `.mcp.json`, and cloning from GitHub (a local copy was used). The [compatibility record](../specs/SC-003-mcp-stdio.md#compatibility-record) still lists Claude Code as `NOT_TESTED` until the operator accepts it.
+> **Status: tried with Claude Code, not accepted as supported.** On 2026-12-23 Claude Code 2.1.354 on Linux x86-64 called the three tools without an interactive screen (`claude -p`), with made-up data. `claude mcp add`, `list`, `get` and `remove` were also run. Not tried: the `/mcp` screen, the approval question for `.mcp.json`, and cloning from GitHub (a local copy was used). The [compatibility record](../specs/SC-003-mcp-stdio.md#compatibility-record) still lists Claude Code as `NOT_TESTED` until the operator accepts the [draft receipt](../contracts/receipts/EC-04-acceptance-draft.md).
 
 ## What you get
 
