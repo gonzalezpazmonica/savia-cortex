@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { Store } from '../src/store.ts';
+import './support/restore_gate.ts';
 
 // Review r1 fix (aud2-cortex-main2, P1): the state-directory mirror is defence in depth. A state
 // directory that cannot be written must not stop the Store from opening or from withdrawing.

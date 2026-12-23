@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test, type TestContext } from 'node:test';
 import { Store, type StoreOptions } from '../src/store.ts';
+import { ledgeredTarget } from './support/restore_gate.ts';
 
 // SC-009 step 1: the relevance index and its guarantees (R-1 to R-4). Synthetic data only.
 const A = {principal: 'fixture', namespace: 'alpha'};
@@ -124,7 +125,7 @@ for (const settled of [true, false]) {
     again.store.rebuildIndex('alpha');
     check(again.store, path);
     const bundle = again.store.execute(A, 'export', {});
-    const target = temp(t);
+    const target = ledgeredTarget(path); // SC-007 A5: restore needs the source's withdrawal ledger
     const restored = writer(t, target);
     restored.store.execute(A, 'restore', bundle);
     check(restored.store, target);

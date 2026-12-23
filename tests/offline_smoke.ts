@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { copyFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Store } from '../src/store.ts';
@@ -44,6 +44,9 @@ try {
     assert.deepEqual(store.execute(scope, 'search', query), {hits: [], truncated: false});
     return store.execute(scope, 'export', {});
   });
+  // SC-007 A5: the ledger travels with the bundle, and the operator states the watermark retained.
+  copyFileSync(join(work, 'source.sqlite.withdrawn'), join(work, 'target.sqlite.withdrawn'));
+  process.env.CORTEX_WITHDRAWAL_WATERMARK = (bundle as {watermark: string}).watermark;
   useStore('target.sqlite', store => {
     assert.deepEqual(store.execute(scope, 'restore', bundle), {restored: 1});
     assert.deepEqual(store.execute(scope, 'search', query), {hits: [], truncated: false});

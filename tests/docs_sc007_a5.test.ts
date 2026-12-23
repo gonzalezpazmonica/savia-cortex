@@ -143,3 +143,10 @@ test('r1-amend P3: the other failing branches of rules 7 and 11 have criteria, a
   assert.match(annex, /\| A5-18 \|[^\n]*v2 bundle[^\n]*WITHDRAWAL_LEDGER_STALE/);
   assert.match(section('Open points for the operator'), /watermark format/);
 });
+
+test('impl-r1 P2-4: A5 does not say it amends nothing in force, and says what it changes of SC-006', () => {
+  const status = annex.split('\n').find((l) => l.startsWith('**Status:**')) ?? '';
+  assert.doesNotMatch(status, /amends nothing in force/);
+  assert.match(status, /changes the behaviour of `restore` and the bundle version of \[SC-006\]/);
+  assert.match(status, /amendment SC-006 needs[^.]*pending/);
+});
