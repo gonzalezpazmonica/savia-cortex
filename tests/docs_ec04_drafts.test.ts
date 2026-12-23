@@ -10,6 +10,8 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { CallToolResultSchema } from '@modelcontextprotocol/sdk/types.js';
 import { ProposalStore } from '../src/proposal_store.ts';
 import { Store } from '../src/store.ts';
+// SC-007 A5: supplies the retained watermark; the empty target writes its own empty ledger.
+import './support/restore_gate.ts';
 
 // The unsigned EC-04 drafts are what the operator decides on: what they state about the code must hold.
 const root = fileURLToPath(new URL('..', import.meta.url));
