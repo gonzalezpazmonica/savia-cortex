@@ -12,7 +12,7 @@
 ## Entry conditions
 
 1. G1 met and SC-003 approved (both met).
-2. SC-008 approved, and **amended** for gaps G1, G2, G4, G5, G6 and G15: erasure on `ACCEPTED` and `FAILED`, the scope file and principal used at acceptance, the binding to one main database, and recovery after a crash during acceptance. The text is drafted in [SC-008 annex A1](../../specs/SC-008-A1-acceptance-gaps.md), decision 7 of the operator. Not met.
+2. SC-008 approved, and **amended** for gaps G1, G2, G4, G5, G6, G7 and G15: erasure on `ACCEPTED` and `FAILED`, the scope file and principal used at acceptance, the binding to one main database and what a restore does to it, and recovery after a crash during acceptance. The text is drafted in [SC-008 annex A1](../../specs/SC-008-A1-acceptance-gaps.md), decision 7 of the operator. Not met.
 3. The operator's answers to the [open decisions](operadora-propuestas.md). Not met.
 4. No new dependency.
 5. PR #84 decided (merged or closed) before S7 starts: it changes what `revoke` replies and what `restore` needs.
@@ -22,9 +22,9 @@
 | Slice | Content | Closes |
 |---|---|---|
 | S5 (ratify) | Proposal store as merged | — |
-| S5b | Store corrections: erasure, `accept` and `fail` transitions, result columns, acceptance claim, database binding, migration, size accounting | G1, G2, G3, G6, G9, G15 |
+| S5b | Store corrections: erasure, `accept` and `fail` transitions, result columns, receipt check before a proposal ends, database binding and restore mark (also written by `restore` in the main database), migration, size accounting | G1, G2, G3, G6, G7, G9, G15 |
 | S6 | `cortex_propose_observe` and `cortex_propose_revoke` over MCP. Listed only when the server is launched with a proposal store | G8, G11 (server) |
-| S7 | `proposals list`, `show`, `accept <id> --hash <payload_hash>`, `reject <id>`, and the `cortex_proposal_status` tool | G4, G5, G7, G10, G11 (CLI, installer), G12 |
+| S7 | `proposals list`, `show`, `accept <id> --hash <payload_hash>`, `reject <id>`, and the `cortex_proposal_status` tool | G4, G5, G10, G11 (CLI, installer), G12 |
 | S8 (write side) | Acceptance run and execution receipt for S5 to S7 | — |
 
 `accept` of a revoke shows the operator whatever `revoke` itself reports (with PR #84, the withdrawal watermark they must keep).
@@ -63,6 +63,7 @@ Per slice: tests that fail without the change and pass with it, and a draft PR f
 - proposal text absent from the proposal store file after each of the four final states;
 - the same visible answer for an absent id and another principal's id (revoke proposal and status tool);
 - crash between apply and state update, then repeat: one record; the same crash followed by expiry, a rejection and a restore before the repeat never leaves the proposal expired, rejected or failed (G15);
+- a restore into the same empty database, without `CORTEX_PROPOSALS_DB`, leaves no proposal `PENDING` at the next operation on the store (G7);
 - a third-party MCP client proposing over stdio, and the hand-written client;
 - misses and deviations, recorded as such.
 

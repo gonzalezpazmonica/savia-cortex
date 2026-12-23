@@ -24,16 +24,34 @@ The transaction that sets `FAILED`, for any code, erases the payload text in the
 
 The change is always applied with the principal and namespace of the proposal, never with another identity of the operator, so that a repeated acceptance finds the same apply receipt.
 
-### G6 Main database
+### G6 and G7 Main database
 
-The proposal store records the main database it serves. A command that names a different one changes nothing and fails with a typed error. A copy of a database, restored or moved, is not the same database until the operator binds a new proposal store to it.
+The proposal store serves one main database, recognised by two things: the real path of the file, and a restore mark, a random value kept inside the main database. Cortex creates the mark when it opens for writing a database that has none, and every restore replaces it, in the same transaction that writes the records. The mark is not exported. The proposal store records the path and the mark when it is created.
+
+- A command or server that names a different path changes nothing and fails with a typed error. A copy moved to another path needs a new proposal store.
+- At the same path, a different or missing mark means that the database was restored or replaced. The next operation on the store ends every `PENDING` proposal as `FAILED` with `NAMESPACE_RESTORED`, erases the text and records the new mark. This needs no environment variable.
+- `restore` is never refused because of this binding. With `CORTEX_PROPOSALS_DB` set it ends the pending proposals of the namespace, as SC-008 already says, also when its target is another database.
+- When the main database of the store cannot be read, an operation on the store changes nothing and fails. If it is lost for good, the operator discards the store.
+
+Limit: a file copy put back by hand over the same path carries its old mark and is not detected. It is not a Cortex restore.
 
 ### G15 Crash between apply and state update
 
-`accept` claims the proposal in the proposal store, and commits that claim, before it writes to the main database. The claim is not a new state: the proposal reads as `PENDING`. Lazy expiry and restore invalidation skip a claimed proposal. `accept` and `reject` look up the apply receipt before they end a claimed proposal, and each does the lookup, the recheck of the row and the final state inside one write transaction of the proposal store. With a receipt, the proposal ends as `ACCEPTED`, whatever its expiry. Without one, `reject` ends it as `REJECTED`, and `accept` runs the usual rechecks and applies it or ends it. When the main database of the claim no longer exists, `reject` ends it as `FAILED` with `OUTCOME_UNKNOWN`: nobody can say whether it was applied.
+The record and its apply receipt are written together in the main database, so the receipt is the fact that the proposal was accepted. The state in the proposal store only copies it.
 
-Test: interrupt between apply and state update, then pass the expiry, reject and restore; the proposal never ends as expired, rejected or failed, and there is one record.
+- The apply key is derived from `proposal_id`, under the principal and namespace of the proposal.
+- Every operation on the proposal store looks up the apply receipt of every `PENDING` proposal, before expiry, rejection or restore invalidation. With a receipt, the proposal becomes `ACCEPTED` and its text is erased. Without one, it is an ordinary `PENDING` proposal and SC-008 applies as written.
+- `accept` holds the write transaction of the proposal store from that lookup until the final state, including the write to the main database, so no other command can end the proposal in between.
+- Repeating `accept` on an `ACCEPTED` proposal returns the apply receipt and writes nothing.
+
+This needs no new state, column or claim. After a crash, the next operation of any kind settles the proposal, as lazy expiry does today.
+
+No approved text changes. Criterion 13 and the erasure and restore decisions of SC-008 apply to every proposal that was not applied. One that was applied had been accepted in time, so it reads as `ACCEPTED`, as criterion 3 expects.
+
+Test: interrupt between apply and state update, then pass the expiry, reject and restore elsewhere; the proposal reads as `ACCEPTED` and there is one record.
+
+Limit: if the main database is lost after the crash and before any other operation on the store, the receipt is lost with it. A restore at that path ends the proposal as `FAILED` with `NAMESPACE_RESTORED`, although an export made after the apply can bring the record back.
 
 ## What it does not change
 
-The four decisions of 2026-12-09 and the sixteen acceptance criteria stay. This annex adds no MCP tool and no acceptance channel.
+The four decisions of 2026-12-09, the minor questions decided that day and the sixteen acceptance criteria stay. This annex adds no MCP tool and no acceptance channel.

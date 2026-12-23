@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Review r2 of the unsigned drafts (docs and doc tests only, `src/` untouched, nothing granted): SC-008 annex A1 (PROPOSED) drops the acceptance claim. Every operation on the proposal store checks the apply receipt before a proposal can end, so no approved criterion changes (G15); the database is recognised by its path and a restore mark, and `restore` is never refused (G6, G7). The decision page lists every change in plain Spanish, with an example and the two cases not covered.
 - Review r1 of the unsigned drafts (docs and doc tests only, `src/` untouched, nothing granted): revoking by `expires_at` or discarding the queue needs the server stopped or restarted; SC-008 annex A1 (PROPOSED) is drafted and asked as decision 7; new gap G15 (crash between apply and state update); in SC-006 annex A2 the watermark of a replay is the current one, not part of the receipt; EC-06 lists the reason record point; G4 and G10 citations made exact.
 - Unsigned drafts for the operator (docs only, `src/` untouched, nothing granted): an EC-04 revision for S5 to S7, the gaps between SC-008 and the merged proposal store, cycle coverage for PR #84 (proposed as EC-06), SC-006 annex A2 (PROPOSED) and a plain-language decision page in Spanish.
 - Review r2 of the SC-007 A5 amendment (test only): A5-14 now reads the ledger right after the interrupted withdrawal and requires it to name the source and every record derived from it, so an empty search alone no longer satisfies the red contract.
