@@ -62,3 +62,9 @@ test('the operator is asked for the SC-008 amendment that the draft requires, wi
   assert.match(ask, /no se puede conceder/);
   assert.match(row(draft(), '2. SC-008 approved'), /SC-008-A1-acceptance-gaps\.md/);
 });
+
+test('A2 says that the watermark of a replay is the current one, not part of the receipt (r1 P2-1)', () => {
+  const annex = read('docs/specs/SC-006-A2-withdrawal-gate-restore.md');
+  assert.match(annex, /watermark is the one in force when the reply is made and is not part of the original receipt/);
+  assert.match(annex, /identical replay returns the same `receipt`/);
+});
