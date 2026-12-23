@@ -28,6 +28,12 @@ The change is always applied with the principal and namespace of the proposal, n
 
 The proposal store records the main database it serves. A command that names a different one changes nothing and fails with a typed error. A copy of a database, restored or moved, is not the same database until the operator binds a new proposal store to it.
 
+### G15 Crash between apply and state update
+
+`accept` claims the proposal in the proposal store, and commits that claim, before it writes to the main database. The claim is not a new state: the proposal reads as `PENDING`. Lazy expiry and restore invalidation skip a claimed proposal. `accept` and `reject` look up the apply receipt before they end a claimed proposal, and each does the lookup, the recheck of the row and the final state inside one write transaction of the proposal store. With a receipt, the proposal ends as `ACCEPTED`, whatever its expiry. Without one, `reject` ends it as `REJECTED`, and `accept` runs the usual rechecks and applies it or ends it. When the main database of the claim no longer exists, `reject` ends it as `FAILED` with `OUTCOME_UNKNOWN`: nobody can say whether it was applied.
+
+Test: interrupt between apply and state update, then pass the expiry, reject and restore; the proposal never ends as expired, rejected or failed, and there is one record.
+
 ## What it does not change
 
 The four decisions of 2026-12-09 and the sixteen acceptance criteria stay. This annex adds no MCP tool and no acceptance channel.
