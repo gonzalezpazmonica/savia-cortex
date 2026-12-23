@@ -38,6 +38,12 @@ test('the introduction limits the local promise to Cortex and says what reaches 
   assert.match(intro, /Claude Code[^\n]*reads[^\n]*model provider/);
 });
 
+test('the examples show what the commands of the merged tree print', () => {
+  // revoke reports the watermark that restore asks for; the server logs its shutdown.
+  assert.match(guide, /\{"record_id":"[^"]+","version":2,"receipt":"[^"]+","watermark":"1:[0-9a-f…]+"\}/);
+  assert.ok(guide.includes('{"event":"SHUTDOWN","store":"closed"}'));
+});
+
 test('the status example is the envelope the server answers', () => {
   assert.ok(guide.includes(JSON.stringify(envelope(STATUS))));
 });
