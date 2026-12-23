@@ -72,8 +72,8 @@ The operator can revoke at any time by saying so; the decision is recorded as a 
 
 | Level | Action | Effect |
 |---|---|---|
-| Stop proposals now | Launch the server without the proposal store path | No proposal tools are listed (S6 must provide this) |
-| Stop everything from that identity | Set `expires_at` in the past in the scope file | Every tool call fails; pending proposals of that identity end as `FAILED` when acceptance is tried |
+| Stop proposals now | Stop the running server and launch it without the proposal store path | No proposal tools are listed (S6 must provide this). A server that is already running keeps the path it was launched with |
+| Stop everything from that identity | Set `expires_at` in the past in the scope file, then stop or restart every running server that uses it | The server reads the scope file only at launch (`src/mcp.ts:83`): until it is restarted, editing the file changes nothing. After the restart every tool call fails. The CLI refuses the same file at once (`src/cli.ts:38`). Pending proposals of that identity end as `FAILED` when acceptance is tried: S7 must record that before the general refusal of the CLI stops the command |
 | Discard the queue | Delete the proposal store file and its sidecar files | Pending proposals are gone; records are untouched |
 | Undo the code | Revert the slice PRs | The removal of a published tool is recorded as a schema version change. The read tools stay |
 | Undo an accepted change | `revoke` an accepted observation | An accepted revoke cannot be undone: the text is gone |
