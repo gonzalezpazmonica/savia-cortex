@@ -441,39 +441,56 @@ export class Store {
   // SC-009: relevance search. It answers only from an index in step with the canonical tables,
   // read in one snapshot; it never falls back to literal matching.
   private find(namespace: string, query: string, limit: number) {
+    // Terms are checked first: a bad query is refused before any store read.
+    const words = relevance.queryTerms(query);
+    if (words.searched.length > relevance.RULES.maxTerms) throw new CortexError('INVALID_INPUT');
     if (!this.readOnly && !relevance.syncedTable(this.db, namespace)) {
       this.transaction(() => relevance.ensure(this.db, namespace));
     }
     this.db.exec('BEGIN');
     try {
-      return this.findInSnapshot(namespace, query, limit);
+      return this.findInSnapshot(namespace, words, limit);
     } finally {
       this.db.exec('COMMIT');
     }
   }
 
-  private findInSnapshot(namespace: string, query: string, limit: number) {
+  private findInSnapshot(namespace: string, words: {searched: string[]; ignored: string[]}, limit: number) {
     const table = relevance.syncedTable(this.db, namespace);
-    if (!table) {
-      if (this.db.prepare('SELECT 1 FROM records WHERE namespace=? LIMIT 1').get(namespace)) throw new CortexError('UNAVAILABLE');
-      return {hits: [], truncated: false};
+    if (!table && this.db.prepare('SELECT 1 FROM records WHERE namespace=? LIMIT 1').get(namespace)) {
+      throw new CortexError('UNAVAILABLE');
     }
-    const words = [...new Set(relevance.terms(query))];
-    if (words.length === 0) return {hits: [], truncated: false};
-    const rule = claims.hiddenRow(this.db);
-    const rows = this.db.prepare(`
-      WITH matched AS MATERIALIZED (
-        SELECT rowid AS key, record_id, bm25(${table}, 4.0, 1.0) AS score FROM ${table} WHERE ${table} MATCH ?
-      )
-      SELECT m.record_id AS indexed_id, id AS record_id, version, source_ref, observed_at, ${rule.sql} AS hidden
-      FROM matched m LEFT JOIN records ON records.rowid=m.key AND namespace=?
-      ORDER BY m.score, recorded_at DESC, id ASC LIMIT ?
-    `).all(words.map(word => `"${word}"`).join(' OR '), ...rule.bind(namespace), namespace, limit + 1);
-    const hits = rows.map(({indexed_id, hidden, ...hit}) => {
-      if (hit.record_id !== indexed_id || hidden) throw new CortexError('UNAVAILABLE');
-      return hit;
+    const required = relevance.requiredMatches(words.searched.length);
+    const answer = (hits: Array<Record<string, unknown>>) => ({
+      outcome: words.searched.length === 0 ? 'no_searchable_terms' : hits.length > 0 ? 'matches' : 'nothing_relevant',
+      terms: words.searched, ignored_terms: words.ignored, required_matches: required,
+      hits: hits.slice(0, limit), truncated: hits.length > limit,
     });
-    return {hits: hits.slice(0, limit), truncated: hits.length > limit};
+    if (!table || words.searched.length === 0) return answer([]);
+    const matched = relevance.matches(this.db, table, words.searched);
+    const relevant = new Map([...matched].filter(([, terms]) => terms.length >= required));
+    if (relevant.size === 0) return answer([]);
+    const rule = claims.hiddenRow(this.db);
+    const {titleWeight, bodyWeight} = relevance.RULES;
+    const ranked = this.db.prepare(`
+      WITH matched AS MATERIALIZED (
+        SELECT rowid AS key, record_id, bm25(${table}, ${titleWeight}, ${bodyWeight}) AS score
+        FROM ${table} WHERE ${table} MATCH ?
+      )
+      SELECT m.key, m.record_id AS indexed_id, id AS record_id, version, source_ref, observed_at, ${rule.sql} AS hidden
+      FROM matched m LEFT JOIN records ON records.rowid=m.key AND namespace=?
+      ORDER BY m.score, recorded_at DESC, id ASC
+    `).iterate(words.searched.map(relevance.expression).join(' OR '), ...rule.bind(namespace), namespace);
+    const hits: Array<Record<string, unknown>> = [];
+    for (const {key, indexed_id, hidden, ...hit} of ranked) {
+      const terms = relevant.get(Number(key));
+      if (!terms) continue;
+      // Every hit is the canonical row of what was indexed, and visible: otherwise the index diverged.
+      if (hit.record_id !== indexed_id || hidden) throw new CortexError('UNAVAILABLE');
+      hits.push({...hit, matched_terms: terms});
+      if (hits.length > limit) break;
+    }
+    return answer(hits);
   }
 
   private claimRefs(namespace: string, value: unknown, kind: claims.Ref['kind']): claims.Ref[] {

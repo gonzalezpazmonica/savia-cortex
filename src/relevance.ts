@@ -9,9 +9,25 @@
 // - `relevance_synced` holds the namespaces whose index is in step with the canonical tables.
 //   Triggers on `records` and `claim_refs` remove the mark on every change, whoever writes,
 //   including an older version of Cortex. Only the maintaining code puts it back.
+import { readFileSync } from 'node:fs';
 import type { DatabaseSync } from 'node:sqlite';
 import * as claims from './claims.ts';
 import { ensureNamespace, namespaceId, tableExists } from './fts.ts';
+
+// The numbers of the matching rules (SC-009 rules 2, 4 and 5).
+export const RULES = {
+  stemFrom: 5,       // a term of this many characters or more matches by prefix...
+  stemKeeps: 4,      // ...of max(stemKeeps, length - stemDrops) characters
+  stemDrops: 2,
+  floorMin: 2,       // with 3+ terms: max(floorMin, ceil(n / floorDivisor)) distinct terms
+  floorDivisor: 3,
+  titleWeight: 4,
+  bodyWeight: 1,
+  maxTerms: 16,
+} as const;
+
+const STOPWORDS = new Set(['es', 'en'].flatMap(language =>
+  readFileSync(new URL(`./stopwords/${language}.txt`, import.meta.url), 'utf8').split(/\s+/).filter(Boolean)));
 
 const WATCHED = [['records', 'records'], ['refs', 'claim_refs']] as const;
 const EVENTS = [['insert', ['NEW']], ['update', ['OLD', 'NEW']], ['delete', ['OLD']]] as const;
@@ -23,6 +39,46 @@ const TRIGGERS = WATCHED.flatMap(([short, table]) => EVENTS.map(([event, rows]) 
 
 export function terms(text: string): string[] {
   return text.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').normalize('NFC').match(/[\p{L}\p{N}]+/gu) ?? [];
+}
+
+// The distinct terms of a query: those searched and those ignored (stopwords and single characters).
+export function queryTerms(query: string): {searched: string[]; ignored: string[]} {
+  const searched: string[] = [];
+  const ignored: string[] = [];
+  for (const term of new Set(terms(query))) ([...term].length < 2 || STOPWORDS.has(term) ? ignored : searched).push(term);
+  return {searched, ignored};
+}
+
+// One term as an FTS5 expression. Terms hold only letters and digits, so quoting is literal.
+export function expression(term: string): string {
+  const points = [...term];
+  if (points.length < RULES.stemFrom) return `"${term}"`;
+  return `"${points.slice(0, Math.max(RULES.stemKeeps, points.length - RULES.stemDrops)).join('')}"*`;
+}
+
+export function requiredMatches(count: number): number {
+  if (count === 0) return 0;
+  return count <= 2 ? 1 : Math.max(RULES.floorMin, Math.ceil(count / RULES.floorDivisor));
+}
+
+export type Matched = {term: string; fields: Array<'title' | 'body'>};
+
+// Which searched terms each indexed row holds, and where.
+export function matches(db: DatabaseSync, table: string, searched: string[]): Map<number, Matched[]> {
+  const found = new Map<number, Matched[]>();
+  const select = db.prepare(`SELECT rowid AS key FROM ${table} WHERE ${table} MATCH ?`);
+  for (const term of searched) {
+    for (const field of ['title', 'body'] as const) {
+      for (const row of select.all(`${field} : ${expression(term)}`)) {
+        const key = Number(row.key);
+        const list = found.get(key) ?? [];
+        if (list.at(-1)?.term === term) list.at(-1)!.fields.push(field);
+        else list.push({term, fields: [field]});
+        found.set(key, list);
+      }
+    }
+  }
+  return found;
 }
 
 export function fields(sourceRef: string, text: string): {title: string; body: string} {

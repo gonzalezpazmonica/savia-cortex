@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- SC-009 step 2, query and relevance floor: terms without diacritics, fixed Spanish and English stopword files (`src/stopwords/`), prefixes as approximate stems, a floor of distinct matched terms, bm25 with a heavier title, `outcome` and `matched_terms` on every hit. No new dependency.
 - SC-009 step 1, relevance index: one ordinary FTS5 table with `secure-delete` per namespace (`src/relevance.ts`) holding exactly the visible records, written in the same transaction, marked out of step by triggers on any change (also by an older version), rebuilt on a writable open; a read-only store answers `UNAVAILABLE`. Writable stores now set `PRAGMA secure_delete = ON`. The crash-recovery tests open the store before arming the kill, so it still hits the commit of the write.
 - SC-009 approved by the operator on 2026-12-23 and a cycle grant limited to SC-009 recorded under the EC-02 conditions (receipts written by an agent, unsigned; docs only).
 - SC-009 drafted (PROPOSED, docs only, `src/` untouched): relevance search without a model as a new operation beside the literal one (`find`, `cortex_find`), with the matched terms on every hit, an explicit `nothing_relevant` outcome, per-namespace statistics limited to visible records, and exam thresholds fixed before measuring. Batch loading is left to its own spec. Nothing is implemented.
