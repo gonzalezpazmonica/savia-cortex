@@ -88,3 +88,8 @@ test('regularising #84 confirms every open point of A5, and the operator is told
   assert.match(entry, /whether the manifest lists the reason record identifier/);
   assert.match(row(read('docs/contracts/drafts/operadora-propuestas.md'), '| 5 |'), /exige confirmar los puntos abiertos/);
 });
+
+test('the queue is discarded with the server stopped (r1 P2-4)', () => {
+  assert.match(row(draft(), '| Discard the queue'), /With the server stopped/);
+  assert.match(row(draft(), '| Discard the queue'), /keeps writing to the deleted file/);
+});
