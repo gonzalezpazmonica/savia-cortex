@@ -4,13 +4,12 @@ import { createHash } from 'node:crypto';
 import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { after, test } from 'node:test';
 import { Store } from '../src/store.ts';
 
-// Contract of SC-007 annex A5, rules 9 to 12 (amendment of 2026-12-22). The gate is NOT implemented:
-// its cases run and are reported as `todo`. A5_CONTRACT=enforce makes them count, which is what the
-// implementing cycle does before it removes the switch. A5-10 and A5-15 pass today (the ledger of #81).
-const RED = process.env.A5_CONTRACT === 'enforce' ? {} : {todo: 'SC-007-A5 gate: not implemented, future cycle'};
+// Contract of SC-007 annex A5, rules 9 to 12 (amendment of 2026-12-22): restore without a current
+// withdrawal ledger and watermark stops and says why.
 
 const dirs: string[] = [];
 after(() => { for (const dir of dirs) rmSync(dir, {recursive: true, force: true}); });
@@ -70,7 +69,13 @@ function refuses(to: ReturnType<typeof instance>, bundle: unknown, mark: string 
   const error = JSON.parse(done.stderr);
   assert.equal(error.error, 'UNAVAILABLE');
   assert.match(String(error.detail), new RegExp('^' + reason + ': .+'));
-  assert.deepEqual(to.ok('export', {}).records, [], 'a refused restore leaves the target empty');
+  // Read from the database itself: with a damaged ledger, export fails (rule 12) instead of listing nothing.
+  const db = new DatabaseSync(to.db, {readOnly: true});
+  try {
+    assert.equal(db.prepare('SELECT count(*) AS n FROM records').get()!.n, 0, 'a refused restore leaves the target empty');
+  } finally {
+    db.close();
+  }
 }
 
 test('A5-10: pre-withdrawal bundle, new instance, current ledger and watermark: the text does not come back', () => {
@@ -88,34 +93,34 @@ test('A5-10: pre-withdrawal bundle, new instance, current ledger and watermark: 
   }
 });
 
-test('A5-11: new instance without the ledger: restore stops and says why', RED, () => {
+test('A5-11: new instance without the ledger: restore stops and says why', () => {
   const from = source();
   const to = instance();
   assert.equal(existsSync(to.ledger), false);
   refuses(to, from.bundle, from.current, 'WITHDRAWAL_LEDGER_MISSING');
 });
 
-test('A5-11: a watermark of zero withdrawals does not make a missing ledger acceptable', RED, () => {
+test('A5-11: a watermark of zero withdrawals does not make a missing ledger acceptable', () => {
   const from = source();
   const zero = '0:' + createHash('sha256').update('').digest('hex');
   refuses(instance(), from.bundle, zero, 'WITHDRAWAL_LEDGER_MISSING');
 });
 
-test('A5-12: ledger older than the watermark: restore stops and says why', RED, () => {
+test('A5-12: ledger older than the watermark: restore stops and says why', () => {
   const from = source();
   const to = instance();
   copyFileSync(from.older, to.ledger);
   refuses(to, from.bundle, from.current, 'WITHDRAWAL_LEDGER_STALE');
 });
 
-test('A5-12: a ledger with as many entries but other ids does not reach the watermark', RED, () => {
+test('A5-12: a ledger with as many entries but other ids does not reach the watermark', () => {
   const from = source();
   const to = instance();
   writeFileSync(to.ledger, ['x', 'y'].map((id) => JSON.stringify({namespace: 'ns', id}) + '\n').join(''));
   refuses(to, from.bundle, from.current, 'WITHDRAWAL_LEDGER_STALE');
 });
 
-test('A5-13: ledger present but no watermark: restore stops and says why', RED, () => {
+test('A5-13: ledger present but no watermark: restore stops and says why', () => {
   const from = source();
   const to = instance();
   copyFileSync(from.ledger, to.ledger);
@@ -123,7 +128,7 @@ test('A5-13: ledger present but no watermark: restore stops and says why', RED, 
 });
 
 // Review r1 of the amendment, P2-1: a withdrawal past the traversal bound, interrupted before recomputation.
-test('A5-14: the ledger names the derived sources of an interrupted withdrawal, so their text does not come back', RED, () => {
+test('A5-14: the ledger names the derived sources of an interrupted withdrawal, so their text does not come back', () => {
   const from = instance();
   const scope = {principal: 'p', namespace: 'ns'};
   const state = process.env.CORTEX_STATE_DIR;
@@ -176,21 +181,21 @@ test('A5-15: a namespace with no withdrawals restores on a new instance with its
   assert.equal(to.ok('search', {query: 'kept', limit: 5}).hits.length, 1);
 });
 
-test('A5-12: an empty ledger does not reach a watermark above zero', RED, () => {
+test('A5-12: an empty ledger does not reach a watermark above zero', () => {
   const from = source();
   const to = instance();
   writeFileSync(to.ledger, '');
   refuses(to, from.bundle, from.current, 'WITHDRAWAL_LEDGER_STALE');
 });
 
-test('A5-16: a ledger with a malformed line stops restore and says why', RED, () => {
+test('A5-16: a ledger with a malformed line stops restore and says why', () => {
   const from = source();
   const to = instance();
   writeFileSync(to.ledger, readFileSync(from.ledger, 'utf8') + 'not json\n');
   refuses(to, from.bundle, from.current, 'WITHDRAWAL_LEDGER_UNREADABLE');
 });
 
-test('A5-17: a watermark with an invalid format stops restore and says why', RED, () => {
+test('A5-17: a watermark with an invalid format stops restore and says why', () => {
   const from = source();
   for (const mark of ['2', 'x:' + 'a'.repeat(64), '2:abc']) {
     const to = instance();

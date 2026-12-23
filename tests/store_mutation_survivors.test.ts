@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test, type TestContext } from 'node:test';
 import { CortexError, MAX_BUNDLE_BYTES, Store } from '../src/store.ts';
+import { carryLedger, ledgeredTarget } from './support/restore_gate.ts';
 
 // Each test kills a mutant of src/store.ts that survived the union of the main
 // suite and the test-only PRs #14-#21. Mutant ids refer to
@@ -24,8 +25,8 @@ function sha(value: unknown): string {
 
 function reseal(bundle: Bundle): Bundle {
   const record_hashes = bundle.records.map(sha);
-  const {schema_version, namespace, records} = bundle;
-  return {...bundle, record_hashes, sha256: sha({schema_version, namespace, records, record_hashes})};
+  const {schema_version, namespace, records, record_hashes: _old, sha256: _seal, ...rest} = bundle;
+  return {...bundle, record_hashes, sha256: sha({schema_version, namespace, records, record_hashes, ...rest})};
 }
 
 function observe(store: Store, text: string, key: string, observed_at = '2026-11-28T12:00:00Z') {
@@ -33,8 +34,9 @@ function observe(store: Store, text: string, key: string, observed_at = '2026-11
     {record_id: string};
 }
 
+// A store with its ledger, so that it can be the target of a restore (SC-007 A5 rule 10).
 function memory(t: TestContext) {
-  const store = new Store(':memory:');
+  const store = new Store(ledgeredTarget());
   t.after(() => store.close());
   return store;
 }
@@ -91,7 +93,7 @@ test('restore is atomic: a failed second insert leaves the target empty', t => {
   observe(source, 'first note', 'a');
   observe(source, 'second note', 'b');
   const bundle = source.execute(scope, 'export', {}) as Bundle;
-  const path = fileStore(t);
+  const path = carryLedger(fileStore(t));
   new Store(path).close();
   exec(path, `CREATE TRIGGER fail_second BEFORE INSERT ON records
     WHEN (SELECT count(*) FROM records) >= 1 BEGIN SELECT RAISE(ABORT, 'injected'); END`);
