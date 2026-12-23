@@ -28,6 +28,7 @@ The change is always applied with the principal and namespace of the proposal, n
 
 The proposal store serves one main database, recognised by two things: the real path of the file, and a restore mark, a random value kept inside the main database. Cortex creates the mark when it opens for writing a database that has none, and every restore replaces it, in the same transaction that writes the records. The mark is not exported. The proposal store records the path and the mark when it is created.
 
+- The proposal store is only created for a database that already has a mark, so the first mark a store sees is never read as a restore. The MCP server opens the database read-only and cannot create one: on a database without a mark it lists no proposal tool and creates no store, and says why with a code on stderr. Any local CLI command on the database creates the mark; the server has to be launched again after it.
 - A command or server that names a different path changes nothing and fails with a typed error. A copy moved to another path needs a new proposal store.
 - At the same path, a different or missing mark means that the database was restored or replaced. The next operation on the store ends every `PENDING` proposal as `FAILED` with `NAMESPACE_RESTORED`, erases the text and records the new mark. This needs no environment variable.
 - `restore` is never refused because of this binding. With `CORTEX_PROPOSALS_DB` set it ends the pending proposals of the namespace, as SC-008 already says, also when its target is another database.

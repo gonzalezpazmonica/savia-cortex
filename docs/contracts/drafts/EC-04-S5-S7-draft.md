@@ -23,7 +23,7 @@
 |---|---|---|
 | S5 (ratify) | Proposal store as merged | — |
 | S5b | Store corrections: erasure, `accept` and `fail` transitions, result columns, receipt check before a proposal ends, database binding and restore mark (also written by `restore` in the main database), migration, size accounting | G1, G2, G3, G6, G7, G9, G15 |
-| S6 | `cortex_propose_observe` and `cortex_propose_revoke` over MCP. Listed only when the server is launched with a proposal store | G8, G11 (server) |
+| S6 | `cortex_propose_observe` and `cortex_propose_revoke` over MCP. Listed only when the server is launched with a proposal store and the database has a restore mark | G8, G11 (server) |
 | S7 | `proposals list`, `show`, `accept <id> --hash <payload_hash>`, `reject <id>`, and the `cortex_proposal_status` tool | G4, G5, G10, G11 (CLI, installer), G12 |
 | S8 (write side) | Acceptance run and execution receipt for S5 to S7 | — |
 
@@ -64,6 +64,7 @@ Per slice: tests that fail without the change and pass with it, and a draft PR f
 - the same visible answer for an absent id and another principal's id (revoke proposal and status tool);
 - crash between apply and state update, then repeat: one record; the same crash followed by expiry, a rejection and a restore before the repeat never leaves the proposal expired, rejected or failed (G15);
 - a restore into the same empty database, without `CORTEX_PROPOSALS_DB`, leaves no proposal `PENDING` at the next operation on the store (G7);
+- a database without a restore mark: the server lists no proposal tool and creates no proposal store; after one local command and a relaunch it does, and the first acceptance does not end as `NAMESPACE_RESTORED` (G6);
 - a third-party MCP client proposing over stdio, and the hand-written client;
 - misses and deviations, recorded as such.
 

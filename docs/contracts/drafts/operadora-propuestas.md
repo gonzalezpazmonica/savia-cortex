@@ -43,6 +43,7 @@ Cada «sesión» es un bloque de trabajo de hasta cuatro horas de agente, sin ll
 5. Cada cola vale para una sola base de recuerdos. Si mueves o copias la base a otro sitio, necesitas una cola nueva. Si Cortex no puede leer la base, la cola no hace nada hasta que pueda.
 6. Si restauras una copia en el mismo sitio, lo que estaba pendiente se da por fallido, aunque no le indiques dónde está la cola. Para eso Cortex guarda una marca interna en la base, nueva en cada restauración. Restaurar en otro sitio sigue funcionando como hasta ahora.
 7. Si aceptar se interrumpe a medias (se apaga el ordenador), la siguiente vez que Cortex toque la cola mira si la nota llegó a guardarse. Si se guardó, la propuesta dice «aceptada», aunque hayan pasado los 7 días, y ya no se puede rechazar (para quitar la nota la retiras). Si no se guardó, sigue pendiente y caduca o se rechaza como cualquier otra. Mientras se está aceptando una, las demás órdenes sobre la cola esperan unos segundos o piden que lo intentes luego.
+8. Si tu base es de antes de este cambio, todavía no tiene la marca. Ejecuta una orden de Cortex sobre ella (por ejemplo una búsqueda) y vuelve a arrancar el asistente antes de que el asistente pueda proponer. Sin eso, las órdenes de proponer no aparecen.
 
 **Ejemplo (inventado).** Aceptas la nota del invernadero y el ordenador se apaga justo después de guardarla. Diez días más tarde pides la lista: la propuesta aparece como «aceptada», no como «caducada», porque la nota está en tus recuerdos.
 
