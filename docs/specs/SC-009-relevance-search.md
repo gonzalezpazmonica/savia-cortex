@@ -72,7 +72,7 @@ Runs on the `engines` floor and the reference runtime.
 
 ### Exam
 
-A question set prepared independently, that the implementer has not seen. It needs at least 30 questions with a known answer in the corpus and at least 10 with none, written as natural questions, with the accepted documents for each recorded beforehand. The corpus revision, the question file hash and the frozen implementation commit are recorded before the run. Each question is sent verbatim, `limit` 5, to `find` and to `search`.
+A question set prepared independently, that the implementer has not seen. It needs at least 30 questions with a known answer in the corpus, of which at least 10 in Spanish and at least 10 in English, and at least 10 with none, written as natural questions, with the accepted documents for each recorded beforehand. The corpus revision, the question file hash and the frozen implementation commit are recorded before the run. Each question is sent verbatim, `limit` 5, to `find` and to `search`.
 
 | ID | Measure | Threshold |
 |---|---|---|
@@ -80,7 +80,7 @@ A question set prepared independently, that the implementer has not seen. It nee
 | E-2 | The same, `find` minus `search` | at least 40 percentage points |
 | E-3 | Unanswerable questions that get `nothing_relevant` or `no_searchable_terms` | at least 60 % |
 | E-4 | Answerable questions that get an outcome other than `matches` | at most 10 % |
-| E-5 | E-1 for each language with 10 or more answerable questions | at least 60 % |
+| E-5 | E-1 for Spanish and for English, each on its own | at least 60 % |
 
 All must hold in one run. Results are reported per question, failures included. After a failed run, changes are allowed, but that set becomes development data and acceptance needs a new one. Call time over the exam corpus is recorded, with no threshold.
 
