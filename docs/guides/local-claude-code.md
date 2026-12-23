@@ -211,7 +211,7 @@ Start Claude Code in your project and type:
 /mcp
 ```
 
-The list should show `cortex` as connected, with two tools: `cortex_status` and `cortex_search`. If it shows *failed* or *pending approval*, see [If something fails](#if-something-fails).
+The list should show `cortex` as connected, with four tools: `cortex_status`, `cortex_search`, `cortex_find` and `cortex_get`. If it shows *failed* or *pending approval*, see [If something fails](#if-something-fails).
 
 You can also ask:
 
@@ -311,7 +311,7 @@ To let Claude Code use the restored copy, point the last path of the server comm
 
 ## What Cortex does not do yet
 
-- **No writes through Claude Code.** The MCP server only has `cortex_status` and `cortex_search`. Claude Code cannot add, withdraw or propose changes. Use the command-line tool.
+- **No writes through Claude Code.** The MCP server only reads: `cortex_status`, `cortex_search`, `cortex_find` and `cortex_get`. Claude Code cannot add, withdraw or propose changes. Use the command-line tool.
 - **No meaning-based search.** `search` returns matching records newest first, at most 50; `find` ranks by shared words only.
 - **No text in search results.** Hits point to records but do not include their text.
 - **No network service.** There is no HTTP server. Cortex only runs as a local process started by Claude Code.

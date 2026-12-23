@@ -440,7 +440,13 @@ export class Store {
 
   // SC-009: relevance search. It answers only from an index in step with the canonical tables,
   // read in one snapshot; it never falls back to literal matching.
-  private find(namespace: string, query: string, limit: number) {
+  // The deadline covers the whole call and the work cap counts every record matching any term,
+  // before the floor. Past either one the call fails: never a partial list.
+  private find(namespace: string, query: string, limit: number, budget?: Budget) {
+    const started = performance.now();
+    const inTime = () => {
+      if (budget && performance.now() - started > budget.deadlineMs) throw new CortexError('DEADLINE_EXCEEDED');
+    };
     // Terms are checked first: a bad query is refused before any store read.
     const words = relevance.queryTerms(query);
     if (words.searched.length > relevance.RULES.maxTerms) throw new CortexError('INVALID_INPUT');
@@ -449,13 +455,16 @@ export class Store {
     }
     this.db.exec('BEGIN');
     try {
-      return this.findInSnapshot(namespace, words, limit);
+      const answer = this.findInSnapshot(namespace, words, limit, inTime, budget?.workCap);
+      inTime();
+      return answer;
     } finally {
       this.db.exec('COMMIT');
     }
   }
 
-  private findInSnapshot(namespace: string, words: {searched: string[]; ignored: string[]}, limit: number) {
+  private findInSnapshot(namespace: string, words: {searched: string[]; ignored: string[]}, limit: number,
+    inTime: () => void, workCap?: number) {
     const table = relevance.syncedTable(this.db, namespace);
     if (!table && this.db.prepare('SELECT 1 FROM records WHERE namespace=? LIMIT 1').get(namespace)) {
       throw new CortexError('UNAVAILABLE');
@@ -467,7 +476,16 @@ export class Store {
       hits: hits.slice(0, limit), truncated: hits.length > limit,
     });
     if (!table || words.searched.length === 0) return answer([]);
+    const anyTerm = words.searched.map(relevance.expression).join(' OR ');
+    if (workCap !== undefined) {
+      // Counted up to cap+1, so the count itself is bounded.
+      const examined = this.db.prepare(`SELECT count(*) AS n FROM (SELECT rowid FROM ${table} WHERE ${table} MATCH ? LIMIT ?)`)
+        .get(anyTerm, workCap + 1);
+      if (Number(examined?.n) > workCap) throw new CortexError('WORK_CAP_EXCEEDED');
+      inTime();
+    }
     const matched = relevance.matches(this.db, table, words.searched);
+    inTime();
     const relevant = new Map([...matched].filter(([, terms]) => terms.length >= required));
     if (relevant.size === 0) return answer([]);
     const rule = claims.hiddenRow(this.db);
@@ -480,7 +498,7 @@ export class Store {
       SELECT m.key, m.record_id AS indexed_id, id AS record_id, version, source_ref, observed_at, ${rule.sql} AS hidden
       FROM matched m LEFT JOIN records ON records.rowid=m.key AND namespace=?
       ORDER BY m.score, recorded_at DESC, id ASC
-    `).iterate(words.searched.map(relevance.expression).join(' OR '), ...rule.bind(namespace), namespace);
+    `).iterate(anyTerm, ...rule.bind(namespace), namespace);
     const hits: Array<Record<string, unknown>> = [];
     for (const {key, indexed_id, hidden, ...hit} of ranked) {
       const terms = relevant.get(Number(key));
@@ -668,7 +686,7 @@ export class Store {
         return {hits: rows.slice(0, limit), truncated: rows.length > limit};
       }
       case 'find':
-        return this.find(namespace, bounded(data.query, 1024), integer(data.limit, 1, 50));
+        return this.find(namespace, bounded(data.query, 1024), integer(data.limit, 1, 50), budget);
       case 'get': {
         // The ACL is the query: the row is selected by (namespace, id), so a row of another namespace is never read
         // and an absent id and a foreign id are the same empty result and the same error.

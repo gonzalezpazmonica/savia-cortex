@@ -12,7 +12,7 @@ A disconnect is end of input on stdin or a failed write to stdout, for example w
 
 ## Call limits and cancellation
 
-Two per-call limits bound `cortex_search`. Both are read once at startup from the environment, and a malformed or out-of-range value makes the server exit with `INVALID_INPUT` (no silent default).
+Two per-call limits bound `cortex_search` and [`cortex_find`](#cortex_find). Both are read once at startup from the environment, and a malformed or out-of-range value makes the server exit with `INVALID_INPUT` (no silent default).
 
 | Variable | Default | Range | Meaning |
 |---|---|---|---|
@@ -27,6 +27,7 @@ When a limit is hit the answer is a tool result `{"isError": true, "content": [{
 
 - `cortex_status`: version and redacted health.
 - `cortex_search`: scoped search with bounded query, time and result limit.
+- `cortex_find`: rank records by the words they share with a question (built, see [cortex_find](#cortex_find)).
 - `cortex_get`: read authorized objects by stable identifier (built, see [cortex_get](#cortex_get)).
 - `cortex_context`: build a bounded, versioned view; no implicit write.
 - `cortex_explain`: show evidence, dependencies, conflicts and uncertainty.
@@ -68,6 +69,27 @@ The set is closed. These are all the codes the server emits, for tool calls and 
 Nothing is reserved in `"1"`. `NOT_FOUND` was reserved in the first version of this table (slice S3) and is emitted since slice S4.
 
 A frame over the transport buffer is a transport limit, not a tool error: the SDK reports a protocol error, the server logs `MCP_PROTOCOL_ERROR` on stderr and answers no tool result. A replayed write needs a write tool and is out of the read-side grant. The table is checked against `src/mcp_schema.ts` by `tests/mcp_error_table.test.ts`, which reaches every row through the wire.
+
+## cortex_find
+
+`cortex_find` is the relevance search of [SC-009](../specs/SC-009-relevance-search.md), born at schema version `"1"`. It is a new tool beside `cortex_search`, whose matching, order, schemas and errors do not change. A client that lists allowed tools has to add it.
+
+Input, closed and both required: `query` (same bounds as for `cortex_search`) and `limit` (1 to 50). More than 16 searched terms is `INVALID_INPUT`, refused before any store read. No query character is read as FTS5 syntax.
+
+Output, in the envelope, `data`, closed, all required:
+
+| Field | Content |
+|---|---|
+| `outcome` | `matches`, `nothing_relevant` or `no_searchable_terms` |
+| `terms` | Query terms searched: lowercase, without diacritics, no repeats |
+| `ignored_terms` | Terms dropped as stopwords (Spanish and English) or single characters |
+| `required_matches` | Distinct terms a record had to match: 0 with no terms, 1 with one or two, else `max(2, ceil(n / 3))` |
+| `hits` | `record_id`, `version`, `source_ref`, `observed_at`, `matched_terms` (each `{term, fields}`, `fields` being `title`, `body` or both). Empty unless `outcome` is `matches` |
+| `truncated` | More records reach the floor than `limit` |
+
+A term of five or more characters matches words starting with its first `max(4, length - 2)` characters; shorter terms match whole words. The title is the first non-blank line of the text, without leading `#`, together with `source_ref`; the body is the rest. Order is bm25 (title 4, body 1), then `recorded_at DESC, id ASC`, over the records of the namespace that are visible. No score is exposed and `matched_terms` repeats words of the query only.
+
+Both call limits apply. The work cap counts every record matching any term, before the floor; the deadline covers the whole call. The answers are `WORK_CAP_EXCEEDED` and `DEADLINE_EXCEEDED`, never a partial list. The server is read-only, so when the relevance index is missing or out of step it answers `UNAVAILABLE` until a writable open (any command-line operation on the database) rebuilds it; it never falls back to literal matching.
 
 ## cortex_get
 

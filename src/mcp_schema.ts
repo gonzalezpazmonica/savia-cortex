@@ -110,6 +110,61 @@ export const TOOLS: Tool[] = [
     _meta: {schema_version: SCHEMA_VERSION},
   },
   {
+    name: 'cortex_find',
+    description: 'Rank active records of the launch namespace by the words they share with a question in Spanish or English. ' +
+      'Hits are candidates to read, not an answer. Use cortex_search to look up an exact string.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        query: {
+          type: 'string', minLength: 1, maxLength: 1024,
+          description: 'Nonblank question without NUL characters, up to 1024 UTF-8 bytes and 16 searched terms.',
+        },
+        limit: {type: 'integer', minimum: 1, maximum: 50},
+      },
+      required: ['query', 'limit'],
+      additionalProperties: false,
+    },
+    outputSchema: envelopeSchema({
+      type: 'object',
+      properties: {
+        outcome: {type: 'string', enum: ['matches', 'nothing_relevant', 'no_searchable_terms']},
+        terms: {type: 'array', maxItems: 16, items: {type: 'string'}},
+        ignored_terms: {type: 'array', maxItems: 512, items: {type: 'string'}},
+        required_matches: {type: 'integer', minimum: 0, maximum: 16},
+        hits: {
+          type: 'array', maxItems: 50,
+          items: {
+            type: 'object',
+            properties: {
+              record_id: {type: 'string'}, version: {type: 'integer'},
+              source_ref: {type: 'string'}, observed_at: {type: 'string'},
+              matched_terms: {
+                type: 'array', minItems: 1, maxItems: 16,
+                items: {
+                  type: 'object',
+                  properties: {
+                    term: {type: 'string'},
+                    fields: {type: 'array', minItems: 1, maxItems: 2, items: {type: 'string', enum: ['title', 'body']}},
+                  },
+                  required: ['term', 'fields'],
+                  additionalProperties: false,
+                },
+              },
+            },
+            required: ['record_id', 'version', 'source_ref', 'observed_at', 'matched_terms'],
+            additionalProperties: false,
+          },
+        },
+        truncated: {type: 'boolean'},
+      },
+      required: ['outcome', 'terms', 'ignored_terms', 'required_matches', 'hits', 'truncated'],
+      additionalProperties: false,
+    }),
+    annotations: {readOnlyHint: true},
+    _meta: {schema_version: SCHEMA_VERSION},
+  },
+  {
     name: 'cortex_get',
     description: 'Read one record by id in the namespace configured at launch. An id that is absent and an id of another namespace answer the same.',
     inputSchema: {

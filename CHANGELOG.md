@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- SC-009 step 4, MCP tool `cortex_find` (read-only, closed schemas, version "1") under the existing work cap and deadline, recorded in the MCP contract and the SC-003 compatibility record. The published tool list gains one name; `cortex_search` and the other tools are unchanged. The local guide now lists the four tools.
 - SC-009 step 3: CLI command `find` beside `search` (the usage line now names it; the two CLI tests that pin that line were updated) and a short section in the local guide.
 - SC-009 step 2, query and relevance floor: terms without diacritics, fixed Spanish and English stopword files (`src/stopwords/`), prefixes as approximate stems, a floor of distinct matched terms, bm25 with a heavier title, `outcome` and `matched_terms` on every hit. No new dependency.
 - SC-009 step 1, relevance index: one ordinary FTS5 table with `secure-delete` per namespace (`src/relevance.ts`) holding exactly the visible records, written in the same transaction, marked out of step by triggers on any change (also by an older version), rebuilt on a writable open; a read-only store answers `UNAVAILABLE`. Writable stores now set `PRAGMA secure_delete = ON`. The crash-recovery tests open the store before arming the kill, so it still hits the commit of the write.
