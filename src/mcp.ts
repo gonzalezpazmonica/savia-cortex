@@ -108,11 +108,20 @@ async function main() {
   };
   server.onclose = closeStore;
   server.onerror = () => diagnostic('MCP_PROTOCOL_ERROR');
+  let shuttingDown = false;
+  // The store is synchronous and the SDK starts every queued call in one microtask run, so without a
+  // yield a disconnect is not seen until the whole queue has been served. Each call waits for its own
+  // turn of the event loop: stdin can then report EOF, or a cancellation, between two store reads.
+  let turn = Promise.resolve();
+  const nextTurn = () => turn = turn.then(() => new Promise<void>(resolve => { setImmediate(resolve); }));
   server.setRequestHandler(ListToolsRequestSchema, () => ({tools: TOOLS}));
   // Server.setRequestHandler wraps tools/call in its own schema check, which answers
   // malformed calls with an untyped InvalidParams that echoes the schema error.
   // Register on Protocol directly; results here are fixed shapes built by result().
-  Protocol.prototype.setRequestHandler.call(server, cortexCallSchema, ({params}: {params: Params}, extra: {signal: AbortSignal}) => {
+  Protocol.prototype.setRequestHandler.call(server, cortexCallSchema, async ({params}: {params: Params}, extra: {signal: AbortSignal}) => {
+    await nextTurn();
+    // Closing the server aborts every queued call: dropped without a read and without a reply.
+    if (shuttingDown) return {};
     // notifications/cancelled reached a request that has not started: skip the read. The SDK sends no reply
     // for an aborted request. A request already running is never interrupted (the store handle is synchronous).
     if (extra.signal.aborted) {
@@ -154,7 +163,6 @@ async function main() {
 
   // A disconnect is stdin EOF or a failed write to a client that went away (EPIPE).
   // In-flight responses are dropped: the server is read-only, so there is nothing to checkpoint.
-  let shuttingDown = false;
   const shutdown = () => {
     if (shuttingDown) return;
     shuttingDown = true;
