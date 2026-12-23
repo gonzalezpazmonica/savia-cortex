@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- SC-009 approved by the operator on 2026-12-23 and a cycle grant limited to SC-009 recorded under the EC-02 conditions (receipts written by an agent, unsigned; docs only).
 - SC-009 drafted (PROPOSED, docs only, `src/` untouched): relevance search without a model as a new operation beside the literal one (`find`, `cortex_find`), with the matched terms on every hit, an explicit `nothing_relevant` outcome, per-namespace statistics limited to visible records, and exam thresholds fixed before measuring. Batch loading is left to its own spec. Nothing is implemented.
 - Review r2 of the SC-007 A5 amendment (test only): A5-14 now reads the ledger right after the interrupted withdrawal and requires it to name the source and every record derived from it, so an empty search alone no longer satisfies the red contract.
 - Review r1 of the SC-007 A5 amendment (docs and tests only, `src/` untouched; the gate is not implemented): the ledger must name every derived source before a withdrawal commits, so an interrupted withdrawal past the traversal bound cannot leave a ledger and a watermark that let derived text come back (A5-14, red contract; today's `restore` does let it); an empty ledger reaches only the zero watermark and a namespace with no withdrawals stays restorable (A5-15); the dependence of the watermark on ledger order is a declared limit, with the way to a new one; criteria A5-16 to A5-18 for an unreadable ledger, an invalid watermark and the v2 bundle watermark; the doc test of the drafted entry no longer passes on the amended one.

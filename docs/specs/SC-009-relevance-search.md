@@ -1,6 +1,6 @@
 # SC-009 — Relevance search without a model
 
-**Status:** PROPOSED. Nothing here is implemented or claimed. **Depends on:** [SC-006](SC-006-deterministic-first-slice.md), [SC-003](SC-003-mcp-stdio.md). Implementation needs the operator's approval of this text and a cycle grant; no current grant covers it.
+**Status:** APPROVED by the operator on 2026-12-23 (written answer) · [Approval receipt](../contracts/receipts/SC-009-approval.md) · [Cycle grant](../contracts/receipts/SC-009-grant.md) · **Depends on:** [SC-006](SC-006-deterministic-first-slice.md), [SC-003](SC-003-mcp-stdio.md).
 
 ## Why
 
