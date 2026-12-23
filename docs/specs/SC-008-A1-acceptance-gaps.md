@@ -30,7 +30,7 @@ The proposal store serves one main database, recognised by two things: the real 
 
 - The proposal store is only created for a database that already has a mark, so the first mark a store sees is never read as a restore. The MCP server opens the database read-only and cannot create one: on a database without a mark it lists no proposal tool and creates no store, and says why with a code on stderr. Any local CLI command on the database creates the mark; the server has to be launched again after it.
 - A command or server that names a different path changes nothing and fails with a typed error. A copy moved to another path needs a new proposal store.
-- At the same path, a different or missing mark means that the database was restored or replaced. The next operation on the store ends every `PENDING` proposal as `FAILED` with `NAMESPACE_RESTORED`, erases the text and records the new mark. This needs no environment variable.
+- At the same path, a different or missing mark means that the database was restored or replaced. The next operation on the store ends every `PENDING` proposal of every namespace in the store as `FAILED` with `NAMESPACE_RESTORED`, erases the text and records the new mark. This needs no environment variable. It is wider than SC-008, which invalidates the pending proposals of the restored namespace: the mark says that the database was restored, not which namespace.
 - `restore` is never refused because of this binding. With `CORTEX_PROPOSALS_DB` set it ends the pending proposals of the namespace, as SC-008 already says, also when its target is another database.
 - When the main database of the store cannot be read, an operation on the store changes nothing and fails. If it is lost for good, the operator discards the store.
 
@@ -47,7 +47,9 @@ The record and its apply receipt are written together in the main database, so t
 
 This needs no new state, column or claim. After a crash, the next operation of any kind settles the proposal, as lazy expiry does today.
 
-No approved text changes. Criterion 13 and the erasure and restore decisions of SC-008 apply to every proposal that was not applied. One that was applied had been accepted in time, so it reads as `ACCEPTED`, as criterion 3 expects.
+One approved sentence changes. "Proposal states" of SC-008 says: "Only the local channel moves a proposal out of `PENDING`." and adds that expiry can do so too. With this annex, only the local channel accepts or rejects, and any operation on the proposal store, including those of the MCP server (creating a proposal, asking its status), can record an outcome that is already fixed: `ACCEPTED` when the apply receipt exists, `FAILED` with `NAMESPACE_RESTORED` when the mark changed (G6), and expiry as before. The server accepts nothing by this.
+
+No acceptance criterion changes. Criterion 13 and the erasure and restore decisions of SC-008 apply to every proposal that was not applied. One that was applied had been accepted in time, so it reads as `ACCEPTED`, as criterion 3 expects.
 
 Test: interrupt between apply and state update, then pass the expiry, reject and restore elsewhere; the proposal reads as `ACCEPTED` and there is one record.
 
