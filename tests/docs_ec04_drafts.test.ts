@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -7,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { CallToolResultSchema } from '@modelcontextprotocol/sdk/types.js';
+import { ProposalStore } from '../src/proposal_store.ts';
 import { Store } from '../src/store.ts';
 
 // The unsigned EC-04 drafts are what the operator decides on: what they state about the code must hold.
@@ -76,8 +78,7 @@ test('a crash between apply and mark cannot end as expired, rejected or failed (
   assert.match(gap, /src\/proposal_store\.ts:346-350/);
   const annex = read('docs/specs/SC-008-A1-acceptance-gaps.md');
   assert.match(annex, /^### G15 /m);
-  assert.match(annex, /expiry and restore invalidation skip a claimed proposal/);
-  assert.match(annex, /look up the apply receipt before/);
+  assert.match(annex, /looks up the apply receipt of every `PENDING` proposal/);
   assert.match(row(draft(), '- crash between apply and state update'), /expiry, a rejection and a restore/);
   assert.match(row(draft(), '| S5b |'), /G15/);
   assert.match(row(draft(), '2. SC-008 approved'), /G15/);
@@ -102,4 +103,69 @@ test('G4 and G10 describe the code as it is (r1 P2-5)', () => {
   assert.match(read('src/proposal_store.ts').split('\n')[310], /list\(filter: \{namespace\?/);
   assert.match(g10, /`list` filters by namespace only when asked/);
   assert.match(g10, /`show` and `reject` have no filter/);
+});
+
+// r2: recovery must not need exceptions to what SC-008 already approved.
+const annexSection = (gap: string) => {
+  const found = read('docs/specs/SC-008-A1-acceptance-gaps.md').split(/^(?=##)/m).find((s) => s.startsWith(`### ${gap} `));
+  assert.ok(found, `section ${gap} present`);
+  return found;
+};
+
+test('recovery after a crash adds no claim and no exception to expiry or restore (r2 P2-1)', () => {
+  const g15 = annexSection('G15');
+  assert.doesNotMatch(read('docs/specs/SC-008-A1-acceptance-gaps.md'), /claimed proposal|OUTCOME_UNKNOWN/);
+  assert.match(g15, /before expiry, rejection or restore invalidation/);
+  assert.match(g15, /no new state, column or claim/);
+  assert.match(g15, /holds the write transaction of the proposal store/);
+  assert.match(g15, /criterion 13/i);
+  assert.match(g15, /Limit:/);
+  assert.match(row(draft(), '| S5b |'), /receipt check/);
+  assert.doesNotMatch(draft(), /acceptance claim/);
+});
+
+test('the decision page tells the operator every change of the annex, with an example (r2 P2-1)', () => {
+  const page = read('docs/contracts/drafts/operadora-propuestas.md');
+  assert.match(row(page, '| 7 |'), /se interrumpe/);
+  const changes = page.split(/^(?=## )/m).find((s) => s.startsWith('## Qué cambia si apruebas la enmienda'));
+  assert.ok(changes, 'section of changes present');
+  for (const told of [/se borra/, /caducad/, /mismo fichero de permisos/, /a nombre de/, /una sola base/,
+    /restauras/, /se interrumpe/, /aunque hayan pasado los 7 días/, /Ejemplo/, /No se detecta/]) {
+    assert.match(changes, told);
+  }
+});
+
+test('a restore into the same empty base is caught without the variable (r2 P2-2)', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'cortex-drafts-'));
+  t.after(() => rmSync(dir, {recursive: true, force: true}));
+  const scopeFile = join(dir, 'scope.json');
+  const database = join(dir, 'cortex.db');
+  const queue = join(dir, 'proposals.db');
+  const scope = {principal: 'fixture', namespace: 'one'};
+  writeFileSync(scopeFile, JSON.stringify(scope));
+  const source = new Store(join(dir, 'source.db'));
+  const bundle = source.execute(scope, 'export', {});
+  source.close();
+  new Store(database).close();
+  const proposals = new ProposalStore(queue, {mainPath: database});
+  t.after(() => proposals.close());
+  const {proposal_id} = proposals.create(scope, 'observe', {text: 'synthetic note', idempotency_key: 'k',
+    expected_version: 0, provenance: {source_ref: 'fixture', observed_at: '2026-01-01T00:00:00Z'}});
+  const env = {...process.env};
+  delete env.CORTEX_PROPOSALS_DB;
+  execFileSync(process.execPath, ['--disable-warning=ExperimentalWarning', '--experimental-strip-types',
+    'src/cli.ts', 'restore', scopeFile, database], {cwd: root, env, input: JSON.stringify(bundle)});
+  assert.equal(proposals.show(proposal_id).state, 'PENDING', 'the code today leaves it pending');
+
+  const gap = row(read('docs/contracts/drafts/G2-proposal-gaps.md'), '| G7 |');
+  assert.match(gap, /same empty database/);
+  assert.doesNotMatch(gap, /With G6, `accept` refuses them anyway/);
+  assert.match(annexSection('G6'), /every restore replaces it/);
+});
+
+test('the annex says how the database is recognised and that restore is not refused (r2 P2-3)', () => {
+  const g6 = annexSection('G6');
+  assert.match(g6, /real path/);
+  assert.match(g6, /restore mark/);
+  assert.match(g6, /`restore` is never refused/);
 });
