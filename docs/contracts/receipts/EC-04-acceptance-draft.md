@@ -111,7 +111,7 @@ One user message of that input format is one line:
 
 | Command | Exit | Result |
 |---|---|---|
-| `npm test` | 1 | 611 tests. Last run (load average 28 to 58): one code failure, the A6 case of `tests/mcp_cancellation.test.ts`; 1 skipped (the check of the final receipt, which does not exist yet); no TODO. The other failures of that run were the checks of this draft, written before the text they check. **No run on this commit passed every code test** |
+| `npm test` | 0 on 1 of 5 runs | 611 tests: 610 pass, 0 fail, 1 skipped (the check of the final receipt, which does not exist yet), no TODO, at a load average of 19 to 53. The other four runs, under heavier load, failed timing cases (see below) |
 | `scripts/test_g2_acceptance.sh` | 0 on 1 of 3 runs | 73 of 73 (6, 17, 13, 18, 19 per group) at a load average of 22 to 60. The other two runs, at about 50 to 110, stopped in group S2 |
 | `scripts/validate_repo.py` | 0 | Passed |
 | `scripts/test_offline.sh` | 1 | **Did not run:** the host denies writing `uid_map`, and that script has no fallback |
@@ -152,7 +152,7 @@ Every `sh` block of `docs/guides/local-claude-code.md` was run in order, in one 
 ## Misses and deviations
 
 - Neither command is stable on a loaded host. All runs below were on 12 cores shared with other work, with load averages from about 20 to 120. Seen failing on the commit above:
-  - `tests/mcp_cancellation.test.ts`, A6 ("server outlived the disconnect deadline"): every full run and two of the three acceptance runs. The file alone passed 12 of 12 at a load of about 19 to 66.
+  - `tests/mcp_cancellation.test.ts`, A6 ("server outlived the disconnect deadline"): four of the five full runs and two of the three acceptance runs. The file alone passed 12 of 12 at a load of about 19 to 66.
   - `tests/mcp_disconnect.test.ts`, the deadline after `stdin-eof` or a client crash during calls.
   - `tests/mcp_startup_faults.test.ts`, "broken scope files fail with one typed line" (timeout).
   - `tests/mcp_real_client.test.ts`, several cases in the run at the highest load; 19 of 19 later.
