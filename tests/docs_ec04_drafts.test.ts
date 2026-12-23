@@ -50,3 +50,15 @@ test('revocation by expires_at needs a server restart, and the draft says so (r1
   assert.match(stopAll, /CLI[^|]*same file/);
   assert.match(row(draft(), '| Stop proposals now'), /stop the running server/i);
 });
+
+test('the operator is asked for the SC-008 amendment that the draft requires, with its text (r1 P1-2)', () => {
+  const annex = read('docs/specs/SC-008-A1-acceptance-gaps.md');
+  assert.match(annex, /\*\*Status:\*\* PROPOSED\./);
+  assert.match(annex, /This annex amends nothing in force/);
+  for (const gap of ['G1', 'G2', 'G4', 'G5', 'G6']) assert.match(annex, new RegExp(`^### ${gap} `, 'm'), gap);
+  const ask = row(read('docs/contracts/drafts/operadora-propuestas.md'), '| 7 |');
+  assert.match(ask, /SC-008/);
+  assert.match(ask, /SC-008-A1-acceptance-gaps\.md/);
+  assert.match(ask, /no se puede conceder/);
+  assert.match(row(draft(), '2. SC-008 approved'), /SC-008-A1-acceptance-gaps\.md/);
+});
