@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { after, test } from 'node:test';
 import { Store } from '../src/store.ts';
 
@@ -68,7 +69,13 @@ function refuses(to: ReturnType<typeof instance>, bundle: unknown, mark: string 
   const error = JSON.parse(done.stderr);
   assert.equal(error.error, 'UNAVAILABLE');
   assert.match(String(error.detail), new RegExp('^' + reason + ': .+'));
-  assert.deepEqual(to.ok('export', {}).records, [], 'a refused restore leaves the target empty');
+  // Read from the database itself: with a damaged ledger, export fails (rule 12) instead of listing nothing.
+  const db = new DatabaseSync(to.db, {readOnly: true});
+  try {
+    assert.equal(db.prepare('SELECT count(*) AS n FROM records').get()!.n, 0, 'a refused restore leaves the target empty');
+  } finally {
+    db.close();
+  }
 }
 
 test('A5-10: pre-withdrawal bundle, new instance, current ledger and watermark: the text does not come back', () => {

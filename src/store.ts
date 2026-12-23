@@ -383,7 +383,10 @@ export class Store {
 
   private appendLedger(file: string, entries: Array<{namespace: string; id: string}>) {
     mkdirSync(join(file, '..'), {recursive: true, mode: 0o700});
-    appendFileSync(file, entries.map(entry => JSON.stringify(entry) + '\n').join(''), {mode: 0o600});
+    const text = entries.map(entry => JSON.stringify(entry) + '\n').join('');
+    // A last line that lost its line feed would swallow the first entry appended to it.
+    const open = text !== '' && existsSync(file) && /[^\n]$/.test(readFileSync(file, 'utf8'));
+    appendFileSync(file, (open ? '\n' : '') + text, {mode: 0o600});
   }
 
   private syncLedgers() {
@@ -460,15 +463,9 @@ export class Store {
       .all(namespace, ...rule.bind(namespace)).map(row => String(row.id));
     const [sibling] = this.ledgerPaths();
     if (sibling === undefined) return watermarkOf(hidden);
-    // A namespace with records is a source: it is read as the gate reads it, so no watermark is reported
-    // for a ledger that restore would refuse. An empty one (a target not yet restored) has nothing to lose.
-    const source = this.db.prepare('SELECT 1 FROM records WHERE namespace=? LIMIT 1').get(namespace) !== undefined;
-    let entries: Array<{namespace: string; id: string}>;
-    try {
-      entries = source ? this.strictLedger(sibling) : this.readLedger(sibling, false);
-    } catch {
-      throw gateError('WITHDRAWAL_LEDGER_UNREADABLE');
-    }
+    // Read as the gate reads it, also for a namespace without records: skipping a malformed line would
+    // report a shorter watermark than the one due.
+    const entries = this.strictLedger(sibling);
     const ids = [...new Set(entries.filter(entry => entry.namespace === namespace).map(entry => entry.id))];
     const held = new Set(ids);
     if (hidden.some(id => !held.has(id))) throw gateError('WITHDRAWAL_LEDGER_UNREADABLE');
