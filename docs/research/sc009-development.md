@@ -42,8 +42,8 @@ title 8             E1 28/31 (es 13/15, en 15/16)  search 0/31  E3 8/12  E4 2/31
 Misses of the frozen rules:
 
 ```text
-miss [es] ¿Qué días se riegan las plantas en verano? -> nothing_relevant: 
-miss [es] ¿Hay que pagar multa si devuelvo un libro tarde? -> nothing_relevant: 
+miss [es] ¿Qué días se riegan las plantas en verano? -> nothing_relevant:
+miss [es] ¿Hay que pagar multa si devuelvo un libro tarde? -> nothing_relevant:
 miss [es] ¿Cómo se solicita una subvención al ayuntamiento? -> matches: docs/research/h1-preregistration.md
 miss [es] ¿Se permite entrar con perros en la biblioteca? -> matches: docs/research/cognitive-process-simulation.md
 miss [en] What is preregistered about withdrawing a source? -> matches: docs/specs/SC-007-A4-source-validity.md, docs/specs/SC-007-A1-source-withdrawal-slice.md, docs/research/v0.1-power-analysis.md, docs/research/v0.1-evaluation.md
