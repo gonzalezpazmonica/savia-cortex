@@ -12,7 +12,7 @@
 ## Entry conditions
 
 1. G1 met and SC-003 approved (both met).
-2. SC-008 approved, and **amended** for gaps G1, G2, G4, G5 and G6: erasure on `ACCEPTED` and `FAILED`, the scope file and principal used at acceptance, and the binding to one main database. Not met.
+2. SC-008 approved, and **amended** for gaps G1, G2, G4, G5 and G6: erasure on `ACCEPTED` and `FAILED`, the scope file and principal used at acceptance, and the binding to one main database. The text is drafted in [SC-008 annex A1](../../specs/SC-008-A1-acceptance-gaps.md), decision 7 of the operator. Not met.
 3. The operator's answers to the [open decisions](operadora-propuestas.md). Not met.
 4. No new dependency.
 5. PR #84 decided (merged or closed) before S7 starts: it changes what `revoke` replies and what `restore` needs.

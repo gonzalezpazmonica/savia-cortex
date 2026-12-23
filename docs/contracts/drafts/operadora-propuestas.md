@@ -32,6 +32,7 @@ Cada «sesión» es un bloque de trabajo de hasta cuatro horas de agente, sin ll
 | 4 | ¿Se prueba con tu asistente real? | A) No: el permiso actual lo deja «sin probar». B) Sí, una prueba a mano con datos inventados: una sesión corta, usa un modelo y red, y necesita permiso aparte | B |
 | 5 | La propuesta de cambios #84 (que un texto retirado no vuelva al restaurar) se hizo sin permiso de trabajo registrado | A) Regularizarla diciendo que es a posteriori, tras repetir una prueba sin red: menos de una sesión. B) Rehacerla bajo permiso: una sesión, mismo resultado. C) Cerrarla: el texto retirado puede volver | A, y antes de la orden de aceptar |
 | 6 | #84 cambia la primera especificación (SC-006) | A) Aprobar la enmienda: solo lectura tuya. B) Dejarla pendiente: el papel dice una cosa y el programa otra. C) Reescribir la especificación: rompe lo que ya aprobaste | A |
+| 7 | ¿Apruebas la [enmienda de SC-008](../../specs/SC-008-A1-acceptance-gaps.md), la especificación de las propuestas? Dice que el texto se borra al aceptar o fallar, con qué fichero de permisos e identidad se acepta y que cada cola vale para una sola base. Sin ella el permiso de la decisión 1 no se puede conceder | A) Aprobarla: solo lectura tuya; programarla ya está contado en la decisión 1. B) Pedir cambios: un rato más de redacción antes de conceder nada. C) No: no habrá propuestas, y la decisión 1 queda en No | A |
 
 Con #84, para restaurar una copia tendrás que guardar aparte un código corto y la lista de retiradas; sin ellos no se restaura nada.
 
