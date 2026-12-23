@@ -204,3 +204,15 @@ test('a database without a mark gets no proposal store, so a first mark is never
   assert.match(row(draft(), '- a database without a restore mark'), /not end as `NAMESPACE_RESTORED`/);
   assert.match(changesForOperator(), /antes de que el asistente pueda proponer/);
 });
+
+test('the annex declares the approved sentence it changes and that a new mark ends the whole queue (r3 P2-3)', () => {
+  const annex = read('docs/specs/SC-008-A1-acceptance-gaps.md');
+  const approved = 'Only the local channel moves a proposal out of `PENDING`.';
+  assert.ok(read('docs/specs/SC-008-mcp-proposals.md').includes(approved), 'the sentence is in the approved text');
+  assert.ok(annex.includes(approved), 'the annex quotes the sentence it changes');
+  assert.doesNotMatch(annex, /No approved text changes/);
+  assert.match(annexSection('G15'), /including those of the MCP server/);
+  assert.match(annexSection('G6'), /`PENDING` proposal of every namespace/);
+  assert.match(annexSection('G6'), /wider than SC-008/);
+  assert.match(changesForOperator(), /también lo de otros espacios/);
+});
