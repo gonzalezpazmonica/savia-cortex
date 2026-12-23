@@ -68,3 +68,17 @@ test('A2 says that the watermark of a replay is the current one, not part of the
   assert.match(annex, /watermark is the one in force when the reply is made and is not part of the original receipt/);
   assert.match(annex, /identical replay returns the same `receipt`/);
 });
+
+test('a crash between apply and mark cannot end as expired, rejected or failed (r1 P2-2)', () => {
+  const gap = row(read('docs/contracts/drafts/G2-proposal-gaps.md'), '| G15 |');
+  assert.match(gap, /src\/proposal_store\.ts:269-272/);
+  assert.match(gap, /src\/proposal_store\.ts:334-342/);
+  assert.match(gap, /src\/proposal_store\.ts:346-350/);
+  const annex = read('docs/specs/SC-008-A1-acceptance-gaps.md');
+  assert.match(annex, /^### G15 /m);
+  assert.match(annex, /expiry and restore invalidation skip a claimed proposal/);
+  assert.match(annex, /look up the apply receipt before/);
+  assert.match(row(draft(), '- crash between apply and state update'), /expiry, a rejection and a restore/);
+  assert.match(row(draft(), '| S5b |'), /G15/);
+  assert.match(row(draft(), '2. SC-008 approved'), /G15/);
+});
