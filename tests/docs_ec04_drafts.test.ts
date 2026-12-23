@@ -189,3 +189,18 @@ test('the drafts treat #84 as merged, at the head that was merged (r3 P2-1)', ()
   assert.match(status, /merged as `d862ddc`/);
   assert.doesNotMatch(status, /is to be merged|If it is closed/);
 });
+
+const changesForOperator = () => {
+  const found = read('docs/contracts/drafts/operadora-propuestas.md').split(/^(?=## )/m)
+    .find((s) => s.startsWith('## Qué cambia si apruebas la enmienda'));
+  assert.ok(found, 'section of changes present');
+  return found;
+};
+
+test('a database without a mark gets no proposal store, so a first mark is never read as a restore (r3 P2-2)', () => {
+  const g6 = annexSection('G6');
+  assert.match(g6, /only created for a database that already has a mark/);
+  assert.match(g6, /lists no proposal tool and creates no store/);
+  assert.match(row(draft(), '- a database without a restore mark'), /not end as `NAMESPACE_RESTORED`/);
+  assert.match(changesForOperator(), /antes de que el asistente pueda proponer/);
+});
