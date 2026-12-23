@@ -14,12 +14,14 @@ import type { DatabaseSync } from 'node:sqlite';
 import * as claims from './claims.ts';
 import { ensureNamespace, namespaceId, tableExists } from './fts.ts';
 
-// The numbers of the matching rules (SC-009 rules 2, 4 and 5).
+// The numbers of the matching rules (SC-009 rules 2, 4 and 5), tuned on the implementer's own
+// development questions and frozen (docs/research/sc009-development.md).
 export const RULES = {
   stemFrom: 5,       // a term of this many characters or more matches by prefix...
-  stemKeeps: 4,      // ...of max(stemKeeps, length - stemDrops) characters
+  stemKeeps: 5,      // ...of max(stemKeeps, length - stemDrops) characters
   stemDrops: 2,
-  floorMin: 2,       // with 3+ terms: max(floorMin, ceil(n / floorDivisor)) distinct terms
+  floorOneUpTo: 3,   // with this many terms or fewer one is enough; with more:
+  floorMin: 2,       // max(floorMin, ceil(n / floorDivisor)) distinct terms
   floorDivisor: 3,
   titleWeight: 4,
   bodyWeight: 1,
@@ -58,7 +60,7 @@ export function expression(term: string): string {
 
 export function requiredMatches(count: number): number {
   if (count === 0) return 0;
-  return count <= 2 ? 1 : Math.max(RULES.floorMin, Math.ceil(count / RULES.floorDivisor));
+  return count <= RULES.floorOneUpTo ? 1 : Math.max(RULES.floorMin, Math.ceil(count / RULES.floorDivisor));
 }
 
 export type Matched = {term: string; fields: Array<'title' | 'body'>};

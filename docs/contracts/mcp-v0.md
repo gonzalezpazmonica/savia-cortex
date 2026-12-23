@@ -83,11 +83,11 @@ Output, in the envelope, `data`, closed, all required:
 | `outcome` | `matches`, `nothing_relevant` or `no_searchable_terms` |
 | `terms` | Query terms searched: lowercase, without diacritics, no repeats |
 | `ignored_terms` | Terms dropped as stopwords (Spanish and English) or single characters |
-| `required_matches` | Distinct terms a record had to match: 0 with no terms, 1 with one or two, else `max(2, ceil(n / 3))` |
+| `required_matches` | Distinct terms a record had to match: 0 with no terms, 1 with up to three, else `max(2, ceil(n / 3))` |
 | `hits` | `record_id`, `version`, `source_ref`, `observed_at`, `matched_terms` (each `{term, fields}`, `fields` being `title`, `body` or both). Empty unless `outcome` is `matches` |
 | `truncated` | More records reach the floor than `limit` |
 
-A term of five or more characters matches words starting with its first `max(4, length - 2)` characters; shorter terms match whole words. The title is the first non-blank line of the text, without leading `#`, together with `source_ref`; the body is the rest. Order is bm25 (title 4, body 1), then `recorded_at DESC, id ASC`, over the records of the namespace that are visible. No score is exposed and `matched_terms` repeats words of the query only.
+A term of five or more characters matches words starting with its first `max(5, length - 2)` characters; shorter terms match whole words. The title is the first non-blank line of the text, without leading `#`, together with `source_ref`; the body is the rest. Order is bm25 (title 4, body 1), then `recorded_at DESC, id ASC`, over the records of the namespace that are visible. No score is exposed and `matched_terms` repeats words of the query only.
 
 Both call limits apply. The work cap counts every record matching any term, before the floor; the deadline covers the whole call. The answers are `WORK_CAP_EXCEEDED` and `DEADLINE_EXCEEDED`, never a partial list. The server is read-only, so when the relevance index is missing or out of step it answers `UNAVAILABLE` until a writable open (any command-line operation on the database) rebuilds it; it never falls back to literal matching.
 

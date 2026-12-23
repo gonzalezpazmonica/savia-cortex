@@ -48,10 +48,10 @@ test('R-6: records below the floor are not offered, and nothing_relevant says so
   assert.equal(find('zeppelin').outcome, 'nothing_relevant');
 });
 
-test('the floor is 1 for one or two terms, then max(2, ceil(n/3))', t => {
+test('the floor is 1 for up to three terms, then max(2, ceil(n/3))', t => {
   const {find} = base(t, RECORDS);
   const words = ['tide', 'harbor', 'walrus', 'obsidian', 'quasar', 'nebula', 'zeppelin', 'cobalt', 'juniper', 'maple'];
-  const floor = [1, 1, 2, 2, 2, 2, 3, 3, 3, 4];
+  const floor = [1, 1, 1, 2, 2, 2, 3, 3, 3, 4];
   floor.forEach((required, i) => {
     const result = find(words.slice(0, i + 1).join(' '));
     assert.equal(result.required_matches, required, `${i + 1} terms`);
@@ -64,12 +64,15 @@ test('terms are lowercased, stripped of diacritics and deduplicated; stems are p
   const result = find('RESTAURACIÓN restauracion Restauraciones');
   assert.deepEqual(result.terms, ['restauracion', 'restauraciones']);
   assert.deepEqual(refs(result), ['manual/backup.md']);
-  // 'revoke' (6) matches words starting with 'revo'; a four-letter term matches the whole word only.
+  // 'revoke' (6) matches words starting with 'revok'; a four-letter term matches the whole word only.
   assert.deepEqual(refs(find('revoke')), ['manual/revocation.md']);
   assert.deepEqual(refs(find('harb')), []);
   assert.deepEqual(refs(find('harbor')), ['notes/tide.md']);
-  // Five characters: the first four.
+  // A prefix keeps at least five characters, and long words lose two.
   assert.deepEqual(refs(find('tables')), ['notes/tide.md']);
+  assert.deepEqual(refs(find('tides')), []);
+  assert.deepEqual(refs(find('reaching')), []);
+  assert.deepEqual(refs(find('reaches')), ['notes/tide.md']);
 });
 
 test('R-7: matched_terms is exactly the query terms of each record, with their fields', t => {
@@ -100,7 +103,7 @@ test('title weighs more than body, ties go to the newest, and the floor applies 
   const limited = find('muelle', 1);
   assert.deepEqual([refs(limited), limited.truncated], [['doc:twin-new'], true]);
   // Records under the floor do not count towards truncation.
-  const floored = find('faro ver horizonte', 1);
+  const floored = find('faro ver horizonte muralla', 1);
   assert.deepEqual([refs(floored), floored.truncated, floored.required_matches], [['doc:title'], false, 2]);
 });
 

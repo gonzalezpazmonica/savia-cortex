@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- SC-009 matching numbers frozen after the implementer's own development questions (`docs/research/sc009-development.md`; not the exam): one match is enough up to three terms (spec text: two), and a prefix keeps at least five characters (spec text: four), both within the tuning the spec allows for rules 2 and 4.
 - SC-009 R-9: a test pins the three earlier MCP tools byte for byte. Earlier tests changed only where they list the published tools or the CLI usage line, plus the crash-recovery harness of step 1.
 - SC-009 step 4, MCP tool `cortex_find` (read-only, closed schemas, version "1") under the existing work cap and deadline, recorded in the MCP contract and the SC-003 compatibility record. The published tool list gains one name; `cortex_search` and the other tools are unchanged. The local guide now lists the four tools.
 - SC-009 step 3: CLI command `find` beside `search` (the usage line now names it; the two CLI tests that pin that line were updated) and a short section in the local guide.
