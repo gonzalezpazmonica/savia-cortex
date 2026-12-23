@@ -10,7 +10,7 @@ Cortex is a small local store for notes, called *observations*. Each observation
 
 The connection is read-only. Claude Code can check that Cortex is ready, search it and read one record by its id. It cannot add or change anything. You make every change yourself with the command-line tool.
 
-Everything stays on your computer. Cortex makes no network calls and uses no AI model. Use only made-up data while you try it: this is a preview.
+Cortex keeps its data on your computer. Cortex makes no network calls and uses no AI model. Claude Code does use a model: what Claude Code reads with these tools, including the text of a note, is sent to the model provider. Use only made-up data while you try it: this is a preview.
 
 ## 1. Check the requirements
 
@@ -256,7 +256,7 @@ printf '{"record_id":"%s","expected_version":1,"reason":"demo cleanup","idempote
 Output:
 
 ```text
-{"record_id":"a9338c92-eea8-40d4-8d58-43feb3adfd27","version":2,"receipt":"01e8c8bd-6fa3-4337-85e1-3bbd1785b3de"}
+{"record_id":"a9338c92-eea8-40d4-8d58-43feb3adfd27","version":2,"receipt":"01e8c8bd-6fa3-4337-85e1-3bbd1785b3de","watermark":"1:2eb530bedeb74b5b0d05c759e270d7ce440b8017a56c85153e4d35f23c7936b9"}
 ```
 
 The version is now `2`. Search again:
@@ -353,7 +353,7 @@ In Claude Code:
   node --experimental-strip-types "$HOME/savia-cortex/src/mcp.ts" "$HOME/cortex-demo/scope.json" "$HOME/cortex-demo/cortex.sqlite" < /dev/null
   ```
 
-  `{"error":"UNAVAILABLE"}` usually means the database does not exist yet or a path is wrong. Add an observation first (step 4) and use absolute paths. `{"error":"INVALID_INPUT"}` means `scope.json` is not valid. A warning that SQLite is an experimental feature is normal. If that warning is all you see and the command ends, the server command works, and the problem is in the Claude Code settings.
+  `{"error":"UNAVAILABLE"}` usually means the database does not exist yet or a path is wrong. Add an observation first (step 4) and use absolute paths. `{"error":"INVALID_INPUT"}` means `scope.json` is not valid. A warning that SQLite is an experimental feature is normal, and so is the line `{"event":"SHUTDOWN","store":"closed"}`. If that is all you see and the command ends, the server command works, and the problem is in the Claude Code settings.
 - **`/mcp` shows pending approval.** Approve the `.mcp.json` server when Claude Code asks, or restart Claude Code in the project.
 - **A tool call fails with invalid arguments (`INVALID_INPUT`).** `cortex_search` accepts only `query` (1 to 1,024 bytes) and `limit` (1 to 50), both required. `cortex_get` accepts only `record_id` (1 to 128 characters of `A-Z a-z 0-9 . _ : -`).
 - **`UNKNOWN_TOOL`.** Only `cortex_status`, `cortex_search` and `cortex_get` exist. Writes go through the command-line tool.
