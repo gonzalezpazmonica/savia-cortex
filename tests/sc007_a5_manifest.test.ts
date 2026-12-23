@@ -254,3 +254,28 @@ test('r1-P2-2: the error says how to remove the line, and doing so lets revoke a
   copyFileSync(from.ledger, to.ledger);
   assert.deepEqual(to.ok('restore', {...bundle, sha256: sha(bundle)}, watermark), {restored: 1});
 });
+
+// A last line that is whole but has lost its line feed is still an entry: appending must not glue to it.
+for (const which of ['ledger', 'mirror'] as const) {
+  test(`rule 12: a revoke completes a ${which} whose last line has no line feed, without damaging it`, () => {
+    const from = instance();
+    const first = from.observe('a', 'one');
+    const second = from.observe('b', 'two');
+    from.revoke('r1', first);
+    const dir = join(from.state, 'withdrawn');
+    const file = which === 'ledger' ? from.ledger : join(dir, readdirSync(dir)[0]);
+    writeFileSync(file, readFileSync(file, 'utf8').replace(/\n$/, ''));
+    assert.equal(from.revoke('r2', second).watermark, markOf([first, second]));
+    const lines = readFileSync(file, 'utf8').split('\n').filter(Boolean);
+    assert.deepEqual(lines.map((line) => JSON.parse(line).id), [first, second]);
+  });
+}
+
+test('rule 12: a namespace without records reports no watermark for a ledger with a malformed line', () => {
+  const entry = (id: string) => JSON.stringify({namespace: 'ns', id}) + '\n';
+  for (const content of [entry('x') + '{"namespace":\n' + entry('y'), entry('x') + '{"namespace":"ns","id":']) {
+    const empty = instance();
+    writeFileSync(empty.ledger, content);
+    unreadable(empty.run('export', {}));
+  }
+});
