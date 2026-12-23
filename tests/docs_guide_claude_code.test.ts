@@ -31,6 +31,13 @@ test('the guide names exactly the tools the server publishes, and no other corte
   assert.doesNotMatch(guide, /does not receive the text/);
 });
 
+test('the introduction limits the local promise to Cortex and says what reaches the model provider', () => {
+  const intro = guide.slice(0, guide.indexOf('## 1.'));
+  assert.doesNotMatch(intro, /Everything stays on your computer/);
+  assert.match(intro, /Cortex makes no network calls/);
+  assert.match(intro, /Claude Code[^\n]*reads[^\n]*model provider/);
+});
+
 test('the status example is the envelope the server answers', () => {
   assert.ok(guide.includes(JSON.stringify(envelope(STATUS))));
 });
