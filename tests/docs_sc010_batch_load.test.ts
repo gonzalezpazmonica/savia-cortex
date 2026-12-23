@@ -72,7 +72,9 @@ test('r1-P2-3: retiring a record a cascade already withdrew is documented, with 
 
   const changes = section('A document that changes');
   assert.match(changes, /derive[^\n]*later batch[^\n]*`STALE_VERSION`/);
-  assert.match(changes, /`cortex get`/);
+  assert.match(changes, /already withdrawn: the client drops that item and resubmits/);
+  // The CLI has no `get` command, so the rule cannot send the client to one.
+  assert.doesNotMatch(spec, /`cortex get`/);
   assert.match(row('B15'), /`STALE_VERSION`/);
 });
 
