@@ -2,7 +2,7 @@ import { isExpired, loadIdentity } from './identity.ts';
 import { ProposalStore } from './proposal_store.ts';
 import { CortexError, MAX_BUNDLE_BYTES, Store } from './store.ts';
 
-const operations = ['observe', 'search', 'revoke', 'export', 'restore'] as const;
+const operations = ['observe', 'search', 'find', 'revoke', 'export', 'restore'] as const;
 
 async function readInput() {
   const chunks: Buffer[] = [];
@@ -30,7 +30,7 @@ async function main() {
   const [operation, configPath, databasePath] = args;
   const command = operations.find(value => value === operation);
   if (args.length !== 3 || !command || !configPath || !databasePath) {
-    process.stderr.write('Usage: cortex <observe|search|revoke|export|restore> <scope.json> <database>\n');
+    process.stderr.write('Usage: cortex <observe|search|find|revoke|export|restore> <scope.json> <database>\n');
     process.exitCode = 2;
     return;
   }

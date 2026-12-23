@@ -118,6 +118,17 @@ Things to know about search:
 - Newest records come first. Results are not ranked by how well they match.
 - `truncated` is `true` when more records matched than `limit`.
 
+### Ask with your own words: `find`
+
+`find` takes the same input and accepts a question in Spanish or English. It drops common words, ignores accents, matches the start of longer words and orders the records by relevance:
+
+```sh
+printf '%s\n' '{"query":"when is the greenhouse watered?","limit":5}' |
+  npm run --silent cortex -- find ~/cortex-demo/scope.json ~/cortex-demo/cortex.sqlite
+```
+
+`outcome` is `matches`, `nothing_relevant` or `no_searchable_terms`. Each hit says which of your words it holds (`matched_terms`) and where. A match is a record worth reading, not an answer. There are no synonyms, translation or typo correction. Use `search` to look up an exact string.
+
 ## 6. Connect Claude Code
 
 Claude Code starts the Cortex MCP server itself, as a local process. It needs the full command with absolute paths to three files: `src/mcp.ts`, `scope.json` and `cortex.sqlite`.
@@ -301,7 +312,7 @@ To let Claude Code use the restored copy, point the last path of the server comm
 ## What Cortex does not do yet
 
 - **No writes through Claude Code.** The MCP server only has `cortex_status` and `cortex_search`. Claude Code cannot add, withdraw or propose changes. Use the command-line tool.
-- **No relevance ranking.** Search returns matching records newest first, at most 50.
+- **No meaning-based search.** `search` returns matching records newest first, at most 50; `find` ranks by shared words only.
 - **No text in search results.** Hits point to records but do not include their text.
 - **No network service.** There is no HTTP server. Cortex only runs as a local process started by Claude Code.
 - **Exports have limits.** At most 4,096 records and 8 MiB per export.
@@ -313,7 +324,7 @@ The command-line tool prints errors as JSON on standard error, for example `{"er
 
 | You see | What it means | What to do |
 |---|---|---|
-| `Usage: cortex <observe\|search\|revoke\|export\|restore> <scope.json> <database>` | An argument is missing. | Pass the operation, the scope file and the database, in that order. |
+| `Usage: cortex <observe\|search\|find\|revoke\|export\|restore> <scope.json> <database>` | An argument is missing. | Pass the operation, the scope file and the database, in that order. |
 | `{"error":"INVALID_INPUT"}` | The JSON is broken, a field is missing or empty, the date is not in UTC with `Z`, or `limit` is outside 1 to 50. | Compare your input with the examples above. |
 | `{"error":"IDENTITY_EXPIRED"}` | `scope.json` has an `expires_at` that has already passed. Claude Code shows the same word as the tool result. | Set a later `expires_at` in UTC with `Z` (for example `"2027-01-31T00:00:00Z"`), or remove the field to have no expiry. |
 | `{"error":"CONFLICT"}` | You reused an idempotency key with different content. | Use a new `idempotency_key` for a new request. |
