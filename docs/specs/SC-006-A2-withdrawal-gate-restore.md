@@ -18,6 +18,8 @@ SC-006 says that export produces "versioned records and manifest with record has
 
 Restore fails closed with `UNAVAILABLE` and a `detail` that starts with a `WITHDRAWAL_*` code and says how to recover, when the ledger or the watermark is missing, unreadable, malformed or does not match (rules 9 to 12 of A5). There is no option to skip this. This applies to bundles of version 1 too. A record that the ledger or the manifest names is restored withdrawn, without its text. Restore does not detect a ledger and a watermark that are both older than a withdrawal.
 
+SC-006 says that identical replays return the original receipt. That stays for the receipt. The watermark is the one in force when the reply is made and is not part of the original receipt: an identical replay returns the same `receipt` (and record and version), and its watermark can be newer than the one of the first reply. A criterion that expects the original apply receipt, such as criterion 3 of [SC-008](SC-008-mcp-proposals.md), compares the receipt without the watermark.
+
 ## Proposed acceptance criterion 5
 
 Export and restore preserve source references, versions and revocation. A damaged bundle leaves the target empty. A bundle exported before a withdrawal does not bring the text back, on the same instance or a new one, when the current ledger and watermark are supplied; without them nothing is restored.
