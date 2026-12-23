@@ -8,7 +8,7 @@
 
 ## EC-06 — Restore gate against reappearing withdrawn text (proposed)
 
-- **Entry:** [annex A5](../../specs/SC-007-A5-withdrawal-manifest-restore.md) approved and amended (2026-12-11 and 2026-12-22); G1 met; A1 merged. The drafting points that annex leaves open for the operator are confirmed: watermark format, environment variable, failure codes, rule 12, empty ledger, order dependence, v2 field layout.
+- **Entry:** [annex A5](../../specs/SC-007-A5-withdrawal-manifest-restore.md) approved and amended (2026-12-11 and 2026-12-22); G1 met; A1 merged. The drafting points that annex leaves open for the operator are confirmed: whether the manifest lists the reason record identifier (the annex omits it), watermark format, environment variable, failure codes, rule 12, empty ledger, order dependence, v2 field layout.
 - **Scope:** PR #84 at `4575d08`: `src/store.ts`, `scripts/sc006_scenario.ts`, their tests and documents. Rules 1 to 12 of A5. Nothing else. A new commit on that PR needs the receipt updated.
 - **Limits:** zero paid calls, synthetic data, no new dependency. Time consumed: not recorded; it is not to be estimated after the fact.
 - **Evidence held** (as reported in PR #84): the three pull request checks pass in CI on `4575d08`; an independent review round approves it with three non-blocking P2; the SC-006 scenario passes; no single local run of the whole suite passed.
