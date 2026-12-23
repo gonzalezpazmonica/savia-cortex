@@ -93,3 +93,13 @@ test('the queue is discarded with the server stopped (r1 P2-4)', () => {
   assert.match(row(draft(), '| Discard the queue'), /With the server stopped/);
   assert.match(row(draft(), '| Discard the queue'), /keeps writing to the deleted file/);
 });
+
+test('G4 and G10 describe the code as it is (r1 P2-5)', () => {
+  const gaps = read('docs/contracts/drafts/G2-proposal-gaps.md');
+  assert.match(read('src/identity.ts').split('\n')[33], /^export function isExpired/);
+  assert.match(row(gaps, '| G4 |'), /`src\/identity\.ts:34-36`/);
+  const g10 = row(gaps, '| G10 |');
+  assert.match(read('src/proposal_store.ts').split('\n')[310], /list\(filter: \{namespace\?/);
+  assert.match(g10, /`list` filters by namespace only when asked/);
+  assert.match(g10, /`show` and `reject` have no filter/);
+});
