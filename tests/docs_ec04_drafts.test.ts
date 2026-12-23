@@ -171,3 +171,21 @@ test('the annex says how the database is recognised and that restore is not refu
   assert.match(g6, /restore mark/);
   assert.match(g6, /`restore` is never refused/);
 });
+
+// r3: #84 was merged into main as d862ddc, with head bf5c60b.
+test('the drafts treat #84 as merged, at the head that was merged (r3 P2-1)', () => {
+  const ask = row(read('docs/contracts/drafts/operadora-propuestas.md'), '| 5 |');
+  assert.match(ask, /ya está fusionada/);
+  assert.match(ask, /Revertir la fusión/);
+  assert.doesNotMatch(ask, /Cerrarla/);
+  const coverage = read('docs/contracts/drafts/EC-06-A5-coverage-draft.md');
+  assert.match(row(coverage, '- **Scope:**'), /`bf5c60b`.*`d862ddc`/);
+  assert.match(row(coverage, '- **Evidence held**'), /`bf5c60b`/);
+  assert.match(row(coverage, '- **Rollback:**'), /`d862ddc`/);
+  assert.doesNotMatch(coverage, /new commit on that PR|merged by a human or closed|two rare cases noted/);
+  assert.match(row(draft(), '5. PR #84'), /merged.*`d862ddc`/);
+  assert.doesNotMatch(draft(), /merged or closed/);
+  const status = row(read('docs/specs/SC-006-A2-withdrawal-gate-restore.md'), '**Status:**');
+  assert.match(status, /merged as `d862ddc`/);
+  assert.doesNotMatch(status, /is to be merged|If it is closed/);
+});
