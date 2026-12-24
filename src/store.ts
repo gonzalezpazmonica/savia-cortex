@@ -252,6 +252,8 @@ export type StoreOptions = {
   restoreWaitMs?: number;
   // Test seam: called inside a restore while the lock is held and its transaction is open.
   pauseWhileLocked?: () => void;
+  // Test seam: called by an open between its wait for a restore and its look at the database file.
+  beforeFileCheck?: () => void;
   // Test seams of the SC-007 A1 slice. `afterWithdrawalRecorded` runs between the committed
   // withdrawal and its recomputation: a throw there is a deterministic interruption.
   afterWithdrawalRecorded?: () => void;
@@ -293,6 +295,7 @@ export class Store {
     if (options.exclusive && !readOnly) this.lock = acquireRestoreLock(path, this.waitMs);
     else waitForRestore(path, this.waitMs);
     try {
+      options.beforeFileCheck?.();
       this.checkDatabaseFile();
       this.db = new DatabaseSync(path, {readOnly});
     } catch (error) {
