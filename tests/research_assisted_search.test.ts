@@ -397,3 +397,30 @@ test('the documents say that saving a withdrawn text again brings it back', asyn
     assert.match(repoText(path), phrase, path);
   }
 });
+
+test('the measurement has its receipt: grant, execution and consumption, pilot included', () => {
+  const folder = 'research/prototypes/busqueda-asistida';
+  const path = 'docs/contracts/receipts/SC-016-measurement.md';
+  const receipt = repoText(path);
+  const report = JSON.parse(repoText(`${folder}/resultados-20261224.report.json`));
+  const spaced = (value: number) => String(value).replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+  // EC-03 (Entry) and «Execution receipt» of cycles.md.
+  for (const fact of ['SC-016', 'EC-03', 'Grant reference', 'Anthropic', 'claude-sonnet-5-5', '2.1.354', '5295d8f',
+    'agent/spec-20261224-relevancia-v2', '2026-12-24T22:15', 'Start', 'End', 'Deviations', 'Rollback', 'Open decisions']) {
+    assert.ok(receipt.includes(fact), fact);
+  }
+  // The caps of the two permits, what the measurement consumed, the pilot and their sum.
+  const {tokens, requests} = report.consumption;
+  for (const value of [216, 55_000_000, 4400, 1_000_000, 80, tokens, requests, 104_333, 18, tokens + 104_333,
+    requests + 18]) {
+    assert.match(receipt, new RegExp(`(?<!\\d ?)${spaced(value)}(?! ?\\d)`), String(value));
+  }
+  for (const money of ['100 USD', '4 USD', `${report.consumption.cost.toFixed(2)} USD`, '0.14 USD', '8.56 USD']) {
+    assert.ok(receipt.includes(money), money);
+  }
+  assert.doesNotMatch(receipt, /\/home\/|~\/|\.cache|savia-wt/);
+  assert.ok(repoText(SPEC).includes('../contracts/receipts/SC-016-measurement.md'));
+  const results = repoText(`${folder}/RESULTADOS.md`);
+  assert.ok(results.includes('../../../docs/contracts/receipts/SC-016-measurement.md'));
+  assert.match(results, /sin el ensayo/);
+});
