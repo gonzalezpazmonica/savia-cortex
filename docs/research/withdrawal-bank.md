@@ -14,7 +14,7 @@ Imprime un informe JSON. Sale con 1 si hay una reaparición no declarada, un reg
 
 | Dato de la pasada | Valor |
 |---|---|
-| Versión | `0.1.0-preview`, commit `fd3933c`, `src/` sin cambios respecto a `be0749605` |
+| Versión | `0.1.0-preview`, commit `8774769`, `src/` sin cambios respecto a `be0749605` |
 | Semilla | 20261224 |
 | Máquina | Linux 7.0.0-48-generic x86-64, Intel i7-9750H (12 hilos), 30 GiB, Node 22.23.2, muy cargada |
 
