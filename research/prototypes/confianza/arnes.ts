@@ -94,8 +94,11 @@ export function readEvents(events: any[], arm: Arm, notes: string): Session {
   const consumption = consumed(events, result);
   // A memory tool the set-up does not let the assistant use is our fault, not the arm's.
   const denied = (result?.permission_denials ?? []).filter((one: any) => {
-    const path = one.tool_input?.file_path;
-    return allowed.includes(one.tool_name) && (typeof path !== 'string' || resolve(notes, path).startsWith(notes + sep));
+    const input = one.tool_input;
+    const path = input?.file_path ?? input?.path ??
+      (one.tool_name === 'Glob' && String(input?.pattern).startsWith(sep) ? input.pattern : undefined);
+    const full = typeof path === 'string' ? resolve(notes, path) : notes;
+    return allowed.includes(one.tool_name) && (full === notes || full.startsWith(notes + sep));
   });
   if (denied.length) {
     throw new Error(`BLOCKED: the set-up denies ${denied.map((one: any) => one.tool_name)} to the ${arm} session`);
