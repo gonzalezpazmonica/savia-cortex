@@ -1,12 +1,13 @@
 import { ErrorCode, McpError, type CallToolResult, type Tool } from '@modelcontextprotocol/sdk/types.js';
 import { isExpired, type Clock, type Identity } from './identity.ts';
 import { envelope, envelopeSchema, SCHEMA_VERSION } from './mcp_schema.ts';
-import { checkProposal, ProposalStore } from './proposal_store.ts';
+import { checkProposal, ProposalStore, refuseMainDatabase } from './proposal_store.ts';
 import { bounded, CortexError, Store } from './store.ts';
 
-// G2 slice S6: the two proposal tools of SC-008 over MCP (contract: docs/contracts/mcp-v0-proposals.md).
-// They only create PENDING proposals in the proposal store. Nothing here reads, decides or changes the
-// state of a proposal, and the main database is only read, through a read-only Store of its own.
+// G2 slices S6 and S7: the proposal tools of SC-008 over MCP (contract: docs/contracts/mcp-v0-proposals.md).
+// Two create PENDING proposals and one reports the state of the caller's own. Nothing here accepts,
+// rejects or edits: that is src/proposals_cli.ts alone. The one state a call can write is an outcome
+// already fixed elsewhere (SC-008 A1: applied, restored or expired). The main database is only read.
 
 // A 64 KiB text can take six bytes per byte once escaped in JSON; the read server's 256 KiB frame
 // would cut it off before the size rule of SC-008 could answer.
@@ -21,6 +22,7 @@ export const PROPOSAL_ERRORS: readonly string[] = ['INVALID_INPUT', 'UNKNOWN_TOO
 
 const OPERATIONS = {cortex_propose_observe: 'observe', cortex_propose_revoke: 'revoke'} as const;
 type ToolName = keyof typeof OPERATIONS;
+const STATUS_TOOL = 'cortex_proposal_status';
 
 const text = (maxLength: number, description: string) =>
   ({type: 'string', minLength: 1, maxLength, description: `${description} Nonblank, no NUL, at most ${maxLength} UTF-8 bytes.`});
@@ -80,12 +82,32 @@ export const PROPOSAL_TOOLS: Tool[] = [
   }),
 ];
 
+const PROPOSAL_STATUS: Tool = {
+  name: STATUS_TOOL,
+  description: 'Report the state of a proposal made under this identity and namespace. It decides nothing.',
+  inputSchema: {type: 'object', properties: {proposal_id: text(128, 'Proposal to look up.')},
+    required: ['proposal_id'], additionalProperties: false},
+  outputSchema: outputSchema({
+    type: 'object',
+    properties: {
+      proposal_id: {type: 'string'}, state: {enum: ['PENDING', 'ACCEPTED', 'REJECTED', 'EXPIRED', 'FAILED']},
+      record_id: {type: 'string'}, version: {type: 'integer'}, error: {type: 'string'},
+    },
+    required: ['proposal_id', 'state'],
+    additionalProperties: false,
+  }),
+  // Not read-only: it may record an outcome already fixed (SC-008 A1).
+  annotations: {readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false},
+  _meta: {schema_version: SCHEMA_VERSION},
+};
+PROPOSAL_TOOLS.push(PROPOSAL_STATUS);
+
 type Call = Record<string, unknown>;
 type ClientInfo = {name?: unknown; version?: unknown} | undefined;
 export type ProposalDependencies = {
   identity: Identity;
   records: Pick<Store, 'execute'>;
-  proposals: Pick<ProposalStore, 'create'>;
+  proposals: Pick<ProposalStore, 'create' | 'status'>;
   clientInfo: () => ClientInfo;
   diagnostic: (code: string) => void;
   now?: Clock;
@@ -107,7 +129,31 @@ function declared(value: unknown): string | undefined {
 export function proposalHandler(deps: ProposalDependencies): (call: Call) => CallToolResult {
   const {identity, records, proposals} = deps;
   const {scope} = identity;
+  const answer = (data: Record<string, unknown>): CallToolResult => {
+    const structuredContent = envelope(data);
+    return {structuredContent, content: [{type: 'text', text: JSON.stringify(structuredContent)}]};
+  };
+  const failure = (error: unknown): CallToolResult => {
+    const code = error instanceof CortexError && (DOMAIN as readonly string[]).includes(error.code) ? error.code : 'UNAVAILABLE';
+    if (code === 'UNAVAILABLE') deps.diagnostic(code);
+    return refusal(code);
+  };
+  const status = (call: Call): CallToolResult => {
+    const input = call.arguments as Record<string, unknown> | undefined;
+    let id: string;
+    try {
+      if (call.task !== undefined || !input || Array.isArray(input) || Object.keys(input).join() !== 'proposal_id') throw invalidInput();
+      id = bounded(input.proposal_id, 128);
+    } catch { throw invalidInput(); }
+    if (isExpired(identity, deps.now)) return refusal('IDENTITY_EXPIRED');
+    try {
+      return answer(proposals.status(id, scope) as unknown as Record<string, unknown>);
+    } catch (error) {
+      return failure(error);
+    }
+  };
   return call => {
+    if (call.name === STATUS_TOOL) return status(call);
     const operation = OPERATIONS[call.name as ToolName];
     const input = call.arguments as Record<string, unknown>;
     // SC-008 order of checks. 1: shape and size, before any storage access.
@@ -125,21 +171,34 @@ export function proposalHandler(deps: ProposalDependencies): (call: Call) => Cal
       // 3, 4 and 6 (idempotency, limits, insert) happen inside create, in one transaction.
       const receipt = proposals.create(scope, operation, input,
         {clientName: declared(client?.name), clientVersion: declared(client?.version)}, admit);
-      const structuredContent = envelope(receipt);
-      return {structuredContent, content: [{type: 'text', text: JSON.stringify(structuredContent)}]};
+      return answer(receipt);
     } catch (error) {
-      const code = error instanceof CortexError && (DOMAIN as readonly string[]).includes(error.code) ? error.code : 'UNAVAILABLE';
-      if (code === 'UNAVAILABLE') deps.diagnostic(code);
-      return refusal(code);
+      return failure(error);
     }
   };
 }
 
-/** Opens the proposal store named at launch; it refuses the main database and files open to others. */
+/**
+ * Opens the proposal store named at launch; it refuses the main database, files open to others and a store
+ * of another database. Undefined on a database without a restore mark: this process cannot create one, so
+ * no proposal tool is offered and no store is created (SC-008 A1, G6).
+ */
 export function openProposals(options: Omit<ProposalDependencies, 'proposals' | 'records'> & {path: string; mainPath: string}) {
-  const proposals = new ProposalStore(options.path, {mainPath: options.mainPath, busyMs: BUSY_MS});
   // The read tools keep their longer wait on their own connection.
   const records = new Store(options.mainPath, true, undefined, BUSY_MS);
+  let proposals: ProposalStore;
+  try {
+    refuseMainDatabase(options.path, options.mainPath);
+    if (records.restoreMark() === undefined) {
+      records.close();
+      options.diagnostic('PROPOSALS_UNAVAILABLE_NO_RESTORE_MARK');
+      return undefined;
+    }
+    proposals = new ProposalStore(options.path, {mainPath: options.mainPath, busyMs: BUSY_MS});
+  } catch (error) {
+    records.close();
+    throw error;
+  }
   const handle = proposalHandler({...options, records, proposals});
   return {
     tools: PROPOSAL_TOOLS,

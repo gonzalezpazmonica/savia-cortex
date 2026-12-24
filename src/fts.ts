@@ -92,8 +92,16 @@ export function unindexRecord(db: DatabaseSync, table: string, rowid: number | b
 
 // Namespaces that hold records but have no index (for example a base written before indexes).
 export function missingIndexes(db: DatabaseSync): string[] {
-  return db.prepare('SELECT DISTINCT namespace FROM records ORDER BY namespace').all()
-    .map(row => String(row.namespace))
+  // One index seek per namespace (the next name after the last one), not one step per record:
+  // SELECT DISTINCT walks every entry, and this runs at every open.
+  return db.prepare(`
+    WITH RECURSIVE n(name) AS (
+      SELECT min(namespace) FROM records
+      UNION ALL
+      SELECT (SELECT min(namespace) FROM records WHERE namespace>n.name) FROM n WHERE n.name IS NOT NULL
+    ) SELECT name FROM n WHERE name IS NOT NULL ORDER BY name
+  `).all()
+    .map(row => String(row.name))
     .filter(namespace => indexTable(db, namespace) === undefined);
 }
 

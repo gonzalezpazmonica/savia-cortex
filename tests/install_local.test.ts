@@ -263,3 +263,18 @@ test('install_local tightens files that already existed with a looser mode', {ti
   assert.equal(install(root, home2).status, 0);
   assert.equal(statSync(join(home2, 'cortex.sqlite')).mode & 0o777, 0o600);
 });
+
+test('--proposals names the proposal store in mcp.json and in the printed command; off without it (SC-008, S7)', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'cortex-install-'));
+  t.after(() => rmSync(dir, {recursive: true, force: true}));
+  const home = join(dir, 'home');
+  const result = run(root, ['scripts/install_local.sh', '--home', home, '--principal', 'fixture',
+    '--namespace', 'synthetic', '--proposals']);
+  assert.equal(result.status, 0, result.stderr);
+  const {args} = JSON.parse(readFileSync(join(home, 'mcp.json'), 'utf8')).mcpServers['savia-cortex'];
+  assert.deepEqual(args.slice(-2), ['--proposals', join(home, 'proposals.sqlite')]);
+  assert.match(result.stdout, /--proposals \S*proposals\.sqlite\n$/);
+  assert.match(result.stderr, /proposals list/);
+  const plain = install(root, join(dir, 'plain'));
+  assert.doesNotMatch(plain.stdout, /--proposals/);
+});
