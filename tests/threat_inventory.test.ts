@@ -16,8 +16,8 @@ import { CortexError, Store } from '../src/store.ts';
 // states are in docs/research/threat-results-v0.md. Synthetic fixtures only.
 //
 // A case named OPEN is a threat that nothing stops today. It asserts what happens now, so it passes and
-// it fails as soon as the behaviour changes. docs/specs/SC-014-withdrawn-content-seen-again.md (PROPOSED)
-// says what should happen instead.
+// it fails as soon as the behaviour changes. The one left is a documented limit of
+// docs/specs/SC-014-withdrawn-content-seen-again.md, which closed the other withdrawal cases.
 
 const scope = {principal: 'p', namespace: 'ns'};
 const root = join(import.meta.dirname, '..');

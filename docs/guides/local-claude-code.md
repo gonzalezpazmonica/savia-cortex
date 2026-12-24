@@ -315,6 +315,28 @@ Output:
 
 To let Claude Code use the restored copy, point the last path of the server command at `restored.sqlite` and reconnect from `/mcp`.
 
+## When a withdrawn text comes back
+
+A withdrawal leaves a *mark* of the erased text in the ledger, made with a secret key: the file `withdrawal.key` in `~/.local/state/savia-cortex` (or in `CORTEX_STATE_DIR`). Saving the same text again stops, also with other spacing or capitals:
+
+```text
+{"error":"WITHDRAWN_BEFORE","record_ids":["5b0c…"],"detail":"this text was withdrawn before. …"}
+```
+
+Nothing was written. To store it anyway, name every record in `record_ids`:
+
+| Command | How to answer |
+|---|---|
+| `observe`, `batch` | Add `"despite_withdrawal":["5b0c…"]` to the input, or to the item of the batch |
+| `proposals accept` | `--despite-withdrawal 5b0c…` (`proposals show` prints the line to copy) |
+| `restore` | `--keep <record_id>` for each record the refusal names |
+
+Your answer is recorded in the database. A reworded text is not recognised, and neither is a withdrawal made with an earlier version. An assistant using the MCP tools is told nothing about it.
+
+**Carry the key with the ledger.** To restore on another machine, copy `withdrawal.key` to its state directory too (`chmod 600`). Keep it apart from the database and the backups: who has both can test guesses of what you withdrew. If it is missing, unreadable or another one, writes and `restore` fail with `UNAVAILABLE` and `WITHDRAWAL_KEY_…`; nothing is lost, and `detail` says what to do. If the other instance has its own key, add the line of the old one to yours. If the key is lost for good, `--skip-withdrawal-check` writes without the check, one command at a time.
+
+**An older copy of the database** put back beside its ledger does not show the records withdrawn since: a command warns `WITHDRAWN_BY_LEDGER` with their ids. Nothing is erased until you `revoke` them.
+
 ## Load many notes, or replace a changed document
 
 `batch` adds and withdraws up to 500 items in one step. Either every item applies or none does, and a search sees the state before or after it, never half of it.
@@ -397,6 +419,8 @@ The command-line tool prints errors as JSON on standard error, for example `{"er
 | `{"error":"INVALID_BUNDLE"}` | The export file is damaged, edited or from another namespace. | Export again from the original database. |
 | `{"error":"TARGET_NOT_EMPTY"}` | Restore needs an empty database. | Restore to a new file name. |
 | `{"error":"UNAVAILABLE","detail":"WITHDRAWAL_..."}` | `restore` is missing the withdrawal ledger or the watermark, or they do not match. Nothing was restored. | Do what `detail` says. Do not use an older watermark. |
+| `{"error":"WITHDRAWN_BEFORE",...}` | The text was withdrawn before. Nothing was written. | See [when a withdrawn text comes back](#when-a-withdrawn-text-comes-back). |
+| `{"error":"UNAVAILABLE","detail":"WITHDRAWAL_KEY_..."}` | The key of the withdrawal marks is missing, unreadable or another one. Nothing was written or lost. | Do what `detail` says. |
 | `{"error":"RESTORE_IN_PROGRESS",...}` | A restore of this database is still running. | Retry later, or raise `CORTEX_RESTORE_WAIT_MS`. |
 | `{"error":"LIMIT_EXCEEDED",...}` | The input or the export is larger than 8 MiB, the export has more than 4,096 records, or a batch has more than 500 items. A refused export loses nothing: the database is unchanged. | Split the input. For a refused export, keep your last export and follow `detail`. Do not delete the database. Exports over the limit are not supported yet. |
 | `{"error":"LIMIT_EXCEEDED","limit":"withdrawn_records"}` | The batch would withdraw more than 1000 records, derived ones included. Nothing was applied. | Retire fewer records per batch. |

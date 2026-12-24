@@ -14,6 +14,14 @@ Reason: the text approved on 2026-12-11 excluded that case («Fuera de alcance, 
 
 What changes: the exclusion is removed; rules 9 to 12 add the gate; rules 4 to 7 follow it. The warning of the former rule 5 for a v1 bundle is withdrawn, and with it the choice "restore and warn" (option (a) of the former open point): every bundle exported before this annex is v1, so letting it through with a warning would let the text come back. The gate reuses the withdrawal ledger that restore already reads (#81); it adds no second registry. The decision is the operator's; the watermark format, the environment variable and the failure codes are this annex's drafting of it, open to review. A review of the amendment, the same day, added rule 12, decided the empty ledger (rule 10) and declared the order dependence of the watermark; those are drafting too. Nothing in this amendment was implemented when it was written; see [Implementation](#implementation).
 
+## Amendment of 2026-12-24
+
+[SC-014](SC-014-withdrawn-content-seen-again.md), approved by the operator on 2026-12-24, states that two of its rules need an amendment of this annex. This records them; the rules below are otherwise unchanged.
+
+- A line of the withdrawal ledger may carry a `mark` of the erased text, made with a key that lives outside database, ledger and bundle. The watermark stays over identifiers only, and completing one ledger from another keeps the field.
+- The ledger also acts outside `restore`: reads hide what it names, and a ledger that cannot be read makes them fail with `WITHDRAWAL_LEDGER_UNREADABLE`.
+- After its gate, `restore` compares what it would bring back with those marks. It needs the key when the ledger holds any, and fails with `WITHDRAWN_BEFORE` on a marked text under another identifier unless it is named with `--keep`.
+
 ## Scope
 
 This annex covers restore of every bundle, v1 or v2, into an empty target, including a bundle exported before a withdrawal and restored into a new instance that did not perform it.
