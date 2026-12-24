@@ -107,15 +107,21 @@ test('the threat coverage note gives the wait in force for a reader', () => {
   assert.match(line, new RegExp(`now ${inForce} ms`));
 });
 
-test('the batch spec records the departure from D3, the repeated runs of B12 and what revoke does now', () => {
+test('the batch spec records the accepted departure from D3, the repeated runs of B12 and what revoke does now', () => {
   const b12 = section('docs/specs/SC-010-batch-load.md', '### Times with the relevance index of `find`');
-  assert.match(b12, /departs from D3[^.]*operator[^.]*not (yet )?(confirmed|decided)/);
+  assert.match(b12, /departs from D3[^.]*operator accepted[^.]*2026-12-24/);
   assert.match(b12, /20 consecutive runs[^.]*no `UNAVAILABLE`/);
   assert.match(b12, /15 [^.]*3\.5 to 12[^.]*58 to 88/);
   const over = section('docs/specs/SC-010-batch-load.md', '### A record with more derived records than the limit');
   assert.match(over, /`revoke`[^.]*now[^.]*`cache_spill=OFF`/);
-  const receipt = section('docs/contracts/receipts/SC-009-provisional.md', '## Not approved');
+  const receipt = section('docs/contracts/receipts/SC-009-provisional.md', '## Approved');
   assert.match(receipt, new RegExp(`${READ_BUSY_TIMEOUT_MS / 1000} s[^.]*D3`));
+  assert.match(receipt, /disconnect[^.]*that long/);
+  assert.match(section('docs/contracts/mcp-v0.md', '## Disconnect'), /operator accepted[^.]*2026-12-24/);
+  for (const path of ['docs/specs/SC-010-batch-load.md', 'docs/contracts/receipts/SC-009-provisional.md',
+    'docs/contracts/mcp-v0.md']) {
+    assert.doesNotMatch(read(path), /not yet confirmed|pending the operator/, path);
+  }
 });
 
 test('the work after the exam publishes both halves and claims no acceptance', () => {

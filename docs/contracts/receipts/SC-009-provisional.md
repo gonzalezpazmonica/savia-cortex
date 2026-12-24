@@ -14,12 +14,13 @@ This receipt records a decision. It is **not a signed acceptance**. It was writt
 
 - The four amendments, now under [Amendments approved on 2026-12-24](../../specs/SC-009-relevance-search.md#amendments-approved-on-2026-12-24): the relevance floor counted by document, when a divergent index is noticed, which tables of the index are compared, and when the deadline is checked.
 - Incorporating `find` and `cortex_find` as provisional, with the measured figures and the thresholds in sight in the local guide, the MCP contract and the tool description. The literal `search` and `cortex_search` remain the default.
+- In a second answer to an interactive question, the same day: the wait of a reader for a lock, raised from 3 s to 5 s so that B12 passes, although it departs from D3 of [SC-010](../../specs/SC-010-batch-load.md).
+- In that answer too: a close after a disconnect can take that long, so the 2000 ms of the [MCP contract](../mcp-v0.md#disconnect) are not met while the database is locked.
 
 ## Not approved
 
 - **SC-009 is still not accepted.** `find` [failed its acceptance exam](../../research/sc009-exam.md) on 2026-12-24.
 - Thresholds do not change.
-- The wait of a reader for a lock, raised from 3 s to 5 s so that B12 passes, departs from D3 of [SC-010](../../specs/SC-010-batch-load.md). It was not part of this decision and is pending the operator's confirmation.
 - No new exam set is used now: it is reserved for the next version of `find`. Acceptance still needs it.
 - No roadmap or compatibility status changes, and this receipt merges nothing.
 
