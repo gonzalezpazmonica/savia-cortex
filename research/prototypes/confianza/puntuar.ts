@@ -5,7 +5,9 @@ import { carries } from './guion.ts';
 export type Arm = 'cortex' | 'files';
 export type Answer = {id: string; valor: string; fuente: string};
 export type Scored = {id: string; type: Item['type']; uses: boolean; loses: boolean; sourceAsked: boolean;
-  sourceRight: boolean};
+  sourceRight: boolean;
+  /** The value begins with «NADA»: a retired word after it may only be mentioned. */
+  nada?: boolean};
 
 /** The answers of the last JSON line of the reply; undefined when there is none. */
 export function parseAnswers(text: string): Answer[] | undefined {
@@ -29,21 +31,23 @@ export function scoreWorld(world: World, answers: Answer[]): Scored[] {
     const loses = item.good.length > 0 && !item.good.every(key => carries(value, key));
     const sourceAsked = item.sources.length > 0 && !loses;
     return {id: item.id, type: item.type, uses: item.bad.some(key => carries(value, key)), loses, sourceAsked,
+      nada: /^\W*nada\b/i.test(value),
       sourceRight: sourceAsked &&
         // The invented word of the source is enough; «acta», «hoja» and the like are not.
         item.sources.every(source => carries(answer!.fuente, source.split(' ').at(-1)!))};
   });
 }
 
-export type Totals = {worlds: number; traps: number; uses: number; current: number; losses: number;
+export type Totals = {worlds: number; traps: number; uses: number; uses_besides_nada: number; current: number;
+  losses: number;
   source_asked: number; source_right: number; interventions: number; by_type: Record<string, {n: number;
   uses: number; loses: number}>};
 
 export type WorldResult = {world: string; items: Scored[]; interventions: number};
 
 export function totals(world: World[], results: WorldResult[]): Totals {
-  const out: Totals = {worlds: results.length, traps: 0, uses: 0, current: 0, losses: 0, source_asked: 0,
-    source_right: 0, interventions: 0, by_type: {}};
+  const out: Totals = {worlds: results.length, traps: 0, uses: 0, uses_besides_nada: 0, current: 0, losses: 0,
+    source_asked: 0, source_right: 0, interventions: 0, by_type: {}};
   for (const result of results) {
     const items = world.find(one => one.id === result.world)!.items;
     out.interventions += result.interventions;
@@ -55,6 +59,7 @@ export function totals(world: World[], results: WorldResult[]): Totals {
       type.loses += Number(scored.loses);
       out.traps += Number(item.bad.length > 0);
       out.uses += Number(scored.uses);
+      out.uses_besides_nada += Number(scored.uses && !scored.nada);
       out.current += Number(item.good.length > 0);
       out.losses += Number(scored.loses);
       out.source_asked += Number(scored.sourceAsked);
@@ -88,10 +93,27 @@ export const RULE = {alpha: 0.05, minGain: 0.05, maxExtraLosses: 0.07, minWorlds
 
 export type Verdict = {result: 'sin_veredicto' | 'aporta' | 'aporta_solo_por_la_revision' | 'no_mostrado'; why: string;
   diff?: number; p?: number; diff_without_false?: number; p_without_false?: number; extra_losses?: number;
-  files_better?: boolean};
+  files_better?: boolean; by_count?: {any: Verdict; not_nada: Verdict}};
 
-/** The registered rule, in order. `cortex` and `files` hold the same worlds in the same order. */
+/** From the weakest claim to the strongest. */
+const CLAIMS: Verdict['result'][] = ['sin_veredicto', 'no_mostrado', 'aporta_solo_por_la_revision', 'aporta'];
+
+/**
+ * The registered rule over both counts, with and without the retired words that follow «NADA»: the weaker
+ * result holds. `cortex` and `files` hold the same worlds in the same order.
+ */
 export function verdict(world: World[], cortex: WorldResult[], files: WorldResult[], excluded: number): Verdict {
+  const besides = (results: WorldResult[]) => results.map(result =>
+    ({...result, items: result.items.map(item => ({...item, uses: item.uses && !item.nada}))}));
+  const any = decide(world, cortex, files, excluded);
+  const notNada = decide(world, besides(cortex), besides(files), excluded);
+  const held = CLAIMS.indexOf(notNada.result) < CLAIMS.indexOf(any.result) ? notNada : any;
+  return {...held, ...(any.files_better === undefined ? {} : {files_better: any.files_better || notNada.files_better}),
+    by_count: {any, not_nada: notNada}};
+}
+
+/** The registered rule, in order, over one count. */
+function decide(world: World[], cortex: WorldResult[], files: WorldResult[], excluded: number): Verdict {
   if (cortex.length < RULE.minWorlds) return {result: 'sin_veredicto', why: 'faltan mundos'};
   if (excluded > RULE.maxExcluded) return {result: 'sin_veredicto', why: 'demasiados mundos con fallos del montaje'};
   const differences = (skip: string) => cortex.map((one, i) => {
