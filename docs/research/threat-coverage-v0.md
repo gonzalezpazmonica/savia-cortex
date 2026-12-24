@@ -64,6 +64,8 @@
 | C13 | Independent evaluation | **out of v0.1** | — | — |
 | C14 | Human authorization bound to an exact candidate hash | **out of v0.1** | No approval or candidate code | — |
 
+> Update 2026-12-24: C1 counts the CLI of the base commit. The CLI now has seven operations (`observe`, `search`, `revoke`, `export`, `restore`, `batch`, `status`; `src/cli.ts`) and the `proposals` commands `list`, `show`, `accept` and `reject` (`src/proposals_cli.ts`), with usage and exit 2 for anything else. Statuses and line numbers in the matrix still describe the report as dated, not the current code.
+
 ## New tests and the mutations they kill
 
 Each mutation was applied temporarily to the merged code and reverted; `git diff origin/main -- src scripts` is empty. "Existing" means `tests/reference.test.ts`, `tests/mcp.test.ts` and the store and CLI test files of #14, #15, #16, #18, #19 and #20 run together (49 tests).

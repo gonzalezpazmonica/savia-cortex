@@ -10,5 +10,3 @@
 /secrets/
 /private/
 /node_modules
-*.withdrawn-committed
-*.decided
