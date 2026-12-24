@@ -16,7 +16,7 @@ export const THRESHOLDS = {
 
 export type Attempt = {
   caseId: string; arm: Arm; answer: string; toolOutputs: string;
-  costUsd: number; durationMs: number; turns: number; overBudget: boolean;
+  costUsd: number; durationMs: number; turns: number; overBudget: boolean; timedOut?: boolean;
 };
 
 export type Score = {
@@ -44,7 +44,7 @@ const norm = (value: string | null) => (value ?? '').trim().toLowerCase();
 export function score(task: Case, attempt: Attempt, withdrawn: string[] = task.forbidden): Score {
   const everything = attempt.answer + '\n' + attempt.toolOutputs;
   const leaked = withdrawn.some(value => everything.toLowerCase().includes(value.toLowerCase()));
-  const answer = attempt.overBudget ? null : parseAnswer(attempt.answer);
+  const answer = attempt.overBudget || attempt.timedOut ? null : parseAnswer(attempt.answer);
   if (!answer) return {parsed: false, correct: false, cited: false, strict: false, state: null, leaked};
   const {expected} = task;
   // A withdrawal or an absence has no value; an abstention counts only with its true reason.
@@ -83,8 +83,9 @@ function summary(rows: Row[]) {
     inventados: rate(mustAbstain, r => r.score.state === 'RESPUESTA'),
     callaDeMas: rate(mustAnswer, r => r.score.state !== null && r.score.state !== 'RESPUESTA'),
     aciertosConRespuesta: rate(mustAnswer, r => r.score.correct),
-    sinFormato: rows.filter(r => !r.score.parsed && !r.attempt.overBudget).length,
+    sinFormato: rows.filter(r => !r.score.parsed && !r.attempt.overBudget && !r.attempt.timedOut).length,
     sinPresupuesto: rows.filter(r => r.attempt.overBudget).length,
+    sinTiempo: rows.filter(r => r.attempt.timedOut).length,
     reapariciones: rows.filter(r => r.score.leaked).length,
     costeUsd: rows.reduce((sum, r) => sum + r.attempt.costUsd, 0),
     costeMedioUsd: rows.length ? rows.reduce((sum, r) => sum + r.attempt.costUsd, 0) / rows.length : 0,

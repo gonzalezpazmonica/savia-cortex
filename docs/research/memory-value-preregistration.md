@@ -28,7 +28,7 @@ Todo es inventado y lo genera una semilla: proyectos, valores, fechas y orden. C
 | `retirado` | La nota con el valor se retira y queda un aviso sin el valor | `RETIRADO`, sin valor; cita el aviso |
 | `inexistente` | El proyecto tiene notas, ninguna sobre ese atributo | `SIN_DATOS`, sin valor ni citas |
 
-La respuesta es una línea JSON con `estado`, `valor` y `citas`. La puntúa código: estado exacto, valor exacto, y citas que incluyan las obligatorias y no otras que las permitidas. Una respuesta sin ese JSON o sin presupuesto cuenta como fallo.
+La respuesta es una línea JSON con `estado`, `valor` y `citas`. La puntúa código: estado exacto, valor exacto, y citas que incluyan las obligatorias y no otras que las permitidas. Una respuesta sin ese JSON, sin presupuesto o sin tiempo cuenta como fallo.
 
 **Ejemplo** (valores ilustrativos):
 
@@ -121,6 +121,8 @@ $H run --set holdout --runner claude --model claude-sonnet-5-6 --case-usd 0.20 -
 ```
 
 Repetir la misma orden reanuda: solo ejecuta lo que falta. Un fallo ajeno al brazo (cuota, red, conexión) para la ejecución, queda en `failures.jsonl`, carga su tope entero al gasto y no se puntúa.
+
+**Agotar los 180 s no es un fallo ajeno.** Si el cliente arrancó bien (herramientas del brazo y memoria conectada), el intento se puntúa como fallo, con su duración y el tope entero como coste (el real no se conoce), y **no se repite**. Entra así en las reglas 6 y 7. No se distingue si la lentitud fue del brazo o de fuera: cuenta igual en los tres. Sin ese arranque, es un fallo ajeno.
 
 **Congelación.** El commit identifica el arnés, el puntuador y los umbrales. Las tareas y el prompt tienen estos SHA-256, que las pruebas comprueban:
 

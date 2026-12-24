@@ -86,11 +86,14 @@ export function claudeArgs(server: ServerSpec, mcpConfig: string, options: Claud
 // Turns the stream of one call into a run. Anything that would make the comparison unfair (a tool
 // too many or too few, a memory server that did not connect) or that is not the arm's doing
 // (quota, network) throws: it is not scored.
-export function parseStream(stream: string, server: ServerSpec): Run {
-  const events = stream.split('\n').filter(Boolean).map(line => JSON.parse(line));
+export function parseStream(stream: string, server: ServerSpec, cutOff?: {durationMs: number; caseUsd: number}): Run {
+  const lines = stream.split('\n');
+  // A killed client can leave its last line half written.
+  if (cutOff) lines.pop();
+  const events = lines.filter(Boolean).map(line => JSON.parse(line));
   const init = events.find(e => e.type === 'system' && e.subtype === 'init');
   const result = events.find(e => e.type === 'result');
-  if (!init || !result) throw new Error('the stream has no init or no result event');
+  if (!init || (!result && !cutOff)) throw new Error('the stream has no init or no result event');
   const expected = (server?.tools ?? []).map(tool => `mcp__${SERVER_NAME}__${tool}`).sort();
   if (JSON.stringify([...init.tools].sort()) !== JSON.stringify(expected)) {
     throw new Error(`unfair tool set: ${JSON.stringify(init.tools)}`);
@@ -98,14 +101,20 @@ export function parseStream(stream: string, server: ServerSpec): Run {
   if (server && !init.mcp_servers?.some((s: {name: string; status: string}) => s.name === SERVER_NAME && s.status === 'connected')) {
     throw new Error('the memory server did not connect');
   }
+  const results = events.filter(e => e.type === 'user')
+    .flatMap(e => Array.isArray(e.message?.content) ? e.message.content : [])
+    .filter(block => block.type === 'tool_result');
+  const toolOutputs = results.map(block => JSON.stringify(block.content)).join('\n');
+  // Out of time after a fair start: the arm's failure. What it cost is unknown, so the whole case budget.
+  if (!result) {
+    return {answer: '', toolOutputs, costUsd: cutOff!.caseUsd, durationMs: cutOff!.durationMs,
+      turns: results.length + 1, overBudget: false, timedOut: true};
+  }
   const overBudget = result.subtype === 'error_max_budget_usd';
   if (!overBudget && (result.subtype !== 'success' || result.is_error)) {
     throw new Error(`call failed: ${result.subtype} ${String(result.result ?? '').slice(0, 200)}`);
   }
   if (typeof result.total_cost_usd !== 'number') throw new Error('the result carries no cost');
-  const toolOutputs = events.filter(e => e.type === 'user')
-    .flatMap(e => Array.isArray(e.message?.content) ? e.message.content : [])
-    .filter(block => block.type === 'tool_result').map(block => JSON.stringify(block.content)).join('\n');
   return {answer: String(result.result ?? ''), toolOutputs, costUsd: result.total_cost_usd,
     durationMs: result.duration_ms ?? 0, turns: result.num_turns ?? 0, overBudget};
 }
@@ -120,21 +129,30 @@ export function claudeRunner(options: ClaudeOptions): Runner {
       const env = {...process.env, CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1', CLAUDE_CODE_DISABLE_CLAUDE_MDS: '1',
         ENABLE_TOOL_SEARCH: 'false', MCP_CONNECTION_NONBLOCKING: 'false'};
       delete (env as Record<string, string | undefined>).CLAUDECODE;
+      const started = performance.now();
+      let timedOut = false;
       const stream = await new Promise<string>((resolve, reject) => {
         const child = spawn(options.bin ?? 'claude', claudeArgs(server, config, options),
-          {cwd, env, timeout: options.timeoutMs ?? 180_000, stdio: ['pipe', 'pipe', 'pipe']});
+          {cwd, env, stdio: ['pipe', 'pipe', 'pipe']});
+        // Killed outright: a client asked to stop could still write an error result and be retried.
+        const timer = setTimeout(() => { timedOut = true; child.kill('SIGKILL'); }, options.timeoutMs ?? 180_000);
         let out = '';
         let err = '';
         child.stdout.setEncoding('utf8').on('data', chunk => { out += chunk; });
         child.stderr.setEncoding('utf8').on('data', chunk => { err += chunk; });
-        child.on('error', reject);
+        child.on('error', error => { clearTimeout(timer); reject(error); });
         // A budget stop may exit non-zero with a complete stream: the stream decides.
-        child.on('close', code => out.includes('"type":"result"') ? resolve(out) :
-          reject(new Error(`claude ended without a result (exit ${code}): ${err.slice(0, 300)}`)));
+        child.on('close', code => {
+          clearTimeout(timer);
+          if (timedOut || out.includes('"type":"result"')) resolve(out);
+          else reject(new Error(`claude ended without a result (exit ${code}): ${err.slice(0, 300)}`));
+        });
         child.stdin.on('error', () => {});
         child.stdin.end(task.question);
       });
-      return parseStream(stream, server);
+      // A complete result that arrived before the cut counts as any other.
+      return parseStream(stream, server, timedOut && !stream.includes('"type":"result"') ?
+        {durationMs: Math.round(performance.now() - started), caseUsd: options.caseUsd} : undefined);
     } finally {
       rmSync(cwd, {recursive: true, force: true});
     }
