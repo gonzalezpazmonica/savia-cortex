@@ -181,6 +181,10 @@ test('the preregistration states the power the code computes', () => {
   }
 });
 
+test('the preregistration says which two locks a killed run leaves behind', () => {
+  assert.ok(PREREGISTRATION.includes('`<permiso.json>.lock`') && PREREGISTRATION.includes('`<carpeta>/run.lock`'));
+});
+
 test('a failing set-up counts for nobody: the world leaves both arms and there is no verdict', async t => {
   const folder = dir(t);
   const careful = simulated('torpe');
