@@ -14,7 +14,7 @@ Con un asistente que ya entiende el significado, ¿acierta más buscando con `co
 | Con Cortex | El asistente tiene `cortex_find` (descripción de [descripcion.ts](descripcion.ts)), `cortex_search` y `cortex_get`. Sin acceso a ficheros | 1 por pregunta |
 | Con ficheros | El asistente tiene `Read`, `Grep` y `Glob` sobre los Markdown. Sin Cortex | 1 por pregunta |
 
-Los dos modos con asistente usan el mismo modelo, la misma instrucción de sistema (salvo la frase que dice dónde están los documentos) y la misma pregunta. Sesión nueva por pregunta, sin memoria ni configuración del usuario; el orden de los modos se alterna. La descripción propuesta no está en el producto: la publica [proxy.ts](proxy.ts) delante de `src/mcp.ts`, que responde todas las llamadas.
+Los dos modos con asistente usan el mismo modelo, la misma instrucción de sistema (salvo la frase que dice dónde están los documentos) y la misma pregunta. Esa instrucción lleva el mismo consejo de estrategia para los dos: hasta seis búsquedas, otras palabras, el otro idioma y leer antes de responder. Sesión nueva por pregunta, sin memoria ni configuración del usuario; el orden de los modos se alterna. La descripción propuesta no está en el producto: la publica [proxy.ts](proxy.ts) delante de `src/mcp.ts`, que responde todas las llamadas.
 
 ## Datos
 
@@ -60,7 +60,7 @@ Aparte: si el modo con Cortex no gana a `find` solo (misma prueba), la descripci
 
 Cálculo: McNemar para pares, una cola, α = 0,05, potencia 0,80. Se quiere detectar una diferencia de 15 puntos con un 25 % de pares discordantes (Cortex solo acierta en el 20 %, los ficheros solo en el 5 %). La aproximación `n = (1,645·√0,25 + 0,842·√(0,25 − 0,15²))² / 0,15²` da 67; la prueba exacta, más estricta, tiene potencia 0,76 con 67 y **0,81 con 75** (función `power` de [arnes.ts](arnes.ts)).
 
-Con una diferencia real de 10 puntos la potencia es solo 0,54. Un «no» significa que no se ha visto una ventaja grande, no que los dos modos sean iguales. El español (50) y la abstención (25) se informan, sin prueba propia.
+Con una diferencia real de 10 puntos la potencia es solo 0,54 con un 20 % de pares discordantes (15 % y 5 %), y 0,46 con el 25 % (17,5 % y 7,5 %). Un «no» significa que no se ha visto una ventaja grande, no que los dos modos sean iguales. El español (50) y la abstención (25) se informan, sin prueba propia.
 
 ## Sesiones y tope
 
@@ -116,3 +116,4 @@ Antes de la medida: **el mando que arranca `claude` no se ha probado con un `cla
 - Documentos técnicos de un proyecto, no notas personales.
 - Buscar en ficheros solo sirve si las notas **son** ficheros: la medida no dice nada sobre retiradas, permisos ni procedencia, que Cortex hace y una carpeta no.
 - Los dos modos pueden rozar el máximo y no distinguirse.
+- El consejo de estrategia es común, pero la descripción de `cortex_find` añade lo suyo (que compara palabras, tres por llamada) y las herramientas de ficheros solo traen su descripción normal. La medida juzga Cortex **con** esa descripción: no separa cuánto pone cada cosa.

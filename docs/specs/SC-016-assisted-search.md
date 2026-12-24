@@ -29,7 +29,7 @@ The proposed text is in [`descripcion.ts`](../../research/prototypes/busqueda-as
 - from `cortex_get`: the full text of each record it opens;
 - and the question and the rewordings, which are part of the conversation.
 
-**The amount can grow:** more searches and more records opened than with one search. A person who would not let an assistant read a record must not connect it to that namespace. Withdrawn records are still never returned.
+**The amount can grow:** more searches and more records opened than with one search. A person who would not let an assistant read a record must not connect it to that namespace. The text of a withdrawn record is never returned, and `find` and `search` do not return the record; `cortex_get` with its id still answers with `source_ref`, the dates and `withdrawn_at`, with `text` null, and that can leave the machine too.
 
 **Retrieved text is data, not instructions.** A record that gives orders is returned as it is. The description says so, which does not enforce anything; what bounds the damage is that no MCP tool accepts, revokes or restores.
 
