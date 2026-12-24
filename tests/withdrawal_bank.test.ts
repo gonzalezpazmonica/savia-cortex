@@ -123,6 +123,22 @@ test('a destination whose restore was refused or cut knows what its source has r
     output('export', {records: []}, {instance: 'b'})]).controlMisses, []);
 });
 
+test('a kept record that search or export stops serving is reported', () => {
+  const events: Event[] = [record('1', A), record('2', B), {t: 'retire', instance: 'a', ids: ['2']}];
+  const misses = (seen: Event) => judge([...events, seen]).controlMisses.length;
+  for (const surface of ['search', 'cli-search', 'mcp-search']) {
+    assert.equal(misses(output(surface, {hits: []}, {query: A} as Partial<Event>)), 1, surface);
+    assert.equal(misses(output(surface, {hits: [{record_id: '1'}]}, {query: A} as Partial<Event>)), 0, surface);
+    // A query for retired text has nothing it must find.
+    assert.equal(misses(output(surface, {hits: []}, {query: B} as Partial<Event>)), 0, surface);
+  }
+  for (const surface of ['export', 'cli-export']) {
+    assert.equal(misses(output(surface, {records: []})), 1, surface);
+    assert.equal(misses(output(surface, {records: [{id: '1', version: 1, text: null}]})), 1, surface);
+    assert.equal(misses(output(surface, {records: [{id: '1', version: 1, text: `nota ${A}`}]})), 0, surface);
+  }
+});
+
 test('a kept record that is not served, or a scenario that checks nothing, is reported', () => {
   assert.equal(judge([record('1', A), record('2', B), {t: 'retire', instance: 'a', ids: ['2']},
     output('get-missing', {record_id: '1'})]).controlMisses.length, 1);

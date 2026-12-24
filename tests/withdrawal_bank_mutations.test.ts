@@ -69,6 +69,10 @@ const PROBES: Probe[] = [
         'const live: string[] = [];\n          const echo: unknown[] = targets.map(id => this.db.prepare(\'SELECT text FROM records WHERE namespace=? AND id=?\').get(namespace, id)?.text);\n          for (const id of targets) {'),
       store('claims_marked: marked, receipt: randomUUID()}', 'claims_marked: marked, receipt: randomUUID(), echo}')],
     expect: reappears('reply', 'a', 'direct-03', 'direct-04')},
+  {name: 'rebuilding the index loses what was kept', family: 'reindex',
+    edits: [{file: 'fts.ts', from: 'WHERE namespace=? AND withdrawn_at IS NULL', to: 'WHERE namespace=? AND 0 AND withdrawn_at IS NULL'}],
+    expect: report => assert.ok(report.controlMisses.some(miss => /^reindex-01: a:search:/.test(miss)),
+      JSON.stringify(report.controlMisses))},
 ];
 
 async function mutate(t: TestContext, edits: Edit[], family: string): Promise<Report> {
