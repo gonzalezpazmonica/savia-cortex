@@ -30,6 +30,17 @@ test('the replica with the floor by document returns the documents find returns'
   assert.ok(answered > 5, `only ${answered} questions had hits`);
 });
 
+// Seven terms need three: 'Riego' holds two and another section of its document the third.
+test('the floor by document and the floor of the exam differ in the replica as described', () => {
+  const search = replica([
+    ['doc:huerto', 'Riego\nLos tomates se riegan al amanecer.'],
+    ['doc:huerto', 'Lugar\nDentro del invernadero.'],
+  ]);
+  const query = 'tomates amanecer invernadero quasar nebula walrus obsidiana';
+  assert.deepEqual(search(query, {docfloor: true}), ['doc:huerto']);
+  assert.deepEqual(search(query, {}), []);
+});
+
 test('the report of the discarded changes names the script that repeats them', () => {
   const report = read('docs/research/sc009-after-exam.md');
   assert.match(report, /scripts\/sc009_variants\.ts --corpus-repo/);
