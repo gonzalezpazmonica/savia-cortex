@@ -390,8 +390,11 @@ test('retries: a repeated write is one record, and the same key with other conte
 // No provider exists; the control is that the sources hold nothing that can open a connection.
 test('provider fallback: no source file imports a network module or calls fetch', () => {
   const src = join(root, 'src');
-  for (const name of readdirSync(src, {recursive: true, encoding: 'utf8'}).filter(n => /\.(ts|txt)$/.test(n))) {
-    assert.doesNotMatch(readFileSync(join(src, name), 'utf8'),
+  const files = readdirSync(src, {recursive: true, withFileTypes: true}).filter(entry => entry.isFile());
+  assert.ok(files.length > 10);
+  for (const file of files) {
+    const name = join(file.parentPath, file.name);
+    assert.doesNotMatch(readFileSync(name, 'utf8'),
       /from 'node:(http|https|http2|net|tls|dgram|dns)'|\bfetch\(|\bWebSocket\b/, name);
   }
 });

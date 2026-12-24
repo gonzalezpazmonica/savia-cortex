@@ -80,6 +80,8 @@ test('B12: searches over MCP never fail with UNAVAILABLE during the load', {time
   }
   t.diagnostic(`searches by outcome: ${JSON.stringify(seen)}; answered during each batch: ${answeredDuring.join(', ')}`);
   assert.equal(seen.UNAVAILABLE, undefined, JSON.stringify(seen));
+  // A read held for almost the whole wait ends as DEADLINE_EXCEEDED, not UNAVAILABLE: every one must answer.
+  assert.deepEqual(Object.keys(seen), ['OK'], JSON.stringify(seen));
   for (const [i, count] of answeredDuring.entries()) assert.ok(count > 0, `no search answered during batch ${i + 1}`);
   // The batch at the limit is applied: 16 named and 984 derived, and the 500 of the batch before.
   assert.equal(replies[3].retire.length, 16);

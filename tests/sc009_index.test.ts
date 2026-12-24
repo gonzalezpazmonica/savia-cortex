@@ -175,6 +175,19 @@ test('erasure: the words of a withdrawn record are left neither in the index nor
   for (const word of ['xylophonequartz', 'vermilionbadger']) assert.equal(bytes.includes(word), false, word);
 });
 
+// The other way a withdrawn row leaves the index: past one in sixteen, the whole index is built again.
+test('erasure: after a retirement that rebuilds the index, none of its words are left in the file', t => {
+  const path = temp(t);
+  const first = writer(t, path);
+  for (let i = 0; i < 10; i++) first.observe(A, `doc:${i}`, `filler harbor ${i}`);
+  const words = Array.from({length: 400}, (_, i) => `secretword${String(i).padStart(4, '0')}zq`);
+  const id = first.observe(A, 'doc:secret', `Heading xylophonequartz\n${words.join(' ')}`);
+  first.revoke(A, id);
+  first.close();
+  const bytes = readFileSync(path);
+  for (const word of ['xylophonequartz', words[0], words[200], words[399]]) assert.equal(bytes.includes(word), false, word);
+});
+
 test('R-3: a failure inside a write rolls back records and index together', t => {
   const path = temp(t);
   const {store, observe, revoke} = writer(t, path);

@@ -6,7 +6,8 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test, { type TestContext } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
-import { CortexError, Store } from '../src/store.ts';
+import { DEFAULT_DEADLINE_MS } from '../src/mcp_budget.ts';
+import { CortexError, READ_BUSY_TIMEOUT_MS, Store } from '../src/store.ts';
 
 // A restore holds the write lock for as long as its commits take, and a commit is bound
 // by fsync. On a slow or shared disk that outlasted busy_timeout, a racing observe came
@@ -168,4 +169,39 @@ test('a lock that outlasts the wait on the very first read keeps its cause (not 
   assert.deepEqual(limits.inForce, [200]);
   limits.restore();
   await writer.release();
+});
+
+// SC-010 B12: a batch that retires many records holds the exclusive lock for the whole of its
+// COMMIT, longer since freed pages are zeroed (SC-009). A reader waits as long as a tool call may take.
+test('a read-only store waits for a commit that holds the lock longer than the old 3 s limit', {timeout: 30_000}, async t => {
+  const h = setup(t);
+  const writer = await h.hold('BEGIN EXCLUSIVE');
+  const mark = join(h.dir, 'read-attempt');
+  const run = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', '--experimental-strip-types',
+    '--input-type=module', '-e', `
+      import {writeFileSync} from 'node:fs';
+      import {Store} from ${JSON.stringify(new URL('../src/store.ts', import.meta.url).href)};
+      writeFileSync(${JSON.stringify(mark)}, '');
+      const store = new Store(${JSON.stringify(h.database)}, true);
+      process.stdout.write(JSON.stringify(store.execute(${JSON.stringify(scope)}, 'search', {query: 'note', limit: 1})));
+      store.close();
+    `], {stdio: ['ignore', 'pipe', 'pipe']});
+  t.after(() => run.kill('SIGKILL'));
+  let stdout = '', stderr = '';
+  run.stdout.setEncoding('utf8').on('data', chunk => { stdout += chunk; });
+  run.stderr.setEncoding('utf8').on('data', chunk => { stderr += chunk; });
+  const closed = new Promise(resolve => run.once('close', resolve));
+  while (!existsSync(mark)) {
+    assert.equal(run.exitCode, null, `the reader ended before opening the store: ${stderr}`);
+    await delay(20);
+  }
+  await delay(4000);
+  assert.equal(run.exitCode, null, `the reader gave up before the writer did: ${stderr}`);
+  await writer.release();
+  assert.equal(await closed, 0, stderr);
+  assert.deepEqual(JSON.parse(stdout).hits, []);
+});
+
+test('a reader waits no longer than a tool call may take by default', () => {
+  assert.equal(READ_BUSY_TIMEOUT_MS, DEFAULT_DEADLINE_MS);
 });

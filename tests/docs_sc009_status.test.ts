@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { TOOLS } from '../src/mcp_schema.ts';
 import { queryTerms, RULES } from '../src/relevance.ts';
+import { READ_BUSY_TIMEOUT_MS } from '../src/store.ts';
 
 const read = (p: string) => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8');
 // The text from a heading up to the next heading.
@@ -81,12 +82,40 @@ test('the receipt records what is approved and what is not, and accepts nothing'
   assert.match(read(spec).split('\n').find(line => line.startsWith('**Status:**'))!, /PROVISIONAL/);
 });
 
-test('the batch spec warns that its times were taken without the index of find, and that B12 can fail with it', () => {
+test('the batch spec warns that its times were taken without the index of find, and what was done about B12', () => {
   const text = section('docs/specs/SC-010-batch-load.md', '### Times with the relevance index of `find`');
   assert.match(text, /measured without the relevance index/);
   assert.match(text, /B12[^.]*failed[^.]*`UNAVAILABLE`/);
   assert.match(text, /\(SC-009-relevance-search\.md\)/);
-  assert.match(text, /not fixed/);
+  assert.match(text, new RegExp(`reader now waits ${READ_BUSY_TIMEOUT_MS / 1000} s`));
+  // Why not another layout of the index: the floor without it, and what writes it.
+  assert.match(text, /secure_delete/);
+  assert.match(text, /no relevance index/);
+});
+
+test('the contract says what the wait for a lock does to replies and to a disconnect', () => {
+  const seconds = READ_BUSY_TIMEOUT_MS / 1000;
+  for (const heading of ['## Disconnect', '## Call limits and cancellation']) {
+    assert.match(section('docs/contracts/mcp-v0.md', heading), new RegExp(`waits? (for )?(up to )?${seconds} s [^.]*lock`), heading);
+  }
+  assert.match(section('docs/contracts/mcp-v0.md', '## Disconnect'), /2000 ms[^.]*not (met|kept)/);
+});
+
+test('the threat coverage note gives the wait in force for a reader', () => {
+  const line = read('docs/research/threat-coverage-v0.md').split('\n').find(value => value.includes('READ_BUSY_TIMEOUT_MS'))!;
+  const inForce = String(READ_BUSY_TIMEOUT_MS).replace(/\B(?=(\d{3})+$)/g, ' ');
+  assert.match(line, new RegExp(`now ${inForce} ms`));
+});
+
+test('the batch spec records the departure from D3, the repeated runs of B12 and what revoke does now', () => {
+  const b12 = section('docs/specs/SC-010-batch-load.md', '### Times with the relevance index of `find`');
+  assert.match(b12, /departs from D3[^.]*operator[^.]*not (yet )?(confirmed|decided)/);
+  assert.match(b12, /20 consecutive runs[^.]*no `UNAVAILABLE`/);
+  assert.match(b12, /15 [^.]*3\.5 to 12[^.]*58 to 88/);
+  const over = section('docs/specs/SC-010-batch-load.md', '### A record with more derived records than the limit');
+  assert.match(over, /`revoke`[^.]*now[^.]*`cache_spill=OFF`/);
+  const receipt = section('docs/contracts/receipts/SC-009-provisional.md', '## Not approved');
+  assert.match(receipt, new RegExp(`${READ_BUSY_TIMEOUT_MS / 1000} s[^.]*D3`));
 });
 
 test('the work after the exam publishes both halves and claims no acceptance', () => {
