@@ -379,7 +379,11 @@ export async function startPairedPhone(dir: string, options: PairedOptions = {})
     function session(req: IncomingMessage): Device | undefined {
       const token = new RegExp(`(?:^|; )${COOKIE}=([A-Za-z0-9_-]+)`).exec(req.headers.cookie ?? '')?.[1];
       const found = token ? sessions.get(token) : undefined;
-      if (!found) return undefined;
+      if (!found) {
+        // A cookie never issued here, or already dropped, is a failed authentication; none is no attempt.
+        if (token) failures.add(from(req));
+        return undefined;
+      }
       const device = state.device(found.device);
       if (device?.state !== 'active' || now() - found.seen > SESSION_IDLE || now() - found.started > SESSION_HARD) {
         sessions.delete(token!);
@@ -448,7 +452,7 @@ export async function startPairedPhone(dir: string, options: PairedOptions = {})
         res.setHeader('set-cookie', `${COOKIE}=${token}; Path=/; Secure; HttpOnly; SameSite=Strict`);
         return json(res, 200, {});
       })},
-      '/api/pending': {method: 'GET', run: withSession((_device, res) => json(res, 200, {pending: proposals.pending()}))},
+      '/api/pending': {method: 'GET', run: limited(withSession((_device, res) => json(res, 200, {pending: proposals.pending()})))},
       '/api/decide': {method: 'POST', run: limited((req, res, body) => withSession((device) => {
         const data = fields(body, ['id', 'action', 'payload_hash', 'nonce', 'signature']);
         if (!data || (data.action !== 'approve' && data.action !== 'reject') || !/^[0-9a-f]{64}$/.test(data.payload_hash) ||
@@ -464,10 +468,10 @@ export async function startPairedPhone(dir: string, options: PairedOptions = {})
         verdict.apply();
         return json(res, verdict.status, verdict.body);
       })(req, res, body))},
-      '/api/demo/next': {method: 'POST', run: withSession((_device, res, body) => {
+      '/api/demo/next': {method: 'POST', run: limited(withSession((_device, res, body) => {
         if (!fields(body, [])) return fail(res, 400, 'INVALID_INPUT');
         return proposals.next() ? json(res, 200, {}) : fail(res, 409, 'STILL_PENDING');
-      })},
+      }))},
     };
 
     let expected = {host: '', origin: ''};
