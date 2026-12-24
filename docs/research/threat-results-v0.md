@@ -49,6 +49,7 @@ No cycle contract in [cycles.md](../contracts/cycles.md) covers the threat tests
 
 To be met by `proposals list`, `show`, `accept` and `reject` when they are built. None of this is built here.
 
+- `show` must keep refusing a stored text that no longer matches its hash, also when the two lines of work are merged: it prints what the operator is asked to accept. The case `imitation: a proposal whose stored text no longer matches its hash is not shown` tests it.
 - `list` must check the namespace and the principal of each proposal against the scope file, and so must the other three commands. The payload hash covers neither, so the values stored in a row are not proof of them.
 - The hash does not cover `proposed_at` or `expires_at` either. Refusing to accept a proposal whose `proposed_at` is later than the clock, and leaving it pending, needs no new state.
 - A refusal of the main database (`DATABASE_OPEN_TO_OTHERS`, `DATABASE_EMPTIED`, `WITHDRAWAL_LEDGER_LINKED`) can be fixed by the operator: the proposal should stay pending, not end as `FAILED`.
