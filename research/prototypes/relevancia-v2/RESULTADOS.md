@@ -2,6 +2,8 @@
 
 Experimento del [preregistro](PREREGISTRO.md), sobre datos inventados. **No acredita ninguna aceptación.** Se repite con `node --experimental-strip-types research/prototypes/relevancia-v2/experimento.ts` (Node 22.23.2). La réplica dio lo mismo que `find` en 50 de 50 preguntas de cada partición.
 
+La reserva se ejecutó más de una vez, aunque el preregistro decía una: tras ver los resultados se añadió al guion la mirada posterior y se volvió a ejecutar entero, reserva incluida; se repitió además en la revisión y al unir la base SC-009 corregida. Las particiones no cambiaron entre los dos commits, las repeticiones posteriores dieron las cifras de la tabla y no se cambió ningún veredicto.
+
 ## Tabla
 
 | Partición | Variante | Sinónimo /20 | Mismas /10 | Trampa /5 | Aciertos /35 | Sin respuesta calladas /15 | Calladas con respuesta /35 |

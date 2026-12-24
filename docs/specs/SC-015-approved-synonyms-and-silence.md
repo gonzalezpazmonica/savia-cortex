@@ -19,7 +19,7 @@
 1. One list per namespace, empty at start. An entry is a group of single words that mean the same **for this person**.
 2. Only the person adds or removes, from a local surface. **No MCP tool writes the list.** As in SC-008, an assistant with a shell as the same user can get around this; that limit is declared, not solved.
 3. It widens the question only. Records, the export bundle and the relevance index do not change, so the list does not depend on where the index keeps its text.
-4. In `find`, a term of the question matches if the term or any word of its group matches, under the prefix rule of SC-009. The floor still counts **terms of the question**: a group never counts twice.
+4. In `find`, a term of the question activates a group when it equals a word of the group or, for a word of 5 characters or more, when it starts with that word's prefix (the word without its last 2 characters, never shorter than 5) and their lengths differ by at most 3; words are compared as `find` reads them, lower case and without diacritics. A term in several groups activates all of them, their words joined, each once. An added word activates no further group. The term then matches if it or any added word matches, under the prefix rule of SC-009. The floor still counts **terms of the question**: a group never counts twice.
 5. Every approval or removal makes a new list version. A removal takes effect on the next search and the word is erased from the list.
 6. A hit says which word of the list found it. `cortex_find` output is closed, so this moves it to `schema_version` `"2"`, adding `word_list_version` and, per matched term, `via`.
 7. `search` and `cortex_search` do not use the list.
@@ -33,7 +33,7 @@ The operator confirms these before anything is built. They are in Spanish becaus
 
 > Preguntas: **¿Cuánto dinero queda?**
 >
-> **No he encontrado nada que responda a eso.** He buscado: *cuánto, dinero, queda*.
+> **No he encontrado nada que responda a eso.** He buscado: *dinero, queda*.
 >
 > ¿En tus notas lo llamas de otra forma? [ Probar con otra palabra ]
 
@@ -88,6 +88,12 @@ Si algún día se prueba B otra vez, callarse nunca debe esconder los candidatos
 | W-4 | Every MCP tool, any input | The list does not change |
 | W-5 | List of namespace B | No effect on namespace A |
 | W-6 | Withdrawn record | Not returned through any word of the list |
+| W-7 | Rule 4: groups with `sede` and with `reunion`; ask `sedes`, then `reuniones` | `sedes` (word under 5 characters) does not widen; `reuniones` does |
+| W-8 | Rule 4: a word in two groups, and a third group that shares only an added word | The words of the two groups apply, each once; those of the third do not |
+| W-9 | Rule 5: remove a group whose words no record holds | The next search does not use it; the removed words are in no file of the database |
+| W-10 | Rule 6: a hit found through the list; then approve and remove | `schema_version` `"2"`, the term carries `via`, `word_list_version` changes each time |
+| W-11 | Rule 7: `search` and `cortex_search` with and without the list | Same answer |
+| W-12 | Rule 8: the 201st group, and a ninth word in a group | Both refused, list unchanged; a widened query is held to the work cap and deadline of `find` |
 
 E-1 to E-5 of SC-009 keep their thresholds, on a new question set, with the list frozen and its hash registered and pushed before the run. The list must be filled from use that happened before the questions were written; a list written from the exam questions proves nothing.
 
