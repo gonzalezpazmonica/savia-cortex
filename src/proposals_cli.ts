@@ -81,7 +81,7 @@ function run(args: Args): number {
         const listed = proposals.list(args.all ? {} : {state: 'PENDING'}, scope);
         const views = listed.map(item => proposals.show(item.proposal_id, scope));
         print({proposals: views.map(item => describe(item, target).data)},
-          () => describeList(views, id => commandFor(args, 'show', [id])));
+          () => describeList(views, id => commandFor(args, 'show', [id]), process.stdout.columns));
         return 0;
       }
       if (args.verb === 'show') {
@@ -90,7 +90,7 @@ function run(args: Args): number {
         print({proposal: described.data}, () => described.text({
           accept: commandFor(args, 'accept', [view.proposal_id, '--hash', view.payload_hash]),
           reject: commandFor(args, 'reject', [view.proposal_id]),
-        }));
+        }, process.stdout.columns));
         return 0;
       }
       if (args.verb === 'reject') {

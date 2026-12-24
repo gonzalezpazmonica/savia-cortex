@@ -19,7 +19,7 @@ test('show says in plain words what will be remembered, who proposes it, where f
   assert.equal(result.status, 0, result.stderr);
   for (const part of [/Qué pide: guardar un recuerdo nuevo/, /Lo que se va a recordar:\n  \| El invernadero/,
     /Quién lo propone: .*«fixture», en el espacio «alpha»/, /Dice llamarse «asistente de prueba 1» \(no se puede comprobar\)/,
-    /De dónde dice que sale \(no está comprobado\):\n  fixture:client, visto el 2026-12-20/, /Si dices que SÍ: Se guarda/,
+    /De dónde dice que sale \(no está comprobado\):\n  \| fixture:client, visto el 2026-12-20/, /Si dices que SÍ: Se guarda/,
     /Si dices que NO: No cambia ningún recuerdo/, /Si no haces nada: .*caduca/, new RegExp(receipt.payload_hash),
     new RegExp(`proposals accept .* ${receipt.proposal_id} --hash ${receipt.payload_hash}`), /proposals reject /]) {
     assert.match(result.stdout, part);

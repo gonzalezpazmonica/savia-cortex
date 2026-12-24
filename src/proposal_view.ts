@@ -50,7 +50,36 @@ export function explain(code: string, detail?: string): string {
 }
 
 const when = (iso: string) => `${iso.slice(0, 10)} a las ${iso.slice(11, 16)} (hora UTC)`;
-const block = (text: string) => text.split('\n').map(line => '  | ' + line).join('\n');
+
+// The margin goes on every screen line, not only after each line feed: a text padded to the width of the
+// terminal would otherwise go on at column 0. Lines are cut here, at WIDTH columns or at what a narrower
+// terminal has. From U+0300 on a character counts double and a tab as eight, so none takes more than counted.
+const WIDTH = 72;
+const MARGIN = '  | ';
+const columns = (text: string) => [...text].reduce((n, c) => n + (c === '\t' ? 8 : c.codePointAt(0)! < 0x300 ? 1 : 2), 0);
+
+function rows(line: string, room: number): string[] {
+  const out: string[] = [];
+  let row = '', used = 0;
+  const cut = () => { out.push(row); row = ''; used = 0; };
+  // A word that fits on a line of its own is not split.
+  for (const word of line.match(/[^ ]+ ?| /g) ?? []) {
+    const size = columns(word);
+    if (used + size > room && size <= room) cut();
+    for (const c of word) {
+      if (used + columns(c) > room) cut();
+      row += c;
+      used += columns(c);
+    }
+  }
+  out.push(row);
+  return out;
+}
+
+function block(text: string, screen = WIDTH) {
+  const room = Math.max(20, Math.min(WIDTH, screen || WIDTH)) - MARGIN.length;
+  return text.split('\n').flatMap(line => rows(line, room)).map(row => MARGIN + row).join('\n');
+}
 
 type Target = {version: number; text: string | null; source_ref: string; dependents: number | undefined};
 type Payload = {
@@ -107,7 +136,8 @@ export function describe(view: ProposalView, target: (id: unknown) => Target | u
     effects: pending ? effects : null,
   };
 
-  const text = (commands: Commands) => {
+  const text = (commands: Commands, screen?: number) => {
+    const quoted = (value: string) => block(value, screen);
     const out = [
       `Propuesta ${view.proposal_id}`,
       `Estado: ${STATES[view.state]}` + (view.failure_code ? ` (${REASONS[view.failure_code] ?? view.failure_code})` : ''),
@@ -117,19 +147,21 @@ export function describe(view: ProposalView, target: (id: unknown) => Target | u
       out.push('El texto propuesto ya se borró de la cola. Solo queda su huella:', `  ${view.payload_hash}`);
       return out.join('\n') + '\n';
     }
-    if (!revoke) out.push('Lo que se va a recordar:', block(shown.text!.shown));
+    if (!revoke) out.push('Lo que se va a recordar:', quoted(shown.text!.shown));
     else {
       out.push('El recuerdo que se va a olvidar:',
-        shown.text === null ? '  (su texto ya no está disponible)' : block(shown.text.shown), '',
-        'Motivo que da quien lo propone:', block(shown.reason!.shown));
+        shown.text === null ? '  (su texto ya no está disponible)' : quoted(shown.text.shown), '',
+        'Motivo que da quien lo propone:', quoted(shown.reason!.shown));
     }
-    const client = shown.client_name === null ? 'No dice cómo se llama.' :
-      `Dice llamarse «${shown.client_name}${shown.client_version === null ? '' : ' ' + shown.client_version}» (no se puede comprobar).`;
+    const client = shown.client_name === null ? '  No dice cómo se llama.' :
+      quoted(`Dice llamarse «${shown.client_name}${shown.client_version === null ? '' : ' ' + shown.client_version}» (no se puede comprobar).`);
     out.push('',
       `Quién lo propone: un asistente conectado con el permiso «${shown.principal}», en el espacio «${shown.namespace}».`,
-      `  ${client}`, '',
-      'De dónde dice que sale (no está comprobado):', `  ${shown.source_ref}, visto el ${when(shown.observed_at!)}`);
-    if (shown.record_source_ref !== null) out.push(`  El recuerdo que se retiraría venía de: ${shown.record_source_ref}`);
+      client, '',
+      'De dónde dice que sale (no está comprobado):', quoted(`${shown.source_ref}, visto el ${when(shown.observed_at!)}`));
+    if (shown.record_source_ref !== null) {
+      out.push('  El recuerdo que se retiraría venía de:', quoted(shown.record_source_ref));
+    }
     if (escaped > 0) {
       out.push('', `Atención: hay ${escaped} carácter(es) invisibles o que cambian el orden de lectura.`,
         '  Se muestran escritos como \\u{…}. Si no sabes por qué están, rechaza la propuesta.');
@@ -144,7 +176,7 @@ export function describe(view: ProposalView, target: (id: unknown) => Target | u
   return {data, text};
 }
 
-export function describeList(views: ProposalView[], show: (id: string) => string): string {
+export function describeList(views: ProposalView[], show: (id: string) => string, screen?: number): string {
   if (views.length === 0) return 'No hay propuestas pendientes.\n';
   return views.map(view => {
     const payload = view.payload as Payload | null;
@@ -153,7 +185,7 @@ export function describeList(views: ProposalView[], show: (id: string) => string
     return [
       `${view.proposal_id}: ${view.operation === 'revoke' ? 'retirar un recuerdo' : 'guardar un recuerdo'}, ` +
         `${STATES[view.state]}` + (view.state === 'PENDING' ? `, caduca el ${when(view.expires_at)}` : ''),
-      `  | ${view.operation === 'revoke' && payload ? 'Motivo: ' : ''}${start.slice(0, 80).join('')}${start.length > 80 ? '…' : ''}`,
+      block(`${view.operation === 'revoke' && payload ? 'Motivo: ' : ''}${start.slice(0, 80).join('')}${start.length > 80 ? '…' : ''}`, screen),
       `  Para verla entera: ${show(view.proposal_id)}`,
     ].join('\n');
   }).join('\n\n') + '\n';
