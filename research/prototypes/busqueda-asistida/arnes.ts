@@ -16,6 +16,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { sections } from '../../../scripts/sc009_exam.ts';
 import { Store } from '../../../src/store.ts';
+import { consumed, ledger, readGrant, SessionFailed, type Consumption, type Grant } from '../comun/permiso.ts';
 import { simulated } from './simulado.ts';
 
 export const FOLDERS = ['docs/rules/domain', 'docs/decisions'];
@@ -29,13 +30,11 @@ export type Arm = 'cortex' | 'files';
 export type Question = {id: string; idioma: 'es' | 'en'; pregunta: string; esperados: string[]};
 export type Task = {arm: Arm; question: string; files: string; scope: string; database: string; env: Record<string, string>};
 export type Call = {tool: string; bytes: number};
-export type Consumption = {tokens: number; requests: number; cost: number};
+export type { Consumption };
 export type Session = {calls: Call[]; final: string; consumption?: Consumption};
 export type Outcome = {answered: boolean; documents: string[]};
 export type Row = {id: string; arm: Arm; failed: boolean; answered: boolean; documents: string[]; calls: number; bytes: number};
-type Permit = {max_sessions: number; model: string; questions_sha256: string; corpus_revision: string; pilot?: boolean;
-  provider: string; purpose: string; expires: string; max_requests: number; max_tokens: number; currency: string;
-  max_cost: number; max_session_cost: number};
+type Permit = Grant & {questions_sha256: string; corpus_revision: string};
 
 // ---- statistics ----
 
@@ -172,28 +171,6 @@ export function readEvents(events: any[], arm: Arm): Session {
   return {calls: [...uses.values()], final: result.result, consumption};
 }
 
-/** Tokens and money as the result reports them; a request is one assistant message id. Undefined if unreported. */
-function consumed(events: any[], result: any): Consumption | undefined {
-  const count = (usage: any, names: string[]) => names.reduce((sum, name) => sum + (Number(usage?.[name]) || 0), 0);
-  const models = Object.values(result?.modelUsage ?? {});
-  const tokens = models.length ?
-    models.reduce<number>((sum, usage) => sum + count(usage,
-      ['inputTokens', 'outputTokens', 'cacheReadInputTokens', 'cacheCreationInputTokens']), 0) :
-    count(result?.usage, ['input_tokens', 'output_tokens', 'cache_read_input_tokens', 'cache_creation_input_tokens']);
-  if (!tokens) return undefined;
-  const requests = new Set(events.filter(event => event.type === 'assistant')
-    .map((event, i) => event.message?.id ?? i)).size;
-  return {tokens, requests, cost: Number(result.total_cost_usd) || 0};
-}
-
-class SessionFailed extends Error {
-  consumption?: Consumption;
-  constructor(consumption?: Consumption) {
-    super('session failed');
-    this.consumption = consumption;
-  }
-}
-
 function claude(binary: string, permit: Permit, work: string) {
   return (task: Task): Promise<Session> => new Promise((done, fail) => {
     const arm = ARMS[task.arm];
@@ -243,27 +220,10 @@ function checkSample(questions: Question[]) {
 }
 
 function readPermit(path: string, sha: string, revision: string): Permit {
-  const permit = JSON.parse(readFileSync(path, 'utf8')) as Permit;
-  const cap = permit.pilot === true ? SAMPLE.pilotSessions : SAMPLE.maxSessions;
-  if (!Number.isInteger(permit.max_sessions) || permit.max_sessions < 1 || permit.max_sessions > cap) {
-    throw new Error(`BLOCKED: permit needs max_sessions from 1 to ${cap}`);
-  }
-  if (typeof permit.model !== 'string' || !permit.model) throw new Error('BLOCKED: permit names no model');
-  if (permit.questions_sha256 !== sha) throw new Error('BLOCKED: the permit is for another question file');
-  if (permit.corpus_revision !== revision) throw new Error('BLOCKED: the permit is for another corpus revision');
-  for (const name of ['provider', 'purpose'] as const) {
-    if (typeof permit[name] !== 'string' || !permit[name]) throw new Error(`BLOCKED: permit names no ${name}`);
-  }
-  if (!(Date.parse(permit.expires) > Date.now())) throw new Error('BLOCKED: permit expired, or with no date in expires');
-  for (const name of ['max_tokens', 'max_requests'] as const) {
-    if (!Number.isInteger(permit[name]) || permit[name] < 1) throw new Error(`BLOCKED: permit needs ${name}`);
-  }
-  // `claude` reports money in USD, so no other currency can be counted.
-  if (permit.currency !== 'USD') throw new Error('BLOCKED: permit needs currency "USD"');
-  if (!(permit.max_session_cost > 0 && permit.max_cost >= permit.max_session_cost)) {
-    throw new Error('BLOCKED: permit needs max_cost, and max_session_cost no greater than it');
-  }
-  return permit;
+  return readGrant<Permit>(path, {full: SAMPLE.maxSessions, pilot: SAMPLE.pilotSessions}, permit => {
+    if (permit.questions_sha256 !== sha) throw new Error('BLOCKED: the permit is for another question file');
+    if (permit.corpus_revision !== revision) throw new Error('BLOCKED: the permit is for another corpus revision');
+  });
 }
 
 export async function run(args: string[]) {
@@ -305,50 +265,7 @@ export async function run(args: string[]) {
   const rows: Row[] = existsSync(sessionsPath) ?
     readFileSync(sessionsPath, 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line) as Row) : [];
 
-  // Counted beside the permit and in --out: a copy of the permit under another name shares the second.
-  const ledgers = permitPath ? [`${permitPath}.used`, join(out, 'sessions.used')] : [];
-  const locks: string[] = [];
-  const unlock = () => locks.forEach(path => rmSync(path, {force: true}));
-  try {
-    for (const path of permitPath ? [`${permitPath}.lock`, join(out, 'run.lock')] : []) {
-      writeFileSync(path, '', {flag: 'wx'}); // one run per permit, and per --out, at a time
-      locks.push(path);
-    }
-  } catch (error) {
-    unlock();
-    throw error;
-  }
-  // A line `S <question> <arm>` before each session and `C <tokens> <requests> <cost>` after it.
-  const lines = (ledger: string, tag: string) => existsSync(ledger) ?
-    readFileSync(ledger, 'utf8').split('\n').filter(line => line.startsWith(`${tag} `)) : [];
-  const used = () => Math.max(0, ...ledgers.map(ledger => lines(ledger, 'S').length));
-  const append = (line: string) => ledgers.forEach(ledger => appendFileSync(ledger, line));
-  // A session that reported nothing (it died, or the run was killed) is charged its whole share of the caps.
-  const share = (): Consumption => ({tokens: Math.ceil(permit!.max_tokens / permit!.max_sessions),
-    requests: Math.ceil(permit!.max_requests / permit!.max_sessions), cost: permit!.max_session_cost});
-  const add = (all: Consumption[]) => all.reduce((sum, one) => ({tokens: sum.tokens + one.tokens,
-    requests: sum.requests + one.requests, cost: sum.cost + one.cost}), {tokens: 0, requests: 0, cost: 0});
-  const spentIn = (ledger: string) => {
-    const known = lines(ledger, 'C').map(line => line.split(' ').slice(1).map(Number))
-      .map(([tokens, requests, cost]) => ({tokens, requests, cost}));
-    return add([...known, ...Array.from({length: Math.max(0, lines(ledger, 'S').length - known.length)}, share)]);
-  };
-  // The larger of the two ledgers, measure by measure.
-  const spent = (): Consumption => {
-    const all = ledgers.map(spentIn);
-    const most = (name: keyof Consumption) => Math.max(0, ...all.map(one => one[name]));
-    return {tokens: most('tokens'), requests: most('requests'), cost: most('cost')};
-  };
-  const charge = (consumption = share()) =>
-    append(`C ${consumption.tokens} ${consumption.requests} ${consumption.cost}\n`);
-  // Tokens and requests are only known afterwards: the last session may pass them. Money is never started
-  // without room for a whole session.
-  const exhausted = () => {
-    const total = spent();
-    return used() >= permit!.max_sessions || Date.now() >= Date.parse(permit!.expires) ||
-      total.tokens >= permit!.max_tokens || total.requests >= permit!.max_requests ||
-      total.cost + permit!.max_session_cost > permit!.max_cost;
-  };
+  const count = ledger(permitPath, out, permit);
 
   const work = mkdtempSync(join(tmpdir(), 'cortex-busqueda-asistida-'));
   const previous = process.env.CORTEX_STATE_DIR;
@@ -402,13 +319,11 @@ export async function run(args: string[]) {
         let row: Row | undefined;
         let technical = false;
         for (let attempt = 0; attempt < 2; attempt++) {
-          if (permit) {
-            if (exhausted()) { stopped = 'cap'; break; }
-            append(`S ${q.id} ${arm}\n`);
-          }
+          if (count.exhausted()) { stopped = 'cap'; break; }
+          count.start(`${q.id} ${arm}`);
           try {
             const session: Session = await assistant({arm, question: q.pregunta, files, scope, database, env});
-            if (permit) charge(session.consumption);
+            count.charge(session.consumption);
             const answer = parseFinal(session.final, files);
             row = {id: q.id, arm, failed: !answer, answered: answer?.answered ?? false,
               documents: answer?.documents ?? [], calls: session.calls.length,
@@ -417,7 +332,7 @@ export async function run(args: string[]) {
             break;
           } catch (error) {
             if (!(error instanceof SessionFailed)) throw error;
-            if (permit) charge(error.consumption);
+            count.charge(error.consumption);
             row = {id: q.id, arm, failed: true, answered: false, documents: [], calls: 0, bytes: 0};
             technical = true;
           }
@@ -440,7 +355,7 @@ export async function run(args: string[]) {
     const complete = rows.length === 2 * questions.length;
     const report = {
       ...JSON.parse(header), simulated: isSimulated, pilot: permit?.pilot === true, complete, stopped,
-      sessions_used: used(), ...(permit ? {consumption: spent()} : {}), find_alone: measures(questions, findRows),
+      sessions_used: count.used(), ...(permit ? {consumption: count.spent()} : {}), find_alone: measures(questions, findRows),
       ...(complete ? {cortex: measures(questions, of('cortex')), files: measures(questions, of('files'))} : {}),
       // A verdict only for a whole, real, registered run.
       verdict: complete && permit && !permit.pilot ? verdict(questions, of('cortex'), of('files')) : null,
@@ -451,7 +366,7 @@ export async function run(args: string[]) {
   } finally {
     if (previous === undefined) delete process.env.CORTEX_STATE_DIR;
     else process.env.CORTEX_STATE_DIR = previous;
-    unlock();
+    count.unlock();
     rmSync(work, {recursive: true, force: true});
   }
 }
