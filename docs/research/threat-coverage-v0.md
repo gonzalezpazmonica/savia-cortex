@@ -45,6 +45,8 @@
 
 > Update 2026-12-08: the CLI `busy_timeout` is now `BUSY_TIMEOUT_MS` = 10 000 ms (`src/store.ts:22`); the read-only MCP server keeps `READ_BUSY_TIMEOUT_MS` = 3 000 ms (`:25`). The `src/store.ts:86` and `busy_timeout 3000` references in T10 and in the TC-4 mutation M6 below describe the report as dated, not the current code.
 
+> Update 2026-12-24: since SC-012, `src/phone.ts` imports `node:http`, `node:https` and `node:net` to listen (off unless started), and `src/phone_page/app.js` asks that same server. The T6, C8 and C9 rows describe the tree as dated.
+
 ## Baseline controls to specify and verify
 
 | # | Control | Status | Code in main | Tests |
@@ -63,6 +65,8 @@
 | C12 | Backup integrity and restore | **implemented** for accidental damage | Per-record hashes and manifest digest checked before any write; empty target required (`src/store.ts:220-247`) | `tests/reference.test.ts:55-69` (main); #18 (whole file); #19 `search_export.test.ts:160-187`. See DECISION D3 |
 | C13 | Independent evaluation | **out of v0.1** | — | — |
 | C14 | Human authorization bound to an exact candidate hash | **out of v0.1** | No approval or candidate code | — |
+
+> Update 2026-12-24: C1 counts the CLI of the base commit. The CLI now has seven operations (`observe`, `search`, `revoke`, `export`, `restore`, `batch`, `status`; `src/cli.ts`) and the `proposals` commands `list`, `show`, `accept` and `reject` (`src/proposals_cli.ts`), with usage and exit 2 for anything else. Statuses and line numbers in the matrix still describe the report as dated, not the current code.
 
 ## New tests and the mutations they kill
 

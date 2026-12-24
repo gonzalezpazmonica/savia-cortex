@@ -187,3 +187,8 @@ test('the browser check waits once for the foreign page', () => {
     .filter((l) => /(for|while) \(.*document\.title'\) === 'ajena'/.test(l));
   assert.equal(waits.length, 1, waits.join('\n'));
 });
+
+test('the address rule names the demo as the exception to loopback for tests only', () => {
+  const address = block(spec, '### The address');
+  assert.match(address, /Loopback is accepted only by the tests and by the \[demo\]\(\.\.\/guides\/phone-demo\.md\)/);
+});

@@ -235,9 +235,12 @@ async function decide(item, action) {
     busy = false;
     if (!error.code) return confirmStep(item, action, WORDS[action].unknown);
     if (turnedAway(error.code)) return;
-    if (!["CHANGED", "NOT_PENDING", "NOT_FOUND"].includes(error.code))
+    // Not a refusal of the proposal: the same press can work a little later.
+    if (["TOO_MANY", "BAD_NONCE", "NO_SESSION"].includes(error.code))
       return confirmStep(item, action, "Ahora no se ha podido. Espera un momento y vuelve a pulsar.");
-    const why = error.code === "CHANGED" ? "El texto ha cambiado desde que lo viste." : "Esta propuesta ya no está por revisar.";
+    const why = error.code === "CHANGED" ? "El texto ha cambiado desde que lo viste." :
+      error.code === "NOT_PENDING" || error.code === "NOT_FOUND" ? "Esta propuesta ya no está por revisar." :
+      "El ordenador no ha aceptado la petición.";
     show("No se ha hecho nada", [el("p", null, why)], [button("Ver lo que hay", () => load(true))]);
     say("No se ha hecho nada. " + why);
     return;

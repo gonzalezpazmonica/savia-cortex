@@ -168,7 +168,8 @@ function inventedProposals() {
   return {
     pending() {
       const {id, payload, proposed_at, expires_at} = current;
-      return current.decided ? [] : [{id, payload, proposed_at, expires_at}];
+      // Pending is what still has its text: a decision that did not erase it would show here.
+      return payload === null ? [] : [{id, payload, proposed_at, expires_at}];
     },
     judge(id: string, action: Action, hash: string) {
       const done = action === 'approve' ? 'saved' : 'discarded';
