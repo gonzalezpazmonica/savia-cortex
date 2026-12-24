@@ -32,12 +32,27 @@ test('the spec gives the numbers in force beside the ones it was approved with, 
   assert.match(rules, /\(\.\.\/research\/sc009-development\.md\)/);
 });
 
-test('the contract and the spec declare that edits of the index table itself are not noticed', () => {
+test('the contract and the spec say what is compared with the records and what is not', () => {
   for (const text of [contract(), section(spec, '## Declared limits')]) {
-    assert.match(text, /edited from outside/);
-    assert.match(text, /fewer records/);
-    assert.match(text, /`UNAVAILABLE`[^.]*writable open does not repair/);
+    assert.match(text, /compares? (the rows of )?the index with the records/);
+    assert.match(text, /`_data`, `_idx` and `_docsize`[^.]*not compared/);
   }
+});
+
+test('the floor by document is marked as a proposal, beside the approved rule', () => {
+  const text = section(spec, '## Proposed amendments, not approved');
+  assert.match(text, /PROPOSED/);
+  assert.match(text, /same `source_ref`/);
+  assert.ok(text.includes(`${RULES.floorOwn === 2 ? 'two' : RULES.floorOwn} of its own`), 'own terms in force');
+  assert.match(contract(), /same `source_ref`/);
+  assert.match(contract(), /PROPOSED/);
+});
+
+test('the work after the exam publishes both halves and claims no acceptance', () => {
+  const text = read('docs/research/sc009-after-exam.md');
+  assert.match(text, /Nothing here is acceptance evidence/);
+  assert.match(text, /\| tune \|/);
+  assert.match(text, /\| check \|/);
 });
 
 test('the exam report says what attests that the registration came before the run', () => {
