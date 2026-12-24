@@ -59,10 +59,18 @@ export class SessionFailed extends Error {
 const NUMBER = String.raw`\d+(?:\.\d+)?(?:e[+-]?\d+)?`;
 const ENTRY = new RegExp(`^(?:S \\S.*|C ${NUMBER} ${NUMBER} ${NUMBER})$`);
 
-/** The lines of a ledger; none if there is no file. A damaged one blocks: what it spent is not known. */
+/**
+ * The lines of a ledger; none if there is no file. A damaged one blocks: what it spent is not known. A file
+ * is born with its first `S` line, so one with no bytes was cut to nothing.
+ *
+ * The limit of this control: it detects accidental damage that shows in the file. It does not detect that
+ * both ledgers were deleted, or that both lost whole lines at their end.
+ */
 function entries(file: string): string[] {
   if (!existsSync(file)) return [];
-  const all = readFileSync(file, 'utf8').split('\n');
+  const text = readFileSync(file, 'utf8');
+  if (!text) throw new Error(`BLOCKED: damaged ledger ${file}, empty`);
+  const all = text.split('\n');
   // Every write ends its line, so anything after the last newline was cut short.
   const cut = all.pop() !== '';
   let open = 0; // sessions started and not yet charged
