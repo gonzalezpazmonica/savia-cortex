@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs';
 import { warnBackup } from './backup_warning.ts';
 import { BatchError, parseBatch, runBatch } from './batch.ts';
+import { WithdrawnBefore } from './errors.ts';
 import { isExpired, loadIdentity } from './identity.ts';
 import { ProposalStore, refuseMainDatabase } from './proposal_store.ts';
 import { runProposals } from './proposals_cli.ts';
@@ -29,6 +30,19 @@ function restoreWaitFromEnv(): number | undefined {
   return Number(raw);
 }
 
+// SC-014: the named options of the commands that store text. Skipping the check is for one command; `--keep`
+// answers a `restore` that stopped. Undefined for anything else.
+function answerFlags(command: string | undefined, flags: string[]) {
+  const keep: string[] = [];
+  let skip = false;
+  for (let i = 0; i < flags.length; i++) {
+    if (flags[i] === '--skip-withdrawal-check' && !skip && ['observe', 'batch', 'restore'].includes(command!)) skip = true;
+    else if (flags[i] === '--keep' && command === 'restore' && flags[i + 1]) keep.push(flags[++i]);
+    else return undefined;
+  }
+  return {skipWithdrawalCheck: skip, keep};
+}
+
 async function main() {
   process.umask(0o077);
   const args = process.argv.slice(2);
@@ -36,9 +50,10 @@ async function main() {
   if (args[0] === 'proposals') return runProposals(args.slice(1));
   // SC-012: the phone page takes no scope file or database, and only this command loads it.
   if (args[0] === 'phone') return (await import('./phone.ts')).phoneCommand(args.slice(1));
-  const [operation, configPath, databasePath] = args;
+  const [operation, configPath, databasePath, ...flags] = args;
   const command = operations.find(value => value === operation);
-  if (args.length !== 3 || !command || !configPath || !databasePath) {
+  const answers = answerFlags(command, flags);
+  if (!command || !configPath || !databasePath || !answers) {
     process.stderr.write('Usage: cortex <observe|search|revoke|export|restore|batch|status> <scope.json> <database>\n');
     process.exitCode = 2;
     return;
@@ -62,9 +77,19 @@ async function main() {
   try {
     // status only reads, and must not create a database that is not there.
     const store = new Store(databasePath, command === 'status', undefined, undefined,
-      {exclusive: command === 'restore', restoreWaitMs: restoreWaitFromEnv()});
+      {exclusive: command === 'restore', restoreWaitMs: restoreWaitFromEnv(), ...answers});
     try {
-      const reply = command === 'batch' ? runBatch(store, scope, batch!) : store.execute(scope, command, input);
+      let reply, done = false;
+      try {
+        reply = command === 'batch' ? runBatch(store, scope, batch!) : store.execute(scope, command, input);
+        done = true;
+      } finally {
+        // Also when the command is refused: an older database is said (SC-014 rule 8). A damaged ledger is
+        // not repeated there: a refusal is one line, and the one it causes already says it.
+        for (const warning of store.warnings) {
+          if (done || warning.warning !== 'WITHDRAWAL_LEDGER_DAMAGED') process.stderr.write(JSON.stringify(warning) + '\n');
+        }
+      }
       process.stdout.write(JSON.stringify(reply) + '\n');
       if (store.mirrorLinked) process.stderr.write(JSON.stringify({warning: 'WITHDRAWAL_MIRROR_NOT_WRITTEN'}) + '\n');
       if (command === 'observe') warnBackup(store, scope);
@@ -94,7 +119,9 @@ main().catch(error => {
     error instanceof SyntaxError || error instanceof TypeError ? 'INVALID_INPUT' : 'UNAVAILABLE';
   const detail = error instanceof CortexError ? error.detail : undefined;
   // SC-010: which item of a batch failed, or which limit; never its text or its key.
-  const context = error instanceof BatchError ? error.context : {};
+  // SC-014: which withdrawn records held the text; never the text.
+  const context = error instanceof BatchError ? error.context :
+    error instanceof WithdrawnBefore ? {record_ids: error.recordIds} : {};
   process.stderr.write(JSON.stringify({error: code, ...(detail === undefined ? {} : {detail}), ...context}) + '\n');
   // Opt-in: the original cause is otherwise lost behind the generic code, which made an
   // intermittent CI failure undiagnosable. Never on by default.

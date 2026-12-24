@@ -128,8 +128,8 @@ test('the caveat of the error holds: a file copy made before a withdrawal still 
   const {store, path} = seeded(t, rows(1, 'withdrawn later'));
   const copy = path + '.copy';
   copyFileSync(path, copy);
-  store.execute(scope, 'revoke', {record_id: 'r00000', expected_version: 1, reason: 'fixture', idempotency_key: 'w'});
   copyFileSync(path + '.withdrawn', copy + '.withdrawn');
+  store.execute(scope, 'revoke', {record_id: 'r00000', expected_version: 1, reason: 'fixture', idempotency_key: 'w'});
   const restored = new Store(copy);
   t.after(() => restored.close());
   assert.equal((restored.execute(scope, 'get', {record_id: 'r00000'}) as {text: string}).text, 'withdrawn later');
