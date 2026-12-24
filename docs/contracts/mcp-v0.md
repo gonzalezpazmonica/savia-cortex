@@ -4,22 +4,26 @@
 
 ## Transport and boundary
 
-The first transport is stdio, launched explicitly by the local owner. Standard output is reserved for protocol messages. Remote HTTP, multi-user identity and public exposure are out of scope until a separate authentication, TLS, authorization and threat contract is approved. The [phone page demo](../guides/phone-demo.md) is not an MCP transport and listens on loopback only.
+The first transport is stdio, launched explicitly by the local owner. Standard output is reserved for protocol messages. Remote HTTP, multi-user identity and public exposure are out of scope until a separate authentication, TLS, authorization and threat contract is approved. The phone page demos ([plain](../guides/phone-demo.md), [HTTPS with pairing](../guides/phone-vpn.md)) are not an MCP transport and give no access to memory.
 
 ## Disconnect
 
 A disconnect is end of input on stdin or a failed write to stdout, for example when the client exits. The server then stops accepting requests, drops responses still in flight and the calls still queued (they are not run; a store read already running finishes first), closes the store and exits with status 0 within **2000 ms**. It records `{"event":"SHUTDOWN","store":"closed"}` on stderr. If shutdown stalls, the server forces exit with status 1 and `SHUTDOWN_DEADLINE` at 1500 ms. The read-only preview has no work to checkpoint. Future write tools must checkpoint or roll back within the same deadline.
 
+**Exception while the database is locked.** A store read that meets another process's `COMMIT` waits up to 5 s for the lock, and nothing else runs in the server meanwhile, the forced exit included. The 2000 ms are then not met: a disconnect 0.3 s into such a wait was answered by an exit 4.9 s later, with status 0 and the store closed (one measurement, 2026-12-24). The operator accepted this exception on 2026-12-24 ([receipt](receipts/SC-009-provisional.md)).
+
 ## Call limits and cancellation
 
-Two per-call limits bound `cortex_search`. Both are read once at startup from the environment, and a malformed or out-of-range value makes the server exit with `INVALID_INPUT` (no silent default).
+The server is single-threaded and a read waits up to 5 s for another process's lock, which it holds while it writes a `COMMIT`; during that wait the server answers nothing, and past it the call fails with `UNAVAILABLE`.
+
+Two per-call limits bound `cortex_search` and [`cortex_find`](#cortex_find). Both are read once at startup from the environment, and a malformed or out-of-range value makes the server exit with `INVALID_INPUT` (no silent default).
 
 | Variable | Default | Range | Meaning |
 |---|---|---|---|
 | `CORTEX_MCP_DEADLINE_MS` | 5000 | 1 to 60000 | Longest time the store may spend on one call |
 | `CORTEX_MCP_WORK_CAP` | 100000 | 1 to 1000000 | Most rows one search may examine (index candidates, or the namespace rows when it is scanned) |
 
-When a limit is hit the answer is a tool result `{"isError": true, "content": [{"type": "text", "text": "WORK_CAP_EXCEEDED"}]}` or `... "DEADLINE_EXCEEDED"`, with no `structuredContent`, so a refused search cannot be mistaken for a complete or partial one. The work cap is checked before the scan. The deadline is checked after the statement returns: the store handle is synchronous, so a running SQLite statement is **not** interrupted, and a result that arrives late is dropped whole. Diagnostics on stderr carry the code only.
+When a limit is hit the answer is a tool result `{"isError": true, "content": [{"type": "text", "text": "WORK_CAP_EXCEEDED"}]}` or `... "DEADLINE_EXCEEDED"`, with no `structuredContent`, so a refused search cannot be mistaken for a complete or partial one. The work cap is checked before the scan. The deadline is checked after the statement returns (`cortex_find` also checks it between statements and at every row it compares or walks): the store handle is synchronous, so a running SQLite statement is **not** interrupted, and a result that arrives late is dropped whole. Diagnostics on stderr carry the code only.
 
 `notifications/cancelled` is honored between requests. A request cancelled before the server starts it (its notification arrives in the same input chunk, or before the handler runs) gets no response and no store read; stderr records `{"event":"CANCELLED_BEFORE_SERVE"}`. A cancel for a running, finished, unknown or already cancelled request is ignored and never produces a second response or an error frame. Nothing else is cancellable: `cortex_job_status` and `cortex_job_cancel` are not built.
 
@@ -31,6 +35,7 @@ A server launched with a proposal store also publishes `cortex_propose_observe` 
 
 - `cortex_status`: version and redacted health.
 - `cortex_search`: scoped search with bounded query, time and result limit.
+- `cortex_find`: rank records by the words they share with a question (built, see [cortex_find](#cortex_find)).
 - `cortex_get`: read authorized objects by stable identifier (built, see [cortex_get](#cortex_get)).
 - `cortex_context`: build a bounded, versioned view; no implicit write.
 - `cortex_explain`: show evidence, dependencies, conflicts and uncertainty.
@@ -72,6 +77,41 @@ The set is closed. These are all the codes the server emits, for tool calls and 
 Nothing is reserved in `"1"`. `NOT_FOUND` was reserved in the first version of this table (slice S3) and is emitted since slice S4.
 
 A frame over the transport buffer is a transport limit, not a tool error: the SDK reports a protocol error, the server logs `MCP_PROTOCOL_ERROR` on stderr and answers no tool result. A replayed write needs a write tool and is out of the read-side grant. The table is checked against `src/mcp_schema.ts` by `tests/mcp_error_table.test.ts`, which reaches every row through the wire.
+
+## cortex_find
+
+`cortex_find` is the relevance search of [SC-009](../specs/SC-009-relevance-search.md), born at schema version `"1"`. It is a new tool beside `cortex_search`, whose matching, order, schemas and errors do not change. A client that lists allowed tools has to add it.
+
+It is **PROVISIONAL, not accepted** ([decision of 2026-12-24](receipts/SC-009-provisional.md)), and `cortex_search` stays the default. It [failed its acceptance exam](../research/sc009-exam.md) on 2026-12-24 (E-1, E-3 and E-5 for Spanish). The [last measurement](../research/sc009-after-exam.md) used questions already used to work on it, so it is not acceptance evidence:
+
+| Measure | Result |
+|---|---|
+| E-1, an accepted document in the first five | 28 of 45 (62 %, threshold 70 %) |
+| E-3, no hits for a question with no answer | 4 of 12 (33 %, threshold 60 %) |
+| E-5, E-1 in Spanish alone | 17 of 32 (53 %, threshold 60 %) |
+
+The shapes below describe what it does, with no claim about how well it finds.
+
+Input, closed and both required: `query` (same bounds as for `cortex_search`) and `limit` (1 to 50). More than 16 searched terms is `INVALID_INPUT`, refused before any store read. No query character is read as FTS5 syntax.
+
+Output, in the envelope, `data`, closed, all required:
+
+| Field | Content |
+|---|---|
+| `outcome` | `matches`, `nothing_relevant` or `no_searchable_terms` |
+| `terms` | Query terms searched: lowercase, without diacritics, no repeats |
+| `ignored_terms` | Terms dropped as stopwords (Spanish and English) or single characters |
+| `required_matches` | Distinct terms needed to pass the floor: 0 with no terms, 1 with up to three, else `max(2, ceil(n / 3))`. They are counted over the records with the same `source_ref`, and each hit holds at least two of them itself (one when 1 is needed) |
+| `hits` | `record_id`, `version`, `source_ref`, `observed_at`, `matched_terms` (each `{term, fields}`, `fields` being `title`, `body` or both). Empty unless `outcome` is `matches` |
+| `truncated` | More records reach the floor than `limit` |
+
+The floor counted over the records with the same `source_ref` is an [amendment approved on 2026-12-24](../specs/SC-009-relevance-search.md#amendments-approved-on-2026-12-24) of the original rule.
+
+A term of five or more characters matches words starting with its first `max(5, length - 2)` characters; shorter terms match whole words. The title is the first non-blank line of the text, without leading `#`, together with `source_ref`; the body is the rest. Order is bm25 (title 4, body 1), then `recorded_at DESC, id ASC`, over the records of the namespace that are visible. No score is exposed and `matched_terms` repeats words of the query only.
+
+Both call limits apply. The work cap counts every record matching any term, before the floor; the deadline covers the whole call. The answers are `WORK_CAP_EXCEEDED` and `DEADLINE_EXCEEDED`, never a partial list. The server is read-only, so when the relevance index is missing or out of step it answers `UNAVAILABLE` until a writable open rebuilds it; it never falls back to literal matching.
+
+Out of step means that `records` or `claim_refs` changed, or the index or what watches them is missing. Edits of the index table (`rel_ns_<id>`) leave no such mark, so `find` compares the rows of the index with the records before answering, once per state of the file. If they differ the server answers `UNAVAILABLE` until a command-line `find` or a rebuild repairs it. The FTS5 tables `_data`, `_idx` and `_docsize` are not compared. The comparison counts against the deadline and resumes where it stopped: on a large base the first calls after a write can answer `DEADLINE_EXCEEDED` ([measured times](../research/sc009-after-exam.md#deadline-and-tampered-index)).
 
 ## cortex_get
 

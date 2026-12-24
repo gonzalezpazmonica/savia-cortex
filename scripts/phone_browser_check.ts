@@ -1,14 +1,20 @@
-// Drives scenes 1 and 2 of SC-012 in a real headless Chromium at phone size, with touch taps, in
-// light and dark, and reads each screen back from the accessibility tree. Not part of `npm test`:
-// it needs a Chromium that the project does not install. No dependencies.
+// Drives SC-012 in a real headless Chromium at phone size, with touch taps, and reads each screen
+// back from the accessibility tree: scenes 1 and 2 on the plain demo, then pairing, deciding and
+// revoking over HTTPS on a second loopback address (127.0.0.2), so nothing is opened on the network.
+// Not part of `npm test`: it needs a Chromium that the project does not install. No dependencies.
 //
 //   node --experimental-strip-types scripts/phone_browser_check.ts <chrome binary> <output directory>
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
+import { createHash, X509Certificate } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:https';
+import { connect } from 'node:net';
 import { join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { startPhone } from '../src/phone.ts';
+import { fileURLToPath } from 'node:url';
+import { startPairedPhone, startPhone } from '../src/phone.ts';
+import { PhoneState } from '../src/phone_state.ts';
 
 const [binary, out] = process.argv.slice(2);
 if (!binary || !out) {
@@ -16,15 +22,31 @@ if (!binary || !out) {
   process.exit(2);
 }
 mkdirSync(out, {recursive: true});
-const profile = mkdtempSync(join(resolve(out), 'profile-'));
-// --no-sandbox as Playwright does by default: the browser only ever loads our own page on loopback.
-const chrome = spawn(binary, ['--headless', '--no-sandbox', '--remote-debugging-port=0', `--user-data-dir=${profile}`,
-  '--no-first-run', '--disable-background-networking', 'about:blank'], {stdio: ['ignore', 'ignore', 'pipe']});
-let chromeSaid = '';
-chrome.stderr!.on('data', chunk => { chromeSaid = (chromeSaid + chunk).slice(-4000); });
-const gone = new Promise(done => chrome.once('exit', done));
+type Chrome = {socket: WebSocket; close: () => Promise<void>};
 
-async function target(): Promise<string> {
+async function launch(flags: string[] = []): Promise<Chrome> {
+  const profile = mkdtempSync(join(resolve(out), 'profile-'));
+  // --no-sandbox as Playwright does by default: the browser only ever loads our own pages on loopback.
+  const chrome = spawn(binary, ['--headless', '--no-sandbox', '--remote-debugging-port=0', `--user-data-dir=${profile}`,
+    '--no-first-run', '--disable-background-networking', '--no-proxy-server', ...flags, 'about:blank'],
+  {stdio: ['ignore', 'ignore', 'pipe']});
+  let said = '';
+  chrome.stderr!.on('data', chunk => { said = (said + chunk).slice(-4000); });
+  const gone = new Promise(done => chrome.once('exit', done));
+  const close = async () => {
+    chrome.kill();
+    await gone;
+    // Its child processes may still be writing into the profile after it has gone: try again, so that
+    // the cleanup, run in a `finally`, does not fail the check or hide the error that did.
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return rmSync(profile, {recursive: true, force: true});
+      } catch (error) {
+        if (attempt === 50) throw error;
+        await sleep(100);
+      }
+    }
+  };
   const file = join(profile, 'DevToolsActivePort');
   for (let i = 0; i < 200; i++) {
     if (existsSync(file)) {
@@ -32,40 +54,52 @@ async function target(): Promise<string> {
       const pages = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json() as
         Array<{type: string; webSocketDebuggerUrl: string}>;
       const page = pages.find(candidate => candidate.type === 'page');
-      if (page) return page.webSocketDebuggerUrl;
+      if (page) {
+        const socket = new WebSocket(page.webSocketDebuggerUrl);
+        await new Promise((done, reject) => { socket.onopen = done; socket.onerror = reject; });
+        return {socket, close: async () => { socket.close(); await close(); }};
+      }
     }
     await sleep(50);
   }
-  throw new Error(`Chromium did not start: ${chromeSaid}`);
+  await close();
+  throw new Error(`Chromium did not start: ${said}`);
 }
 
 const report: string[] = [];
 const problems: string[] = [];
 
-async function run(scheme: 'light' | 'dark', socket: WebSocket) {
+// One tab seen through the debugging protocol, set up as a phone.
+async function phoneTab(scheme: 'light' | 'dark', socket: WebSocket, expected: RegExp[] = []) {
   let id = 0;
+  const answers: Array<{request: string; status: number}> = [];
+  const asked = new Map<string, string>();
   const waiting = new Map<number, (message: any) => void>();
   socket.onmessage = event => {
     const message = JSON.parse(String(event.data));
     if (message.id) waiting.get(message.id)?.(message);
+    // The status of every answer, also of those the browser then hides from the page that asked.
+    else if (message.method === 'Network.requestWillBeSent') asked.set(message.params.requestId, message.params.request.url);
+    else if (message.method === 'Network.responseReceivedExtraInfo') {
+      answers.push({request: message.params.requestId, status: message.params.statusCode});
+    }
     else if (message.method === 'Runtime.exceptionThrown') problems.push(JSON.stringify(message.params.exceptionDetails));
-    else if (message.method === 'Log.entryAdded' && message.params.entry.level === 'error') problems.push(message.params.entry.text);
+    else if (message.method === 'Log.entryAdded' && message.params.entry.level === 'error' &&
+      !expected.some(pattern => pattern.test(message.params.entry.text))) problems.push(message.params.entry.text);
   };
   const cdp = (method: string, params: object = {}) => new Promise<any>((done, reject) => {
     waiting.set(++id, message => message.error ? reject(new Error(`${method}: ${message.error.message}`)) : done(message.result));
     socket.send(JSON.stringify({id, method, params}));
   });
   const evaluate = async (expression: string) =>
-    (await cdp('Runtime.evaluate', {expression, returnByValue: true})).result.value;
+    (await cdp('Runtime.evaluate', {expression, returnByValue: true, awaitPromise: true})).result.value;
 
-  const server = await startPhone({port: 0});
-  try {
-    for (const domain of ['Page', 'Runtime', 'Log', 'Accessibility']) await cdp(`${domain}.enable`);
-    await cdp('Page.setFontSizes', {fontSizes: {standard: 16}});
-    await cdp('Emulation.setDeviceMetricsOverride', {width: 360, height: 740, deviceScaleFactor: 2, mobile: true});
-    await cdp('Emulation.setTouchEmulationEnabled', {enabled: true});
-    await cdp('Emulation.setEmulatedMedia', {features: [{name: 'prefers-color-scheme', value: scheme}]});
-    await cdp('Page.navigate', {url: server.origin});
+  for (const domain of ['Page', 'Runtime', 'Log', 'Accessibility', 'Network']) await cdp(`${domain}.enable`);
+  await cdp('Page.setFontSizes', {fontSizes: {standard: 16}});
+  await cdp('Emulation.setDeviceMetricsOverride', {width: 360, height: 740, deviceScaleFactor: 2, mobile: true});
+  await cdp('Emulation.setTouchEmulationEnabled', {enabled: true});
+  await cdp('Emulation.setEmulatedMedia', {features: [{name: 'prefers-color-scheme', value: scheme}]});
+  {
 
     const shows = async (text: string) => {
       for (let i = 0; i < 200; i++) {
@@ -87,6 +121,11 @@ async function run(scheme: 'light' | 'dark', socket: WebSocket) {
       if (!point) throw new Error(`no button «${label}»`);
       await cdp('Input.dispatchTouchEvent', {type: 'touchStart', touchPoints: [point]});
       await cdp('Input.dispatchTouchEvent', {type: 'touchEnd', touchPoints: []});
+    };
+    // A finger on the field, then the text as the keyboard would give it, replacing what was there.
+    const type = async (field: string, text: string) => {
+      await evaluate(`(() => { const input = document.querySelector('input[name=${field}]'); input.focus(); input.select(); })()`);
+      await cdp('Input.insertText', {text});
     };
     // Checks what is painted, saves a picture and writes what a screen reader would be given.
     const screen = async (name: string) => {
@@ -128,6 +167,17 @@ async function run(scheme: 'light' | 'dark', socket: WebSocket) {
       writeFileSync(join(out, `${scheme}-${name}.png`), Buffer.from(data, 'base64'));
     };
 
+    // Looked up when read: the browser may report the answer before the address it asked for.
+    const answered = () => answers.map(answer => ({url: asked.get(answer.request) ?? '', status: answer.status}));
+    return {cdp, evaluate, shows, tap, type, screen, answered};
+  }
+}
+
+async function demo(scheme: 'light' | 'dark', socket: WebSocket) {
+  const {cdp, shows, tap, screen} = await phoneTab(scheme, socket);
+  const server = await startPhone({port: 0});
+  try {
+    await cdp('Page.navigate', {url: server.origin});
     await shows('1 por revisar');
     await screen('01-lista');
     await tap('La reunión');
@@ -167,19 +217,182 @@ async function run(scheme: 'light' | 'dark', socket: WebSocket) {
   }
 }
 
-try {
-  const url = await target();
-  for (const scheme of ['light', 'dark'] as const) {
-    const socket = new WebSocket(url);
-    await new Promise((done, reject) => { socket.onopen = done; socket.onerror = reject; });
-    await run(scheme, socket);
-    socket.close();
-  }
-  assert.deepEqual(problems, [], 'errors in the browser console');
-  writeFileSync(join(out, 'accessibility-tree.txt'), report.join('\n') + '\n');
-  process.stdout.write(`Scenes 1 and 2 passed in light and dark. Pictures and accessibility tree in ${out}\n`);
-} finally {
-  chrome.kill();
-  await gone;
-  rmSync(profile, {recursive: true, force: true, maxRetries: 5});
+const listening = (port: number) => readFileSync('/proc/net/tcp', 'utf8').split('\n')
+  .map(line => line.trim().split(/\s+/)).filter(row => row[3] === '0A' && row[1].endsWith(
+    `:${port.toString(16).toUpperCase().padStart(4, '0')}`)).map(row => row[1].split(':')[0]);
+const established = (port: number) => readFileSync('/proc/net/tcp', 'utf8').split('\n')
+  .map(line => line.trim().split(/\s+/)).filter(row => row[3] === '01' && row[1].endsWith(
+    `:${port.toString(16).toUpperCase().padStart(4, '0')}`)).length;
+const refused = (port: number) => new Promise<boolean>(done => {
+  const socket = connect(port, '127.0.0.1', () => { socket.destroy(); done(false); });
+  socket.on('error', () => done(true));
+});
+
+// SHA-256 of the public key: how Chromium is told to accept one test certificate and no other.
+const pin = (certificate: string) => createHash('sha256')
+  .update(new X509Certificate(certificate).publicKey.export({type: 'spki', format: 'der'})).digest('base64');
+
+function certificate(dir: string, host: string) {
+  const script = fileURLToPath(new URL('phone_certificate.sh', import.meta.url));
+  const run = spawnSync('sh', [script, dir, host], {encoding: 'utf8'});
+  assert.equal(run.status, 0, run.stderr);
+  return readFileSync(join(dir, 'server.crt'), 'utf8');
 }
+
+async function paired(scheme: 'light' | 'dark') {
+  const tmp = mkdtempSync(join(resolve(out), 'paired-'));
+  const dir = join(tmp, 'phone'), foreignDir = join(tmp, 'foreign');
+  const cert = certificate(dir, '127.0.0.2'), foreignCert = certificate(foreignDir, '127.0.0.3');
+  writeFileSync(join(dir, 'phone.json'), JSON.stringify({address: '127.0.0.2', interface: 'lo', port: 0,
+    clients: ['127.0.0.0/8'], cert: 'server.crt', key: 'server.key'}));
+  const state = new PhoneState(dir);
+  const code = state.createCode();
+  const server = await startPairedPhone(dir, {loopbackForTests: true});
+  // Pages of another site: one tries what it can against ours, one request at a time, and another
+  // frames it. Apart and in turn, so that the browser stays under the connection limit of its address.
+  const foreign = createServer({cert: foreignCert, key: readFileSync(join(foreignDir, 'server.key'))}, (req, res) => {
+    res.writeHead(200, {'content-type': 'text/html'});
+    if (req.url === '/marco') return res.end(`<!doctype html><title>marco</title><iframe src="${server.origin}/"></iframe>`);
+    res.end(`<!doctype html><title>ajena</title><p>Otra página</p><script>
+      (async () => {
+        for (const path of ['/api/pair', '/api/nonce', '/api/session', '/api/decide', '/api/demo/next'])
+          await fetch('${server.origin}' + path, {method: 'POST', mode: 'no-cors', credentials: 'include', body: '{}'})
+            .catch(() => {});
+        await fetch('${server.origin}/api/pending', {credentials: 'include'}).then(r => r.text())
+          .then(t => document.title = 'leyó ' + t, () => document.title = 'no pudo leer');
+      })();
+    </script>`);
+  });
+  await new Promise<void>(done => foreign.listen(0, '127.0.0.3', done));
+  const foreignOrigin = `https://127.0.0.3:${(foreign.address() as {port: number}).port}`;
+  let browser: Chrome | undefined;
+  try {
+    assert.deepEqual(listening(server.port), ['0200007F'], 'it listens on 127.0.0.2 and nowhere else');
+    assert.ok(await refused(server.port), '127.0.0.1 answers');
+
+    // A browser that does not trust the certificate does not get to the page.
+    const stranger = await launch();
+    try {
+      const tab = await phoneTab(scheme, stranger.socket, [/ERR_CERT/]);
+      const {errorText} = await tab.cdp('Page.navigate', {url: server.origin});
+      assert.match(errorText, /ERR_CERT_AUTHORITY_INVALID/);
+    } finally {
+      await stranger.close();
+    }
+
+    browser = await launch([`--ignore-certificate-errors-spki-list=${pin(cert)},${pin(foreignCert)}`]);
+    // Chromium logs the answers the page expects (no session yet, a wrong code, a revoked phone).
+    const {cdp, evaluate, shows, tap, type, screen, answered} = await phoneTab(scheme, browser.socket,
+      [/status of 40[13]/, /frame-ancestors/, /CORS policy/, /ERR_FAILED/, /ERR_BLOCKED_BY_RESPONSE/]);
+    await cdp('Page.navigate', {url: server.origin});
+    await shows('Emparejar este móvil');
+    assert.equal(await evaluate('window.isSecureContext'), true);
+    assert.equal(await evaluate(`fetch('/api/pending').then(r => r.status)`), 401, 'unpaired');
+    await screen('p1-emparejar');
+    await type('code', code.startsWith('A') ? 'BBBB-BBBB' : 'AAAA-AAAA');
+    await tap('Emparejar');
+    await shows('Ese código no sirve');
+    await screen('p2-codigo-mal');
+    await type('code', code.toLowerCase());
+    await type('name', 'Móvil de prueba');
+    await tap('Emparejar');
+    await shows('Falta confirmarlo');
+    const [device] = state.devices();
+    await shows(device.fingerprint);
+    await screen('p3-falta-confirmar');
+    state.confirm(device.fingerprint);
+    await tap('Ya lo he confirmado');
+    await shows('1 por revisar');
+    await tap('La reunión');
+    await shows('Lo propone');
+    await tap('Guardar');
+    await shows('¿Guardar esto en tu memoria?');
+    await tap('Sí, guardar');
+    await shows('Guardado');
+    await screen('p4-guardado');
+    assert.deepEqual(state.history().map(row => [row.outcome, row.device_id]), [['saved', device.id]]);
+
+    // Closing and reopening keeps the key; no script can read it out, nor the session cookie.
+    // Emptied first: the screen being left says the same, and must not pass for the reopened one.
+    await evaluate(`document.getElementById('app').textContent = ''`);
+    await cdp('Page.navigate', {url: server.origin});
+    await shows('No queda nada por revisar');
+    assert.equal(await evaluate('document.cookie'), '');
+    assert.equal(await evaluate(`new Promise(done => { const open = indexedDB.open('memoria'); open.onsuccess = () => {
+      const get = open.result.transaction('device').objectStore('device').get('device');
+      get.onsuccess = () => crypto.subtle.exportKey('pkcs8', get.result.privateKey)
+        .then(() => done('exported'), () => done('refused'));
+    }; })`), 'refused');
+
+    await tap('Poner otra propuesta');
+    await shows('Ana es alérgica');
+    // Leaves the page shown and waits until none of its connections is open: the browser keeps them
+    // after navigating away, and they would count against the limit together with the next page's.
+    const leave = async () => {
+      await cdp('Page.navigate', {url: 'about:blank'});
+      const deadline = Date.now() + 30_000;
+      while (established(server.port) && Date.now() < deadline) await sleep(50);
+      assert.equal(established(server.port), 0, 'connections of the page left are still open');
+    };
+    await leave();
+    let before = answered().length;
+    await cdp('Page.navigate', {url: foreignOrigin});
+    // Wait for what the page concludes. While it loads it has no title yet, so a title that is not
+    // the first one does not mean it has finished.
+    const concluded = (title?: string) => title === 'no pudo leer' || !!title?.startsWith('leyó ');
+    let title, deadline = Date.now() + 30_000;
+    while (!concluded(title = await evaluate('document.title')) && Date.now() < deadline) await sleep(50);
+    assert.equal(title, 'no pudo leer');
+    // Every one of its requests has to be answered, and refused.
+    const paths = ['pair', 'nonce', 'session', 'decide', 'demo/next', 'pending'].map(name => `${server.origin}/api/${name}`);
+    const tries = () => answered().slice(before).filter(answer => paths.includes(answer.url));
+    deadline = Date.now() + 30_000;
+    while (!paths.every(path => tries().some(answer => answer.url === path)) && Date.now() < deadline) await sleep(50);
+    const tried = tries();
+    assert.deepEqual([...new Set(tried.map(answer => answer.url))].sort(), [...paths].sort());
+    assert.ok(tried.every(answer => answer.status === 403), JSON.stringify(tried.map(a => a.status)));
+    assert.equal(state.history().length, 1, 'the foreign page decided something');
+
+    await leave();
+    before = answered().length;
+    await cdp('Page.navigate', {url: `${foreignOrigin}/marco`});
+    const framed = () => answered().slice(before).filter(answer => answer.url === `${server.origin}/`);
+    deadline = Date.now() + 30_000;
+    while (!framed().length && Date.now() < deadline) await sleep(50);
+    assert.deepEqual(framed().map(answer => answer.status), [403], 'the framed page');
+
+    await leave();
+    await cdp('Page.navigate', {url: server.origin});
+    await shows('1 por revisar');
+    await tap('Ana es alérgica');
+    await shows('Lo propone');
+    await tap('Descartar');
+    await shows('¿Descartar?');
+    state.revoke(device.id);
+    await tap('Sí, descartar');
+    await shows('ya no está autorizado');
+    await screen('p5-revocado');
+    assert.equal(state.history().length, 1, 'a revoked phone decided something');
+  } finally {
+    await browser?.close();
+    foreign.close();
+    foreign.closeAllConnections();
+    await server.close();
+    state.close();
+    rmSync(tmp, {recursive: true, force: true});
+  }
+}
+
+for (const scheme of ['light', 'dark'] as const) {
+  const browser = await launch();
+  try {
+    await demo(scheme, browser.socket);
+  } finally {
+    await browser.close();
+  }
+  await paired(scheme);
+}
+assert.deepEqual(problems, [], 'errors in the browser console');
+writeFileSync(join(out, 'accessibility-tree.txt'), report.join('\n') + '\n');
+process.stdout.write(`Scenes 1 and 2, and pairing over HTTPS on 127.0.0.2, passed in light and dark. ` +
+  `Pictures and accessibility tree in ${out}\n`);

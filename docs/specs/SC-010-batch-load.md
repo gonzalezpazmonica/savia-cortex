@@ -35,7 +35,7 @@ Both lists are optional, with at least one item between them. Objects are closed
 
 One batch is one process, one store open and one `BEGIN IMMEDIATE` transaction. Every item applies or none does: records, index, receipts and withdrawals. Readers see the state before the batch or after it.
 
-To keep them answering, the batch connection sets `PRAGMA cache_spill=OFF`. The database uses the rollback journal (`delete`): once a transaction outgrows the page cache, SQLite spills pages to the file and takes the exclusive lock long before `COMMIT`. In the probe, a batch of 500 texts of 2 KB or 16,000 bytes made a reader in another process fail with `UNAVAILABLE` after 3 s with the default, and answer in under 0.1 s before `COMMIT` with `cache_spill=OFF`. The cost is memory, since every changed page stays in the process until `COMMIT`: peak resident memory of the probe was 168 MiB for a batch near 8 MiB and 229 MiB for 500 retirements of 64 KiB records. Readers still wait while `COMMIT` writes, and that wait must stay under their 3 s. It depends on the disk, so it is an acceptance check (B12), not a promise of this text. WAL is not proposed here: it would be a change of journal mode with its own decision.
+To keep them answering, the batch connection sets `PRAGMA cache_spill=OFF` (since [SC-009](SC-009-relevance-search.md), every connection that writes does, because other writes can also build an index again). The database uses the rollback journal (`delete`): once a transaction outgrows the page cache, SQLite spills pages to the file and takes the exclusive lock long before `COMMIT`. In the probe, a batch of 500 texts of 2 KB or 16,000 bytes made a reader in another process fail with `UNAVAILABLE` after 3 s with the default, and answer in under 0.1 s before `COMMIT` with `cache_spill=OFF`. The cost is memory, since every changed page stays in the process until `COMMIT`: peak resident memory of the probe was 168 MiB for a batch near 8 MiB and 229 MiB for 500 retirements of 64 KiB records. Readers still wait while `COMMIT` writes, and that wait must stay under their 3 s ([now 5 s](#times-with-the-relevance-index-of-find)). It depends on the disk, so it is an acceptance check (B12), not a promise of this text. WAL is not proposed here: it would be a change of journal mode with its own decision.
 
 A `COMMIT` that fails without a crash rolls back too: a reader that holds the database longer than the writer's 10 s, a full disk or an I/O error. Nothing is applied, but the ledger was already appended (see [Resuming after a crash](#resuming-after-a-crash)).
 
@@ -101,16 +101,57 @@ The value of the last limit comes from cascades: one named record and the rest d
 | Cascade: 4000 records of 64 KiB | 5.2 s | 1.5 s | 1.9 s |
 | Cascade: 8000 records of 64 KiB | 31.1 s | 3.5 s | 20.3 s |
 
-The times vary with the disk and the load more than with the size. 1000 is the largest size measured whose `COMMIT` stayed under the reader's 3 s in every run, with 0.7 s to spare in the worst one; at 2000 one run passed 3 s. It leaves room for 500 derived records in a batch of 500 retirements. The memory of a cascade stayed near 90 MiB (its records are written by another process). This is a measure on one machine, so B12 checks it again.
+The times vary with the disk and the load more than with the size. 1000 is the largest size measured whose `COMMIT` stayed under the 3 s a reader then waited ([now 5 s](#times-with-the-relevance-index-of-find)) in every run, with 0.7 s to spare in the worst one; at 2000 one run passed 3 s. It leaves room for 500 derived records in a batch of 500 retirements. The memory of a cascade stayed near 90 MiB (its records are written by another process). This is a measure on one machine, so B12 checks it again.
 
 So the write lock can be held for several seconds. Readers go on answering while the batch is applied and wait only for `COMMIT`. Other writers wait 10 s: during a batch near 8 MiB on a loaded or slow machine, a concurrent `observe` or `revoke` can fail with `UNAVAILABLE` and has to be sent again with the same key. A client splits a larger load into several batches. Only each batch is atomic.
+
+### Times with the relevance index of `find`
+
+The times of this section were measured without the relevance index of [SC-009](SC-009-relevance-search.md), which every batch now keeps in step. With it a batch writes more, and a retirement of many records builds the index again, so the writes of `COMMIT` and the time of the write lock grow. B12 failed with the index while readers waited 3 s: in three runs one search answered `UNAVAILABLE`. On the same days `main`, without the index, did not fail in the four runs of its review.
+
+**What was changed.** A reader now waits 5 s for a lock (`READ_BUSY_TIMEOUT_MS`), the time a tool call may take by default: a later answer would be refused as `DEADLINE_EXCEEDED`. The MCP server is single-threaded, so it can now be unresponsive for up to 5 s during a large `COMMIT`. B12 asks for more than it did: every search of the loop must answer, so one held almost to the deadline fails it too.
+
+Waiting longer departs from D3, which says to lower the value or to add a limit on total bytes if B12 fails; the operator accepted the departure on 2026-12-24, and also that a close after a disconnect can take that long ([receipt](../contracts/receipts/SC-009-provisional.md), [MCP contract](../contracts/mcp-v0.md#disconnect)). The limits of D3 on items and on records withdrawn do not change.
+
+**Repeated runs.** With the wait at 5 s, 20 consecutive runs of B12 passed with no `UNAVAILABLE` (485 to 1713 reads each). They say less than their number: 15 were at a 1-minute load of 3.5 to 12 and 5 at 12 to 72, while the failures before the change were seen at 58 to 88. Those runs did not yet require every read to answer.
+
+**Writes outside a batch.** A `revoke`, `withdraw`, `recompute`, `restore`, a `find` that rebuilds and the first open of an existing base can build the index again too. With the default cache the writer took the exclusive lock long before `COMMIT`, so every writing connection now sets `cache_spill=OFF`. One run of each on synthetic notes, with a second process trying to read every 5 ms, at 1-minute loads from 31 to 46:
+
+| Write | Reader blocked, default cache and `cache_spill=OFF` | Peak memory of the writer |
+|---|---|---|
+| First open, 2000 notes of 2 KB | 4.4 s and 0.1 s | 104 and 117 MiB |
+| `revoke` with 130 derived, same base | 2.2 s and 0.3 s | 108 and 118 MiB |
+| First open, 340 notes of 64 KiB | 8.1 s and 0.2 s | 143 and 184 MiB |
+| `revoke` with 62 derived, same base | 6.6 s and 0.2 s | 139 and 187 MiB |
+
+The memory grows with what a write changes; the first open of a very large base was not measured.
+
+**What writes the extra bytes.** Mostly not the layout of the index. The same change sets `PRAGMA secure_delete = ON`, so that freed pages are zeroed and retired words do not stay in the file: everything a retirement frees (record texts, the literal index and the relevance index) is now written and journaled. A prototype measured the cascade of 1000 (retired here as 1000 named records) on a copy of the B12 base, with a second process trying to read every 5 ms. Five runs of each, at 1-minute loads from 15 to 36:
+
+| Variant | Journal at `COMMIT` | Reader blocked, range of the five runs |
+|---|---|---|
+| `main`: no relevance index, no `secure_delete` | 23 MiB | 0.05 to 0.24 s |
+| `secure_delete`, no relevance index at all | 190 MiB | 0.55 to 2.9 s |
+| `find` as it is | 292 MiB | 0.44 to 2.0 s |
+| Text of the index in a separate table (FTS5 external content) | 282 MiB | 0.52 to 2.2 s |
+
+In five earlier runs of the last two variants and of an index with no copy of the text (219 MiB), at loads from 15 to 31, the worst waits were 2.7 s, 3.9 s and 2.4 s. The waits follow the disk and the load more than the variant. No layout of the index stays clearly under 3 s, since the floor without any index reaches 2.9 s, so the separate table was not built.
+
+With the data of B12, at 1-minute loads from 65 to 100, one run without the index and one or two with it, before the change of the wait:
+
+| Batch of B12 | Journal at `COMMIT`, without and with | `COMMIT`, without and with | Whole command, without and with |
+|---|---|---|---|
+| 500 retirements of 64 KiB records | 2 MiB and 219 MiB | 0.4 s and 1.6 to 2.1 s | 1.4 s and 28 to 31 s |
+| Cascade of 1000 records of 64 KiB | 56 MiB and 301 MiB | 0.3 s and 1.1 to 2.8 s | 4.4 s and 10 to 12 s |
+
+Deleting from the index row by row instead did not finish the 500 retirements in 9 minutes. The review of the change also measured small retirements, which delete row by row: 11 s for 20 of 340 records of 64 KiB, and 24 s for 200 of 3300 records of 4 KiB, more than the 10 s another writer waits. This is not changed.
 
 ### A record with more derived records than the limit
 
 One `retire` item and what derives from it cannot be split: a batch with a record that has 1000 or more derived records fails whole, however few items it has. The operator has two ways out.
 
 - Retire derived records first, the deepest ones first, in earlier batches, until what remains fits. This needs their `record_id` values: no command lists what derives from a record. Today derived records are only declared through `claim_add` of the store, which the CLI and MCP do not expose, so whoever declared them has the ids.
-- Retire it with `cortex revoke`. `revoke` has no such limit today: it erases the whole cascade in one transaction, with no bound on ledger entries or lock time. With the default cache, which `revoke` uses, the probe's cascade of 500 left the reader answering, and those of 4000 (11.9 s) and 8000 (26.8 s) made it fail with `UNAVAILABLE`. Run it when readers can fail. Then send the batch without that item. The replacement is no longer atomic: between the two commands readers see both versions, or neither.
+- Retire it with `cortex revoke`. `revoke` has no such limit today: it erases the whole cascade in one transaction, with no bound on ledger entries or lock time. `revoke` now runs with `cache_spill=OFF` too, so a reader waits for its `COMMIT` and not for the whole write; the large cascades were not measured again. Before, with the default cache, the probe's cascade of 500 left the reader answering, and those of 4000 (11.9 s) and 8000 (26.8 s) made it fail with `UNAVAILABLE`. Run it when readers can fail. Then send the batch without that item. The replacement is no longer atomic: between the two commands readers see both versions, or neither.
 
 Either way, search stays slower after a large cascade, because every search walks the derived set. One search with nothing else running took under 0.1 s after 500, about 0.1 s after 1000, 0.4 s after 2000 and 1.9 s after 4000, and the reader in the loop of the 8000 run saw 20 s. The MCP server drops a search after 5 s by default. This happens with `revoke` today and adds up over batches: the limit bounds one batch, not the sum. This spec changes neither `revoke` nor search.
 
@@ -195,7 +236,7 @@ All seven were adopted as recommended, by the task order recorded in the [approv
 |---|---|---|
 | D1 | All-or-nothing batch, or apply the good items and report the bad ones? | All-or-nothing, as written. Partial success would need the client to reconcile, and breaks the document replacement |
 | D2 | `export` stops at 4096 records or 8 MiB per namespace, and retired records count. With 2503 sections, 1594 replacements make the namespace impossible to export | Write a separate spec for larger or paged export before using replacement on a live corpus. This spec changes no export limit and does not refuse such a load |
-| D3 | 500 items per batch, or more? A document with more changes cannot be replaced in one step | Keep 500, with `cache_spill=OFF`, and at most 1000 records withdrawn by one batch, derived ones included. 500 withdrawn would give more margin under the reader's 3 s, but a full batch of retirements could then carry no derived record. If B12 fails, lower the value or add a limit on total bytes. Raise either only with a measured `COMMIT` under 3 s |
+| D3 | 500 items per batch, or more? A document with more changes cannot be replaced in one step | Keep 500, with `cache_spill=OFF`, and at most 1000 records withdrawn by one batch, derived ones included. 500 withdrawn would give more margin under the reader's 3 s, but a full batch of retirements could then carry no derived record. If B12 fails, lower the value or add a limit on total bytes. Raise either only with a measured `COMMIT` under 3 s. On 2026-12-24 the operator accepted a longer wait instead, [5 s](#times-with-the-relevance-index-of-find) |
 | D4 | Should receipts survive `restore`, so that a load can be resumed on a restored database? | No, not here. Document that a restored database is not a target for resubmission |
 | D5 | Should Cortex learn which records form a document and retire the missing ones itself? | No. It needs a new record field and migration. Keep the client explicit |
 | D6 | Should a batch item and a single command share receipts? | Yes, as written |

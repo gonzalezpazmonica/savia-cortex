@@ -144,6 +144,31 @@ test('if the page is opened when the computer is off it says so and offers to re
   await screen.shows('1 por revisar');
 });
 
+test('coming back to an empty list shows what is pending now; an open proposal is left as it was', async t => {
+  const server = await startPhone({port: 0});
+  t.after(() => server.close());
+  const screen = await openScreen(server.origin);
+  await screen.shows('1 por revisar');
+  screen.tap('huerto');
+  screen.tap('Guardar');
+  screen.tap('Sí, guardar');
+  await screen.shows('Guardado');
+  // The next proposal arrives while the page is in the background.
+  const next = await openScreen(server.origin);
+  await next.shows('No queda nada por revisar');
+  screen.comeBack();
+  await screen.shows('No queda nada por revisar');
+  next.tap('Poner otra propuesta');
+  await next.shows('1 por revisar');
+  screen.comeBack();
+  await screen.shows('1 por revisar');
+  screen.tap('nueces');
+  await screen.shows('Lo propone');
+  screen.comeBack();
+  await new Promise(resolve => setTimeout(resolve, 200));
+  assert.match(screen.app.textContent, /Lo propone/);
+});
+
 test('after a decision the server holds no text to serve: what is pending is what still has its text', async t => {
   const server = await startPhone({port: 0});
   t.after(() => server.close());
@@ -200,6 +225,22 @@ test('coming back with nothing left to review loads what is pending now', async 
   empty.comeBack();
   await empty.shows('1 por revisar');
 });
+
+for (const code of ['TOO_MANY', 'BAD_NONCE']) {
+  test(`a refusal ${code} asks to press again and the proposal can still be saved`, async t => {
+    let refuse = true;
+    const screen = await open(t, fetch => async (path: string, options?: {method?: string}) => path === '/api/decide' && refuse ?
+      {ok: false, status: 429, json: async () => ({error: code})} : fetch(path, options));
+    await screen.shows('1 por revisar');
+    screen.tap(HUERTO);
+    screen.tap('Guardar');
+    screen.tap('Sí, guardar');
+    await screen.shows('Ahora no se ha podido');
+    refuse = false;
+    screen.tap('Sí, guardar');
+    await screen.shows('Guardado');
+  });
+}
 
 for (const [code, said] of [['NOT_PENDING', 'ya no está por revisar'], ['NOT_FOUND', 'ya no está por revisar'],
   ['FORBIDDEN', 'El ordenador no ha aceptado la petición'], ['INVALID_INPUT', 'El ordenador no ha aceptado la petición']]) {

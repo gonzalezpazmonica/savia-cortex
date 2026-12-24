@@ -120,6 +120,29 @@ Things to know about search:
 - Newest records come first. Results are not ranked by how well they match.
 - `truncated` is `true` when more records matched than `limit`.
 
+### Ask with your own words: `find`
+
+`find` takes the same input and accepts a question in Spanish or English. It drops common words, ignores accents, matches the start of longer words and orders the records by relevance:
+
+```sh
+printf '%s\n' '{"query":"when is the greenhouse watered?","limit":5}' |
+  npm run --silent cortex -- find ~/cortex-demo/scope.json ~/cortex-demo/cortex.sqlite
+```
+
+`outcome` is `matches`, `nothing_relevant` or `no_searchable_terms`. Each hit says which of your words it holds (`matched_terms`) and where. A match is a record worth reading, not an answer. There are no synonyms, translation or typo correction. Use `search` to look up an exact string.
+
+**PROVISIONAL, not accepted.** `search` stays the default; use `find` knowing what was measured. It [failed its acceptance exam](../research/sc009-exam.md) on 2026-12-24. The [last measurement](../research/sc009-after-exam.md), on questions already used to work on it (so not an acceptance, and a new set should be expected to score lower):
+
+- An accepted document was among the first five for 28 of 45 questions with an answer (62 %, threshold 70 %).
+- 4 of 12 questions with no answer got no hits (33 %, threshold 60 %); the other 8 still got `matches`.
+- In Spanish alone, an accepted document was among the first five for 17 of 32 (53 %, threshold 60 %).
+
+Do not rely on it to find something, or to tell you there is nothing.
+
+**With an assistant, do not expect better search than over plain files.** In a [measurement of 2026-12-24](../../research/prototypes/busqueda-asistida/RESULTADOS.md) (100 questions on public technical documents, one model, one run), an assistant searching through Cortex answered 67 of 75 and the same assistant searching the documents as files 69 of 75. It has not been shown that Cortex adds anything to search. Through Cortex it also used more calls (median 8 against 3). The measurement used a [proposed description](../specs/SC-016-assisted-search.md) of `cortex_find`, not the one published today.
+
+What Cortex does and a folder of files does not do by itself: what the assistant proposes enters only with your yes, each record says where it came from, and a record you withdraw is no longer returned. Restoring an older copy does not bring it back; saving the same text again stops until you name the withdrawn record, and a reworded text is not recognised. The measurement did not test this, so it says nothing about whether that serves you better.
+
 ## 6. Connect Claude Code
 
 Claude Code starts the Cortex MCP server itself, as a local process. It needs the full command with absolute paths to three files: `src/mcp.ts`, `scope.json` and `cortex.sqlite`.
@@ -202,7 +225,7 @@ Start Claude Code in your project and type:
 /mcp
 ```
 
-The list should show `cortex` as connected, with three tools: `cortex_status`, `cortex_search` and `cortex_get`. If it shows *failed* or *pending approval*, see [If something fails](#if-something-fails).
+The list should show `cortex` as connected, with four tools: `cortex_status`, `cortex_search`, `cortex_find` and `cortex_get`. If it shows *failed* or *pending approval*, see [If something fails](#if-something-fails).
 
 You can also ask:
 
@@ -315,6 +338,37 @@ Output:
 
 To let Claude Code use the restored copy, point the last path of the server command at `restored.sqlite` and reconnect from `/mcp`.
 
+## When a withdrawn text comes back
+
+A withdrawal leaves a *mark* of the erased text in the ledger, made with a secret key: the file `withdrawal.key` in `~/.local/state/savia-cortex` (or in `CORTEX_STATE_DIR`). Saving the same text again stops, also with other spacing or capitals:
+
+```text
+{"error":"WITHDRAWN_BEFORE","record_ids":["5b0c…"],"detail":"this text was withdrawn before. …"}
+```
+
+Nothing was written. To store it anyway, name every record in `record_ids`:
+
+| Command | How to answer |
+|---|---|
+| `observe`, `batch` | Add `"despite_withdrawal":["5b0c…"]` to the input, or to the item of the batch |
+| `proposals accept` | `--despite-withdrawal 5b0c…` (`proposals show` prints the line to copy) |
+| `restore` | `--keep <record_id>` for each record the refusal names |
+
+Your answer is recorded in the database. A reworded text is not recognised, and neither is a withdrawal made with an earlier version. An assistant using the MCP tools is told nothing about it.
+
+**Carry the key with the ledger.** To restore on another machine, copy `withdrawal.key` to its state directory too (`chmod 600`). Keep it apart from the database and the backups: who has both can test guesses of what you withdrew. If it is missing, unreadable or another one, writes and `restore` fail with `UNAVAILABLE` and `WITHDRAWAL_KEY_…`; nothing is lost, and `detail` says what to do. If the other instance has its own key, add the line of the old one to yours. If the key is lost for good, `--skip-withdrawal-check` writes without the check, one command at a time.
+
+**An older copy of the database** put back beside its ledger does not show the records withdrawn since: a command warns `WITHDRAWN_BY_LEDGER` with their ids. Nothing is erased until you `revoke` them.
+
+### A damaged withdrawal ledger
+
+**Do not delete the damaged line if the database may be an older copy** (one put back from before a withdrawal). That copy does not know what was withdrawn since, so deleting the line serves the withdrawn text again, with no warning.
+
+1. Best: replace the file (`<database>.withdrawn`, or the mirror) with a good copy of the current ledger of the source instance.
+2. Without a good copy, if the line still shows a whole record id: note the id, delete the line and run `revoke` on that id before any other command.
+3. Without a good copy, if the line shows no whole id and the database may be older: keep the line and do not use that database.
+4. Only on a database you know to be current: delete the line and run the command again. Opening the database adds back what it knows, without the mark, so that text is not recognised if it is saved again.
+
 ## Load many notes, or replace a changed document
 
 `batch` adds and withdraws up to 500 items in one step. Either every item applies or none does, and a search sees the state before or after it, never half of it.
@@ -373,10 +427,10 @@ Each proposal file serves one database. If you move or copy the database, start 
 
 ## What Cortex does not do yet
 
-- **No writes through Claude Code.** Started as this guide shows, without `--proposals`, the MCP server only has `cortex_status`, `cortex_search` and `cortex_get`. Claude Code cannot add, withdraw or propose changes. Use the command-line tool.
-- **No relevance ranking.** Search returns matching records newest first, at most 50.
+- **No writes through Claude Code.** Started as this guide shows, without `--proposals`, the MCP server only reads: `cortex_status`, `cortex_search`, `cortex_find` and `cortex_get`. Claude Code cannot add, withdraw or propose changes. Use the command-line tool.
+- **No meaning-based search.** `search` returns matching records newest first, at most 50; `find` ranks by shared words only.
 - **No text in search results.** Hits point to records; `cortex_get` returns the text of one.
-- **No network service.** There is no HTTP server. Cortex only runs as a local process started by Claude Code.
+- **No network service in this setup.** The MCP server and the command-line tool open no port: Claude Code starts Cortex as a local process. The phone page is a separate server, parked and off, with made-up data, that only runs if you start it by hand ([on your own computer](phone-demo.md), or [with encryption and pairing](phone-vpn.md) on one private address). It does not open your memory.
 - **Exports have limits.** At most 4,096 records and 8 MiB per export, for the whole namespace. Saving is not stopped by them. Withdrawn records still count. From 80% of either limit, `observe`, a `batch` with observations and `proposals accept` of a new note also write a warning on standard error (`BACKUP_NEAR_LIMIT`, later `BACKUP_OVER_LIMIT`) with `notes_left`, and `printf '{}\n' | npm run --silent cortex -- status <scope.json> <database>` reports the same at any time. `cortex_status` in Claude Code does not report it yet.
 - **Preview only.** Use made-up data. Data formats may change between versions.
 
@@ -386,7 +440,7 @@ The command-line tool prints errors as JSON on standard error, for example `{"er
 
 | You see | What it means | What to do |
 |---|---|---|
-| `Usage: cortex <observe\|search\|revoke\|export\|restore\|batch\|status> <scope.json> <database>` | An argument is missing. | Pass the operation, the scope file and the database, in that order. |
+| `Usage: cortex <observe\|search\|find\|revoke\|export\|restore\|batch\|status> <scope.json> <database>` | An argument is missing. | Pass the operation, the scope file and the database, in that order. |
 | `{"error":"INVALID_INPUT"}` | The JSON is broken, a field is missing or empty, the date is not in UTC with `Z`, or `limit` is outside 1 to 50. | Compare your input with the examples above. |
 | `{"error":"IDENTITY_EXPIRED"}` | `scope.json` has an `expires_at` that has already passed. Claude Code shows the same word as the tool result. | Set a later `expires_at` in UTC with `Z` (for example `"2027-01-31T00:00:00Z"`), or remove the field to have no expiry. |
 | `{"error":"CONFLICT"}` | You reused an idempotency key with different content. | Use a new `idempotency_key` for a new request. |
@@ -397,6 +451,10 @@ The command-line tool prints errors as JSON on standard error, for example `{"er
 | `{"error":"INVALID_BUNDLE"}` | The export file is damaged, edited or from another namespace. | Export again from the original database. |
 | `{"error":"TARGET_NOT_EMPTY"}` | Restore needs an empty database. | Restore to a new file name. |
 | `{"error":"UNAVAILABLE","detail":"WITHDRAWAL_..."}` | `restore` is missing the withdrawal ledger or the watermark, or they do not match. Nothing was restored. | Do what `detail` says. Do not use an older watermark. |
+| `{"error":"UNAVAILABLE","detail":"WITHDRAWAL_LEDGER_UNREADABLE: ..."}` | The withdrawal ledger or its mirror cannot be read or has a damaged line. `search`, `find`, `get`, saving, `export`, withdrawing and `restore` stop. | See [a damaged withdrawal ledger](#a-damaged-withdrawal-ledger). |
+| `{"warning":"WITHDRAWAL_LEDGER_DAMAGED",...}` | A line is damaged, but reads can go on: another whole line says the same, or the line was cut before it named a record, and then an older database may show what it withdrew. | See [a damaged withdrawal ledger](#a-damaged-withdrawal-ledger). |
+| `{"error":"WITHDRAWN_BEFORE",...}` | The text was withdrawn before. Nothing was written. | See [when a withdrawn text comes back](#when-a-withdrawn-text-comes-back). |
+| `{"error":"UNAVAILABLE","detail":"WITHDRAWAL_KEY_..."}` | The key of the withdrawal marks is missing, unreadable or another one. Nothing was written or lost. | Do what `detail` says. |
 | `{"error":"RESTORE_IN_PROGRESS",...}` | A restore of this database is still running. | Retry later, or raise `CORTEX_RESTORE_WAIT_MS`. |
 | `{"error":"LIMIT_EXCEEDED"}` | The input is larger than 8 MiB, or a batch has more than 500 items. Nothing was applied. | Split the input. |
 | `{"error":"LIMIT_EXCEEDED","detail":"export refused: ..."}` | The export would be larger than 8 MiB or have more than 4,096 records. A refused export loses nothing: the database is unchanged. | Keep your last export and follow `detail`. Do not delete the database. Exports over the limit are not supported yet. |
@@ -414,7 +472,7 @@ In Claude Code:
   `{"error":"UNAVAILABLE"}` usually means the database does not exist yet or a path is wrong. Add an observation first (step 4) and use absolute paths. `{"error":"INVALID_INPUT"}` means `scope.json` is not valid. A warning that SQLite is an experimental feature is normal, and so is the line `{"event":"SHUTDOWN","store":"closed"}`. If that is all you see and the command ends, the server command works, and the problem is in the Claude Code settings.
 - **`/mcp` shows pending approval.** Approve the `.mcp.json` server when Claude Code asks, or restart Claude Code in the project.
 - **A tool call fails with invalid arguments (`INVALID_INPUT`).** `cortex_search` accepts only `query` (1 to 1,024 bytes) and `limit` (1 to 50), both required. `cortex_get` accepts only `record_id` (1 to 128 characters of `A-Z a-z 0-9 . _ : -`).
-- **`UNKNOWN_TOOL`.** With the server started as this guide shows, without `--proposals`, only `cortex_status`, `cortex_search` and `cortex_get` exist. Writes go through the command-line tool.
+- **`UNKNOWN_TOOL`.** With the server started as this guide shows, without `--proposals`, only `cortex_status`, `cortex_search`, `cortex_find` and `cortex_get` exist. Writes go through the command-line tool.
 - **`cortex_get` says `NOT_FOUND`.** No record with that id in your namespace. Copy the `record_id` from a search hit.
 - **A tool result says `UNAVAILABLE`.** The database could not be read. Check that the file still exists and that no other program has locked it for long.
 

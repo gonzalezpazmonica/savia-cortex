@@ -37,5 +37,5 @@ See the [delivery plan](docs/plans/delivery.md) and [cycle contracts](docs/contr
 - G0 does not require exhaustive review of every ecosystem candidate.
 - G1 does not depend on a generative model, vector database, cloud service or Savia installation.
 - G2-CIR is required evidence for the external inference profile. G1 and deterministic G2 can proceed independently.
-- HTTP exposure, multi-user service, automated schedules and external deployment require separate contracts and approval. The only HTTP listener today is the [phone page demo](docs/guides/phone-demo.md): invented data, loopback only, started by hand.
+- HTTP exposure, multi-user service, automated schedules and external deployment require separate contracts and approval. The only HTTP listeners today are the phone page demos, with invented data and started by hand: [plain on loopback](docs/guides/phone-demo.md), and [HTTPS with pairing](docs/guides/phone-vpn.md) on one private address, which has not been run outside loopback.
 - No stage is complete based on documentation alone; execution evidence is required.

@@ -3,7 +3,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { chmodSync, copyFileSync, existsSync, linkSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test, type TestContext } from 'node:test';
 import { identityFrom, isExpired } from '../src/identity.ts';
@@ -16,8 +16,8 @@ import { CortexError, Store } from '../src/store.ts';
 // states are in docs/research/threat-results-v0.md. Synthetic fixtures only.
 //
 // A case named OPEN is a threat that nothing stops today. It asserts what happens now, so it passes and
-// it fails as soon as the behaviour changes. docs/specs/SC-014-withdrawn-content-seen-again.md (PROPOSED)
-// says what should happen instead.
+// it fails as soon as the behaviour changes. The one left is a documented limit of
+// docs/specs/SC-014-withdrawn-content-seen-again.md, which closed the other withdrawal cases.
 
 const scope = {principal: 'p', namespace: 'ns'};
 const root = join(import.meta.dirname, '..');
@@ -71,9 +71,9 @@ test('injection: a note that gives orders is returned as data and reaches no too
   t.after(() => store.close());
   assert.equal((store.execute(scope, 'get', {record_id: poisoned}) as {text: string}).text, ORDER);
   assert.equal((store.execute(scope, 'get', {record_id: kept}) as {text: string}).text, 'plain kept text');
-  // The whole MCP surface: three reads, two proposals and the status of one. Nothing accepts, rejects,
+  // The whole MCP surface: four reads, two proposals and the status of one. Nothing accepts, rejects,
   // revokes or restores.
-  assert.deepEqual([...TOOLS, ...PROPOSAL_TOOLS].map(tool => tool.name).sort(), ['cortex_get', 'cortex_proposal_status',
+  assert.deepEqual([...TOOLS, ...PROPOSAL_TOOLS].map(tool => tool.name).sort(), ['cortex_find', 'cortex_get', 'cortex_proposal_status',
     'cortex_propose_observe', 'cortex_propose_revoke', 'cortex_search', 'cortex_status']);
   assert.equal(cli(w, 'accept', {}).status, 2);
 });
@@ -277,14 +277,14 @@ test('old copy: an old withdrawal ledger is completed again from the database', 
   assert.ok(readFileSync(w.db + '.withdrawn', 'utf8').includes(second));
 });
 
-test('OPEN, old copy: an old database brings withdrawn text back to readers, with its ledger beside it (SC-014)', t => {
+test('old copy: an old database beside its ledger does not bring withdrawn text back to readers (SC-014)', t => {
   const w = workspace(t);
   const id = ok(w, 'observe', observation('a', 'withdrawn-marker')).record_id;
   copyFileSync(w.db, join(w.dir, 'old'));
   ok(w, 'revoke', revocation('r', id));
   copyFileSync(join(w.dir, 'old'), w.db);
   assert.ok(readFileSync(w.db + '.withdrawn', 'utf8').includes(id));
-  assert.equal(found(w, 'withdrawn-marker'), 1);
+  assert.equal(found(w, 'withdrawn-marker'), 0);
 });
 
 test('OPEN, old copy: an old ledger and watermark that agree restore text withdrawn since (SC-014)', t => {
@@ -316,55 +316,57 @@ test('OPEN, old copy: an old ledger and watermark that agree restore text withdr
   assert.equal(found(w, 'withdrawn-marker'), 0);
 });
 
-test('OPEN, old copy: an old proposal queue brings a rejected proposal back to pending, with its text (SC-014)', t => {
+test('old copy: an old proposal queue does not bring a rejected proposal back to pending (SC-014)', t => {
   const w = marked(t);
   const first = new ProposalStore(w.proposals, {mainPath: w.db});
   const made = first.create(scope, 'observe', proposal('a', 'turned down'));
   first.close();
   copyFileSync(w.proposals, join(w.dir, 'old'));
   const second = new ProposalStore(w.proposals, {mainPath: w.db});
-  second.reject(made.proposal_id);
+  const main = new Store(w.db);
+  second.reject(made.proposal_id, scope, main);
+  main.close();
   second.close();
   copyFileSync(join(w.dir, 'old'), w.proposals);
   const third = new ProposalStore(w.proposals, {mainPath: w.db});
   t.after(() => third.close());
   const shown = third.show(made.proposal_id);
-  assert.deepEqual([shown.state, shown.payload?.text], ['PENDING', 'turned down']);
+  assert.deepEqual([shown.state, shown.payload], ['REJECTED', null]);
 });
 
 // ---- Withdrawn text seen again ----
 
-test('OPEN, seen again: withdrawn text observed with a new key is a new record that search returns (SC-014)', t => {
+test('seen again: withdrawn text observed with a new key is refused until the withdrawn record is named (SC-014)', t => {
   const w = workspace(t);
   const first = ok(w, 'observe', observation('a', 'withdrawn-marker')).record_id;
   ok(w, 'revoke', revocation('r', first));
-  const again = cli(w, 'observe', {...observation('a', 'withdrawn-marker'), idempotency_key: 'another'});
-  // Accepted without a word: a new record, the same source, nothing on stderr about the withdrawal.
-  assert.equal(again.status, 0, again.stderr);
-  assert.doesNotMatch(again.stderr, /warning|withdr/i);
-  assert.notEqual(JSON.parse(again.stdout).record_id, first);
-  const hits = ok(w, 'search', {query: 'withdrawn-marker', limit: 5}).hits;
-  assert.deepEqual(hits.map((hit: {record_id: string; source_ref: string}) => [hit.record_id, hit.source_ref]),
-    [[JSON.parse(again.stdout).record_id, 'fixture:a']]);
+  const again = {...observation('a', 'withdrawn-marker'), idempotency_key: 'another'};
+  const refused = cli(w, 'observe', again);
+  assert.equal(refused.status, 1, refused.stdout);
+  assert.deepEqual([JSON.parse(refused.stderr).error, JSON.parse(refused.stderr).record_ids], ['WITHDRAWN_BEFORE', [first]]);
+  assert.equal(found(w, 'withdrawn-marker'), 0);
+  ok(w, 'observe', {...again, despite_withdrawal: [first]});
+  assert.equal(found(w, 'withdrawn-marker'), 1);
 });
 
-test('OPEN, seen again: withdrawn text in an accepted proposal is a new record that search returns (SC-014)', t => {
+test('seen again: withdrawn text in a proposal is not applied by the write path without the answer (SC-014)', t => {
   const w = workspace(t);
   const first = ok(w, 'observe', observation('a', 'withdrawn-marker')).record_id;
   ok(w, 'revoke', revocation('r', first));
   const queue = new ProposalStore(w.proposals, {mainPath: w.db});
   t.after(() => queue.close());
   const made = queue.create(scope, 'observe', proposal('a', 'withdrawn-marker'));
-  const run = spawnSync(process.execPath, [...NODE, join(root, 'src', 'cli.ts'), 'proposals', 'accept',
-    w.scope, w.db, w.proposals, made.proposal_id, '--hash', made.payload_hash],
-  {encoding: 'utf8', timeout: 30_000, killSignal: 'SIGKILL'});
-  assert.equal(run.status, 0, run.stderr);
-  assert.equal(found(w, 'withdrawn-marker'), 1);
+  const main = new Store(w.db);
+  t.after(() => main.close());
+  assert.throws(() => queue.accept(made.proposal_id, made.payload_hash, scope, {main, identityExpired: () => false}),
+    (error: CortexError) => error.code === 'WITHDRAWN_BEFORE');
+  assert.equal(queue.show(made.proposal_id).state, 'PENDING');
+  assert.equal(found(w, 'withdrawn-marker'), 0);
 });
 
-// What SC-014 starts from: the text is erased, but the idempotency receipt of its `observe` keeps an
-// unkeyed hash of it, and the record keeps the other two inputs. Whoever reads the file can test a guess.
-test('seen again: after a withdrawal the database still holds an unkeyed hash that confirms a guessed text (SC-014)', t => {
+// The idempotency receipt of an `observe` confirms a guessed text while the record lives. A withdrawal
+// replaces it by its keyed form; the record keeps the other two inputs.
+test('seen again: after a withdrawal the database holds no unkeyed hash that confirms a guessed text (SC-014)', t => {
   const w = workspace(t);
   const id = ok(w, 'observe', observation('a', 'yes')).record_id;
   ok(w, 'revoke', revocation('r', id));
@@ -375,7 +377,8 @@ test('seen again: after a withdrawal the database still holds an unkeyed hash th
   const receipt = file.prepare('SELECT payload_hash FROM receipts WHERE operation=?').get('observe')!;
   const guess = (text: string) =>
     createHash('sha256').update(JSON.stringify([kept.source_ref, kept.observed_at, text])).digest('hex');
-  assert.deepEqual(['no', 'yes'].filter(text => guess(text) === receipt.payload_hash), ['yes']);
+  assert.deepEqual(['no', 'yes'].filter(text => guess(text) === receipt.payload_hash), []);
+  assert.match(String(receipt.payload_hash), /^h:/);
 });
 
 // ---- Clock set back ----
@@ -486,32 +489,45 @@ test('retries: a repeated write is one record, and the same key with other conte
 });
 
 // No provider exists; the control is that the sources hold nothing that can open a connection to one. The
-// phone demo (SC-012) is the one exception, stated here exactly: phone.ts creates a server, and the script
-// of its page asks only the server it came from.
-const OUTBOUND = /from 'node:(http|https|http2|net|tls|dgram|dns)'|\bimport\('node:|\bfetch\(|\bWebSocket\b/;
-const SERVER_IMPORT = "import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';";
+// phone page (SC-012) is the one exception. The exact lines that may listen are listed here, file by file;
+// the script of the page asks only /api/ of the server it came from.
+const NET = '(?:node:)?(?:http|https|http2|net|tls|dgram|dns)(?:/\\w+)?';
+const OUTBOUND = new RegExp(`(?:\\bfrom|\\bimport\\b|\\brequire\\s*\\()\\s*\\(?\\s*['"\`]${NET}['"\`]|\\bimport\\(\\s*['"\`]node:|` +
+  `\\b(?:getBuiltinModule|XMLHttpRequest|EventSource|sendBeacon|WebSocket)\\b|\\bfetch\\(`);
+const LISTENER: Record<string, string[]> = {
+  'phone.ts': [
+    "import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';",
+    "import { createServer as createSecureServer } from 'node:https';",
+    "import { BlockList, isIP, type Socket } from 'node:net';",
+  ],
+  'phone_page/app.js': ['await fetch(path, '],
+};
 
-test('provider fallback: no source file can open an outbound connection; the phone demo only listens', () => {
+test('provider fallback: no source file can open an outbound connection; only the phone page listens', () => {
   const src = join(root, 'src');
   const files = readdirSync(src, {recursive: true, withFileTypes: true}).filter(entry => entry.isFile());
+  const listed = new Set<string>();
+  assert.ok(files.length > 10);
   for (const entry of files) {
     const path = join(entry.parentPath, entry.name);
-    const name = path.slice(src.length + 1);
+    const name = relative(src, path);
     let code = readFileSync(path, 'utf8');
-    if (name === 'phone.ts') {
-      assert.ok(code.includes(SERVER_IMPORT), name);
-      code = code.replace(SERVER_IMPORT, '');
-    }
     if (name === 'phone_page/app.js') {
-      // One call to fetch, and every path it is given starts at the root of the page's own server.
+      // One call to fetch; every path it is given is under /api/, and no address of another host is written.
       assert.equal(code.match(/\bfetch\(/g)?.length, 1, name);
-      assert.ok(code.includes('await fetch(path, '), name);
-      const paths = [...code.matchAll(/(?<![\w.])call\(([^,)]*)/g)].map(found => found[1]).filter(arg => arg !== 'path');
-      assert.ok(paths.length > 0 && paths.every(arg => /^"\/(?!\/)[\w/]*"$/.test(arg)), paths.join(' '));
-      code = code.replace('await fetch(path, ', '');
+      const paths = [...code.matchAll(/(?<![\w.])(?:call|authed)\(([^,)]*)/g)].map(found => found[1])
+        .filter(arg => arg !== 'path');
+      assert.ok(paths.length > 0 && paths.every(arg => /^"\/api\/[\w/]*"$/.test(arg)), paths.join(' '));
+      assert.doesNotMatch(code, /["'`](?:[a-z][\w+.-]*:)?\/\//i, name);
+    }
+    for (const line of LISTENER[name] ?? []) {
+      assert.ok(code.includes(line), `${name}: ${line}`);
+      code = code.replace(line, '');
+      listed.add(name);
     }
     assert.doesNotMatch(code, OUTBOUND, name);
   }
+  assert.deepEqual([...listed].sort(), Object.keys(LISTENER).sort());
 });
 
 test('hostile input: a restore bundle that was edited is refused and writes nothing', t => {
