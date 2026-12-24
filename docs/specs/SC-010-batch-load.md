@@ -101,22 +101,35 @@ The value of the last limit comes from cascades: one named record and the rest d
 | Cascade: 4000 records of 64 KiB | 5.2 s | 1.5 s | 1.9 s |
 | Cascade: 8000 records of 64 KiB | 31.1 s | 3.5 s | 20.3 s |
 
-The times vary with the disk and the load more than with the size. 1000 is the largest size measured whose `COMMIT` stayed under the reader's 3 s in every run, with 0.7 s to spare in the worst one; at 2000 one run passed 3 s. It leaves room for 500 derived records in a batch of 500 retirements. The memory of a cascade stayed near 90 MiB (its records are written by another process). This is a measure on one machine, so B12 checks it again.
+The times vary with the disk and the load more than with the size. 1000 is the largest size measured whose `COMMIT` stayed under the 3 s a reader then waited ([now 5 s](#times-with-the-relevance-index-of-find)) in every run, with 0.7 s to spare in the worst one; at 2000 one run passed 3 s. It leaves room for 500 derived records in a batch of 500 retirements. The memory of a cascade stayed near 90 MiB (its records are written by another process). This is a measure on one machine, so B12 checks it again.
 
 So the write lock can be held for several seconds. Readers go on answering while the batch is applied and wait only for `COMMIT`. Other writers wait 10 s: during a batch near 8 MiB on a loaded or slow machine, a concurrent `observe` or `revoke` can fail with `UNAVAILABLE` and has to be sent again with the same key. A client splits a larger load into several batches. Only each batch is atomic.
 
 ### Times with the relevance index of `find`
 
-The times of this section were measured without the relevance index of [SC-009](SC-009-relevance-search.md), which every batch now keeps in step. With it a batch writes more, and a retirement of many records builds the index again, so the writes of `COMMIT` and the time of the write lock grow. B12 has failed with the index: in two runs of the suite one search answered `UNAVAILABLE`. On the same days `main`, without the index, did not fail in the four runs of its review. This is not fixed.
+The times of this section were measured without the relevance index of [SC-009](SC-009-relevance-search.md), which every batch now keeps in step. With it a batch writes more, and a retirement of many records builds the index again, so the writes of `COMMIT` and the time of the write lock grow. B12 failed with the index while readers waited 3 s: in three runs one search answered `UNAVAILABLE`. On the same days `main`, without the index, did not fail in the four runs of its review.
 
-Measured on 2026-12-24 with the data of B12, at 1-minute loads from 65 to 100, one run without the index and one or two with it. The rollback journal at `COMMIT` shows what the transaction rewrites:
+**What was changed.** A reader now waits 5 s for a lock (`READ_BUSY_TIMEOUT_MS`), the time a tool call may take by default: a later answer would be refused as `DEADLINE_EXCEEDED`. The MCP server is single-threaded, so it can now be unresponsive for up to 5 s during a large `COMMIT`. B12 itself is unchanged.
+
+**What writes the extra bytes.** Mostly not the layout of the index. The same change sets `PRAGMA secure_delete = ON`, so that freed pages are zeroed and retired words do not stay in the file: everything a retirement frees (record texts, the literal index and the relevance index) is now written and journaled. A prototype measured the cascade of 1000 (retired here as 1000 named records) on a copy of the B12 base, with a second process trying to read every 5 ms. Five runs of each, at 1-minute loads from 15 to 36:
+
+| Variant | Journal at `COMMIT` | Reader blocked, range of the five runs |
+|---|---|---|
+| `main`: no relevance index, no `secure_delete` | 23 MiB | 0.05 to 0.24 s |
+| `secure_delete`, no relevance index at all | 190 MiB | 0.55 to 2.9 s |
+| `find` as it is | 292 MiB | 0.44 to 2.0 s |
+| Text of the index in a separate table (FTS5 external content) | 282 MiB | 0.52 to 2.2 s |
+
+In five earlier runs of the last two variants and of an index with no copy of the text (219 MiB), at loads from 15 to 31, the worst waits were 2.7 s, 3.9 s and 2.4 s. The waits follow the disk and the load more than the variant. No layout of the index stays clearly under 3 s, since the floor without any index reaches 2.9 s, so the separate table was not built.
+
+With the data of B12, at 1-minute loads from 65 to 100, one run without the index and one or two with it, before the change of the wait:
 
 | Batch of B12 | Journal at `COMMIT`, without and with | `COMMIT`, without and with | Whole command, without and with |
 |---|---|---|---|
 | 500 retirements of 64 KiB records | 2 MiB and 219 MiB | 0.4 s and 1.6 to 2.1 s | 1.4 s and 28 to 31 s |
 | Cascade of 1000 records of 64 KiB | 56 MiB and 301 MiB | 0.3 s and 1.1 to 2.8 s | 4.4 s and 10 to 12 s |
 
-Deleting from the index row by row instead did not finish the 500 retirements in 9 minutes. The review of the change also measured small retirements, which delete row by row: 11 s for 20 of 340 records of 64 KiB, and 24 s for 200 of 3300 records of 4 KiB, more than the 10 s another writer waits.
+Deleting from the index row by row instead did not finish the 500 retirements in 9 minutes. The review of the change also measured small retirements, which delete row by row: 11 s for 20 of 340 records of 64 KiB, and 24 s for 200 of 3300 records of 4 KiB, more than the 10 s another writer waits. This is not changed.
 
 ### A record with more derived records than the limit
 

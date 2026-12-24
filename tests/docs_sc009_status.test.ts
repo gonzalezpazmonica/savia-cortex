@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { TOOLS } from '../src/mcp_schema.ts';
 import { queryTerms, RULES } from '../src/relevance.ts';
+import { READ_BUSY_TIMEOUT_MS } from '../src/store.ts';
 
 const read = (p: string) => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8');
 // The text from a heading up to the next heading.
@@ -81,12 +82,15 @@ test('the receipt records what is approved and what is not, and accepts nothing'
   assert.match(read(spec).split('\n').find(line => line.startsWith('**Status:**'))!, /PROVISIONAL/);
 });
 
-test('the batch spec warns that its times were taken without the index of find, and that B12 can fail with it', () => {
+test('the batch spec warns that its times were taken without the index of find, and what was done about B12', () => {
   const text = section('docs/specs/SC-010-batch-load.md', '### Times with the relevance index of `find`');
   assert.match(text, /measured without the relevance index/);
   assert.match(text, /B12[^.]*failed[^.]*`UNAVAILABLE`/);
   assert.match(text, /\(SC-009-relevance-search\.md\)/);
-  assert.match(text, /not fixed/);
+  assert.match(text, new RegExp(`reader now waits ${READ_BUSY_TIMEOUT_MS / 1000} s`));
+  // Why not another layout of the index: the floor without it, and what writes it.
+  assert.match(text, /secure_delete/);
+  assert.match(text, /no relevance index/);
 });
 
 test('the work after the exam publishes both halves and claims no acceptance', () => {
