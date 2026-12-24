@@ -62,6 +62,7 @@ Exit status: 0 done or already accepted, 1 refused or failed, 2 wrong arguments.
 
 ## Limits
 
+- The hash covers the proposal, so the record and version of a revocation, not how many records derive from it at that moment. `show` counts them when it runs; claims added between `show` and `accept` can raise the number withdrawn.
 - An agent that can run commands as the operator can run `accept`. The separation holds for the MCP channel only (SC-008 decision 2).
 - A proposal store written before S7 is bound to the database it is first used with; what it kept of ended proposals is erased.
 - A copy of the database file put back by hand over the same path carries its old mark and is not detected. If the database is lost after an interrupted acceptance and before anything reads the store, a later restore ends the proposal as `NAMESPACE_RESTORED`.
