@@ -1,8 +1,9 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { closeSync, constants, fchmodSync, fstatSync, lstatSync, openSync, readlinkSync, realpathSync, statSync } from 'node:fs';
+import { closeSync, constants, fchmodSync, fstatSync, lstatSync, openSync, readFileSync, readlinkSync, realpathSync, statSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { CortexError } from './errors.ts';
+import { appendLines, mirrorPath } from './ledger.ts';
 import { bounded, integer, object, scopeFrom, timestamp } from './store.ts';
 
 // SC-008 decision 1 (option A): proposals live in a database of their own, so the process that
@@ -13,7 +14,8 @@ import { bounded, integer, object, scopeFrom, timestamp } from './store.ts';
 
 type Scope = {principal: string; namespace: string};
 type Tool = 'observe' | 'revoke';
-export type ProposalState = 'PENDING' | 'ACCEPTED' | 'REJECTED' | 'EXPIRED' | 'FAILED';
+// CLOCK_BEHIND is never stored: a PENDING proposal dated after the clock is shown as held, not offered.
+export type ProposalState = 'PENDING' | 'ACCEPTED' | 'REJECTED' | 'EXPIRED' | 'FAILED' | 'CLOCK_BEHIND';
 
 // Ceilings fixed by SC-008 "Limits". Configuration may lower them, never raise them.
 export const MAX_PENDING_PER_PRINCIPAL = 256;
@@ -25,6 +27,11 @@ const MIN_ENV_TTL_MS = 60_000;
 const ROW_OVERHEAD_BYTES = 4096;
 const SQLITE_FULL = 13;
 const BUSY_MS = 3000;
+// How far before its creation the clock may read, for a clock that is being corrected.
+const CLOCK_TOLERANCE_MS = 60_000;
+// Beside the store: which proposals have ended, so that an older copy of it cannot offer them again.
+const DECIDED = '.decided';
+type Decision = {id: string; state: string; decided_at: string; failure_code: string | null};
 
 export type ProposalOptions = {
   mainPath: string;
@@ -84,7 +91,8 @@ function refuseMainDatabase(proposals: string, main: string) {
   const mainTarget = finalTarget(main);
   const refuse = () => new CortexError('INVALID_INPUT', 'proposal store path is the main database or one of its files');
   if (target === mainTarget) throw refuse();
-  for (const suffix of ['-wal', '-shm', '-journal', '.restore-lock', '.withdrawn']) if (target === mainTarget + suffix) throw refuse();
+  for (const suffix of ['-wal', '-shm', '-journal', '.restore-lock', '.withdrawn', '.withdrawn-committed']) if (target === mainTarget + suffix) throw refuse();
+  if (finalTarget(proposals + DECIDED) === mainTarget) throw refuse();
   // A hard link has another name but the same file.
   try {
     const a = statSync(target, {bigint: true});
@@ -179,11 +187,12 @@ const COLUMNS = `id, principal, namespace, operation, state, payload_hash, paylo
 
 type Row = Record<string, unknown>;
 
-function summary(row: Row): ProposalSummary {
+function summary(row: Row, now: number): ProposalSummary {
+  const held = row.state === 'PENDING' && Date.parse(String(row.proposed_at)) > now + CLOCK_TOLERANCE_MS;
   const named = row.client_name !== null || row.client_version !== null;
   return {
     proposal_id: String(row.id), principal: String(row.principal), namespace: String(row.namespace),
-    operation: row.operation as Tool, state: row.state as ProposalState, payload_hash: String(row.payload_hash),
+    operation: row.operation as Tool, state: (held ? 'CLOCK_BEHIND' : row.state) as ProposalState, payload_hash: String(row.payload_hash),
     proposed_at: String(row.proposed_at), expires_at: String(row.expires_at),
     decided_at: row.decided_at === null ? null : String(row.decided_at),
     failure_code: row.failure_code === null ? null : String(row.failure_code),
@@ -198,6 +207,8 @@ export class ProposalStore {
   private readonly ttlMs: number;
   private readonly maxPending: number;
   private readonly maxBytes: number;
+  // The record of decisions: beside the store (required) and its mirror (best effort).
+  private readonly records: string[];
 
   constructor(path: string, options: ProposalOptions) {
     this.now = options.now ?? Date.now;
@@ -210,6 +221,7 @@ export class ProposalStore {
     }
     // Everything above this line runs before the proposal file exists.
     refuseMainDatabase(path, options.mainPath);
+    this.records = [path + DECIDED, mirrorPath('decided', path)];
     const fd = openChecked(path, options.mainPath);
     try {
       options.beforeOpen?.();
@@ -257,8 +269,10 @@ export class ProposalStore {
       throw new CortexError('UNAVAILABLE', undefined, error);
     }
     try {
+      const recorded = this.obeyDecisions();
       this.sweep();
       const value = apply();
+      this.recordDecisions(recorded);
       this.db.exec('COMMIT');
       return value;
     } catch (error) {
@@ -267,6 +281,50 @@ export class ProposalStore {
       const full = (error as {errcode?: unknown}).errcode === SQLITE_FULL;
       throw new CortexError(full ? 'LIMIT_EXCEEDED' : 'UNAVAILABLE', undefined, error);
     }
+  }
+
+  // Ends what a record of decisions already ended: the store may be an older copy. Returns what each
+  // record holds. A malformed line is skipped; the other copy covers it.
+  private obeyDecisions(): Set<string>[] {
+    const decisions = new Map<string, Decision>();
+    const held = this.records.map((file, i) => {
+      const ids = new Set<string>();
+      let content = '';
+      try { content = readFileSync(file, 'utf8'); } catch (error) {
+        if (i === 0 && (error as NodeJS.ErrnoException).code !== 'ENOENT') throw new CortexError('UNAVAILABLE', undefined, error);
+      }
+      for (const line of content.split('\n')) {
+        try {
+          const entry = JSON.parse(line) as Decision;
+          if (typeof entry.id !== 'string' || !['ACCEPTED', 'REJECTED', 'EXPIRED', 'FAILED'].includes(entry.state)) continue;
+          ids.add(entry.id);
+          decisions.set(entry.id, entry);
+        } catch { /* an empty or cut line */ }
+      }
+      return ids;
+    });
+    const end = this.db.prepare(`UPDATE proposals SET state=?, decided_at=?, failure_code=?,
+      payload=CASE WHEN ? IN ('REJECTED','EXPIRED') THEN NULL ELSE payload END WHERE id=? AND state='PENDING'`);
+    for (const row of this.db.prepare(`SELECT id FROM proposals WHERE state='PENDING'`).all()) {
+      const entry = decisions.get(String(row.id));
+      if (entry) end.run(entry.state, String(entry.decided_at), entry.failure_code ?? null, entry.state, entry.id);
+    }
+    return held;
+  }
+
+  // Writes, before COMMIT, the ended proposals a record lacks: ids, states and times, never text.
+  private recordDecisions(held: Set<string>[]) {
+    const ended = this.db.prepare(`SELECT id, state, decided_at, failure_code FROM proposals
+      WHERE state<>'PENDING'`).all() as Decision[];
+    this.records.forEach((file, i) => {
+      const missing = ended.filter(entry => !held[i].has(entry.id));
+      if (missing.length === 0) return;
+      try {
+        appendLines(file, missing, 'PROPOSAL_DECISIONS_LINKED: the record of proposal decisions has another hard link');
+      } catch (error) {
+        if (i === 0) throw error instanceof CortexError ? error : new CortexError('UNAVAILABLE', undefined, error);
+      }
+    });
   }
 
   // Lazy expiry (decision 3): runs inside every operation, never in the background. The text is
@@ -327,10 +385,11 @@ export class ProposalStore {
       const where: string[] = [];
       const params: string[] = [];
       if (filter.namespace !== undefined) { where.push('namespace=?'); params.push(filter.namespace); }
-      if (filter.state !== undefined) { where.push('state=?'); params.push(filter.state); }
       const rows = this.db.prepare(`SELECT ${COLUMNS} FROM proposals
         ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY proposed_at, rowid`).all(...params);
-      return rows.map(summary);
+      // Filtered on the state shown, which a clock set back changes.
+      const now = this.now();
+      return rows.map(row => summary(row, now)).filter(entry => filter.state === undefined || entry.state === filter.state);
     });
   }
 
@@ -342,7 +401,7 @@ export class ProposalStore {
       // Acceptance binds to the hash (SC-008): a text that no longer matches it is not shown under it.
       const payload = row.payload === null ? null : JSON.parse(String(row.payload));
       if (payload !== null && sha(payload) !== row.payload_hash) throw new CortexError('UNAVAILABLE');
-      return {...summary(row), payload};
+      return {...summary(row, this.now()), payload};
     });
   }
 

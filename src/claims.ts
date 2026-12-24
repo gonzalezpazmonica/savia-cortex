@@ -61,9 +61,15 @@ export function hasClaims(db: DatabaseSync): boolean {
     .get()!.n === 2;
 }
 
+// Ids marked as withdrawn beside the database, per connection (src/store.ts fills it). An older copy of the database
+// file may still hold their text, so readers treat them as withdrawn.
+export const TOMBSTONES = `CREATE TEMP TABLE IF NOT EXISTS ledger_withdrawn(
+  namespace TEXT NOT NULL, id TEXT NOT NULL, PRIMARY KEY(namespace, id))`;
+const NAMED = 'SELECT id FROM temp.ledger_withdrawn WHERE namespace=?';
+
 // Ids of the sources derived, at any depth, from a withdrawn source (a record that is no longer
-// version 1), in any claim of the namespace. A SQL set, usable as `id NOT IN (...)` in search.
-export const DERIVED_FROM_WITHDRAWN = `
+// version 1), in any claim of the namespace.
+const DERIVED_IN_BASE = `
   WITH RECURSIVE hidden(id) AS (
     SELECT c.record_id FROM claim_refs c
     JOIN records o ON o.namespace=c.namespace AND o.id=c.derived_from
@@ -72,18 +78,42 @@ export const DERIVED_FROM_WITHDRAWN = `
     SELECT c.record_id FROM claim_refs c JOIN hidden h ON c.derived_from=h.id WHERE c.namespace=?
   ) SELECT id FROM hidden`;
 
+// The same, plus what is marked and what derives from it. A SQL set, usable as `id IN (...)`.
+export const DERIVED_FROM_WITHDRAWN = `
+  WITH RECURSIVE hidden(id) AS (
+    ${NAMED}
+    UNION
+    SELECT c.record_id FROM claim_refs c
+    JOIN records o ON o.namespace=c.namespace AND o.id=c.derived_from
+    WHERE c.namespace=? AND o.version<>1
+    UNION
+    SELECT c.record_id FROM claim_refs c JOIN hidden h ON c.derived_from=h.id WHERE c.namespace=?
+  ) SELECT id FROM hidden`;
+
 // The one visibility rule for a record's text, as a SQL expression over a `records` row: hidden when
-// the record is withdrawn, or when it belongs to the cut set (derived, at any depth, from a withdrawn
-// source), whether or not the withdrawal has been settled yet. Every read of record text (search, get,
-// export, claim views) goes through here; nothing else decides it. `bind` gives its parameters.
+// the record is withdrawn, when a ledger names it, or when it belongs to the cut set (derived, at any
+// depth, from a withdrawn source), whether or not the withdrawal has been settled yet. Every read of
+// record text (search, get, export, claim views) goes through here; nothing else decides it. `bind`
+// gives its parameters.
 export function hiddenRow(db: DatabaseSync): {sql: string; bind: (namespace: string) => string[]} {
   return hasClaims(db) ?
-    {sql: `(withdrawn_at IS NOT NULL OR version<>1 OR id IN (${DERIVED_FROM_WITHDRAWN}))`, bind: ns => [ns, ns]} :
-    {sql: '(withdrawn_at IS NOT NULL OR version<>1)', bind: () => []};
+    {sql: `(withdrawn_at IS NOT NULL OR version<>1 OR id IN (${DERIVED_FROM_WITHDRAWN}))`, bind: ns => [ns, ns, ns]} :
+    {sql: `(withdrawn_at IS NOT NULL OR version<>1 OR id IN (${NAMED}))`, bind: ns => [ns]};
+}
+
+export function tombstoned(db: DatabaseSync, namespace: string, id: string): boolean {
+  return db.prepare(`${NAMED} AND id=?`).get(namespace, id) !== undefined;
 }
 
 export function derivedFromWithdrawn(db: DatabaseSync, namespace: string): Set<string> {
-  return new Set(db.prepare(DERIVED_FROM_WITHDRAWN).all(namespace, namespace).map(r => String(r.id)));
+  const rows = hasClaims(db) ? db.prepare(DERIVED_FROM_WITHDRAWN).all(namespace, namespace, namespace) :
+    db.prepare(NAMED).all(namespace);
+  return new Set(rows.map(r => String(r.id)));
+}
+
+// Without the marks: what a settlement may erase.
+export function derivedInBase(db: DatabaseSync, namespace: string): Set<string> {
+  return new Set(db.prepare(DERIVED_IN_BASE).all(namespace, namespace).map(r => String(r.id)));
 }
 
 // Sources derived, at any depth, from the given ones, in any claim. Undefined when the

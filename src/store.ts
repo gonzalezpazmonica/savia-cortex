@@ -1,10 +1,9 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { appendFileSync, closeSync, constants, existsSync, fstatSync, mkdirSync, openSync, readFileSync, realpathSync, statSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import * as claims from './claims.ts';
 import * as fts from './fts.ts';
+import { appendLines, mirrorPath, realPathOf } from './ledger.ts';
 import { CortexError } from './errors.ts';
 import { acquireRestoreLock, READ_RESTORE_WAIT_MS, RESTORE_WAIT_MS, type RestoreLock, waitForRestore } from './restore_lock.ts';
 import { fts5Problem } from './runtime.ts';
@@ -12,10 +11,9 @@ import { fts5Problem } from './runtime.ts';
 export { CortexError };
 import type { Budget } from './mcp_budget.ts';
 
-const APPEND_NO_FOLLOW = constants.O_WRONLY | constants.O_APPEND | constants.O_CREAT | constants.O_NOFOLLOW;
-
 type Dict = Record<string, unknown>;
 type Scope = { principal: string; namespace: string };
+type Entry = {namespace: string; id: string};
 type RecordRow = {
   id: string; version: number; source_ref: string; observed_at: string;
   recorded_at: string; text: string | null; withdrawn_at: string | null;
@@ -227,7 +225,9 @@ export class Store {
   // Set when a write to the mirror was refused because the mirror is a link.
   mirrorLinked = false;
   // Ids withdrawn inside the open transaction; written to the side ledger just before COMMIT.
-  private pendingWithdrawn: Array<{namespace: string; id: string}> = [];
+  private pendingWithdrawn: Entry[] = [];
+  // Ids in the ledger of the open transaction, to be marked once it has committed.
+  private recorded: Entry[] = [];
   private readonly options: StoreOptions;
   // The ledger files that were on disk before this store opened the database (SC-007 A5 rule 10).
   private readonly ledgersBefore: string[];
@@ -260,6 +260,7 @@ export class Store {
     this.db.exec(`PRAGMA busy_timeout = ${Math.trunc(busyTimeoutMs)}`);
     try {
       fts.assertFts5(this.db, cause => new CortexError('UNAVAILABLE', undefined, cause));
+      this.db.exec(claims.TOMBSTONES);
       if (readOnly) {
         this.db.prepare('SELECT namespace,id,version,source_ref,observed_at,recorded_at,text,withdrawn_at FROM records LIMIT 0');
         return;
@@ -347,11 +348,13 @@ export class Store {
     if (!this.lock && !this.restoring) waitForRestore(this.path, this.waitMs);
     this.db.exec('BEGIN IMMEDIATE');
     this.pendingWithdrawn = [];
+    this.recorded = [];
     try {
       const value = apply();
       this.recordWithdrawn();
       this.pendingWithdrawn = [];
       this.db.exec('COMMIT');
+      this.confirmWithdrawn();
       return value;
     } catch (error) {
       this.db.exec('ROLLBACK');
@@ -430,13 +433,14 @@ export class Store {
       observe: item => this.keyed(...this.observeItem(scope, item)),
       retire: item => this.keyed(...this.revokeItem(scope, item, () => {})),
       withdrawnCount: () => {
-        const derived = claims.hasClaims(this.db) ? claims.derivedFromWithdrawn(this.db, namespace) : new Set<string>();
+        const derived = claims.hasClaims(this.db) ? claims.derivedInBase(this.db, namespace) : new Set<string>();
         const version = this.db.prepare('SELECT version FROM records WHERE namespace=? AND id=?');
         return this.pendingWithdrawn.length + [...derived].filter(id => version.get(namespace, id)?.version === 1).length;
       },
       settle: () => this.settleDerived(namespace),
       hidden: ids => {
-        const derived = claims.hasClaims(this.db) ? claims.derivedFromWithdrawn(this.db, namespace) : new Set<string>();
+        this.loadMarks();
+        const derived = claims.derivedFromWithdrawn(this.db, namespace);
         const version = this.db.prepare('SELECT version FROM records WHERE namespace=? AND id=?');
         return new Set(ids.filter(id => derived.has(id) || version.get(namespace, id)?.version !== 1));
       },
@@ -464,16 +468,7 @@ export class Store {
   // no location, so no ledger, and cannot be a restore target.
   private ledgerPaths(): string[] {
     if (this.path === '' || this.path === ':memory:') return [];
-    // XDG spec: a relative XDG_STATE_HOME is invalid and must be ignored.
-    const xdg = process.env.XDG_STATE_HOME;
-    const base = xdg && isAbsolute(xdg) ? xdg : join(homedir(), '.local', 'state');
-    const state = process.env.CORTEX_STATE_DIR || join(base, 'savia-cortex');
-    let real = resolve(this.path);
-    try { real = realpathSync(real); } catch {
-      try { real = join(realpathSync(dirname(real)), basename(real)); } catch { /* keep the resolved path */ }
-    }
-    const key = createHash('sha256').update(real).digest('hex');
-    return [this.path + '.withdrawn', join(state, 'withdrawn', key + '.jsonl')];
+    return [this.path + '.withdrawn', mirrorPath('withdrawn', this.path)];
   }
 
   // The sibling ledger (first) is required; the state-dir mirror (second) is best effort: without a
@@ -481,8 +476,8 @@ export class Store {
   // losing the base and its sibling ledger together is absent.
   private isMirror(file: string) { return file !== this.path + '.withdrawn'; }
 
-  private readLedger(file: string, strict: boolean): Array<{namespace: string; id: string}> {
-    const out: Array<{namespace: string; id: string}> = [];
+  private readLedger(file: string, strict: boolean): Entry[] {
+    const out: Entry[] = [];
     let content: string;
     try { content = readFileSync(file, 'utf8'); } catch (error) {
       // Strict readers (restore) fail closed with the contract's error, not a raw EACCES/EISDIR.
@@ -502,23 +497,76 @@ export class Store {
     return out;
   }
 
-  private appendLedger(file: string, entries: Array<{namespace: string; id: string}>) {
-    mkdirSync(join(file, '..'), {recursive: true, mode: 0o700});
-    const text = entries.map(entry => JSON.stringify(entry) + '\n').join('');
-    // A last line that lost its line feed would swallow the first entry appended to it.
-    const open = text !== '' && existsSync(file) && /[^\n]$/.test(readFileSync(file, 'utf8'));
-    // O_NOFOLLOW and the link count: a ledger replaced by a link, symbolic or hard, must not make the
-    // store write into the other file. The count is read from the descriptor that would be written.
-    const fd = openSync(file, APPEND_NO_FOLLOW, 0o600);
-    try {
-      if (fstatSync(fd).nlink !== 1) {
-        throw new CortexError('UNAVAILABLE', 'WITHDRAWAL_LEDGER_LINKED: the withdrawal ledger has another ' +
-          'hard link. Replace <database>.withdrawn with a plain copy of itself and run the command again');
+  private appendLedger(file: string, entries: Entry[]) {
+    appendLines(file, entries, 'WITHDRAWAL_LEDGER_LINKED: the withdrawal ledger has another ' +
+      'hard link. Replace <database>.withdrawn with a plain copy of itself and run the command again');
+  }
+
+  // The ledger is written before COMMIT, so a line there may belong to a withdrawal still in flight or one
+  // that failed. These second files are written after it: ids of withdrawals that stand. Every reader hides
+  // them, also when an older copy of the database file is put back over the one that withdrew them. Hidden
+  // only, never erased.
+  private markPaths(): string[] {
+    if (this.path === '' || this.path === ':memory:') return [];
+    return [this.path + '.withdrawn-committed', mirrorPath('committed', this.path)];
+  }
+
+  private loadMarks() {
+    const files = this.markPaths();
+    if (files.length === 0) return;
+    // Also the sibling of the real file, for a database opened through a link.
+    const real = realPathOf(this.path) + '.withdrawn-committed';
+    const entries: Entry[] = [];
+    for (const file of new Set([...files, real])) {
+      try {
+        // Only a file can hold marks; whatever else sits there is as good as absent.
+        if (statSync(file).isFile()) entries.push(...this.readLedger(file, false));
+      } catch (error) {
+        const {code} = error as NodeJS.ErrnoException;
+        if (code !== 'ENOENT' && code !== 'ENOTDIR' && file !== files[1]) {
+          throw new CortexError('UNAVAILABLE', 'WITHDRAWAL_MARKS_UNREADABLE: <database>.withdrawn-committed cannot ' +
+            'be read. Restore its permissions and run the command again', error);
+        }
       }
-      appendFileSync(fd, (open ? '\n' : '') + text);
-    } finally {
-      closeSync(fd);
     }
+    this.db.exec('DELETE FROM temp.ledger_withdrawn');
+    const insert = this.db.prepare('INSERT OR IGNORE INTO temp.ledger_withdrawn VALUES(?,?)');
+    for (const entry of entries) insert.run(entry.namespace, entry.id);
+  }
+
+  // Best effort: the withdrawal stands whatever happens here, and the next writable open adds what is missing.
+  private appendMarks(file: string, entries: Entry[]) {
+    if (entries.length === 0) return;
+    try { this.appendLedger(file, entries); } catch (error) {
+      if (this.isMirror(file)) this.mirrorFailed(error);
+    }
+  }
+
+  private confirmWithdrawn() {
+    for (const file of this.markPaths()) this.appendMarks(file, this.recorded);
+    this.recorded = [];
+  }
+
+  // What the committed base hides and a marks file lacks: a database withdrawn before the marks existed,
+  // or a process that stopped between COMMIT and the mark.
+  private markInBase() {
+    const hidden: Entry[] = this.db.prepare('SELECT namespace, id FROM records WHERE withdrawn_at IS NOT NULL OR version<>1')
+      .all().map(r => ({namespace: String(r.namespace), id: String(r.id)}));
+    for (const r of this.db.prepare('SELECT DISTINCT namespace FROM claim_refs WHERE derived_from IS NOT NULL').all()) {
+      const namespace = String(r.namespace);
+      for (const id of claims.derivedInBase(this.db, namespace)) hidden.push({namespace, id});
+    }
+    const key = (e: Entry) => JSON.stringify([e.namespace, e.id]);
+    for (const file of this.markPaths()) {
+      const held = new Set<string>();
+      try { if (existsSync(file)) for (const e of this.readLedger(file, false)) held.add(key(e)); } catch { continue; }
+      this.appendMarks(file, [...new Map(hidden.map(e => [key(e), e])).values()].filter(e => !held.has(key(e))));
+    }
+  }
+
+  // Named by a mark while the base still holds it as valid: the base is an older copy.
+  private onlyMarked(namespace: string, id: string): boolean {
+    return claims.tombstoned(this.db, namespace, id) && !claims.derivedInBase(this.db, namespace).has(id);
   }
 
   // The mirror is best effort, so a failed write is not an error. A link there is reported: whoever
@@ -528,7 +576,8 @@ export class Store {
     if (code === 'ELOOP' || detail?.startsWith('WITHDRAWAL_LEDGER_LINKED:')) this.mirrorLinked = true;
   }
 
-  private syncLedgers() {
+  // `committed` is false inside a transaction, where what the base hides is not yet a fact to mark.
+  private syncLedgers(committed = true) {
     const files = this.ledgerPaths();
     if (files.length === 0) return;
     const known = new Map<string, {namespace: string; id: string}>();
@@ -550,6 +599,13 @@ export class Store {
       const namespace = String(r.namespace);
       for (const id of claims.derivedFromWithdrawn(this.db, namespace)) known.set(key({namespace, id}), {namespace, id});
     }
+    // Rule 12 again: what the marks hide is in the ledgers too.
+    this.loadMarks();
+    for (const r of this.db.prepare('SELECT namespace, id FROM temp.ledger_withdrawn').all()) {
+      const e = {namespace: String(r.namespace), id: String(r.id)};
+      known.set(key(e), e);
+    }
+    if (committed) this.markInBase();
     files.forEach((file, i) => {
       const missing = [...known].filter(([k]) => !per[i].has(k)).map(([, e]) => e);
       // The mirror is only created once something was withdrawn; the sibling ledger always exists.
@@ -572,6 +628,7 @@ export class Store {
         this.mirrorFailed(error);
       }
     }
+    this.recorded.push(...this.pendingWithdrawn);
   }
 
   private onDisk(file: string): boolean {
@@ -662,7 +719,8 @@ export class Store {
   private settleDerived(namespace: string) {
     if (!claims.hasClaims(this.db)) return;
     const row = this.db.prepare('SELECT rowid, version FROM records WHERE namespace=? AND id=?');
-    for (const id of claims.derivedFromWithdrawn(this.db, namespace)) {
+    // From the database alone: what only a ledger names is hidden, not erased.
+    for (const id of claims.derivedInBase(this.db, namespace)) {
       const record = row.get(namespace, id);
       if (record?.version === 1) this.withdrawRecord(namespace, id, record.rowid as number);
     }
@@ -708,7 +766,7 @@ export class Store {
       const record_id = bounded(ref.record_id, 128);
       const row = this.db.prepare('SELECT version FROM records WHERE namespace=? AND id=?').get(namespace, record_id);
       if (!row) throw new CortexError('NOT_FOUND');
-      if (row.version !== 1) throw new CortexError('ALREADY_REVOKED');
+      if (row.version !== 1 || this.onlyMarked(namespace, record_id)) throw new CortexError('ALREADY_REVOKED');
       return {
         record_id, kind,
         group_id: ref.group === undefined ? null : bounded(ref.group, 128),
@@ -763,7 +821,7 @@ export class Store {
           // derived from a withdrawn one are not valid sources.
           const fold = (value: string) => value.normalize('NFC').trim().toLowerCase();
           const wanted = fold(statement);
-          const hidden = claims.hasClaims(this.db) ? claims.derivedFromWithdrawn(this.db, namespace) : new Set<string>();
+          const hidden = claims.derivedFromWithdrawn(this.db, namespace);
           for (const row of this.db.prepare('SELECT id, text FROM records WHERE namespace=? AND version=1').iterate(namespace)) {
             if (!hidden.has(String(row.id)) && fold(String(row.text)) === wanted) derived.add(String(row.id));
           }
@@ -809,7 +867,7 @@ export class Store {
         const receipt = this.write(scope, operation, key, [ids, group ?? null, reason], () => {
           const cited = this.db.prepare('SELECT version FROM records WHERE namespace=? AND id=?').get(namespace, reason);
           if (!cited) throw new CortexError('NOT_FOUND');
-          if (cited.version !== 1) throw new CortexError('ALREADY_REVOKED');
+          if (cited.version !== 1 || this.onlyMarked(namespace, reason)) throw new CortexError('ALREADY_REVOKED');
           const named = group === undefined ? ids : claims.groupMembers(this.db, namespace, group, bound);
           if (named === undefined) throw new CortexError('LIMIT_EXCEEDED');
           if (named.length === 0) throw new CortexError('NOT_FOUND');
@@ -852,6 +910,8 @@ export class Store {
       throw new CortexError('UNAUTHORIZED');
     }
     const namespace = scope.namespace;
+    // `observe` reads no record, and `restore` has its own gate over the ledgers.
+    if (operation !== 'observe' && operation !== 'restore') this.loadMarks();
     switch (operation) {
       case 'observe':
         return this.write(...this.observeItem(scope, observeFields(data)));
@@ -972,7 +1032,9 @@ export class Store {
           {...record, version: 2, text: null, withdrawn_at: now} : record);
       }
       fts.rebuild(this.db, namespace);
-      this.syncLedgers();
+      this.syncLedgers(false);
+      this.recorded.push(...records.filter(record => record.version !== 1 || withdrawn.has(record.id))
+        .map(record => ({namespace, id: record.id})));
       this.pause?.();
       return {restored: records.length};
     });

@@ -14,10 +14,6 @@ import { CortexError, Store } from '../src/store.ts';
 // The inventory of docs/contracts/threat-model-v0.md as tests that try each threat. Results and
 // states are in docs/research/threat-results-v0.md. Synthetic fixtures only.
 //
-// A case marked RED does not hold today: it runs and is reported as `todo`. THREAT_CONTRACT=enforce
-// makes it count.
-const RED = process.env.THREAT_CONTRACT === 'enforce' ? {} : {todo: 'threat-model-v0: open, see docs/research/threat-results-v0.md'};
-
 const scope = {principal: 'p', namespace: 'ns'};
 const root = join(import.meta.dirname, '..');
 const NODE = ['--disable-warning=ExperimentalWarning', '--experimental-strip-types'];
@@ -268,7 +264,7 @@ test('old copy: an old withdrawal ledger is completed again from the database', 
   assert.ok(readFileSync(w.db + '.withdrawn', 'utf8').includes(second));
 });
 
-test('old copy: an old database does not bring withdrawn text back to readers', RED, t => {
+test('old copy: an old database does not bring withdrawn text back to readers', t => {
   const w = workspace(t);
   const id = ok(w, 'observe', observation('a', 'withdrawn-marker')).record_id;
   copyFileSync(w.db, join(w.dir, 'old'));
@@ -277,7 +273,7 @@ test('old copy: an old database does not bring withdrawn text back to readers', 
   assert.equal(found(w, 'withdrawn-marker'), 0);
 });
 
-test('old copy: an old proposal queue does not bring a rejected proposal back to pending', RED, t => {
+test('old copy: an old proposal queue does not bring a rejected proposal back to pending', t => {
   const w = workspace(t);
   const first = new ProposalStore(w.proposals, {mainPath: w.db});
   const made = first.create(scope, 'observe', proposal('a', 'turned down'));
@@ -317,7 +313,7 @@ test('clock: a proposal already marked expired stays expired when the clock goes
   assert.equal(queue.show(made.proposal_id).payload, null);
 });
 
-test('clock: a proposal is not offered as pending under a clock earlier than its own creation', RED, t => {
+test('clock: a proposal is not offered as pending under a clock earlier than its own creation', t => {
   const w = workspace(t);
   let now = EPOCH;
   const queue = new ProposalStore(w.proposals, {mainPath: w.db, now: () => now, ttlMs: HOUR});
