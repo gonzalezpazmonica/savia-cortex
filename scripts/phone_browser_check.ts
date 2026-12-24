@@ -296,6 +296,8 @@ async function paired(scheme: 'light' | 'dark') {
     assert.deepEqual(state.history().map(row => [row.outcome, row.device_id]), [['saved', device.id]]);
 
     // Closing and reopening keeps the key; no script can read it out, nor the session cookie.
+    // Emptied first: the screen being left says the same, and must not pass for the reopened one.
+    await evaluate(`document.getElementById('app').textContent = ''`);
     await cdp('Page.navigate', {url: server.origin});
     await shows('No queda nada por revisar');
     assert.equal(await evaluate('document.cookie'), '');
@@ -309,12 +311,20 @@ async function paired(scheme: 'light' | 'dark') {
     await shows('Ana es alérgica');
     const before = answered().length;
     await cdp('Page.navigate', {url: foreignOrigin});
-    // Generous: the foreign page makes several requests and the machine may be busy.
-    const t0 = Date.now(); while (await evaluate('document.title') === 'ajena' && Date.now() - t0 < 70_000) await sleep(50);
-    assert.equal(await evaluate('document.title'), 'no pudo leer');
-    await sleep(500);
-    const tried = answered().slice(before).filter(answer => answer.url.startsWith(`${server.origin}/api/`));
-    assert.ok(tried.length >= 5 && tried.every(answer => answer.status === 403), JSON.stringify(tried.map(a => a.status)));
+    // Wait for what the page concludes. While it loads it has no title yet, so a title that is not
+    // the first one does not mean it has finished.
+    const concluded = (title?: string) => title === 'no pudo leer' || !!title?.startsWith('leyó ');
+    let title, deadline = Date.now() + 30_000;
+    while (!concluded(title = await evaluate('document.title')) && Date.now() < deadline) await sleep(50);
+    assert.equal(title, 'no pudo leer');
+    // Its writes do not wait for each other: every one of them has to be answered, and refused.
+    const paths = ['pair', 'nonce', 'session', 'decide', 'demo/next', 'pending'].map(name => `${server.origin}/api/${name}`);
+    const tries = () => answered().slice(before).filter(answer => paths.includes(answer.url));
+    deadline = Date.now() + 30_000;
+    while (!paths.every(path => tries().some(answer => answer.url === path)) && Date.now() < deadline) await sleep(50);
+    const tried = tries();
+    assert.deepEqual([...new Set(tried.map(answer => answer.url))].sort(), [...paths].sort());
+    assert.ok(tried.every(answer => answer.status === 403), JSON.stringify(tried.map(a => a.status)));
     assert.equal(state.history().length, 1, 'the foreign page decided something');
 
     await cdp('Page.navigate', {url: server.origin});

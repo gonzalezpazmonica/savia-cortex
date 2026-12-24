@@ -182,10 +182,14 @@ test('the VPN guide does not take an allow rule as a closed port: the firewall s
   assert.match(step, /deny \(incoming\)/);
 });
 
-test('the browser check waits once for the foreign page', () => {
-  const waits = read('scripts/phone_browser_check.ts').split('\n')
-    .filter((l) => /(for|while) \(.*document\.title'\) === 'ajena'/.test(l));
+// A document that is still loading has no title yet: «not the first title» is not «it has finished».
+test('the browser check waits once for what the foreign page concludes, not for its first title to be gone', () => {
+  const script = read('scripts/phone_browser_check.ts');
+  const waits = script.split('\n').filter((l) => /(for|while) \(.*document\.title/.test(l));
   assert.equal(waits.length, 1, waits.join('\n'));
+  assert.doesNotMatch(waits[0], /[!=]== 'ajena'/);
+  assert.match(waits[0], /!concluded\(/);
+  assert.match(script, /const concluded = .*=== 'no pudo leer' \|\| .*startsWith\('leyó '\)/);
 });
 
 test('the address rule names the demo as the exception to loopback for tests only', () => {
