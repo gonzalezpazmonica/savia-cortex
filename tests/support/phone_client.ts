@@ -11,7 +11,8 @@ export function send(origin: string, ca: string, path: string, options: Options 
   const body = options.body === undefined || typeof options.body === 'string' ? options.body as string | undefined :
     JSON.stringify(options.body);
   return new Promise<Reply>((resolve, reject) => {
-    const req = request({hostname, port, path, method, ca, agent: false, localAddress: options.from ?? '127.0.0.2',
+    // No SNI: the certificate is checked against the address dialled, whatever Host header is sent.
+    const req = request({hostname, port, path, method, ca, agent: false, servername: '', localAddress: options.from ?? '127.0.0.2',
       headers: {host, ...(method === 'GET' ? {} : {origin, 'content-type': 'application/json'}), ...options.headers}},
     res => {
       const chunks: Buffer[] = [];

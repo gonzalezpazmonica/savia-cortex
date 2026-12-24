@@ -39,10 +39,127 @@ async function call(path, body) {
   return data;
 }
 
+// Over HTTPS the phone must be paired: it keeps a signing key that no script can read out, and
+// signs with it to open a session and for every decision.
+const paired = location.protocol === "https:";
+let device = null;
+
+async function store(mode, work) {
+  const db = await new Promise((done, fail) => {
+    const req = indexedDB.open("memoria", 1);
+    req.onupgradeneeded = () => req.result.createObjectStore("device");
+    req.onsuccess = () => done(req.result);
+    req.onerror = () => fail(req.error);
+  });
+  return new Promise((done, fail) => {
+    const req = work(db.transaction("device", mode).objectStore("device"));
+    req.onsuccess = () => done(req.result);
+    req.onerror = () => fail(req.error);
+  });
+}
+
+const base64 = bytes => btoa(String.fromCharCode(...new Uint8Array(bytes)));
+const hex = bytes => Array.from(new Uint8Array(bytes), b => b.toString(16).padStart(2, "0")).join("");
+const sha256 = bytes => crypto.subtle.digest("SHA-256", bytes);
+// Kept in step with `message` in src/phone.ts.
+const signed = async (key, parts) => base64(await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, key,
+  new TextEncoder().encode(["cortex-phone-v1", ...parts].join("\n"))));
+const nonce = async () => (await call("/api/nonce", { device_id: device.id })).nonce;
+
+async function openSession() {
+  const once = await nonce();
+  await call("/api/session", { device_id: device.id, nonce: once, signature: await signed(device.privateKey, ["session", device.id, once]) });
+}
+
+// A session that ended is opened again with the key: nothing more is asked of the person.
+async function authed(path, body) {
+  try {
+    return await call(path, body && await body());
+  } catch (error) {
+    if (!paired || error.code !== "NO_SESSION") throw error;
+    await openSession();
+    return call(path, body && await body());
+  }
+}
+
+// What the screen says when the computer does not accept this phone.
+function turnedAway(code) {
+  if (code === "PENDING") waiting();
+  else if (["REVOKED", "EXPIRED", "UNKNOWN_DEVICE"].includes(code)) gone();
+  else return false;
+  return true;
+}
+
+const PAIR_PROBLEMS = {
+  BAD_CODE: "Ese código no sirve. Pide otro en el ordenador.",
+  TOO_MANY: "Demasiados intentos. Espera un minuto y pide un código nuevo en el ordenador.",
+  TOO_MANY_DEVICES: "Ya hay cinco móviles. Quita uno en el ordenador.",
+  INVALID_INPUT: "Revisa el nombre del móvil.",
+};
+
+function pairing(problem) {
+  const code = el("input", { name: "code", autocomplete: "off", autocapitalize: "characters", spellcheck: "false" });
+  const name = el("input", { name: "name", autocomplete: "off", maxlength: "40", value: "Mi móvil" });
+  show("Emparejar este móvil", [
+    problem ? el("p", { class: "question" }, problem) : null,
+    el("p", null, "Escribe el código que aparece en el ordenador."),
+    el("label", null, "Código", code),
+    el("label", null, "Nombre de este móvil", name),
+  ], [button("Emparejar", () => pair(code.value, name.value))]);
+  if (problem) say(problem);
+}
+
+async function pair(typed, name) {
+  busy = true;
+  try {
+    const code = typed.replace(/[\s-]/g, "").toUpperCase();
+    const keys = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, false, ["sign", "verify"]);
+    const spki = await crypto.subtle.exportKey("spki", keys.publicKey);
+    const public_key = base64(spki);
+    const reply = await call("/api/pair", { code, name, public_key, signature: await signed(keys.privateKey, ["pair", code, public_key]) });
+    // Worked out here from this phone's own key, not taken from the answer.
+    const fingerprint = hex(await sha256(spki)).slice(0, 12).toUpperCase().match(/.{4}/g).join(" ");
+    device = { id: reply.device_id, privateKey: keys.privateKey, fingerprint };
+    await store("readwrite", kept => kept.put(device, "device"));
+  } catch (error) {
+    busy = false;
+    return pairing(PAIR_PROBLEMS[error.code] || "No se ha podido emparejar. Comprueba que el ordenador está encendido.");
+  }
+  busy = false;
+  waiting();
+}
+
+function waiting() {
+  show("Falta confirmarlo en el ordenador", [
+    el("p", null, "En el ordenador tiene que salir esta misma huella:"),
+    el("p", { class: "print" }, device.fingerprint),
+  ], [button("Ya lo he confirmado", () => load(true))]);
+  say("Falta confirmarlo en el ordenador.");
+}
+
+function gone() {
+  items = [];
+  show("Este móvil ya no está autorizado",
+    [el("p", null, "Si quieres usarlo otra vez, empareja de nuevo con un código del ordenador.")],
+    [button("Emparejar de nuevo", forget)]);
+  say("Este móvil ya no está autorizado.");
+}
+
+async function forget() {
+  await store("readwrite", kept => kept.delete("device"));
+  device = null;
+  pairing();
+}
+
 async function load(announce) {
   try {
-    items = (await call("/api/pending")).pending;
-  } catch {
+    if (paired) {
+      device = await store("readonly", kept => kept.get("device"));
+      if (!device) return pairing();
+    }
+    items = (await authed("/api/pending")).pending;
+  } catch (error) {
+    if (turnedAway(error.code)) return;
     show("No se puede abrir tu memoria", [el("p", null, "No hay respuesta del ordenador. Comprueba que está encendido y conectado.")],
       [button("Volver a probar", () => load(true))]);
     say("No se puede abrir tu memoria.");
@@ -63,7 +180,7 @@ function empty(title, content) {
 
 async function another() {
   busy = true;
-  try { await call("/api/demo/next", {}); } catch { /* the list below shows what there is */ }
+  try { await authed("/api/demo/next", () => ({})); } catch { /* the list below shows what there is */ }
   busy = false;
   await load(true);
 }
@@ -106,12 +223,20 @@ function confirmStep(item, action, problem) {
 async function decide(item, action) {
   busy = true;
   try {
-    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(item.payload));
-    const payload_hash = Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, "0")).join("");
-    await call("/api/decide", { id: item.id, action, payload_hash });
+    const payload_hash = hex(await sha256(new TextEncoder().encode(item.payload)));
+    await authed("/api/decide", async () => {
+      if (!paired) return { id: item.id, action, payload_hash };
+      // Asked for now, at the confirmation, so reading time never counts against it.
+      const once = await nonce();
+      return { id: item.id, action, payload_hash, nonce: once,
+        signature: await signed(device.privateKey, [action, item.id, payload_hash, device.id, once]) };
+    });
   } catch (error) {
     busy = false;
     if (!error.code) return confirmStep(item, action, WORDS[action].unknown);
+    if (turnedAway(error.code)) return;
+    if (!["CHANGED", "NOT_PENDING", "NOT_FOUND"].includes(error.code))
+      return confirmStep(item, action, "Ahora no se ha podido. Espera un momento y vuelve a pulsar.");
     const why = error.code === "CHANGED" ? "El texto ha cambiado desde que lo viste." : "Esta propuesta ya no está por revisar.";
     show("No se ha hecho nada", [el("p", null, why)], [button("Ver lo que hay", () => load(true))]);
     say("No se ha hecho nada. " + why);

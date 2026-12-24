@@ -94,9 +94,12 @@ test('phone serve takes no scope file or database, and other shapes print usage'
 });
 
 test('the phone module can reach no database', () => {
-  const source = readFileSync(join(root, 'src/phone.ts'), 'utf8');
-  const imports = [...source.matchAll(/(?:from\s+|import\s*\(\s*)'([^']+)'/g)].map(m => m[1]).sort();
-  assert.deepEqual(imports, ['./errors.ts', 'node:crypto', 'node:fs', 'node:http']);
+  const importsOf = (file: string) => [...readFileSync(join(root, 'src', file), 'utf8')
+    .matchAll(/(?:from\s+|import\s*\(\s*)'([^']+)'/g)].map(m => m[1]).sort();
+  // The only database of the page is the one of paired phones, in phone_state.ts: no memory store.
+  assert.deepEqual(importsOf('phone.ts'), ['./errors.ts', './phone_state.ts', 'node:crypto', 'node:fs', 'node:http',
+    'node:https', 'node:net', 'node:os', 'node:path']);
+  assert.deepEqual(importsOf('phone_state.ts'), ['./errors.ts', 'node:crypto', 'node:fs', 'node:path', 'node:sqlite']);
 });
 
 test('off by default: nothing else in src opens a socket, and the CLI loads the server only for phone serve', () => {
