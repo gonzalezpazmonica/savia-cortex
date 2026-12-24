@@ -1,6 +1,6 @@
 # G2 plan — MCP stdio, by slice
 
-**Status:** S1 to S4 and S8 (read side) are granted under [EC-04](../contracts/cycles.md#ec-04--g2-mcp-stdio) ([grant receipt](../contracts/receipts/EC-04-grant.md), 2026-12-08); S5 is proposed in the [S5 grant receipt](../contracts/receipts/EC-04-S5-grant.md) (pending the operator's review and merge of PR #77); S6 is recorded in the [S6 grant receipt](../contracts/receipts/EC-04-S6-grant.md) (2026-12-23); S7 is not granted. G2 is IN PROGRESS in the [roadmap](../../ROADMAP.md). The plan claims no acceptance scenario as met: the evidence of each slice is in its pull request and, at the end, in the S8 receipt.
+**Status:** S1 to S4 and S8 (read side) are granted under [EC-04](../contracts/cycles.md#ec-04--g2-mcp-stdio) ([grant receipt](../contracts/receipts/EC-04-grant.md), 2026-12-08); S5 is proposed in the [S5 grant receipt](../contracts/receipts/EC-04-S5-grant.md) (pending the operator's review and merge of PR #77); S6 is recorded in the [S6 grant receipt](../contracts/receipts/EC-04-S6-grant.md) (2026-12-23); S5b and S7 are recorded in the [S5b and S7 grant receipt](../contracts/receipts/EC-04-S5b-S7-grant.md) (2026-12-24). G2 is IN PROGRESS in the [roadmap](../../ROADMAP.md). The plan claims no acceptance scenario as met: the evidence of each slice is in its pull request and, at the end, in the S8 receipt.
 
 Contract and spec: [SC-003](../specs/SC-003-mcp-stdio.md) (approved 2026-12-02), [MCP contract v0](../contracts/mcp-v0.md) (names and schemas not frozen) and, for proposals, [SC-008](../specs/SC-008-mcp-proposals.md) (APPROVED 2026-12-09).
 
@@ -24,10 +24,10 @@ Each estimate below is a planning guess against the four-hour cycle, not a measu
 | S4 `cortex_get` and equal denial | S3 | **No.** New tool and a new store read. |
 | S5 Proposal store | SC-008 approved (2026-12-09) | **No.** New storage code. No MCP change. |
 | S6 Proposal tools over MCP | S3, S5 | **No.** New tools, and the server gains a write handle (decision 1 of SC-008). |
-| S7 Operator acceptance channel and status | S5, S6 | **No.** CLI code, and the status tool if SC-008 decision 4 keeps it. |
+| S7 Operator acceptance channel and status | S5, S6 | **No.** CLI code, and the status tool if SC-008 decision 4 keeps it. Granted on 2026-12-24 with S5b ([receipt](../contracts/receipts/EC-04-S5b-S7-grant.md)). |
 | S8 Acceptance run and receipt | all granted slices | **Yes**, runs the server as it stands then. Scripts and docs. |
 
-S1 to S4 need no SC-008 decision and cover the read side. SC-008 was approved on 2026-12-09 with its four decisions, so S5 to S7 are no longer blocked by it. The grant of EC-04 still covers only the read side (see the status line).
+S1 to S4 need no SC-008 decision and cover the read side. SC-008 was approved on 2026-12-09 with its four decisions, so S5 to S7 are no longer blocked by it. The EC-04 grant receipt of 2026-12-08 covers the read side; S5 to S7 have receipts of their own (see the status line).
 
 ### S1 — Real-client conformance on the preview
 
@@ -89,7 +89,7 @@ S1 to S4 need no SC-008 decision and cover the read side. SC-008 was approved on
 ### S7 — Acceptance channel and proposal status (SC-008 approved)
 
 - **Covers:** the part of the SC-003 Requirements and SC-008 user scenario that says only a local channel accepts: Req "Mutations are staged proposals". Also A3 for the apply step (no duplicate effect after a crash and repeat).
-- **Tests:** `tests/proposals_cli.test.ts` (new): list, show, accept bound to the payload hash, reject, accept with a stale version → `FAILED` with no change, repeat after a simulated crash applies once, no MCP tool reaches the same function. `cortex_proposal_status` tests only if SC-008 decision 4 keeps it.
+- **Tests:** `tests/sc008_s7_cli.test.ts`, `tests/sc008_s7_mcp.test.ts` and `tests/sc008_s7_crash.test.ts` (new): list, show, accept bound to the payload hash, reject, accept with a stale version → `FAILED` with no change, repeat after a simulated crash applies once, no MCP tool reaches the same function. `cortex_proposal_status` tests only if SC-008 decision 4 keeps it.
 - **Dependencies:** S5, S6; the channel chosen in SC-008 decision 2.
 - **Out:** a signed approval credential unless the owner picks that option; multi-user approval.
 
