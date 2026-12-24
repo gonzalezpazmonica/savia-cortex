@@ -81,6 +81,14 @@ test('the receipt records what is approved and what is not, and accepts nothing'
   assert.match(read(spec).split('\n').find(line => line.startsWith('**Status:**'))!, /PROVISIONAL/);
 });
 
+test('the batch spec warns that its times were taken without the index of find, and that B12 can fail with it', () => {
+  const text = section('docs/specs/SC-010-batch-load.md', '### Times with the relevance index of `find`');
+  assert.match(text, /measured without the relevance index/);
+  assert.match(text, /B12[^.]*failed[^.]*`UNAVAILABLE`/);
+  assert.match(text, /\(SC-009-relevance-search\.md\)/);
+  assert.match(text, /not fixed/);
+});
+
 test('the work after the exam publishes both halves and claims no acceptance', () => {
   const text = read('docs/research/sc009-after-exam.md');
   assert.match(text, /Nothing here is acceptance evidence/);
