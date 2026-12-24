@@ -23,25 +23,21 @@ Cortex es hoy una **memoria local de notas para una persona que usa la terminal*
 - Las conclusiones, la abstención y la retirada en cascada no se pueden usar desde la CLI ni desde MCP, y no viajan en la copia exportada.
 - No está probado con Claude Code, Codex, OpenCode ni Savia ([guía local](../guides/local-claude-code.md)). No hay comparación con ninguna alternativa. No hay borrado físico seguro.
 
-## 2. Panorama: pendiente de comprobar
+## 2. Panorama: comprobado el 2026-12-24
 
-**Para este documento no se abrió ninguna fuente externa: la búsqueda web no estuvo autorizada.** No hay, por tanto, ninguna afirmación sobre otros sistemas, ni se puede sostener todavía que Cortex sea mejor o distinto que ninguno.
+Resultado de la consulta de web pública, con enlaces, fechas y reservas en la [comparativa de memorias](../research/comparativa-memorias-20261224.md). No se instaló ni se ejecutó ningún sistema: lo que sigue es lo que cada uno declara, salvo donde se dice «medido». «No encontrado» no significa que no exista.
 
-Candidatos a examinar (la lista son nombres por comprobar, no hechos): Mem0, Zep/Graphiti, Letta (antes MemGPT), LangMem, Cognee, Basic Memory, Khoj, Obsidian, Logseq, y la memoria integrada de Claude y de ChatGPT. Como exámenes públicos: LongMemEval y LoCoMo.
+| Apuesta (sección 4) | ¿La cumple alguien? | Qué queda abierto |
+|---|---|---|
+| **A. Retirar de verdad** | **Sí, según declaran** persistent-memory y Retract; Zep, Cognee e Inspeximus, en parte | Ventaja medida frente a Markdown; varios apoyos exigibles y copias viejas, todo junto: no encontrado |
+| **B. Una aprobación que sirve** | **Sí, el mecanismo**: Panella y persistent-memory en modo revisión; Vouch y Augment, en parte | Que una persona detecte los errores, y desde el móvil: no encontrado |
+| **C. «No lo sé, y por esto»** | **En parte**: Retract da el motivo; Loom y persistent-memory, algunos | «Apoyo insuficiente» como motivo; efecto en el asistente fuera del laboratorio |
 
-Para cada uno, con enlace y fecha de consulta:
-
-| Pregunta | Qué buscar |
-|---|---|
-| Qué resuelve y para quién | Documentación oficial |
-| Cómo mide | Examen, versión, método, quién lo ejecutó, si es reproducible |
-| Licencia | Archivo `LICENSE` del repositorio en la versión citada; qué partes son de pago o alojadas |
-| Qué hace mejor que Cortex | Captura, móvil, relevancia, español, instalación, integraciones |
-| Autoridad | ¿Puede el modelo escribir memoria sin que la persona lo apruebe? |
-| Retirada | ¿Qué pasa con lo derivado y con las copias antiguas? |
-| Abstención | ¿Se mide? ¿Explica el motivo? |
-
-Las tres últimas filas deciden si las apuestas de la sección 4 son distintivas. Este examen debe cerrarse en la etapa 1; si un sistema ya cumple una apuesta, la apuesta se cae o se reformula.
+- **Ninguna apuesta se sostiene como función exclusiva.** Las tres pueden reformularse como resultado medido; la comparativa propone cómo. Hasta que la operadora decida, la sección 4 conserva su redacción anterior, y sus «por qué podría ser nuestra» quedan desmentidos en A y B y debilitados en C.
+- **Los sistemas conocidos** (Mem0, Zep/Graphiti, Letta, LangMem, Cognee, Supermemory, Basic Memory, ChatGPT y Claude) dejan que el modelo guarde sin aprobación previa de fábrica. Van por delante de Cortex en captura, relevancia, integraciones o móvil, según el caso.
+- **Las cifras de los proveedores no sirven de listón.** Mem0 declara 94,4 en LongMemEval; dos mediciones ajenas de su versión abierta dan 47 y 49, con otros modelos y condiciones. En LoCoMo, un tercero midió que una búsqueda vectorial simple supera a Mem0 abierto y a Graphiti.
+- **El problema de la apuesta A es real:** en el examen MEME, seis sistemas aciertan de media un 3 % cuando un cambio debe arrastrar lo que dependía de él.
+- El 56 % de Cortex no es comparable con ninguna de estas cifras: es otro examen.
 
 ## 3. Los seis adjetivos como medidas
 
