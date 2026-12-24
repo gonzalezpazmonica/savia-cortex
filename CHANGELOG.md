@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Digital Brain plan and SC-012 (docs only): records the decisions of 2026-12-24 (the first cycle is shown in the conversation with the assistant, the phone page is parked, stage 2 is assisted search without a local model) and brings the starting point up to `993ff37`. The plan stays PROPOSED except the order of its stages.
 - Review r1 of the phone demo: a refusal other than a changed or already decided proposal no longer says that the proposal is not pending; SC-012 names the demo as the exception to «loopback only for tests»; new tests cover the erasure of the text on a decision and the reload on coming back to the page.
 - SC-012, first demo slice: `cortex phone serve` shows an invented proposal that can be saved or discarded (scenes 1 and 2), in memory, opening no database. No TLS and no pairing yet, so it listens on 127.0.0.1 only and refuses any other address, `0.0.0.0` and `::` included; `Host` and `Origin` are checked. Off unless started. A [guide](docs/guides/phone-demo.md) explains how to see it on an Android phone over USB, and `scripts/phone_browser_check.ts` runs both scenes in a headless Chromium.
 - The local acceptance command keeps to the refusals of the threat cases: `proposals accept` refuses a proposal later than the clock (`CLOCK_BEHIND_PROPOSAL`) and leaves it pending; `proposals list` names it without its text and goes on with the others; `cortex_proposal_status` still answers its state; an accepted withdrawal prints `WITHDRAWAL_MIRROR_NOT_WRITTEN` when the mirror is a link. Tests written failing first.

@@ -1,31 +1,48 @@
 # Hoja de ruta: Cortex como Digital Brain
 
-**Estado: PROPOSED** (2026-12-24). No cambia [ROADMAP.md](../../ROADMAP.md), ninguna spec, contrato ni puerta, y no concede ninguna implementación. Objetivo a medio plazo fijado por la operadora: un Digital Brain de referencia, puntero, competitivo, funcional, eficiente e innovador.
+**Estado: PROPOSED** (2026-12-24), salvo el orden de las etapas, que la operadora ya aprobó. No cambia [ROADMAP.md](../../ROADMAP.md), ninguna spec, contrato ni puerta, y no concede ninguna implementación. Objetivo a medio plazo fijado por la operadora: un Digital Brain de referencia, puntero, competitivo, funcional, eficiente e innovador.
 
-> **Nota de integración (2026-12-24).** La sección 1 y la columna «Hoy» describen `d862ddc`. El árbol que integra esta hoja de ruta trae además las herramientas MCP de propuesta y estado (S6 y S7), la aprobación o el rechazo desde la terminal (S5b y S7, [recibo](../contracts/receipts/EC-04-S5b-S7-grant.md)), la [carga por lotes](../specs/SC-010-batch-load.md) y el aviso de capacidad de la copia. Por eso quedan superadas las frases «no se puede proponer ni aprobar» y «SC-008 aún sin construir», y la decisión 2 ya está tomada. Sigue sin haber interfaz para móvil, y las medidas y las apuestas no se han ejecutado.
+## Decisiones del 2026-12-24
+
+Tomadas por la operadora en preguntas interactivas. Deciden el camino; no aprueban ningún texto de spec ni conceden ejecución.
+
+1. **La etapa 1 se demuestra en la conversación con el asistente (Claude Code)**, donde la persona trabaja casi siempre: proponer, aprobar y volver a encontrar.
+2. **La página móvil propia ([SC-012](../specs/SC-012-phone-approval-page.md)) queda aparcada** tras los dos slices hechos, apagada. Se retoma si hace falta aprobar sin sesión abierta o con datos más delicados. **Se pierde una aprobación firmada con una clave que solo tiene el móvil.**
+3. **La etapa 2 va sin modelo local.** La lista de sinónimos precargada y el silencio por margen se abandonan según su prerregistro. La vía es la búsqueda asistida: el asistente reformula y juzga desde fuera; Cortex sigue sin modelo ni red.
+4. **La búsqueda asistida se compara también con que el asistente busque en Markdown sin Cortex.** Si no gana, se dice.
 
 ## 1. Punto de partida
 
-Cortex es hoy una **memoria local de notas para una persona que usa la terminal**, con retirada cuidadosa. Todavía no es un Digital Brain. Base examinada: `d862ddc`.
+Cortex es hoy una **memoria local de notas que la persona escribe desde la terminal y un asistente puede leer y proponer por MCP**, con retirada cuidadosa. Todavía no es un Digital Brain. Base examinada: `993ff37` de `main`, el 2026-12-24, con Node.js 22.23.2 y notas inventadas. El cliente MCP de esa comprobación fue un guion con el SDK, no Claude Code.
 
-| Hace | Prueba |
-|---|---|
-| Guardar, buscar, retirar, exportar y restaurar por línea de órdenes, sin red ni modelo | [Recibo de G1](../contracts/receipts/EC-02-G1-acceptance.md) |
-| Lo retirado no vuelve al restaurar una copia antigua si se tienen el registro de retiradas y la marca de agua vigentes | [Anexo A5](../specs/SC-007-A5-withdrawal-manifest-restore.md), `tests/sc007_a5_restore_gate.test.ts` |
-| Tres herramientas MCP de solo lectura (`cortex_status`, `cortex_search`, `cortex_get`) probadas con un cliente de terceros que comparte SDK con el servidor | [Plan de G2](g2-mcp-stdio.md), `tests/mcp_real_client.test.ts` |
-| Retirar una fuente y dejar caer las conclusiones sin apoyo suficiente, solo en la interfaz interna del almacén | [Anexo A1](../specs/SC-007-A1-source-withdrawal-slice.md), `tests/sc007_a1_withdrawal.test.ts` |
-| Almacenar propuestas pendientes, inmutables y con caducidad | `src/proposal_store.ts`, `tests/proposal_store.test.ts` |
+| Hace | Comprobado con | Prueba en el repositorio |
+|---|---|---|
+| Guardar, buscar, exportar, retirar y restaurar por línea de órdenes, sin red ni modelo | `observe`, `search`, `export`, `revoke`, `restore` | [Recibo de G1](../contracts/receipts/EC-02-G1-acceptance.md) |
+| Cargar y retirar por lotes; decir cuánto queda para el tope de la copia | `batch`, `status` | [SC-010](../specs/SC-010-batch-load.md), `tests/sc010_batch.test.ts` |
+| Publicar por MCP `cortex_status`, `cortex_search` y `cortex_get`; con `--proposals`, además `cortex_propose_observe`, `cortex_propose_revoke` y `cortex_proposal_status` | Lista de herramientas, sin y con `--proposals` | [Contrato de propuestas](../contracts/mcp-v0-proposals.md), `tests/mcp_propose.test.ts` |
+| Proponer por MCP, aprobar en la terminal y volver a encontrar | `cortex_propose_observe`, `proposals list`, `show` y `accept`, `cortex_proposal_status`, `cortex_search` | [Recibo](../contracts/receipts/EC-04-S5b-S7-grant.md), `tests/sc008_s7_cli.test.ts` |
+| Lo retirado no vuelve al restaurar una copia antigua si se tienen el registro de retiradas y la marca de agua vigentes | `restore` con ambos | [Anexo A5](../specs/SC-007-A5-withdrawal-manifest-restore.md), `tests/sc007_a5_restore_gate.test.ts` |
+| Retirar una fuente y dejar caer las conclusiones sin apoyo suficiente, solo en la interfaz interna del almacén | Ninguna orden ni herramienta lo ofrece | [Anexo A1](../specs/SC-007-A1-source-withdrawal-slice.md), `tests/sc007_a1_withdrawal.test.ts` |
+| Enseñar una propuesta inventada en una página local, para guardarla o descartarla sin tocar ninguna memoria | `cortex phone serve`, solo `127.0.0.1` (no se repitió aquí) | [Guía](../guides/phone-demo.md), `tests/phone_serve.test.ts` |
 
 **Lo que no hace:**
 
-- **No ordena por relevancia.** Busca el texto literal y devuelve lo más reciente. La primera versión de la búsqueda por relevancia **suspendió su examen: 56 % frente al 70 % pedido** (dato de la operadora; el examen y su resultado no se han consultado para este documento). No está en `main`.
-- Comprobado con una nota sintética que contiene «invernadero», «de noche», «demostración» y «Árbol»: «invernadero noche», «demostracion», «árbol» (en minúscula) y una pregunta en lenguaje corriente devuelven **cero resultados**.
-- **No se puede proponer ni aprobar.** El almacén de propuestas no tiene herramienta MCP, orden de aceptación ni camino hasta la memoria.
-- No tiene interfaz para personas no técnicas ni para móvil. La búsqueda no devuelve texto.
-- Las conclusiones, la abstención y la retirada en cascada no se pueden usar desde la CLI ni desde MCP, y no viajan en la copia exportada.
-- No está probado con Claude Code, Codex, OpenCode ni Savia ([guía local](../guides/local-claude-code.md)). No hay comparación con ninguna alternativa. No hay borrado físico seguro.
+- **No ordena por relevancia.** `search` busca el texto literal y devuelve lo más reciente; no existe la orden `find`. La primera búsqueda por relevancia (SC-009) **suspendió su examen: 55,6 % (25 de 45) frente al 70 % pedido**. Sigue sin aceptar y fuera de `main` (rama `agent/spec-20261224-relevancia-v2`, `36df91e`).
+- Con una nota inventada que contiene «invernadero», «de noche», «demostración» y «Árbol»: «invernadero» e «INVERNADERO» la encuentran; «invernadero noche», «demostracion», «árbol» (en minúscula) y una pregunta en lenguaje corriente devuelven **cero resultados**.
+- **Ninguna herramienta MCP aprueba ni rechaza.** Se decide con `cortex proposals accept` o `reject`. No impide que un asistente con terminal como la misma usuaria ejecute `accept`, o `observe` sin proponer nada ([guía](../guides/local-claude-code.md#let-the-assistant-propose-memories-optional)).
+- No tiene interfaz para personas no técnicas ni página móvil sobre la memoria. La búsqueda no devuelve texto.
+- Las conclusiones y la abstención no se pueden usar desde la CLI ni desde MCP, y las conclusiones no viajan en la copia exportada.
+- La copia tiene tope: 4 096 registros u 8 MiB por espacio; pasado, no se puede exportar.
+- Lo retirado puede volver si se observa o se acepta otra vez, o si se repone a mano una base antigua ([SC-014](../specs/SC-014-withdrawn-content-seen-again.md), sin construir).
+- Claude Code solo se ha probado con las tres herramientas de lectura y sin pantalla interactiva; **proponer y aprobar desde una conversación no se ha probado**, y no figura como compatible ([guía local](../guides/local-claude-code.md)). Codex, OpenCode y Savia, sin probar. No hay comparación ejecutada con ninguna alternativa. No hay borrado físico seguro.
 
 ## 2. Panorama: comprobado el 2026-12-24
+
+**En tres líneas**, leyendo la [comparativa](../research/comparativa-memorias-20261224.md) con las decisiones de hoy:
+
+1. Como función exclusiva no queda en pie ninguna de las tres apuestas.
+2. Queda la A como prueba comparada: menos conclusiones caducadas, sin perder las apoyadas, frente a Markdown, persistent-memory y Retract.
+3. La B, la que la comparativa veía con más sitio, se formuló para el móvil, hoy aparcado; en la conversación sería otra prueba, sin preparar. De la C queda por ver su efecto en el asistente.
 
 Resultado de la consulta de web pública, con enlaces, fechas y reservas en la [comparativa de memorias](../research/comparativa-memorias-20261224.md). No se instaló ni se ejecutó ningún sistema: lo que sigue es lo que cada uno declara, salvo donde se dice «medido». «No encontrado» no significa que no exista.
 
@@ -39,19 +56,19 @@ Resultado de la consulta de web pública, con enlaces, fechas y reservas en la [
 - **Los sistemas conocidos** (Mem0, Zep/Graphiti, Letta, LangMem, Cognee, Supermemory, Basic Memory, ChatGPT y Claude) dejan que el modelo guarde sin aprobación previa de fábrica. Van por delante de Cortex en captura, relevancia, integraciones o móvil, según el caso.
 - **Las cifras de los proveedores no sirven de listón.** Mem0 declara 94,4 en LongMemEval; dos mediciones ajenas de su versión abierta dan 47 (de los autores de un sistema competidor) y 49, con otros modelos y condiciones. En LoCoMo, un tercero midió que una búsqueda vectorial simple supera a Mem0 abierto y a Graphiti.
 - **El problema de la apuesta A es real:** en el examen MEME, seis sistemas aciertan de media un 3 % cuando un cambio debe arrastrar lo que dependía de él.
-- El 56 % de Cortex no es comparable con ninguna de estas cifras: es otro examen.
+- El 55,6 % de Cortex no es comparable con ninguna de estas cifras: es otro examen.
 
 ## 3. Los seis adjetivos como medidas
 
 Los umbrales son propuestos y se congelan antes de medir.
 
-| Adjetivo | Medida y umbral | Cómo se obtiene | Hoy |
+| Adjetivo | Medida y umbral | Cómo se obtiene | Hoy (2026-12-24, `993ff37`) |
 |---|---|---|---|
-| **Referencia** | Una persona ajena reproduce instalación y medidas desde un commit: sí. Clientes MCP reales que completan el escenario: ≥ 3 | Recibo con versiones y hashes; matriz de compatibilidad | Sin reproducción ajena. 1 cliente (comparte SDK) |
-| **Puntero** | Reapariciones de material retirado en ≥ 200 escenarios adversos con derivados, reinicio y copia antigua: 0. Abstención con el motivo correcto: ≥ 90 % de las preguntas sin respuesta válida | Banco sintético con semilla fija | Hay pruebas dirigidas, no una tasa. Abstención sin superficie: no medible |
-| **Competitivo** | Examen de relevancia retenido: ≥ 70 % (no se rebaja). Frente a la mejor alternativa simple: ≥ +10 puntos con intervalo al 95 % sin cero | Examen que no ve quien construye; [protocolo v0.1](../research/v0.1-evaluation.md) | 56 % en la primera versión. Comparación sin ejecutar |
-| **Funcional** | Una persona no técnica propone, aprueba desde el móvil y vuelve a encontrar, sin ayuda: ≥ 4 de 5 intentos, mediana ≤ 3 min | Sesión observada con datos inventados; la instalación la hace otra persona y se mide aparte | 0 de 5: imposible hoy |
-| **Eficiente** | p95 de búsqueda ≤ 200 ms con 10 000 notas. Llamadas a modelo o red en el camino básico: 0 | Guion de medida en máquina declarada | p95 15 ms con 10 000 notas sintéticas cortas, proceso ≈ 94 MB (medida única, Linux x86-64, Node 22.23.2, máquina cargada; solo búsqueda literal). 0 llamadas |
+| **Referencia** | Una persona ajena reproduce instalación y medidas desde un commit: sí. Clientes MCP reales que completan el escenario: ≥ 3 | Recibo con versiones y hashes; matriz de compatibilidad | Sin reproducción ajena. Ningún cliente real registrado con el ciclo completo; la lectura, con un cliente que comparte SDK y una pasada de Claude Code sin aceptar |
+| **Puntero** | Reapariciones de material retirado en ≥ 200 escenarios adversos con derivados, reinicio y copia antigua: 0. Abstención con el motivo correcto: ≥ 90 % de las preguntas sin respuesta válida | Banco sintético con semilla fija | Hay pruebas dirigidas, no una tasa, y casos conocidos en que lo retirado vuelve (SC-014). Abstención sin superficie: no medible |
+| **Competitivo** | Examen de relevancia retenido: ≥ 70 % (no se rebaja). Frente a la mejor alternativa simple: ≥ +10 puntos con intervalo al 95 % sin cero | Examen que no ve quien construye; [protocolo v0.1](../research/v0.1-evaluation.md). La búsqueda asistida, además, frente a Markdown sin Cortex | 55,6 % en la primera versión, fuera de `main`. Comparación sin ejecutar |
+| **Funcional** | Una persona no técnica propone, aprueba en la conversación con el asistente y vuelve a encontrar, sin ayuda: ≥ 4 de 5 intentos, mediana ≤ 3 min | Sesión observada con datos inventados; la instalación la hace otra persona y se mide aparte | Sin ejecutar. El ciclo funciona por órdenes, con la aprobación en la terminal |
+| **Eficiente** | p95 de búsqueda ≤ 200 ms con 10 000 notas. Llamadas a modelo o red en el camino básico de Cortex: 0 | Guion de medida en máquina declarada | Sin p95 sobre este commit. Con 10 000 notas de 2 KB y la máquina cargada, medianas de 3 por MCP: 3 ms (palabra rara) y 395 ms (palabra común) ([informe](../research/scale-behaviour.md)). Cortex no llama a modelo ni red |
 | **Innovador** | Apuestas de la sección 4 que sobreviven a su prueba: ≥ 1, y ningún sistema de la sección 2 que ya la cumpla | Prueba preregistrada, resultado publicado aunque sea negativo | 0 ejecutadas |
 
 Cinco intentos de una persona solo detectan fallos gruesos; no demuestran que el producto sea usable en general.
@@ -69,9 +86,10 @@ Cinco intentos de una persona solo detectan fallos gruesos; no demuestran que el
 
 ### B. Una aprobación que sirve: nada entra en la memoria sin un sí informado
 
+- **Con la página móvil aparcada**, la hipótesis y la prueba de abajo describen el móvil. Medir lo mismo en la conversación es otra prueba, sin preparar.
 - **Hipótesis:** una persona revisa en el móvil lo que propone un asistente y rechaza lo erróneo sin que la cola se abandone.
-- **Prueba barata que la refuta:** maqueta con 30 propuestas inventadas, 6 erróneas a propósito, antes de construir más. Se refuta si aprueba 2 o más erróneas, si la mediana por propuesta supera 20 s o si deja la cola a medias.
-- **Por qué podría ser nuestra:** por diseño ([SC-008](../specs/SC-008-mcp-proposals.md), aún sin construir) la aprobación queda fuera del alcance del asistente y ligada al hash exacto de lo mostrado. Suponemos que a un sistema que escribe solo le obligaría a cambiar su producto.
+- **Prueba barata que la refuta:** maqueta con 30 propuestas inventadas, 6 erróneas a propósito, antes de construir más ([maqueta](../../research/prototypes/aprobar-recuerdos/PREREGISTRO.md), sin sesiones registradas). Se refuta si aprueba 2 o más erróneas, si la mediana por propuesta supera 20 s o si deja la cola a medias.
+- **Por qué podría ser nuestra:** por diseño ([SC-008](../specs/SC-008-mcp-proposals.md)) ninguna herramienta MCP aprueba y la aprobación queda ligada al hash exacto de lo mostrado. Suponemos que a un sistema que escribe solo le obligaría a cambiar su producto.
 - **Límite:** la fatiga de aprobar puede tumbarla. Con un agente que tenga terminal como la misma usuaria, la separación actual no resiste (SC-008, decisión 2).
 
 ### C. «No lo sé, y por esto»
@@ -97,13 +115,15 @@ Cada una dura como máximo dos semanas. Si se cumple el plazo sin la demostraci�
 
 | Etapa | Entrega | Demostración | Criterio de parada |
 |---|---|---|---|
-| **1. Ciclo completo** | Formulario y aprobación en el móvil (proponer observación, ver el texto exacto, aprobar o rechazar, buscar y leer). Orden de aceptación de SC-008 que aplica una sola vez. Plegado de acentos y mayúsculas y búsqueda de varias palabras. En paralelo: sección 2 y maqueta de la apuesta B | Una persona no técnica guarda una nota inventada, la aprueba en el móvil y la encuentra con otras dos palabras suyas | Menos de 4 de 5 intentos sin ayuda, o un dispositivo no emparejado logra aprobar, o algo entra sin aprobación: no se pasa de etapa |
-| **2. Encontrar** | Segunda versión de relevancia, sin dependencias nuevas | Examen retenido nuevo, ejecutado por quien no la construyó | Por debajo del 70 %: no se publica; decidir aparte si se admite un reordenador local opcional (requiere ADR) |
-| **3. El asistente propone** | Herramientas de propuesta y estado (SC-008), dos clientes reales más, p. ej. Claude Code y Codex | El asistente propone, el móvil aprueba, el asistente lo cita | Falla la prueba de la apuesta B con la pantalla real: rediseñar antes de añadir funciones |
-| **4. Retirar y ver qué cae** | Retirada desde el móvil con vista de lo afectado; conclusiones accesibles y dentro de la copia | Retirar una fuente, restaurar una copia antigua y comprobar que no vuelve | La apuesta A no supera a Markdown: se conserva la retirada y se abandonan las conclusiones como diferenciador |
+| **1. Ciclo completo** | En la conversación con Claude Code: proponer, ver el texto exacto, aprobar o rechazar, buscar y leer. Orden de aceptación de SC-008, que aplica una sola vez (ya en `main`). Plegado de acentos y mayúsculas y búsqueda de varias palabras. En paralelo: maqueta de la apuesta B | Una persona no técnica pide guardar una nota inventada, la aprueba y, en otra conversación, la encuentra preguntando con otras palabras | Menos de 4 de 5 intentos sin ayuda, o algo entra sin un sí de la persona: no se pasa de etapa |
+| **2. Encontrar** | Búsqueda asistida: el asistente reformula y juzga desde fuera. Sin modelo local y sin modelo ni red en Cortex | La medida prerregistrada, con y sin Cortex | Si no gana a buscar en Markdown sin Cortex, se publica que Cortex no aporta en búsqueda |
+| **3. El asistente propone** | Herramientas de propuesta y estado (SC-008) con dos clientes reales más, p. ej. Codex y OpenCode | El asistente propone, la persona aprueba, el asistente lo cita | Falla la prueba de aprobación con la superficie real: rediseñar antes de añadir funciones |
+| **4. Retirar y ver qué cae** | Retirada con vista de lo afectado; conclusiones accesibles y dentro de la copia | Retirar una fuente, restaurar una copia antigua y comprobar que no vuelve | La apuesta A no supera a Markdown: se conserva la retirada y se abandonan las conclusiones como diferenciador |
 | **5. Abstención y medida pública** | Motivo de abstención en las respuestas; banco reproducible y comparación con alternativas | Otra persona reproduce los números desde un commit | Menos de +10 puntos: se publica el resultado y se deja de decir «competitivo» |
 
-**La etapa 1 es la más ajustada.** Si no cabe, se recorta el diseño de la pantalla, nunca la comprobación de autoridad. Necesita antes las decisiones 1 y 2.
+**Etapa 1, lo que falta por fijar:** cómo da la persona su sí sin salir de la conversación. Hoy es una orden de terminal, y un asistente que pueda ejecutarla también puede darlo. Cortex no lo impide; solo lo frenan los permisos del cliente, así que la demostración usa datos inventados. La página móvil habría pedido una firma con su clave, aunque tampoco cerraba ese hueco ([SC-012](../specs/SC-012-phone-approval-page.md#the-known-gap-an-assistant-with-a-terminal)). **Si la etapa no cabe en el plazo, se recorta la presentación, nunca la comprobación de autoridad.**
+
+**Etapa 2, de dónde viene.** Según su prerregistro, la lista precargada ganó 1 de 20 preguntas con sinónimo en la reserva (pedía 3) y el silencio por margen quedó con umbral 0; el mecanismo de sinónimos sí sobrevivió, y una lista que la persona llene con sus fallos no se ha medido. La búsqueda asistida (SC-016) está propuesta y **sin ejecutar**: compara un asistente con `cortex_find`, `cortex_search` y `cortex_get` contra el mismo asistente leyendo los ficheros Markdown, y `cortex_find` aún no está en `main`. Ambas specs y sus prerregistros están en la rama `agent/spec-20261224-relevancia-v2` (`36df91e`). Lo que el asistente lee para juzgar llega a su proveedor de modelo. Aunque gane, SC-009 no queda aceptada.
 
 ### Qué se deja de hacer hasta cerrar la etapa 3
 
@@ -113,10 +133,9 @@ Cada una dura como máximo dos semanas. Si se cumple el plazo sin la demostraci�
 - Más rondas sobre cerrojos y registros de restauración, salvo pérdida de datos o reaparición de lo retirado.
 - Servicio multiusuario, exposición a internet, macOS, ARM64 y Windows.
 
-## Decisiones que pide esta hoja de ruta
+## Decisiones que siguen abiertas
 
-1. **Cómo llega el móvil a Cortex.** (a) Página propia accesible solo por una red privada de la persona, con dispositivo emparejado; (b) red local de casa; (c) un servicio de mensajería. **Recomendada (a):** (b) deja la página visible a otros equipos y (c) saca el contenido a un tercero. Las tres cambian la regla actual de no exponer HTTP y necesitan spec y modelo de amenazas nuevos.
-2. **Ampliar EC-04** a aceptación y herramientas de propuesta (S6 y S7). Sin esto no hay ciclo. Recomendada: sí, acotada a la etapa 1.
-3. **Aplazar R4 y R5** como se indica arriba. Recomendada: sí.
-4. **Autorizar la consulta web** para cerrar la sección 2. Recomendada: sí, antes de gastar en la apuesta A o B.
-5. **Prueba con una persona real** (solo datos inventados, sin registrar datos suyos). El contrato v0.1 trata los ensayos con personas como decisión aparte. Recomendada: sí.
+Las del 2026-12-24 están al principio. La ampliación de EC-04 a la aceptación ya se concedió y la consulta web de la sección 2 ya se hizo.
+
+1. **Aplazar R4 y R5** como se indica arriba. Recomendada: sí.
+2. **Prueba con una persona real** (solo datos inventados, sin registrar datos suyos). El contrato v0.1 trata los ensayos con personas como decisión aparte. Recomendada: sí.
