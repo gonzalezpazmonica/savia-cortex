@@ -4,15 +4,15 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { check, type Event } from '../scripts/withdrawal_bank/check.ts';
-import { FAMILIES, generate } from '../scripts/withdrawal_bank/generate.ts';
+import { check, type Event } from '../scripts/withdrawal_bank_check.ts';
+import { FAMILIES, generate } from '../scripts/withdrawal_bank_generate.ts';
 import { runBank } from '../scripts/withdrawal_bank.ts';
 
 const here = (path: string) => fileURLToPath(new URL(path, import.meta.url));
 
 test('the generator and the checker share no logic with src/', () => {
   for (const file of ['generate.ts', 'check.ts', 'kill_hook.mjs']) {
-    const source = readFileSync(here(`../scripts/withdrawal_bank/${file}`), 'utf8');
+    const source = readFileSync(here(`../scripts/withdrawal_bank_${file}`), 'utf8');
     for (const [, from] of source.matchAll(/(?:from\s+|import\s*\(\s*)['"]([^'"]+)['"]/g)) {
       assert.match(from, /^(node:|\.\/)/, `${file} imports ${from}`);
     }

@@ -13,9 +13,9 @@ import { availableParallelism, cpus, loadavg, release, totalmem } from 'node:os'
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { check, LIMITS, type Finding, type Limit, type Verdict } from './withdrawal_bank/check.ts';
-import { drive, loadSource } from './withdrawal_bank/drive.ts';
-import { generate } from './withdrawal_bank/generate.ts';
+import { check, LIMITS, type Finding, type Limit, type Verdict } from './withdrawal_bank_check.ts';
+import { drive, loadSource } from './withdrawal_bank_drive.ts';
+import { generate } from './withdrawal_bank_generate.ts';
 
 export const DEFAULT_SEED = 20261224;
 const ROOT = fileURLToPath(new URL('..', import.meta.url));

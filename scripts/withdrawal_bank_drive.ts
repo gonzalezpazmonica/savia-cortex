@@ -10,10 +10,10 @@ import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-import type { Event, Ref } from './check.ts';
-import type { Scenario, Step } from './generate.ts';
+import type { Event, Ref } from './withdrawal_bank_check.ts';
+import type { Scenario, Step } from './withdrawal_bank_generate.ts';
 
-const HOOK = fileURLToPath(new URL('./kill_hook.mjs', import.meta.url));
+const HOOK = fileURLToPath(new URL('./withdrawal_bank_kill_hook.mjs', import.meta.url));
 const FLAGS = ['--disable-warning=ExperimentalWarning', '--experimental-strip-types'];
 const SCOPE = {principal: 'banco', namespace: 'banco'};
 const WHEN = '2026-12-24T00:00:00Z';
