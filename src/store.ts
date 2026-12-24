@@ -4,7 +4,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import * as claims from './claims.ts';
 import * as fts from './fts.ts';
-import { createKeyring, MARK, markOf, readKeyring, stateDir } from './marks.ts';
+import { createKeyring, keyedHash, MARK, markOf, readKeyring, stateDir } from './marks.ts';
 import { CortexError, WithdrawnBefore } from './errors.ts';
 import { acquireRestoreLock, READ_RESTORE_WAIT_MS, RESTORE_WAIT_MS, type RestoreLock, waitForRestore } from './restore_lock.ts';
 import { fts5Problem } from './runtime.ts';
@@ -308,6 +308,8 @@ export class Store {
   mirrorLinked = false;
   // Ids withdrawn inside the open transaction; written to the side ledger just before COMMIT.
   private pendingWithdrawn: Entry[] = [];
+  // Records whose text the open transaction erased, for their receipts (SC-014 rule 7).
+  private erased: Array<{namespace: string; id: string}> = [];
   // What the command has to tell the operator besides its reply.
   readonly warnings: StoreWarning[] = [];
   // Parsed ledger files, kept while the file does not change: a command parses each one once.
@@ -344,6 +346,8 @@ export class Store {
       throw error;
     }
     this.db.exec(`PRAGMA busy_timeout = ${Math.trunc(busyTimeoutMs)}`);
+    // SC-014: what a withdrawal replaces must not linger in freed pages of the file.
+    if (!readOnly) this.db.exec('PRAGMA secure_delete = ON');
     try {
       fts.assertFts5(this.db, cause => new CortexError('UNAVAILABLE', undefined, cause));
       if (readOnly) {
@@ -369,6 +373,9 @@ export class Store {
         payload_hash TEXT NOT NULL, response TEXT NOT NULL,
         PRIMARY KEY(principal, namespace, operation, request_key)
       ) STRICT;
+      -- SC-014: the receipts that hold a hash of the text of one record, found when it is withdrawn.
+      CREATE INDEX IF NOT EXISTS receipts_record ON receipts(namespace, json_extract(response,'$.record_id'))
+        WHERE operation IN ('observe','accept');
       CREATE TABLE IF NOT EXISTS cortex_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;
       -- SC-014: every express answer to "this text was withdrawn", and every check skipped by name.
       CREATE TABLE IF NOT EXISTS withdrawal_overrides (
@@ -491,8 +498,10 @@ export class Store {
     this.db.exec('BEGIN IMMEDIATE');
     this.pendingWithdrawn = [];
     this.marks = undefined;
+    this.erased = [];
     try {
       const value = apply();
+      this.keyReceipts();
       this.recordWithdrawn();
       this.pendingWithdrawn = [];
       this.db.exec('COMMIT');
@@ -513,7 +522,7 @@ export class Store {
       'SELECT payload_hash, response FROM receipts WHERE principal=? AND namespace=? AND operation=? AND request_key=?'
     ).get(...identity);
     if (existing) {
-      if (existing.payload_hash !== hash) throw new CortexError('CONFLICT');
+      if (!this.samePayload(String(existing.payload_hash), hash)) throw new CortexError('CONFLICT');
       return {receipt: JSON.parse(String(existing.response)) as Receipt, replayed: true};
     }
     const receipt = apply();
@@ -521,6 +530,39 @@ export class Store {
       ...identity, hash, JSON.stringify(receipt)
     );
     return {receipt, replayed: false};
+  }
+
+  private samePayload(stored: string, hash: string): boolean {
+    if (!stored.startsWith('h:')) return stored === hash;
+    const keyId = stored.split(':')[1];
+    const ring = readKeyring();
+    if (ring.status === 'absent') throw keyError('WITHDRAWAL_KEY_MISSING');
+    if (ring.status === 'unreadable') throw keyError('WITHDRAWAL_KEY_UNREADABLE');
+    const key = ring.keys.get(keyId);
+    if (key === undefined) throw keyError('WITHDRAWAL_KEY_CHANGED');
+    return keyedHash(keyId, key, hash) === stored;
+  }
+
+  // SC-014 rule 7, in the transaction that erases: the `observe` receipt of each erased record, and that of
+  // the proposal that saved it (version 1: it created the record), keep the keyed form of their hash. Without
+  // a key they stay as they were, and `entry` has already said that no mark was left.
+  private keyReceipts() {
+    if (this.erased.length === 0) return;
+    const ring = readKeyring();
+    if (ring.status !== 'ok') return;
+    const key = ring.keys.get(ring.current)!;
+    const find = this.db.prepare(`SELECT rowid, payload_hash FROM receipts WHERE operation IN ('observe','accept')
+      AND namespace=? AND json_extract(response,'$.record_id') IN (SELECT value FROM json_each(?))
+      AND json_extract(response,'$.version')=1`);
+    const update = this.db.prepare('UPDATE receipts SET payload_hash=? WHERE rowid=?');
+    for (const namespace of new Set(this.erased.map(entry => entry.namespace))) {
+      const ids = this.erased.filter(entry => entry.namespace === namespace).map(entry => entry.id);
+      for (const row of find.all(namespace, JSON.stringify(ids))) {
+        const stored = String(row.payload_hash);
+        if (!stored.startsWith('h:')) update.run(keyedHash(ring.current, key, stored), row.rowid as number);
+      }
+    }
+    this.erased = [];
   }
 
   private write(scope: Scope, operation: string, key: string, payload: unknown, apply: () => Receipt,
@@ -916,6 +958,7 @@ export class Store {
       UPDATE records SET version=2, text=NULL, withdrawn_at=? WHERE namespace=? AND id=?
     `).run(new Date().toISOString(), namespace, id);
     this.pendingWithdrawn.push(entry);
+    this.erased.push({namespace, id});
   }
 
   // Rule 5 at recomputation: whatever still derives from a withdrawn source, past the bound of the

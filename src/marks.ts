@@ -86,3 +86,9 @@ export function normalise(text: string): string {
 export function markOf(keyId: string, key: Buffer, namespace: string, text: string): string {
   return `${keyId}:${hmac(key, JSON.stringify([namespace, normalise(text)]))}`;
 }
+
+// SC-014 rule 7: the keyed form of the payload hash a receipt keeps. It is made from the unkeyed hash, so
+// a replay can still be compared once the text is gone.
+export function keyedHash(keyId: string, key: Buffer, hash: string): string {
+  return `h:${keyId}:${hmac(key, hash)}`;
+}

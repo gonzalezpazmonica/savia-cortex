@@ -362,9 +362,9 @@ test('seen again: withdrawn text in a proposal is not applied by the write path 
   assert.equal(found(w, 'withdrawn-marker'), 0);
 });
 
-// What SC-014 starts from: the text is erased, but the idempotency receipt of its `observe` keeps an
-// unkeyed hash of it, and the record keeps the other two inputs. Whoever reads the file can test a guess.
-test('seen again: after a withdrawal the database still holds an unkeyed hash that confirms a guessed text (SC-014)', t => {
+// The idempotency receipt of an `observe` confirms a guessed text while the record lives. A withdrawal
+// replaces it by its keyed form; the record keeps the other two inputs.
+test('seen again: after a withdrawal the database holds no unkeyed hash that confirms a guessed text (SC-014)', t => {
   const w = workspace(t);
   const id = ok(w, 'observe', observation('a', 'yes')).record_id;
   ok(w, 'revoke', revocation('r', id));
@@ -375,7 +375,8 @@ test('seen again: after a withdrawal the database still holds an unkeyed hash th
   const receipt = file.prepare('SELECT payload_hash FROM receipts WHERE operation=?').get('observe')!;
   const guess = (text: string) =>
     createHash('sha256').update(JSON.stringify([kept.source_ref, kept.observed_at, text])).digest('hex');
-  assert.deepEqual(['no', 'yes'].filter(text => guess(text) === receipt.payload_hash), ['yes']);
+  assert.deepEqual(['no', 'yes'].filter(text => guess(text) === receipt.payload_hash), []);
+  assert.match(String(receipt.payload_hash), /^h:/);
 });
 
 // ---- Clock set back ----
