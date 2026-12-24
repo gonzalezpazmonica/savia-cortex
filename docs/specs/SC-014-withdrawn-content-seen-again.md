@@ -157,3 +157,13 @@ Cost: [measured](../research/withdrawal-cost.md) with 10,000 and 100,000 invente
 - The proposal store still keeps an unkeyed `payload_hash`, as SC-008 asks.
 - Criterion 3 is tested on the files as written and with `secure_delete`; the free pages of a database from before this spec and the segments of the text index were not examined.
 - An old ledger and watermark that agree stay open, as decided.
+
+### After review r1
+
+Four findings, each with a test in [`tests/sc014_r1_findings.test.ts`](../../tests/sc014_r1_findings.test.ts).
+
+- The note that keeps readers from hiding a write in progress is believed only when it names a process that is still the one that wrote it (process number, boot and start time, from `/proc`) and alive. Where that cannot be told, readers hide a moment early.
+- A damaged ledger line stops reads and saving unless a whole marked line covers it (`WITHDRAWAL_LEDGER_DAMAGED` then). Limit: a line cut before it named a record lets reads go on with that warning, as SC-007 A5 had it, so an older database may show what it withdrew. Saving stops there too.
+- The note is a new file each time.
+- `proposals list`, `show` and `reject`, and a refused write, warn `WITHDRAWN_BY_LEDGER`.
+

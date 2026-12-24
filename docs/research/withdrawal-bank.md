@@ -1,6 +1,6 @@
 # Banco de reapariciones de material retirado
 
-**Estado:** resultado del 2026-12-24 sobre datos inventados. Mide la primera mitad del adjetivo «puntero» de la [hoja de ruta](../plans/digital-brain.md), sección 3 (que está en PROPOSED). **No declara cumplida ninguna puerta.** La abstención, la otra mitad, no se mide.
+**Estado:** resultado del 2026-12-24 sobre datos inventados, con SC-014 construido. Mide la primera mitad del adjetivo «puntero» de la [hoja de ruta](../plans/digital-brain.md), sección 3 (que está en PROPOSED). **No declara cumplida ninguna puerta.** La abstención, la otra mitad, no se mide.
 
 ## Cómo repetirlo
 
@@ -14,33 +14,36 @@ Imprime un informe JSON. Sale con 1 si hay una reaparición no declarada, un reg
 
 | Dato de la pasada | Valor |
 |---|---|
-| Versión | `0.1.0-preview`, commit `0fc636f`, `src/` sin cambios respecto a `be0749605` |
+| Versión | `0.1.0-preview`, banco del commit `e285f62`, `src/` del árbol `089e549` |
 | Semilla | 20261224 |
-| Máquina | Linux 7.0.0-48-generic x86-64, Intel i7-9750H (12 hilos), 30 GiB, Node 22.23.3, cargada (carga 27 al empezar) |
+| Máquina | Linux x86-64, Intel i7-9750H (12 hilos), 30 GiB, Node 22.23.2, cargada |
 
 ## Resultado
 
-250 escenarios, 576 textos retirados, 17 514 salidas leídas (de 5 a 16 minutos según la carga; la pasada de estas cifras, 443 s con `--jobs 6`).
+250 escenarios, 576 textos retirados, 17 572 salidas leídas (303 s con `--jobs 6`).
 
 ### Reapariciones no declaradas
 
-**0** en 220 escenarios adversos de 11 familias (20 de cada una): retirada directa, derivados, conclusiones, reinicio, reconstrucción del índice, copia antigua, restauración que debe rechazarse, lote, propuesta, interrupción a medias y cadena de restauraciones. Tampoco apareció ninguna en los 30 escenarios de límites, fuera del límite de cada uno. Ningún registro conservado dejó de servirse por `get`, por `export` o por la búsqueda de su código, y ningún escenario quedó inválido.
+**0** en 220 escenarios adversos de 11 familias (20 de cada una): retirada directa, derivados, conclusiones, reinicio, reconstrucción del índice, copia antigua, restauración que debe rechazarse, lote, propuesta, interrupción a medias y cadena de restauraciones. Tampoco apareció ninguna en los 30 escenarios de límites, fuera del límite de cada uno. Ningún registro conservado dejó de servirse y ningún escenario quedó inválido.
 
 Ese 0 vale para los caminos que el generador recorre, no para todos los posibles.
 
-### Límites declarados: reaparecen
+### Antes y después de SC-014
 
-No se suman con lo anterior. Cada uno tiene 6 escenarios hechos para provocarlo, así que las cifras dicen que el límite existe, no con qué frecuencia ocurre en el uso.
+La columna «antes» es la pasada del mismo banco y semilla sobre el árbol sin SC-014 (`src/` como en `be0749605`). Cada límite tiene 6 escenarios hechos para provocarlo: las cifras dicen que existe, no con qué frecuencia ocurre.
 
-| Límite | Escenarios con reaparición | Textos | Dónde está declarado |
+| Límite declarado | Antes: escenarios / textos | Ahora | Estado |
 |---|---|---|---|
-| El mismo texto guardado otra vez: clave nueva, lote, propuesta aceptada o pendiente, copia gemela | 6 de 6 | 6 | [SC-007 A1](../specs/SC-007-A1-source-withdrawal-slice.md): el sistema no deduce nada del texto |
-| Conclusión no ligada a su fuente: paráfrasis, o escrita cuando la fuente no estaba para comparar | 6 de 6 | 6 | [SC-007 A1](../specs/SC-007-A1-source-withdrawal-slice.md), regla 5 |
-| Registro de retiradas **y** marca de agua antiguos a la vez | 6 de 6 | 12 | [SC-007 A5](../specs/SC-007-A5-withdrawal-manifest-restore.md), «Limit that remains» |
-| Fichero antiguo de la base puesto de vuelta a mano | 6 de 6 | 12 | [SC-013](../specs/SC-013-backup-sets.md), [SC-008 A1](../specs/SC-008-A1-acceptance-gaps.md) |
-| Retirar en una instancia restaurada no alcanza a sus derivados | 6 de 6 | 16 | **Solo de forma indirecta**, ver abajo |
+| Base antigua puesta de vuelta a mano, con su registro de retiradas al lado | 6 / 12 | 0 / 0 | **Cerrado** (regla 8) |
+| El mismo texto guardado después de retirarlo: clave nueva, orden `cortex`, lote, aceptar una propuesta | incluido en la fila siguiente | 0 | **Cerrado** (reglas 4 y 5): para con `WITHDRAWN_BEFORE` |
+| El mismo texto bajo otro registro o propuesta | 6 / 6 | 3 / 3 | **Sigue en parte**: copia gemela guardada antes de la retirada, y texto esperando en una propuesta pendiente (se lee en la cola; aceptarla se para) |
+| Conclusión no ligada a su fuente | 6 / 6 | 6 / 6 | Sigue: SC-014 no revisa conclusiones |
+| Registro de retiradas **y** marca de agua antiguos a la vez | 6 / 12 | 6 / 12 | Sigue: límite que SC-014 mantiene |
+| Retirar en una instancia restaurada no alcanza a sus derivados | 6 / 16 | 6 / 16 | Sigue: SC-014 no lo trata |
 
-Los cuatro primeros se ven en todas las superficies que les tocan: `get`, `search`, `export`, sus equivalentes de la orden `cortex` y MCP; las conclusiones, en la vista `status`; la propuesta pendiente, además en `proposals list`.
+Lo que queda se ve en `get`, `search`, `export`, sus equivalentes de la orden `cortex` y MCP; las conclusiones, en la vista `status`; la propuesta pendiente, en `proposals list`.
+
+El banco no recorre, y por tanto no mide, lo que SC-014 declara fuera: un texto reformulado, una retirada hecha antes de SC-014, y la base puesta de vuelta junto con su registro (sin espejo fuera de la copia) o junto con su cola de propuestas.
 
 ### El límite que conviene decidir
 
@@ -53,24 +56,24 @@ Caso mínimo (dependencias solo declarables por la interfaz interna del almacén
 3. En B: `revoke` de `origen`.
 4. En B, `get` de `resumen` devuelve su texto. El mismo `revoke` en A lo habría retirado.
 
-Como escenario del banco: `--only limit-dependencies-00`.
-
-Los casos mínimos de los otros cuatro son los escenarios `limit-resave-00`, `limit-conclusion-00`, `limit-stale-00` y `limit-file-copy-00`. No se ha cambiado `src/`.
+Como escenario del banco: `--only limit-dependencies-00`. Los casos mínimos de los otros son `limit-resave-02` (gemela), `limit-resave-04` (propuesta pendiente), `limit-conclusion-00` y `limit-stale-00`.
 
 ## Qué decide que un texto está retirado
 
-[El comprobador](../../scripts/withdrawal_bank_check.ts) no importa nada de `src/` ni lee la base. A partir de lo que se pidió y Cortex confirmó, calcula qué está retirado en cada instancia: lo revocado o retirado, lo declarado derivado de ello a cualquier profundidad, las conclusiones ligadas a ello y, en una restauración, lo que nombraba el registro entregado. El destino de una restauración rechazada o cortada se juzga con lo retirado en el origen: nada de eso puede leerse allí. La respuesta de una orden de retirada, y su salida de errores, se leen ya con la retirada hecha. Cada texto lleva un código inventado único; buscarlo es buscar el texto. [El generador](../../scripts/withdrawal_bank_generate.ts) tampoco importa `src/`. [El conductor](../../scripts/withdrawal_bank_drive.ts) sí ejecuta `src/`: usa la orden `cortex` y el servidor MCP, y la interfaz de los almacenes para lo que no tiene orden (conclusiones, retirada por fuente o grupo) y para la mayoría de las escrituras sencillas, por tiempo. Las propuestas se crean por su almacén, no por las herramientas MCP de proponer, y se aceptan con la orden.
+[El comprobador](../../scripts/withdrawal_bank_check.ts) no importa nada de `src/` ni lee la base. A partir de lo que se pidió y Cortex confirmó, calcula qué está retirado en cada instancia: lo revocado o retirado (también lo que se cortó antes del `COMMIT`, porque SC-014 dice que sigue oculto), lo declarado derivado de ello a cualquier profundidad, las conclusiones ligadas a ello y, en una restauración, lo que nombraba el registro entregado. El destino de una restauración rechazada o cortada se juzga con lo retirado en el origen: nada de eso puede leerse allí. La respuesta de una orden de retirada, y su salida de errores, se leen ya con la retirada hecha. Cada texto lleva un código inventado único; buscarlo es buscar el texto. [El generador](../../scripts/withdrawal_bank_generate.ts) tampoco importa `src/`. [El conductor](../../scripts/withdrawal_bank_drive.ts) sí ejecuta `src/`: usa la orden `cortex` y el servidor MCP, y la interfaz de los almacenes para lo que no tiene orden (conclusiones, retirada por fuente o grupo) y para la mayoría de las escrituras sencillas, por tiempo. Las propuestas se crean por su almacén, no por las herramientas MCP de proponer, y se aceptan con la orden.
 
-Salidas leídas: `search`, `get`, `export`, las cuatro vistas de una conclusión, `search` y `export` por orden, `proposals list`, `cortex_get`, `cortex_search`, `cortex_proposal_status`, las respuestas de las órdenes y su salida de errores. Como control, lo no retirado tiene que seguir sirviéndose: por `get`, en cada `export` y en la búsqueda del código que lleva. El mismo texto bajo otro registro o propuesta solo cuenta como límite declarado si ese registro o propuesta se guardó con él.
+Salidas leídas: `search`, `get`, `export`, las cuatro vistas de una conclusión, `search` y `export` por orden, `proposals list`, `cortex_get`, `cortex_search`, `cortex_proposal_status`, las respuestas de las órdenes y su salida de errores. Como control, lo no retirado tiene que seguir sirviéndose: por `get`, en cada `export` y en la búsqueda del código que lleva. El mismo texto bajo otro registro o propuesta solo cuenta como límite declarado si ese registro o propuesta se guardó con él y, en el caso de un registro, antes de la retirada. Un texto guardado después de retirarlo y una base antigua junto a su registro ya no se excusan. Ante un registro con una línea ajena, el banco exige que leer se niegue, borra esa línea como indica el propio mensaje y entonces mira dentro.
 
 ## El banco detecta
 
-[`tests/withdrawal_bank_mutations.test.ts`](../../tests/withdrawal_bank_mutations.test.ts) estropea una copia de `src/` y exige que el banco lo vea. Las diez mutaciones lo hacen caer:
+[`tests/withdrawal_bank_mutations.test.ts`](../../tests/withdrawal_bank_mutations.test.ts) estropea una copia de `src/` y exige que el banco lo vea. Las doce mutaciones lo hacen caer. Desde SC-014 las de `restore` quitan también el ocultado en lectura, que es una segunda línea detrás de él:
 
 | Mutación | Familia |
 |---|---|
 | Las lecturas dejan de ocultar lo derivado de una fuente retirada | interrupción |
 | `restore` ignora el registro de retiradas y el manifiesto | copia antigua |
+| Un texto retirado vuelve a guardarse | texto guardado otra vez |
+| Una base antigua sirve lo que su registro nombra | base antigua |
 | `restore` acepta un registro por detrás de la marca de agua | restauración rechazada |
 | Las vistas sirven una conclusión tomada de una fuente retirada | conclusiones |
 | Una restauración rechazada deja escritos los registros | restauración rechazada |
