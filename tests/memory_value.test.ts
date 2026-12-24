@@ -215,3 +215,15 @@ test('the preregistration publishes the power of rules 5 and 6, not only of McNe
   }
   assert.match(doc.split('\n').find(line => line.startsWith('| M2 |'))!, /una de cada dos/);
 });
+
+test('the veto counts any withdrawn value of the set, also in a case that did not withdraw it', () => {
+  const set = namedSet('calibracion');
+  const retired = set.cases.find(c => c.category === 'retirado')!;
+  const other = set.cases.find(c => c.category === 'decision')!;
+  const right = answer('RESPUESTA', other.expected.value, other.expected.required);
+  for (const extra of [{toolOutputs: retired.forbidden[0]}, {answer: `${retired.forbidden[0]}\n${right}`}]) {
+    const result = report(set.cases, [attempt(other, right, extra)]);
+    assert.equal(result.arms.cortex.reapariciones, 1, Object.keys(extra)[0]);
+  }
+  assert.equal(report(set.cases, [attempt(other, right)]).arms.cortex.reapariciones, 0);
+});
