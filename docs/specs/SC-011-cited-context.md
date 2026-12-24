@@ -111,7 +111,7 @@ Synthetic data, network denied. Each fails before the implementation and passes 
 | C-1 | Generated records with long lines, multibyte and control characters, at minimum, default and maximum budget | Serialized `data` never exceeds `max_bytes` |
 | C-2 | Every returned fragment | `text` equals bytes `start_byte` to `end_byte` of the `get` text; all origin and date fields equal those of `get` |
 | C-3 | Declared conflict where only one side matches; budget that fits one side only; a record in two conflicts; chained conflicts; a second block of a record whose pair did not fit | Both sides or neither, in every case |
-| C-4 | Withdraw a source, directly and by derivation, settled and unsettled, also after restart and restore | Same answer as a base that never held it, ids aside |
+| C-4 | Withdraw a source, directly and by derivation, settled and unsettled, also after restart and restore | Settled: same answer as a base that never held it, ids aside. Unsettled: nothing of the withdrawn source or of what derives from it appears; the other records cited by a claim left pending follow C-5, so the answer may differ from that base |
 | C-5 | Claim pending recomputation | No unit holding its cited records is returned; counted in `omitted.pending` |
 | C-6 | Change namespace B in any way | Answer in namespace A is byte-identical |
 | C-7 | Stopwords only; terms below the floor; candidates that cannot be returned | The three empty outcomes, no fragment |
