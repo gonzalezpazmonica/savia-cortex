@@ -3,6 +3,7 @@
 // as the operator (SC-008 decision 2): an assistant with a shell can run it.
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { warnBackup } from './backup_warning.ts';
 import { CortexError } from './errors.ts';
 import { isExpired, loadIdentity } from './identity.ts';
 import { ProposalStore } from './proposal_store.ts';
@@ -89,9 +90,17 @@ function run(args: Args): number {
       };
       if (args.verb === 'list') {
         const listed = proposals.list(args.all ? {} : {state: 'PENDING'}, scope);
-        const views = listed.map(item => proposals.show(item.proposal_id, scope));
-        print({proposals: views.map(item => describe(item, target).data)},
-          () => describeList(views, id => commandFor(args, 'show', [id]), process.stdout.columns));
+        // One proposal the clock cannot judge does not hide the others: it is named without its text.
+        const views = listed.map(item => {
+          try { return proposals.show(item.proposal_id, scope); } catch (error) {
+            if (error instanceof CortexError && error.detail?.startsWith('CLOCK_BEHIND_PROPOSAL:')) {
+              return {...item, payload: null, withheld: 'CLOCK_BEHIND_PROPOSAL' as const};
+            }
+            throw error;
+          }
+        });
+        print({proposals: views.map(item => 'withheld' in item ? item : describe(item, target).data)},
+          () => describeList(views, (verb, id) => commandFor(args, verb, [id]), process.stdout.columns));
         return 0;
       }
       if (args.verb === 'show') {
@@ -119,12 +128,15 @@ function run(args: Args): number {
         }
       }
       const accepted = outcome.state === 'ACCEPTED';
+      if (main.mirrorLinked) process.stderr.write(JSON.stringify({warning: 'WITHDRAWAL_MIRROR_NOT_WRITTEN'}) + '\n');
       print({
         outcome: accepted ? 'accepted' : 'not_accepted', proposal_id: outcome.proposal.proposal_id, state: outcome.state,
         operation: outcome.proposal.operation, already_decided: outcome.repeated, error: outcome.failure_code,
         applied: outcome.applied, ...(watermark === undefined ? {} : {watermark}),
         ...(watermarkProblem === undefined ? {} : {watermark_problem: watermarkProblem}),
       }, () => describeOutcome(outcome, watermark, watermarkProblem));
+      // Only an accepted note takes room in a backup, as with observe; a withdrawal saves no record.
+      if (accepted && outcome.proposal.operation === 'observe') warnBackup(main, scope);
       return accepted ? 0 : 1;
     } finally {
       main.close();

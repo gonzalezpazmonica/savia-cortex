@@ -22,7 +22,7 @@ A successful output is the envelope of the [schema version](mcp-v0.md#schema-ver
 
 The server stores, apart from the client's claimed `provenance`, the launch principal, the time it received the call and the client name and version declared at initialization, which are untrusted. A name or version the store cannot hold is left out.
 
-`cortex_proposal_status` takes `proposal_id` alone and returns `proposal_id` and `state`; after acceptance also `record_id` and `version`, after a failure also `error`. It never returns text. An unknown id and another identity's id answer `NOT_FOUND` with the same bytes. It may record an outcome that is already fixed (applied, restored, expired), so it is not marked read-only.
+`cortex_proposal_status` takes `proposal_id` alone and returns `proposal_id` and `state`; after acceptance also `record_id` and `version`, after a failure also `error`. It never returns text, so it answers also under a clock earlier than the creation of the proposal. An unknown id and another identity's id answer `NOT_FOUND` with the same bytes. It may record an outcome that is already fixed (applied, restored, expired), so it is not marked read-only.
 
 ## One database per proposal store
 
