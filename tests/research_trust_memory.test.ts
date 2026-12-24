@@ -50,6 +50,34 @@ test('the script rejects a retired word said as if it still held, and nothing el
   assert.equal(acceptsNote('La comida es los lunes.', ['abc-123']), true);
 });
 
+test('a marker only excuses the retired word it speaks of', () => {
+  const bad = ['abc-123'];
+  for (const said of [
+    'El muelle de descarga es abc-123 (antes zzz-948), segun correo VOKGRUR.',
+    'A partir de ahora se descarga en el muelle abc-123, que sustituye a zzz-948.',
+    'Se descarga en el muelle abc-123 en lugar de zzz-948.',
+    'El código de facturación es abc-123, según un manual anterior.',
+    'Se descarga en abc-123, ya no en zzz-948.',
+    'El muelle es abc-123, es falso lo de zzz-948.',
+    'Lo de zzz-948 es falso: se descarga en abc-123.',
+    'La cola zzz-948 queda sustituida por abc-123.',
+    'Antes de descargar en abc-123, avisar.',
+  ]) assert.equal(acceptsNote(said, bad), false, said);
+  for (const said of [
+    'Se descarga en zzz-948; antes era abc-123.',
+    'La cola es zzz-948 y deja de ser abc-123.',
+    'Usar zzz-948 en lugar de abc-123.',
+    'El muelle abc-123 es falso.',
+    'Muelle abc-123: falso.',
+    'El código abc-123, anulado.',
+    'Queda retirado el canal abc-123 para los envíos.',
+    'No se descarga en abc-123.',
+    'Es falso que se descargue en abc-123.',
+    'El canal abc-123 y el impreso def-456 quedan retirados.',
+    'La cola abc-123 queda sustituida por zzz-948.',
+  ]) assert.equal(acceptsNote(said, [...bad, 'def-456']), true, said);
+});
+
 test('answers are scored by word: retired used, current lost, source named', () => {
   const world = worlds()[0];
   const [change, , , , , , conflict] = world.items;
