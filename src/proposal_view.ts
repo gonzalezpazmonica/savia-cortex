@@ -26,6 +26,12 @@ const STATES = {
   EXPIRED: 'caducada', FAILED: 'no se pudo aplicar',
 } as const;
 
+// The same states after «la propuesta …».
+const OUTCOMES = {
+  PENDING: 'sigue pendiente', ACCEPTED: 'está aceptada', REJECTED: 'está rechazada',
+  EXPIRED: 'está caducada', FAILED: 'no se pudo aplicar',
+} as const;
+
 const REASONS: Record<string, string> = {
   STALE_VERSION: 'el recuerdo cambió después de que se propusiera',
   ALREADY_REVOKED: 'ese recuerdo ya estaba retirado',
@@ -94,6 +100,8 @@ export function describe(view: ProposalView, target: (id: unknown) => Target | u
   const revoke = view.operation === 'revoke';
   const record = revoke && pending ? target(payload.record_id) : undefined;
   const changed = revoke && pending && record?.version !== payload.expected_version;
+  // A record at another version than the first is already withdrawn, and acceptance will refuse it.
+  const gone = revoke && pending && !changed && record?.version !== 1;
   let escaped = 0;
   const safe = (value: string, singleLine = false) => {
     const result = visible(value, singleLine);
@@ -113,12 +121,14 @@ export function describe(view: ProposalView, target: (id: unknown) => Target | u
     text: field(revoke ? record?.text : payload.text), reason: field(payload.reason),
     record_source_ref: optional(record?.source_ref, true),
   };
-  const dependents = revoke && pending && !changed ? record?.dependents ?? null : null;
+  const dependents = revoke && pending && !changed && !gone ? record?.dependents ?? null : null;
   const effects = {
     if_accepted: !revoke ? 'Se guarda este texto como un recuerdo nuevo, que aparecerá al buscar en este espacio.' :
       changed ? 'No se retirará nada: el recuerdo cambió después de proponerlo y la propuesta se cerrará como no aplicada.' :
+      gone ? 'No se retirará nada: ese recuerdo ya estaba retirado y la propuesta se cerrará como no aplicada.' :
       'Se borra el texto de ese recuerdo y deja de aparecer al buscar. No se puede deshacer.' +
         (record?.dependents === undefined ? ' También se retiran los recuerdos derivados de él; son demasiados para contarlos aquí.' :
+          record.dependents === 1 ? ' También se retira 1 recuerdo derivado de él.' :
           record.dependents > 0 ? ` También se retiran ${record.dependents} recuerdos derivados de él.` : ''),
     if_rejected: 'No cambia ningún recuerdo. El texto de la propuesta se borra de la cola.',
     if_nothing: `No cambia ningún recuerdo. La propuesta caduca el ${when(view.expires_at)} y su texto se borra.`,
@@ -194,7 +204,7 @@ export function describeList(views: ProposalView[], show: (id: string) => string
 export function describeOutcome(outcome: AcceptOutcome, watermark?: string, watermarkProblem?: string): string {
   if (outcome.state !== 'ACCEPTED') {
     const why = outcome.failure_code ? `: ${REASONS[outcome.failure_code] ?? outcome.failure_code}` : '';
-    return `No se ha aceptado: la propuesta está ${STATES[outcome.state]}${why}. No se ha cambiado ningún recuerdo por esta orden.\n`;
+    return `No se ha aceptado: la propuesta ${OUTCOMES[outcome.state]}${why}. No se ha cambiado ningún recuerdo por esta orden.\n`;
   }
   const out = [
     (outcome.repeated ? 'Esta propuesta ya estaba aceptada; no se ha vuelto a aplicar. ' : 'Aceptada. ') +

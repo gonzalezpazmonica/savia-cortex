@@ -67,7 +67,7 @@ Exit status: 0 done or already accepted, 1 refused or failed, 2 wrong arguments.
 - A proposal store written before S7 is bound to the database it is first used with; what it kept of ended proposals is erased.
 - A copy of the database file put back by hand over the same path carries its old mark and is not detected. If the database is lost after an interrupted acceptance and before anything reads the store, a later restore ends the proposal as `NAMESPACE_RESTORED`.
 - A revocation killed between the ledger append and the commit leaves the record visible and listed in the withdrawal ledger (as `revoke` does): the proposal stays `PENDING`. If it is then rejected, a restore from that ledger would still withhold the text.
-- A revoke proposal for an already withdrawn record at its current version (2) passes the advisory check; acceptance ends it as `ALREADY_REVOKED`.
+- A revoke proposal for an already withdrawn record at its current version (2) passes the advisory check; `show` says that nothing will be withdrawn and acceptance ends it as `ALREADY_REVOKED`.
 - `cortex_status` still reports `reference-read-only`: the records are read-only for this process; the proposal store is not.
 - A call waiting for a locked proposal store or main database is not interrupted. A proposal call with nothing ahead of it starts at once, so a disconnect that follows it does not drop it; every other call waits its turn. On a disconnect, proposal calls still queued are dropped without a reply and store nothing: send them again with the same idempotency key.
 - A read interrupted by a crash of a writer leaves a journal that a read-only process cannot recover: until a local command opens the database, proposal calls answer `UNAVAILABLE`.

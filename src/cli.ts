@@ -65,7 +65,14 @@ async function main() {
     // Only once the restore has validated and applied: a rejected restore changes nothing, so
     // it must not end any proposal. If this step fails the restore stands, and the command
     // still exits with an error.
-    proposals?.invalidateNamespace(scope.namespace);
+    try {
+      proposals?.invalidateNamespace(scope.namespace);
+    } catch (error) {
+      if (!(error instanceof CortexError)) throw error;
+      throw new CortexError(error.code, 'RESTORE_APPLIED_PROPOSALS_PENDING: the records are restored, but the pending ' +
+        `proposals could not be ended (${error.detail ?? error.code}). If the database of that proposal store is lost ` +
+        'for good, discard the proposal store.', error);
+    }
   } finally {
     proposals?.close();
   }

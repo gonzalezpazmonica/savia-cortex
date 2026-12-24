@@ -61,7 +61,17 @@ function run(args: Args): number {
   if (!existsSync(args.proposalStore)) throw new CortexError('UNAVAILABLE', 'there is no proposal store at that path');
   // The proposal store first: with the two paths swapped it refuses a file with records before anything is
   // written. Then the database, for writing: it recovers an interrupted write.
-  const proposals = new ProposalStore(args.proposalStore, {mainPath: args.database});
+  const open = () => new ProposalStore(args.proposalStore, {mainPath: args.database});
+  let proposals: ProposalStore;
+  try {
+    proposals = open();
+  } catch (error) {
+    // A database from before the restore mark: a local command creates it (SC-008 A1, G6). The proposal
+    // store has passed its own checks by then.
+    if (!(error instanceof CortexError && error.detail?.startsWith('NO_RESTORE_MARK'))) throw error;
+    new Store(args.database).close();
+    proposals = open();
+  }
   try {
     const main = new Store(args.database);
     try {

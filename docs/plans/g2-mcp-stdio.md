@@ -27,7 +27,7 @@ Each estimate below is a planning guess against the four-hour cycle, not a measu
 | S7 Operator acceptance channel and status | S5, S6 | **No.** CLI code, and the status tool if SC-008 decision 4 keeps it. Granted on 2026-12-24 with S5b ([receipt](../contracts/receipts/EC-04-S5b-S7-grant.md)). |
 | S8 Acceptance run and receipt | all granted slices | **Yes**, runs the server as it stands then. Scripts and docs. |
 
-S1 to S4 need no SC-008 decision and cover the read side. SC-008 was approved on 2026-12-09 with its four decisions, so S5 to S7 are no longer blocked by it. The grant of EC-04 still covers only the read side (see the status line).
+S1 to S4 need no SC-008 decision and cover the read side. SC-008 was approved on 2026-12-09 with its four decisions, so S5 to S7 are no longer blocked by it. The EC-04 grant receipt of 2026-12-08 covers the read side; S5 to S7 have receipts of their own (see the status line).
 
 ### S1 — Real-client conformance on the preview
 

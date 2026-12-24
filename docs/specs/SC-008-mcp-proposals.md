@@ -6,7 +6,7 @@
 
 ## Current state
 
-- The MCP server opens the database read-only ([`src/mcp.ts`](../../src/mcp.ts)) and publishes `cortex_status`, `cortex_search` and `cortex_get`. No MCP tool writes it. Launched with a proposal store, it also publishes the two proposal tools, which write only that store ([contract](../contracts/mcp-v0-proposals.md)).
+- The MCP server opens the database read-only ([`src/mcp.ts`](../../src/mcp.ts)) and publishes `cortex_status`, `cortex_search` and `cortex_get`. No MCP tool writes it. Launched with a proposal store, it also publishes the two proposal tools and `cortex_proposal_status`, which write only that store ([contract](../contracts/mcp-v0-proposals.md)).
 - Writes go through the local CLI and [`Store.execute`](../../src/store.ts). Idempotency there is keyed by principal, namespace, operation and request key. A replay returns the original receipt, and a different payload under the same key returns `CONFLICT`. A stale revoke returns `STALE_VERSION`.
 - Two open pull requests change the MCP boundary. One adds typed `INVALID_INPUT` and `UNKNOWN_TOOL` errors that are raised before storage is read. The other adds the disconnect deadline in the [MCP contract](../contracts/mcp-v0.md). This spec assumes both behaviors and does not repeat them.
 - A separate proposed change adds an optional `expires_at` field to the scope file. This spec relies on that field only as described in [Identity expiry](#identity-expiry).

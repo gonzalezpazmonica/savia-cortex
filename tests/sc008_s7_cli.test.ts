@@ -156,7 +156,7 @@ test('a revoke shows the record it would erase, what derives from it, and return
   const shown = f.cli('show', [receipt.proposal_id]).stdout;
   assert.match(shown, /Qué pide: retirar un recuerdo/);
   assert.match(shown, /El recuerdo que se va a olvidar:\n  \| dato de partida sintético/);
-  assert.match(shown, /No se puede deshacer\. También se retiran 1 recuerdos derivados/);
+  assert.match(shown, /No se puede deshacer\. También se retira 1 recuerdo derivado de él\./);
   const result = json(f.cli('accept', [receipt.proposal_id, '--hash', receipt.payload_hash, '--json']));
   assert.match(result.watermark, /^2:[0-9a-f]{64}$/);
   assert.deepEqual(f.records().map(row => row.text), [null, null]);

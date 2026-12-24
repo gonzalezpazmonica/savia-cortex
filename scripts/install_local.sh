@@ -10,7 +10,8 @@
 # node:sqlite ships FTS5, runs `npm ci --ignore-scripts` when node_modules is missing, then
 # creates DIR (0700) with scope.json, an initialized cortex.sqlite and mcp.json (all 0600). Status goes to stderr;
 # stdout carries only the equivalent `claude mcp add` command. Re-running is idempotent:
-# an existing non-empty database is never touched, and a different scope.json is refused.
+# an existing non-empty database is never touched (but --proposals adds the restore mark an old one
+# lacks), and a different scope.json is refused.
 # The engines check runs before any newer Node option, so an old Node gets a clear message.
 # The scope is validated before DIR is created; an existing DIR is used only if it is already
 # private (no group/other bits) and is never re-permissioned. mcp.json and the printed command
@@ -172,7 +173,20 @@ home=$(cd -- "$home" && pwd -P)
   }
   chmodSync(files.scope, 0o600);
   if (existsSync(files.db) && statSync(files.db).size > 0) {
-    say(`kept existing non-empty database ${files.db}; it was not modified.`);
+    // Without a restore mark the server would offer no proposal tool (SC-008 A1, G6); opening the
+    // database for writing, as any command does, creates it.
+    let unmarked = false;
+    if (proposals) {
+      const store = new Store(files.db, true);
+      unmarked = store.restoreMark() === undefined;
+      store.close();
+    }
+    if (unmarked) {
+      new Store(files.db).close();
+      say(`added the restore mark that proposals need to ${files.db}; no record was changed.`);
+    } else {
+      say(`kept existing non-empty database ${files.db}; it was not modified.`);
+    }
   } else {
     new Store(files.db).close();
     say(`initialized ${files.db}.`);
