@@ -10,7 +10,7 @@ The first transport is stdio, launched explicitly by the local owner. Standard o
 
 A disconnect is end of input on stdin or a failed write to stdout, for example when the client exits. The server then stops accepting requests, drops responses still in flight and the calls still queued (they are not run; a store read already running finishes first), closes the store and exits with status 0 within **2000 ms**. It records `{"event":"SHUTDOWN","store":"closed"}` on stderr. If shutdown stalls, the server forces exit with status 1 and `SHUTDOWN_DEADLINE` at 1500 ms. The read-only preview has no work to checkpoint. Future write tools must checkpoint or roll back within the same deadline.
 
-**Exception while the database is locked.** A store read that meets another process's `COMMIT` waits up to 5 s for the lock, and nothing else runs in the server meanwhile, the forced exit included. The 2000 ms are then not met: a disconnect 0.3 s into such a wait was answered by an exit 4.9 s later, with status 0 and the store closed (one measurement, 2026-12-24).
+**Exception while the database is locked.** A store read that meets another process's `COMMIT` waits up to 5 s for the lock, and nothing else runs in the server meanwhile, the forced exit included. The 2000 ms are then not met: a disconnect 0.3 s into such a wait was answered by an exit 4.9 s later, with status 0 and the store closed (one measurement, 2026-12-24). The operator accepted this exception on 2026-12-24 ([receipt](receipts/SC-009-provisional.md)).
 
 ## Call limits and cancellation
 

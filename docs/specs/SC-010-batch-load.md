@@ -111,7 +111,7 @@ The times of this section were measured without the relevance index of [SC-009](
 
 **What was changed.** A reader now waits 5 s for a lock (`READ_BUSY_TIMEOUT_MS`), the time a tool call may take by default: a later answer would be refused as `DEADLINE_EXCEEDED`. The MCP server is single-threaded, so it can now be unresponsive for up to 5 s during a large `COMMIT`. B12 asks for more than it did: every search of the loop must answer, so one held almost to the deadline fails it too.
 
-Waiting longer departs from D3, which says to lower the value or to add a limit on total bytes if B12 fails, and the operator has not yet confirmed the change.
+Waiting longer departs from D3, which says to lower the value or to add a limit on total bytes if B12 fails; the operator accepted the departure on 2026-12-24, and also that a close after a disconnect can take that long ([receipt](../contracts/receipts/SC-009-provisional.md), [MCP contract](../contracts/mcp-v0.md#disconnect)). The limits of D3 on items and on records withdrawn do not change.
 
 **Repeated runs.** With the wait at 5 s, 20 consecutive runs of B12 passed with no `UNAVAILABLE` (485 to 1713 reads each). They say less than their number: 15 were at a 1-minute load of 3.5 to 12 and 5 at 12 to 72, while the failures before the change were seen at 58 to 88. Those runs did not yet require every read to answer.
 
@@ -236,7 +236,7 @@ All seven were adopted as recommended, by the task order recorded in the [approv
 |---|---|---|
 | D1 | All-or-nothing batch, or apply the good items and report the bad ones? | All-or-nothing, as written. Partial success would need the client to reconcile, and breaks the document replacement |
 | D2 | `export` stops at 4096 records or 8 MiB per namespace, and retired records count. With 2503 sections, 1594 replacements make the namespace impossible to export | Write a separate spec for larger or paged export before using replacement on a live corpus. This spec changes no export limit and does not refuse such a load |
-| D3 | 500 items per batch, or more? A document with more changes cannot be replaced in one step | Keep 500, with `cache_spill=OFF`, and at most 1000 records withdrawn by one batch, derived ones included. 500 withdrawn would give more margin under the reader's 3 s, but a full batch of retirements could then carry no derived record. If B12 fails, lower the value or add a limit on total bytes. Raise either only with a measured `COMMIT` under 3 s |
+| D3 | 500 items per batch, or more? A document with more changes cannot be replaced in one step | Keep 500, with `cache_spill=OFF`, and at most 1000 records withdrawn by one batch, derived ones included. 500 withdrawn would give more margin under the reader's 3 s, but a full batch of retirements could then carry no derived record. If B12 fails, lower the value or add a limit on total bytes. Raise either only with a measured `COMMIT` under 3 s. On 2026-12-24 the operator accepted a longer wait instead, [5 s](#times-with-the-relevance-index-of-find) |
 | D4 | Should receipts survive `restore`, so that a load can be resumed on a restored database? | No, not here. Document that a restored database is not a target for resubmission |
 | D5 | Should Cortex learn which records form a document and retire the missing ones itself? | No. It needs a new record field and migration. Keep the client explicit |
 | D6 | Should a batch item and a single command share receipts? | Yes, as written |
