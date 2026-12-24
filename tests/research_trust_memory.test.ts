@@ -4,6 +4,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
+import { setTimeout } from 'node:timers/promises';
 import { ARMS, readEvents, run, SAMPLE, scenariosSha, STEPS, SYSTEM, type Assistant } from '../research/prototypes/confianza/arnes.ts';
 import { PILOT, worlds, WORLDS } from '../research/prototypes/confianza/escenarios.ts';
 import { acceptsNote } from '../research/prototypes/confianza/guion.ts';
@@ -183,6 +184,31 @@ test('a retried session starts from the memory it had, and failures in a row sto
   const stopped = await run(['--simulated', 'torpe', '--worlds', '4', '--out', second], dead);
   assert.deepEqual([stopped.stopped, stopped.excluded, stopped.worlds], ['failures', [], 0]);
   assert.equal(existsSync(join(second, 'sessions.jsonl')), false);
+});
+
+test('a BLOCKED stop keeps the locks until every session in flight has ended, and starts no other', async t => {
+  const folder = dir(t);
+  const out = join(folder, 'out');
+  let started = 0;
+  const lockedAtEnd: boolean[] = [];
+  const assistant: Assistant = async task => {
+    started++;
+    if (task.world.id === 'm01') {
+      await setTimeout(20);
+      throw new Error('BLOCKED: test');
+    }
+    await setTimeout(150);
+    lockedAtEnd.push(existsSync(join(out, 'run.lock')));
+    return {final: 'Hecho.', calls: 0};
+  };
+  const full = permit(folder, {pilot: false, max_sessions: 192, max_tokens: 25_000_000, max_requests: 4000,
+    max_cost: 200});
+  await assert.rejects(run(['--out', out, '--permit', full, '--claude', fake(folder), '--parallel', '4'], assistant),
+    /BLOCKED: test/);
+  assert.deepEqual([started, lockedAtEnd], [4, [true, true, true]]);
+  assert.equal(existsSync(join(out, 'run.lock')), false);
+  await setTimeout(600);
+  assert.equal(started, 4);
 });
 
 // A stand-in for `claude`: lists the tools it was given, records its arguments and answers.
