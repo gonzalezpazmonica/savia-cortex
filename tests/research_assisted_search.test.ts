@@ -11,10 +11,18 @@ import { mcnemarP, measures, parseFinal, power, run, SAMPLE, verdict, type Quest
 import { PROPOSED_DESCRIPTION } from '../research/prototypes/busqueda-asistida/descripcion.ts';
 import { TOOLS } from '../src/mcp_schema.ts';
 
+const repoText = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
+const SPEC = 'docs/specs/SC-016-assisted-search.md';
+const PREREGISTRATION = 'research/prototypes/busqueda-asistida/PREREGISTRO.md';
+
 const QUESTIONS: Question[] = [
   {id: 'q1', idioma: 'es', pregunta: '¿Dónde está el farol del puerto?', esperados: ['docs/decisions/farol.md']},
   {id: 'q2', idioma: 'en', pregunta: 'zeppelin walrus?', esperados: []},
 ];
+
+/** What the grant of EC-03 records besides model, sessions, question file and corpus revision. */
+const GRANT = {provider: 'fake-provider', purpose: 'test', expires: '2999-01-01T00:00:00Z', max_requests: 80,
+  max_tokens: 1_000_000, currency: 'USD', max_cost: 4, max_session_cost: 1};
 
 function fixture(t: TestContext) {
   const dir = mkdtempSync(join(tmpdir(), 'cortex-assisted-'));
@@ -36,7 +44,7 @@ function fixture(t: TestContext) {
   const permit = (value: Record<string, unknown>) => {
     const path = join(dir, 'permit.json');
     writeFileSync(path, JSON.stringify({model: 'fake-model', questions_sha256: sha, corpus_revision: revision,
-      pilot: true, max_sessions: 4, ...value}));
+      pilot: true, max_sessions: 4, ...GRANT, ...value}));
     return path;
   };
   // A stand-in for `claude`: records that it ran, lists the tools it was given and answers.
@@ -53,11 +61,15 @@ if (process.env.FAKE_FAIL) process.exit(1);
 say({type: 'assistant', message: {content: [{type: 'tool_use', id: 't1', name: tools[0]}]}});
 say({type: 'user', message: {content: [{type: 'tool_result', tool_use_id: 't1', content: 'ñandú'}]}});
 const found = question.includes('farol');
-say({type: 'result', is_error: false, result: 'ok\\n' + JSON.stringify(
+fs.appendFileSync(${JSON.stringify(join(dir, 'argv'))}, JSON.stringify(args) + '\\n');
+const usage = process.env.FAKE_USAGE ? {total_cost_usd: 0.5, modelUsage: {m: {inputTokens: 100, outputTokens: 20,
+  cacheReadInputTokens: 300, cacheCreationInputTokens: 80}}} : {};
+say({type: 'result', ...usage, is_error: false, result: 'ok\\n' + JSON.stringify(
   {answered: found, documents: found ? ['./docs/decisions/farol.md'] : []})});
 `, {mode: 0o700});
   const spawned = () => existsSync(join(dir, 'spawned')) ? readFileSync(join(dir, 'spawned'), 'utf8').length : 0;
-  return {dir, base, permit, fake, spawned};
+  const argv = (): string[][] => readFileSync(join(dir, 'argv'), 'utf8').trim().split('\n').map(line => JSON.parse(line));
+  return {dir, base, permit, fake, spawned, argv};
 }
 
 test('without a permit no model is called, and the permit must fit the run', async t => {
@@ -157,14 +169,49 @@ test('the proposed description keeps the figures, fits, and is not in the produc
   assert.notEqual(PROPOSED_DESCRIPTION, inForce);
 });
 
-const repoText = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
-const SPEC = 'docs/specs/SC-016-assisted-search.md';
-const PREREGISTRATION = 'research/prototypes/busqueda-asistida/PREREGISTRO.md';
-
 test('the warning about untrusted text is said once, and SC-016 says which tools carry it', () => {
   assert.equal(PROPOSED_DESCRIPTION.match(/untrusted data/g)!.length, 1);
   for (const name of ['cortex_search', 'cortex_get']) {
     assert.match(TOOLS.find(tool => tool.name === name)!.description!, /untrusted data/);
   }
   assert.doesNotMatch(repoText(SPEC), /missing warning about untrusted text/);
+});
+
+test('a permit needs what EC-03 records, and an expired one starts nothing', async t => {
+  const f = fixture(t);
+  const missing = Object.keys(GRANT).map(name => ({[name]: undefined}));
+  for (const value of [...missing, {expires: '2020-01-01T00:00:00Z'}, {expires: 'soon'}, {currency: 'EUR'},
+    {max_tokens: 0}, {max_requests: 1.5}, {max_cost: -1}, {max_session_cost: 5}]) {
+    await assert.rejects(run([...f.base, '--permit', f.permit(value), '--claude', f.fake]), /BLOCKED: .*permit/,
+      JSON.stringify(value));
+  }
+  assert.equal(f.spawned(), 0);
+});
+
+test('the consumption of the sessions is added up and the caps of the permit stop the run', async t => {
+  process.env.FAKE_USAGE = '1';
+  t.after(() => { delete process.env.FAKE_USAGE; });
+  // Each fake session reports 500 tokens and 0.5 USD, and sends one assistant message: one request.
+  for (const [cap, sessions] of [[{max_tokens: 1000}, 2], [{max_requests: 3}, 3], [{max_cost: 1.6}, 2]] as const) {
+    const f = fixture(t);
+    const report = await run([...f.base, '--permit', f.permit(cap), '--claude', f.fake]);
+    assert.deepEqual([f.spawned(), report.complete, report.verdict], [sessions, false, null], JSON.stringify(cap));
+    assert.equal(report.consumption.tokens, 500 * sessions);
+    assert.equal(report.consumption.cost, 0.5 * sessions);
+    assert.equal(f.argv()[0][f.argv()[0].indexOf('--max-budget-usd') + 1], '1');
+  }
+});
+
+test('a session that reports no consumption is charged its share of the caps', async t => {
+  const f = fixture(t);
+  const report = await run([...f.base, '--permit', f.permit({max_tokens: 4000}), '--claude', f.fake]);
+  assert.deepEqual(report.consumption, {tokens: 4000, requests: 80, cost: 4});
+});
+
+test('the spec and the preregistration say the measurement needs the grant of EC-03 and what it may consume', () => {
+  for (const path of [SPEC, PREREGISTRATION]) {
+    assert.match(repoText(path), /EC-03/, path);
+    assert.match(repoText(path), /55 000 000 tokens/, path);
+  }
+  for (const name of Object.keys(GRANT)) assert.match(repoText(PREREGISTRATION), new RegExp(`"${name}"`), name);
 });
