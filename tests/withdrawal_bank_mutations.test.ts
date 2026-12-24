@@ -58,8 +58,8 @@ const PROBES: Probe[] = [
     expect: reappears('get', 'b', 'refused-restore-00', 'refused-restore-03')},
   {name: 'a cut restore leaves the records written', family: 'old-copy',
     edits: [store('record.version === 1 && withdrawn.has(record.id) ?', 'false ?'), NO_LEDGER_READS,
-      store('fts.rebuild(this.db, namespace);\n      this.syncLedgers();',
-        'fts.rebuild(this.db, namespace);\n      this.db.exec(\'COMMIT\'); this.db.exec(\'BEGIN IMMEDIATE\');\n      this.syncLedgers();')],
+      store('relevance.rebuild(this.db, namespace);\n      this.syncLedgers();',
+        'relevance.rebuild(this.db, namespace);\n      this.db.exec(\'COMMIT\'); this.db.exec(\'BEGIN IMMEDIATE\');\n      this.syncLedgers();')],
     expect: reappears('get', 'b', 'old-copy-03')},
   {name: 'the reply to revoke or batch carries the withdrawn text', family: 'direct',
     // Only the first reply: the stored receipt, which a replay gives again, does not carry it.

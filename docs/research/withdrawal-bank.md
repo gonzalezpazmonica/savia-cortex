@@ -14,13 +14,13 @@ Imprime un informe JSON. Sale con 1 si hay una reaparición no declarada, un reg
 
 | Dato de la pasada | Valor |
 |---|---|
-| Versión | `0.1.0-preview`, banco del commit `e285f62`, `src/` del árbol `089e549` |
+| Versión | `0.1.0-preview`, banco del commit `651c778`, `src/` del árbol `c383afd` |
 | Semilla | 20261224 |
 | Máquina | Linux x86-64, Intel i7-9750H (12 hilos), 30 GiB, Node 22.23.2, cargada |
 
 ## Resultado
 
-250 escenarios, 576 textos retirados, 17 572 salidas leídas (303 s con `--jobs 6`).
+250 escenarios, 576 textos retirados, 25 614 salidas leídas (370 s con `--jobs 6`). Incluye `find` (SC-009, PROVISIONAL) por biblioteca, orden `cortex` y MCP.
 
 ### Reapariciones no declaradas
 
@@ -30,7 +30,7 @@ Ese 0 vale para los caminos que el generador recorre, no para todos los posibles
 
 ### Antes y después de SC-014
 
-La columna «antes» es la pasada del mismo banco y semilla sobre el árbol sin SC-014 (`src/` como en `be0749605`). Cada límite tiene 6 escenarios hechos para provocarlo: las cifras dicen que existe, no con qué frecuencia ocurre.
+La columna «antes» es una pasada anterior, con la misma semilla y sin `find`, sobre el árbol sin SC-014 (`src/` como en `be0749605`). Cada límite tiene 6 escenarios hechos para provocarlo: las cifras dicen que existe, no con qué frecuencia ocurre.
 
 | Límite declarado | Antes: escenarios / textos | Ahora | Estado |
 |---|---|---|---|
@@ -41,7 +41,7 @@ La columna «antes» es la pasada del mismo banco y semilla sobre el árbol sin 
 | Registro de retiradas **y** marca de agua antiguos a la vez | 6 / 12 | 6 / 12 | Sigue: límite que SC-014 mantiene |
 | Retirar en una instancia restaurada no alcanza a sus derivados | 6 / 16 | 6 / 16 | Sigue: SC-014 no lo trata |
 
-Lo que queda se ve en `get`, `search`, `export`, sus equivalentes de la orden `cortex` y MCP; las conclusiones, en la vista `status`; la propuesta pendiente, en `proposals list`.
+Lo que queda se ve en `get`, `search`, `find`, `export`, sus equivalentes de la orden `cortex` y MCP; las conclusiones, en la vista `status`; la propuesta pendiente, en `proposals list`.
 
 El banco no recorre, y por tanto no mide, lo que SC-014 declara fuera: un texto reformulado, una retirada hecha antes de SC-014, y la base puesta de vuelta junto con su registro (sin espejo fuera de la copia) o junto con su cola de propuestas.
 
@@ -62,7 +62,7 @@ Como escenario del banco: `--only limit-dependencies-00`. Los casos mínimos de 
 
 [El comprobador](../../scripts/withdrawal_bank_check.ts) no importa nada de `src/` ni lee la base. A partir de lo que se pidió y Cortex confirmó, calcula qué está retirado en cada instancia: lo revocado o retirado (también lo que se cortó antes del `COMMIT`, porque SC-014 dice que sigue oculto), lo declarado derivado de ello a cualquier profundidad, las conclusiones ligadas a ello y, en una restauración, lo que nombraba el registro entregado. El destino de una restauración rechazada o cortada se juzga con lo retirado en el origen: nada de eso puede leerse allí. La respuesta de una orden de retirada, y su salida de errores, se leen ya con la retirada hecha. Cada texto lleva un código inventado único; buscarlo es buscar el texto. [El generador](../../scripts/withdrawal_bank_generate.ts) tampoco importa `src/`. [El conductor](../../scripts/withdrawal_bank_drive.ts) sí ejecuta `src/`: usa la orden `cortex` y el servidor MCP, y la interfaz de los almacenes para lo que no tiene orden (conclusiones, retirada por fuente o grupo) y para la mayoría de las escrituras sencillas, por tiempo. Las propuestas se crean por su almacén, no por las herramientas MCP de proponer, y se aceptan con la orden.
 
-Salidas leídas: `search`, `get`, `export`, las cuatro vistas de una conclusión, `search` y `export` por orden, `proposals list`, `cortex_get`, `cortex_search`, `cortex_proposal_status`, las respuestas de las órdenes y su salida de errores. Como control, lo no retirado tiene que seguir sirviéndose: por `get`, en cada `export` y en la búsqueda del código que lleva. El mismo texto bajo otro registro o propuesta solo cuenta como límite declarado si ese registro o propuesta se guardó con él y, en el caso de un registro, antes de la retirada. Un texto guardado después de retirarlo y una base antigua junto a su registro ya no se excusan. Ante un registro con una línea ajena, el banco exige que leer se niegue, borra esa línea como indica el propio mensaje y entonces mira dentro.
+Salidas leídas: `search`, `find`, `get`, `export`, las cuatro vistas de una conclusión, `search`, `find` y `export` por orden, `proposals list`, `cortex_get`, `cortex_search`, `cortex_find`, `cortex_proposal_status`, las respuestas de las órdenes y su salida de errores. Como control, lo no retirado tiene que seguir sirviéndose: por `get`, en cada `export` y en la búsqueda del código que lleva. El mismo texto bajo otro registro o propuesta solo cuenta como límite declarado si ese registro o propuesta se guardó con él y, en el caso de un registro, antes de la retirada. Un texto guardado después de retirarlo y una base antigua junto a su registro ya no se excusan. Ante un registro con una línea ajena, el banco exige que `export`, `search` y `find` se nieguen, borra esa línea (la base que mira está al día, el único caso en que el mensaje lo admite) y entonces mira dentro.
 
 ## El banco detecta
 
