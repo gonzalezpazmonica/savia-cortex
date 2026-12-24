@@ -1,5 +1,6 @@
 import { existsSync } from 'node:fs';
 import { BatchError, parseBatch, runBatch } from './batch.ts';
+import { WithdrawnBefore } from './errors.ts';
 import { isExpired, loadIdentity } from './identity.ts';
 import { ProposalStore, refuseMainDatabase } from './proposal_store.ts';
 import { runProposals } from './proposals_cli.ts';
@@ -44,9 +45,12 @@ async function main() {
   const args = process.argv.slice(2);
   // SC-008 acceptance has its own arguments and reads no standard input.
   if (args[0] === 'proposals') return runProposals(args.slice(1));
-  const [operation, configPath, databasePath] = args;
+  const [operation, configPath, databasePath, ...flags] = args;
   const command = operations.find(value => value === operation);
-  if (args.length !== 3 || !command || !configPath || !databasePath) {
+  // SC-014 rule 6: skipping the check is a named option of the commands that store text.
+  const skip = flags.length === 1 && flags[0] === '--skip-withdrawal-check' &&
+    (command === 'observe' || command === 'batch' || command === 'restore');
+  if (!command || !configPath || !databasePath || (flags.length > 0 && !skip)) {
     process.stderr.write('Usage: cortex <observe|search|revoke|export|restore|batch|status> <scope.json> <database>\n');
     process.exitCode = 2;
     return;
@@ -70,7 +74,7 @@ async function main() {
   try {
     // status only reads, and must not create a database that is not there.
     const store = new Store(databasePath, command === 'status', undefined, undefined,
-      {exclusive: command === 'restore', restoreWaitMs: restoreWaitFromEnv()});
+      {exclusive: command === 'restore', restoreWaitMs: restoreWaitFromEnv(), skipWithdrawalCheck: skip});
     try {
       const reply = command === 'batch' ? runBatch(store, scope, batch!) : store.execute(scope, command, input);
       process.stdout.write(JSON.stringify(reply) + '\n');
@@ -101,7 +105,9 @@ main().catch(error => {
     error instanceof SyntaxError || error instanceof TypeError ? 'INVALID_INPUT' : 'UNAVAILABLE';
   const detail = error instanceof CortexError ? error.detail : undefined;
   // SC-010: which item of a batch failed, or which limit; never its text or its key.
-  const context = error instanceof BatchError ? error.context : {};
+  // SC-014: which withdrawn records held the text; never the text.
+  const context = error instanceof BatchError ? error.context :
+    error instanceof WithdrawnBefore ? {record_ids: error.recordIds} : {};
   process.stderr.write(JSON.stringify({error: code, ...(detail === undefined ? {} : {detail}), ...context}) + '\n');
   // Opt-in: the original cause is otherwise lost behind the generic code, which made an
   // intermittent CI failure undiagnosable. Never on by default.

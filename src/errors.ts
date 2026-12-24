@@ -11,3 +11,12 @@ export class CortexError extends Error {
     this.detail = detail;
   }
 }
+
+// SC-014: a text that was withdrawn is about to be stored again. It names record identifiers, never text.
+export class WithdrawnBefore extends CortexError {
+  readonly recordIds: string[];
+  constructor(recordIds: string[], detail: string) {
+    super('WITHDRAWN_BEFORE', detail);
+    this.recordIds = recordIds;
+  }
+}

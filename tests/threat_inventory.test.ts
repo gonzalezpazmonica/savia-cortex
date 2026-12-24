@@ -334,34 +334,32 @@ test('OPEN, old copy: an old proposal queue brings a rejected proposal back to p
 
 // ---- Withdrawn text seen again ----
 
-test('OPEN, seen again: withdrawn text observed with a new key is a new record that search returns (SC-014)', t => {
+test('seen again: withdrawn text observed with a new key is refused until the withdrawn record is named (SC-014)', t => {
   const w = workspace(t);
   const first = ok(w, 'observe', observation('a', 'withdrawn-marker')).record_id;
   ok(w, 'revoke', revocation('r', first));
-  const again = cli(w, 'observe', {...observation('a', 'withdrawn-marker'), idempotency_key: 'another'});
-  // Accepted without a word: a new record, the same source, nothing on stderr about the withdrawal.
-  assert.equal(again.status, 0, again.stderr);
-  assert.doesNotMatch(again.stderr, /warning|withdr/i);
-  assert.notEqual(JSON.parse(again.stdout).record_id, first);
-  const hits = ok(w, 'search', {query: 'withdrawn-marker', limit: 5}).hits;
-  assert.deepEqual(hits.map((hit: {record_id: string; source_ref: string}) => [hit.record_id, hit.source_ref]),
-    [[JSON.parse(again.stdout).record_id, 'fixture:a']]);
+  const again = {...observation('a', 'withdrawn-marker'), idempotency_key: 'another'};
+  const refused = cli(w, 'observe', again);
+  assert.equal(refused.status, 1, refused.stdout);
+  assert.deepEqual([JSON.parse(refused.stderr).error, JSON.parse(refused.stderr).record_ids], ['WITHDRAWN_BEFORE', [first]]);
+  assert.equal(found(w, 'withdrawn-marker'), 0);
+  ok(w, 'observe', {...again, despite_withdrawal: [first]});
+  assert.equal(found(w, 'withdrawn-marker'), 1);
 });
 
-test('OPEN, seen again: withdrawn text in an accepted proposal is a new record that search returns (SC-014)', t => {
+test('seen again: withdrawn text in a proposal is not applied by the write path without the answer (SC-014)', t => {
   const w = workspace(t);
   const first = ok(w, 'observe', observation('a', 'withdrawn-marker')).record_id;
   ok(w, 'revoke', revocation('r', first));
   const queue = new ProposalStore(w.proposals, {mainPath: w.db});
   t.after(() => queue.close());
   const made = queue.create(scope, 'observe', proposal('a', 'withdrawn-marker'));
-  const payload = queue.show(made.proposal_id).payload as ReturnType<typeof proposal> & {provenance: object};
-  // There is no acceptance command on this tree. SC-008 applies an accepted proposal through the
-  // write path, with a key derived from the proposal id; this does the same.
-  const store = new Store(w.db);
-  t.after(() => store.close());
-  store.execute(scope, 'observe', {...payload.provenance, text: payload.text, idempotency_key: 'proposal:' + made.proposal_id});
-  assert.equal(found(w, 'withdrawn-marker'), 1);
+  const main = new Store(w.db);
+  t.after(() => main.close());
+  assert.throws(() => queue.accept(made.proposal_id, made.payload_hash, scope, {main, identityExpired: () => false}),
+    (error: CortexError) => error.code === 'WITHDRAWN_BEFORE');
+  assert.equal(queue.show(made.proposal_id).state, 'PENDING');
+  assert.equal(found(w, 'withdrawn-marker'), 0);
 });
 
 // What SC-014 starts from: the text is erased, but the idempotency receipt of its `observe` keeps an
