@@ -263,6 +263,28 @@ test('failed authentications and floods are limited per address', async t => {
   assert.equal((await phone.send('/', {from: '127.0.0.3'})).status, 200);
 });
 
+test('a session cookie this computer never issued counts as a failed authentication', async t => {
+  const {phone, another, clock} = await authorized(t);
+  const stranger = await another();
+  const forged = {cookie: `__Host-cortex=${'a'.repeat(43)}`};
+  // No cookie is no attempt: a page asks before it has a session.
+  for (let i = 0; i < 12; i++) assert.equal((await stranger.send('/api/pending', {headers: {}})).status, 401, String(i));
+  for (let i = 0; i < 9; i++) assert.equal((await stranger.send('/api/pending', {headers: forged})).status, 401, String(i));
+  // A real session that ended is not forged: with nine failures counted, it does not make the tenth.
+  clock.offset = 16 * MINUTE;
+  assert.equal((await phone.session()).status, 200);
+  clock.offset = 32 * MINUTE;
+  for (let i = 0; i < 9; i++) assert.equal((await stranger.send('/api/pending', {headers: forged})).status, 401, String(i));
+  assert.equal((await phone.send('/api/pending')).status, 401, 'idle session');
+  assert.equal((await phone.session()).status, 200);
+  assert.equal((await stranger.send('/api/demo/next', {body: {}, headers: forged})).status, 401, 'the tenth');
+  for (const [path, body] of [['/api/pending', undefined], ['/api/demo/next', {}]] as const) {
+    const reply = await stranger.send(path, {body, headers: forged});
+    assert.deepEqual([reply.status, reply.json.error], [429, 'TOO_MANY'], path);
+  }
+  assert.equal((await phone.nonce()).status, 429, 'the same address is held back');
+});
+
 test('the computer side from the command line: pair, devices, confirm, history, revoke', async t => {
   const {dir, root: tmp, pem} = phoneDir(t);
   const cli = (...args: string[]) => spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning',
