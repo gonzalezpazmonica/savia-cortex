@@ -377,7 +377,7 @@ Each proposal file serves one database. If you move or copy the database, start 
 - **No relevance ranking.** Search returns matching records newest first, at most 50.
 - **No text in search results.** Hits point to records; `cortex_get` returns the text of one.
 - **No network service.** There is no HTTP server. Cortex only runs as a local process started by Claude Code.
-- **Exports have limits.** At most 4,096 records and 8 MiB per export, for the whole namespace. Saving is not stopped by them. Withdrawn records still count. From 80% of either limit, `observe` also writes a warning on standard error (`BACKUP_NEAR_LIMIT`, later `BACKUP_OVER_LIMIT`) with `notes_left`, and `printf '{}\n' | npm run --silent cortex -- status <scope.json> <database>` reports the same at any time. `cortex_status` in Claude Code does not report it yet.
+- **Exports have limits.** At most 4,096 records and 8 MiB per export, for the whole namespace. Saving is not stopped by them. Withdrawn records still count. From 80% of either limit, `observe`, a `batch` with observations and `proposals accept` of a new note also write a warning on standard error (`BACKUP_NEAR_LIMIT`, later `BACKUP_OVER_LIMIT`) with `notes_left`, and `printf '{}\n' | npm run --silent cortex -- status <scope.json> <database>` reports the same at any time. `cortex_status` in Claude Code does not report it yet.
 - **Preview only.** Use made-up data. Data formats may change between versions.
 
 ## If something fails
@@ -398,7 +398,8 @@ The command-line tool prints errors as JSON on standard error, for example `{"er
 | `{"error":"TARGET_NOT_EMPTY"}` | Restore needs an empty database. | Restore to a new file name. |
 | `{"error":"UNAVAILABLE","detail":"WITHDRAWAL_..."}` | `restore` is missing the withdrawal ledger or the watermark, or they do not match. Nothing was restored. | Do what `detail` says. Do not use an older watermark. |
 | `{"error":"RESTORE_IN_PROGRESS",...}` | A restore of this database is still running. | Retry later, or raise `CORTEX_RESTORE_WAIT_MS`. |
-| `{"error":"LIMIT_EXCEEDED",...}` | The input or the export is larger than 8 MiB, the export has more than 4,096 records, or a batch has more than 500 items. A refused export loses nothing: the database is unchanged. | Split the input. For a refused export, keep your last export and follow `detail`. Do not delete the database. Exports over the limit are not supported yet. |
+| `{"error":"LIMIT_EXCEEDED"}` | The input is larger than 8 MiB, or a batch has more than 500 items. Nothing was applied. | Split the input. |
+| `{"error":"LIMIT_EXCEEDED","detail":"export refused: ..."}` | The export would be larger than 8 MiB or have more than 4,096 records. A refused export loses nothing: the database is unchanged. | Keep your last export and follow `detail`. Do not delete the database. Exports over the limit are not supported yet. |
 | `{"error":"LIMIT_EXCEEDED","limit":"withdrawn_records"}` | The batch would withdraw more than 1000 records, derived ones included. Nothing was applied. | Retire fewer records per batch. |
 | `{"error":"UNAVAILABLE"}` | Cortex could not open or use the files. | Check the paths, and that the database exists and you can read it. |
 

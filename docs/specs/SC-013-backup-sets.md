@@ -4,7 +4,7 @@
 
 ## Problem
 
-An export is one JSON document of at most 4,096 records and 8 MiB. Saving has no such limit, so a namespace can outgrow its backup. `observe` and `status` now warn before that, but there is still no checked way to back up a namespace over the limit.
+An export is one JSON document of at most 4,096 records and 8 MiB. Saving has no such limit, so a namespace can outgrow its backup. `observe`, `batch` and `proposals accept` now warn before that, and `status` reports it, but there is still no checked way to back up a namespace over the limit.
 
 ## Decision: a set of parts
 
@@ -54,7 +54,7 @@ One run on 2026-12-24, 100,000 synthetic notes of 1 KiB, Node 22.23.2, 12 cores,
 
 ## Rules
 
-1. **One snapshot.** All parts and the watermark describe the database at one instant. Export takes a private snapshot (mode 0600) and cuts the parts from it, so writers wait only while the snapshot is taken. The snapshot holds the whole database, is deleted on success and on failure, and needs free space of about the size of the database.
+1. **One snapshot.** All parts and the watermark describe the database at one instant. Export takes a private snapshot (mode 0600) and cuts the parts from it, so writers wait only while the snapshot is taken. The snapshot holds the whole database, is deleted on success and on failure, and needs free space of about the size of the database. **The snapshot can contain withdrawn text:** like any copy of the database file, it can still hold the bytes of notes withdrawn before it was taken, and it keeps the text of notes withdrawn after. A snapshot left by a killed export keeps that text until it is removed.
 2. **Parts.** Records are in strictly increasing id order (UTF-8 bytes) across the whole set. Each part holds 1 to 4,096 records and under 8 MiB. A namespace with no records gives a manifest with no parts. `withdrawals` of a part names exactly the withdrawn records of that part.
 3. **Set identity.** `set_id` is new on every export. A part hash covers it and the manifest lists the part hashes, so parts of two exports cannot be mixed.
 4. **Publish last.** Export writes into a temporary sibling directory, flushes files and directory, writes the manifest last and renames. It refuses an existing destination. An interrupted export leaves nothing at the destination.

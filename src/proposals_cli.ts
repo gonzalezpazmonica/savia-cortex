@@ -3,6 +3,7 @@
 // as the operator (SC-008 decision 2): an assistant with a shell can run it.
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { warnBackup } from './backup_warning.ts';
 import { CortexError } from './errors.ts';
 import { isExpired, loadIdentity } from './identity.ts';
 import { ProposalStore } from './proposal_store.ts';
@@ -125,6 +126,8 @@ function run(args: Args): number {
         applied: outcome.applied, ...(watermark === undefined ? {} : {watermark}),
         ...(watermarkProblem === undefined ? {} : {watermark_problem: watermarkProblem}),
       }, () => describeOutcome(outcome, watermark, watermarkProblem));
+      // Only an accepted note takes room in a backup, as with observe; a withdrawal saves no record.
+      if (accepted && outcome.proposal.operation === 'observe') warnBackup(main, scope);
       return accepted ? 0 : 1;
     } finally {
       main.close();
