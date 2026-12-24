@@ -36,7 +36,7 @@ sh scripts/phone_certificate.sh ~/cortex-phone-prueba DIRECCION
 {"address": "10.8.0.1", "interface": "wg0", "port": 8765, "clients": ["10.8.0.0/24"], "cert": "server.crt", "key": "server.key"}
 ```
 
-5. **Tú, con tu contraseña:** pon una regla del cortafuegos que deje entrar a ese puerto solo desde la VPN. La orquestadora te escribe la orden; con `ufw` es `sudo ufw allow in on wg0 from 10.8.0.0/24 to 10.8.0.1 port 8765 proto tcp`.
+5. **Tú, con tu contraseña:** pon una regla del cortafuegos que deje entrar a ese puerto solo desde la VPN. La orquestadora te escribe la orden; con `ufw` es `sudo ufw allow in on wg0 from 10.8.0.0/24 to 10.8.0.1 port 8765 proto tcp`. Esa orden solo **permite**: no cierra nada por sí sola. Comprueba con `sudo ufw status verbose` que pone `Status: active` y `deny (incoming)`; si no, el resto de la red también llega al puerto y solo lo para el filtro de rangos del programa. Activar el cortafuegos afecta a todo el ordenador: decídelo antes de hacerlo.
 6. **Orquestadora:** prepara el código y arranca la página. Deja esa ventana abierta.
 
 ```sh

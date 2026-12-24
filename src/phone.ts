@@ -252,8 +252,9 @@ function handler(files: Map<string, {type: string; body: Buffer}>, routes: Recor
   async function handle(req: IncomingMessage, res: ServerResponse) {
     const {host, origin} = expected();
     const hosts = req.rawHeaders.filter((name, i) => i % 2 === 0 && name.toLowerCase() === 'host').length;
-    if (hosts !== 1 || req.headers.host !== host) return reply(res, 421);
+    // Counted before anything is looked at, so no kind of request is free.
     if (!allow(req)) return fail(res, 429, 'TOO_MANY');
+    if (hosts !== 1 || req.headers.host !== host) return reply(res, 421);
     // A browser says where a request comes from; only our own page, or a person typing the address.
     const site = req.headers['sec-fetch-site'];
     if (site !== undefined && site !== 'same-origin' && site !== 'none') return fail(res, 403, 'FORBIDDEN');

@@ -309,8 +309,8 @@ async function paired(scheme: 'light' | 'dark') {
     await shows('Ana es alérgica');
     const before = answered().length;
     await cdp('Page.navigate', {url: foreignOrigin});
-    for (let i = 0; i < 1200 && await evaluate('document.title') === 'ajena'; i++) await sleep(25);
-    const t0 = Date.now(); while (await evaluate('document.title') === 'ajena' && Date.now() - t0 < 40000) await sleep(50);
+    // Generous: the foreign page makes several requests and the machine may be busy.
+    const t0 = Date.now(); while (await evaluate('document.title') === 'ajena' && Date.now() - t0 < 70_000) await sleep(50);
     assert.equal(await evaluate('document.title'), 'no pudo leer');
     await sleep(500);
     const tried = answered().slice(before).filter(answer => answer.url.startsWith(`${server.origin}/api/`));
