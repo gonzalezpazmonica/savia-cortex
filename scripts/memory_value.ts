@@ -132,7 +132,7 @@ export async function main(argv: string[], git = repoGit): Promise<Record<string
     if (git('status', '--porcelain')) throw new Error('a real run needs a clean worktree: the harness is frozen by its commit');
     header.model = values.model;
     header.claude = execFileSync('claude', ['--version'], {encoding: 'utf8'}).trim();
-    runner = claudeRunner({model: values.model, caseUsd});
+    runner = claudeRunner({model: values.model, caseUsd, version: header.claude as string});
   } else if (values.runner === 'falso') {
     runner = fakeRunner();
   } else {

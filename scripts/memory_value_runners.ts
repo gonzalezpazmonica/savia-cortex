@@ -1,7 +1,7 @@
 // Runners answer one question with one arm. `fakeRunner` uses no model: it exercises the real MCP
 // servers with a scripted reader. `claudeRunner` calls a model and spends money.
 
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -72,7 +72,7 @@ export function fakeRunner(profile: Profile = 'lector'): Runner {
   };
 }
 
-export type ClaudeOptions = {model: string; caseUsd: number; bin?: string; timeoutMs?: number};
+export type ClaudeOptions = {model: string; caseUsd: number; bin?: string; timeoutMs?: number; version?: string};
 
 export function claudeArgs(server: ServerSpec, mcpConfig: string, options: ClaudeOptions): string[] {
   const allowed = server ? server.tools.map(tool => `mcp__${SERVER_NAME}__${tool}`) : [];
@@ -121,13 +121,18 @@ export function parseStream(stream: string, server: ServerSpec, cutOff?: {durati
 
 export function claudeRunner(options: ClaudeOptions): Runner {
   return async (task, server) => {
+    // The client that started the run must answer all of it: checked before anything is spent.
+    if (options.version !== undefined) {
+      const found = execFileSync(options.bin ?? 'claude', ['--version'], {encoding: 'utf8'}).trim();
+      if (found !== options.version) throw new Error(`the client changed during the run: ${options.version} -> ${found}`);
+    }
     // An empty working directory: no project instructions, no files to read.
     const cwd = mkdtempSync(join(tmpdir(), 'memory-value-'));
     try {
       const config = join(cwd, 'mcp.json');
       writeFileSync(config, JSON.stringify({mcpServers: server ? {[SERVER_NAME]: {command: server.command, args: server.args}} : {}}));
       const env = {...process.env, CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1', CLAUDE_CODE_DISABLE_CLAUDE_MDS: '1',
-        ENABLE_TOOL_SEARCH: 'false', MCP_CONNECTION_NONBLOCKING: 'false'};
+        ENABLE_TOOL_SEARCH: 'false', MCP_CONNECTION_NONBLOCKING: 'false', DISABLE_AUTOUPDATER: '1'};
       delete (env as Record<string, string | undefined>).CLAUDECODE;
       const started = performance.now();
       let timedOut = false;

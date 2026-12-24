@@ -126,6 +126,8 @@ Repetir la misma orden reanuda: solo ejecuta lo que falta. Un fallo ajeno al bra
 
 **Agotar los 180 s no es un fallo ajeno.** Si el cliente arrancó bien (herramientas del brazo y memoria conectada), el intento se puntúa como fallo, con su duración y el tope entero como coste (el real no se conoce), y **no se repite**. Entra así en las reglas 6 y 7. No se distingue si la lentitud fue del brazo o de fuera: cuenta igual en los tres. Sin ese arranque, es un fallo ajeno.
 
+**Versión del cliente.** La versión del cliente forma parte de la identidad de la ejecución. El arnés la comprueba antes de cada llamada y se para si cambia; las llamadas desactivan la actualización automática. Para reanudar hay que volver a la misma versión: conviene no actualizar el cliente mientras dure el holdout.
+
 **Congelación.** El commit identifica el arnés, el puntuador y los umbrales: `report` se niega a puntuar desde otro commit, o una ejecución real con cambios sin confirmar. Las tareas y el prompt tienen estos SHA-256, que las pruebas comprueban:
 
 | Objeto | SHA-256 |
