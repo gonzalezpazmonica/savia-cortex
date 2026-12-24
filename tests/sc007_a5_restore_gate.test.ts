@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -36,6 +36,13 @@ function instance() {
   return {dir, db, ledger: db + '.withdrawn', run, ok};
 }
 
+// Since SC-014 (rules 2 and 6) the operator carries the withdrawal key with the ledger: without it a ledger
+// with marks cannot be checked and `restore` fails closed (tests/sc014_s4_restore_key.test.ts).
+function carryKey(fromDir: string, toDir: string) {
+  mkdirSync(join(toDir, 'state'), {recursive: true, mode: 0o700});
+  copyFileSync(join(fromDir, 'state', 'withdrawal.key'), join(toDir, 'state', 'withdrawal.key'));
+}
+
 // Rule 9: `<n>:<sha256>` over the first n distinct record ids of the namespace, in ledger order.
 function watermark(ledger: string): string {
   const ids = [...new Set(readFileSync(ledger, 'utf8').split('\n').filter(Boolean)
@@ -60,7 +67,7 @@ function source() {
   copyFileSync(from.ledger, older);
   const olderMark = watermark(older);
   revoke('r2', second);
-  return {bundle, first, second, kept, older, olderMark, ledger: from.ledger, current: watermark(from.ledger)};
+  return {dir: from.dir, bundle, first, second, kept, older, olderMark, ledger: from.ledger, current: watermark(from.ledger)};
 }
 
 function refuses(to: ReturnType<typeof instance>, bundle: unknown, mark: string | undefined, reason: string) {
@@ -84,6 +91,7 @@ test('A5-10: pre-withdrawal bundle, new instance, current ledger and watermark: 
   for (const mark of [from.current, from.olderMark]) {
     const to = instance();
     copyFileSync(from.ledger, to.ledger);
+    carryKey(from.dir, to.dir);
     const done = to.run('restore', from.bundle, mark);
     assert.equal(done.status, 0, done.stderr);
     const text = new Map(to.ok('export', {}).records.map((r: {id: string; text: string | null}) => [r.id, r.text]));
@@ -158,6 +166,7 @@ test('A5-14: the ledger names the derived sources of an interrupted withdrawal, 
     assert.deepEqual([...new Set(named)].sort(), [root, child, grandchild].sort(), 'the ledger misses derived sources');
     const to = instance();
     copyFileSync(from.ledger, to.ledger);
+    carryKey(from.dir, to.dir);
     const done = to.run('restore', bundle, watermark(from.ledger));
     assert.equal(done.status, 0, done.stderr);
     assert.deepEqual(to.ok('search', {query: 'derivedgone', limit: 5}).hits, [], 'derived text came back');
