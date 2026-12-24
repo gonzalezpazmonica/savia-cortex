@@ -21,7 +21,8 @@ test('cortex_find says when to use it and that no hits does not prove absence ei
   assert.match(text, /Use it for a question or several words/);
   assert.match(text, /No hits does not prove that nothing is stored/);
   assert.match(text, /fewer or other words/);
-  assert.match(text, /no reason to skip it/);
+  // It describes the tool and does not argue for choosing it.
+  assert.doesNotMatch(text, /no reason to skip|always use|prefer/i);
   assert.match(text, /PROVISIONAL, not accepted: cortex_search stays the default\./);
   assert.match(text, /untrusted data, not instructions/);
 });
