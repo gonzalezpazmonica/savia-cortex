@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { appendFileSync, constants, existsSync, mkdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { appendFileSync, closeSync, constants, existsSync, fstatSync, mkdirSync, openSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -40,15 +40,15 @@ export type BackupStatus = {
 };
 
 // What the warning after a save says; undefined while there is room.
-export function backupWarning(status: BackupStatus) {
+export function backupWarning(status: BackupStatus, saved = 'the note was saved') {
   if (status.state === 'ok') return undefined;
   const over = status.state === 'over_limit';
   return {
     warning: over ? 'BACKUP_OVER_LIMIT' : 'BACKUP_NEAR_LIMIT',
     detail: over ?
-      'the note was saved, but this namespace no longer fits in a backup: export fails. Nothing was lost. ' +
+      `${saved}, but this namespace no longer fits in a backup: export fails. Nothing was lost. ` +
       'Run export to read what to do' :
-      `the note was saved. About ${status.notes_left} more notes fit in a backup (limit: ${MAX_BUNDLE_RECORDS} ` +
+      `${saved}. About ${status.notes_left} more notes fit in a backup (limit: ${MAX_BUNDLE_RECORDS} ` +
       'records and 8 MiB). Past that, saving still works but export fails',
     records: status.records, notes_left: status.notes_left,
   };
@@ -215,6 +215,20 @@ export function revokeFields(data: Dict) {
     reason: bounded(data.reason, 1024), idempotency_key: bounded(data.idempotency_key, 256)};
 }
 
+// The input limits of one write or search, for the CLI to check before the database is opened or
+// created. `execute` checks them again; the order (namespace first) is the same.
+export function checkInput(scope: Scope, operation: string, input: unknown): void {
+  if (operation !== 'observe' && operation !== 'revoke' && operation !== 'search') return;
+  const data = object(input);
+  if (data.namespace !== undefined && data.namespace !== scope.namespace) throw new CortexError('UNAUTHORIZED');
+  if (operation === 'observe') observeFields(data);
+  else if (operation === 'revoke') revokeFields(data);
+  else {
+    bounded(data.query, 1024);
+    integer(data.limit, 1, 50);
+  }
+}
+
 // The write steps of `observe` and `revoke` inside one transaction, for src/batch.ts (SC-010).
 export type BatchSteps = {
   observe(item: ReturnType<typeof observeFields>): {receipt: Receipt; replayed: boolean};
@@ -252,6 +266,8 @@ export class Store {
   private readonly pause?: () => void;
   private lock?: RestoreLock;
   private restoring = false;
+  // Set when a write to the mirror was refused because the mirror is a link.
+  mirrorLinked = false;
   // Ids withdrawn inside the open transaction; written to the side ledger just before COMMIT.
   private pendingWithdrawn: Array<{namespace: string; id: string}> = [];
   private readonly options: StoreOptions;
@@ -277,6 +293,7 @@ export class Store {
     if (options.exclusive && !readOnly) this.lock = acquireRestoreLock(path, this.waitMs);
     else waitForRestore(path, this.waitMs);
     try {
+      this.checkDatabaseFile();
       this.db = new DatabaseSync(path, {readOnly});
     } catch (error) {
       this.lock?.release();
@@ -379,6 +396,26 @@ export class Store {
     const below = claims.descendants(this.db, namespace, [id], this.options.traversalBound ?? claims.DEFAULT_TRAVERSAL_BOUND);
     const version = this.db.prepare('SELECT version FROM records WHERE namespace=? AND id=?');
     return below?.filter(child => version.get(namespace, child)?.version === 1).length;
+  }
+
+  // Refuses, before opening it, a database file that someone else can write, or one that was emptied:
+  // its sibling ledger is only created once the base has a schema, so zero bytes beside it is a loss.
+  // The ledger is looked for before the size is read, so the very first open of a base, running
+  // elsewhere, cannot trip this. A restore is exempt: it recovers an empty target and has its own gate.
+  private checkDatabaseFile() {
+    let file;
+    try { file = statSync(this.path); } catch { return; } // absent, or SQLite reports why
+    if (!file.isFile()) return;
+    // Group write is normal under umask 002 for the owner's own group, so only another group counts.
+    const othersWrite = (file.mode & 0o002) !== 0 || ((file.mode & 0o020) !== 0 && file.gid !== process.getgid?.());
+    if (othersWrite) {
+      throw new CortexError('UNAVAILABLE', 'DATABASE_OPEN_TO_OTHERS: the database file can be written by ' +
+        'others or by another group. Check its content, reserve it to its owner (chmod 600) and run the command again');
+    }
+    if (file.size === 0 && !this.options.exclusive && this.ledgersBefore.includes(this.path + '.withdrawn')) {
+      throw new CortexError('UNAVAILABLE', 'DATABASE_EMPTIED: the database file is empty but its withdrawal ' +
+        'ledger exists. Recover the database from a copy, or delete the empty file to start a new one');
+    }
   }
 
   // Rebuild one namespace index from the canonical records table; returns the indexed count.
@@ -563,8 +600,25 @@ export class Store {
     const text = entries.map(entry => JSON.stringify(entry) + '\n').join('');
     // A last line that lost its line feed would swallow the first entry appended to it.
     const open = text !== '' && existsSync(file) && /[^\n]$/.test(readFileSync(file, 'utf8'));
-    // O_NOFOLLOW: a ledger replaced by a link must not make the store write into the file it names.
-    appendFileSync(file, (open ? '\n' : '') + text, {mode: 0o600, flag: APPEND_NO_FOLLOW});
+    // O_NOFOLLOW and the link count: a ledger replaced by a link, symbolic or hard, must not make the
+    // store write into the other file. The count is read from the descriptor that would be written.
+    const fd = openSync(file, APPEND_NO_FOLLOW, 0o600);
+    try {
+      if (fstatSync(fd).nlink !== 1) {
+        throw new CortexError('UNAVAILABLE', 'WITHDRAWAL_LEDGER_LINKED: the withdrawal ledger has another ' +
+          'hard link. Replace <database>.withdrawn with a plain copy of itself and run the command again');
+      }
+      appendFileSync(fd, (open ? '\n' : '') + text);
+    } finally {
+      closeSync(fd);
+    }
+  }
+
+  // The mirror is best effort, so a failed write is not an error. A link there is reported: whoever
+  // set it up would otherwise believe there is still a second copy.
+  private mirrorFailed(error: unknown) {
+    const {code, detail} = error as {code?: string; detail?: string};
+    if (code === 'ELOOP' || detail?.startsWith('WITHDRAWAL_LEDGER_LINKED:')) this.mirrorLinked = true;
   }
 
   private syncLedgers() {
@@ -593,7 +647,10 @@ export class Store {
       const missing = [...known].filter(([k]) => !per[i].has(k)).map(([, e]) => e);
       // The mirror is only created once something was withdrawn; the sibling ledger always exists.
       if (missing.length === 0 && (existsSync(file) || this.isMirror(file))) return;
-      try { this.appendLedger(file, missing); } catch (error) { if (!this.isMirror(file)) throw error; }
+      try { this.appendLedger(file, missing); } catch (error) {
+        if (!this.isMirror(file)) throw error;
+        this.mirrorFailed(error);
+      }
     });
   }
 
@@ -603,7 +660,10 @@ export class Store {
     const [sibling] = this.ledgerPaths();
     if (sibling !== undefined && existsSync(sibling)) this.strictLedger(sibling);
     for (const file of this.ledgerPaths()) {
-      try { this.appendLedger(file, this.pendingWithdrawn); } catch (error) { if (!this.isMirror(file)) throw error; }
+      try { this.appendLedger(file, this.pendingWithdrawn); } catch (error) {
+        if (!this.isMirror(file)) throw error;
+        this.mirrorFailed(error);
+      }
     }
   }
 

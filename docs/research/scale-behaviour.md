@@ -6,7 +6,7 @@ Measured on 2026-12-24 with invented notes. Research record: it changes no contr
 
 | Point | What happens | Cause |
 |---|---|---|
-| About 3,600 notes of 2 KB, and never above 4,096 records of any size | `export` fails with `LIMIT_EXCEEDED`: **no bundle, so no backup or restore through Cortex** | `MAX_BUNDLE_BYTES` (8 MiB) and `MAX_BUNDLE_RECORDS` (4,096) in `src/store.ts`. A bundle is one JSON document built in memory. Withdrawn records count too, so retiring notes does not bring a namespace back under the limit |
+| About 3,600 notes of 2 KB, and never above 4,096 records of any size | `export` fails with `LIMIT_EXCEEDED`: **no bundle, so no backup or restore through Cortex** | `MAX_BUNDLE_BYTES` (8 MiB) and `MAX_BUNDLE_RECORDS` (4,096) in `src/store.ts`. A bundle is one JSON document built in memory. Withdrawn records count too, so retiring notes never brings a namespace back under 4,096 records. It does remove their text from the bundle, so retiring long notes can bring it back under 8 MiB |
 | 100,001 notes | The MCP search refuses common and two-letter queries with `WORK_CAP_EXCEEDED` | The work cap (100,000 candidate rows, `CORTEX_MCP_WORK_CAP`, at most 1,000,000) |
 | Near 100,000 notes | A common or two-letter query costs 1.4 to 2 s of CPU. On the loaded machine one run passed the 5 s MCP deadline (`DEADLINE_EXCEEDED`) | Every matching text is read and checked, then sorted, to return 10 |
 | Any size | Each CLI command costs about 0.4 s of CPU: saving 100,000 notes one by one would take about 11 hours of CPU | Process start, see below. `cortex batch` costs about 2 ms per note |
