@@ -3,6 +3,7 @@ import { CortexError } from './store.ts';
 // Per-call limits of the MCP server (G2 slice S2, docs/contracts/mcp-v0.md "Call limits").
 // The store handle is synchronous, so neither limit interrupts a running SQLite statement:
 // the work cap refuses a search before it scans, and the deadline refuses a result that took too long.
+// `find` also looks at the clock between its statements and at every row it walks.
 export const DEFAULT_DEADLINE_MS = 5000;
 export const MAX_DEADLINE_MS = 60_000;
 export const DEFAULT_WORK_CAP = 100_000;

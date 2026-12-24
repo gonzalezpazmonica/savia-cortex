@@ -22,7 +22,7 @@ import { CortexError, Store } from '../src/store.ts';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const NODE_FLAGS = ['--disable-warning=ExperimentalWarning', '--experimental-strip-types'];
-const READ_TOOLS = ['cortex_get', 'cortex_search', 'cortex_status'];
+const READ_TOOLS = ['cortex_find', 'cortex_get', 'cortex_search', 'cortex_status'];
 const PROPOSE = ['cortex_propose_observe', 'cortex_propose_revoke'];
 // S7 adds the status tool; it proposes nothing and decides nothing (tests/sc008_s7_mcp.test.ts).
 const ALL_TOOLS = [...READ_TOOLS, ...PROPOSE, 'cortex_proposal_status'].sort();
@@ -155,7 +155,7 @@ function exportHash(f: Fixture): string {
   }
 }
 
-test('without a proposal store the server is as before: three tools, and the proposal names are unknown', {timeout: 60_000}, async t => {
+test('without a proposal store the server is as before: the read tools, and the proposal names are unknown', {timeout: 60_000}, async t => {
   const f = fixture(t);
   const s = await server(t, f, {proposals: null});
   assert.deepEqual((await s.tools()).map(tool => tool.name).sort(), READ_TOOLS);

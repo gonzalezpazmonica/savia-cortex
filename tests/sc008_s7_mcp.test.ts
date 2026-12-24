@@ -50,7 +50,7 @@ test('no MCP tool accepts, rejects, edits or lists, and calls that try change no
   const f = proposalsFixture(t);
   const receipt = f.propose('observe', observeInput());
   const s = await connect(t, f);
-  assert.deepEqual(s.tools.map(tool => tool.name).sort(), ['cortex_get', 'cortex_proposal_status', 'cortex_propose_observe',
+  assert.deepEqual(s.tools.map(tool => tool.name).sort(), ['cortex_find', 'cortex_get', 'cortex_proposal_status', 'cortex_propose_observe',
     'cortex_propose_revoke', 'cortex_search', 'cortex_status']);
   const args = {proposal_id: receipt.proposal_id, hash: receipt.payload_hash};
   for (const name of ['accept', 'proposals_accept', 'cortex_accept_proposal', 'cortex_proposal_accept', 'cortex_proposal_reject',
@@ -78,13 +78,13 @@ test('on a database without a restore mark the server offers no proposal tool an
   const {rmSync} = await import('node:fs');
   rmSync(f.proposals);
   const s = await connect(t, f);
-  assert.deepEqual(s.tools.map(tool => tool.name).sort(), ['cortex_get', 'cortex_search', 'cortex_status']);
+  assert.deepEqual(s.tools.map(tool => tool.name).sort(), ['cortex_find', 'cortex_get', 'cortex_search', 'cortex_status']);
   assert.equal(existsSync(f.proposals), false);
   assert.match(s.stderr(), /PROPOSALS_UNAVAILABLE_NO_RESTORE_MARK/);
   // Any local command on the database gives it the mark; after a relaunch the tools are there.
   f.main(() => {});
   const again = await connect(t, f);
-  assert.equal(again.tools.length, 6);
+  assert.equal(again.tools.length, 7);
   const call = await again.client.callTool({name: 'cortex_propose_observe', arguments: observeInput()}) as Json;
   const {proposal_id, payload_hash} = call.structuredContent.data;
   assert.equal(f.cli('accept', [proposal_id, '--hash', payload_hash]).status, 0, 'the first mark is not read as a restore');

@@ -40,4 +40,6 @@ For every tested client, record exact client version, protocol version, transpor
 
 **Node floor.** The client was run on Node.js 22.23.2 only. The `engines` floor, 22.16.0, and the CI runs have not been executed with it: pending, not claimed. The inspector declares Node `>=22.7.5`, so no conflict is declared.
 
+**SC-009 (2026-12-23): `cortex_find` added.** The tool list is now `cortex_find`, `cortex_get`, `cortex_search` and `cortex_status`; the other three tools and their schema version are unchanged. Observed with `cortex_find`: the official TypeScript SDK client 1.32.2 (closed schemas, envelope validated against the published output schema, `INVALID_INPUT`, `WORK_CAP_EXCEEDED`, `DEADLINE_EXCEEDED`; `tests/sc009_mcp.test.ts`) and `@modelcontextprotocol/inspector` 1.0.8 (one in-scope call; `tests/mcp_real_client.test.ts`). Linux x86-64, Node.js 22.23.2, not on the 22.16.0 floor. The hand-written client has not called it.
+
 Savia, Codex, Claude Code and OpenCode remain NOT_TESTED.

@@ -163,6 +163,9 @@ async function main() {
       case 'cortex_search':
         if (Object.keys(args).some(key => key !== 'query' && key !== 'limit')) throw invalidInput();
         return read(() => store.execute(scope, 'search', {query: args.query, limit: args.limit}, budget));
+      case 'cortex_find':
+        if (Object.keys(args).some(key => key !== 'query' && key !== 'limit')) throw invalidInput();
+        return read(() => store.execute(scope, 'find', {query: args.query, limit: args.limit}, budget));
       case 'cortex_get': {
         // Closed input: record_id alone. A namespace or principal argument is refused before any lookup.
         const keys = Object.keys(args);

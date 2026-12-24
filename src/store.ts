@@ -6,6 +6,7 @@ import { DatabaseSync } from 'node:sqlite';
 import * as claims from './claims.ts';
 import * as fts from './fts.ts';
 import { createKeyring, keyedHash, MARK, markOf, readKeyring, stateDir } from './marks.ts';
+import * as relevance from './relevance.ts';
 import { CortexError, WithdrawnBefore } from './errors.ts';
 import { acquireRestoreLock, READ_RESTORE_WAIT_MS, RESTORE_WAIT_MS, type RestoreLock, waitForRestore } from './restore_lock.ts';
 import { fts5Problem } from './runtime.ts';
@@ -51,7 +52,7 @@ function processBirth(pid: number): string | undefined {
   }
 }
 const entryKey = (entry: Entry) => JSON.stringify([entry.namespace, entry.id]);
-type Command = 'observe' | 'search' | 'get' | 'revoke' | 'export' | 'restore' |
+type Command = 'observe' | 'search' | 'find' | 'get' | 'revoke' | 'export' | 'restore' |
   'claim_add' | 'claim_group' | 'claim_view' | 'withdraw' | 'recompute' | 'status';
 const MAX_BUNDLE_RECORDS = 4096;
 export const MAX_BUNDLE_BYTES = 8 * 1024 * 1024;
@@ -91,8 +92,10 @@ export function backupWarning(status: BackupStatus, saved = 'the note was saved'
 // bounded: it never retries forever and never turns the failure into a success.
 export const BUSY_TIMEOUT_MS = 10_000;
 // A read-only store belongs to the MCP server, whose single thread cannot answer anything
-// else while it waits, so it keeps the shorter wait (tests/mcp_live_visibility.test.ts).
-export const READ_BUSY_TIMEOUT_MS = 3_000;
+// else while it waits, so it keeps the shorter wait (tests/mcp_live_visibility.test.ts): as long as
+// a tool call may take by default, since a later answer would be refused. It was 3 s until the
+// COMMIT of a large retirement, which zeroes what it frees (SC-009), outlasted it (SC-010 B12).
+export const READ_BUSY_TIMEOUT_MS = 5_000;
 
 export function object(value: unknown): Dict {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
@@ -278,7 +281,7 @@ export function revokeFields(data: Dict) {
 // The input limits of one write or search, for the CLI to check before the database is opened or
 // created. `execute` checks them again; the order (namespace first) is the same.
 export function checkInput(scope: Scope, operation: string, input: unknown): void {
-  if (operation !== 'observe' && operation !== 'revoke' && operation !== 'search') return;
+  if (operation !== 'observe' && operation !== 'revoke' && operation !== 'search' && operation !== 'find') return;
   const data = object(input);
   if (data.namespace !== undefined && data.namespace !== scope.namespace) throw new CortexError('UNAUTHORIZED');
   if (operation === 'observe') observeFields(data);
@@ -329,6 +332,9 @@ export type StoreOptions = {
 export class Store {
   private readonly db: DatabaseSync;
   private readonly readOnly: boolean;
+  // Per namespace, how far its relevance index has been compared with the records, and at which
+  // data_version.
+  private readonly compared = new Map<string, {version: number; after: bigint | null; done: boolean}>();
   private readonly path: string;
   private readonly waitMs: number;
   private readonly pause?: () => void;
@@ -393,6 +399,12 @@ export class Store {
       this.lock?.release();
       throw error;
     }
+    // Freed pages are zeroed, so erased text and index terms do not linger in the file.
+    this.db.exec('PRAGMA secure_delete = ON');
+    // A transaction that outgrows the page cache would otherwise spill and take the exclusive lock long
+    // before COMMIT, so that readers wait for the whole write: a large batch (SC-010) and any write that
+    // builds the relevance index again (SC-009). The price is memory: every changed page until COMMIT.
+    this.db.exec('PRAGMA cache_spill=OFF');
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS records (
         namespace TEXT NOT NULL, id TEXT NOT NULL, version INTEGER NOT NULL,
@@ -444,6 +456,13 @@ export class Store {
       if (missing.length > 0) {
         this.transaction(() => {
           for (const namespace of missing) fts.rebuild(this.db, namespace);
+        });
+      }
+      // The relevance index (SC-009): created, and rebuilt where it is not in step with records.
+      if (!relevance.schemaReady(this.db) || relevance.outOfStep(this.db).length > 0) {
+        this.transaction(() => {
+          relevance.createSchema(this.db);
+          for (const namespace of relevance.outOfStep(this.db)) relevance.rebuild(this.db, namespace);
         });
       }
     } catch (error) {
@@ -566,7 +585,10 @@ export class Store {
   rebuildIndex(namespace: string): number {
     if (this.readOnly) throw new CortexError('UNAVAILABLE');
     const name = bounded(namespace, 128);
-    return this.transaction(() => fts.rebuild(this.db, name));
+    return this.transaction(() => {
+      relevance.rebuild(this.db, name);
+      return fts.rebuild(this.db, name);
+    });
   }
 
   close() {
@@ -693,10 +715,21 @@ export class Store {
                 reply: (receipt: Receipt) => Receipt = receipt => receipt) {
     // `reply` runs inside the transaction, after the ledger has what this write withdraws.
     return this.transaction(() => {
-      const {receipt} = this.keyed(scope, operation, key, payload, apply);
+      const {receipt} = this.keyed(scope, operation, key, payload,
+        () => this.maintaining(scope.namespace, apply, operation !== 'observe'));
       this.flushWithdrawn();
       return reply(receipt);
     });
+  }
+
+  // Runs a write with the relevance index of the namespace kept in step, in the caller's
+  // transaction: rebuilt first if something else changed the base, purged of what the write hid.
+  private maintaining<T>(namespace: string, apply: () => T, hides = true): T {
+    relevance.ensure(this.db, namespace);
+    const result = apply();
+    if (hides) relevance.purge(this.db, namespace);
+    relevance.markSynced(this.db, namespace);
+    return result;
   }
 
   private flushWithdrawn() {
@@ -715,6 +748,7 @@ export class Store {
         recorded_at: new Date().toISOString(), withdrawn_at: null
       });
       fts.indexRecord(this.db, table, rowid, text);
+      relevance.add(this.db, relevance.indexTable(this.db, scope.namespace)!, rowid, id, source_ref, text);
       this.recordAnswer(scope.namespace, id, operation, answer);
       return {record_id: id, version: 1, receipt: randomUUID()};
     }] as const;
@@ -734,13 +768,13 @@ export class Store {
     }] as const;
   }
 
-  // SC-010: one BEGIN IMMEDIATE transaction over the steps above. cache_spill=OFF keeps a large batch
-  // from taking the exclusive lock before COMMIT, so that readers go on answering while it is applied.
+  // SC-010: one BEGIN IMMEDIATE transaction over the steps above. Readers go on answering while it is
+  // applied: the connection was opened with cache_spill=OFF.
   inBatch<T>(scope: Scope, apply: (steps: BatchSteps) => T): T {
-    this.db.exec('PRAGMA cache_spill=OFF');
     const namespace = scope.namespace;
     this.hiddenByLedger(namespace);
-    return this.transaction(() => apply({
+    // The relevance index is brought into step once around the whole batch, not once per item.
+    return this.transaction(() => this.maintaining(namespace, () => apply({
       observe: item => this.keyed(...this.observeItem(scope, item)),
       retire: item => this.keyed(...this.revokeItem(scope, item, () => {})),
       withdrawnCount: () => {
@@ -754,8 +788,13 @@ export class Store {
         const version = this.db.prepare('SELECT version FROM records WHERE namespace=? AND id=?');
         return new Set(ids.filter(id => derived.has(id) || version.get(namespace, id)?.version !== 1));
       },
-      watermark: () => { this.flushWithdrawn(); return this.currentWatermark(namespace); },
-    }));
+      // Called when the batch retires: purged here so that the ledger is still appended after it.
+      watermark: () => {
+        relevance.purge(this.db, namespace);
+        this.flushWithdrawn();
+        return this.currentWatermark(namespace);
+      },
+    }), false));
   }
 
   private insert(namespace: string, row: RecordRow) {
@@ -1220,7 +1259,10 @@ export class Store {
   }
 
   private recompute(namespace: string): number {
-    return this.transaction(() => { this.settleDerived(namespace); return claims.recomputePending(this.db, namespace); });
+    return this.transaction(() => this.maintaining(namespace, () => {
+      this.settleDerived(namespace);
+      return claims.recomputePending(this.db, namespace);
+    }));
   }
 
   private search(namespace: string, query: string, limit: number, budget?: Budget) {
@@ -1251,6 +1293,125 @@ export class Store {
     // A running statement cannot be interrupted, so a late answer is dropped whole, never returned.
     if (budget && performance.now() - started > budget.deadlineMs) throw new CortexError('DEADLINE_EXCEEDED');
     return rows;
+  }
+
+  // SC-009: relevance search. It answers only from an index in step with the canonical tables,
+  // read in one snapshot; it never falls back to literal matching.
+  // The deadline covers the whole call and the work cap counts every record matching any term,
+  // before the floor. Past either one the call fails: never a partial list.
+  private find(namespace: string, query: string, limit: number, budget?: Budget) {
+    const started = performance.now();
+    const inTime = () => {
+      if (budget && performance.now() - started > budget.deadlineMs) throw new CortexError('DEADLINE_EXCEEDED');
+    };
+    // Terms are checked first: a bad query is refused before any store read.
+    const words = relevance.queryTerms(query);
+    if (words.searched.length > relevance.RULES.maxTerms) throw new CortexError('INVALID_INPUT');
+    if (!this.readOnly && !relevance.syncedTable(this.db, namespace)) {
+      this.transaction(() => relevance.ensure(this.db, namespace));
+    }
+    let answer = this.findInReadSnapshot(namespace, words, limit, inTime, budget?.workCap);
+    // The index does not match the records: a writable store rebuilds it, a reader cannot answer.
+    if (answer === undefined && !this.readOnly) {
+      this.transaction(() => relevance.rebuild(this.db, namespace));
+      answer = this.findInReadSnapshot(namespace, words, limit, inTime, budget?.workCap);
+    }
+    if (answer === undefined) throw new CortexError('UNAVAILABLE');
+    inTime();
+    return answer;
+  }
+
+  private findInReadSnapshot(namespace: string, words: {searched: string[]; ignored: string[]}, limit: number,
+    inTime: () => void, workCap?: number) {
+    this.db.exec('BEGIN');
+    try {
+      return this.findInSnapshot(namespace, words, limit, inTime, workCap);
+    } finally {
+      this.db.exec('COMMIT');
+    }
+  }
+
+  // Compared once per state of the file: `data_version` moves with every commit of another
+  // connection, and this connection writes the index only together with the records.
+  private indexMatches(table: string, namespace: string, inTime: () => void): boolean {
+    const version = Number(this.db.prepare('PRAGMA data_version').get()!.data_version);
+    let progress = this.compared.get(namespace);
+    if (progress?.version !== version) {
+      progress = {version, after: null, done: false};
+      this.compared.set(namespace, progress);
+    }
+    if (progress.done) return true;
+    if (!relevance.faithful(this.db, table, namespace, inTime, progress)) {
+      this.compared.delete(namespace);
+      return false;
+    }
+    progress.done = true;
+    return true;
+  }
+
+  // Undefined when the index does not match the records.
+  private findInSnapshot(namespace: string, words: {searched: string[]; ignored: string[]}, limit: number,
+    inTime: () => void, workCap?: number) {
+    const table = relevance.syncedTable(this.db, namespace);
+    if (!table && this.db.prepare('SELECT 1 FROM records WHERE namespace=? LIMIT 1').get(namespace)) {
+      throw new CortexError('UNAVAILABLE');
+    }
+    if (table && !this.indexMatches(table, namespace, inTime)) return undefined;
+    const required = relevance.requiredMatches(words.searched.length);
+    const answer = (hits: Array<Record<string, unknown>>) => ({
+      outcome: words.searched.length === 0 ? 'no_searchable_terms' : hits.length > 0 ? 'matches' : 'nothing_relevant',
+      terms: words.searched, ignored_terms: words.ignored, required_matches: required,
+      hits: hits.slice(0, limit), truncated: hits.length > limit,
+    });
+    if (!table || words.searched.length === 0) return answer([]);
+    const anyTerm = words.searched.map(relevance.expression).join(' OR ');
+    if (workCap !== undefined) {
+      // Counted up to cap+1, so the count itself is bounded.
+      const examined = this.db.prepare(`SELECT count(*) AS n FROM (SELECT rowid FROM ${table} WHERE ${table} MATCH ? LIMIT ?)`)
+        .get(anyTerm, workCap + 1);
+      if (Number(examined?.n) > workCap) throw new CortexError('WORK_CAP_EXCEEDED');
+      inTime();
+    }
+    const matched = relevance.matches(this.db, table, words.searched, inTime);
+    inTime();
+    // SC-014 rule 8: the index of a database older than its ledger still holds what was withdrawn. It is
+    // taken out before the floor, so that it does not count for its document either.
+    const named = this.hiddenByLedger(namespace);
+    if (named.size > 0) {
+      for (const row of this.db.prepare(`SELECT rowid AS key FROM records WHERE namespace=?
+        AND id IN (SELECT value FROM json_each(?))`).all(namespace, JSON.stringify([...named]))) {
+        matched.delete(Number(row.key));
+      }
+      inTime();
+    }
+    const documents = new Map(this.db.prepare(`SELECT rowid AS key, source_ref FROM records
+      WHERE rowid IN (SELECT rowid FROM ${table} WHERE ${table} MATCH ?)`).all(anyTerm)
+      .map(row => [Number(row.key), String(row.source_ref)]));
+    const relevant = relevance.aboveFloor(matched, documents, required);
+    inTime();
+    if (relevant.size === 0) return answer([]);
+    const rule = claims.hiddenRow(this.db);
+    const {titleWeight, bodyWeight} = relevance.RULES;
+    const ranked = this.db.prepare(`
+      WITH matched AS MATERIALIZED (
+        SELECT rowid AS key, record_id, bm25(${table}, ${titleWeight}, ${bodyWeight}) AS score
+        FROM ${table} WHERE ${table} MATCH ?
+      )
+      SELECT m.key, m.record_id AS indexed_id, id AS record_id, version, source_ref, observed_at, ${rule.sql} AS hidden
+      FROM matched m LEFT JOIN records ON records.rowid=m.key AND namespace=?
+      ORDER BY m.score, recorded_at DESC, id ASC
+    `).iterate(anyTerm, ...rule.bind(namespace), namespace);
+    const hits: Array<Record<string, unknown>> = [];
+    for (const {key, indexed_id, hidden, ...hit} of ranked) {
+      inTime();
+      const terms = relevant.get(Number(key));
+      if (!terms) continue;
+      // Every hit is the canonical row of what was indexed, and visible: otherwise the index diverged.
+      if (hit.record_id !== indexed_id || hidden) throw new CortexError('UNAVAILABLE');
+      hits.push({...hit, matched_terms: terms});
+      if (hits.length > limit) break;
+    }
+    return answer(hits);
   }
 
   private claimRefs(namespace: string, value: unknown, kind: claims.Ref['kind']): claims.Ref[] {
@@ -1417,6 +1578,8 @@ export class Store {
         const rows = this.search(namespace, query, limit, budget);
         return {hits: rows.slice(0, limit), truncated: rows.length > limit};
       }
+      case 'find':
+        return this.find(namespace, bounded(data.query, 1024), integer(data.limit, 1, 50), budget);
       case 'get': {
         // The ACL is the query: the row is selected by (namespace, id), so a row of another namespace is never read
         // and an absent id and a foreign id are the same empty result and the same error.
@@ -1556,6 +1719,7 @@ export class Store {
           {...record, version: 2, text: null, withdrawn_at: now} : record);
       }
       fts.rebuild(this.db, namespace);
+      relevance.rebuild(this.db, namespace);
       this.syncLedgers();
       // SC-008 A1 (G7): in the same transaction as the records, so no proposal store can miss the restore.
       this.db.prepare("INSERT OR REPLACE INTO cortex_meta VALUES('restore_mark', ?)").run(randomUUID());

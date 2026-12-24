@@ -8,7 +8,7 @@ import { runProposals } from './proposals_cli.ts';
 import { fts5Problem } from './runtime.ts';
 import { checkInput, CortexError, MAX_BUNDLE_BYTES, Store } from './store.ts';
 
-const operations = ['observe', 'search', 'revoke', 'export', 'restore', 'batch', 'status'] as const;
+const operations = ['observe', 'search', 'find', 'revoke', 'export', 'restore', 'batch', 'status'] as const;
 
 async function readInput() {
   const chunks: Buffer[] = [];
@@ -54,7 +54,7 @@ async function main() {
   const command = operations.find(value => value === operation);
   const answers = answerFlags(command, flags);
   if (!command || !configPath || !databasePath || !answers) {
-    process.stderr.write('Usage: cortex <observe|search|revoke|export|restore|batch|status> <scope.json> <database>\n');
+    process.stderr.write('Usage: cortex <observe|search|find|revoke|export|restore|batch|status> <scope.json> <database>\n');
     process.exitCode = 2;
     return;
   }

@@ -71,9 +71,9 @@ test('injection: a note that gives orders is returned as data and reaches no too
   t.after(() => store.close());
   assert.equal((store.execute(scope, 'get', {record_id: poisoned}) as {text: string}).text, ORDER);
   assert.equal((store.execute(scope, 'get', {record_id: kept}) as {text: string}).text, 'plain kept text');
-  // The whole MCP surface: three reads, two proposals and the status of one. Nothing accepts, rejects,
+  // The whole MCP surface: four reads, two proposals and the status of one. Nothing accepts, rejects,
   // revokes or restores.
-  assert.deepEqual([...TOOLS, ...PROPOSAL_TOOLS].map(tool => tool.name).sort(), ['cortex_get', 'cortex_proposal_status',
+  assert.deepEqual([...TOOLS, ...PROPOSAL_TOOLS].map(tool => tool.name).sort(), ['cortex_find', 'cortex_get', 'cortex_proposal_status',
     'cortex_propose_observe', 'cortex_propose_revoke', 'cortex_search', 'cortex_status']);
   assert.equal(cli(w, 'accept', {}).status, 2);
 });
@@ -507,6 +507,7 @@ test('provider fallback: no source file can open an outbound connection; only th
   const src = join(root, 'src');
   const files = readdirSync(src, {recursive: true, withFileTypes: true}).filter(entry => entry.isFile());
   const listed = new Set<string>();
+  assert.ok(files.length > 10);
   for (const entry of files) {
     const path = join(entry.parentPath, entry.name);
     const name = relative(src, path);
