@@ -489,8 +489,17 @@ export class ProposalStore {
 
   show(id: string, owner?: Scope): ProposalView {
     const wanted = bounded(id, 128);
-    const row = this.transaction(() => this.find(wanted, owner));
-    if (!row) throw new CortexError('NOT_FOUND');
+    const row = this.transaction(() => {
+      const found = this.find(wanted, owner);
+      if (!found) throw new CortexError('NOT_FOUND');
+      // A clock earlier than the creation cannot say whether the proposal has expired. Its text is withheld
+      // and nothing is written. Only that much is seen: a clock set back to after the creation is not.
+      if (found.state === 'PENDING' && this.iso() < String(found.proposed_at)) {
+        throw new CortexError('UNAVAILABLE', 'CLOCK_BEHIND_PROPOSAL: the clock of this computer is earlier than the ' +
+          `creation of proposal ${String(found.id)}. Set the clock right and try again, or reject that proposal`);
+      }
+      return found;
+    });
     const shown = view(row);
     // Acceptance binds to the hash (SC-008): a text that no longer matches it is not shown under it.
     if (shown.payload !== null && sha(shown.payload) !== shown.payload_hash) throw new CortexError('UNAVAILABLE');
