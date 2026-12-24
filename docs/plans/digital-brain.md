@@ -29,13 +29,13 @@ Resultado de la consulta de web pública, con enlaces, fechas y reservas en la [
 
 | Apuesta (sección 4) | ¿La cumple alguien? | Qué queda abierto |
 |---|---|---|
-| **A. Retirar de verdad** | **Sí, según declaran** persistent-memory y Retract; Zep, Cognee e Inspeximus, en parte | Ventaja medida frente a Markdown; varios apoyos exigibles y copias viejas, todo junto: no encontrado |
+| **A. Retirar de verdad** | **Sí, según declara** Retract; persistent-memory, Zep, Cognee e Inspeximus, en parte | Ventaja medida frente a Markdown; varios apoyos exigibles y copias viejas, todo junto: no encontrado |
 | **B. Una aprobación que sirve** | **Sí, el mecanismo**: Panella y persistent-memory en modo revisión; Vouch y Augment, en parte | Que una persona detecte los errores, y desde el móvil: no encontrado |
-| **C. «No lo sé, y por esto»** | **En parte**: Retract da el motivo; Loom y persistent-memory, algunos | «Apoyo insuficiente» como motivo; efecto en el asistente fuera del laboratorio |
+| **C. «No lo sé, y por esto»** | **Sí, el mecanismo, según declara** Retract (retirado, sin base o en disputa); Loom y persistent-memory, en parte | Efecto en el asistente fuera del laboratorio; un umbral de apoyo configurable: no encontrado |
 
-- **Ninguna apuesta se sostiene como función exclusiva.** Las tres pueden reformularse como resultado medido; la comparativa propone cómo. Hasta que la operadora decida, la sección 4 conserva su redacción anterior, y sus «por qué podría ser nuestra» quedan desmentidos en A y B y debilitados en C.
+- **Ninguna apuesta se sostiene como función exclusiva.** Las tres pueden reformularse como resultado medido; la comparativa propone cómo. Hasta que la operadora decida, la sección 4 conserva su redacción anterior, y sus «por qué podría ser nuestra» quedan desmentidos en las tres. La consulta web que las secciones 4 y 5 y la decisión 4 aún dan por pendiente ya está hecha.
 - **Los sistemas conocidos** (Mem0, Zep/Graphiti, Letta, LangMem, Cognee, Supermemory, Basic Memory, ChatGPT y Claude) dejan que el modelo guarde sin aprobación previa de fábrica. Van por delante de Cortex en captura, relevancia, integraciones o móvil, según el caso.
-- **Las cifras de los proveedores no sirven de listón.** Mem0 declara 94,4 en LongMemEval; dos mediciones ajenas de su versión abierta dan 47 y 49, con otros modelos y condiciones. En LoCoMo, un tercero midió que una búsqueda vectorial simple supera a Mem0 abierto y a Graphiti.
+- **Las cifras de los proveedores no sirven de listón.** Mem0 declara 94,4 en LongMemEval; dos mediciones ajenas de su versión abierta dan 47 (de los autores de un sistema competidor) y 49, con otros modelos y condiciones. En LoCoMo, un tercero midió que una búsqueda vectorial simple supera a Mem0 abierto y a Graphiti.
 - **El problema de la apuesta A es real:** en el examen MEME, seis sistemas aciertan de media un 3 % cuando un cambio debe arrastrar lo que dependía de él.
 - El 56 % de Cortex no es comparable con ninguna de estas cifras: es otro examen.
 
