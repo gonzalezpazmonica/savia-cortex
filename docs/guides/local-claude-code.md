@@ -398,7 +398,8 @@ The command-line tool prints errors as JSON on standard error, for example `{"er
 | `{"error":"TARGET_NOT_EMPTY"}` | Restore needs an empty database. | Restore to a new file name. |
 | `{"error":"UNAVAILABLE","detail":"WITHDRAWAL_..."}` | `restore` is missing the withdrawal ledger or the watermark, or they do not match. Nothing was restored. | Do what `detail` says. Do not use an older watermark. |
 | `{"error":"RESTORE_IN_PROGRESS",...}` | A restore of this database is still running. | Retry later, or raise `CORTEX_RESTORE_WAIT_MS`. |
-| `{"error":"LIMIT_EXCEEDED",...}` | The input or the export is larger than 8 MiB, the export has more than 4,096 records, or a batch has more than 500 items. A refused export loses nothing: the database is unchanged. | Split the input. For a refused export, keep your last export and follow `detail`. Do not delete the database. Exports over the limit are not supported yet. |
+| `{"error":"LIMIT_EXCEEDED"}` | The input is larger than 8 MiB, or a batch has more than 500 items. Nothing was applied. | Split the input. |
+| `{"error":"LIMIT_EXCEEDED","detail":"export refused: ..."}` | The export would be larger than 8 MiB or have more than 4,096 records. A refused export loses nothing: the database is unchanged. | Keep your last export and follow `detail`. Do not delete the database. Exports over the limit are not supported yet. |
 | `{"error":"LIMIT_EXCEEDED","limit":"withdrawn_records"}` | The batch would withdraw more than 1000 records, derived ones included. Nothing was applied. | Retire fewer records per batch. |
 | `{"error":"UNAVAILABLE"}` | Cortex could not open or use the files. | Check the paths, and that the database exists and you can read it. |
 

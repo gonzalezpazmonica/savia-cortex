@@ -135,6 +135,18 @@ test('the caveat of the error holds: a file copy made before a withdrawal still 
   assert.equal((restored.execute(scope, 'get', {record_id: 'r00000'}) as {text: string}).text, 'withdrawn later');
 });
 
+test('retiring a long note gives back bytes of the export, never a slot', t => {
+  const {store} = seeded(t, rows(140, BIG));
+  const before = store.backupStatus(scope);
+  assert.equal(before.state, 'over_limit');
+  for (const id of ['r00000', 'r00001']) {
+    store.execute(scope, 'revoke', {record_id: id, expected_version: 1, reason: 'fixture', idempotency_key: id});
+  }
+  const after = store.backupStatus(scope);
+  assert.deepEqual([after.state, after.records], ['near_limit', before.records]);
+  store.execute(scope, 'export', {});
+});
+
 test('no single note can jump from below the warning to over the limit', t => {
   const {store} = seeded(t, rows(111, BIG));
   assert.equal(store.backupStatus(scope).state, 'ok');
