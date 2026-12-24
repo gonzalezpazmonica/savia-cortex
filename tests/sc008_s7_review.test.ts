@@ -58,3 +58,23 @@ test('P2-1: a terminal narrower than the usual width gets narrower lines', t => 
     }
   }
 });
+
+// P2-3: the clock and the identity move after the command looked, while it waits to write.
+for (const [what, expected] of [['identity', ['FAILED', 'IDENTITY_EXPIRED']], ['proposal', ['EXPIRED', null]]] as const) {
+  test('P2-3: the ' + what + ' expiry is rechecked inside the transaction that applies', t => {
+    const f = proposalsFixture(t);
+    const receipt = f.propose('observe', observeInput());
+    let late = false;
+    f.main(store => f.queue(proposals => {
+      const real = store.acceptProposal.bind(store);
+      store.acceptProposal = ((...args: Parameters<typeof real>) => {
+        late = true;
+        return real(...args);
+      }) as typeof real;
+      const outcome = proposals.accept(receipt.proposal_id, receipt.payload_hash, scope,
+        {main: store, identityExpired: () => what === 'identity' && late});
+      assert.deepEqual([outcome.state, outcome.failure_code], expected);
+    }, {now: () => Date.now() + (what === 'proposal' && late ? 30 * 86_400_000 : 0)}));
+    assert.equal(f.records().length, 0);
+  });
+}
