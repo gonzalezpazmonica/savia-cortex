@@ -33,7 +33,7 @@ The check half is not blind: its failures were read to make the table above, and
 
 ## What was tried
 
-Each change alone against the implementation of the exam. A figure is answerable questions with an accepted document in the first five plus unanswerable questions silenced: 28 questions in **tune**, 29 in **check**, 43 in **development**. These were measured on a replica of `find` that reproduces the exam figures; the replica is not in the repository.
+Each change alone against the implementation of the exam. A figure is answerable questions with an accepted document in the first five plus unanswerable questions silenced: 28 questions in **tune**, 29 in **check**, 43 in **development**. These are measured on a replica of `find` that reproduces the exam figures; `node --experimental-strip-types scripts/sc009_variants.ts --corpus-repo <savia checkout>` repeats the table and the Spanish ceiling below (Node.js 22.23.2).
 
 | Change | tune | check | development | Kept |
 |---|---|---|---|---|
@@ -49,7 +49,7 @@ Each change alone against the implementation of the exam. A figure is answerable
 | Proximity bonus, weight 0.5 / 1 / 2 | 12 / 12 / 11 | 17 / 18 / 18 | 36 / 36 / 36 | no: nothing on tune |
 | Title weight 1 / 8 | 11 / 12 | 19 / 16 | 35 / 36 | no |
 | One hit per document first | 12 | 17 | 36 | no |
-| Order adds a score of the whole document | 13 | 15 | 34 | no: loses on development |
+| Order adds a score of the whole document, weight 0.5 / 1 (0.1 and 0.25 change nothing) | 13 | 15 | 34 | no: loses on development |
 | Floor `n/4` / `n/2`; one match enough up to four terms | 12 / 10 / 12 | 18 / 13 / 17 | 36 / 35 / 33 | no |
 
 Option (b) of open point 2, the floor weighted by rarity, does not work on this material: up to a share of 0.25 it changes nothing, and above it loses more answers than it silences.

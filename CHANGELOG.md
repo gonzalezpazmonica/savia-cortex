@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- SC-009 review notes: the spec declares that two forms of a word count as two terms, and `scripts/sc009_variants.ts` repeats the table of discarded changes and the Spanish ceiling. Matching rules unchanged.
 - SC-009 review fix: rows added to the relevance index from outside at rowid 0, below it, or past what a JavaScript number holds are now noticed by `find` (a writable one rebuilds, a read-only one answers `UNAVAILABLE`). Before, it answered with a changed order, or failed for good.
 - SC-009 after the failed exam (not accepted; [measurements](docs/research/sc009-after-exam.md)): the relevance floor is counted over the records with the same `source_ref`, with two terms in the record itself (PROPOSED amendment of rule 4); `find` compares its index with the records before answering, so rows edited from outside are no longer answered from (a writable `find` rebuilds, a read-only one answers `UNAVAILABLE`); the deadline is checked between the steps of the call. The first `find` after a write costs more on large bases. No new dependency; thresholds unchanged.
 - SC-009 after review: the local guide, the MCP contract and the spec say that `find` failed its acceptance exam and declare that edits of its index table from outside are not noticed; the spec links the numbers in force. The exam script checks `src/` by its tree and the development measurement reads a commit of `main`, so both can be repeated after a squash merge. `src/` unchanged.
