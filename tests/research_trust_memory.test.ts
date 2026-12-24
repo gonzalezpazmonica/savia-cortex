@@ -245,6 +245,33 @@ test('a BLOCKED stop keeps the locks until every session in flight has ended, an
   assert.equal(started, 4);
 });
 
+test('a world that ends after the stop for failures does not record the lost worlds', async t => {
+  const out = join(dir(t), 'out');
+  const careful = simulated('diligente');
+  let failures = 0;
+  let release!: () => void;
+  const stopped = new Promise<void>(done => { release = done; });
+  let reached!: () => void;
+  const last = new Promise<void>(done => { reached = done; });
+  // The other three worlds fail, twice each, once m01 is in its last session; m01 ends after them.
+  const assistant: Assistant = async task => {
+    if (task.world.id !== 'm01') {
+      await last;
+      if (++failures === 6) release();
+      throw new SessionFailed();
+    }
+    if (task.arm === 'files' && task.step === STEPS - 1) {
+      reached();
+      await stopped;
+      await setTimeout(50);
+    }
+    return careful(task);
+  };
+  const report = await run(['--simulated', 'diligente', '--worlds', '4', '--parallel', '4', '--out', out], assistant);
+  assert.deepEqual([report.stopped, report.excluded, report.worlds], ['failures', [], 1]);
+  assert.doesNotMatch(readFileSync(join(out, 'sessions.jsonl'), 'utf8'), /"excluded"/);
+});
+
 // A stand-in for `claude`: lists the tools it was given, records its arguments and answers.
 function fake(folder: string) {
   const path = join(folder, 'fake-claude');
