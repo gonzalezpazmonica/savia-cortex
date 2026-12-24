@@ -15,7 +15,7 @@ The grant and the execution of the [SC-016](../../specs/SC-016-assisted-search.m
 
 The question, in part, quoted literally, and the answer chosen:
 
-> «Cuesta hasta 220 sesiones cortas de Claude. Si se hace esta tarde, gasta cuota que tu restablecimiento de las 22:30 va a borrar de todos modos. Las preguntas las escribiría Codex, que no ha construido el buscador.» … «¿Lo medimos?»
+> «Cuesta hasta 220 sesiones cortas de Claude. […] Las preguntas las escribiría Codex, que no ha construido el buscador.» … «¿Lo medimos?»
 
 > «Sí, antes de las 22:30» — described to the operator as: «Tope de 220 sesiones, y se corta a las 22:15 aunque no haya acabado. Solo documentos públicos.»
 
