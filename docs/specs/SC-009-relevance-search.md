@@ -38,6 +38,15 @@ The numbers in rules 2, 4 and 5 may be tuned on the author's own development que
 
 **Numbers in force** (rules 2 and 4 above keep the approved text): the prefix is `max(5, length − 2)` characters, and one match is enough up to 3 terms. [Why they changed](../research/sc009-development.md).
 
+## Proposed amendments, not approved
+
+**PROPOSED on 2026-12-24, not approved by the operator.** The code of this revision already follows them, so approving the pull request means approving them; the text above and below stays as approved. [Measurements](../research/sc009-after-exam.md). No threshold changes.
+
+1. **Rule 4, floor by document.** `required_matches` distinct terms are counted over all the visible records of the namespace with the same `source_ref`, and a record needs two of its own (one when `required_matches` is 1). A hit can then list fewer terms than `required_matches`. A `source_ref` shared by unrelated records (a chat, an inbox) lends them each other's words.
+2. **Rebuildable and transactional.** An index whose rows differ from the records is noticed by `find`, not by opening the store: a writable `find` rebuilds it and a read-only one answers `UNAVAILABLE`. Comparing on every writable open would add the cost of the comparison to each write.
+3. **Never answers from a divergent index.** Holds for the rows of the index. The internal token tables of FTS5 are left out, for their cost (see [Declared limits](#declared-limits)).
+4. **Deadline.** It is checked between statements and at every row compared or walked. A single SQLite statement cannot be interrupted, so a call can end late by the time of its longest statement, always with the error.
+
 ## Guarantees
 
 - **Scope first.** One relevance index per namespace, named by the namespace's integer id. The namespace comes from the launch identity. Candidates, counts, statistics and order come from that namespace alone.
@@ -52,7 +61,7 @@ The numbers in rules 2, 4 and 5 may be tuned on the author's own development que
 
 Spanish and English only; other languages are accepted without any quality claim, and scripts written without spaces are not supported. No synonyms, translation between languages, typo correction or real stemming: irregular forms do not match, and prefixes can join unrelated words. Removing diacritics also folds `ñ` into `n`. Negation is ignored ("no" is a stopword). Matching enough terms does not mean a record answers the question: `matches` is a list of candidates to read, not an answer. Embeddings are out of scope and need their own spec and dependency review.
 
-Divergence is detected from changes to `records` and `claim_refs` and from missing tables or triggers, not from the content of the index. If the index table itself is edited from outside Cortex, a deleted row goes unnoticed (`find` returns fewer records, with no error), and a row that points at another record gives `UNAVAILABLE` that a writable open does not repair. This narrows the "Rebuildable and transactional" guarantee.
+Changes to `records` and `claim_refs` and missing tables or triggers are noticed by marks. Edits of the index table leave no mark, so before answering `find` compares the rows of the index with the records, once per state of the file (PROPOSED, above). The FTS5 tables `_data`, `_idx` and `_docsize` are not compared: an edit of them from outside that SQLite does not report as corruption can change what matches or the order. The first `find` after another connection commits pays for the comparison: about 0.1 s with 4 000 records, 0.8 s with 20 000 and 8 s with 100 000. A read-only server answers `DEADLINE_EXCEEDED` until the comparison, which resumes where it stopped, is complete; the command line pays it on every `find`.
 
 ## Acceptance
 

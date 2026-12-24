@@ -19,7 +19,7 @@ Two per-call limits bound `cortex_search` and [`cortex_find`](#cortex_find). Bot
 | `CORTEX_MCP_DEADLINE_MS` | 5000 | 1 to 60000 | Longest time the store may spend on one call |
 | `CORTEX_MCP_WORK_CAP` | 100000 | 1 to 1000000 | Most rows one search may examine (index candidates, or the namespace rows when it is scanned) |
 
-When a limit is hit the answer is a tool result `{"isError": true, "content": [{"type": "text", "text": "WORK_CAP_EXCEEDED"}]}` or `... "DEADLINE_EXCEEDED"`, with no `structuredContent`, so a refused search cannot be mistaken for a complete or partial one. The work cap is checked before the scan. The deadline is checked after the statement returns: the store handle is synchronous, so a running SQLite statement is **not** interrupted, and a result that arrives late is dropped whole. Diagnostics on stderr carry the code only.
+When a limit is hit the answer is a tool result `{"isError": true, "content": [{"type": "text", "text": "WORK_CAP_EXCEEDED"}]}` or `... "DEADLINE_EXCEEDED"`, with no `structuredContent`, so a refused search cannot be mistaken for a complete or partial one. The work cap is checked before the scan. The deadline is checked after the statement returns (`cortex_find` also checks it between statements and at every row it compares or walks): the store handle is synchronous, so a running SQLite statement is **not** interrupted, and a result that arrives late is dropped whole. Diagnostics on stderr carry the code only.
 
 `notifications/cancelled` is honored between requests. A request cancelled before the server starts it (its notification arrives in the same input chunk, or before the handler runs) gets no response and no store read; stderr records `{"event":"CANCELLED_BEFORE_SERVE"}`. A cancel for a running, finished, unknown or already cancelled request is ignored and never produces a second response or an error frame. Nothing else is cancellable: `cortex_job_status` and `cortex_job_cancel` are not built.
 
@@ -85,15 +85,17 @@ Output, in the envelope, `data`, closed, all required:
 | `outcome` | `matches`, `nothing_relevant` or `no_searchable_terms` |
 | `terms` | Query terms searched: lowercase, without diacritics, no repeats |
 | `ignored_terms` | Terms dropped as stopwords (Spanish and English) or single characters |
-| `required_matches` | Distinct terms a record had to match: 0 with no terms, 1 with up to three, else `max(2, ceil(n / 3))` |
+| `required_matches` | Distinct terms needed to pass the floor: 0 with no terms, 1 with up to three, else `max(2, ceil(n / 3))`. They are counted over the records with the same `source_ref`, and each hit holds at least two of them itself (one when 1 is needed) |
 | `hits` | `record_id`, `version`, `source_ref`, `observed_at`, `matched_terms` (each `{term, fields}`, `fields` being `title`, `body` or both). Empty unless `outcome` is `matches` |
 | `truncated` | More records reach the floor than `limit` |
 
+The floor counted over the records with the same `source_ref` is a [PROPOSED amendment](../specs/SC-009-relevance-search.md#proposed-amendments-not-approved) of the approved rule.
+
 A term of five or more characters matches words starting with its first `max(5, length - 2)` characters; shorter terms match whole words. The title is the first non-blank line of the text, without leading `#`, together with `source_ref`; the body is the rest. Order is bm25 (title 4, body 1), then `recorded_at DESC, id ASC`, over the records of the namespace that are visible. No score is exposed and `matched_terms` repeats words of the query only.
 
-Both call limits apply. The work cap counts every record matching any term, before the floor; the deadline covers the whole call. The answers are `WORK_CAP_EXCEEDED` and `DEADLINE_EXCEEDED`, never a partial list. The server is read-only, so when the relevance index is missing or out of step it answers `UNAVAILABLE` until a writable open (any command-line operation on the database) rebuilds it; it never falls back to literal matching.
+Both call limits apply. The work cap counts every record matching any term, before the floor; the deadline covers the whole call. The answers are `WORK_CAP_EXCEEDED` and `DEADLINE_EXCEEDED`, never a partial list. The server is read-only, so when the relevance index is missing or out of step it answers `UNAVAILABLE` until a writable open rebuilds it; it never falls back to literal matching.
 
-Out of step means that `records` or `claim_refs` changed, or the index or what watches them is missing. The index table itself (`rel_ns_<id>`) is not watched. If it is edited from outside Cortex, a deleted row goes unnoticed (`find` answers with fewer records and no error), and a row that points at another record gives `UNAVAILABLE` that a writable open does not repair.
+Out of step means that `records` or `claim_refs` changed, or the index or what watches them is missing. Edits of the index table (`rel_ns_<id>`) leave no such mark, so `find` compares the rows of the index with the records before answering, once per state of the file. If they differ the server answers `UNAVAILABLE` until a command-line `find` or a rebuild repairs it. The FTS5 tables `_data`, `_idx` and `_docsize` are not compared. The comparison counts against the deadline and resumes where it stopped: on a large base the first calls after a write can answer `DEADLINE_EXCEEDED` (about 0.1 s with 4 000 records, 8 s with 100 000).
 
 ## cortex_get
 
