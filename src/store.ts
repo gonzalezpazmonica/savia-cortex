@@ -164,10 +164,14 @@ const RECOVERY = {
   WITHDRAWAL_LEDGER_MISSING: 'there is no withdrawal ledger for this target. Copy the current ledger of the source ' +
     'instance to <database>.withdrawn and run restore again',
   WITHDRAWAL_LEDGER_UNREADABLE: 'the withdrawal ledger or its mirror cannot be read or has a malformed line. ' +
-    'On the instance that holds the database, delete the malformed line from <database>.withdrawn (or from the ' +
-    'mirror) and run the command again: opening the database adds back what it knows. Otherwise replace the file ' +
-    'with a good copy of the current ledger of the source instance. A line added back from the database carries ' +
-    'no mark, so its text is not recognised if it is saved again: prefer a good copy that has the line',
+    'Replace the file with a good copy of the current ledger of the source instance. Do not delete the malformed ' +
+    'line if the database may be an older copy (one put back from before a withdrawal): it does not know what ' +
+    'was withdrawn since, so that text would be served again. Without a good copy of the ledger: if the line still ' +
+    'shows a whole record id, note it, delete the line and run revoke on that id before any other command; if it ' +
+    'shows none, keep the line and do not use that database. Only on a database known to be current, delete the ' +
+    'line from <database>.withdrawn (or from the mirror) and run the command again: opening the database adds ' +
+    'back what it knows. A line added back from the database carries no mark, so its text is not recognised if ' +
+    'it is saved again',
   WITHDRAWAL_WATERMARK_MISSING: 'set CORTEX_WITHDRAWAL_WATERMARK to the latest watermark you retained, ' +
     'as reported by revoke, withdraw or export',
   WITHDRAWAL_WATERMARK_INVALID: 'CORTEX_WITHDRAWAL_WATERMARK is not of the form <count>:<64 lowercase hex digits>. ' +

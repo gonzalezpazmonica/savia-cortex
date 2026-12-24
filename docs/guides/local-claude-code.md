@@ -356,6 +356,15 @@ Your answer is recorded in the database. A reworded text is not recognised, and 
 
 **An older copy of the database** put back beside its ledger does not show the records withdrawn since: a command warns `WITHDRAWN_BY_LEDGER` with their ids. Nothing is erased until you `revoke` them.
 
+### A damaged withdrawal ledger
+
+**Do not delete the damaged line if the database may be an older copy** (one put back from before a withdrawal). That copy does not know what was withdrawn since, so deleting the line serves the withdrawn text again, with no warning.
+
+1. Best: replace the file (`<database>.withdrawn`, or the mirror) with a good copy of the current ledger of the source instance.
+2. Without a good copy, if the line still shows a whole record id: note the id, delete the line and run `revoke` on that id before any other command.
+3. Without a good copy, if the line shows no whole id and the database may be older: keep the line and do not use that database.
+4. Only on a database you know to be current: delete the line and run the command again. Opening the database adds back what it knows, without the mark, so that text is not recognised if it is saved again.
+
 ## Load many notes, or replace a changed document
 
 `batch` adds and withdraws up to 500 items in one step. Either every item applies or none does, and a search sees the state before or after it, never half of it.
@@ -427,7 +436,7 @@ The command-line tool prints errors as JSON on standard error, for example `{"er
 
 | You see | What it means | What to do |
 |---|---|---|
-| `Usage: cortex <observe\|search\|revoke\|export\|restore\|batch\|status> <scope.json> <database>` | An argument is missing. | Pass the operation, the scope file and the database, in that order. |
+| `Usage: cortex <observe\|search\|find\|revoke\|export\|restore\|batch\|status> <scope.json> <database>` | An argument is missing. | Pass the operation, the scope file and the database, in that order. |
 | `{"error":"INVALID_INPUT"}` | The JSON is broken, a field is missing or empty, the date is not in UTC with `Z`, or `limit` is outside 1 to 50. | Compare your input with the examples above. |
 | `{"error":"IDENTITY_EXPIRED"}` | `scope.json` has an `expires_at` that has already passed. Claude Code shows the same word as the tool result. | Set a later `expires_at` in UTC with `Z` (for example `"2027-01-31T00:00:00Z"`), or remove the field to have no expiry. |
 | `{"error":"CONFLICT"}` | You reused an idempotency key with different content. | Use a new `idempotency_key` for a new request. |
@@ -438,6 +447,8 @@ The command-line tool prints errors as JSON on standard error, for example `{"er
 | `{"error":"INVALID_BUNDLE"}` | The export file is damaged, edited or from another namespace. | Export again from the original database. |
 | `{"error":"TARGET_NOT_EMPTY"}` | Restore needs an empty database. | Restore to a new file name. |
 | `{"error":"UNAVAILABLE","detail":"WITHDRAWAL_..."}` | `restore` is missing the withdrawal ledger or the watermark, or they do not match. Nothing was restored. | Do what `detail` says. Do not use an older watermark. |
+| `{"error":"UNAVAILABLE","detail":"WITHDRAWAL_LEDGER_UNREADABLE: ..."}` | The withdrawal ledger or its mirror cannot be read or has a damaged line. `search`, `find`, `get`, saving, `export`, withdrawing and `restore` stop. | See [a damaged withdrawal ledger](#a-damaged-withdrawal-ledger). |
+| `{"warning":"WITHDRAWAL_LEDGER_DAMAGED",...}` | A line is damaged, but reads can go on: another whole line says the same, or the line was cut before it named a record, and then an older database may show what it withdrew. | See [a damaged withdrawal ledger](#a-damaged-withdrawal-ledger). |
 | `{"error":"WITHDRAWN_BEFORE",...}` | The text was withdrawn before. Nothing was written. | See [when a withdrawn text comes back](#when-a-withdrawn-text-comes-back). |
 | `{"error":"UNAVAILABLE","detail":"WITHDRAWAL_KEY_..."}` | The key of the withdrawal marks is missing, unreadable or another one. Nothing was written or lost. | Do what `detail` says. |
 | `{"error":"RESTORE_IN_PROGRESS",...}` | A restore of this database is still running. | Retry later, or raise `CORTEX_RESTORE_WAIT_MS`. |
