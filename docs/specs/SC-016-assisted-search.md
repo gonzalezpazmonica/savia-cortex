@@ -57,7 +57,7 @@ The proposed text is in [`descripcion.ts`](../../research/prototypes/busqueda-as
 
 **Observed:** against `find` alone the assistant wins 34 pairs to 4 (p < 0.001), so by the rule the proposed description is not abandoned. The description published today was not measured with an assistant.
 
-**What follows:** search is not where Cortex stands out. What a folder of files does not do by itself: nothing the assistant proposes enters without a yes, each record says where it came from, and a withdrawn record is no longer returned. Restoring an older copy does not bring it back; saving the same text again does. Whether that makes Cortex better has not been measured.
+**What follows:** search is not where Cortex stands out. What a folder of files does not do by itself: nothing the assistant proposes enters without a yes, each record says where it came from, and a withdrawn record is no longer returned. Restoring an older copy does not bring it back; saving the same text again stops until you name the withdrawn record, and a reworded text is not recognised. Whether that makes Cortex better has not been measured.
 
 ## Declared limits
 

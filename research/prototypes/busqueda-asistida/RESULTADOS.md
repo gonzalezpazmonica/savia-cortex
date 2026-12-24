@@ -37,7 +37,7 @@ Los umbrales se citan al lado, como pedía el preregistro; no aceptan nada.
 - **Peor en español:** 44/50 frente a 48/50.
 - **No ahorra texto:** la mediana es casi igual (un 2 % menos) y el total un 23 % mayor.
 
-El consumo se anotó para la ejecución entera, no por modo: 6 015 532 tokens, 896 peticiones y 8,41 USD según la estimación de `claude`. Es el de la medida, sin el ensayo, que sumó 104 333 tokens, 18 peticiones y unos 0,14 USD. El permiso y la ejecución constan en su [recibo](../../../docs/contracts/receipts/SC-016-measurement.md).
+El consumo se anotó para la ejecución entera, no por modo: 6 015 532 tokens, 896 peticiones y 8,41 USD según la estimación de `claude`. Es el de la medida, sin el ensayo, que sumó 104 333 tokens, 18 peticiones y unos 0,14 USD. El permiso previo no cubrió tokens, peticiones ni dinero: la operadora ratificó ese consumo después, y lo que costó redactar las preguntas no se midió. Consta en el [recibo](../../../docs/contracts/receipts/SC-016-measurement.md).
 
 ## Lo que sí se ve (observación, no veredicto)
 
@@ -95,6 +95,30 @@ Hecho después de ver los resultados. No es el marcador ni sustituye al veredict
 Cortex frente a ficheros: 3 a favor, 4 en contra, p = 0,77. **El veredicto no cambia.** Frente a `find` solo: 35 a 4, p < 0,001.
 
 Solo se revisaron los fallos y las preguntas sin respuesta que se contestaron. Los aciertos no se auditaron, así que puede haber otros errores de clave.
+
+## Análisis aparte: auditoría de la clave por otro proveedor
+
+Hecha después de ver los resultados por un agente de Codex (OpenAI). No construyó el buscador, pero es del mismo proveedor que el agente que escribió las preguntas y la clave, así que su independencia es parcial. Su informe no está publicado. No es el marcador ni sustituye al veredicto.
+
+Revisó las respuestas sin ruta aceptada y las preguntas sin respuesta que se contestaron. Da el mismo marcador oficial (67 y 69; 3 a 5; p = 0,86), propone tres correcciones de clave y publica con ellas 69 con Cortex y 70 con ficheros, 3 a 4, p = 0,77.
+
+**Esas cifras corregidas no salen de sus tres correcciones.** Aplicadas a las [sesiones](resultados-20261224.sessions.jsonl) dan 69 y 72, 2 a 5, p = 0,94: su tabla deja sin sumar los aciertos en inglés del modo con ficheros (p081 y p086), y p086 convierte en empate un par que estaba a favor de Cortex.
+
+Contraste de cada corrección con los documentos, en la revisión `8538419c` del corpus:
+
+| Corrección propuesta | ¿La sostienen los documentos? |
+|---|---|
+| p041: añadir `test-evidence-criteria` | No. Trata de cuándo un test prueba algo y no menciona los criterios de aceptación. No cambia la comparación: los dos modos lo devolvieron junto a `ac-verifier-authority`, ya añadido arriba |
+| p081: añadir `agent-handoff-protocol` y `terminal-state-protocol` | Sí. Describen la escalación al padre por un guardrail y lo que se deja para retomar. Ya estaba arriba |
+| p086: añadir `context-placement-confirmation` y `memory-type-schema` | No. El primero trata de niveles de confidencialidad y destino; el segundo, de tipos y procedencia de entradas de memoria. Ninguno dice qué anotar en un fragmento muy largo; el aceptado, `context-origin-tagging`, sí. La auditoría tampoco encontró en ellos apoyo para «longitud inusual» |
+
+| Lectura de la clave | Con Cortex | Con ficheros | A favor / en contra de Cortex | p (una cola) |
+|---|---|---|---|---|
+| Oficial | 67/75 | 69/75 | 3 / 5 | 0,86 |
+| Las tres correcciones, recalculadas | 69/75 | 72/75 | 2 / 5 | 0,94 |
+| Solo la que sostienen los documentos (p081) | 68/75 | 70/75 | 3 / 5 | 0,86 |
+
+La auditoría discrepa además del análisis anterior en p027 y p049, que dejaría sin respuesta. En ninguna de estas lecturas cambia el veredicto. No encontró en los datos indicios de que el montaje favoreciera a un modo.
 
 ## Límites
 

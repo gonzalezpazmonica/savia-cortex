@@ -374,7 +374,7 @@ test('a session started by a run that was killed is charged its share', async t 
   assert.deepEqual(report.consumption, {tokens: 4000, requests: 80, cost: 4});
 });
 
-test('the documents say that saving a withdrawn text again brings it back', async t => {
+test('the documents say that saving a withdrawn text again stops until it is named', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'cortex-again-'));
   t.after(() => rmSync(dir, {recursive: true, force: true}));
   const store = new Store(join(dir, 'store.sqlite'));
@@ -383,15 +383,17 @@ test('the documents say that saving a withdrawn text again brings it back', asyn
   const note = {source_ref: 'nota.md', observed_at: '2026-12-01T10:00:00Z', text: 'el farol'};
   const {record_id} = store.execute(identity, 'observe', {...note, idempotency_key: 'a'}) as {record_id: string};
   store.execute(identity, 'revoke', {record_id, expected_version: 1, reason: 'x', idempotency_key: 'b'});
-  const again = store.execute(identity, 'observe', {...note, idempotency_key: 'c'}) as {record_id: string};
+  assert.throws(() => store.execute(identity, 'observe', {...note, idempotency_key: 'c'}), {code: 'WITHDRAWN_BEFORE'});
+  const again = store.execute(identity, 'observe',
+    {...note, idempotency_key: 'd', despite_withdrawal: [record_id]}) as {record_id: string};
   assert.notEqual(again.record_id, record_id);
   const {hits} = store.execute(identity, 'find', {query: 'farol', limit: 5}) as {hits: unknown[]};
   assert.equal(hits.length, 1);
   // What the store does today is what the documents may say.
   for (const [path, phrase] of [
-    ['docs/guides/local-claude-code.md', /saving the same text again does/],
-    [SPEC, /saving the same text again does/],
-    ['docs/plans/digital-brain.md', /guardar otra vez el mismo texto sí/],
+    ['docs/guides/local-claude-code.md', /saving the same text again stops/],
+    [SPEC, /saving the same text again stops/],
+    ['docs/plans/digital-brain.md', /guardar otra vez el mismo texto se para/],
   ] as const) {
     assert.doesNotMatch(repoText(path), /what (you withdraw|is withdrawn) stays out|retirarla y que no vuelva/, path);
     assert.match(repoText(path), phrase, path);

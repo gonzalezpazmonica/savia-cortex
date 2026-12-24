@@ -141,7 +141,7 @@ Do not rely on it to find something, or to tell you there is nothing.
 
 **With an assistant, do not expect better search than over plain files.** In a [measurement of 2026-12-24](../../research/prototypes/busqueda-asistida/RESULTADOS.md) (100 questions on public technical documents, one model, one run), an assistant searching through Cortex answered 67 of 75 and the same assistant searching the documents as files 69 of 75. It has not been shown that Cortex adds anything to search. Through Cortex it also used more calls (median 8 against 3). The measurement used a [proposed description](../specs/SC-016-assisted-search.md) of `cortex_find`, not the one published today.
 
-What Cortex does and a folder of files does not do by itself: what the assistant proposes enters only with your yes, each record says where it came from, and a record you withdraw is no longer returned. Restoring an older copy does not bring it back; saving the same text again does. The measurement did not test this, so it says nothing about whether that serves you better.
+What Cortex does and a folder of files does not do by itself: what the assistant proposes enters only with your yes, each record says where it came from, and a record you withdraw is no longer returned. Restoring an older copy does not bring it back; saving the same text again stops until you name the withdrawn record, and a reworded text is not recognised. The measurement did not test this, so it says nothing about whether that serves you better.
 
 ## 6. Connect Claude Code
 
