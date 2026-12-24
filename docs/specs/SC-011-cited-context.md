@@ -29,6 +29,7 @@ Output `data` in the [current envelope](../contracts/mcp-v0.md#schema-version), 
 | `outcome` | `fragments`, `nothing_relevant`, `no_searchable_terms` or `none_returned` |
 | `fragments` | List, in order. Empty unless `outcome` is `fragments` |
 | `omitted` | Counts of relevant units left out, by reason: `budget`, `pending` |
+| `truncated` | More records pass the SC-009 floor than the 20 candidates, as `find` reports it |
 
 Each fragment:
 
@@ -55,6 +56,8 @@ Each fragment:
 `max_bytes` bounds the UTF-8 length of the serialized `data` object, metadata included, not only the text. Bytes are used because they need no tokenizer and can be checked by any client.
 
 Units are added in candidate order: first one block per record, then a second block per record, never more than two per record (conflict partners count) and eight in total. A unit that does not fit these limits is skipped, counted in `omitted.budget`, and the next one is tried. A second block is tried only if the first unit of its record was returned. If there are candidates and no unit is returned, the outcome is `none_returned` and `omitted` says why.
+
+`omitted` counts the first and second unit of each candidate that was not returned, including those not tried because eight blocks were already in or because the first unit was left out (the second then counts under the same reason). Third and later blocks are never counted; `cut_before` and `cut_after` show there is more. Records past the 20th are not counted: `truncated` says they exist.
 
 ## Contradictions
 
@@ -114,7 +117,7 @@ Synthetic data, network denied. Each fails before the implementation and passes 
 | C-4 | Withdraw a source, directly and by derivation, settled and unsettled, also after restart and restore | Settled: same answer as a base that never held it, ids aside. Unsettled: nothing of the withdrawn source or of what derives from it appears; the other records cited by a claim left pending follow C-5, so the answer may differ from that base |
 | C-5 | Claim pending recomputation | No unit holding its cited records is returned; counted in `omitted.pending` |
 | C-6 | Change namespace B in any way | Answer in namespace A is byte-identical |
-| C-7 | Stopwords only; terms below the floor; candidates that cannot be returned | The three empty outcomes, no fragment |
+| C-7 | Stopwords only; terms below the floor; candidates that cannot be returned; more than 20 relevant records | The three empty outcomes, no fragment; `truncated` set only in the last case, and `omitted` counts as defined |
 | C-8 | Records holding orders to the assistant, fake JSON and fake field names | They appear only inside `text`, `heading` or `source_ref`; output validates against the closed schema |
 | C-9 | Any call | Database and withdrawal ledger unchanged |
 | C-10 | Same base and input, twice | Byte-identical |
