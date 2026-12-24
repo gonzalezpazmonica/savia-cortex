@@ -301,11 +301,14 @@ export class Store {
 
   // SC-008 A1 (G15): the apply receipt of a proposal, written in the same transaction as its change. It is
   // kept under an operation of its own, so no key given to `observe`, `revoke` or `batch` can collide with it.
-  acceptance(scope: Scope, proposalId: string): Receipt | undefined {
-    const row = this.db.prepare(
-      "SELECT response FROM receipts WHERE principal=? AND namespace=? AND operation='accept' AND request_key=?"
-    ).get(scope.principal, scope.namespace, proposalId);
-    return row === undefined ? undefined : JSON.parse(String(row.response)) as Receipt;
+  // One query for the whole queue: every operation on a proposal store asks for every pending proposal.
+  acceptances(proposals: Array<Scope & {id: string}>): Array<[string, Receipt]> {
+    // The join starts from the asked list, so each one is a primary key lookup.
+    return this.db.prepare(`
+      SELECT r.request_key, r.response FROM json_each(?) AS asked CROSS JOIN receipts AS r
+      ON r.principal=asked.value->>'principal' AND r.namespace=asked.value->>'namespace'
+        AND r.operation='accept' AND r.request_key=asked.value->>'id'
+    `).all(JSON.stringify(proposals)).map(row => [String(row.request_key), JSON.parse(String(row.response)) as Receipt]);
   }
 
   // Applies an accepted proposal once. `check` runs inside the write transaction, before the change and only

@@ -387,10 +387,8 @@ export class ProposalStore {
     if (binding) {
       readMain(String(binding.main_path), this.busyMs, main => {
         const pending = this.db.prepare("SELECT id, principal, namespace FROM proposals WHERE state='PENDING'").all();
-        for (const row of pending) {
-          const receipt = main.acceptance({principal: String(row.principal), namespace: String(row.namespace)}, String(row.id));
-          if (receipt) this.accepted(String(row.id), receipt);
-        }
+        const asked = pending.map(row => ({id: String(row.id), principal: String(row.principal), namespace: String(row.namespace)}));
+        for (const [id, receipt] of main.acceptances(asked)) this.accepted(id, receipt);
         // A missing mark is as much a replaced database as a different one.
         const mark = main.restoreMark() ?? '';
         if (mark === binding.restore_mark) return;
