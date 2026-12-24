@@ -45,6 +45,8 @@
 
 > Update 2026-12-08: the CLI `busy_timeout` is now `BUSY_TIMEOUT_MS` = 10 000 ms (`src/store.ts:22`); the read-only MCP server kept `READ_BUSY_TIMEOUT_MS` = 3 000 ms; since 2026-12-24 (SC-009) it is now 5 000 ms. The `src/store.ts:86` and `busy_timeout 3000` references in T10 and in the TC-4 mutation M6 below describe the report as dated, not the current code.
 
+> Update 2026-12-24: since SC-012, `src/phone.ts` imports `node:http`, `node:https` and `node:net` to listen (off unless started), and `src/phone_page/app.js` asks that same server. The T6, C8 and C9 rows describe the tree as dated.
+
 ## Baseline controls to specify and verify
 
 | # | Control | Status | Code in main | Tests |

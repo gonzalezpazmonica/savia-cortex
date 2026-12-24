@@ -48,7 +48,8 @@ test('B4: killed after the ledger append and before COMMIT, the retirements are 
   // Read the base directly: opening it through the CLI is what a later command does, and changes nothing.
   assert.deepEqual(ws.state(), before);
   for (const id of ws.old) assert.ok(listed(ws, id));
-  assert.deepEqual(ws.active(), ws.old);
+  // Listed: readers hide them until the batch is sent again (SC-014 rule 8).
+  assert.deepEqual(ws.active(), []);
   appliedOnce(ws, false);
 });
 

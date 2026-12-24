@@ -21,5 +21,8 @@ button.item { text-align:left; background:var(--card); color:var(--text); border
 button:disabled { cursor:default; opacity:.7; }
 /* Actions sit at the bottom, after the end of the text, with the two answers well apart. */
 .actions { margin-top:auto; padding-top:1.5rem; display:flex; flex-direction:column; gap:1.5rem; }
+label { display:block; font-weight:600; margin-bottom:1rem; }
+input { display:block; width:100%; min-height:3rem; margin-top:.25rem; padding:.5rem .75rem; font:inherit; font-size:1.2rem; color:var(--text); background:var(--card); border:2px solid var(--line); border-radius:.75rem; }
+.print { font-family:ui-monospace, monospace; font-size:1.5rem; font-weight:700; text-align:center; }
 :focus-visible { outline:3px solid var(--focus); outline-offset:3px; }
 .sr { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }

@@ -338,6 +338,37 @@ Output:
 
 To let Claude Code use the restored copy, point the last path of the server command at `restored.sqlite` and reconnect from `/mcp`.
 
+## When a withdrawn text comes back
+
+A withdrawal leaves a *mark* of the erased text in the ledger, made with a secret key: the file `withdrawal.key` in `~/.local/state/savia-cortex` (or in `CORTEX_STATE_DIR`). Saving the same text again stops, also with other spacing or capitals:
+
+```text
+{"error":"WITHDRAWN_BEFORE","record_ids":["5b0c…"],"detail":"this text was withdrawn before. …"}
+```
+
+Nothing was written. To store it anyway, name every record in `record_ids`:
+
+| Command | How to answer |
+|---|---|
+| `observe`, `batch` | Add `"despite_withdrawal":["5b0c…"]` to the input, or to the item of the batch |
+| `proposals accept` | `--despite-withdrawal 5b0c…` (`proposals show` prints the line to copy) |
+| `restore` | `--keep <record_id>` for each record the refusal names |
+
+Your answer is recorded in the database. A reworded text is not recognised, and neither is a withdrawal made with an earlier version. An assistant using the MCP tools is told nothing about it.
+
+**Carry the key with the ledger.** To restore on another machine, copy `withdrawal.key` to its state directory too (`chmod 600`). Keep it apart from the database and the backups: who has both can test guesses of what you withdrew. If it is missing, unreadable or another one, writes and `restore` fail with `UNAVAILABLE` and `WITHDRAWAL_KEY_…`; nothing is lost, and `detail` says what to do. If the other instance has its own key, add the line of the old one to yours. If the key is lost for good, `--skip-withdrawal-check` writes without the check, one command at a time.
+
+**An older copy of the database** put back beside its ledger does not show the records withdrawn since: a command warns `WITHDRAWN_BY_LEDGER` with their ids. Nothing is erased until you `revoke` them.
+
+### A damaged withdrawal ledger
+
+**Do not delete the damaged line if the database may be an older copy** (one put back from before a withdrawal). That copy does not know what was withdrawn since, so deleting the line serves the withdrawn text again, with no warning.
+
+1. Best: replace the file (`<database>.withdrawn`, or the mirror) with a good copy of the current ledger of the source instance.
+2. Without a good copy, if the line still shows a whole record id: note the id, delete the line and run `revoke` on that id before any other command.
+3. Without a good copy, if the line shows no whole id and the database may be older: keep the line and do not use that database.
+4. Only on a database you know to be current: delete the line and run the command again. Opening the database adds back what it knows, without the mark, so that text is not recognised if it is saved again.
+
 ## Load many notes, or replace a changed document
 
 `batch` adds and withdraws up to 500 items in one step. Either every item applies or none does, and a search sees the state before or after it, never half of it.
@@ -399,7 +430,7 @@ Each proposal file serves one database. If you move or copy the database, start 
 - **No writes through Claude Code.** Started as this guide shows, without `--proposals`, the MCP server only reads: `cortex_status`, `cortex_search`, `cortex_find` and `cortex_get`. Claude Code cannot add, withdraw or propose changes. Use the command-line tool.
 - **No meaning-based search.** `search` returns matching records newest first, at most 50; `find` ranks by shared words only.
 - **No text in search results.** Hits point to records; `cortex_get` returns the text of one.
-- **No network service.** There is no HTTP server. Cortex only runs as a local process started by Claude Code.
+- **No network service in this setup.** The MCP server and the command-line tool open no port: Claude Code starts Cortex as a local process. The phone page is a separate server, parked and off, with made-up data, that only runs if you start it by hand ([on your own computer](phone-demo.md), or [with encryption and pairing](phone-vpn.md) on one private address). It does not open your memory.
 - **Exports have limits.** At most 4,096 records and 8 MiB per export, for the whole namespace. Saving is not stopped by them. Withdrawn records still count. From 80% of either limit, `observe`, a `batch` with observations and `proposals accept` of a new note also write a warning on standard error (`BACKUP_NEAR_LIMIT`, later `BACKUP_OVER_LIMIT`) with `notes_left`, and `printf '{}\n' | npm run --silent cortex -- status <scope.json> <database>` reports the same at any time. `cortex_status` in Claude Code does not report it yet.
 - **Preview only.** Use made-up data. Data formats may change between versions.
 
@@ -420,6 +451,10 @@ The command-line tool prints errors as JSON on standard error, for example `{"er
 | `{"error":"INVALID_BUNDLE"}` | The export file is damaged, edited or from another namespace. | Export again from the original database. |
 | `{"error":"TARGET_NOT_EMPTY"}` | Restore needs an empty database. | Restore to a new file name. |
 | `{"error":"UNAVAILABLE","detail":"WITHDRAWAL_..."}` | `restore` is missing the withdrawal ledger or the watermark, or they do not match. Nothing was restored. | Do what `detail` says. Do not use an older watermark. |
+| `{"error":"UNAVAILABLE","detail":"WITHDRAWAL_LEDGER_UNREADABLE: ..."}` | The withdrawal ledger or its mirror cannot be read or has a damaged line. `search`, `find`, `get`, saving, `export`, withdrawing and `restore` stop. | See [a damaged withdrawal ledger](#a-damaged-withdrawal-ledger). |
+| `{"warning":"WITHDRAWAL_LEDGER_DAMAGED",...}` | A line is damaged, but reads can go on: another whole line says the same, or the line was cut before it named a record, and then an older database may show what it withdrew. | See [a damaged withdrawal ledger](#a-damaged-withdrawal-ledger). |
+| `{"error":"WITHDRAWN_BEFORE",...}` | The text was withdrawn before. Nothing was written. | See [when a withdrawn text comes back](#when-a-withdrawn-text-comes-back). |
+| `{"error":"UNAVAILABLE","detail":"WITHDRAWAL_KEY_..."}` | The key of the withdrawal marks is missing, unreadable or another one. Nothing was written or lost. | Do what `detail` says. |
 | `{"error":"RESTORE_IN_PROGRESS",...}` | A restore of this database is still running. | Retry later, or raise `CORTEX_RESTORE_WAIT_MS`. |
 | `{"error":"LIMIT_EXCEEDED"}` | The input is larger than 8 MiB, or a batch has more than 500 items. Nothing was applied. | Split the input. |
 | `{"error":"LIMIT_EXCEEDED","detail":"export refused: ..."}` | The export would be larger than 8 MiB or have more than 4,096 records. A refused export loses nothing: the database is unchanged. | Keep your last export and follow `detail`. Do not delete the database. Exports over the limit are not supported yet. |
@@ -437,7 +472,7 @@ In Claude Code:
   `{"error":"UNAVAILABLE"}` usually means the database does not exist yet or a path is wrong. Add an observation first (step 4) and use absolute paths. `{"error":"INVALID_INPUT"}` means `scope.json` is not valid. A warning that SQLite is an experimental feature is normal, and so is the line `{"event":"SHUTDOWN","store":"closed"}`. If that is all you see and the command ends, the server command works, and the problem is in the Claude Code settings.
 - **`/mcp` shows pending approval.** Approve the `.mcp.json` server when Claude Code asks, or restart Claude Code in the project.
 - **A tool call fails with invalid arguments (`INVALID_INPUT`).** `cortex_search` accepts only `query` (1 to 1,024 bytes) and `limit` (1 to 50), both required. `cortex_get` accepts only `record_id` (1 to 128 characters of `A-Z a-z 0-9 . _ : -`).
-- **`UNKNOWN_TOOL`.** With the server started as this guide shows, without `--proposals`, only `cortex_status`, `cortex_search` and `cortex_get` exist. Writes go through the command-line tool.
+- **`UNKNOWN_TOOL`.** With the server started as this guide shows, without `--proposals`, only `cortex_status`, `cortex_search`, `cortex_find` and `cortex_get` exist. Writes go through the command-line tool.
 - **`cortex_get` says `NOT_FOUND`.** No record with that id in your namespace. Copy the `record_id` from a search hit.
 - **A tool result says `UNAVAILABLE`.** The database could not be read. Check that the file still exists and that no other program has locked it for long.
 

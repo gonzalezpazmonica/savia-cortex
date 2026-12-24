@@ -80,10 +80,16 @@ export const WITHDRAWN_ROW = 'withdrawn_at IS NOT NULL OR version<>1';
 // the record is withdrawn, or when it belongs to the cut set (derived, at any depth, from a withdrawn
 // source), whether or not the withdrawal has been settled yet. Every read of record text (search, get,
 // export, claim views) goes through here; nothing else decides it. `bind` gives its parameters.
-export function hiddenRow(db: DatabaseSync): {sql: string; bind: (namespace: string) => string[]} {
-  return hasClaims(db) ?
-    {sql: `(${WITHDRAWN_ROW} OR id IN (${DERIVED_FROM_WITHDRAWN}))`, bind: ns => [ns, ns]} :
-    {sql: `(${WITHDRAWN_ROW})`, bind: () => []};
+// `named` adds the ids a ledger names although this database does not hold them as withdrawn (SC-014 rule
+// 8): the database is older than the ledger.
+export function hiddenRow(db: DatabaseSync, named: ReadonlySet<string> = new Set()):
+    {sql: string; bind: (namespace: string) => string[]} {
+  const derived = hasClaims(db);
+  const also = named.size === 0 ? '' : ' OR id IN (SELECT value FROM json_each(?))';
+  const list = named.size === 0 ? [] : [JSON.stringify([...named])];
+  return derived ?
+    {sql: `(${WITHDRAWN_ROW} OR id IN (${DERIVED_FROM_WITHDRAWN})${also})`, bind: ns => [ns, ns, ...list]} :
+    {sql: `(${WITHDRAWN_ROW}${also})`, bind: () => list};
 }
 
 // The ids of one namespace that the rule above hides, in the order the records were written. Its two
@@ -238,15 +244,16 @@ export function groupMembers(db: DatabaseSync, namespace: string, group: string,
 type Source = {record_id: string; source_ref: string; observed_at: string; text: string | null; group: string | null};
 
 // Every view starts from valid sources only (rule 5): a withdrawn source has no text and no id here.
-export function view(db: DatabaseSync, namespace: string, claim: string, which: string) {
+export function view(db: DatabaseSync, namespace: string, claim: string, which: string,
+                     named: ReadonlySet<string> = new Set()) {
   const row = db.prepare('SELECT statement, threshold, state, pending FROM claims WHERE namespace=? AND id=?')
     .get(namespace, claim);
   if (!row) return undefined;
   // Rule 4: until recomputation succeeds the claim is denied and nothing about it is served.
   if (row.pending === 1) return {claim_id: claim, state: 'denied'};
-  const refs = refsOf(db, namespace, claim);
+  const refs = refsOf(db, namespace, claim, new Set([...derivedFromWithdrawn(db, namespace), ...named]));
   const ev = evaluate(refs, Number(row.threshold));
-  const rule = hiddenRow(db);
+  const rule = hiddenRow(db, named);
   const text = db.prepare(`SELECT source_ref, observed_at, CASE WHEN ${rule.sql} THEN NULL ELSE text END AS text
     FROM records WHERE namespace=? AND id=?`);
   const sources = (kind: Ref['kind']): Source[] => refs.filter(r => r.kind === kind && !cut(refs, r)).map(r => {
@@ -259,7 +266,7 @@ export function view(db: DatabaseSync, namespace: string, claim: string, which: 
   const base = {claim_id: claim, state: ev.state};
   // The conclusion is withheld when its text is derived from a source that is withdrawn or cut.
   const derived = db.prepare('SELECT record_id FROM statement_sources WHERE namespace=? AND claim_id=?').all(namespace, claim);
-  const hidden = derived.length > 0 ? derivedFromWithdrawn(db, namespace) : new Set<string>();
+  const hidden = derived.length > 0 ? new Set([...derivedFromWithdrawn(db, namespace), ...named]) : new Set<string>();
   const version = db.prepare('SELECT version FROM records WHERE namespace=? AND id=?');
   const statementCut = derived.some(r => hidden.has(String(r.record_id)) || version.get(namespace, String(r.record_id))?.version !== 1);
   const strip = (s: Source) => ({record_id: s.record_id, source_ref: s.source_ref, observed_at: s.observed_at, group: s.group});

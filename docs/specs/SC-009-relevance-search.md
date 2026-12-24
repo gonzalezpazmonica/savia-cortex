@@ -69,6 +69,8 @@ Spanish and English only; other languages are accepted without any quality claim
 
 Changes to `records` and `claim_refs` and missing tables or triggers are noticed by marks. Edits of the index table leave no mark, so before answering `find` compares the rows of the index with the records, once per state of the file (amendment 2 above). The FTS5 tables `_data`, `_idx` and `_docsize` are not compared: an edit of them from outside that SQLite does not report as corruption can change what matches or the order. The first `find` after another connection commits pays for the comparison: from 0.1 to 0.6 s with 4 000 records and from 3 to over 20 s with 100 000, as measured on a busy machine. A read-only server answers `DEADLINE_EXCEEDED` until the comparison, which resumes where it stopped, is complete; the command line pays it on every `find`.
 
+«Nothing hidden counts» does not hold on a database older than its withdrawal ledger ([SC-014](SC-014-withdrawn-content-seen-again.md)): the text the ledger hides is not returned and does not count for the floor, but it stays in the index and in the word statistics that order the hits until it is revoked.
+
 ## Acceptance
 
 ### Deterministic tests

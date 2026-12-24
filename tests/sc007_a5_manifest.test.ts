@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { appendFileSync, copyFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
@@ -39,6 +39,13 @@ function instance() {
     {idempotency_key: key, source_ref: 'fixture:' + key, observed_at: '2026-01-01T00:00:00Z', text}).record_id as string;
   const revoke = (key: string, id: string) => ok('revoke', {idempotency_key: key, record_id: id, expected_version: 1, reason: 'x'});
   return {dir, db, state, ledger: db + '.withdrawn', run, ok, observe, revoke};
+}
+
+// Since SC-014 (rules 2 and 6) the operator carries the withdrawal key with the ledger: without it a ledger
+// with marks cannot be checked and `restore` fails closed (tests/sc014_s4_restore_key.test.ts).
+function carryKey(fromDir: string, toDir: string) {
+  mkdirSync(join(toDir, 'state'), {recursive: true, mode: 0o700});
+  copyFileSync(join(fromDir, 'state', 'withdrawal.key'), join(toDir, 'state', 'withdrawal.key'));
 }
 
 // Recomputes every hash of a hand-built v2 bundle, so that only the intended defect is left.
@@ -121,6 +128,7 @@ test('A5-4: a v1 bundle restores with a current ledger and watermark, with what 
   from.revoke('r', gone);
   const to = instance();
   copyFileSync(from.ledger, to.ledger);
+  carryKey(from.dir, to.dir);
   assert.deepEqual(to.ok('restore', {...v1, sha256: sha(v1)}, markOf([gone])), {restored: 2});
   const text = new Map(to.ok('export', {}).records.map((r: any) => [r.id, r.text]));
   assert.equal(text.get(gone), null);

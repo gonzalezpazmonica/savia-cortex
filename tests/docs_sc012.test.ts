@@ -141,6 +141,18 @@ test('C4: an unlocked, watched or lost phone is a declared residual risk', () =>
   assert.match(line(residuals(), 'watching'), /coerc/);
 });
 
+test('the VPN guide says what pairing does not protect, and that it is not option B of SC-008', () => {
+  const guide = read('docs/guides/phone-vpn.md').replace(/\s+/g, ' ');
+  const limits = guide.split('## Qué no protege')[1]?.split(' ## ')[0] ?? '';
+  for (const said of [/mismo usuario/, /desbloqueado/, /copia de la sesión/, /no es la opción B de la decisión 2 de SC-008/i,
+    /no abre tu memoria/]) assert.match(limits, said);
+  assert.match(guide, /no pulses «continuar»/i);
+  assert.match(guide, /no se ha probado en un móvil real/i);
+  // What the built code does is not written up as more than the spec grants.
+  assert.match(block(spec, '## The known gap: an assistant with a terminal'), /A paired phone does not close it/);
+  assert.match(read('docs/contracts/receipts/SC-012-pairing-slice.md'), /cycle contract[\s\S]*not (been )?(written|granted)/);
+});
+
 test('the spec does not say assistants cannot propose yet once the MCP proposal tools exist', () => {
   const origin = line(spec, 'Where the proposal of scene 1 comes from');
   assert.match(read('src/mcp_propose.ts'), /cortex_propose_observe/);
@@ -150,7 +162,38 @@ test('the spec does not say assistants cannot propose yet once the MCP proposal 
   assert.match(block(spec, '## The known gap: an assistant with a terminal'), /assistants can already propose/);
 });
 
+// Review r1 of the pairing slice.
+test('the spec does not say the acceptance command is missing once it exists', () => {
+  assert.match(read('src/cli.ts'), /args\[0\] === 'proposals'/);
+  assert.doesNotMatch(line(spec, '**Status:**'), /not yet on the default branch/);
+});
+
+test('the spec says the demo listens on loopback outside the tests too', () => {
+  const address = block(spec, '### The address');
+  assert.doesNotMatch(address, /\. Loopback is accepted only by the tests/);
+  assert.match(address, /With `--dir`, loopback is accepted only by the tests/);
+  assert.match(address, /without `--dir`[^.]*127\.0\.0\.1 only/);
+});
+
+test('the VPN guide does not take an allow rule as a closed port: the firewall state is checked', () => {
+  const step = line(read('docs/guides/phone-vpn.md'), 'ufw allow');
+  assert.match(step, /`sudo ufw status verbose`/);
+  assert.match(step, /Status: active/);
+  assert.match(step, /deny \(incoming\)/);
+});
+
+// A document that is still loading has no title yet: «not the first title» is not «it has finished».
+test('the browser check waits once for what the foreign page concludes, not for its first title to be gone', () => {
+  const script = read('scripts/phone_browser_check.ts');
+  const waits = script.split('\n').filter((l) => /(for|while) \(.*document\.title/.test(l));
+  assert.equal(waits.length, 1, waits.join('\n'));
+  assert.doesNotMatch(waits[0], /[!=]== 'ajena'/);
+  assert.match(waits[0], /!concluded\(/);
+  assert.match(script, /const concluded = .*=== 'no pudo leer' \|\| .*startsWith\('leyó '\)/);
+});
+
 test('the address rule names the demo as the exception to loopback for tests only', () => {
   const address = block(spec, '### The address');
-  assert.match(address, /Loopback is accepted only by the tests and by the \[demo\]\(\.\.\/guides\/phone-demo\.md\)/);
+  assert.match(address, /that \[demo\]\(\.\.\/guides\/phone-demo\.md\), which uses invented data, is the only exception/);
+  assert.equal(address.match(/loopback is accepted/gi)?.length, 1, 'said twice');
 });

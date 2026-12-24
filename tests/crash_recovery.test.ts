@@ -185,7 +185,8 @@ test('revoke killed at COMMIT keeps version 1 and its retry withdraws once', {ti
     row: [row.version, row.text, row.withdrawn_at],
     receipts: receiptsFor(database, main, 'revoke', 'revoke-crash'),
     hits: withStore(database, store => hits(store, main, 'alpha')),
-  }, {row: [1, 'crash fixture alpha', null], receipts: [], hits: [target]});
+    // The ledger already names the record, so readers hide it although nothing was committed (SC-014 rule 8).
+  }, {row: [1, 'crash fixture alpha', null], receipts: [], hits: []});
 
   withStore(database, store => {
     // A failed write on the reopened store must not wedge the retry behind it.

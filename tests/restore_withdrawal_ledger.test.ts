@@ -66,6 +66,9 @@ test('a withdrawal whose COMMIT-time ledger write fails rolls back and keeps the
     mkdirSync(path + '.withdrawn');
     assert.throws(() => store.execute(scope, 'revoke', {
       idempotency_key: 'r', record_id: id, expected_version: 1, reason: 'x'}));
+    // A read cannot tell what an unreadable ledger hides, so it fails closed (SC-014 rule 8).
+    assert.throws(() => store.execute(scope, 'get', {record_id: id}), {code: 'UNAVAILABLE'});
+    rmSync(path + '.withdrawn', {recursive: true});
     const row = store.execute(scope, 'get', {record_id: id}) as Record<string, unknown>;
     assert.equal(row.text, 'rollbackword text');
     assert.equal(row.version, 1);
