@@ -57,6 +57,21 @@ const indexed = (path: string, namespace: string) => sql(path, db =>
   db.prepare(`SELECT r.source_ref AS ref FROM ${tableOf(db, namespace)} i JOIN records r ON r.rowid=i.rowid
     ORDER BY r.source_ref`).all().map(row => String(row.ref)));
 
+// A row no record has, put in the index from outside: a rebuild drops it, a row by row delete keeps it.
+for (const [visible, rebuilds] of [[16, true], [17, false]] as const) {
+  test(`taking one record out of ${visible} ${rebuilds ? 'builds the index again' : 'deletes its row only'}`, t => {
+    const path = temp(t);
+    const {observe, revoke} = writer(t, path);
+    const ids = Array.from({length: visible}, (_, i) => observe(A, `doc:${i}`, `lantern ${i}`));
+    const extra = 999_999;
+    sql(path, db => db.prepare(`INSERT INTO ${tableOf(db, A.namespace)}(rowid, title, body, record_id) VALUES(?,?,?,?)`)
+      .run(extra, 'sentinel', '', 'none'));
+    revoke(A, ids[0]);
+    const kept = sql(path, db => db.prepare(`SELECT 1 FROM ${tableOf(db, A.namespace)} WHERE rowid=?`).get(extra));
+    assert.equal(kept === undefined, rebuilds);
+  });
+}
+
 const CORPUS: Array<[string, string]> = [
   ['doc:harbor', 'Harbor lantern\nThe harbor lantern guides boats at night.'],
   ['doc:pier', 'Pier notes\nA lantern hangs on the pier. Harbor rules apply.'],
