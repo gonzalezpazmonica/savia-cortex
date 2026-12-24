@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { appendFileSync, closeSync, constants, existsSync, fstatSync, mkdirSync, openSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { appendFileSync, closeSync, constants, existsSync, fstatSync, mkdirSync, openSync, readFileSync, realpathSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import * as claims from './claims.ts';
@@ -12,6 +12,9 @@ import { fts5Problem } from './runtime.ts';
 export { CortexError, WithdrawnBefore };
 import type { Budget } from './mcp_budget.ts';
 
+// Says which write is putting lines into the ledgers and how long they were before it (SC-014 rule 8).
+const IN_FLIGHT = '.withdrawing';
+const WRITE_NO_FOLLOW = constants.O_WRONLY | constants.O_TRUNC | constants.O_CREAT | constants.O_NOFOLLOW;
 const APPEND_NO_FOLLOW = constants.O_WRONLY | constants.O_APPEND | constants.O_CREAT | constants.O_NOFOLLOW;
 
 type Dict = Record<string, unknown>;
@@ -25,6 +28,7 @@ type Receipt = { record_id: string; version: number; receipt: string };
 type Entry = {namespace: string; id: string; mark?: string};
 export type StoreWarning = {warning: string; detail?: string; record_ids?: string[]};
 
+const MAX_WARNED_IDS = 100;
 const entryKey = (entry: Entry) => JSON.stringify([entry.namespace, entry.id]);
 type Command = 'observe' | 'search' | 'get' | 'revoke' | 'export' | 'restore' |
   'claim_add' | 'claim_group' | 'claim_view' | 'withdraw' | 'recompute' | 'status';
@@ -310,6 +314,8 @@ export class Store {
   mirrorLinked = false;
   // Ids withdrawn inside the open transaction; written to the side ledger just before COMMIT.
   private pendingWithdrawn: Entry[] = [];
+  private warnedByLedger = false;
+  private announced = false;
   // Records whose text the open transaction erased, for their receipts (SC-014 rule 7).
   private erased: Array<{namespace: string; id: string}> = [];
   // What the command has to tell the operator besides its reply.
@@ -513,6 +519,40 @@ export class Store {
       throw error;
     } finally {
       this.pendingWithdrawn = [];
+      this.settleAnnounced();
+    }
+  }
+
+  // A reader must not take the lines of a write that has not committed yet for those of a database older
+  // than its ledger. Best effort: without this note a reader hides those records a moment early.
+  private announceWrite() {
+    if (this.announced || this.ledgerPaths().length === 0) return;
+    const sizes = this.ledgerPaths().map(file => { try { return statSync(file).size; } catch { return 0; } });
+    try {
+      const fd = openSync(this.path + IN_FLIGHT, WRITE_NO_FOLLOW, 0o600);
+      try { writeFileSync(fd, JSON.stringify({pid: process.pid, sizes})); } finally { closeSync(fd); }
+      this.announced = true;
+    } catch { /* see above */ }
+  }
+
+  private settleAnnounced() {
+    if (!this.announced) return;
+    this.announced = false;
+    try { unlinkSync(this.path + IN_FLIGHT); } catch { /* a note of a dead or finished write is ignored */ }
+  }
+
+  // The sizes the ledgers had before the write in progress, if its process is alive. A process that died
+  // left a write that failed: its lines count.
+  private writeInProgress(): number[] | undefined {
+    try {
+      const {pid, sizes} = object(JSON.parse(readFileSync(this.path + IN_FLIGHT, 'utf8')));
+      if (!Number.isSafeInteger(pid) || (pid as number) <= 0 || !Array.isArray(sizes)) return undefined;
+      try { process.kill(pid as number, 0); } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'EPERM') return undefined;
+      }
+      return sizes.map(Number);
+    } catch {
+      return undefined;
     }
   }
 
@@ -617,6 +657,7 @@ export class Store {
   inBatch<T>(scope: Scope, apply: (steps: BatchSteps) => T): T {
     this.db.exec('PRAGMA cache_spill=OFF');
     const namespace = scope.namespace;
+    this.hiddenByLedger(namespace);
     return this.transaction(() => apply({
       observe: item => this.keyed(...this.observeItem(scope, item)),
       retire: item => this.keyed(...this.revokeItem(scope, item, () => {})),
@@ -781,6 +822,7 @@ export class Store {
     // A ledger restore would refuse takes nothing: the write fails before any file records it.
     const [sibling] = this.ledgerPaths();
     if (sibling !== undefined && existsSync(sibling)) this.strictLedger(sibling);
+    this.announceWrite();
     for (const file of this.ledgerPaths()) {
       try { this.appendLedger(file, this.pendingWithdrawn); } catch (error) {
         if (!this.isMirror(file)) throw error;
@@ -849,6 +891,48 @@ export class Store {
       try { return existsSync(file) && this.readLedger(file, false).some(entry => entry.mark !== undefined); }
       catch { return false; }
     });
+  }
+
+  // SC-014 rule 8: ids the ledger or its mirror names that this database still holds as live: a database put
+  // back from before the withdrawal, or a withdrawal that failed to commit. Reads hide them and nothing is
+  // erased. What the claim rule already hides is left to that rule.
+  private hiddenByLedger(namespace: string): Set<string> {
+    const ids = (entries: Entry[]) => entries.filter(entry => entry.namespace === namespace).map(entry => entry.id);
+    // The ledgers first, the note after: a line of an unfinished write is then always covered by it.
+    const read = this.ledgerPaths().map(file => {
+      try {
+        return existsSync(file) ? this.readLedger(file, false) : [];
+      } catch {
+        if (!this.isMirror(file)) throw gateError('WITHDRAWAL_LEDGER_UNREADABLE');
+        return [];
+      }
+    });
+    let named = new Set(read.flatMap(ids));
+    if (named.size === 0) return named;
+    const liveAmong = (wanted: Set<string>) => this.db.prepare(`SELECT id FROM records WHERE namespace=?
+      AND id IN (SELECT value FROM json_each(?)) AND NOT (${claims.WITHDRAWN_ROW})`)
+      .all(namespace, JSON.stringify([...wanted])).map(row => String(row.id));
+    let live = liveAmong(named);
+    if (live.length === 0) return new Set();
+    const sizes = this.writeInProgress();
+    if (sizes !== undefined) {
+      named = new Set(this.ledgerPaths().flatMap((file, index) => {
+        try { return ids(this.parseLedger(readFileSync(file).subarray(0, sizes[index]).toString('utf8')).entries); }
+        catch { return []; }
+      }));
+      live = live.filter(id => named.has(id));
+      if (live.length === 0) return new Set();
+    }
+    const derived = claims.hasClaims(this.db) ? claims.derivedFromWithdrawn(this.db, namespace) : new Set<string>();
+    const hidden = new Set(live.filter(id => !derived.has(id)));
+    if (hidden.size > 0 && !this.warnedByLedger) {
+      this.warnedByLedger = true;
+      this.warnings.push({warning: 'WITHDRAWN_BY_LEDGER', record_ids: [...hidden].slice(0, MAX_WARNED_IDS),
+        detail: `the withdrawal ledger names ${hidden.size} record(s) that this database still holds, so it is ` +
+          'probably an older copy. They are not shown and nothing was erased. To erase each one, revoke it with ' +
+          'expected_version 1'});
+    }
+    return hidden;
   }
 
   private marksOf(namespace: string) {
@@ -981,7 +1065,7 @@ export class Store {
     const limits = {records, max_records: MAX_BUNDLE_RECORDS, max_bytes: MAX_BUNDLE_BYTES};
     const over: BackupStatus = {state: 'over_limit', ...limits, bytes: null, notes_left: 0};
     if (records > MAX_BUNDLE_RECORDS) return over;
-    const rule = claims.hiddenRow(this.db);
+    const rule = claims.hiddenRow(this.db, this.hiddenByLedger(namespace));
     const rows = this.db.prepare(`
       SELECT id,version,source_ref,observed_at,recorded_at,text,withdrawn_at,${rule.sql} AS hidden
       FROM records WHERE namespace=?
@@ -1032,7 +1116,7 @@ export class Store {
         .get(...(table && fts.indexable(query) ? params : [namespace]), budget.workCap + 1);
       if (Number(examined?.n) > budget.workCap) throw new CortexError('WORK_CAP_EXCEEDED');
     }
-    const rule = claims.hiddenRow(this.db);
+    const rule = claims.hiddenRow(this.db, this.hiddenByLedger(namespace));
     // With candidates the rows are reached by rowid: `+` keeps SQLite from walking the whole
     // namespace through the primary key and testing each row against the candidates.
     const rows = this.db.prepare(`
@@ -1053,7 +1137,7 @@ export class Store {
       const record_id = bounded(ref.record_id, 128);
       const row = this.db.prepare('SELECT version FROM records WHERE namespace=? AND id=?').get(namespace, record_id);
       if (!row) throw new CortexError('NOT_FOUND');
-      if (row.version !== 1) throw new CortexError('ALREADY_REVOKED');
+      if (row.version !== 1 || this.hiddenByLedger(namespace).has(record_id)) throw new CortexError('ALREADY_REVOKED');
       return {
         record_id, kind,
         group_id: ref.group === undefined ? null : bounded(ref.group, 128),
@@ -1077,7 +1161,7 @@ export class Store {
         const id = bounded(data.claim_id, 128);
         const which = bounded(data.view, 32);
         if (!['status', 'context', 'explanation', 'citations'].includes(which)) throw new CortexError('INVALID_INPUT');
-        const served = claims.hasClaims(this.db) ? claims.view(this.db, namespace, id, which) : undefined;
+        const served = claims.hasClaims(this.db) ? claims.view(this.db, namespace, id, which, this.hiddenByLedger(namespace)) : undefined;
         if (!served) throw new CortexError('NOT_FOUND');
         return served;
       }
@@ -1109,6 +1193,7 @@ export class Store {
           const fold = (value: string) => value.normalize('NFC').trim().toLowerCase();
           const wanted = fold(statement);
           const hidden = claims.hasClaims(this.db) ? claims.derivedFromWithdrawn(this.db, namespace) : new Set<string>();
+          // A record the ledger alone hides still counts: a statement that repeats it is withheld.
           for (const row of this.db.prepare('SELECT id, text FROM records WHERE namespace=? AND version=1').iterate(namespace)) {
             if (!hidden.has(String(row.id)) && fold(String(row.text)) === wanted) derived.add(String(row.id));
           }
@@ -1197,6 +1282,8 @@ export class Store {
       throw new CortexError('UNAUTHORIZED');
     }
     const namespace = scope.namespace;
+    // A command on a database older than its ledger says so, whatever it does.
+    if (operation !== 'restore') this.hiddenByLedger(namespace);
     switch (operation) {
       case 'observe':
         return this.write(...this.observeItem(scope, observeFields(data)));
@@ -1210,7 +1297,7 @@ export class Store {
         // The ACL is the query: the row is selected by (namespace, id), so a row of another namespace is never read
         // and an absent id and a foreign id are the same empty result and the same error.
         const id = bounded(data.record_id, 128);
-        const rule = claims.hiddenRow(this.db);
+        const rule = claims.hiddenRow(this.db, this.hiddenByLedger(namespace));
         const row = this.db.prepare(`
           SELECT id,version,source_ref,observed_at,recorded_at,text,withdrawn_at,${rule.sql} AS hidden
           FROM records WHERE namespace=? AND id=?
@@ -1228,7 +1315,7 @@ export class Store {
       case 'export': {
         const records: RecordRow[] = [];
         let bytes = 0;
-        const rule = claims.hiddenRow(this.db);
+        const rule = claims.hiddenRow(this.db, this.hiddenByLedger(namespace));
         const rows = this.db.prepare(`
           SELECT id,version,source_ref,observed_at,recorded_at,text,withdrawn_at,${rule.sql} AS hidden
           FROM records WHERE namespace=? ORDER BY id LIMIT ?

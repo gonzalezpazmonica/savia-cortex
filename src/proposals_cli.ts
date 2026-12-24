@@ -81,7 +81,10 @@ function run(args: Args): number {
       const target = (id: unknown) => {
         try {
           const record = main.execute(scope, 'get', {record_id: id}) as {version: number; text: string | null; source_ref: string};
-          return {...record, dependents: main.dependents(scope.namespace, String(id))};
+          // Hidden by the ledger alone (SC-014 rule 8): still live here, so accepting would erase it.
+          const byLedger = main.warnings.some(warning => warning.warning === 'WITHDRAWN_BY_LEDGER' &&
+            warning.record_ids?.includes(String(id)));
+          return {...record, ...(byLedger ? {version: 1} : {}), dependents: main.dependents(scope.namespace, String(id))};
         } catch (error) {
           if (error instanceof CortexError && error.code === 'NOT_FOUND') return undefined;
           throw error;

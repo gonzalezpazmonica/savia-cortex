@@ -277,14 +277,14 @@ test('old copy: an old withdrawal ledger is completed again from the database', 
   assert.ok(readFileSync(w.db + '.withdrawn', 'utf8').includes(second));
 });
 
-test('OPEN, old copy: an old database brings withdrawn text back to readers, with its ledger beside it (SC-014)', t => {
+test('old copy: an old database beside its ledger does not bring withdrawn text back to readers (SC-014)', t => {
   const w = workspace(t);
   const id = ok(w, 'observe', observation('a', 'withdrawn-marker')).record_id;
   copyFileSync(w.db, join(w.dir, 'old'));
   ok(w, 'revoke', revocation('r', id));
   copyFileSync(join(w.dir, 'old'), w.db);
   assert.ok(readFileSync(w.db + '.withdrawn', 'utf8').includes(id));
-  assert.equal(found(w, 'withdrawn-marker'), 1);
+  assert.equal(found(w, 'withdrawn-marker'), 0);
 });
 
 test('OPEN, old copy: an old ledger and watermark that agree restore text withdrawn since (SC-014)', t => {
