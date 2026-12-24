@@ -1,17 +1,21 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { appendFileSync, closeSync, constants, existsSync, fstatSync, mkdirSync, openSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { appendFileSync, closeSync, constants, existsSync, fstatSync, mkdirSync, openSync, readFileSync, realpathSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import * as claims from './claims.ts';
 import * as fts from './fts.ts';
-import { CortexError } from './errors.ts';
+import { createKeyring, keyedHash, MARK, markOf, readKeyring, stateDir } from './marks.ts';
+import { CortexError, WithdrawnBefore } from './errors.ts';
 import { acquireRestoreLock, READ_RESTORE_WAIT_MS, RESTORE_WAIT_MS, type RestoreLock, waitForRestore } from './restore_lock.ts';
 import { fts5Problem } from './runtime.ts';
 
-export { CortexError };
+export { CortexError, WithdrawnBefore };
 import type { Budget } from './mcp_budget.ts';
 
+// Says which write is putting lines into the ledgers and how long they were before it (SC-014 rule 8).
+const IN_FLIGHT = '.withdrawing';
+const WRITE_NO_FOLLOW = constants.O_WRONLY | constants.O_TRUNC | constants.O_CREAT | constants.O_NOFOLLOW;
 const APPEND_NO_FOLLOW = constants.O_WRONLY | constants.O_APPEND | constants.O_CREAT | constants.O_NOFOLLOW;
 
 type Dict = Record<string, unknown>;
@@ -21,6 +25,12 @@ type RecordRow = {
   recorded_at: string; text: string | null; withdrawn_at: string | null;
 };
 type Receipt = { record_id: string; version: number; receipt: string };
+// One line of the withdrawal ledger. `mark` (SC-014) recognises the erased text; older lines have none.
+type Entry = {namespace: string; id: string; mark?: string};
+export type StoreWarning = {warning: string; detail?: string; record_ids?: string[]};
+
+const MAX_WARNED_IDS = 100;
+const entryKey = (entry: Entry) => JSON.stringify([entry.namespace, entry.id]);
 type Command = 'observe' | 'search' | 'get' | 'revoke' | 'export' | 'restore' |
   'claim_add' | 'claim_group' | 'claim_view' | 'withdraw' | 'recompute' | 'status';
 const MAX_BUNDLE_RECORDS = 4096;
@@ -148,6 +158,25 @@ function gateError(code: keyof typeof RECOVERY): CortexError {
   return new CortexError('UNAVAILABLE', `${code}: ${RECOVERY[code]}`);
 }
 
+// SC-014 rule 6: what happened to the key, that nothing was lost, and what to do. No path, no text.
+const WHERE = 'withdrawal.key in the state directory (CORTEX_STATE_DIR, else ~/.local/state/savia-cortex)';
+const SKIP = ' To write without the check, only for one command, add --skip-withdrawal-check';
+const KEY_PROBLEMS = {
+  WITHDRAWAL_KEY_MISSING: `the withdrawal ledger holds marks of withdrawn text and there is no ${WHERE}. ` +
+    'Nothing was written and nothing was lost: notes and withdrawals are as they were. Copy the key file of the ' +
+    'instance that withdrew them to that place (owner only, chmod 600) and run the command again.' + SKIP,
+  WITHDRAWAL_KEY_UNREADABLE: `${WHERE} cannot be used: it is open to others, is not a file of 64 hex digits per ` +
+    'line or cannot be read. Nothing was written and nothing was lost. Repair it (chmod 600, or put back a good ' +
+    'copy) and run the command again.' + SKIP,
+  WITHDRAWAL_KEY_CHANGED: `${WHERE} did not make some marks of this ledger: it was replaced, or the ledger comes ` +
+    'from another instance. Nothing was written and nothing was lost. Append the line of the other key to that ' +
+    'file, keeping the lines it has, and run the command again.' + SKIP,
+} as const;
+
+function keyError(code: keyof typeof KEY_PROBLEMS): CortexError {
+  return new CortexError('UNAVAILABLE', `${code}: ${KEY_PROBLEMS[code]}`);
+}
+
 // The export refusal. It names counts only, never note text or paths.
 function exportLimit(records: number): CortexError {
   const cause = records > MAX_BUNDLE_RECORDS ?
@@ -206,7 +235,17 @@ function validateRecord(value: unknown): RecordRow {
 // The fields of one `observe` and one `revoke`, checked in this order. A batch item (SC-010) takes the same.
 export function observeFields(data: Dict) {
   return {source_ref: bounded(data.source_ref, 1024), observed_at: timestamp(data.observed_at),
-    text: bounded(data.text, 65536), idempotency_key: bounded(data.idempotency_key, 256)};
+    text: bounded(data.text, 65536), idempotency_key: bounded(data.idempotency_key, 256),
+    despite: despiteFrom(data.despite_withdrawal)};
+}
+
+// SC-014 rule 4: the express answer, the identifiers of the withdrawn records that held the same text. It
+// is not part of the payload: a replay is the same write with or without it.
+export const MAX_DESPITE = 1024;
+export function despiteFrom(value: unknown): string[] {
+  if (value === undefined) return [];
+  if (!Array.isArray(value) || value.length < 1 || value.length > MAX_DESPITE) throw new CortexError('INVALID_INPUT');
+  return value.map(id => bounded(id, 128));
 }
 
 export function revokeFields(data: Dict) {
@@ -252,6 +291,12 @@ export type StoreOptions = {
   restoreWaitMs?: number;
   // Test seam: called inside a restore while the lock is held and its transaction is open.
   pauseWhileLocked?: () => void;
+  // SC-014 rule 6: the operator states by name that this command does not check for withdrawn text.
+  skipWithdrawalCheck?: boolean;
+  // SC-014: the records a `restore` keeps although their text was withdrawn under another identifier.
+  keep?: string[];
+  // Test seam (SC-014 criterion 10): a ledger file is being parsed.
+  onLedgerParse?: (file: string) => void;
   // Test seams of the SC-007 A1 slice. `afterWithdrawalRecorded` runs between the committed
   // withdrawal and its recomputation: a throw there is a deterministic interruption.
   afterWithdrawalRecorded?: () => void;
@@ -269,7 +314,17 @@ export class Store {
   // Set when a write to the mirror was refused because the mirror is a link.
   mirrorLinked = false;
   // Ids withdrawn inside the open transaction; written to the side ledger just before COMMIT.
-  private pendingWithdrawn: Array<{namespace: string; id: string}> = [];
+  private pendingWithdrawn: Entry[] = [];
+  private warnedByLedger = false;
+  private announced = false;
+  // Records whose text the open transaction erased, for their receipts (SC-014 rule 7).
+  private erased: Array<{namespace: string; id: string}> = [];
+  // What the command has to tell the operator besides its reply.
+  readonly warnings: StoreWarning[] = [];
+  // Parsed ledger files, kept while the file does not change: a command parses each one once.
+  private readonly parsed = new Map<string, {stamp: string; entries: Entry[]; damaged: boolean}>();
+  // The marks of one namespace in both ledgers, for the open transaction.
+  private marks?: {namespace: string; byMark: Map<string, Set<string>>; keyIds: Set<string>};
   private readonly options: StoreOptions;
   // The ledger files that were on disk before this store opened the database (SC-007 A5 rule 10).
   private readonly ledgersBefore: string[];
@@ -300,6 +355,8 @@ export class Store {
       throw error;
     }
     this.db.exec(`PRAGMA busy_timeout = ${Math.trunc(busyTimeoutMs)}`);
+    // SC-014: what a withdrawal replaces must not linger in freed pages of the file.
+    if (!readOnly) this.db.exec('PRAGMA secure_delete = ON');
     try {
       fts.assertFts5(this.db, cause => new CortexError('UNAVAILABLE', undefined, cause));
       if (readOnly) {
@@ -325,7 +382,23 @@ export class Store {
         payload_hash TEXT NOT NULL, response TEXT NOT NULL,
         PRIMARY KEY(principal, namespace, operation, request_key)
       ) STRICT;
+      -- SC-014: the receipts that hold a hash of the text of one record, found when it is withdrawn.
+      CREATE INDEX IF NOT EXISTS receipts_record ON receipts(namespace, json_extract(response,'$.record_id'))
+        WHERE operation IN ('observe','accept');
+      -- SC-014 rule 9: how each proposal ended, so that an older proposal store cannot offer it again. It holds
+      -- no text and no hash of it.
+      CREATE TABLE IF NOT EXISTS proposal_outcomes (
+        principal TEXT NOT NULL, namespace TEXT NOT NULL, proposal_id TEXT NOT NULL,
+        state TEXT NOT NULL CHECK (state IN ('REJECTED','FAILED')), failure_code TEXT, recorded_at TEXT NOT NULL,
+        PRIMARY KEY(principal, namespace, proposal_id)
+      ) STRICT;
       CREATE TABLE IF NOT EXISTS cortex_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;
+      -- SC-014: every express answer to "this text was withdrawn", and every check skipped by name.
+      CREATE TABLE IF NOT EXISTS withdrawal_overrides (
+        namespace TEXT NOT NULL, record_id TEXT NOT NULL, withdrawn_id TEXT NOT NULL,
+        operation TEXT NOT NULL, answer TEXT NOT NULL, recorded_at TEXT NOT NULL,
+        PRIMARY KEY(namespace, record_id, withdrawn_id)
+      ) STRICT;
       ${claims.SCHEMA}
     `);
     try {
@@ -374,12 +447,49 @@ export class Store {
     `).all(JSON.stringify(proposals)).map(row => [String(row.request_key), JSON.parse(String(row.response)) as Receipt]);
   }
 
+  // SC-014 rule 5, for the local acceptance command only: the withdrawn records that held this text, and
+  // when (null when this database does not say). Fails closed without the key, as a write would.
+  withdrawnBefore(namespace: string, text: string): Array<{record_id: string; withdrawn_at: string | null}> {
+    this.marks = undefined;
+    const when = this.db.prepare('SELECT withdrawn_at FROM records WHERE namespace=? AND id=?');
+    return this.matching(namespace, text).map(id => {
+      const at = when.get(namespace, id)?.withdrawn_at;
+      return {record_id: id, withdrawn_at: typeof at === 'string' ? at : null};
+    });
+  }
+
+  // The express answers recorded in this database (SC-014 rule 4).
+  answers(namespace: string): Array<{record_id: string; withdrawn_id: string; operation: string; answer: string; recorded_at: string}> {
+    return this.db.prepare(`SELECT record_id, withdrawn_id, operation, answer, recorded_at FROM withdrawal_overrides
+      WHERE namespace=? ORDER BY rowid`).all(namespace) as ReturnType<Store['answers']>;
+  }
+
+  // SC-014 rule 9. The first outcome recorded stands.
+  recordOutcome(scope: Scope, proposalId: string, state: 'REJECTED' | 'FAILED', failureCode: string | null): void {
+    this.transaction(() => {
+      this.db.prepare('INSERT OR IGNORE INTO proposal_outcomes VALUES(?,?,?,?,?,?)')
+        .run(scope.principal, scope.namespace, proposalId, state, failureCode, new Date().toISOString());
+    });
+  }
+
+  // The recorded outcomes of the asked proposals; none in a database written before the table existed.
+  outcomes(proposals: Array<Scope & {id: string}>): Array<{id: string; state: string; failure_code: string | null}> {
+    if (!this.db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='proposal_outcomes'").get()) return [];
+    return this.db.prepare(`
+      SELECT o.proposal_id AS id, o.state, o.failure_code FROM json_each(?) AS asked CROSS JOIN proposal_outcomes AS o
+      ON o.principal=asked.value->>'principal' AND o.namespace=asked.value->>'namespace'
+        AND o.proposal_id=asked.value->>'id'
+    `).all(JSON.stringify(proposals)) as ReturnType<Store['outcomes']>;
+  }
+
   // Applies an accepted proposal once. `check` runs inside the write transaction, before the change and only
   // when it has not been applied yet: what it throws leaves the database as it was.
-  acceptProposal(scope: Scope, proposalId: string, payload: Record<string, unknown>, check: (mark: string | undefined) => void) {
+  acceptProposal(scope: Scope, proposalId: string, payload: Record<string, unknown>, check: (mark: string | undefined) => void,
+                 despite: string[] = []) {
     const provenance = object(payload.provenance);
     const change = payload.operation === 'observe' ?
-      this.observeItem(scope, observeFields({...provenance, text: payload.text, idempotency_key: proposalId}))[4] :
+      this.observeItem(scope, observeFields({...provenance, text: payload.text, idempotency_key: proposalId,
+        ...(despite.length > 0 ? {despite_withdrawal: despite} : {})}), 'accept')[4] :
       this.revokeItem(scope, revokeFields({...payload, idempotency_key: proposalId}),
         () => this.settleDerived(scope.namespace))[4];
     return this.write(scope, 'accept', proposalId, payload, () => { check(this.restoreMark()); return change(); });
@@ -440,8 +550,11 @@ export class Store {
     if (!this.lock && !this.restoring) waitForRestore(this.path, this.waitMs);
     this.db.exec('BEGIN IMMEDIATE');
     this.pendingWithdrawn = [];
+    this.marks = undefined;
+    this.erased = [];
     try {
       const value = apply();
+      this.keyReceipts();
       this.recordWithdrawn();
       this.pendingWithdrawn = [];
       this.db.exec('COMMIT');
@@ -451,6 +564,40 @@ export class Store {
       throw error;
     } finally {
       this.pendingWithdrawn = [];
+      this.settleAnnounced();
+    }
+  }
+
+  // A reader must not take the lines of a write that has not committed yet for those of a database older
+  // than its ledger. Best effort: without this note a reader hides those records a moment early.
+  private announceWrite() {
+    if (this.announced || this.ledgerPaths().length === 0) return;
+    const sizes = this.ledgerPaths().map(file => { try { return statSync(file).size; } catch { return 0; } });
+    try {
+      const fd = openSync(this.path + IN_FLIGHT, WRITE_NO_FOLLOW, 0o600);
+      try { writeFileSync(fd, JSON.stringify({pid: process.pid, sizes})); } finally { closeSync(fd); }
+      this.announced = true;
+    } catch { /* see above */ }
+  }
+
+  private settleAnnounced() {
+    if (!this.announced) return;
+    this.announced = false;
+    try { unlinkSync(this.path + IN_FLIGHT); } catch { /* a note of a dead or finished write is ignored */ }
+  }
+
+  // The sizes the ledgers had before the write in progress, if its process is alive. A process that died
+  // left a write that failed: its lines count.
+  private writeInProgress(): number[] | undefined {
+    try {
+      const {pid, sizes} = object(JSON.parse(readFileSync(this.path + IN_FLIGHT, 'utf8')));
+      if (!Number.isSafeInteger(pid) || (pid as number) <= 0 || !Array.isArray(sizes)) return undefined;
+      try { process.kill(pid as number, 0); } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'EPERM') return undefined;
+      }
+      return sizes.map(Number);
+    } catch {
+      return undefined;
     }
   }
 
@@ -462,7 +609,7 @@ export class Store {
       'SELECT payload_hash, response FROM receipts WHERE principal=? AND namespace=? AND operation=? AND request_key=?'
     ).get(...identity);
     if (existing) {
-      if (existing.payload_hash !== hash) throw new CortexError('CONFLICT');
+      if (!this.samePayload(String(existing.payload_hash), hash)) throw new CortexError('CONFLICT');
       return {receipt: JSON.parse(String(existing.response)) as Receipt, replayed: true};
     }
     const receipt = apply();
@@ -470,6 +617,39 @@ export class Store {
       ...identity, hash, JSON.stringify(receipt)
     );
     return {receipt, replayed: false};
+  }
+
+  private samePayload(stored: string, hash: string): boolean {
+    if (!stored.startsWith('h:')) return stored === hash;
+    const keyId = stored.split(':')[1];
+    const ring = readKeyring();
+    if (ring.status === 'absent') throw keyError('WITHDRAWAL_KEY_MISSING');
+    if (ring.status === 'unreadable') throw keyError('WITHDRAWAL_KEY_UNREADABLE');
+    const key = ring.keys.get(keyId);
+    if (key === undefined) throw keyError('WITHDRAWAL_KEY_CHANGED');
+    return keyedHash(keyId, key, hash) === stored;
+  }
+
+  // SC-014 rule 7, in the transaction that erases: the `observe` receipt of each erased record, and that of
+  // the proposal that saved it (version 1: it created the record), keep the keyed form of their hash. Without
+  // a key they stay as they were, and `entry` has already said that no mark was left.
+  private keyReceipts() {
+    if (this.erased.length === 0) return;
+    const ring = readKeyring();
+    if (ring.status !== 'ok') return;
+    const key = ring.keys.get(ring.current)!;
+    const find = this.db.prepare(`SELECT rowid, payload_hash FROM receipts WHERE operation IN ('observe','accept')
+      AND namespace=? AND json_extract(response,'$.record_id') IN (SELECT value FROM json_each(?))
+      AND json_extract(response,'$.version')=1`);
+    const update = this.db.prepare('UPDATE receipts SET payload_hash=? WHERE rowid=?');
+    for (const namespace of new Set(this.erased.map(entry => entry.namespace))) {
+      const ids = this.erased.filter(entry => entry.namespace === namespace).map(entry => entry.id);
+      for (const row of find.all(namespace, JSON.stringify(ids))) {
+        const stored = String(row.payload_hash);
+        if (!stored.startsWith('h:')) update.run(keyedHash(ring.current, key, stored), row.rowid as number);
+      }
+    }
+    this.erased = [];
   }
 
   private write(scope: Scope, operation: string, key: string, payload: unknown, apply: () => Receipt,
@@ -487,8 +667,10 @@ export class Store {
     this.pendingWithdrawn = [];
   }
 
-  private observeItem(scope: Scope, {source_ref, observed_at, text, idempotency_key}: ReturnType<typeof observeFields>) {
+  private observeItem(scope: Scope, item: ReturnType<typeof observeFields>, operation = 'observe') {
+    const {source_ref, observed_at, text, idempotency_key, despite} = item;
     return [scope, 'observe', idempotency_key, [source_ref, observed_at, text], () => {
+      const answer = this.checkWithdrawn(scope.namespace, text, despite);
       const id = randomUUID();
       const table = fts.ensureIndex(this.db, scope.namespace);
       const rowid = this.insert(scope.namespace, {
@@ -496,6 +678,7 @@ export class Store {
         recorded_at: new Date().toISOString(), withdrawn_at: null
       });
       fts.indexRecord(this.db, table, rowid, text);
+      this.recordAnswer(scope.namespace, id, operation, answer);
       return {record_id: id, version: 1, receipt: randomUUID()};
     }] as const;
   }
@@ -519,6 +702,7 @@ export class Store {
   inBatch<T>(scope: Scope, apply: (steps: BatchSteps) => T): T {
     this.db.exec('PRAGMA cache_spill=OFF');
     const namespace = scope.namespace;
+    this.hiddenByLedger(namespace);
     return this.transaction(() => apply({
       observe: item => this.keyed(...this.observeItem(scope, item)),
       retire: item => this.keyed(...this.revokeItem(scope, item, () => {})),
@@ -557,16 +741,12 @@ export class Store {
   // no location, so no ledger, and cannot be a restore target.
   private ledgerPaths(): string[] {
     if (this.path === '' || this.path === ':memory:') return [];
-    // XDG spec: a relative XDG_STATE_HOME is invalid and must be ignored.
-    const xdg = process.env.XDG_STATE_HOME;
-    const base = xdg && isAbsolute(xdg) ? xdg : join(homedir(), '.local', 'state');
-    const state = process.env.CORTEX_STATE_DIR || join(base, 'savia-cortex');
     let real = resolve(this.path);
     try { real = realpathSync(real); } catch {
       try { real = join(realpathSync(dirname(real)), basename(real)); } catch { /* keep the resolved path */ }
     }
     const key = createHash('sha256').update(real).digest('hex');
-    return [this.path + '.withdrawn', join(state, 'withdrawn', key + '.jsonl')];
+    return [this.path + '.withdrawn', join(stateDir(), 'withdrawn', key + '.jsonl')];
   }
 
   // The sibling ledger (first) is required; the state-dir mirror (second) is best effort: without a
@@ -574,28 +754,47 @@ export class Store {
   // losing the base and its sibling ledger together is absent.
   private isMirror(file: string) { return file !== this.path + '.withdrawn'; }
 
-  private readLedger(file: string, strict: boolean): Array<{namespace: string; id: string}> {
-    const out: Array<{namespace: string; id: string}> = [];
-    let content: string;
-    try { content = readFileSync(file, 'utf8'); } catch (error) {
+  private readLedger(file: string, strict: boolean): Entry[] {
+    let stamp: string;
+    let cached = this.parsed.get(file);
+    try {
+      const {ino, size, mtimeNs, ctimeNs} = statSync(file, {bigint: true});
+      stamp = `${ino}:${size}:${mtimeNs}:${ctimeNs}`;
+      if (cached?.stamp !== stamp) cached = undefined;
+      if (cached === undefined) {
+        this.options.onLedgerParse?.(file);
+        cached = {stamp, ...this.parseLedger(readFileSync(file, 'utf8'))};
+        this.parsed.set(file, cached);
+      }
+    } catch (error) {
       // Strict readers (restore) fail closed with the contract's error, not a raw EACCES/EISDIR.
       if (strict) throw new CortexError('UNAVAILABLE');
       throw error;
     }
+    if (strict && cached.damaged) throw new CortexError('UNAVAILABLE');
+    return cached.entries;
+  }
+
+  // The lines that can be read, and whether any could not be read whole.
+  private parseLedger(content: string): {entries: Entry[]; damaged: boolean} {
+    const entries: Entry[] = [];
+    let damaged = false;
     for (const line of content.split('\n')) {
       if (!line) continue;
       try {
-        const {namespace, id} = object(JSON.parse(line));
-        if (typeof namespace === 'string' && typeof id === 'string') out.push({namespace, id});
-        else if (strict) throw new CortexError('UNAVAILABLE');
-      } catch (error) {
-        if (strict) throw error instanceof CortexError ? error : new CortexError('UNAVAILABLE');
+        const {namespace, id, mark} = object(JSON.parse(line));
+        const marked = typeof mark === 'string' && MARK.test(mark);
+        if (mark !== undefined && !marked) damaged = true;
+        if (typeof namespace === 'string' && typeof id === 'string') entries.push({namespace, id, ...(marked ? {mark} : {})});
+        else damaged = true;
+      } catch {
+        damaged = true;
       }
     }
-    return out;
+    return {entries, damaged};
   }
 
-  private appendLedger(file: string, entries: Array<{namespace: string; id: string}>) {
+  private appendLedger(file: string, entries: Entry[]) {
     mkdirSync(join(file, '..'), {recursive: true, mode: 0o700});
     const text = entries.map(entry => JSON.stringify(entry) + '\n').join('');
     // A last line that lost its line feed would swallow the first entry appended to it.
@@ -624,27 +823,36 @@ export class Store {
   private syncLedgers() {
     const files = this.ledgerPaths();
     if (files.length === 0) return;
-    const known = new Map<string, {namespace: string; id: string}>();
-    const key = (e: {namespace: string; id: string}) => JSON.stringify([e.namespace, e.id]);
+    // Each id once, with its mark if any file has it.
+    const known = new Map<string, Entry>();
+    const learn = (entry: Entry) => {
+      if (entry.mark !== undefined || !known.has(entryKey(entry))) known.set(entryKey(entry), entry);
+    };
+    // Per file: the ids it holds, and whether it holds their mark.
     const per = files.map(file => {
-      const have = new Set<string>();
+      const have = new Map<string, boolean>();
       try {
-        if (existsSync(file)) for (const e of this.readLedger(file, false)) { have.add(key(e)); known.set(key(e), e); }
+        if (existsSync(file)) {
+          for (const entry of this.readLedger(file, false)) {
+            have.set(entryKey(entry), have.get(entryKey(entry)) === true || entry.mark !== undefined);
+            learn(entry);
+          }
+        }
       } catch (error) { if (!this.isMirror(file)) throw error; }
       return have;
     });
     // SC-007 A5 rule 12: every record reads hide, also what derives from a withdrawn source and
     // has not been settled yet.
     for (const r of this.db.prepare(`SELECT namespace, id FROM records WHERE ${claims.WITHDRAWN_ROW}`).all()) {
-      const e = {namespace: String(r.namespace), id: String(r.id)};
-      known.set(key(e), e);
+      learn({namespace: String(r.namespace), id: String(r.id)});
     }
     for (const r of this.db.prepare('SELECT DISTINCT namespace FROM claim_refs WHERE derived_from IS NOT NULL').all()) {
       const namespace = String(r.namespace);
-      for (const id of claims.derivedFromWithdrawn(this.db, namespace)) known.set(key({namespace, id}), {namespace, id});
+      for (const id of claims.derivedFromWithdrawn(this.db, namespace)) learn({namespace, id});
     }
     files.forEach((file, i) => {
-      const missing = [...known].filter(([k]) => !per[i].has(k)).map(([, e]) => e);
+      const missing = [...known].filter(([key, entry]) =>
+        !per[i].has(key) || (entry.mark !== undefined && !per[i].get(key))).map(([, entry]) => entry);
       // The mirror is only created once something was withdrawn; the sibling ledger always exists.
       if (missing.length === 0 && (existsSync(file) || this.isMirror(file))) return;
       try { this.appendLedger(file, missing); } catch (error) {
@@ -659,6 +867,7 @@ export class Store {
     // A ledger restore would refuse takes nothing: the write fails before any file records it.
     const [sibling] = this.ledgerPaths();
     if (sibling !== undefined && existsSync(sibling)) this.strictLedger(sibling);
+    this.announceWrite();
     for (const file of this.ledgerPaths()) {
       try { this.appendLedger(file, this.pendingWithdrawn); } catch (error) {
         if (!this.isMirror(file)) throw error;
@@ -678,7 +887,7 @@ export class Store {
   }
 
   // The entries of one ledger file; a file that cannot be read whole fails.
-  private strictLedger(file: string): Array<{namespace: string; id: string}> {
+  private strictLedger(file: string): Entry[] {
     try {
       return this.readLedger(file, true);
     } catch {
@@ -718,7 +927,140 @@ export class Store {
     const held = new Set(existsSync(sibling) ?
       this.readLedger(sibling, false).filter(entry => entry.namespace === namespace).map(entry => entry.id) : []);
     for (const entry of this.pendingWithdrawn) if (entry.namespace === namespace) held.add(entry.id);
-    for (const id of hidden) if (!held.has(id)) this.pendingWithdrawn.push({namespace, id});
+    for (const id of hidden) if (!held.has(id)) this.pendingWithdrawn.push(this.entry(namespace, id));
+  }
+
+  // Whether any line of either ledger carries a mark: then a key has existed and is not made anew.
+  private ledgersHoldMarks(): boolean {
+    return this.ledgerPaths().some(file => {
+      try { return existsSync(file) && this.readLedger(file, false).some(entry => entry.mark !== undefined); }
+      catch { return false; }
+    });
+  }
+
+  // SC-014 rule 8: ids the ledger or its mirror names that this database still holds as live: a database put
+  // back from before the withdrawal, or a withdrawal that failed to commit. Reads hide them and nothing is
+  // erased. What the claim rule already hides is left to that rule.
+  private hiddenByLedger(namespace: string): Set<string> {
+    const ids = (entries: Entry[]) => entries.filter(entry => entry.namespace === namespace).map(entry => entry.id);
+    // The ledgers first, the note after: a line of an unfinished write is then always covered by it.
+    const read = this.ledgerPaths().map(file => {
+      try {
+        return existsSync(file) ? this.readLedger(file, false) : [];
+      } catch {
+        if (!this.isMirror(file)) throw gateError('WITHDRAWAL_LEDGER_UNREADABLE');
+        return [];
+      }
+    });
+    let named = new Set(read.flatMap(ids));
+    if (named.size === 0) return named;
+    const liveAmong = (wanted: Set<string>) => this.db.prepare(`SELECT id FROM records WHERE namespace=?
+      AND id IN (SELECT value FROM json_each(?)) AND NOT (${claims.WITHDRAWN_ROW})`)
+      .all(namespace, JSON.stringify([...wanted])).map(row => String(row.id));
+    let live = liveAmong(named);
+    if (live.length === 0) return new Set();
+    const sizes = this.writeInProgress();
+    if (sizes !== undefined) {
+      named = new Set(this.ledgerPaths().flatMap((file, index) => {
+        try { return ids(this.parseLedger(readFileSync(file).subarray(0, sizes[index]).toString('utf8')).entries); }
+        catch { return []; }
+      }));
+      live = live.filter(id => named.has(id));
+      if (live.length === 0) return new Set();
+    }
+    const derived = claims.hasClaims(this.db) ? claims.derivedFromWithdrawn(this.db, namespace) : new Set<string>();
+    const hidden = new Set(live.filter(id => !derived.has(id)));
+    if (hidden.size > 0 && !this.warnedByLedger) {
+      this.warnedByLedger = true;
+      this.warnings.push({warning: 'WITHDRAWN_BY_LEDGER', record_ids: [...hidden].slice(0, MAX_WARNED_IDS),
+        detail: `the withdrawal ledger names ${hidden.size} record(s) that this database still holds, so it is ` +
+          'probably an older copy. They are not shown and nothing was erased. To erase each one, revoke it with ' +
+          'expected_version 1'});
+    }
+    return hidden;
+  }
+
+  private marksOf(namespace: string) {
+    if (this.marks?.namespace === namespace) return this.marks;
+    const byMark = new Map<string, Set<string>>();
+    const keyIds = new Set<string>();
+    for (const file of this.ledgerPaths()) {
+      let entries: Entry[];
+      try { entries = existsSync(file) ? this.readLedger(file, false) : []; } catch (error) {
+        if (!this.isMirror(file)) throw gateError('WITHDRAWAL_LEDGER_UNREADABLE');
+        continue;
+      }
+      for (const {namespace: held, id, mark} of entries) {
+        if (held !== namespace || mark === undefined) continue;
+        keyIds.add(mark.slice(0, mark.indexOf(':')));
+        byMark.set(mark, (byMark.get(mark) ?? new Set()).add(id));
+      }
+    }
+    return this.marks = {namespace, byMark, keyIds};
+  }
+
+  // The withdrawn records of the namespace that held this text, by their marks. Fails closed when there
+  // are marks and no key to compare with.
+  private matching(namespace: string, text: string): string[] {
+    const {byMark, keyIds} = this.marksOf(namespace);
+    if (byMark.size === 0) return [];
+    const ring = readKeyring();
+    if (ring.status === 'absent') throw keyError('WITHDRAWAL_KEY_MISSING');
+    if (ring.status === 'unreadable') throw keyError('WITHDRAWAL_KEY_UNREADABLE');
+    if ([...keyIds].some(id => !ring.keys.has(id))) throw keyError('WITHDRAWAL_KEY_CHANGED');
+    const found = new Set<string>();
+    for (const keyId of keyIds) {
+      for (const id of byMark.get(markOf(keyId, ring.keys.get(keyId)!, namespace, text)) ?? []) found.add(id);
+    }
+    return [...found];
+  }
+
+  // SC-014 rules 4 and 6, before a text is stored: stops at a withdrawn one unless every record that held
+  // it was named, or the check was skipped by name. Returns what there is to record about the answer.
+  private checkWithdrawn(namespace: string, text: string, despite: string[]): Array<[string, string]> {
+    if (this.options.skipWithdrawalCheck) {
+      if (this.marksOf(namespace).byMark.size === 0) return [];
+      if (!this.warnings.some(warning => warning.warning === 'WITHDRAWAL_CHECK_SKIPPED')) {
+        this.warnings.push({warning: 'WITHDRAWAL_CHECK_SKIPPED',
+          detail: 'this command did not check for withdrawn text, as asked; the database records it'});
+      }
+      return [['', 'check_skipped']];
+    }
+    const found = this.matching(namespace, text);
+    const named = new Set(despite);
+    if (found.some(id => !named.has(id))) {
+      throw new WithdrawnBefore(found, 'this text was withdrawn before. Nothing was written and nothing was ' +
+        'deleted. To store it anyway, repeat the command naming every record in record_ids: ' +
+        'despite_withdrawal in the input, or --despite-withdrawal <record_id> when accepting a proposal');
+    }
+    return found.map(id => [id, 'despite_withdrawal']);
+  }
+
+  private recordAnswer(namespace: string, id: string, operation: string, answer: Array<[string, string]>) {
+    if (answer.length === 0) return;
+    const insert = this.db.prepare('INSERT OR IGNORE INTO withdrawal_overrides VALUES(?,?,?,?,?,?)');
+    const at = new Date().toISOString();
+    for (const [withdrawn, how] of answer) insert.run(namespace, id, withdrawn, operation, how, at);
+  }
+
+  // SC-014 rule 1: the ledger line of a record that is being withdrawn, with the mark of its text, computed
+  // while the text is still there. A withdrawal is never held back for want of a key: it applies unmarked
+  // and the operator is told.
+  private entry(namespace: string, id: string): Entry {
+    if (this.ledgerPaths().length === 0) return {namespace, id};
+    const text = this.db.prepare('SELECT text FROM records WHERE namespace=? AND id=?').get(namespace, id)?.text;
+    if (typeof text !== 'string') return {namespace, id};
+    let ring = readKeyring();
+    if (ring.status === 'absent' && !this.ledgersHoldMarks()) ring = createKeyring();
+    if (ring.status !== 'ok') {
+      if (!this.warnings.some(warning => warning.warning === 'WITHDRAWAL_NOT_MARKED')) {
+        this.warnings.push({warning: 'WITHDRAWAL_NOT_MARKED', detail: 'the records are withdrawn, but the withdrawal ' +
+          `key is ${ring.status}: no mark was left, so this text will not be recognised if it is saved again. ` +
+          'Recover withdrawal.key in the state directory (CORTEX_STATE_DIR, else ~/.local/state/savia-cortex)'});
+      }
+      return {namespace, id};
+    }
+    return {namespace, id, mark: markOf(ring.current, ring.keys.get(ring.current)!, namespace, text)};
   }
 
   // SC-007 A5 rules 10 and 11. Before anything is written: a ledger that was there before this restore
@@ -741,11 +1083,13 @@ export class Store {
 
   // SC-006 revocation: the text is erased and unindexed in the caller's transaction.
   private withdrawRecord(namespace: string, id: string, rowid: number) {
+    const entry = this.entry(namespace, id);
     fts.unindexRecord(this.db, fts.ensureIndex(this.db, namespace), rowid);
     this.db.prepare(`
       UPDATE records SET version=2, text=NULL, withdrawn_at=? WHERE namespace=? AND id=?
     `).run(new Date().toISOString(), namespace, id);
-    this.pendingWithdrawn.push({namespace, id});
+    this.pendingWithdrawn.push(entry);
+    this.erased.push({namespace, id});
   }
 
   // Rule 5 at recomputation: whatever still derives from a withdrawn source, past the bound of the
@@ -766,7 +1110,7 @@ export class Store {
     const limits = {records, max_records: MAX_BUNDLE_RECORDS, max_bytes: MAX_BUNDLE_BYTES};
     const over: BackupStatus = {state: 'over_limit', ...limits, bytes: null, notes_left: 0};
     if (records > MAX_BUNDLE_RECORDS) return over;
-    const rule = claims.hiddenRow(this.db);
+    const rule = claims.hiddenRow(this.db, this.hiddenByLedger(namespace));
     const rows = this.db.prepare(`
       SELECT id,version,source_ref,observed_at,recorded_at,text,withdrawn_at,${rule.sql} AS hidden
       FROM records WHERE namespace=?
@@ -817,7 +1161,7 @@ export class Store {
         .get(...(table && fts.indexable(query) ? params : [namespace]), budget.workCap + 1);
       if (Number(examined?.n) > budget.workCap) throw new CortexError('WORK_CAP_EXCEEDED');
     }
-    const rule = claims.hiddenRow(this.db);
+    const rule = claims.hiddenRow(this.db, this.hiddenByLedger(namespace));
     // With candidates the rows are reached by rowid: `+` keeps SQLite from walking the whole
     // namespace through the primary key and testing each row against the candidates.
     const rows = this.db.prepare(`
@@ -838,7 +1182,7 @@ export class Store {
       const record_id = bounded(ref.record_id, 128);
       const row = this.db.prepare('SELECT version FROM records WHERE namespace=? AND id=?').get(namespace, record_id);
       if (!row) throw new CortexError('NOT_FOUND');
-      if (row.version !== 1) throw new CortexError('ALREADY_REVOKED');
+      if (row.version !== 1 || this.hiddenByLedger(namespace).has(record_id)) throw new CortexError('ALREADY_REVOKED');
       return {
         record_id, kind,
         group_id: ref.group === undefined ? null : bounded(ref.group, 128),
@@ -862,7 +1206,7 @@ export class Store {
         const id = bounded(data.claim_id, 128);
         const which = bounded(data.view, 32);
         if (!['status', 'context', 'explanation', 'citations'].includes(which)) throw new CortexError('INVALID_INPUT');
-        const served = claims.hasClaims(this.db) ? claims.view(this.db, namespace, id, which) : undefined;
+        const served = claims.hasClaims(this.db) ? claims.view(this.db, namespace, id, which, this.hiddenByLedger(namespace)) : undefined;
         if (!served) throw new CortexError('NOT_FOUND');
         return served;
       }
@@ -894,6 +1238,7 @@ export class Store {
           const fold = (value: string) => value.normalize('NFC').trim().toLowerCase();
           const wanted = fold(statement);
           const hidden = claims.hasClaims(this.db) ? claims.derivedFromWithdrawn(this.db, namespace) : new Set<string>();
+          // A record the ledger alone hides still counts: a statement that repeats it is withheld.
           for (const row of this.db.prepare('SELECT id, text FROM records WHERE namespace=? AND version=1').iterate(namespace)) {
             if (!hidden.has(String(row.id)) && fold(String(row.text)) === wanted) derived.add(String(row.id));
           }
@@ -982,6 +1327,8 @@ export class Store {
       throw new CortexError('UNAUTHORIZED');
     }
     const namespace = scope.namespace;
+    // A command on a database older than its ledger says so, whatever it does.
+    if (operation !== 'restore') this.hiddenByLedger(namespace);
     switch (operation) {
       case 'observe':
         return this.write(...this.observeItem(scope, observeFields(data)));
@@ -995,7 +1342,7 @@ export class Store {
         // The ACL is the query: the row is selected by (namespace, id), so a row of another namespace is never read
         // and an absent id and a foreign id are the same empty result and the same error.
         const id = bounded(data.record_id, 128);
-        const rule = claims.hiddenRow(this.db);
+        const rule = claims.hiddenRow(this.db, this.hiddenByLedger(namespace));
         const row = this.db.prepare(`
           SELECT id,version,source_ref,observed_at,recorded_at,text,withdrawn_at,${rule.sql} AS hidden
           FROM records WHERE namespace=? AND id=?
@@ -1013,7 +1360,7 @@ export class Store {
       case 'export': {
         const records: RecordRow[] = [];
         let bytes = 0;
-        const rule = claims.hiddenRow(this.db);
+        const rule = claims.hiddenRow(this.db, this.hiddenByLedger(namespace));
         const rows = this.db.prepare(`
           SELECT id,version,source_ref,observed_at,recorded_at,text,withdrawn_at,${rule.sql} AS hidden
           FROM records WHERE namespace=? ORDER BY id LIMIT ?
@@ -1091,6 +1438,30 @@ export class Store {
     return exportLimit(Number(row.n));
   }
 
+  // SC-014 on `restore`: a record that would come back with a text withdrawn under another identifier, one
+  // that neither the ledger nor the manifest names, stops the restore unless the operator keeps it by name.
+  private checkRestored(namespace: string, records: RecordRow[]) {
+    const keep = new Set(this.options.keep);
+    const stopped: string[] = [];
+    let skipped = false;
+    for (const record of records) {
+      if (this.options.skipWithdrawalCheck) {
+        skipped ||= this.checkWithdrawn(namespace, record.text!, []).length > 0;
+        continue;
+      }
+      const found = this.matching(namespace, record.text!);
+      if (found.length === 0) continue;
+      if (!keep.has(record.id)) stopped.push(record.id);
+      else this.recordAnswer(namespace, record.id, 'restore', found.map(id => [id, 'kept']));
+    }
+    if (skipped) this.recordAnswer(namespace, '', 'restore', [['', 'check_skipped']]);
+    if (stopped.length > 0) {
+      throw new WithdrawnBefore(stopped, 'records of this bundle hold a text that was withdrawn under another ' +
+        'identifier. Nothing was restored and nothing was deleted. To keep them, run restore again adding ' +
+        '--keep <record_id> for each one in record_ids');
+    }
+  }
+
   private restoreLocked(namespace: string, records: RecordRow[], named: Set<string>, carried: string | undefined) {
     return this.transaction(() => {
       if (this.db.prepare('SELECT 1 FROM records LIMIT 1').get() ||
@@ -1099,6 +1470,7 @@ export class Store {
       }
       const withdrawn = this.gate(namespace, carried);
       for (const id of named) withdrawn.add(id);
+      this.checkRestored(namespace, records.filter(record => record.version === 1 && !withdrawn.has(record.id)));
       const now = new Date().toISOString();
       for (const record of records) {
         this.insert(namespace, record.version === 1 && withdrawn.has(record.id) ?

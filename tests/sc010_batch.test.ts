@@ -145,7 +145,13 @@ test('B9: text A, B, then A again with a key per revision gives three records, t
   const ws = workspace(t);
   const a1 = ws.ok('batch', batchOf([observation('doc:s1:r1', 'text A')])).observe[0];
   const b = ws.ok('batch', batchOf([observation('doc:s1:r2', 'text B')], [retirement(a1.record_id)])).observe[0];
-  const a2 = ws.ok('batch', batchOf([observation('doc:s1:r3', 'text A')], [retirement(b.record_id)])).observe[0];
+  // Since SC-014, bringing back a retired text takes the express answer that names the record that held it.
+  const revert = [observation('doc:s1:r3', 'text A')];
+  const stopped = ws.cli('batch', batchOf(revert, [retirement(b.record_id)]));
+  assert.equal(stopped.status, 1, stopped.stdout);
+  const error = JSON.parse(stopped.stderr);
+  assert.deepEqual([error.error, error.items], ['WITHDRAWN_BEFORE', [{list: 'observe', index: 0, record_ids: [a1.record_id]}]]);
+  const a2 = ws.ok('batch', batchOf([{...revert[0], despite_withdrawal: [a1.record_id]}], [retirement(b.record_id)])).observe[0];
   assert.equal(new Set([a1, b, a2].map(item => item.record_id)).size, 3);
   assert.deepEqual(ws.hits('text '), [a2.record_id]);
   const again = ws.ok('batch', batchOf([observation('doc:s1:r1', 'text A')])).observe[0];

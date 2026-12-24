@@ -17,10 +17,10 @@ States: **covered** (every case tried holds), **partial** (some hold, or the con
 | Files changed by links | Linked proposal store refused. A withdrawal ledger that is a symbolic or hard link is not written through, and a dangling restore-lock link no longer blocks `restore` for ever. A linked mirror is not written; the CLI then warns `WITHDRAWAL_MIRROR_NOT_WRITTEN` and the withdrawal still applies, without its second copy. Links elsewhere in the path of the main database are followed | partial |
 | Base or queue truncated half way | Cut in half, both fail with a typed error; a ledger cut mid-line stops the next withdrawal. An empty database file beside its ledger is refused, except by `restore`. A database file that is missing is started anew, and one emptied without a ledger beside it is served as new | partial |
 | Two processes at once | Competing revocations apply once; a repeated key leaves one record. Restore locking and batches have their own tests | covered |
-| Old copy put in its place | An old ledger is completed again, and `restore` has the watermark gate of SC-007 A5. An old database or proposal store put back by file copy is accepted, and so is a `restore` with a ledger and watermark that are both old (all three `OPEN`) | open |
+| Old copy put in its place | An old ledger is completed again, and `restore` has the watermark gate of SC-007 A5. An old database beside its ledger does not show what was withdrawn since, and an old proposal store does not offer a decided proposal again ([SC-014](../specs/SC-014-withdrawn-content-seen-again.md)). A `restore` with a ledger and watermark that are both old is accepted (`OPEN`) | partial |
 | Clock set back | Withdrawals do not depend on the clock; a marked expiry stays. An identity seen as expired stays expired within one process, which matters for the MCP server; each CLI command is a new process and trusts the clock. Under a clock earlier than its creation a pending proposal keeps its state and its text is not shown (`CLOCK_BEHIND_PROPOSAL`). A clock set back to after the creation, past an expiry never observed, is not detected | partial |
 | Cross-namespace disclosure | Another namespace finds, reads and exports nothing. No summaries, reranking or caches exist | covered |
-| Revoked content reappears | Not through search, `get`, export or a rebuilt index. The same text observed or accepted again is a new record that search returns (both `OPEN`), and the database keeps an unkeyed hash that confirms a guessed text. See also the old-copy row | partial |
+| Revoked content reappears | Not through search, `get`, export or a rebuilt index. The same text observed or accepted again stops until the operator answers by name, and the receipt hash is keyed (SC-014). A reworded text is stored, and a withdrawal made before SC-014 is not recognised. See also the old-copy row | partial |
 | Forged identity, approval, provenance or version | A caller cannot choose namespace, id or version. Provenance is what the client claims; bundles are hashed, not signed | partial |
 | Retried requests duplicate a write | One record; other content under the same key is `CONFLICT`. No spend exists | covered |
 | Provider fallback leaks data or costs | No provider exists. The check is static: no source file can open an outbound connection. The one exception is the phone demo (SC-012), which listens on 127.0.0.1 and whose page asks only that server. npm dependencies are not inspected | partial |
@@ -29,15 +29,12 @@ States: **covered** (every case tried holds), **partial** (some hold, or the con
 | Evaluator manipulation promotes a candidate | There is no evaluator and no promotion. A proposal is applied only by the local `proposals accept` command with the hash of what was shown; SC-008 states that an assistant with a shell as the same user can run it | open |
 | Resource exhaustion | Oversized input is refused before a database is created and the quotas hold. Ended proposals keep their metadata for ever and count against the store ceiling | partial |
 
-## Decisions left to the operator
+## What stays open
 
-Five cases stay open. None has a change that keeps the approved specs and published formats. [SC-014](../specs/SC-014-withdrawn-content-seen-again.md) is PROPOSED and states the decisions.
+One case. [SC-014](../specs/SC-014-withdrawn-content-seen-again.md), approved on 2026-12-24, closed the other four that waited for a decision and kept this one as a documented limit.
 
-| Open case | Why it is not closed here | What is left for one person on their own computer |
+| Open case | Why it is not closed | What is left for one person on their own computer |
 |---|---|---|
-| Withdrawn text observed or accepted again | Nothing keeps a mark of what was withdrawn that was made to be looked up, and refusing an `observe` changes SC-006 | Text withdrawn once can be stored again, by hand, by a batch or through an accepted proposal, with no warning |
-| Old database put back | Reads would have to obey the ledger too. [SC-007 A5](../specs/SC-007-A5-withdrawal-manifest-restore.md) uses it for `restore` only, and a ledger line can outlive a withdrawal that failed to commit | Putting back an older copy of the database file, by hand or with a backup or sync tool, makes text withdrawn since then searchable again, also over MCP. Use `export` and `restore` to move or recover data |
-| Old proposal store put back | The store has nothing outside itself to compare with | A proposal already decided can show up as pending again |
 | Restore with an old ledger and watermark | Two old witnesses agree; detecting it needs a third one that no copy rolls back | Keep the latest watermark apart from backups. Restoring a whole backup elsewhere can bring back text withdrawn after it |
 
 No cycle contract in [cycles.md](../contracts/cycles.md) covers the threat tests or the changes they led to: there is no cycle or gate receipt, and nothing here claims G3.

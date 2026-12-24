@@ -99,7 +99,7 @@ export function refuseMainDatabase(proposals: string, main: string) {
   const mainTarget = finalTarget(main);
   const refuse = () => new CortexError('INVALID_INPUT', 'proposal store path is the main database or one of its files');
   if (target === mainTarget) throw refuse();
-  for (const suffix of ['-wal', '-shm', '-journal', '.restore-lock', '.withdrawn']) if (target === mainTarget + suffix) throw refuse();
+  for (const suffix of ['-wal', '-shm', '-journal', '.restore-lock', '.withdrawn', '.withdrawing']) if (target === mainTarget + suffix) throw refuse();
   // A hard link has another name but the same file.
   try {
     const a = statSync(target, {bigint: true});
@@ -215,6 +215,13 @@ function refuseRecords(db: DatabaseSync) {
 
 function view(row: Row): ProposalView {
   return {...summary(row), payload: row.payload === null ? null : JSON.parse(String(row.payload))};
+}
+
+// Acceptance binds to the hash (SC-008): a text that no longer matches it is not shown under it.
+function intact(row: Row): ProposalView {
+  const shown = view(row);
+  if (shown.payload !== null && sha(shown.payload) !== shown.payload_hash) throw new CortexError('UNAVAILABLE');
+  return shown;
 }
 
 function applied(row: Row): ApplyReceipt | null {
@@ -389,6 +396,11 @@ export class ProposalStore {
         const pending = this.db.prepare("SELECT id, principal, namespace FROM proposals WHERE state='PENDING'").all();
         const asked = pending.map(row => ({id: String(row.id), principal: String(row.principal), namespace: String(row.namespace)}));
         for (const [id, receipt] of main.acceptances(asked)) this.accepted(id, receipt);
+        // SC-014 rule 9: a proposal the database knows as ended takes that end, whatever an older store says.
+        for (const {id, state, failure_code} of main.outcomes(asked)) {
+          this.db.prepare(`UPDATE proposals SET state=?, failure_code=?, payload=NULL, decided_at=?
+            WHERE id=? AND state='PENDING'`).run(state, failure_code, this.iso(), id);
+        }
         // A missing mark is as much a replaced database as a different one.
         const mark = main.restoreMark() ?? '';
         if (mark === binding.restore_mark) return;
@@ -489,13 +501,11 @@ export class ProposalStore {
 
   show(id: string, owner?: Scope): ProposalView {
     const wanted = bounded(id, 128);
-    const row = this.transaction(() => {
-      const found = this.find(wanted, owner);
-      if (!found) throw new CortexError('NOT_FOUND');
-      const behind = this.clockBehind(found);
-      if (behind) throw behind;
-      return found;
-    });
+    // Refusals come after the commit, so that what settling recorded stays recorded.
+    const row = this.transaction(() => this.find(wanted, owner));
+    if (!row) throw new CortexError('NOT_FOUND');
+    const behind = this.clockBehind(row);
+    if (behind) throw behind;
     return this.verified(row);
   }
 
@@ -530,14 +540,16 @@ export class ProposalStore {
     };
   }
 
-  // The operator turns a proposal down. The text goes; the hash and the metadata stay (SC-008).
-  reject(id: string, owner?: Scope): void {
+  // The operator turns a proposal down. The text goes; the hash and the metadata stay (SC-008). With `main`,
+  // the outcome is recorded there first (SC-014 rule 9): after a cut between the two, settling finishes it.
+  reject(id: string, owner?: Scope, main?: Store): void {
     const wanted = bounded(id, 128);
     // Refused after the commit, so that what settling recorded stays recorded.
     const refusal = this.transaction(() => {
       const row = this.find(wanted, owner);
       if (!row) return 'NOT_FOUND';
       if (row.state !== 'PENDING') return 'NOT_PENDING';
+      main?.recordOutcome({principal: String(row.principal), namespace: String(row.namespace)}, wanted, 'REJECTED', null);
       this.db.prepare(`UPDATE proposals SET state='REJECTED', payload=NULL, decided_at=? WHERE id=?`).run(this.iso(), wanted);
     });
     if (refusal) throw new CortexError(refusal);
@@ -547,7 +559,8 @@ export class ProposalStore {
   // this store is held from the receipt lookup to the final state, the write to the main database
   // included, so nothing else can end the proposal in between (G15). The change is applied with the
   // principal and namespace of the proposal (G5), which `owner` must equal (G4).
-  accept(id: string, hash: string, owner: Scope, options: {main: Store; identityExpired: () => boolean}): AcceptOutcome {
+  accept(id: string, hash: string, owner: Scope,
+         options: {main: Store; identityExpired: () => boolean; despite?: string[]}): AcceptOutcome {
     const wanted = bounded(id, 128);
     const seen = bounded(hash, 128);
     const scope = scopeFrom(owner);
@@ -566,8 +579,13 @@ export class ProposalStore {
       if (sha(payload) !== seen) return 'HASH_MISMATCH';
       const behind = this.clockBehind(before);
       if (behind) return behind;
+      // SC-014 rule 9: a refusal that ends the proposal is recorded in the database too.
+      const end = (code: string) => {
+        options.main.recordOutcome(scope, wanted, 'FAILED', code);
+        this.failed(wanted, code);
+      };
       if (options.identityExpired()) {
-        this.failed(wanted, 'IDENTITY_EXPIRED');
+        end('IDENTITY_EXPIRED');
         return done(false);
       }
       const mark = this.db.prepare('SELECT restore_mark FROM binding').get()?.restore_mark;
@@ -581,11 +599,11 @@ export class ProposalStore {
           const late = this.clockBehind(before);
           if (late) throw late;
           if (String(before.expires_at) <= this.iso()) throw new CortexError('PROPOSAL_EXPIRED');
-        });
+        }, options.despite);
       } catch (error) {
         if (!(error instanceof CortexError)) throw error;
         if (error.code === 'PROPOSAL_EXPIRED') this.expire();
-        else if (FINAL_REFUSALS.includes(error.code)) this.failed(wanted, error.code);
+        else if (FINAL_REFUSALS.includes(error.code)) end(error.code);
         else throw error;
         return done(false);
       }
