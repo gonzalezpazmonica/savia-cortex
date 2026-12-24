@@ -1,0 +1,25 @@
+:root { --bg:#f4f3ef; --card:#ffffff; --text:#171717; --soft:#45454a; --line:#76767c; --btn:#1f3a5f; --btn-text:#ffffff; --note:#fff1c2; --note-text:#2b2200; --focus:#b34700; }
+@media (prefers-color-scheme: dark) {
+  :root { --bg:#111214; --card:#1c1e22; --text:#f2f2f2; --soft:#c6c8cd; --line:#8b8e96; --btn:#b9d4ff; --btn-text:#0b1a30; --note:#3d3310; --note-text:#ffeeb0; --focus:#ffb000; }
+}
+* { box-sizing:border-box; }
+html { font-size:112.5%; }
+body { margin:0; min-height:100vh; min-height:100dvh; display:flex; flex-direction:column; background:var(--bg); color:var(--text); font-family:system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; line-height:1.5; overflow-wrap:anywhere; }
+.demo { margin:0; padding:.5rem 1rem; background:var(--note); color:var(--note-text); font-size:.85rem; }
+main { flex:1; display:flex; flex-direction:column; width:100%; max-width:34rem; margin:0 auto; padding:1rem 1rem 1.5rem; }
+h1 { font-size:1.5rem; line-height:1.25; margin:.25rem 0 1rem; }
+h1:focus { outline:none; }
+h2 { font-size:1rem; margin:0 0 .25rem; color:var(--soft); }
+p { margin:0 0 .75rem; }
+.card { background:var(--card); border:1px solid var(--line); border-radius:.75rem; padding:min(1rem, 4vw); margin-bottom:.75rem; }
+.card > :last-child { margin-bottom:0; }
+.what { font-size:1.35rem; line-height:1.35; font-weight:600; white-space:pre-wrap; }
+.question { font-size:1.2rem; font-weight:700; }
+button { display:block; width:100%; min-height:3.5rem; margin:0; padding:.75rem 1rem; font:inherit; font-weight:700; border-radius:.75rem; border:2px solid var(--btn); background:var(--btn); color:var(--btn-text); cursor:pointer; touch-action:manipulation; }
+button.plain { background:transparent; color:var(--text); border-color:var(--line); font-weight:600; }
+button.item { text-align:left; background:var(--card); color:var(--text); border-color:var(--line); font-size:1.2rem; white-space:pre-wrap; }
+button:disabled { cursor:default; opacity:.7; }
+/* Actions sit at the bottom, after the end of the text, with the two answers well apart. */
+.actions { margin-top:auto; padding-top:1.5rem; display:flex; flex-direction:column; gap:1.5rem; }
+:focus-visible { outline:3px solid var(--focus); outline-offset:3px; }
+.sr { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }

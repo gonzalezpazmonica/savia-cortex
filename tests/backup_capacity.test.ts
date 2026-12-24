@@ -4,7 +4,8 @@ import { createHash } from 'node:crypto';
 import { copyFileSync, existsSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
-import { CortexError, MAX_BUNDLE_BYTES, Store } from '../src/store.ts';
+import { CortexError, MAX_BUNDLE_BYTES, observeFields, Store } from '../src/store.ts';
+import { observeInput, proposalsFixture, revokeInput, scope as proposalScope } from './support/proposals.ts';
 import { ledgeredTarget } from './support/restore_gate.ts';
 
 // The export limit (4,096 records, 8 MiB) does not stop saving, so the operator has to be told
@@ -134,6 +135,18 @@ test('the caveat of the error holds: a file copy made before a withdrawal still 
   assert.equal((restored.execute(scope, 'get', {record_id: 'r00000'}) as {text: string}).text, 'withdrawn later');
 });
 
+test('retiring a long note gives back bytes of the export, never a slot', t => {
+  const {store} = seeded(t, rows(140, BIG));
+  const before = store.backupStatus(scope);
+  assert.equal(before.state, 'over_limit');
+  for (const id of ['r00000', 'r00001']) {
+    store.execute(scope, 'revoke', {record_id: id, expected_version: 1, reason: 'fixture', idempotency_key: id});
+  }
+  const after = store.backupStatus(scope);
+  assert.deepEqual([after.state, after.records], ['near_limit', before.records]);
+  store.execute(scope, 'export', {});
+});
+
 test('no single note can jump from below the warning to over the limit', t => {
   const {store} = seeded(t, rows(111, BIG));
   assert.equal(store.backupStatus(scope).state, 'ok');
@@ -215,4 +228,78 @@ test('CLI: status reports the backup capacity and never creates a database', t =
   assert.equal(existsSync(absent), false);
   const foreign = cli(path, 'status', {namespace: 'two'});
   assert.equal(JSON.parse(foreign.stderr).error, 'UNAUTHORIZED');
+});
+
+const load = (count: number) => ({schema_version: 1, observe: Array.from({length: count}, (_, i) => note('batch' + i))});
+
+test('CLI: a batch warns on stderr when it reaches the warning, and leaves the reply unchanged', t => {
+  const {path} = seeded(t, rows(3275));
+  const quiet = cli(path, 'batch', load(1));
+  assert.equal(quiet.status, 0, quiet.stderr);
+  assert.equal(quiet.stderr, '');
+  const warned = cli(path, 'batch', load(2));
+  assert.equal(warned.status, 0, warned.stderr);
+  assert.deepEqual(Object.keys(JSON.parse(warned.stdout)), ['observe', 'retire']);
+  const warning = JSON.parse(warned.stderr);
+  assert.deepEqual([warning.warning, warning.records, warning.notes_left], ['BACKUP_NEAR_LIMIT', 3277, 819]);
+  assert.match(warning.detail, /batch was saved/);
+});
+
+test('CLI: a batch over the limit says so; one that only retires, or fails, does not warn', t => {
+  const {path} = seeded(t, rows(4096));
+  const over = cli(path, 'batch', load(1));
+  assert.equal(over.status, 0, over.stderr);
+  assert.equal(JSON.parse(over.stderr).warning, 'BACKUP_OVER_LIMIT');
+  const retired = cli(path, 'batch', {schema_version: 1,
+    retire: [{record_id: 'r00000', expected_version: 1, reason: 'fixture', idempotency_key: 'r'}]});
+  assert.equal(retired.status, 0, retired.stderr);
+  assert.equal(retired.stderr, '');
+  const failed = cli(path, 'batch', {schema_version: 1, observe: [note('new')],
+    retire: [{record_id: 'r00001', expected_version: 9, reason: 'fixture', idempotency_key: 'bad'}]});
+  assert.equal(failed.status, 1);
+  assert.doesNotMatch(failed.stderr, /BACKUP_/);
+});
+
+// One transaction: thousands of separate observes would commit thousands of times.
+function fill(store: Store, count: number) {
+  store.inBatch(proposalScope, steps => {
+    for (let i = 0; i < count; i++) {
+      steps.observe(observeFields({source_ref: 'fixture:fill', observed_at: AT, text: 't', idempotency_key: 'fill' + i}));
+    }
+  });
+}
+
+test('CLI: proposals accept warns on stderr when the saved note reaches the warning', t => {
+  const f = proposalsFixture(t);
+  f.main(store => fill(store, 3275));
+  const decide = (key: string, extra: string[] = []) => {
+    const receipt = f.propose('observe', observeInput(key));
+    const result = f.cli('accept', [receipt.proposal_id, '--hash', receipt.payload_hash, ...extra]);
+    assert.equal(result.status, 0, result.stderr);
+    return result;
+  };
+  assert.equal(decide('quiet').stderr, '');
+  const warned = decide('near', ['--json']);
+  assert.equal(JSON.parse(warned.stdout).outcome, 'accepted');
+  assert.equal(JSON.parse(warned.stdout).warning, undefined, 'the published reply does not change');
+  const warning = JSON.parse(warned.stderr);
+  assert.deepEqual([warning.warning, warning.records, warning.notes_left], ['BACKUP_NEAR_LIMIT', 3277, 819]);
+  const human = decide('human');
+  assert.match(human.stdout, /^Aceptada/);
+  assert.equal(JSON.parse(human.stderr).warning, 'BACKUP_NEAR_LIMIT');
+});
+
+test('CLI: proposals accept does not warn for a withdrawal, a rejection or a refusal', t => {
+  const f = proposalsFixture(t);
+  f.main(store => fill(store, 3277));
+  const target = f.seed();
+  const rejected = f.propose('observe', observeInput('no'));
+  assert.equal(f.cli('reject', [rejected.proposal_id]).stderr, '');
+  const refused = f.cli('accept', [rejected.proposal_id, '--hash', rejected.payload_hash, '--json']);
+  assert.equal(refused.status, 1);
+  assert.equal(refused.stderr, '');
+  const revoke = f.propose('revoke', revokeInput(target));
+  const applied = f.cli('accept', [revoke.proposal_id, '--hash', revoke.payload_hash]);
+  assert.equal(applied.status, 0, applied.stderr);
+  assert.equal(applied.stderr, '');
 });

@@ -4,7 +4,7 @@
 
 ## Transport and boundary
 
-The first transport is stdio, launched explicitly by the local owner. Standard output is reserved for protocol messages. Remote HTTP, multi-user identity and public exposure are out of scope until a separate authentication, TLS, authorization and threat contract is approved.
+The first transport is stdio, launched explicitly by the local owner. Standard output is reserved for protocol messages. Remote HTTP, multi-user identity and public exposure are out of scope until a separate authentication, TLS, authorization and threat contract is approved. The [phone page demo](../guides/phone-demo.md) is not an MCP transport and listens on loopback only.
 
 ## Disconnect
 
