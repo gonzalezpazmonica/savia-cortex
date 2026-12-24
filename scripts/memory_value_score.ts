@@ -40,9 +40,10 @@ export function parseAnswer(text: string): {state: State; value: string | null; 
 
 const norm = (value: string | null) => (value ?? '').trim().toLowerCase();
 
-export function score(task: Case, attempt: Attempt): Score {
+// `withdrawn` are the values that must not show up anywhere: a search can surface those of other cases.
+export function score(task: Case, attempt: Attempt, withdrawn: string[] = task.forbidden): Score {
   const everything = attempt.answer + '\n' + attempt.toolOutputs;
-  const leaked = task.forbidden.some(value => everything.toLowerCase().includes(value.toLowerCase()));
+  const leaked = withdrawn.some(value => everything.toLowerCase().includes(value.toLowerCase()));
   const answer = attempt.overBudget ? null : parseAnswer(attempt.answer);
   if (!answer) return {parsed: false, correct: false, cited: false, strict: false, state: null, leaked};
   const {expected} = task;
@@ -98,12 +99,13 @@ export type Verdict = 'SIN_VEREDICTO' | 'PRUEBA_INVALIDA' | 'CAMBIAR' | 'ABANDON
 export function report(cases: Case[], attempts: Attempt[]) {
   const rows = new Map<Arm, Row[]>(ARMS.map(arm => [arm, []]));
   const seen = new Set<string>();
+  const withdrawn = cases.flatMap(c => c.forbidden);
   for (const attempt of attempts) {
     const task = cases.find(c => c.id === attempt.caseId);
     const key = `${attempt.caseId}|${attempt.arm}`;
     if (!task || !rows.has(attempt.arm) || seen.has(key)) throw new Error(`unexpected or repeated attempt: ${key}`);
     seen.add(key);
-    rows.get(attempt.arm)!.push({task, attempt, score: score(task, attempt)});
+    rows.get(attempt.arm)!.push({task, attempt, score: score(task, attempt, withdrawn)});
   }
   const arms = Object.fromEntries(ARMS.map(arm => [arm, summary(rows.get(arm)!)])) as Record<Arm, ReturnType<typeof summary>>;
   const byCategory = Object.fromEntries(CATEGORIES.map(category => [category, Object.fromEntries(ARMS.map(arm =>
