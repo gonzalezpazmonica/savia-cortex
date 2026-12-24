@@ -75,6 +75,26 @@ function assertStillHeld(database: string) {
   }
 }
 
+// The busy limits of this process, without a clock: every PRAGMA sent through `exec`, and the value
+// in force on each connection when it is closed, however it was set.
+function busyLimits(t: TestContext) {
+  const {close} = DatabaseSync.prototype;
+  const exec = t.mock.method(DatabaseSync.prototype, 'exec');
+  const inForce: unknown[] = [];
+  const closing = t.mock.method(DatabaseSync.prototype, 'close', function (this: DatabaseSync) {
+    // The FTS5 probe closes an in-memory connection of its own: only the store file counts.
+    if (this.location() !== null) inForce.push(this.prepare('PRAGMA busy_timeout').get()?.timeout);
+    close.call(this);
+  });
+  const sql = () => exec.mock.calls.map(call => String(call.arguments[0]));
+  return {
+    sql,
+    pragmas: () => sql().filter(statement => /busy_timeout/i.test(statement)),
+    inForce,
+    restore: () => { exec.mock.restore(); closing.mock.restore(); },
+  };
+}
+
 test('observe waits for a writer that holds the lock longer than the old 3 s limit', {timeout: 30_000}, async t => {
   const h = setup(t);
   const writer = await h.hold('BEGIN IMMEDIATE');
@@ -108,8 +128,7 @@ test('observe waits for a writer that holds the lock longer than the old 3 s lim
 test('the wait is bounded: a lock held past the limit fails explicitly, with its cause', {timeout: 30_000}, async t => {
   const h = setup(t);
   const writer = await h.hold('BEGIN IMMEDIATE');
-  const exec = t.mock.method(DatabaseSync.prototype, 'exec');
-  const sql = () => exec.mock.calls.map(call => call.arguments[0]);
+  const limits = busyLimits(t);
   const started = Date.now();
   const error = caught(() => {
     const store = new Store(h.database, false, undefined, 300);
@@ -127,10 +146,11 @@ test('the wait is bounded: a lock held past the limit fails explicitly, with its
   assert.equal((error as {errcode?: number}).errcode, 5, 'SQLITE_BUSY is the named cause');
   assert.ok(waited >= 250, `waited ${waited} ms: it did not wait for the limit`);
   // Bounded by the limit, not by the writer, without timing it: the writer has not let go, SQLite
-  // was given exactly this limit and the write lock was asked for once, with no retry around it.
-  assert.ok(sql().includes('PRAGMA busy_timeout = 300'), JSON.stringify(sql()));
-  assert.equal(sql().filter(statement => statement === 'BEGIN IMMEDIATE').length, 1);
-  exec.mock.restore();
+  // was given this limit and no other, and the write lock was asked for once, with no retry around it.
+  assert.deepEqual(limits.pragmas(), ['PRAGMA busy_timeout = 300']);
+  assert.deepEqual(limits.inForce, [300]);
+  assert.equal(limits.sql().filter(statement => statement === 'BEGIN IMMEDIATE').length, 1);
+  limits.restore();
   assertStillHeld(h.database);
   await writer.release();
 });
@@ -138,12 +158,14 @@ test('the wait is bounded: a lock held past the limit fails explicitly, with its
 test('a lock that outlasts the wait on the very first read keeps its cause (not read as a missing FTS5)', {timeout: 30_000}, async t => {
   const h = setup(t);
   const writer = await h.hold('BEGIN EXCLUSIVE');
-  const exec = t.mock.method(DatabaseSync.prototype, 'exec');
+  const limits = busyLimits(t);
   const error = caught(() => new Store(h.database, false, undefined, 200));
   assert.ok(error instanceof CortexError);
   assert.equal(error.code, 'UNAVAILABLE');
   assert.equal(error.detail, undefined);
   assert.equal((error.cause as {errcode?: number} | undefined)?.errcode, 5);
-  assert.ok(exec.mock.calls.some(call => call.arguments[0] === 'PRAGMA busy_timeout = 200'), 'bounded by this limit');
+  assert.deepEqual(limits.pragmas(), ['PRAGMA busy_timeout = 200']);
+  assert.deepEqual(limits.inForce, [200]);
+  limits.restore();
   await writer.release();
 });
