@@ -189,7 +189,7 @@ export async function run(args: string[], substitute?: Assistant) {
   const previous = process.env.CORTEX_STATE_DIR;
   try {
     const assistant = substitute ?? (permit ? claude(binary!, permit, work) : simulated(profile!));
-    let stopped: 'cap' | 'failures' | null = null;
+    let stopped: 'cap' | 'failures' | 'error' | null = null;
     // Lost worlds not yet written: they are recorded unless the run stops because of them.
     const held: string[] = [];
     const write = (line: unknown) => appendFileSync(rowsPath, JSON.stringify(line) + '\n');
@@ -219,7 +219,7 @@ export async function run(args: string[], substitute?: Assistant) {
         cpSync(memory, before, {recursive: true});
       }
       for (let attempt = 0; attempt < 2; attempt++) {
-        if (count.exhausted()) return 'cap';
+        if (stopped === 'error' || count.exhausted()) return 'cap';
         count.start(`${world.id} ${arm} ${step}`);
         let charged = false;
         try {
@@ -283,7 +283,13 @@ export async function run(args: string[], substitute?: Assistant) {
       }
     };
     try {
-      await Promise.all(Array.from({length: parallel}, worker));
+      // Any error stops the run, but the locks and the folder stay until every session in flight has ended.
+      const errors: unknown[] = [];
+      await Promise.all(Array.from({length: parallel}, () => worker().catch(error => {
+        stopped = 'error';
+        errors.push(error);
+      })));
+      if (errors.length) throw errors[0];
     } finally {
       if (stopped !== 'failures') flush();
     }
