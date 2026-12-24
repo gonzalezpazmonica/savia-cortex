@@ -151,3 +151,22 @@ test('a comparison cut by the deadline goes on where it stopped, so a large base
   // 30 rows in all, plus at most the one that was being read when the time ran out.
   assert.ok(compared <= 31, `compared ${compared}`);
 });
+
+test('the comparison reads the records in order as they are, without sorting them first', t => {
+  const {path, find} = base(t, CORPUS);
+  const reader = new Store(path, true);
+  t.after(() => reader.close());
+  const iterate = StatementSync.prototype.iterate;
+  const seen: string[] = [];
+  t.mock.method(StatementSync.prototype, 'iterate', function (this: StatementSync, ...args: any[]) {
+    if (/SELECT rowid AS key, id, source_ref, text/.test(this.sourceSQL)) seen.push(this.sourceSQL);
+    return iterate.apply(this, args);
+  });
+  find('harbor', reader);
+  assert.equal(seen.length, 1);
+  const db = new DatabaseSync(path, {readOnly: true});
+  t.after(() => db.close());
+  const blanks = Array.from({length: seen[0].split('?').length - 1}, () => 'alpha');
+  const plan = db.prepare(`EXPLAIN QUERY PLAN ${seen[0]}`).all(...blanks).map(row => String(row.detail));
+  assert.ok(!plan.some(step => step.includes('TEMP B-TREE FOR ORDER BY')), plan.join('; '));
+});
