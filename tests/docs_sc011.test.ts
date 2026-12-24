@@ -38,3 +38,15 @@ test('records beyond the 20 candidates are announced and omitted counts are defi
   assert.match(units, /Records past the 20th are not counted/);
   assert.match(line('| C-7 |'), /more than 20 relevant records.*`truncated`/);
 });
+
+test('a block already returned has one defined behaviour (r1 P2-4)', () => {
+  const rule = line('- A block appears at most once');
+  assert.match(rule, /is not repeated and is not counted in `omitted`/);
+  assert.match(rule, /partner block of a record is its first block in the order of rule 3/);
+  assert.match(rule, /already in the answer satisfies that side, so no further partner block is added/);
+  assert.match(rule, /latest-`observed_at` rule applies only when a side has none/);
+  const c3 = line('| C-3 |');
+  assert.match(c3, /candidate already returned as a partner/);
+  assert.match(c3, /second block of a record whose partner is already returned/);
+  assert.match(c3, /no block twice/);
+});
