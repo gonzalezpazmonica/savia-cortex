@@ -1,15 +1,15 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { closeSync, constants, fchmodSync, fstatSync, lstatSync, openSync, readlinkSync, realpathSync, statSync } from 'node:fs';
+import { closeSync, constants, existsSync, fchmodSync, fstatSync, lstatSync, openSync, readlinkSync, realpathSync, statSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { CortexError } from './errors.ts';
-import { bounded, integer, object, scopeFrom, timestamp } from './store.ts';
+import { bounded, integer, object, scopeFrom, Store, timestamp } from './store.ts';
 
 // SC-008 decision 1 (option A): proposals live in a database of their own, so the process that
-// writes them never needs a write handle on the main database. This module opens only its own
-// file and never opens the main one; the main path is used to refuse a proposal path that is,
-// or resolves to, the same file. The MCP proposal tools create through it (src/mcp_propose.ts);
-// no acceptance command is built on it yet.
+// writes them never needs a write handle on the main database. This module writes only its own
+// file: the main one is opened read-only, to see the restore mark and the apply receipts (SC-008
+// A1), and the one write to it, at acceptance, is made by the caller's writable Store. The MCP
+// tools create and read through it (src/mcp_propose.ts); src/proposals_cli.ts accepts and rejects.
 
 type Scope = {principal: string; namespace: string};
 type Tool = 'observe' | 'revoke';
@@ -38,7 +38,22 @@ export type ProposalOptions = {
   env?: Record<string, string | undefined>;
   // Test seam: runs between the checks on the path and the open of the database.
   beforeOpen?: () => void;
+  // Set by `restore`, which is never refused over the binding: it may target another database (SC-008 A1).
+  forRestore?: boolean;
 };
+
+export type ApplyReceipt = {record_id: string; version: number; receipt: string};
+export type AcceptOutcome = {
+  proposal: ProposalView; state: ProposalState; failure_code: string | null;
+  applied: ApplyReceipt | null; repeated: boolean;
+};
+export type ProposalStatus = {
+  proposal_id: string; state: ProposalState; record_id?: string; version?: number; error?: string;
+};
+
+// Refusals of the recheck at acceptance that end the proposal. Anything else (a busy or unreadable
+// database) says nothing about the proposal, which stays PENDING.
+const FINAL_REFUSALS = ['NOT_FOUND', 'STALE_VERSION', 'ALREADY_REVOKED', 'IDENTITY_EXPIRED', 'NAMESPACE_RESTORED'];
 
 export type ProposalMeta = {clientName?: string; clientVersion?: string};
 
@@ -79,7 +94,7 @@ function finalTarget(path: string): string {
   throw new CortexError('INVALID_INPUT', 'proposal store path has too many links');
 }
 
-function refuseMainDatabase(proposals: string, main: string) {
+export function refuseMainDatabase(proposals: string, main: string) {
   const target = finalTarget(proposals);
   const mainTarget = finalTarget(main);
   const refuse = () => new CortexError('INVALID_INPUT', 'proposal store path is the main database or one of its files');
@@ -175,7 +190,37 @@ export function checkProposal(tool: unknown, input: unknown): {payload: Record<s
 }
 
 const COLUMNS = `id, principal, namespace, operation, state, payload_hash, payload, proposed_at, expires_at,
-  decided_at, failure_code, client_name, client_version`;
+  decided_at, failure_code, client_name, client_version, record_id, record_version, apply_receipt`;
+
+// The main database, read-only, for as long as one operation needs it.
+function readMain<T>(path: string, busyMs: number, read: (main: Store) => T): T {
+  let main: Store | undefined;
+  try {
+    main = new Store(path, true, undefined, busyMs, {restoreWaitMs: busyMs});
+    return read(main);
+  } catch (error) {
+    if (error instanceof CortexError) throw error;
+    throw new CortexError('UNAVAILABLE', 'the main database of this proposal store cannot be read', error);
+  } finally {
+    main?.close();
+  }
+}
+
+// SQLite opens whatever it is given: a file with records is a main database, not a proposal store.
+function refuseRecords(db: DatabaseSync) {
+  if (db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='records'").get()) {
+    throw new CortexError('INVALID_INPUT', 'proposal store path is a main database');
+  }
+}
+
+function view(row: Row): ProposalView {
+  return {...summary(row), payload: row.payload === null ? null : JSON.parse(String(row.payload))};
+}
+
+function applied(row: Row): ApplyReceipt | null {
+  return row.state !== 'ACCEPTED' ? null :
+    {record_id: String(row.record_id), version: Number(row.record_version), receipt: String(row.apply_receipt)};
+}
 
 type Row = Record<string, unknown>;
 
@@ -198,6 +243,8 @@ export class ProposalStore {
   private readonly ttlMs: number;
   private readonly maxPending: number;
   private readonly maxBytes: number;
+  private readonly busyMs: number;
+  private pageLimit = 1;
 
   constructor(path: string, options: ProposalOptions) {
     this.now = options.now ?? Date.now;
@@ -210,6 +257,10 @@ export class ProposalStore {
     }
     // Everything above this line runs before the proposal file exists.
     refuseMainDatabase(path, options.mainPath);
+    this.busyMs = options.busyMs === undefined ? BUSY_MS : integer(options.busyMs, 0, BUSY_MS);
+    // SC-008 A1 (G6): a store is only created for a database that already has a restore mark, so the
+    // first mark a store sees is never read as a restore.
+    if (!options.forRestore && !existsSync(path)) this.requireMark(options.mainPath);
     const fd = openChecked(path, options.mainPath);
     try {
       options.beforeOpen?.();
@@ -229,16 +280,73 @@ export class ProposalStore {
       closeSync(fd);
     }
     try {
-      const busyMs = options.busyMs === undefined ? BUSY_MS : integer(options.busyMs, 0, BUSY_MS);
-      this.db.exec(`PRAGMA busy_timeout = ${busyMs}`);
+      this.db.exec(`PRAGMA busy_timeout = ${this.busyMs}`);
       // Erased text must not linger in freed pages of the file.
       this.db.exec('PRAGMA secure_delete = ON');
+      refuseRecords(this.db);
       this.db.exec(SCHEMA);
+      this.migrate();
+      this.bind(options.mainPath, options.forRestore === true);
       const pageSize = Number(this.db.prepare('PRAGMA page_size').get()?.page_size);
-      this.db.exec(`PRAGMA max_page_count = ${Math.max(1, Math.floor(this.maxBytes / pageSize))}`);
+      this.pageLimit = Math.max(1, Math.floor(this.maxBytes / pageSize));
     } catch (error) {
       this.db.close();
-      throw new CortexError('UNAVAILABLE', undefined, error);
+      throw error instanceof CortexError ? error : new CortexError('UNAVAILABLE', undefined, error);
+    }
+  }
+
+  private requireMark(mainPath: string): string {
+    const mark = existsSync(mainPath) ? readMain(mainPath, this.busyMs, main => main.restoreMark()) : undefined;
+    if (mark === undefined) {
+      throw new CortexError('UNAVAILABLE', 'NO_RESTORE_MARK: run a cortex command on the database, then try again');
+    }
+    return mark;
+  }
+
+  // A transaction without the settlement of `transaction`, for the steps that come before it.
+  private atomically(apply: () => void) {
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      apply();
+      this.db.exec('COMMIT');
+    } catch (error) {
+      try { this.db.exec('ROLLBACK'); } catch { /* the original error is the one to report */ }
+      throw error;
+    }
+  }
+
+  // G1, G2 and G3: a store written by S5 gets the result columns and the new trigger, and loses the
+  // text it kept in proposals that had already ended.
+  private migrate() {
+    const version = () => Number(this.db.prepare('PRAGMA user_version').get()?.user_version);
+    if (version() >= SCHEMA_VERSION) return;
+    this.atomically(() => {
+      if (version() >= SCHEMA_VERSION) return;
+      this.db.exec(`
+        DROP TRIGGER IF EXISTS proposals_immutable;
+        UPDATE proposals SET payload=NULL WHERE state<>'PENDING';
+        ALTER TABLE proposals ADD COLUMN record_id TEXT;
+        ALTER TABLE proposals ADD COLUMN record_version INTEGER;
+        ALTER TABLE proposals ADD COLUMN apply_receipt TEXT;
+        ${TRIGGER}
+        PRAGMA user_version = ${SCHEMA_VERSION};
+      `);
+    });
+  }
+
+  // G6: one store serves one main database. It records the real path and the mark when it first meets it.
+  private bind(mainPath: string, forRestore: boolean) {
+    const bound = () => this.db.prepare('SELECT main_path FROM binding').get();
+    if (!bound()) {
+      // A restore may run before any command has given its target a mark: nothing to bind to yet.
+      if (forRestore) return;
+      const mark = this.requireMark(mainPath);
+      this.atomically(() => {
+        if (!bound()) this.db.prepare('INSERT INTO binding VALUES(1, ?, ?)').run(finalTarget(mainPath), mark);
+      });
+    }
+    if (!forRestore && bound()?.main_path !== finalTarget(mainPath)) {
+      throw new CortexError('UNAVAILABLE', 'PROPOSAL_STORE_MISMATCH: this proposal store belongs to another database');
     }
   }
 
@@ -250,14 +358,14 @@ export class ProposalStore {
     return new Date(this.now()).toISOString();
   }
 
-  private transaction<T>(apply: () => T): T {
+  private transaction<T>(apply: () => T, after?: () => void): T {
     try {
       this.db.exec('BEGIN IMMEDIATE');
     } catch (error) {
       throw new CortexError('UNAVAILABLE', undefined, error);
     }
     try {
-      this.sweep();
+      this.settle();
       const value = apply();
       this.db.exec('COMMIT');
       return value;
@@ -266,12 +374,46 @@ export class ProposalStore {
       if (error instanceof CortexError) throw error;
       const full = (error as {errcode?: unknown}).errcode === SQLITE_FULL;
       throw new CortexError(full ? 'LIMIT_EXCEEDED' : 'UNAVAILABLE', undefined, error);
+    } finally {
+      after?.();
     }
   }
 
-  // Lazy expiry (decision 3): runs inside every operation, never in the background. The text is
-  // erased at the moment of expiry; only the hash and the metadata stay.
-  private sweep() {
+  // Runs inside every operation, before it: what is already a fact about a PENDING proposal is recorded.
+  // In this order (SC-008 A1, G15): an apply receipt means accepted; a new restore mark ends the whole
+  // queue (G6, G7); then lazy expiry.
+  private settle() {
+    const binding = this.db.prepare('SELECT main_path, restore_mark FROM binding').get();
+    if (binding) {
+      readMain(String(binding.main_path), this.busyMs, main => {
+        const pending = this.db.prepare("SELECT id, principal, namespace FROM proposals WHERE state='PENDING'").all();
+        for (const row of pending) {
+          const receipt = main.acceptance({principal: String(row.principal), namespace: String(row.namespace)}, String(row.id));
+          if (receipt) this.accepted(String(row.id), receipt);
+        }
+        // A missing mark is as much a replaced database as a different one.
+        const mark = main.restoreMark() ?? '';
+        if (mark === binding.restore_mark) return;
+        this.db.prepare(`UPDATE proposals SET state='FAILED', failure_code='NAMESPACE_RESTORED', payload=NULL,
+          decided_at=? WHERE state='PENDING'`).run(this.iso());
+        this.db.prepare('UPDATE binding SET restore_mark=?').run(mark);
+      });
+    }
+    this.expire();
+  }
+
+  private accepted(id: string, receipt: ApplyReceipt) {
+    this.db.prepare(`UPDATE proposals SET state='ACCEPTED', payload=NULL, decided_at=?, record_id=?, record_version=?,
+      apply_receipt=? WHERE id=?`).run(this.iso(), receipt.record_id, receipt.version, receipt.receipt, id);
+  }
+
+  private failed(id: string, code: string) {
+    this.db.prepare(`UPDATE proposals SET state='FAILED', failure_code=?, payload=NULL, decided_at=? WHERE id=?`)
+      .run(code, this.iso(), id);
+  }
+
+  // Lazy expiry (decision 3): never in the background. The text is erased at the moment of expiry.
+  private expire() {
     this.db.prepare(`UPDATE proposals SET state='EXPIRED', payload=NULL, decided_at=expires_at
       WHERE state='PENDING' AND expires_at <= ?`).run(this.iso());
   }
@@ -305,6 +447,9 @@ export class ProposalStore {
         throw new CortexError('LIMIT_EXCEEDED');
       }
       admit?.();
+      if (this.db.prepare('SELECT restore_mark FROM binding').get()?.restore_mark === '') {
+        throw new CortexError('UNAVAILABLE', 'NO_RESTORE_MARK');
+      }
       // One reading of the clock, so the lifetime is exactly the configured one.
       const at = this.now();
       const proposedAt = new Date(at).toISOString();
@@ -312,46 +457,116 @@ export class ProposalStore {
         schema_version: 1, proposal_id: randomUUID(), operation, state: 'PENDING', payload_hash: hash,
         proposed_at: proposedAt, expires_at: new Date(at + this.ttlMs).toISOString(), receipt: randomUUID(),
       };
+      // The hard ceiling guards the insert alone: recording an outcome must never fail for lack of room.
+      this.db.exec(`PRAGMA max_page_count = ${this.pageLimit}`);
       this.db.prepare(`INSERT INTO proposals(id, principal, namespace, operation, idempotency_key, state,
         payload_hash, payload, proposed_at, expires_at, decided_at, failure_code, client_name, client_version, receipt)
         VALUES(?,?,?,?,?,'PENDING',?,?,?,?,NULL,NULL,?,?,?)`).run(
         receipt.proposal_id, principal, namespace, operation, key, hash, payloadJson, proposedAt,
         receipt.expires_at, clientName, clientVersion, JSON.stringify(receipt));
       return receipt;
-    });
+    }, () => this.db.exec('PRAGMA max_page_count = 4294967294'));
   }
 
-  list(filter: {namespace?: string; state?: ProposalState} = {}): ProposalSummary[] {
+  list(filter: {namespace?: string; state?: ProposalState} = {}, owner?: Scope): ProposalSummary[] {
     return this.transaction(() => {
       // Anonymous parameters only: numbered ones are not bound the same way on every supported Node.js.
       const where: string[] = [];
       const params: string[] = [];
       if (filter.namespace !== undefined) { where.push('namespace=?'); params.push(filter.namespace); }
       if (filter.state !== undefined) { where.push('state=?'); params.push(filter.state); }
+      if (owner) { where.push('principal=? AND namespace=?'); params.push(owner.principal, owner.namespace); }
       const rows = this.db.prepare(`SELECT ${COLUMNS} FROM proposals
         ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY proposed_at, rowid`).all(...params);
       return rows.map(summary);
     });
   }
 
-  show(id: string): ProposalView {
+  // With an owner, a proposal of another principal or namespace is the same as an absent one: the filter
+  // is in the query (G10).
+  private find(id: string, owner?: Scope): Row | undefined {
+    return this.db.prepare(`SELECT ${COLUMNS} FROM proposals WHERE id=?${owner ? ' AND principal=? AND namespace=?' : ''}`)
+      .get(id, ...(owner ? [owner.principal, owner.namespace] : [])) as Row | undefined;
+  }
+
+  show(id: string, owner?: Scope): ProposalView {
     const wanted = bounded(id, 128);
-    return this.transaction(() => {
-      const row = this.db.prepare(`SELECT ${COLUMNS} FROM proposals WHERE id=?`).get(wanted);
-      if (!row) throw new CortexError('NOT_FOUND');
-      return {...summary(row), payload: row.payload === null ? null : JSON.parse(String(row.payload))};
-    });
+    const row = this.transaction(() => this.find(wanted, owner));
+    if (!row) throw new CortexError('NOT_FOUND');
+    return view(row);
+  }
+
+  // What the proposer may learn (SC-008 decision 4): never the text.
+  status(id: string, owner: Scope): ProposalStatus {
+    const shown = this.show(id, owner);
+    const row = this.db.prepare('SELECT record_id, record_version FROM proposals WHERE id=?').get(shown.proposal_id)!;
+    return {
+      proposal_id: shown.proposal_id, state: shown.state,
+      ...(shown.state === 'ACCEPTED' ? {record_id: String(row.record_id), version: Number(row.record_version)} : {}),
+      ...(shown.state === 'FAILED' ? {error: String(shown.failure_code)} : {}),
+    };
   }
 
   // The operator turns a proposal down. The text goes; the hash and the metadata stay (SC-008).
-  reject(id: string): void {
+  reject(id: string, owner?: Scope): void {
     const wanted = bounded(id, 128);
-    this.transaction(() => {
-      const row = this.db.prepare('SELECT state FROM proposals WHERE id=?').get(wanted);
-      if (!row) throw new CortexError('NOT_FOUND');
-      if (row.state !== 'PENDING') throw new CortexError('NOT_PENDING');
+    // Refused after the commit, so that what settling recorded stays recorded.
+    const refusal = this.transaction(() => {
+      const row = this.find(wanted, owner);
+      if (!row) return 'NOT_FOUND';
+      if (row.state !== 'PENDING') return 'NOT_PENDING';
       this.db.prepare(`UPDATE proposals SET state='REJECTED', payload=NULL, decided_at=? WHERE id=?`).run(this.iso(), wanted);
     });
+    if (refusal) throw new CortexError(refusal);
+  }
+
+  // The local acceptance (SC-008 decision 2), bound to the hash the operator saw. The write transaction of
+  // this store is held from the receipt lookup to the final state, the write to the main database
+  // included, so nothing else can end the proposal in between (G15). The change is applied with the
+  // principal and namespace of the proposal (G5), which `owner` must equal (G4).
+  accept(id: string, hash: string, owner: Scope, options: {main: Store; identityExpired: () => boolean}): AcceptOutcome {
+    const wanted = bounded(id, 128);
+    const seen = bounded(hash, 128);
+    const scope = scopeFrom(owner);
+    const outcome = this.transaction((): AcceptOutcome | string => {
+      const before = this.find(wanted, scope);
+      if (!before) return 'NOT_FOUND';
+      if (before.payload_hash !== seen) return 'HASH_MISMATCH';
+      const done = (repeated: boolean, shown: Row = before): AcceptOutcome => {
+        const after = this.find(wanted)!;
+        return {proposal: view(shown), state: after.state as ProposalState,
+          failure_code: after.failure_code === null ? null : String(after.failure_code), applied: applied(after), repeated};
+      };
+      if (before.state !== 'PENDING') return done(true);
+      // The trigger keeps the payload from changing; this catches a file edited around it.
+      const payload = JSON.parse(String(before.payload)) as Record<string, unknown>;
+      if (sha(payload) !== seen) return 'HASH_MISMATCH';
+      if (options.identityExpired()) {
+        this.failed(wanted, 'IDENTITY_EXPIRED');
+        return done(false);
+      }
+      const mark = this.db.prepare('SELECT restore_mark FROM binding').get()?.restore_mark;
+      let receipt: ApplyReceipt;
+      try {
+        receipt = options.main.acceptProposal(scope, wanted, payload, current => {
+          // Rechecked inside the transaction that applies: a restore, the clock and the identity
+          // may have moved while this command waited for the lock.
+          if (current !== mark) throw new CortexError('NAMESPACE_RESTORED');
+          if (options.identityExpired()) throw new CortexError('IDENTITY_EXPIRED');
+          if (String(before.expires_at) <= this.iso()) throw new CortexError('PROPOSAL_EXPIRED');
+        });
+      } catch (error) {
+        if (!(error instanceof CortexError)) throw error;
+        if (error.code === 'PROPOSAL_EXPIRED') this.expire();
+        else if (FINAL_REFUSALS.includes(error.code)) this.failed(wanted, error.code);
+        else throw error;
+        return done(false);
+      }
+      this.accepted(wanted, receipt);
+      return done(false);
+    });
+    if (typeof outcome === 'string') throw new CortexError(outcome);
+    return outcome;
   }
 
   // A restore or import of a namespace ends its pending proposals: they may target versions that
@@ -359,7 +574,8 @@ export class ProposalStore {
   invalidateNamespace(namespace: string): number {
     const name = bounded(namespace, 128);
     return this.transaction(() => Number(this.db.prepare(`UPDATE proposals SET state='FAILED',
-      failure_code='NAMESPACE_RESTORED', decided_at=? WHERE namespace=? AND state='PENDING'`).run(this.iso(), name).changes));
+      failure_code='NAMESPACE_RESTORED', payload=NULL, decided_at=? WHERE namespace=? AND state='PENDING'`)
+      .run(this.iso(), name).changes));
   }
 }
 
@@ -375,7 +591,17 @@ const SCHEMA = `
     UNIQUE(principal, namespace, operation, idempotency_key)
   ) STRICT;
   CREATE INDEX IF NOT EXISTS proposals_pending ON proposals(principal, namespace, state);
-  CREATE TRIGGER IF NOT EXISTS proposals_immutable BEFORE UPDATE ON proposals
+  CREATE TABLE IF NOT EXISTS binding (
+    one INTEGER PRIMARY KEY CHECK (one = 1), main_path TEXT NOT NULL, restore_mark TEXT NOT NULL
+  ) STRICT;
+`;
+
+// Raised by the first write of a new store and by the migration of an S5 one.
+const SCHEMA_VERSION = 1;
+
+// A proposal changes only on its way out of PENDING, and no final state keeps the text.
+const TRIGGER = `
+  CREATE TRIGGER proposals_immutable BEFORE UPDATE ON proposals
   BEGIN
     SELECT RAISE(ABORT, 'proposal is immutable') WHERE OLD.state <> 'PENDING'
       OR NEW.id IS NOT OLD.id OR NEW.principal IS NOT OLD.principal OR NEW.namespace IS NOT OLD.namespace
@@ -383,7 +609,8 @@ const SCHEMA = `
       OR NEW.payload_hash IS NOT OLD.payload_hash OR NEW.proposed_at IS NOT OLD.proposed_at
       OR NEW.expires_at IS NOT OLD.expires_at OR NEW.receipt IS NOT OLD.receipt
       OR NEW.client_name IS NOT OLD.client_name OR NEW.client_version IS NOT OLD.client_version
-      OR (NEW.payload IS NOT OLD.payload AND NOT (NEW.payload IS NULL AND NEW.state IN ('REJECTED','EXPIRED')))
-      OR (NEW.state = 'PENDING' AND (NEW.decided_at IS NOT NULL OR NEW.failure_code IS NOT NULL));
+      OR (NEW.state = 'PENDING' AND (NEW.payload IS NOT OLD.payload OR NEW.decided_at IS NOT NULL
+        OR NEW.failure_code IS NOT NULL))
+      OR (NEW.state <> 'PENDING' AND NEW.payload IS NOT NULL);
   END;
 `;

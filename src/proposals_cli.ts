@@ -1,0 +1,145 @@
+// The local acceptance channel of SC-008 (decision 2, option A): list, show, accept and reject. It is the
+// only place that accepts or rejects; no MCP tool imports it. It does not resist whoever can run commands
+// as the operator (SC-008 decision 2): an assistant with a shell can run it.
+import { existsSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { CortexError } from './errors.ts';
+import { isExpired, loadIdentity } from './identity.ts';
+import { ProposalStore } from './proposal_store.ts';
+import { describe, describeList, describeOutcome, explain, shellQuote } from './proposal_view.ts';
+import { Store } from './store.ts';
+
+export const PROPOSALS_USAGE = `Usage: cortex proposals list <scope.json> <database> <proposal-store> [--all] [--json]
+       cortex proposals show <scope.json> <database> <proposal-store> <id> [--json]
+       cortex proposals accept <scope.json> <database> <proposal-store> <id> --hash <payload_hash> [--json]
+       cortex proposals reject <scope.json> <database> <proposal-store> <id> [--json]
+`;
+
+const VERBS = ['list', 'show', 'accept', 'reject'] as const;
+type Verb = typeof VERBS[number];
+type Args = {verb: Verb; scopePath: string; database: string; proposalStore: string; id: string; hash: string; json: boolean; all: boolean};
+
+function parse(argv: string[]): Args | undefined {
+  const positional: string[] = [];
+  let json = false, all = false, hash: string | undefined;
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === '--json' && !json) json = true;
+    else if (arg === '--all' && !all) all = true;
+    else if (arg === '--hash' && hash === undefined && i + 1 < argv.length) hash = argv[++i];
+    else if (arg.startsWith('--')) return undefined;
+    else positional.push(arg);
+  }
+  const verb = VERBS.find(value => value === positional[0]);
+  if (!verb || positional.length !== (verb === 'list' ? 4 : 5) || positional.some(value => !value) ||
+      (hash !== undefined) !== (verb === 'accept') || (all && verb !== 'list')) return undefined;
+  const [, scopePath, database, proposalStore, id = ''] = positional;
+  return {verb, scopePath, database, proposalStore, id, hash: hash ?? '', json, all};
+}
+
+// The command the person can copy to decide, with the same files this one was given.
+function commandFor(args: Args, verb: Verb, extra: string[]): string {
+  const cli = fileURLToPath(new URL('./cli.ts', import.meta.url));
+  return [process.execPath, '--disable-warning=ExperimentalWarning', '--experimental-strip-types', cli,
+    'proposals', verb, args.scopePath, args.database, args.proposalStore, ...extra].map(shellQuote).join(' ');
+}
+
+// JSON.stringify leaves direction and invisible characters as they are; escaped, the value parses the same
+// and cannot reorder a terminal.
+function safeJson(value: unknown): string {
+  return JSON.stringify(value).replace(/[\u007f-\u009f\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/gu,
+    found => [...Array(found.length).keys()].map(i => '\\u' + found.charCodeAt(i).toString(16).padStart(4, '0')).join(''));
+}
+
+function run(args: Args): number {
+  const identity = loadIdentity(args.scopePath);
+  const {scope} = identity;
+  // Acceptance alone goes on with an expired identity, to end the proposal and say so (SC-008 A1, G4).
+  if (args.verb !== 'accept' && isExpired(identity)) throw new CortexError('IDENTITY_EXPIRED');
+  // Nothing here creates a database or a proposal store: a mistyped path must not.
+  if (!existsSync(args.database)) throw new CortexError('UNAVAILABLE', 'there is no database at that path');
+  if (!existsSync(args.proposalStore)) throw new CortexError('UNAVAILABLE', 'there is no proposal store at that path');
+  // The proposal store first: with the two paths swapped it refuses a file with records before anything is
+  // written. Then the database, for writing: it recovers an interrupted write.
+  const proposals = new ProposalStore(args.proposalStore, {mainPath: args.database});
+  try {
+    const main = new Store(args.database);
+    try {
+      const print = (data: Record<string, unknown>, human: () => string) =>
+        process.stdout.write(args.json ? safeJson({schema_version: 1, ...data}) + '\n' : human());
+      // What a revocation would take away, read from the database as it is now.
+      const target = (id: unknown) => {
+        try {
+          const record = main.execute(scope, 'get', {record_id: id}) as {version: number; text: string | null; source_ref: string};
+          return {...record, dependents: main.dependents(scope.namespace, String(id))};
+        } catch (error) {
+          if (error instanceof CortexError && error.code === 'NOT_FOUND') return undefined;
+          throw error;
+        }
+      };
+      if (args.verb === 'list') {
+        const listed = proposals.list(args.all ? {} : {state: 'PENDING'}, scope);
+        const views = listed.map(item => proposals.show(item.proposal_id, scope));
+        print({proposals: views.map(item => describe(item, target).data)},
+          () => describeList(views, id => commandFor(args, 'show', [id])));
+        return 0;
+      }
+      if (args.verb === 'show') {
+        const view = proposals.show(args.id, scope);
+        const described = describe(view, target);
+        print({proposal: described.data}, () => described.text({
+          accept: commandFor(args, 'accept', [view.proposal_id, '--hash', view.payload_hash]),
+          reject: commandFor(args, 'reject', [view.proposal_id]),
+        }));
+        return 0;
+      }
+      if (args.verb === 'reject') {
+        proposals.reject(args.id, scope);
+        print({outcome: 'rejected', proposal_id: args.id},
+          () => 'Rechazada. No se ha cambiado ningún recuerdo y el texto propuesto se ha borrado de la cola.\n');
+        return 0;
+      }
+      const outcome = proposals.accept(args.id, args.hash, scope, {main, identityExpired: () => isExpired(identity)});
+      let watermark: string | undefined;
+      let watermarkProblem: string | undefined;
+      if (outcome.applied && outcome.proposal.operation === 'revoke') {
+        // The change stands either way; what may fail is only the code the operator has to keep.
+        try { watermark = main.watermark(scope.namespace); } catch (error) {
+          watermarkProblem = error instanceof CortexError ? error.detail ?? error.code : 'UNAVAILABLE';
+        }
+      }
+      const accepted = outcome.state === 'ACCEPTED';
+      print({
+        outcome: accepted ? 'accepted' : 'not_accepted', proposal_id: outcome.proposal.proposal_id, state: outcome.state,
+        operation: outcome.proposal.operation, already_decided: outcome.repeated, error: outcome.failure_code,
+        applied: outcome.applied, ...(watermark === undefined ? {} : {watermark}),
+        ...(watermarkProblem === undefined ? {} : {watermark_problem: watermarkProblem}),
+      }, () => describeOutcome(outcome, watermark, watermarkProblem));
+      return accepted ? 0 : 1;
+    } finally {
+      main.close();
+    }
+  } finally {
+    proposals.close();
+  }
+}
+
+export function runProposals(argv: string[]) {
+  const args = parse(argv);
+  if (!args) {
+    process.stderr.write(PROPOSALS_USAGE);
+    process.exitCode = 2;
+    return;
+  }
+  try {
+    process.exitCode = run(args);
+  } catch (error) {
+    // The code line is the contract; the sentence under it is for the person.
+    const code = error instanceof CortexError ? error.code :
+      error instanceof SyntaxError || error instanceof TypeError ? 'INVALID_INPUT' : 'UNAVAILABLE';
+    const detail = error instanceof CortexError ? error.detail : undefined;
+    process.stderr.write(JSON.stringify({error: code, ...(detail === undefined ? {} : {detail})}) + '\n');
+    if (!args.json) process.stderr.write(explain(code, detail) + '\n');
+    process.exitCode = 1;
+  }
+}

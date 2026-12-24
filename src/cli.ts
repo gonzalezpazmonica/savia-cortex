@@ -1,6 +1,8 @@
+import { existsSync } from 'node:fs';
 import { BatchError, parseBatch, runBatch } from './batch.ts';
 import { isExpired, loadIdentity } from './identity.ts';
-import { ProposalStore } from './proposal_store.ts';
+import { ProposalStore, refuseMainDatabase } from './proposal_store.ts';
+import { runProposals } from './proposals_cli.ts';
 import { CortexError, MAX_BUNDLE_BYTES, Store } from './store.ts';
 
 const operations = ['observe', 'search', 'revoke', 'export', 'restore', 'batch'] as const;
@@ -28,6 +30,8 @@ function restoreWaitFromEnv(): number | undefined {
 async function main() {
   process.umask(0o077);
   const args = process.argv.slice(2);
+  // SC-008 acceptance has its own arguments and reads no standard input.
+  if (args[0] === 'proposals') return runProposals(args.slice(1));
   const [operation, configPath, databasePath] = args;
   const command = operations.find(value => value === operation);
   if (args.length !== 3 || !command || !configPath || !databasePath) {
@@ -45,7 +49,10 @@ async function main() {
   // only touched when the operator names it, and it is opened before the main database so that
   // a path that is the main database is refused before anything is created.
   const proposalsPath = command === 'restore' ? process.env.CORTEX_PROPOSALS_DB : undefined;
-  const proposals = proposalsPath ? new ProposalStore(proposalsPath, {mainPath: databasePath}) : undefined;
+  // A store that does not exist has nothing to invalidate and is not created.
+  if (proposalsPath) refuseMainDatabase(proposalsPath, databasePath);
+  const proposals = proposalsPath && existsSync(proposalsPath) ?
+    new ProposalStore(proposalsPath, {mainPath: databasePath, forRestore: true}) : undefined;
   try {
     const store = new Store(databasePath, false, undefined, undefined,
       {exclusive: command === 'restore', restoreWaitMs: restoreWaitFromEnv()});

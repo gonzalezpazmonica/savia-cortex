@@ -262,9 +262,15 @@ export class Store {
         payload_hash TEXT NOT NULL, response TEXT NOT NULL,
         PRIMARY KEY(principal, namespace, operation, request_key)
       ) STRICT;
+      CREATE TABLE IF NOT EXISTS cortex_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;
       ${claims.SCHEMA}
     `);
     try {
+      // SC-008 A1 (G6): the restore mark, created by the first open for writing and replaced by every restore.
+      // Read first: an open that finds one writes nothing.
+      if (this.restoreMark() === undefined) {
+        this.db.prepare("INSERT OR IGNORE INTO cortex_meta VALUES('restore_mark', ?)").run(randomUUID());
+      }
       // Every withdrawal the base, its ledger or the state-dir mirror knows is written to all of
       // them: while any of them survives no earlier withdrawal is silently left out (a base lost
       // together with its ledger is rebuilt from the mirror, which lives outside the database glob).
@@ -284,6 +290,46 @@ export class Store {
       this.lock?.release();
       throw error instanceof CortexError ? error : new CortexError('UNAVAILABLE', undefined, error);
     }
+  }
+
+  // SC-008 A1: the random value that says which restore of the database this is. It is never exported.
+  restoreMark(): string | undefined {
+    if (!this.db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='cortex_meta'").get()) return undefined;
+    const row = this.db.prepare("SELECT value FROM cortex_meta WHERE key='restore_mark'").get();
+    return row === undefined ? undefined : String(row.value);
+  }
+
+  // SC-008 A1 (G15): the apply receipt of a proposal, written in the same transaction as its change. It is
+  // kept under an operation of its own, so no key given to `observe`, `revoke` or `batch` can collide with it.
+  acceptance(scope: Scope, proposalId: string): Receipt | undefined {
+    const row = this.db.prepare(
+      "SELECT response FROM receipts WHERE principal=? AND namespace=? AND operation='accept' AND request_key=?"
+    ).get(scope.principal, scope.namespace, proposalId);
+    return row === undefined ? undefined : JSON.parse(String(row.response)) as Receipt;
+  }
+
+  // Applies an accepted proposal once. `check` runs inside the write transaction, before the change and only
+  // when it has not been applied yet: what it throws leaves the database as it was.
+  acceptProposal(scope: Scope, proposalId: string, payload: Record<string, unknown>, check: (mark: string | undefined) => void) {
+    const provenance = object(payload.provenance);
+    const change = payload.operation === 'observe' ?
+      this.observeItem(scope, observeFields({...provenance, text: payload.text, idempotency_key: proposalId}))[4] :
+      this.revokeItem(scope, revokeFields({...payload, idempotency_key: proposalId}),
+        () => this.settleDerived(scope.namespace))[4];
+    return this.write(scope, 'accept', proposalId, payload, () => { check(this.restoreMark()); return change(); });
+  }
+
+  // The watermark in force, for a reply that repeats a revocation.
+  watermark(namespace: string): string {
+    return this.transaction(() => this.currentWatermark(namespace));
+  }
+
+  // How many other records a revocation of this one would withdraw with it; undefined past the traversal bound.
+  dependents(namespace: string, id: string): number | undefined {
+    if (!claims.hasClaims(this.db)) return 0;
+    const below = claims.descendants(this.db, namespace, [id], this.options.traversalBound ?? claims.DEFAULT_TRAVERSAL_BOUND);
+    const version = this.db.prepare('SELECT version FROM records WHERE namespace=? AND id=?');
+    return below?.filter(child => version.get(namespace, child)?.version === 1).length;
   }
 
   // Rebuild one namespace index from the canonical records table; returns the indexed count.
@@ -910,6 +956,8 @@ export class Store {
       }
       fts.rebuild(this.db, namespace);
       this.syncLedgers();
+      // SC-008 A1 (G7): in the same transaction as the records, so no proposal store can miss the restore.
+      this.db.prepare("INSERT OR REPLACE INTO cortex_meta VALUES('restore_mark', ?)").run(randomUUID());
       this.pause?.();
       return {restored: records.length};
     });
