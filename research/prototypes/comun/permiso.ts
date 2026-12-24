@@ -55,9 +55,13 @@ export class SessionFailed extends Error {
   }
 }
 
-// The only lines a ledger may hold. A number is finite and not negative, as `charge` prints it.
+// The only lines a ledger may hold. A number is finite and not negative, as `charge` prints it; tokens and
+// requests are whole.
+const WHOLE = String.raw`\d+(?:e\+\d+)?`;
 const NUMBER = String.raw`\d+(?:\.\d+)?(?:e[+-]?\d+)?`;
-const ENTRY = new RegExp(`^(?:S \\S.*|C ${NUMBER} ${NUMBER} ${NUMBER})$`);
+const ENTRY = new RegExp(`^(?:S \\S.*|C ${WHOLE} ${WHOLE} ${NUMBER})$`);
+const readable = (line: string) =>
+  ENTRY.test(line) && (line.startsWith('S ') || line.split(' ').slice(1).map(Number).every(Number.isFinite));
 
 /**
  * The lines of a ledger; none if there is no file. A damaged one blocks: what it spent is not known. A file
@@ -76,7 +80,7 @@ function entries(file: string): string[] {
   let open = 0; // sessions started and not yet charged
   all.forEach((line, i) => {
     open += line.startsWith('S ') ? 1 : -1;
-    if (!ENTRY.test(line) || open < 0) throw new Error(`BLOCKED: damaged ledger ${file}, line ${i + 1}`);
+    if (!readable(line) || open < 0) throw new Error(`BLOCKED: damaged ledger ${file}, line ${i + 1}`);
   });
   if (cut) throw new Error(`BLOCKED: damaged ledger ${file}, line ${all.length + 1}`);
   return all;
@@ -86,6 +90,10 @@ function entries(file: string): string[] {
  * The count of what a permit has spent, kept beside the permit and in `out`: a copy of the permit under
  * another name shares the second. A line `S <label>` before each session and `C <tokens> <requests> <cost>`
  * after it. Without a permit (a simulated run) it counts and caps nothing.
+ *
+ * Another limit: the two ledgers are tied to the permit's path and to `out`. So
+ * a copy of the permit run with another `out` counts apart and may spend up to the caps again.
+ * One permit, one path, one folder.
  */
 export function ledger(permitPath: string | undefined, out: string, permit: Grant | undefined) {
   const ledgers = permitPath ? [`${permitPath}.used`, join(out, 'sessions.used')] : [];
@@ -143,7 +151,7 @@ export function ledger(permitPath: string | undefined, out: string, permit: Gran
       const line = (value: Consumption) => `C ${value.tokens} ${value.requests} ${value.cost}`;
       // A report the ledger could not read back counts as no report.
       const reported = consumption && line(consumption);
-      append(`${reported && ENTRY.test(reported) ? reported : line(share())}\n`);
+      append(`${reported && readable(reported) ? reported : line(share())}\n`);
     },
   };
 }
