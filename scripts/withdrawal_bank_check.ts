@@ -123,6 +123,7 @@ export function check(scenario: {id: string; family: string}, events: Event[]): 
   const states = new Map<string, State>();
   const state = (name: string) => states.get(name) ?? states.set(name, empty()).get(name)!;
   const texts = new Map<string, string>();
+  const proposed = new Map<string, string>();
   // The record or conclusion a token was invented for.
   const home = new Map<string, {record?: string; claim?: string}>();
   const snapshots = new Map<string, Snapshot>();
@@ -207,6 +208,7 @@ export function check(scenario: {id: string; family: string}, events: Event[]): 
         break;
       }
       case 'proposal':
+        proposed.set(event.id, event.text);
         for (const token of tokens(event.text)) if (!home.has(token)) home.set(token, {});
         break;
       case 'unexpected':
@@ -239,13 +241,14 @@ export function check(scenario: {id: string; family: string}, events: Event[]): 
             if (!isRetired(token)) continue;
             if (carrier.kind === 'record') {
               if (retired.has(carrier.id)) report('text', token, s.excused.get(carrier.id));
-              else report('text', token, texts.has(carrier.id) ? 'resave' : undefined);
+              // The same text saved again, not somebody else's text under an id that exists.
+              else report('text', token, tokens(texts.get(carrier.id)).includes(token) ? 'resave' : undefined);
             } else if (carrier.kind === 'claim') {
               const bound = [...s.claims.get(carrier.id)?.bound ?? []].filter(id => retired.has(id));
               if (bound.length === 0) report('text', token, 'unbound-conclusion');
               else report('text', token, bound.every(id => s.excused.has(id)) ? s.excused.get(bound[0]) : undefined);
             } else if (carrier.kind === 'proposal') {
-              report('text', token, 'resave');
+              report('text', token, tokens(proposed.get(carrier.id)).includes(token) ? 'resave' : undefined);
             } else {
               report('text', token);
             }
