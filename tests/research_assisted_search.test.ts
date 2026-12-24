@@ -424,3 +424,14 @@ test('the measurement has its receipt: grant, execution and consumption, pilot i
   assert.ok(results.includes('../../../docs/contracts/receipts/SC-016-measurement.md'));
   assert.match(results, /sin el ensayo/);
 });
+
+test('SC-016 does not recommend what its own condition ruled out', () => {
+  const spec = repoText(SPEC);
+  // «(a), and only if the measurement holds», and the claim under test failed.
+  assert.match(spec, /and only if the \[measurement\][^\n]*It did not hold/);
+  const open = spec.split('\n').find(line => line.startsWith('| 2 | Publish the proposed description |'))!;
+  const recommendation = open.split('|').at(-2)!;
+  assert.match(recommendation, /^ \(b\)/);
+  const report = JSON.parse(repoText('research/prototypes/busqueda-asistida/resultados-20261224.report.json'));
+  assert.ok(recommendation.includes(`median ${report.cortex.calls_median}, maximum ${report.cortex.calls_max}`));
+});
