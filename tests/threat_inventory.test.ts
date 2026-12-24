@@ -292,6 +292,32 @@ test('old copy: an old proposal queue does not bring a rejected proposal back to
   assert.notEqual(third.show(made.proposal_id).state, 'PENDING');
 });
 
+// ---- Withdrawn text seen again ----
+
+test('seen again: withdrawn text observed with a new key does not come back (CLI)', t => {
+  const w = workspace(t);
+  const first = ok(w, 'observe', observation('a', 'withdrawn-marker')).record_id;
+  ok(w, 'revoke', revocation('r', first));
+  ok(w, 'observe', {...observation('a', 'withdrawn-marker'), idempotency_key: 'another'});
+  assert.equal(found(w, 'withdrawn-marker'), 0);
+});
+
+test('seen again: withdrawn text in an accepted proposal does not come back', t => {
+  const w = workspace(t);
+  const first = ok(w, 'observe', observation('a', 'withdrawn-marker')).record_id;
+  ok(w, 'revoke', revocation('r', first));
+  const queue = new ProposalStore(w.proposals, {mainPath: w.db});
+  t.after(() => queue.close());
+  const made = queue.create(scope, 'observe', proposal('a', 'withdrawn-marker'));
+  const payload = queue.show(made.proposal_id).payload as ReturnType<typeof proposal> & {provenance: object};
+  // There is no acceptance command on this tree. SC-008 applies an accepted proposal through the
+  // write path, with a key derived from the proposal id; this does the same.
+  const store = new Store(w.db);
+  t.after(() => store.close());
+  store.execute(scope, 'observe', {...payload.provenance, text: payload.text, idempotency_key: 'proposal:' + made.proposal_id});
+  assert.equal(found(w, 'withdrawn-marker'), 0);
+});
+
 // ---- Clock set back ----
 
 const HOUR = 3_600_000;
@@ -317,14 +343,34 @@ test('clock: a proposal already marked expired stays expired when the clock goes
   assert.equal(queue.show(made.proposal_id).payload, null);
 });
 
-test('clock: a proposal is not offered as pending under a clock earlier than its own creation', RED, t => {
+// The text is what acceptance is bound to, so it is the text that is withheld. Nothing is written: the
+// proposal is neither ended nor erased (SC-008 ends it only after expires_at).
+test('clock: a proposal is not shown under a clock earlier than its own creation', t => {
+  const w = workspace(t);
+  let now = EPOCH;
+  const queue = new ProposalStore(w.proposals, {mainPath: w.db, now: () => now, ttlMs: HOUR});
+  t.after(() => queue.close());
+  const made = queue.create(scope, 'observe', proposal('a', 'stale'));
+  assert.equal(queue.show(made.proposal_id).payload?.text, 'stale');
+  now = EPOCH - 1;
+  assert.throws(() => queue.show(made.proposal_id), (error: CortexError) => error.code === 'UNAVAILABLE' &&
+    error.detail?.startsWith('CLOCK_BEHIND_PROPOSAL: ') === true && error.detail.includes(made.proposal_id) &&
+    !error.detail.includes('stale'));
+  assert.deepEqual(queue.list().map(row => [row.state, row.decided_at]), [['PENDING', null]]);
+  now = EPOCH;
+  assert.equal(queue.show(made.proposal_id).payload?.text, 'stale');
+});
+
+test('clock: a proposal from a later time can still be rejected', t => {
   const w = workspace(t);
   let now = EPOCH;
   const queue = new ProposalStore(w.proposals, {mainPath: w.db, now: () => now, ttlMs: HOUR});
   t.after(() => queue.close());
   const made = queue.create(scope, 'observe', proposal('a', 'stale'));
   now = EPOCH - 24 * HOUR;
-  assert.notEqual(queue.show(made.proposal_id).state, 'PENDING');
+  queue.reject(made.proposal_id);
+  // An ended proposal holds no text, so it is shown whatever the clock says.
+  assert.equal(queue.show(made.proposal_id).state, 'REJECTED');
 });
 
 test('clock: a withdrawal holds whatever the clock says', t => {
