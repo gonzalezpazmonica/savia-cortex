@@ -67,16 +67,33 @@ Con una diferencia real de 10 puntos la potencia es solo 0,54. Un «no» signifi
 | Margen para repetir fallos técnicos | 16 |
 | **Tope total** | **220** |
 
+## Consumo estimado y permiso
+
+La medida es inferencia externa real: necesita **su propio permiso**, el de [EC-03](../../../docs/contracts/cycles.md#ec-03--release-qualification) (Entry), con proveedor, finalidad, plazo, tokens máximos, peticiones y moneda. Ni aprobar SC-016 ni fusionar esta rama lo dan. Salen de la máquina la instrucción, las preguntas y lo que el asistente lee del corpus público.
+
+**Estimación por supuestos, sin medir nada:** el corpus son 1,38 MB en 338 documentos (mediana 3,6 KB, el mayor 39 KB). Se supone que una sesión gasta como mucho unas 20 peticiones y 250 000 tokens: 210 000 leídos de caché, 35 000 escritos en caché y 5 000 de salida. Con 220 sesiones son 55 000 000 tokens y 4400 peticiones. A los precios publicados el 2026-12-24 ([tarifas](https://platform.claude.com/docs/en/about-claude/pricing), USD por millón: Sonnet 5.6 2,50 / 0,10 / 10 y Opus 5.6 5 / 0,20 / 20, por escritura en caché, lectura y salida) salen unos 35 USD o 70 USD. Sin caché serían bastante más. El ensayo da las cifras reales: el permiso de la medida se escribe después de él.
+
 ## Cómo se lanza
 
-El arnés no llama a ningún modelo sin un permiso, y cuenta cada sesión en `<permiso>.used` **antes** de empezarla. El permiso:
+El arnés no llama a ningún modelo sin un permiso. El de la medida, propuesto:
 
 ```json
-{"model": "<id exacto>", "max_sessions": 216, "questions_sha256": "<sha>",
- "corpus_revision": "8538419c619947798e235ac90d9343aa93c9749e"}
+{"provider": "<proveedor>", "purpose": "medida de SC-016 sobre el corpus público", "model": "<id exacto>",
+ "expires": "<fecha y hora ISO, como mucho siete días después>", "max_sessions": 216,
+ "max_tokens": 55000000, "max_requests": 4400, "currency": "USD", "max_cost": 100, "max_session_cost": 1,
+ "questions_sha256": "<sha>", "corpus_revision": "8538419c619947798e235ac90d9343aa93c9749e"}
 ```
 
-El del ensayo añade `"pilot": true` y lleva `"max_sessions": 4`; no produce veredicto.
+El del ensayo añade `"pilot": true` y lleva `"max_sessions": 4`, `"max_tokens": 1000000`, `"max_requests": 80`, `"max_cost": 4`; no produce veredicto.
+
+Qué acota cada campo:
+
+- `max_sessions` y `expires`: no empieza una sesión de más ni después de la fecha, y una sesión en marcha se corta al llegar la fecha o a los 10 minutos.
+- `max_cost`: no empieza una sesión si no queda sitio para otra de `max_session_cost`, que se pasa a `claude` como `--max-budget-usd`. La cifra es la estimación que da `claude`, no la factura.
+- `max_tokens` y `max_requests`: se cuentan al terminar cada sesión, así que **la última puede pasarlos**; después no empieza ninguna.
+- Una sesión que no informa de su consumo se cuenta como su parte entera de los topes.
+
+El arnés anota en `<permiso>.used` cada sesión **antes** de empezarla y su consumo al terminar.
 
 ```sh
 node --experimental-strip-types research/prototypes/busqueda-asistida/arnes.ts \

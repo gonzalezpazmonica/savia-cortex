@@ -4,8 +4,9 @@
 //     --corpus-repo <checkout> --revision <commit> --questions <file.jsonl> --out <directory> \
 //     ( --simulated  |  --permit <permit.json> --claude <claude executable> )
 //
-// No model is called without a permit that names the model, the question file, the corpus revision
-// and a cap of sessions. Every session is written in `<permit>.used` BEFORE it starts.
+// No model is called without a permit: the grant of EC-03 (provider, purpose, deadline, maximum tokens,
+// requests and money) with the model, the question file, the corpus revision and a cap of sessions.
+// Every session is written in `<permit>.used` BEFORE it starts, and what it consumed after it ends.
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -25,10 +26,13 @@ export type Arm = 'cortex' | 'files';
 export type Question = {id: string; idioma: 'es' | 'en'; pregunta: string; esperados: string[]};
 export type Task = {arm: Arm; question: string; files: string; scope: string; database: string; env: Record<string, string>};
 export type Call = {tool: string; bytes: number};
-export type Session = {calls: Call[]; final: string};
+export type Consumption = {tokens: number; requests: number; cost: number};
+export type Session = {calls: Call[]; final: string; consumption?: Consumption};
 export type Outcome = {answered: boolean; documents: string[]};
 export type Row = {id: string; arm: Arm; failed: boolean; answered: boolean; documents: string[]; calls: number; bytes: number};
-type Permit = {max_sessions: number; model: string; questions_sha256: string; corpus_revision: string; pilot?: boolean};
+type Permit = {max_sessions: number; model: string; questions_sha256: string; corpus_revision: string; pilot?: boolean;
+  provider: string; purpose: string; expires: string; max_requests: number; max_tokens: number; currency: string;
+  max_cost: number; max_session_cost: number};
 
 // ---- statistics ----
 
@@ -156,13 +160,34 @@ export function readEvents(events: any[], arm: Arm): Session {
     }
   }
   const result = events.find(event => event.type === 'result');
-  if (!result || result.is_error || typeof result.result !== 'string') throw new SessionFailed();
-  return {calls: [...uses.values()], final: result.result};
+  const consumption = consumed(events, result);
+  if (!result || result.is_error || typeof result.result !== 'string') throw new SessionFailed(consumption);
+  return {calls: [...uses.values()], final: result.result, consumption};
 }
 
-class SessionFailed extends Error {}
+/** Tokens and money as the result reports them; a request is one assistant message id. Undefined if unreported. */
+function consumed(events: any[], result: any): Consumption | undefined {
+  const count = (usage: any, names: string[]) => names.reduce((sum, name) => sum + (Number(usage?.[name]) || 0), 0);
+  const models = Object.values(result?.modelUsage ?? {});
+  const tokens = models.length ?
+    models.reduce<number>((sum, usage) => sum + count(usage,
+      ['inputTokens', 'outputTokens', 'cacheReadInputTokens', 'cacheCreationInputTokens']), 0) :
+    count(result?.usage, ['input_tokens', 'output_tokens', 'cache_read_input_tokens', 'cache_creation_input_tokens']);
+  if (!tokens) return undefined;
+  const requests = new Set(events.filter(event => event.type === 'assistant')
+    .map((event, i) => event.message?.id ?? i)).size;
+  return {tokens, requests, cost: Number(result.total_cost_usd) || 0};
+}
 
-function claude(binary: string, model: string, work: string) {
+class SessionFailed extends Error {
+  consumption?: Consumption;
+  constructor(consumption?: Consumption) {
+    super('session failed');
+    this.consumption = consumption;
+  }
+}
+
+function claude(binary: string, permit: Permit, work: string) {
   return (task: Task): Promise<Session> => new Promise((done, fail) => {
     const arm = ARMS[task.arm];
     const config = join(work, `mcp-${task.arm}.json`);
@@ -171,11 +196,13 @@ function claude(binary: string, model: string, work: string) {
       args: ['--disable-warning=ExperimentalWarning', '--experimental-strip-types',
         fileURLToPath(new URL('./proxy.ts', import.meta.url)), task.scope, task.database]}}}));
     const cwd = task.arm === 'files' ? task.files : mkdtempSync(join(work, 'empty-'));
-    const child = spawn(binary, ['-p', '--model', model, '--system-prompt', SYSTEM(arm.where), '--restricted',
+    const child = spawn(binary, ['-p', '--model', permit.model, '--max-budget-usd', String(permit.max_session_cost),
+      '--system-prompt', SYSTEM(arm.where), '--restricted',
       '--strict-mcp-config', '--mcp-config', config, '--tools', arm.builtin, '--allowedTools', arm.allowed.join(','),
       '--permission-mode', 'dontAsk', '--disable-slash-commands', '--no-session-persistence',
       '--output-format', 'stream-json', '--verbose'],
-    {cwd, stdio: ['pipe', 'pipe', 'inherit'], timeout: SESSION_TIMEOUT_MS});
+    {cwd, stdio: ['pipe', 'pipe', 'inherit'],
+      timeout: Math.max(1, Math.min(SESSION_TIMEOUT_MS, Date.parse(permit.expires) - Date.now()))});
     let out = '';
     child.stdout!.setEncoding('utf8').on('data', chunk => { out += chunk; });
     child.on('error', fail);
@@ -217,6 +244,18 @@ function readPermit(path: string, sha: string, revision: string): Permit {
   if (typeof permit.model !== 'string' || !permit.model) throw new Error('BLOCKED: permit names no model');
   if (permit.questions_sha256 !== sha) throw new Error('BLOCKED: the permit is for another question file');
   if (permit.corpus_revision !== revision) throw new Error('BLOCKED: the permit is for another corpus revision');
+  for (const name of ['provider', 'purpose'] as const) {
+    if (typeof permit[name] !== 'string' || !permit[name]) throw new Error(`BLOCKED: permit names no ${name}`);
+  }
+  if (!(Date.parse(permit.expires) > Date.now())) throw new Error('BLOCKED: permit expired, or with no date in expires');
+  for (const name of ['max_tokens', 'max_requests'] as const) {
+    if (!Number.isInteger(permit[name]) || permit[name] < 1) throw new Error(`BLOCKED: permit needs ${name}`);
+  }
+  // `claude` reports money in USD, so no other currency can be counted.
+  if (permit.currency !== 'USD') throw new Error('BLOCKED: permit needs currency "USD"');
+  if (!(permit.max_session_cost > 0 && permit.max_cost >= permit.max_session_cost)) {
+    throw new Error('BLOCKED: permit needs max_cost, and max_session_cost no greater than it');
+  }
   return permit;
 }
 
@@ -262,7 +301,30 @@ export async function run(args: string[]) {
   const ledger = permitPath ? `${permitPath}.used` : undefined;
   const lock = permitPath ? `${permitPath}.lock` : undefined;
   if (lock) writeFileSync(lock, '', {flag: 'wx'}); // one run per permit at a time
-  const used = () => ledger && existsSync(ledger) ? readFileSync(ledger, 'utf8').split('\n').filter(Boolean).length : 0;
+  // A line `S <question> <arm>` before each session and `C <tokens> <requests> <cost>` after it.
+  const lines = (tag: string) => ledger && existsSync(ledger) ?
+    readFileSync(ledger, 'utf8').split('\n').filter(line => line.startsWith(`${tag} `)) : [];
+  const used = () => lines('S').length;
+  // A session that reported nothing (it died, or the run was killed) is charged its whole share of the caps.
+  const share = (): Consumption => ({tokens: Math.ceil(permit!.max_tokens / permit!.max_sessions),
+    requests: Math.ceil(permit!.max_requests / permit!.max_sessions), cost: permit!.max_session_cost});
+  const spent = (): Consumption => {
+    const known = lines('C').map(line => line.split(' ').slice(1).map(Number))
+      .map(([tokens, requests, cost]) => ({tokens, requests, cost}));
+    const unknown = Array.from({length: Math.max(0, used() - known.length)}, share);
+    return [...known, ...unknown].reduce((sum, one) => ({tokens: sum.tokens + one.tokens,
+      requests: sum.requests + one.requests, cost: sum.cost + one.cost}), {tokens: 0, requests: 0, cost: 0});
+  };
+  const charge = (consumption = share()) =>
+    appendFileSync(ledger!, `C ${consumption.tokens} ${consumption.requests} ${consumption.cost}\n`);
+  // Tokens and requests are only known afterwards: the last session may pass them. Money is never started
+  // without room for a whole session.
+  const exhausted = () => {
+    const total = spent();
+    return used() >= permit!.max_sessions || Date.now() >= Date.parse(permit!.expires) ||
+      total.tokens >= permit!.max_tokens || total.requests >= permit!.max_requests ||
+      total.cost + permit!.max_session_cost > permit!.max_cost;
+  };
 
   const work = mkdtempSync(join(tmpdir(), 'cortex-busqueda-asistida-'));
   const previous = process.env.CORTEX_STATE_DIR;
@@ -298,7 +360,7 @@ export async function run(args: string[]) {
       store.close();
     }
 
-    const assistant = isSimulated ? simulated : claude(binary!, permit!.model, work);
+    const assistant = isSimulated ? simulated : claude(binary!, permit!, work);
     const env = {...process.env} as Record<string, string>;
     let stopped = false;
     // The arm that goes first alternates, so that drift in time falls on both.
@@ -309,11 +371,12 @@ export async function run(args: string[]) {
       let row: Row | undefined;
       for (let attempt = 0; attempt < 2; attempt++) {
         if (permit) {
-          if (used() >= permit.max_sessions) { stopped = true; break; }
-          appendFileSync(ledger!, `${q.id} ${arm}\n`);
+          if (exhausted()) { stopped = true; break; }
+          appendFileSync(ledger!, `S ${q.id} ${arm}\n`);
         }
         try {
-          const session = await assistant({arm, question: q.pregunta, files, scope, database, env});
+          const session: Session = await assistant({arm, question: q.pregunta, files, scope, database, env});
+          if (permit) charge(session.consumption);
           const answer = parseFinal(session.final, files);
           row = {id: q.id, arm, failed: !answer, answered: answer?.answered ?? false,
             documents: answer?.documents ?? [], calls: session.calls.length,
@@ -321,6 +384,7 @@ export async function run(args: string[]) {
           break;
         } catch (error) {
           if (!(error instanceof SessionFailed)) throw error;
+          if (permit) charge(error.consumption);
           row = {id: q.id, arm, failed: true, answered: false, documents: [], calls: 0, bytes: 0};
         }
       }
@@ -334,7 +398,7 @@ export async function run(args: string[]) {
     const complete = rows.length === 2 * questions.length;
     const report = {
       ...JSON.parse(header), simulated: isSimulated, pilot: permit?.pilot === true, complete,
-      sessions_used: used(), find_alone: measures(questions, findRows),
+      sessions_used: used(), ...(permit ? {consumption: spent()} : {}), find_alone: measures(questions, findRows),
       ...(complete ? {cortex: measures(questions, of('cortex')), files: measures(questions, of('files'))} : {}),
       // A verdict only for a whole, real, registered run.
       verdict: complete && permit && !permit.pilot ? verdict(questions, of('cortex'), of('files')) : null,

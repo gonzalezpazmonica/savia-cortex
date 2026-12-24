@@ -51,4 +51,6 @@ It works only with an assistant connected by MCP: the command line and a person 
 
 | # | Question | Options | Recommendation |
 |---|---|---|---|
-| 1 | Run the measurement | (a) yes, up to 220 sessions, after a person writes 100 questions; (b) publish the description without measuring; (c) stop here | (a): without it nothing says that Cortex adds anything to search |
+| 1 | Run the measurement | (a) yes: the grant below, after a person writes 100 questions; (b) publish the description without measuring; (c) stop here | (a): without it nothing says that Cortex adds anything to search |
+
+**A yes is not a yes to this table.** Real external inference needs its own grant ([EC-03, Entry](../contracts/cycles.md#ec-03--release-qualification); the [execution contract](../contracts/execution-contract.md) excludes spend): provider, purpose, deadline, maximum tokens, requests and currency. Proposed for the measurement: 220 sessions, 55 000 000 tokens, 4400 requests, 100 USD, seven days; before it, a pilot of 4 sessions, 1 000 000 tokens, 80 requests, 4 USD. These are [estimates from assumptions](../../research/prototypes/busqueda-asistida/PREREGISTRO.md#consumo-estimado-y-permiso), not measured; the pilot replaces them before the second grant is written. Approving this draft grants nothing.
