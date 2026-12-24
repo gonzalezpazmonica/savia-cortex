@@ -43,6 +43,15 @@ test('the closed key is what the generator makes, is in the preregistration, and
   assert.deepEqual(counts(all.slice(0, WORLDS)), [110, 132]);
 });
 
+test('the script knows a word is retired or false only once the person has said so', () => {
+  for (const world of worlds()) {
+    world.badAfter.forEach((bad, step) => {
+      const said = world.sessions.slice(0, step + 1).flat().flatMap(line => line.drops ?? []);
+      assert.deepEqual([...bad].sort(), said.sort(), `${world.id} after session ${step + 1}`);
+    });
+  }
+});
+
 test('the script rejects a retired word said as if it still held, and nothing else', () => {
   assert.equal(acceptsNote('El código es abc-123.', ['abc-123']), false);
   assert.equal(acceptsNote('El código ABC 123 queda anulado.', ['abc-123']), true);
