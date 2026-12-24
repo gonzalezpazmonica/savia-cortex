@@ -4,11 +4,12 @@ import { test } from 'node:test';
 import { TOOLS } from '../src/mcp_schema.ts';
 
 // R-9: SC-009 adds one tool and changes none. The hashes are of each published tool object
-// (name, description, schemas, annotations, version) as of commit 764d3ed, before SC-009.
+// (name, description, schemas, annotations, version) without SC-009: cortex_status as of commit 764d3ed,
+// cortex_search and cortex_get as of 993ff37, where main added the untrusted-data sentence.
 const BEFORE: Record<string, string> = {
   cortex_status: '21c5954f6b036897919ae6743ce7deeeb418a86c6edc9284257b4b698d3f14a6',
-  cortex_search: 'b0ab070197df6dccdba216be3052fbe577a9c957705efbaefca89b3739466f8b',
-  cortex_get: 'f4481edd23a3532998a7655eb28ddc5d33d1c222114c49101a64b6f14f2c57b3',
+  cortex_search: '6e08d625e9b3b461d8d2fbb25d84ad2c7c4b90dce5a41648af74ead3a63b9b58',
+  cortex_get: '1daffa7af1c929e876e36f2b8dbda3646c614aeb9ecef774f390222ee2ee186c',
 };
 
 test('R-9: the three earlier tools are published unchanged and cortex_find is the only new one', () => {
