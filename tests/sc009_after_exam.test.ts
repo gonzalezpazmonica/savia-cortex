@@ -78,6 +78,13 @@ const EDITS: Array<[string, (table: string) => string]> = [
   ['a row is added', table => `INSERT INTO ${table}(rowid,title,body,record_id) VALUES(99,'harbor','lantern','ghost')`],
   ['a row points at another record', table => `UPDATE ${table} SET record_id='other' WHERE rowid=2`],
   ['the content table is edited', table => `UPDATE ${table}_content SET c1='zeppelin' WHERE id=2`],
+  // Every rowid SQLite allows, not only those a record gets: before the first and past what a
+  // JavaScript number holds.
+  ...['0', '-7', '-9223372036854775808', '9223372036854775807'].flatMap(at =>
+    [['harbor', 'lantern'], ['zeppelin', 'mast']].map(([title, body]): [string, (table: string) => string] => [
+      `a row with "${title} ${body}" is added at rowid ${at}`,
+      table => `INSERT INTO ${table}(rowid,title,body,record_id) VALUES(${at},'${title}','${body}','ghost')`,
+    ])),
 ];
 
 for (const [what, edit] of EDITS) {
