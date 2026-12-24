@@ -276,6 +276,14 @@ test('no model without a permit for these scenarios, and a pilot runs one world 
   assert.ok(calls.every(call => call.memory === '1' && call.mds === '1' && call.args.includes('--restricted')));
 });
 
+test('a client that dies at start is a failed session, repeated once, not a broken set-up', async t => {
+  const folder = dir(t);
+  const dying = join(folder, 'dying-claude');
+  writeFileSync(dying, `#!${process.execPath}\nprocess.exit(1);\n`, {mode: 0o700});
+  const report = await run(['--out', join(folder, 'out'), '--permit', permit(folder), '--claude', dying]);
+  assert.deepEqual([report.excluded, report.worlds, report.sessions_used], [[`m${PILOT + 1}`], 0, 2]);
+});
+
 test('both arms get the same instructions but for the memory, and a denied memory tool stops the run', () => {
   const [a, b] = [SYSTEM(ARMS.files.where), SYSTEM(ARMS.cortex.where)];
   assert.equal(a.replace(ARMS.files.where, ''), b.replace(ARMS.cortex.where, ''));
