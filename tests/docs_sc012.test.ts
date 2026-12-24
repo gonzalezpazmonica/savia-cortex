@@ -75,3 +75,68 @@ test('P2-7: the text limit of the page fits in the request body cap even fully e
   assert.equal(JSON.stringify('\u0001').length - 2, 6);
   assert.ok(textKib * 6 < bodyKib, `${textKib} KiB of text can exceed the ${bodyKib} KiB body cap`);
 });
+
+// Independent critique of SC-012: what the browser key proves, which origin the phone trusts, and
+// whether what is shown is what is signed.
+const residuals = () => block(threats, '## Phone page (SC-012, proposed)').split('**Residual risks, not mitigated:**')[1] ?? '';
+const criterion = (n: number) => criteria().find((c) => c.startsWith(`${n}. `)) ?? '';
+
+test('C1-a: the browser key is described as a key of a browser, not as a phone or a person', () => {
+  const key = block(spec, '### What the key proves');
+  assert.match(key, /not[^.]*hardware/);
+  assert.match(key, /not[^.]*phone/);
+  assert.match(key, /not[^.]*person/);
+  assert.match(key, /`non-extractable`[^.]*does not/);
+  assert.doesNotMatch(block(spec, '## The known gap: an assistant with a terminal'), /approving something other than what was shown/);
+});
+
+test('C1-b: WebAuthn is not offered as a way to separate from an assistant on the computer', () => {
+  const key = block(spec, '### What the key proves');
+  assert.match(key, /WebAuthn[^\n]*would not close[^\n]*assistant/);
+  assert.match(line(block(spec, '## Decisions for the operator'), '| D4 |'), /DNS name/);
+  assert.doesNotMatch(spec, /Only \(b\) would later allow/);
+});
+
+test('C2-a: one origin is configured, checked before listening, and S1 fails closed on a real phone', () => {
+  const address = block(spec, '### The address');
+  assert.match(address, /\*\*one origin\*\*/);
+  const tls = block(spec, '### TLS');
+  assert.match(tls, /covers the host of the origin/);
+  assert.match(tls, /secure context/);
+  assert.match(tls, /S1 does not pass/);
+  assert.match(tls, /no real data/);
+  assert.ok(criterion(17).includes('origin') && /expired/.test(criterion(17)) && /does not match/.test(criterion(17)));
+});
+
+test('C2-b: a local authority limited only to addresses is not presented as limited', () => {
+  const d2 = line(block(spec, '## Decisions for the operator'), '| D2 |');
+  assert.doesNotMatch(d2, /limited to private addresses/);
+  assert.match(d2, /every domain name/);
+  assert.match(line(block(threats, '## Phone page (SC-012, proposed)'), 'certificate authority key'), /name and address/);
+});
+
+test('C3-a: the screen is drawn from the one string that is hashed, and a test proves it', () => {
+  const bound = block(spec, '### Bound to what was shown');
+  assert.match(bound, /same string/);
+  assert.match(bound, /never fetch(es|ed) it again/);
+  assert.match(bound, /not part of the hash/);
+  assert.match(criterion(16), /broken on purpose/);
+  assert.match(criterion(16), /shows one text and signs another/);
+});
+
+test('C3-b: a page that lies is a declared residual risk, not something a criterion claims to stop', () => {
+  assert.match(line(residuals(), 'show one text and sign another'), /server cannot detect/);
+  assert.match(line(residuals(), 'convince'), /false proposal/);
+});
+
+test('C3-c: the observed session asks what will be saved, and 4 of 5 is not read as consent', () => {
+  assert.match(criterion(13), /says aloud/);
+  assert.match(criterion(13), /at least 4 of 5/);
+  assert.match(criterion(13), /at most 3 minutes/);
+  assert.match(criterion(13), /not security or consent/);
+});
+
+test('C4: an unlocked, watched or lost phone is a declared residual risk', () => {
+  assert.match(line(residuals(), 'unlocked phone'), /computer/);
+  assert.match(line(residuals(), 'watching'), /coerc/);
+});
