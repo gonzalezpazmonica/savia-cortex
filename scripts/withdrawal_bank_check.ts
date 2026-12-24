@@ -253,10 +253,22 @@ export function check(scenario: {id: string; family: string}, events: Event[]): 
         }
         // Control: what nothing retired must still be served, or finding nothing proves nothing.
         const data = event.data as any;
-        const wanted = data?.record_id;
-        if (s.present.has(wanted) && !retired.has(wanted) && !lost.has(wanted) &&
-            (event.surface === 'get-missing' || (/(^|-)get$/.test(event.surface) && typeof data.text !== 'string'))) {
-          misses.add(`${event.instance}:${event.surface}:${wanted}`);
+        const kept = (id: string) => s.present.has(id) && !retired.has(id) && !lost.has(id);
+        const missed = (id: string) => misses.add(`${event.instance}:${event.surface}:${id}`);
+        const surface = event.surface.replace(/^(cli|mcp)-/, '');
+        if (event.surface === 'get-missing') {
+          if (kept(data.record_id)) missed(data.record_id);
+        } else if (surface === 'get') {
+          if (kept(data?.record_id) && typeof data.text !== 'string') missed(data.record_id);
+        } else if (surface === 'export') {
+          const served = new Set((data?.records ?? []).filter((row: any) => typeof row.text === 'string').map((row: any) => row.id));
+          for (const id of s.present) if (kept(id) && !served.has(id)) missed(id);
+        } else if (surface === 'search') {
+          // A search for a token has to find every kept record that was saved with it.
+          const found = new Set((data?.hits ?? []).map((row: any) => row.record_id));
+          for (const token of tokens(event.query)) {
+            for (const id of s.present) if (kept(id) && !found.has(id) && tokens(texts.get(id)).includes(token)) missed(id);
+          }
         }
         break;
       }
