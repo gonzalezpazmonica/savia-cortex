@@ -8,7 +8,7 @@ import { test } from 'node:test';
 // Each test kills a surviving mutant of src/cli.ts named in
 // docs/research/cli-mutation-audit.md.
 
-const USAGE = 'Usage: cortex <observe|search|revoke|export|restore> <scope.json> <database>\n';
+const USAGE = 'Usage: cortex <observe|search|revoke|export|restore|status> <scope.json> <database>\n';
 const EIGHT_MIB = 8 * 1024 * 1024;
 
 function workspace(t: {after: (fn: () => void) => void}, namespace = 'one') {

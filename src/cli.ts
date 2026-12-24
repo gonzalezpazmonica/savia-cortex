@@ -1,8 +1,8 @@
 import { isExpired, loadIdentity } from './identity.ts';
 import { ProposalStore } from './proposal_store.ts';
-import { CortexError, MAX_BUNDLE_BYTES, Store } from './store.ts';
+import { backupWarning, CortexError, MAX_BUNDLE_BYTES, Store } from './store.ts';
 
-const operations = ['observe', 'search', 'revoke', 'export', 'restore'] as const;
+const operations = ['observe', 'search', 'revoke', 'export', 'restore', 'status'] as const;
 
 async function readInput() {
   const chunks: Buffer[] = [];
@@ -24,13 +24,24 @@ function restoreWaitFromEnv(): number | undefined {
   return Number(raw);
 }
 
+// On stderr, so the reply of observe keeps its shape. The note is already saved: a failure to
+// measure never turns that into an error.
+function warnBackup(store: Store, scope: {principal: string; namespace: string}) {
+  try {
+    const warning = backupWarning(store.backupStatus(scope));
+    if (warning) process.stderr.write(JSON.stringify(warning) + '\n');
+  } catch {
+    process.stderr.write(JSON.stringify({warning: 'BACKUP_STATUS_UNKNOWN'}) + '\n');
+  }
+}
+
 async function main() {
   process.umask(0o077);
   const args = process.argv.slice(2);
   const [operation, configPath, databasePath] = args;
   const command = operations.find(value => value === operation);
   if (args.length !== 3 || !command || !configPath || !databasePath) {
-    process.stderr.write('Usage: cortex <observe|search|revoke|export|restore> <scope.json> <database>\n');
+    process.stderr.write('Usage: cortex <observe|search|revoke|export|restore|status> <scope.json> <database>\n');
     process.exitCode = 2;
     return;
   }
@@ -44,10 +55,12 @@ async function main() {
   const proposalsPath = command === 'restore' ? process.env.CORTEX_PROPOSALS_DB : undefined;
   const proposals = proposalsPath ? new ProposalStore(proposalsPath, {mainPath: databasePath}) : undefined;
   try {
-    const store = new Store(databasePath, false, undefined, undefined,
+    // status only reads, and must not create a database that is not there.
+    const store = new Store(databasePath, command === 'status', undefined, undefined,
       {exclusive: command === 'restore', restoreWaitMs: restoreWaitFromEnv()});
     try {
       process.stdout.write(JSON.stringify(store.execute(scope, command, input)) + '\n');
+      if (command === 'observe') warnBackup(store, scope);
     } finally {
       store.close();
     }
