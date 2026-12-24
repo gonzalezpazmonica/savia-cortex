@@ -256,6 +256,8 @@ export class Store {
         source_ref TEXT NOT NULL, observed_at TEXT NOT NULL, recorded_at TEXT NOT NULL,
         text TEXT, withdrawn_at TEXT, PRIMARY KEY(namespace, id)
       ) STRICT;
+      -- Only the withdrawn rows: every open and every revoke reads them without walking the rest.
+      CREATE INDEX IF NOT EXISTS records_withdrawn ON records(namespace, id) WHERE ${claims.WITHDRAWN_ROW};
       CREATE TABLE IF NOT EXISTS receipts (
         principal TEXT NOT NULL, namespace TEXT NOT NULL,
         operation TEXT NOT NULL, request_key TEXT NOT NULL,
@@ -485,7 +487,7 @@ export class Store {
     });
     // SC-007 A5 rule 12: every record reads hide, also what derives from a withdrawn source and
     // has not been settled yet.
-    for (const r of this.db.prepare('SELECT namespace, id FROM records WHERE withdrawn_at IS NOT NULL OR version<>1').all()) {
+    for (const r of this.db.prepare(`SELECT namespace, id FROM records WHERE ${claims.WITHDRAWN_ROW}`).all()) {
       const e = {namespace: String(r.namespace), id: String(r.id)};
       known.set(key(e), e);
     }
@@ -540,9 +542,7 @@ export class Store {
   // has no ledger and no watermark in force: it reports the mark of what it hides, which no restore
   // accepts without a ledger that reaches it.
   private currentWatermark(namespace: string): string {
-    const rule = claims.hiddenRow(this.db);
-    const hidden = this.db.prepare(`SELECT id FROM records WHERE namespace=? AND ${rule.sql} ORDER BY rowid`)
-      .all(namespace, ...rule.bind(namespace)).map(row => String(row.id));
+    const hidden = claims.hiddenIds(this.db, namespace);
     const [sibling] = this.ledgerPaths();
     if (sibling === undefined) return watermarkOf(hidden);
     // Read as the gate reads it, also for a namespace without records: skipping a malformed line would
@@ -627,9 +627,11 @@ export class Store {
       if (Number(examined?.n) > budget.workCap) throw new CortexError('WORK_CAP_EXCEEDED');
     }
     const rule = claims.hiddenRow(this.db);
+    // With candidates the rows are reached by rowid: `+` keeps SQLite from walking the whole
+    // namespace through the primary key and testing each row against the candidates.
     const rows = this.db.prepare(`
       SELECT id AS record_id, version, source_ref, observed_at FROM records
-      WHERE ${candidates} namespace=? AND text IS NOT NULL AND instr(lower(text),lower(?))>0 AND NOT ${rule.sql}
+      WHERE ${candidates} ${candidates ? '+' : ''}namespace=? AND text IS NOT NULL AND instr(lower(text),lower(?))>0 AND NOT ${rule.sql}
       ORDER BY recorded_at DESC, id ASC LIMIT ?
     `).all(...params, namespace, query, ...rule.bind(namespace), limit + 1);
     // A running statement cannot be interrupted, so a late answer is dropped whole, never returned.
