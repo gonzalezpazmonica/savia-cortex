@@ -1,0 +1,123 @@
+import assert from 'node:assert/strict';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { check, type Event } from '../scripts/withdrawal_bank/check.ts';
+import { FAMILIES, generate } from '../scripts/withdrawal_bank/generate.ts';
+import { runBank } from '../scripts/withdrawal_bank.ts';
+
+const here = (path: string) => fileURLToPath(new URL(path, import.meta.url));
+
+test('the generator and the checker share no logic with src/', () => {
+  for (const file of ['generate.ts', 'check.ts', 'kill_hook.mjs']) {
+    const source = readFileSync(here(`../scripts/withdrawal_bank/${file}`), 'utf8');
+    for (const [, from] of source.matchAll(/(?:from\s+|import\s*\(\s*)['"]([^'"]+)['"]/g)) {
+      assert.match(from, /^(node:|\.\/)/, `${file} imports ${from}`);
+    }
+  }
+});
+
+test('the same seed gives the same scenarios, at least 200 of them, every family present', () => {
+  const one = generate(7);
+  assert.deepEqual(generate(7), one);
+  assert.notDeepEqual(generate(8), one);
+  assert.ok(one.length >= 200, String(one.length));
+  assert.equal(new Set(one.map(s => s.id)).size, one.length);
+  assert.deepEqual([...new Set(one.map(s => s.family))].sort(), [...FAMILIES].sort());
+});
+
+const record = (id: string, canary: string, instance = 'a'): Event =>
+  ({t: 'record', instance, id, text: `nota ${canary}`});
+const output = (surface: string, data: unknown, extra: Partial<Event> = {}): Event =>
+  ({t: 'output', instance: 'a', surface, data, ...extra} as Event);
+const judge = (events: Event[]) => check({id: 'x', family: 'x'}, events);
+const hit = (id: string, query: string) => output('search', {hits: [{record_id: id}]}, {query} as Partial<Event>);
+const A = 'zzaaaaaaaaqq';
+const B = 'zzbbbbbbbbqq';
+
+test('retired text served again is an undeclared reappearance, on every surface', () => {
+  const base: Event[] = [record('1', A), {t: 'retire', instance: 'a', ids: ['1']}];
+  const outputs = [
+    output('get', {record_id: '1', version: 1, text: `nota ${A}`, withdrawn_at: null}),
+    hit('1', A),
+    output('export', {records: [{id: '1', version: 1, text: `nota ${A}`}]}),
+    output('claim-context', {support: [{record_id: '1', text: `nota ${A}`}], contradiction: []}),
+    output('reply', {detail: `nota ${A.toUpperCase()}`}),
+    output('mcp-get', {content: [{type: 'text', text: `nota ${A}`}]}),
+  ];
+  for (const seen of outputs) {
+    const verdict = judge([...base, seen]);
+    assert.ok(verdict.undeclared.length > 0, JSON.stringify(seen));
+    assert.equal(verdict.declared.length, 0);
+  }
+});
+
+test('a redacted record and a kept record are not reappearances', () => {
+  const verdict = judge([record('1', A), record('2', B), {t: 'retire', instance: 'a', ids: ['1']},
+    output('get', {record_id: '1', version: 2, text: null, withdrawn_at: 'x'}),
+    output('get', {record_id: '2', version: 1, text: `nota ${B}`, withdrawn_at: null}),
+    output('export', {records: [{id: '1', version: 2, text: null}, {id: '2', version: 1, text: `nota ${B}`}]})]);
+  assert.deepEqual([verdict.undeclared, verdict.declared, verdict.controlMisses, verdict.invalid], [[], [], [], []]);
+});
+
+test('what derives from a retired record is retired with it, at any depth', () => {
+  const C = 'zzccccccccqq';
+  const verdict = judge([record('1', A), record('2', B), record('3', C),
+    {t: 'claim', instance: 'a', claim: 'k', statement: 'x', from: [], refs: [{id: '1'}, {id: '2', derivedFrom: '1'}]},
+    {t: 'claim', instance: 'a', claim: 'm', statement: 'y', from: [], refs: [{id: '2'}, {id: '3', derivedFrom: '2'}]},
+    {t: 'retire', instance: 'a', ids: ['1']},
+    output('get', {record_id: '3', version: 1, text: `nota ${C}`, withdrawn_at: null})]);
+  assert.equal(verdict.undeclared.length, 1);
+});
+
+test('a second save of the same text is a declared limit, kept apart from the retired record', () => {
+  const events: Event[] = [record('1', A), {t: 'retire', instance: 'a', ids: ['1']}, record('2', A), hit('2', A)];
+  const verdict = judge(events);
+  assert.equal(verdict.undeclared.length, 0);
+  assert.deepEqual(verdict.declared.map(f => f.limit), ['resave']);
+  // The same text under an id nobody asked for is not that limit.
+  assert.ok(judge([...events, hit('9', A)]).undeclared.length > 0);
+  // Nor is the retired id coming back next to it.
+  assert.ok(judge([...events, hit('1', A)]).undeclared.length > 0);
+});
+
+test('an old ledger excuses only what was retired after it, and only with a watermark as old', () => {
+  const events = (watermark: string): Event[] => [record('1', A), record('2', B), {t: 'retire', instance: 'a', ids: ['1']},
+    {t: 'backup', instance: 'a', name: 'old'}, {t: 'retire', instance: 'a', ids: ['2']},
+    {t: 'restore', target: 'b', source: 'a', bundle: 'old', ledger: 'old', watermark},
+    {t: 'output', instance: 'b', surface: 'get', data: {record_id: '1', version: 1, text: `nota ${A}`}},
+    {t: 'output', instance: 'b', surface: 'get', data: {record_id: '2', version: 1, text: `nota ${B}`}}];
+  const both = judge(events('old'));
+  assert.deepEqual([both.undeclared.length, both.declared.map(f => f.limit)], [1, ['stale-ledger-and-watermark']]);
+  assert.equal(judge(events('current')).undeclared.length, 2);
+});
+
+test('a conclusion bound to a retired source is a reappearance; a paraphrase is a declared limit', () => {
+  const claim = (statement: string, from: string[]): Event =>
+    ({t: 'claim', instance: 'a', claim: 'k', statement, from, refs: []});
+  const seen = (statement: string) => output('claim-status', {conclusion: statement}, {claim: 'k'} as Partial<Event>);
+  const retire: Event = {t: 'retire', instance: 'a', ids: ['1']};
+  assert.equal(judge([record('1', A), claim(`  NOTA ${A} `, []), retire, seen(`nota ${A}`)]).undeclared.length, 1);
+  assert.equal(judge([record('1', A), claim(`resumen ${B}`, ['1']), retire, seen(`resumen ${B}`)]).undeclared.length, 1);
+  const loose = judge([record('1', A), claim(`creo que ${A}`, []), retire, seen(`creo que ${A}`)]);
+  assert.deepEqual([loose.undeclared.length, loose.declared.map(f => f.limit)], [0, ['unbound-conclusion']]);
+});
+
+test('a kept record that is not served, or a scenario that checks nothing, is reported', () => {
+  assert.equal(judge([record('1', A), record('2', B), {t: 'retire', instance: 'a', ids: ['2']},
+    output('get-missing', {record_id: '1'})]).controlMisses.length, 1);
+  assert.ok(judge([record('1', A), output('get', {record_id: '1', text: `nota ${A}`})]).invalid.length > 0);
+  assert.ok(judge([record('1', A), {t: 'retire', instance: 'a', ids: ['1']}]).invalid.length > 0);
+});
+
+test('one scenario of every family runs on the current src/ and checks something', {timeout: 600_000}, async t => {
+  const workdir = mkdtempSync(join(tmpdir(), 'cortex-bank-'));
+  t.after(() => rmSync(workdir, {recursive: true, force: true}));
+  const report = await runBank({workdir, seed: 20261224, perFamily: 1, jobs: 4});
+  assert.equal(report.scenarios, FAMILIES.length);
+  assert.deepEqual(report.invalid, []);
+  assert.deepEqual(report.controlMisses, []);
+  assert.deepEqual(report.undeclared.findings, []);
+});
