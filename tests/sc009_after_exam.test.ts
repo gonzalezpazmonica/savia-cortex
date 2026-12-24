@@ -131,3 +131,23 @@ test('past the deadline the walk over the ranking stops at the row it is on', t 
   assert.throws(() => store.execute(A, 'find', {query: 'harbor', limit: 50}, budget), {code: 'DEADLINE_EXCEEDED'});
   assert.equal(pulled, 1);
 });
+
+test('a comparison cut by the deadline goes on where it stopped, so a large base still answers', t => {
+  const {path} = base(t, Array.from({length: 30}, (_, i) => [`doc:${i}`, `Harbor ${i}\nharbor`] as [string, string]));
+  const reader = new Store(path, true);
+  t.after(() => reader.close());
+  const state = clock(t);
+  const iterate = StatementSync.prototype.iterate;
+  let compared = 0;
+  t.mock.method(StatementSync.prototype, 'iterate', function (this: StatementSync, ...args: any[]) {
+    const rows = iterate.apply(this, args);
+    if (!/SELECT rowid AS key, id, source_ref, text/.test(this.sourceSQL)) return rows;
+    return (function* () { for (const row of rows) { if (++compared === 10) state.late = true; yield row; } })();
+  });
+  const call = () => reader.execute(A, 'find', {query: 'harbor', limit: 5}, budget) as Json;
+  assert.throws(call, {code: 'DEADLINE_EXCEEDED'});
+  state.late = false;
+  assert.equal(call().hits.length, 5);
+  // 30 rows in all, plus at most the one that was being read when the time ran out.
+  assert.ok(compared <= 31, `compared ${compared}`);
+});
