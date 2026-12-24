@@ -65,7 +65,7 @@ Cinco intentos de una persona solo detectan fallos gruesos; no demuestran que el
 ### A. Retirar de verdad: lo derivado cae y la persona ve qué cayó
 
 - **Hipótesis:** tras retirar una fuente, Cortex deja menos conclusiones caducadas que unas notas Markdown bien mantenidas, sin perder las que siguen apoyadas, y con menos intervenciones de la persona.
-- **Prueba barata que la refuta:** 24 escenarios de desarrollo (semilla 1 del [prerregistro H1](../research/h1-preregistration.md), sin tocar el conjunto retenido). Se refuta si Markdown iguala la corrección con el mismo esfuerzo o menos, o si Cortex pierde una conclusión apoyada.
+- **Prueba barata que la refuta:** 24 escenarios de desarrollo (semilla 1 del [prerregistro H1](../research/h1-preregistration.md), sin tocar el conjunto retenido; el generador aún no existe). Se refuta si Markdown iguala la corrección con el mismo esfuerzo o menos, o si Cortex pierde una conclusión apoyada.
 - **Por qué podría ser nuestra:** exige registrar de qué depende cada conclusión y guardar las retiradas fuera de la base. Cortex ya tiene ambas piezas. Un sistema que resume con un modelo sin guardar dependencias no podría garantizarlo.
 - **Límite:** solo conoce las dependencias declaradas; no detecta una paráfrasis copiada a mano.
 
@@ -73,7 +73,7 @@ Cinco intentos de una persona solo detectan fallos gruesos; no demuestran que el
 
 - **Hipótesis:** una persona revisa en el móvil lo que propone un asistente y rechaza lo erróneo sin que la cola se abandone.
 - **Prueba barata que la refuta:** maqueta con 30 propuestas inventadas, 6 erróneas a propósito, antes de construir más. Se refuta si aprueba 2 o más erróneas, si la mediana por propuesta supera 20 s o si deja la cola a medias.
-- **Por qué podría ser nuestra:** la aprobación está fuera del alcance del asistente, ligada al hash exacto de lo mostrado, y queda recibo. Añadirlo a un sistema que escribe solo cambia su producto.
+- **Por qué podría ser nuestra:** por diseño ([SC-008](../specs/SC-008-mcp-proposals.md), aún sin construir) la aprobación queda fuera del alcance del asistente y ligada al hash exacto de lo mostrado. Suponemos que a un sistema que escribe solo le obligaría a cambiar su producto.
 - **Límite:** la fatiga de aprobar puede tumbarla. Con un agente que tenga terminal como la misma usuaria, la separación actual no resiste (SC-008, decisión 2).
 
 ### C. «No lo sé, y por esto»
