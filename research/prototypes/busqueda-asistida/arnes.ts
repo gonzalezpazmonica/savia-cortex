@@ -21,6 +21,8 @@ export const FOLDERS = ['docs/rules/domain', 'docs/decisions'];
 /** Registered sample: see "Muestra" in PREREGISTRO.md. */
 export const SAMPLE = {answerable: 75, spanish: 50, english: 25, unanswerable: 25, maxSessions: 216, pilotSessions: 4};
 const SESSION_TIMEOUT_MS = 10 * 60_000;
+/** Pairs in a row whose two sessions failed that stop the run: more likely a usage limit than the pairs. */
+const FAILED_PAIRS_STOP = 3;
 
 export type Arm = 'cortex' | 'files';
 export type Question = {id: string; idioma: 'es' | 'en'; pregunta: string; esperados: string[]};
@@ -362,42 +364,60 @@ export async function run(args: string[]) {
 
     const assistant = isSimulated ? simulated : claude(binary!, permit!, work);
     const env = {...process.env} as Record<string, string>;
-    let stopped = false;
+    let stopped: 'cap' | 'failures' | null = null;
+    // Failed pairs not yet written: they are recorded unless the run stops because of them.
+    const held: Row[] = [];
+    const record = (row: Row) => {
+      rows.push(row);
+      appendFileSync(sessionsPath, JSON.stringify(row) + '\n');
+    };
     // The arm that goes first alternates, so that drift in time falls on both.
     const plan = questions.flatMap((q, i) =>
       (i % 2 ? ['files', 'cortex'] as const : ['cortex', 'files'] as const).map(arm => ({q, arm})));
-    for (const {q, arm} of plan) {
-      if (rows.some(row => row.id === q.id && row.arm === arm)) continue;
-      let row: Row | undefined;
-      for (let attempt = 0; attempt < 2; attempt++) {
-        if (permit) {
-          if (exhausted()) { stopped = true; break; }
-          appendFileSync(ledger!, `S ${q.id} ${arm}\n`);
+    try {
+      for (const {q, arm} of plan) {
+        if (rows.some(row => row.id === q.id && row.arm === arm)) continue;
+        let row: Row | undefined;
+        let technical = false;
+        for (let attempt = 0; attempt < 2; attempt++) {
+          if (permit) {
+            if (exhausted()) { stopped = 'cap'; break; }
+            appendFileSync(ledger!, `S ${q.id} ${arm}\n`);
+          }
+          try {
+            const session: Session = await assistant({arm, question: q.pregunta, files, scope, database, env});
+            if (permit) charge(session.consumption);
+            const answer = parseFinal(session.final, files);
+            row = {id: q.id, arm, failed: !answer, answered: answer?.answered ?? false,
+              documents: answer?.documents ?? [], calls: session.calls.length,
+              bytes: session.calls.reduce((sum, call) => sum + call.bytes, 0)};
+            technical = false;
+            break;
+          } catch (error) {
+            if (!(error instanceof SessionFailed)) throw error;
+            if (permit) charge(error.consumption);
+            row = {id: q.id, arm, failed: true, answered: false, documents: [], calls: 0, bytes: 0};
+            technical = true;
+          }
         }
-        try {
-          const session: Session = await assistant({arm, question: q.pregunta, files, scope, database, env});
-          if (permit) charge(session.consumption);
-          const answer = parseFinal(session.final, files);
-          row = {id: q.id, arm, failed: !answer, answered: answer?.answered ?? false,
-            documents: answer?.documents ?? [], calls: session.calls.length,
-            bytes: session.calls.reduce((sum, call) => sum + call.bytes, 0)};
-          break;
-        } catch (error) {
-          if (!(error instanceof SessionFailed)) throw error;
-          if (permit) charge(error.consumption);
-          row = {id: q.id, arm, failed: true, answered: false, documents: [], calls: 0, bytes: 0};
+        // Stopped before this pair had both of its attempts: it is not recorded, so it can be resumed.
+        if (stopped) break;
+        if (technical) {
+          held.push(row!);
+          if (held.length === FAILED_PAIRS_STOP) { stopped = 'failures'; break; }
+        } else {
+          held.splice(0).forEach(record);
+          record(row!);
         }
       }
-      // Stopped before this pair had both of its attempts: it is not recorded, so it can be resumed.
-      if (stopped) break;
-      rows.push(row!);
-      appendFileSync(sessionsPath, JSON.stringify(row) + '\n');
+    } finally {
+      if (stopped !== 'failures') held.splice(0).forEach(record);
     }
 
     const of = (arm: Arm) => rows.filter(row => row.arm === arm);
     const complete = rows.length === 2 * questions.length;
     const report = {
-      ...JSON.parse(header), simulated: isSimulated, pilot: permit?.pilot === true, complete,
+      ...JSON.parse(header), simulated: isSimulated, pilot: permit?.pilot === true, complete, stopped,
       sessions_used: used(), ...(permit ? {consumption: spent()} : {}), find_alone: measures(questions, findRows),
       ...(complete ? {cortex: measures(questions, of('cortex')), files: measures(questions, of('files'))} : {}),
       // A verdict only for a whole, real, registered run.

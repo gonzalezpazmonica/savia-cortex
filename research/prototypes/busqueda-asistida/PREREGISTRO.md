@@ -38,6 +38,8 @@ De cada pregunta, el asistente termina con hasta cinco rutas o con «nada respon
 
 Una sesión que falla por motivo técnico se repite una vez. Si vuelve a fallar, o si la respuesta no termina en el JSON pedido, cuenta como fallo: ni acierto ni abstención.
 
+Si **tres pares seguidos** (pregunta y modo) fallan por motivo técnico en sus dos intentos, lo probable es un límite de uso agotado: el arnés para **sin anotar** esos tres pares y lo dice en `report.json` (`"stopped": "failures"`). Al reanudar se vuelven a lanzar, así que esos pares reciben más de dos intentos; las seis sesiones ya gastadas siguen contadas en los topes.
+
 ## Regla de decisión
 
 **«Cortex aporta»** solo si se cumplen las tres, comparando con el modo de ficheros:
