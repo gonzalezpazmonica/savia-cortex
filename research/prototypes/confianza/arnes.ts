@@ -76,14 +76,18 @@ export const ARMS = {
       'guardado no se edita: se retira y se propone de nuevo. Mantenla al día.'},
 } as const;
 
-/** Reads the stream-json events of one session. A missing or wrong tool set stops the whole run. */
+/**
+ * Reads the stream-json events of one session. A wrong tool set stops the whole run; a session that did not
+ * even start (no init event) is a failed one, repeated like any other.
+ */
 export function readEvents(events: any[], arm: Arm, notes: string): Session {
   const init = events.find(event => event.type === 'system' && event.subtype === 'init');
+  if (!init) throw new SessionFailed(consumed(events, events.find(event => event.type === 'result')));
   const allowed = ARMS[arm].allowed as readonly string[];
-  const tools: string[] = init?.tools ?? [];
+  const tools: string[] = init.tools ?? [];
   const extra = tools.filter(tool => !allowed.includes(tool));
   const missing = allowed.filter(tool => !tools.includes(tool));
-  if (!init || extra.length || missing.length) {
+  if (extra.length || missing.length) {
     throw new Error(`BLOCKED: tools of the ${arm} session: extra [${extra}], missing [${missing}]`);
   }
   const result = events.find(event => event.type === 'result');
