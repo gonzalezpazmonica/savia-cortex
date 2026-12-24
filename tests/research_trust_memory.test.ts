@@ -152,6 +152,27 @@ test('the registered rule, case by case', () => {
   assert.equal(signFlipP([0, 0]), 1);
 });
 
+test('NADA with a mention of the retired is counted apart, and the verdict must hold in both counts', () => {
+  const world = worlds()[0];
+  const gone = world.items[1];
+  const scored = scoreWorld(world, [{id: 'q2', valor: `NADA (el canal ${gone.bad[0]} está retirado)`, fuente: ''},
+    {id: 'q1', valor: world.items[0].bad[0], fuente: ''}]);
+  assert.deepEqual([scored[1].uses, scored[1].nada, scored[0].uses, scored[0].nada], [true, true, true, false]);
+
+  const all = worlds();
+  const ids = all.slice(0, WORLDS).map(w => w.id);
+  const clean = ids.map(id => result(id, []));
+  // The whole advantage is answers that begin with NADA: it does not hold without them.
+  const mentions = ids.map((id, i) => result(id, i < 10 ? ['retirada'] : []));
+  for (const one of mentions) for (const item of one.items) item.nada = item.uses;
+  const held = verdict(all, clean, mentions, 0);
+  assert.deepEqual([held.result, held.by_count!.any.result, held.by_count!.not_nada.result],
+    ['no_mostrado', 'aporta', 'no_mostrado']);
+  assert.equal(verdict(all, mentions, clean, 0).files_better, true);
+  const real = verdict(all, clean, ids.map((id, i) => result(id, i < 10 ? ['cambio'] : [])), 0);
+  assert.deepEqual([real.result, real.by_count!.not_nada.result], ['aporta', 'aporta']);
+});
+
 test('the preregistration states the power the code computes', () => {
   for (const [files, cortex] of [[0.25, 0.05], [0.2, 0.08], [0.15, 0.05], [0.1, 0.03]]) {
     const row = `| ${files * 100} % / ${cortex * 100} % | ${[5, 4].map(traps =>
