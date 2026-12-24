@@ -78,6 +78,15 @@ Taking, for each Spanish question, the best of 19 variants of the ones above (wh
 ## Deadline and tampered index
 
 - The review found the deadline checked only after all the per-term queries. It is now checked between statements and at every row compared or walked. A single statement still cannot be interrupted: with 100 000 records on a loaded machine, calls with the 5 s deadline ended at 5.0 and 5.2 s, with `DEADLINE_EXCEEDED`.
-- Comparing the index with the records, on one machine (median of the calls that do not compare beside it): 4 002 records 129 ms (13 ms), 20 010 records 834 ms (70 ms), 100 000 records 8.1 s (0.57 s). One pass each.
+- Cost of the first call after a write, which compares the index with the records, over several passes on one machine shared with other work (load from 10 to 35), with a query of ten terms:
+
+  | Records | First call | Later calls |
+  |---|---|---|
+  | 4 002 | 0.13 to 0.6 s | 13 to 150 ms |
+  | 20 010 | 0.8 to 3.4 s | 67 to 330 ms |
+  | 100 000 | 3.4 to 23 s | 0.3 to 1.4 s |
+
+  With 100 000 records and the default deadline, two calls ended in `DEADLINE_EXCEEDED` and the third answered. These times are rough: the passes differ by several times with the load.
+- The command line opens one process per `find`, so it pays the comparison every time.
 - Triggers on the FTS5 tables would notice edits at no cost and were rejected: with a trigger on `_content`, a SQLite connection in defensive mode refuses every query on the database (`malformed database schema`), and on Node.js 22.23.2 triggers on all five tables crashed the process.
 - Comparing the token tables too would take about 0.45 s more with 4 000 records (213 000 tokens), so it is proposed as a limit and not done.
