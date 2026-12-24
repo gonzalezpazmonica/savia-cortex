@@ -235,7 +235,7 @@ test('a BLOCKED stop keeps the locks until every session in flight has ended, an
     lockedAtEnd.push(existsSync(join(out, 'run.lock')));
     return {final: 'Hecho.', calls: 0};
   };
-  const full = permit(folder, {pilot: false, max_sessions: 192, max_tokens: 25_000_000, max_requests: 4000,
+  const full = permit(folder, {pilot: false, max_sessions: 184, max_tokens: 25_000_000, max_requests: 4000,
     max_cost: 200});
   await assert.rejects(run(['--out', out, '--permit', full, '--claude', fake(folder), '--parallel', '4'], assistant),
     /BLOCKED: test/);
@@ -267,6 +267,7 @@ test('no model without a permit for these scenarios, and a pilot runs one world 
   const out = join(folder, 'out');
   await assert.rejects(run(['--out', out]), /No model is called/);
   for (const bad of [{scenarios_sha256: 'x'}, {max_sessions: 9}, {pilot: false, max_sessions: 193},
+    {pilot: false, max_sessions: 185},
     {expires: '2000-01-01T00:00:00Z'}]) {
     await assert.rejects(run(['--out', out, '--permit', permit(folder, bad), '--claude', fake(folder)]), /BLOCKED/);
   }
@@ -355,6 +356,11 @@ test('the first trial is told as it was: four answered that there were no record
     assert.ok(entry.includes(said), said);
   }
   assert.doesNotMatch(entry, /no records for 5/);
+});
+
+test('the harness itself keeps the whole under 200 sessions: two trials and a measurement of 184 at most', () => {
+  assert.equal(SAMPLE.maxSessions, 184);
+  assert.equal(2 * SAMPLE.pilotSessions + SAMPLE.maxSessions, 200);
 });
 
 test('the delete tool removes notes and nothing outside the folder', t => {

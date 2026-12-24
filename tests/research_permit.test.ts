@@ -32,7 +32,7 @@ function place(t: TestContext) {
 
 /** A permit of the trust harness, roomy enough that only what a test does stops the run. */
 function trustPermit(path: string, patch: Record<string, unknown> = {}) {
-  writeFileSync(path, JSON.stringify(grant({max_sessions: 192, max_tokens: 25_000_000, max_requests: 4000,
+  writeFileSync(path, JSON.stringify(grant({max_sessions: 184, max_tokens: 25_000_000, max_requests: 4000,
     max_cost: 200, scenarios_sha256: scenariosSha(), ...patch})));
   return path;
 }
