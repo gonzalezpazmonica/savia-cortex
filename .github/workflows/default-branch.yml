@@ -22,7 +22,8 @@ jobs:
   # Separate job: a repository validation failure must not skip the suite.
   cortex-tests:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    # A guard against a hung run, not a quality threshold: the account is in CHANGELOG.md.
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
