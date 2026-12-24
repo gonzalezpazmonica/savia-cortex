@@ -124,11 +124,15 @@ Synthetic data, network denied. Each fails before the implementation and passes 
 
 Run on a public corpus at a recorded revision, one record per whole document. A person other than the implementer prepares at least 30 answerable questions, each with its accepted record and the passage that answers it, before the implementation is frozen. Default budget. Results are reported per question, failures included.
 
-`S` is the UTF-8 bytes of the text content of the `context` answer. `W` is the bytes of the text content of the `find` answer plus one `get` answer for each distinct record cited in that `context` answer: the cheapest whole-record reading of the same sources.
+`S` is the UTF-8 bytes of the text content of the `context` answer. `W` is the whole-record reading that reaches the answer: the bytes of the text content of `find` with `limit` 5, plus one `get` answer for each hit in `find` order down to and including the accepted record. It assumes a reader who stops at the right record, and `W` does not depend on what `context` cites, so citing more records cannot improve M-1. It exists only for questions where `find` returns the accepted record in the first five.
+
+The quotient of `S` over `find` plus one `get` for each of the cited records is also reported for information, with no threshold.
+
+The 0.60 of M-1 is a proposal, not a measurement. Estimated for this repository's Markdown (median document 6340 bytes) with `S` at the default budget: about 0.76 when the accepted record is the first hit, 0.42 when second and 0.29 when third. A run where `find` almost always puts a median-sized record first can therefore fail: reading that one record is then nearly as cheap.
 
 | ID | Measure | Threshold |
 |---|---|---|
-| M-1 | `sum(S) / sum(W)` over questions that return fragments | at most 0.35 |
+| M-1 | `sum(S) / sum(W)` over questions that return fragments and have a `W` | at most 0.60 |
 | M-2 | Questions where the accepted record is cited and a fragment of it overlaps the marked passage | at least 80 % of those where `find` returns that record in the first five |
 | M-3 | `S` per question | at most `max_bytes` plus the fixed envelope |
 
@@ -142,4 +146,4 @@ M-1 and M-2 must hold in one run; saving text by dropping the answer does not pa
 | 2 | Default budget | (a) 6144 bytes; (b) 4096; (c) 12288 | (a): room for several passages or a conflict pair. Revisit after M-1 and M-2 |
 | 3 | Undeclared contradictions | (a) only declared claims; (b) also pair records sharing a `source_ref`; (c) a model that detects them | (a): no false conflicts. (c) breaks the no-model rule and needs its own spec |
 | 4 | Old records | (a) show with dates, never filter; (b) optional `observed_after` input; (c) lower old records in the order | (a). Age alone does not make a note wrong |
-| 5 | Savings threshold | (a) 0.35 with coverage 80 %; (b) 0.20; (c) report only | (a): a first bar that can fail, to tighten with measurements |
+| 5 | Savings threshold | (a) 0.60 with coverage 80 %; (b) 0.40; (c) report only | (a): a first bar that can fail, to tighten with measurements |
