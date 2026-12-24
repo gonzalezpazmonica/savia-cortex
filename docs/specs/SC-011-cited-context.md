@@ -140,7 +140,7 @@ The 0.60 of M-1 is a proposal, not a measurement. Estimated for this repository'
 | M-2 | Questions where the accepted record is cited and a fragment of it overlaps the marked passage | at least 80 % of those where `find` returns that record in the first five |
 | M-3 | `S` per question | at most `max_bytes` plus the fixed envelope |
 
-M-1 and M-2 must hold in one run; saving text by dropping the answer does not pass. M-1 is also reported per question: for records shorter than about 2 KiB no saving is expected. Call time is recorded, with no threshold. After a failed run, its questions become development data.
+M-1 and M-2 must hold in one run; saving text by dropping the answer does not pass. That run needs at least 30 questions where `find` returns the accepted record in the first five; with fewer, the run decides nothing, neither pass nor fail, so prepare well over 30. M-1 is also reported per question: for records shorter than about 2 KiB no saving is expected. Call time is recorded, with no threshold. After a failed run, its questions become development data.
 
 ## Open points for the operator
 
