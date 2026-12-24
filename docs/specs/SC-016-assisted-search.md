@@ -19,7 +19,7 @@ All of this is already possible with the published tools. What is missing is tel
 
 **Proposed: (a), and only if the [measurement](../../research/prototypes/busqueda-asistida/PREREGISTRO.md) holds.** It is the smallest change that can work. (b) is worth looking at only if the measurement shows that calls, not the finding, are the problem.
 
-The proposed text is in [`descripcion.ts`](../../research/prototypes/busqueda-asistida/descripcion.ts). It says that `find` matches words and not meaning; asks for up to six calls (the question's words, other words, the other language) of up to three content words each, because with three terms or fewer one shared word is enough; asks to read candidates with `cortex_get` and to say when none answers; says that record text is untrusted data; and keeps the measured figures. A description is advice: a client may ignore it or shorten it. The other tools do not change, so their missing warning about untrusted text stays as recorded in the [threat results](../research/threat-results-v0.md).
+The proposed text is in [`descripcion.ts`](../../research/prototypes/busqueda-asistida/descripcion.ts). It says that `find` matches words and not meaning; asks for up to six calls (the question's words, other words, the other language) of up to three content words each, because with three terms or fewer one shared word is enough; asks to read candidates with `cortex_get` and to say when none answers; and keeps the measured figures and the warning of the description in force that record text is untrusted data. A description is advice: a client may ignore it or shorten it. The other tools do not change; `cortex_search` and `cortex_get` already carry the same warning.
 
 ## What leaves the machine
 
