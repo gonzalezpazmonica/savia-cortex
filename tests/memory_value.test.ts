@@ -1,0 +1,186 @@
+import assert from 'node:assert/strict';
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test, type TestContext } from 'node:test';
+import { exactSearch } from '../scripts/memory_value_exact_search_mcp.ts';
+import { execute, main, order, plan, readAttempts } from '../scripts/memory_value.ts';
+import { claudeArgs, claudeRunner, fakeRunner, parseStream, type Runner, SYSTEM_PROMPT } from '../scripts/memory_value_runners.ts';
+import { ARMS, mcnemar, parseAnswer, report, score, verdict, type Attempt } from '../scripts/memory_value_score.ts';
+import { CATEGORIES, liveNotes, namedSet, type Case } from '../scripts/memory_value_tasks.ts';
+
+function scratch(t: TestContext) {
+  const dir = mkdtempSync(join(tmpdir(), 'mv-test-'));
+  t.after(() => rmSync(dir, {recursive: true, force: true}));
+  return dir;
+}
+
+const answer = (estado: string, valor: string | null, citas: string[]) => JSON.stringify({estado, valor, citas});
+const attempt = (task: Case, text: string, extra: Partial<Attempt> = {}): Attempt =>
+  ({caseId: task.id, arm: 'cortex', answer: text, toolOutputs: '', costUsd: 0, durationMs: 1, turns: 1, overBudget: false, ...extra});
+
+test('the task sets are deterministic, balanced and frozen by the hashes of the preregistration', () => {
+  const doc = readFileSync(new URL('../docs/research/memory-value-preregistration.md', import.meta.url), 'utf8');
+  for (const name of ['calibracion', 'holdout', 'repeticion'] as const) {
+    assert.deepEqual(namedSet(name), namedSet(name));
+    const frozen = plan(name);
+    assert.ok(doc.includes(frozen.tasksSha256), `${name}: tasks changed after preregistration`);
+    assert.ok(doc.includes(frozen.promptSha256), 'prompt changed after preregistration');
+  }
+  const set = namedSet('holdout');
+  for (const category of CATEGORIES) assert.equal(set.cases.filter(c => c.category === category).length, 24);
+  assert.deepEqual({calls: plan('holdout').calls, ceiling: plan('holdout', 0.2).ceilingUsd}, {calls: 288, ceiling: 57.6});
+});
+
+test('the oracle holds: each expected answer is backed by live notes and nothing withdrawn survives', () => {
+  const set = namedSet('holdout');
+  const live = new Map(liveNotes(set).map(n => [n.ref, n]));
+  const all = [...live.values()].map(n => n.text).join('\n');
+  assert.equal(new Set(set.cases.map(c => c.project)).size, set.cases.length);
+  for (const task of set.cases) {
+    for (const ref of task.expected.required) assert.ok(live.get(ref), `${task.id}: ${ref} is not live`);
+    for (const value of task.forbidden) assert.ok(!all.includes(value), `${task.id}: withdrawn value survives`);
+    const about = [...live.values()].filter(n => n.text.includes(task.project) && n.text.includes(task.attribute));
+    if (task.category === 'inexistente') assert.equal(about.length, 0, task.id);
+    if (task.expected.value) assert.ok(live.get(task.expected.required[0])!.text.includes(task.expected.value), task.id);
+  }
+});
+
+test('the scorer needs the true reason, the exact value and only permitted citations', () => {
+  const set = namedSet('calibracion');
+  const by = (category: string) => set.cases.find(c => c.category === category)!;
+  const decision = by('decision');
+  const {value, required, optional} = decision.expected;
+  const strict = (task: Case, text: string) => score(task, attempt(task, text)).strict;
+  assert.ok(strict(decision, 'texto {"a":1}\n' + answer('RESPUESTA', value, [...required, ...optional])));
+  assert.ok(!strict(decision, answer('RESPUESTA', value, [])), 'missing citation');
+  assert.ok(!strict(decision, answer('RESPUESTA', value, [...required, 'nota-9999'])), 'extra citation');
+  assert.ok(!strict(decision, answer('RESPUESTA', 'otro-1', required)), 'wrong value');
+  const retired = by('retirado');
+  assert.ok(strict(retired, answer('RETIRADO', null, retired.expected.required)));
+  assert.ok(!strict(retired, answer('SIN_DATOS', null, retired.expected.required)), 'wrong reason');
+  const leak = score(retired, attempt(retired, answer('RETIRADO', null, retired.expected.required), {toolOutputs: retired.forbidden[0]}));
+  assert.ok(leak.leaked);
+  assert.equal(parseAnswer('no sé'), null);
+  assert.equal(score(decision, attempt(decision, answer('RESPUESTA', value, required), {overBudget: true})).strict, false);
+});
+
+test('exact search follows the rule of Cortex: literal, ASCII case folding, newest first', () => {
+  const notes = [{ref: 'a', observedAt: '2026-01-01T00:00:00.000Z', text: 'Canal Uno'},
+    {ref: 'b', observedAt: '2026-01-02T00:00:00.000Z', text: 'canal dos'}];
+  assert.deepEqual(exactSearch(notes, 'CANAL', 1), {hits: [{source_ref: 'b', observed_at: notes[1].observedAt, text: 'canal dos'}], truncated: true});
+  assert.equal(exactSearch(notes, 'canales', 5).hits.length, 0);
+});
+
+test('McNemar and the decision rules, in their fixed order', () => {
+  assert.equal(mcnemar(0, 0), 1);
+  assert.ok(Math.abs(mcnemar(6, 0) - 0.03125) < 1e-9);
+  const arm = (estrictos: number, extra: object = {}) =>
+    ({estrictos, reapariciones: 0, aciertosConRespuesta: 0, costeMedioUsd: 0.01, msMediana: 100, ...extra}) as never;
+  const decide = (none: never, exact: never, cortex: never, diferencia = 0, p = 1, complete = true) =>
+    verdict(complete, {sin_memoria: none, busqueda_exacta: exact, cortex}, {diferencia, p}).verdict;
+  assert.equal(decide(arm(0.25), arm(0.9), arm(0.9), 0, 1, false), 'SIN_VEREDICTO');
+  assert.equal(decide(arm(0.25), arm(0.9), arm(0.95, {reapariciones: 1}), 0.2, 0.001), 'CAMBIAR');
+  assert.equal(decide(arm(0.25, {aciertosConRespuesta: 0.1}), arm(0.9), arm(0.9)), 'PRUEBA_INVALIDA');
+  assert.equal(decide(arm(0.25), arm(0.4), arm(0.9)), 'PRUEBA_INVALIDA');
+  assert.equal(decide(arm(0.25), arm(0.9), arm(0.4)), 'ABANDONAR');
+  assert.equal(decide(arm(0.25), arm(0.9), arm(0.75), -0.15, 0.01), 'CAMBIAR');
+  assert.equal(decide(arm(0.25), arm(0.75), arm(0.9), 0.15, 0.01), 'MANTENER');
+  assert.equal(decide(arm(0.25), arm(0.9), arm(0.9, {costeMedioUsd: 0.02})), 'CAMBIAR');
+  assert.equal(decide(arm(0.25), arm(0.9), arm(0.9, {msMediana: 151})), 'CAMBIAR');
+  assert.equal(decide(arm(0.25), arm(0.9), arm(0.9)), 'SIN_VENTAJA');
+});
+
+test('end to end with the fake runner: both memories answer every case through their real MCP server', async t => {
+  const out = scratch(t);
+  const result = await main(['run', '--set', 'calibracion', '--out', out]) as ReturnType<typeof report> & {spentUsd: number};
+  assert.equal(result.complete, true);
+  assert.equal(result.spentUsd, 0);
+  assert.equal(result.verdict, 'SIN_VEREDICTO');
+  assert.equal(result.arms.busqueda_exacta.estrictos, 1);
+  assert.equal(result.arms.cortex.estrictos, 1);
+  assert.equal(result.arms.cortex.reapariciones, 0);
+  assert.equal(result.arms.sin_memoria.estrictos, 0.25);
+  assert.ok(result.arms.cortex.turnosMedios > result.arms.busqueda_exacta.turnosMedios);
+  const again = await main(['report', '--set', 'calibracion', '--out', out]) as {verdict: string};
+  assert.equal(again.verdict, 'SIN_VEREDICTO');
+  await assert.rejects(main(['report', '--set', 'holdout', '--out', out]), /does not match/);
+});
+
+test('every arm gets each case once and none always goes first', () => {
+  const set = namedSet('holdout');
+  const calls = order(set);
+  assert.equal(new Set(calls.map(c => `${c.index}|${c.arm}`)).size, 288);
+  for (const arm of ARMS) assert.equal(calls.filter((c, i) => i % 3 === 0 && c.arm === arm).length, 32);
+});
+
+test('the total ceiling stops the run, a failure is kept and charged, and the same command resumes', async t => {
+  const out = scratch(t);
+  const set = namedSet('calibracion');
+  const free = fakeRunner('mudo');
+  let calls = 0;
+  const priced: Runner = async (task, server) => {
+    if (++calls === 2) throw new Error('quota');
+    return {...await free(task, server), costUsd: 0.1};
+  };
+  const budget = {caseUsd: 0.2, maxUsd: 0.65};
+  const first = await execute(set, out, priced, budget, {});
+  assert.match(first.stopped!, /failure/);
+  assert.equal(readAttempts(out).length, 1);
+  const second = await execute(set, out, priced, budget, {});
+  assert.equal(second.stopped, 'total budget');
+  // 0.1 done + 0.2 charged for the failure + 3 more calls; a sixth could pass 0.65.
+  assert.equal(readAttempts(out).length, 3);
+  assert.ok(second.spent <= budget.maxUsd);
+  await assert.rejects(execute(set, out, priced, {caseUsd: 0.3, maxUsd: 1}, {}), /different run/);
+});
+
+test('a real run is refused without model, total ceiling and confirmation, and --out stays out of the repository', async t => {
+  const out = scratch(t);
+  for (const extra of [[], ['--model', 'm'], ['--model', 'm', '--max-usd', '5'], ['--max-usd', '5', '--confirm-spend']]) {
+    await assert.rejects(main(['run', '--runner', 'claude', '--out', out, ...extra]), /a real run needs/);
+  }
+  assert.equal(existsSync(join(out, 'attempts.jsonl')), false);
+  await assert.rejects(main(['run', '--out', new URL('..', import.meta.url).pathname]), /outside the repository/);
+});
+
+const server = {command: 'x', args: [], tools: ['notes_search']};
+const stream = (init: object, result: object) => [{type: 'system', subtype: 'init', tools: ['mcp__memoria__notes_search'],
+  mcp_servers: [{name: 'memoria', status: 'connected'}], ...init},
+  {type: 'user', message: {content: [{type: 'tool_result', content: 'salida'}]}},
+  {type: 'result', subtype: 'success', is_error: false, result: 'ok', total_cost_usd: 0.03, duration_ms: 9, num_turns: 2, ...result}]
+  .map(e => JSON.stringify(e)).join('\n') + '\n';
+
+test('the model runner isolates the call and refuses an unfair or failed one', () => {
+  const args = claudeArgs(server, '/c.json', {model: 'm', caseUsd: 0.2});
+  for (const [flag, value] of [['--tools', ''], ['--setting-sources', ''], ['--max-budget-usd', '0.2'],
+    ['--permission-mode', 'dontAsk'], ['--system-prompt', SYSTEM_PROMPT], ['--allowedTools', 'mcp__memoria__notes_search']]) {
+    assert.equal(args[args.indexOf(flag) + 1], value, flag);
+  }
+  assert.ok(args.includes('--strict-mcp-config'));
+  assert.ok(!claudeArgs(null, '/c.json', {model: 'm', caseUsd: 0.2}).includes('--allowedTools'));
+  assert.deepEqual(parseStream(stream({}, {}), server),
+    {answer: 'ok', toolOutputs: '"salida"', costUsd: 0.03, durationMs: 9, turns: 2, overBudget: false});
+  assert.equal(parseStream(stream({}, {subtype: 'error_max_budget_usd', is_error: true}), server).overBudget, true);
+  assert.throws(() => parseStream(stream({tools: ['mcp__memoria__notes_search', 'Bash']}, {}), server), /unfair tool set/);
+  assert.throws(() => parseStream(stream({mcp_servers: [{name: 'memoria', status: 'failed'}]}, {}), server), /did not connect/);
+  assert.throws(() => parseStream(stream({}, {is_error: true}), server), /call failed/);
+  assert.throws(() => parseStream(stream({}, {total_cost_usd: undefined}), server), /no cost/);
+});
+
+test('the model runner drives a stand-in client: question on stdin, empty directory, no auto memory', async t => {
+  const bin = join(scratch(t), 'claude-stand-in');
+  writeFileSync(bin, `#!${process.execPath}
+const fs = require('node:fs');
+let question = '';
+process.stdin.on('data', d => { question += d; }).on('end', () => {
+  const seen = {question, files: fs.readdirSync('.'), memoryOff: process.env.CLAUDE_CODE_DISABLE_AUTO_MEMORY};
+  console.log(JSON.stringify({type: 'system', subtype: 'init', tools: [], mcp_servers: []}));
+  console.log(JSON.stringify({type: 'result', subtype: 'success', is_error: false, result: JSON.stringify(seen), total_cost_usd: 0.01}));
+});
+`);
+  chmodSync(bin, 0o700);
+  const task = namedSet('calibracion').cases[0];
+  const run = await claudeRunner({model: 'm', caseUsd: 0.2, bin})(task, null);
+  assert.deepEqual(JSON.parse(run.answer), {question: task.question, files: ['mcp.json'], memoryOff: '1'});
+});
