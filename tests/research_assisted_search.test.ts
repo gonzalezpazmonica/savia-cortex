@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
-import { mcnemarP, measures, parseFinal, power, run, SAMPLE, verdict, type Question, type Row }
+import { mcnemarP, measures, parseFinal, power, readEvents, run, SAMPLE, verdict, type Question, type Row }
   from '../research/prototypes/busqueda-asistida/arnes.ts';
 import { PROPOSED_DESCRIPTION } from '../research/prototypes/busqueda-asistida/descripcion.ts';
 import { TOOLS } from '../src/mcp_schema.ts';
@@ -59,6 +59,7 @@ fs.appendFileSync(${JSON.stringify(join(dir, 'spawned'))}, 'x');
 const say = event => console.log(JSON.stringify(event));
 say({type: 'system', subtype: 'init', tools: process.env.FAKE_EXTRA ? [...tools, 'Bash'] : tools});
 if (process.env.FAKE_FAIL) process.exit(1);
+if (process.env.FAKE_HANG) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 60000);
 say({type: 'assistant', message: {content: [{type: 'tool_use', id: 't1', name: tools[0]}]}});
 say({type: 'user', message: {content: [{type: 'tool_result', tool_use_id: 't1', content: 'ñandú'}]}});
 const found = question.includes('farol');
@@ -328,4 +329,33 @@ test('SC-016 says what a withdrawn record still gives away', async t => {
   const spec = repoText(SPEC);
   assert.doesNotMatch(spec, /Withdrawn records are still never returned/);
   assert.match(spec, /`withdrawn_at`/);
+});
+
+test('a session running when the permit expires is cut, and no other one starts', async t => {
+  const f = fixture(t);
+  process.env.FAKE_HANG = '1';
+  t.after(() => { delete process.env.FAKE_HANG; });
+  const permit = f.permit({expires: new Date(Date.now() + 8000).toISOString()});
+  const started = Date.now();
+  const report = await run([...f.base, '--permit', permit, '--claude', f.fake]);
+  assert.deepEqual([report.stopped, f.spawned(), report.complete], ['cap', 1, false]);
+  assert.ok(Date.now() - started < 30_000);
+});
+
+test('the result usage is counted when there is no per-model one, and a request is one message id', () => {
+  const tools = ['Read', 'Grep', 'Glob'];
+  const session = readEvents([{type: 'system', subtype: 'init', tools},
+    {type: 'assistant', message: {id: 'm1', content: []}}, {type: 'assistant', message: {id: 'm1', content: []}},
+    {type: 'result', is_error: false, result: '', total_cost_usd: 0.25,
+      usage: {input_tokens: 1, output_tokens: 2, cache_read_input_tokens: 4, cache_creation_input_tokens: 8}}], 'files');
+  assert.deepEqual(session.consumption, {tokens: 15, requests: 1, cost: 0.25});
+});
+
+test('a session started by a run that was killed is charged its share', async t => {
+  const f = fixture(t);
+  const permit = f.permit({max_cost: 4, max_tokens: 4000});
+  writeFileSync(`${permit}.used`, 'S q1 cortex\n'); // started, and never charged
+  const report = await run([...f.base, '--permit', permit, '--claude', f.fake]);
+  assert.deepEqual([report.stopped, f.spawned()], ['cap', 3]);
+  assert.deepEqual(report.consumption, {tokens: 4000, requests: 80, cost: 4});
 });
