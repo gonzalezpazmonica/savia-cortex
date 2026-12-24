@@ -1,0 +1,151 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { test } from 'node:test';
+
+// SC-012 is a public, PROPOSED spec for a page that would open a port. These tests pin what its text
+// must say so that nobody reads more authority, or less risk, into it than it has.
+const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
+const spec = read('docs/specs/SC-012-phone-approval-page.md');
+const threats = read('docs/contracts/threat-model-v0.md');
+
+const block = (text: string, heading: string) => {
+  const [marks] = heading.split(' ');
+  const rest = text.split(`\n${heading}\n`)[1] ?? '';
+  return rest.split(new RegExp(`\\n#{1,${marks.length}} `))[0];
+};
+const line = (text: string, needle: string) => text.split('\n').find((l) => l.includes(needle)) ?? '';
+const criteria = () => block(spec, '## Acceptance criteria').split('\n').filter((l) => /^\d+\. /.test(l));
+
+test('P2-1: the public spec describes no private project, and Reuse cites only public sources', () => {
+  assert.doesNotMatch(spec, /private\s+(\w+\s+)?(project|repository|repo)\b/i);
+  const rows = block(spec, '## Reuse').split('\n').filter((l) => l.startsWith('|')).slice(2);
+  assert.ok(rows.length > 0);
+  for (const row of rows) {
+    assert.match(row.split('|')[1], /public Savia repository|^\s*Cortex /, `source not known to be public: ${row.split('|')[1]}`);
+  }
+});
+
+test('P2-2: approving the spec grants no execution; a port needs a cycle grant before S1', () => {
+  const http = block(spec, '### The rule about HTTP');
+  assert.doesNotMatch(http, /Approving it allows/);
+  assert.match(http, /Approving it grants no execution/);
+  assert.match(http, /EC-04/);
+  assert.match(line(block(spec, '## Slices'), '| S1 |'), /Entry:[^|]*cycle (contract|grant)[^|]*EC-04/);
+});
+
+test('P2-3: what a copied cookie can still do is a declared residual risk', () => {
+  const residual = block(threats, '## Phone page (SC-012, proposed)').split('**Residual risks, not mitigated:**')[1] ?? '';
+  assert.match(line(residual, 'cookie'), /search and read/);
+  assert.match(line(residual, 'cookie'), /propose/);
+  assert.match(line(residual, 'cookie'), /8 hours/);
+  assert.match(line(block(spec, '## The known gap: an assistant with a terminal'), 'copied cookie'), /search, read and propose/);
+});
+
+test('P2-4: the nonce is asked for at confirmation and an ended session does not lose the decision', () => {
+  const session = block(spec, '### Session and requests');
+  assert.match(session, /nonce is requested when the person confirms/);
+  assert.match(session, /session has ended[^\n]*new one/);
+  assert.ok(criteria().some((c) => /longer than 5 minutes/.test(c) && /15 minutes/.test(c)));
+});
+
+test('P2-5: the history survives an interrupted approval, and its size and retention are fixed', () => {
+  const history = block(spec, '### Who decided, and from where');
+  assert.match(history, /before the main database is written/);
+  assert.match(history, /same transaction that sets the end state/);
+  assert.match(history, /G15/);
+  assert.match(history, /`uncertain`/);
+  assert.match(history, /64 MiB/);
+  assert.match(history, /last 1,000 decisions/);
+  assert.ok(criteria().some((c) => /interrupted/.test(c) && /row/.test(c)));
+});
+
+test('P2-6: an expired identity behaves on the phone as SC-008 says, and nothing amends it', () => {
+  const scope = line(spec, 'One principal and namespace');
+  assert.match(scope, /ends it as `FAILED`/);
+  assert.match(scope, /G4/);
+  assert.match(scope, /does not amend SC-008/);
+});
+
+test('P2-7: the text limit of the page fits in the request body cap even fully escaped', () => {
+  const limits = block(spec, '### Attempts and resources');
+  const textKib = Number(/«Anotar algo»[^|]*\| (\d+) KiB/.exec(limits)?.[1]);
+  const bodyKib = Number(/Request body and headers \| (\d+) KiB/.exec(limits)?.[1]);
+  assert.ok(textKib > 0, 'no text limit declared for «Anotar algo»');
+  // JSON writes a control character as six bytes (\u0001); the rest of the body needs room too.
+  assert.equal(JSON.stringify('\u0001').length - 2, 6);
+  assert.ok(textKib * 6 < bodyKib, `${textKib} KiB of text can exceed the ${bodyKib} KiB body cap`);
+});
+
+// Independent critique of SC-012: what the browser key proves, which origin the phone trusts, and
+// whether what is shown is what is signed.
+const residuals = () => block(threats, '## Phone page (SC-012, proposed)').split('**Residual risks, not mitigated:**')[1] ?? '';
+const criterion = (n: number) => criteria().find((c) => c.startsWith(`${n}. `)) ?? '';
+
+test('C1-a: the browser key is described as a key of a browser, not as a phone or a person', () => {
+  const key = block(spec, '### What the key proves');
+  assert.match(key, /not[^.]*hardware/);
+  assert.match(key, /not[^.]*phone/);
+  assert.match(key, /not[^.]*person/);
+  assert.match(key, /`non-extractable`[^.]*does not/);
+  assert.doesNotMatch(block(spec, '## The known gap: an assistant with a terminal'), /approving something other than what was shown/);
+});
+
+test('C1-b: WebAuthn is not offered as a way to separate from an assistant on the computer', () => {
+  const key = block(spec, '### What the key proves');
+  assert.match(key, /WebAuthn[^\n]*would not close[^\n]*assistant/);
+  assert.match(line(block(spec, '## Decisions for the operator'), '| D4 |'), /DNS name/);
+  assert.doesNotMatch(spec, /Only \(b\) would later allow/);
+});
+
+test('C2-a: one origin is configured, checked before listening, and S1 fails closed on a real phone', () => {
+  const address = block(spec, '### The address');
+  assert.match(address, /\*\*one origin\*\*/);
+  const tls = block(spec, '### TLS');
+  assert.match(tls, /covers the host of the origin/);
+  assert.match(tls, /secure context/);
+  assert.match(tls, /S1 does not pass/);
+  assert.match(tls, /no real data/);
+  assert.ok(criterion(17).includes('origin') && /expired/.test(criterion(17)) && /does not match/.test(criterion(17)));
+});
+
+test('C2-b: a local authority limited only to addresses is not presented as limited', () => {
+  const d2 = line(block(spec, '## Decisions for the operator'), '| D2 |');
+  assert.doesNotMatch(d2, /limited to private addresses/);
+  assert.match(d2, /every domain name/);
+  assert.match(line(block(threats, '## Phone page (SC-012, proposed)'), 'certificate authority key'), /name and address/);
+});
+
+test('C3-a: the screen is drawn from the one string that is hashed, and a test proves it', () => {
+  const bound = block(spec, '### Bound to what was shown');
+  assert.match(bound, /same string/);
+  assert.match(bound, /never fetch(es|ed) it again/);
+  assert.match(bound, /not part of the hash/);
+  assert.match(criterion(16), /broken on purpose/);
+  assert.match(criterion(16), /shows one text and signs another/);
+});
+
+test('C3-b: a page that lies is a declared residual risk, not something a criterion claims to stop', () => {
+  assert.match(line(residuals(), 'show one text and sign another'), /server cannot detect/);
+  assert.match(line(residuals(), 'convince'), /false proposal/);
+});
+
+test('C3-c: the observed session asks what will be saved, and 4 of 5 is not read as consent', () => {
+  assert.match(criterion(13), /says aloud/);
+  assert.match(criterion(13), /at least 4 of 5/);
+  assert.match(criterion(13), /at most 3 minutes/);
+  assert.match(criterion(13), /not security or consent/);
+});
+
+test('C4: an unlocked, watched or lost phone is a declared residual risk', () => {
+  assert.match(line(residuals(), 'unlocked phone'), /computer/);
+  assert.match(line(residuals(), 'watching'), /coerc/);
+});
+
+test('the spec does not say assistants cannot propose yet once the MCP proposal tools exist', () => {
+  const origin = line(spec, 'Where the proposal of scene 1 comes from');
+  assert.match(read('src/mcp_propose.ts'), /cortex_propose_observe/);
+  assert.doesNotMatch(origin, /is not on the default branch/);
+  assert.match(origin, /slice S6/);
+  assert.match(origin, /`--proposals`/);
+  assert.match(block(spec, '## The known gap: an assistant with a terminal'), /assistants can already propose/);
+});
