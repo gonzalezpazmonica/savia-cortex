@@ -316,20 +316,22 @@ test('OPEN, old copy: an old ledger and watermark that agree restore text withdr
   assert.equal(found(w, 'withdrawn-marker'), 0);
 });
 
-test('OPEN, old copy: an old proposal queue brings a rejected proposal back to pending, with its text (SC-014)', t => {
+test('old copy: an old proposal queue does not bring a rejected proposal back to pending (SC-014)', t => {
   const w = marked(t);
   const first = new ProposalStore(w.proposals, {mainPath: w.db});
   const made = first.create(scope, 'observe', proposal('a', 'turned down'));
   first.close();
   copyFileSync(w.proposals, join(w.dir, 'old'));
   const second = new ProposalStore(w.proposals, {mainPath: w.db});
-  second.reject(made.proposal_id);
+  const main = new Store(w.db);
+  second.reject(made.proposal_id, scope, main);
+  main.close();
   second.close();
   copyFileSync(join(w.dir, 'old'), w.proposals);
   const third = new ProposalStore(w.proposals, {mainPath: w.db});
   t.after(() => third.close());
   const shown = third.show(made.proposal_id);
-  assert.deepEqual([shown.state, shown.payload?.text], ['PENDING', 'turned down']);
+  assert.deepEqual([shown.state, shown.payload], ['REJECTED', null]);
 });
 
 // ---- Withdrawn text seen again ----

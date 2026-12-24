@@ -384,6 +384,13 @@ export class Store {
       -- SC-014: the receipts that hold a hash of the text of one record, found when it is withdrawn.
       CREATE INDEX IF NOT EXISTS receipts_record ON receipts(namespace, json_extract(response,'$.record_id'))
         WHERE operation IN ('observe','accept');
+      -- SC-014 rule 9: how each proposal ended, so that an older proposal store cannot offer it again. It holds
+      -- no text and no hash of it.
+      CREATE TABLE IF NOT EXISTS proposal_outcomes (
+        principal TEXT NOT NULL, namespace TEXT NOT NULL, proposal_id TEXT NOT NULL,
+        state TEXT NOT NULL CHECK (state IN ('REJECTED','FAILED')), failure_code TEXT, recorded_at TEXT NOT NULL,
+        PRIMARY KEY(principal, namespace, proposal_id)
+      ) STRICT;
       CREATE TABLE IF NOT EXISTS cortex_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;
       -- SC-014: every express answer to "this text was withdrawn", and every check skipped by name.
       CREATE TABLE IF NOT EXISTS withdrawal_overrides (
@@ -454,6 +461,24 @@ export class Store {
   answers(namespace: string): Array<{record_id: string; withdrawn_id: string; operation: string; answer: string; recorded_at: string}> {
     return this.db.prepare(`SELECT record_id, withdrawn_id, operation, answer, recorded_at FROM withdrawal_overrides
       WHERE namespace=? ORDER BY rowid`).all(namespace) as ReturnType<Store['answers']>;
+  }
+
+  // SC-014 rule 9. The first outcome recorded stands.
+  recordOutcome(scope: Scope, proposalId: string, state: 'REJECTED' | 'FAILED', failureCode: string | null): void {
+    this.transaction(() => {
+      this.db.prepare('INSERT OR IGNORE INTO proposal_outcomes VALUES(?,?,?,?,?,?)')
+        .run(scope.principal, scope.namespace, proposalId, state, failureCode, new Date().toISOString());
+    });
+  }
+
+  // The recorded outcomes of the asked proposals; none in a database written before the table existed.
+  outcomes(proposals: Array<Scope & {id: string}>): Array<{id: string; state: string; failure_code: string | null}> {
+    if (!this.db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='proposal_outcomes'").get()) return [];
+    return this.db.prepare(`
+      SELECT o.proposal_id AS id, o.state, o.failure_code FROM json_each(?) AS asked CROSS JOIN proposal_outcomes AS o
+      ON o.principal=asked.value->>'principal' AND o.namespace=asked.value->>'namespace'
+        AND o.proposal_id=asked.value->>'id'
+    `).all(JSON.stringify(proposals)) as ReturnType<Store['outcomes']>;
   }
 
   // Applies an accepted proposal once. `check` runs inside the write transaction, before the change and only

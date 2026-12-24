@@ -130,7 +130,7 @@ function run(args: Args): number {
         return 0;
       }
       if (args.verb === 'reject') {
-        proposals.reject(args.id, scope);
+        proposals.reject(args.id, scope, main);
         print({outcome: 'rejected', proposal_id: args.id},
           () => 'Rechazada. No se ha cambiado ningún recuerdo y el texto propuesto se ha borrado de la cola.\n');
         return 0;
