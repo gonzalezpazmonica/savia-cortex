@@ -20,7 +20,7 @@ En la cocina, abro «Memoria». Hay una propuesta: «Ana es alérgica a las nuec
 
 El sábado quiero saber qué apunté del fontanero. Abro «Memoria» y toco «Buscar». Escribo «fontanero caldera», sin fijarme en tildes ni mayúsculas. Sale una línea: «El fontanero revisa la caldera el 3 de enero», con «anotado el martes pasado». La toco y leo la nota entera. Si no hubiera salido, habría visto «No hay ninguna nota con esas palabras» y un botón «Ver lo de la última semana».
 
-**Where the proposal of scene 1 comes from:** letting an assistant propose over MCP (SC-008 slice S6) is not on the default branch, and the plan puts assistants proposing in stage 3. Until then the page is shown with invented proposals and with the person's own.
+**Where the proposal of scene 1 comes from:** an assistant can propose over MCP (SC-008 slice S6, on the default branch) when the server is started with `--proposals`; the plan puts that in everyday use in stage 3. Until then the page is shown with invented proposals and with the person's own.
 
 **What scene 3 does not promise:** search finds notes that contain the words typed, ignoring case and accents. It does not find synonyms: «calentador» does not find «caldera». The list of the last week is the way out. Relevance ranking is stage 2 of the plan.
 
@@ -138,7 +138,7 @@ The phone key does protect against someone else on the VPN and a foreign web pag
 | G-C. Cortex runs as **another operating-system user** that owns database, keys and code; the assistant reaches it only through a narrow channel; `pair` and `revoke` need that user's password | **Yes**, if the assistant has no administrator rights (not with password-free `sudo`) | A new spec: how MCP reaches a service it can no longer open. Installation needs administrator rights and gets harder. Several days, not estimated |
 | G-D. Cortex on another computer or virtual machine | Yes, if the assistant has no access to it | A second machine to keep, plus most of the work of G-C |
 
-**Recommendation:** G-A in stage 1, described to the person as what it is, and G-C as its own spec before stage 3, when an assistant starts proposing. Until then nothing in Cortex or its documentation may say that only the phone can approve. SC-008 decision 2 already records this limit; this spec does not change it.
+**Recommendation:** G-A in stage 1, described to the person as what it is, and G-C as its own spec before stage 3, when assistants proposing becomes everyday use. Since slice S6, assistants can already propose where the server is started that way, so the order matters. Until then nothing in Cortex or its documentation may say that only the phone can approve. SC-008 decision 2 already records this limit; this spec does not change it.
 
 ## Reuse
 

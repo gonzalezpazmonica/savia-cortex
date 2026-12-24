@@ -159,6 +159,23 @@ function fakeNode(work: string, body: string) {
   return bin;
 }
 
+test('install_local refuses a Node without TypeScript support before creating anything', {timeout: 20_000}, t => {
+  const work = workdir(t);
+  // Imitates a distribution build of Node 22 (ERR_NO_TYPESCRIPT): the version passes engines, FTS5 works, .ts files do not load.
+  const bin = fakeNode(work, [
+    'case "$*" in "-p process.execPath") echo "$0"; exit 0 ;; esac',
+    'n=$#; while [ "$n" -gt 0 ]; do a=$1; shift; [ "$a" = --experimental-strip-types ] && a=--no-experimental-strip-types; set -- "$@" "$a"; n=$((n-1)); done',
+    'exec "$REAL_NODE" "$@"',
+  ].join('\n'));
+  const home = join(work, 'home');
+  const result = install(root, home, {PATH: `${bin}:${process.env.PATH}`});
+  assert.equal(result.status, 1, result.stderr);
+  assert.equal(result.stdout, '');
+  assert.match(result.stderr, /install_local: [^\n]*TypeScript[^\n]*official Node build/);
+  assert.doesNotMatch(result.stderr, /\n\s+at /);
+  assert.equal(existsSync(home), false);
+});
+
 test('install_local gives the engines message with a real old Node that rejects newer flags',
   {timeout: 20_000}, t => {
     const work = workdir(t);

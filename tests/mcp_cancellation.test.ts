@@ -312,4 +312,11 @@ test('A6: a disconnect while deadline-bound scans are queued still exits within 
   assert.ok(performance.now() - at <= 2000);
   assert.equal(rpc.child.exitCode, 0, rpc.stderr);
   assert.doesNotMatch(rpc.stderr, /^\s+at /m);
+  // The same property without a clock: queued calls are dropped, not run before the disconnect is
+  // seen. Every scan that runs under a 1 ms deadline leaves one DEADLINE_EXCEEDED line, so this
+  // counts the scans run. One may already be running and one more may start while EOF is in transit.
+  const scans = rpc.stderr.match(/"error":"DEADLINE_EXCEEDED"/g)?.length ?? 0;
+  assert.ok(scans <= 2, `${scans} of 10 queued scans ran although the client had disconnected`);
+  // A call dropped by the disconnect is not a client cancellation.
+  assert.doesNotMatch(rpc.stderr, /CANCELLED_BEFORE_SERVE/);
 });

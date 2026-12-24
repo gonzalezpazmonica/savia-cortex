@@ -140,3 +140,12 @@ test('C4: an unlocked, watched or lost phone is a declared residual risk', () =>
   assert.match(line(residuals(), 'unlocked phone'), /computer/);
   assert.match(line(residuals(), 'watching'), /coerc/);
 });
+
+test('the spec does not say assistants cannot propose yet once the MCP proposal tools exist', () => {
+  const origin = line(spec, 'Where the proposal of scene 1 comes from');
+  assert.match(read('src/mcp_propose.ts'), /cortex_propose_observe/);
+  assert.doesNotMatch(origin, /is not on the default branch/);
+  assert.match(origin, /slice S6/);
+  assert.match(origin, /`--proposals`/);
+  assert.match(block(spec, '## The known gap: an assistant with a terminal'), /assistants can already propose/);
+});

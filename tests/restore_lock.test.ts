@@ -6,14 +6,16 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync,
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 import * as lockModule from '../src/restore_lock.ts';
 import { CortexError, Store } from '../src/store.ts';
 import { carryLedger } from './support/restore_gate.ts';
 
 // Restore takes an exclusive lock of the store for as long as it runs (decision of
 // 2026-12-08). Every other open waits for it up to a deadline and then fails with the typed
-// RESTORE_IN_PROGRESS. The restore is paused on purpose while it holds the lock, so the
-// contention is the same on every machine and no timing race decides the outcome.
+// RESTORE_IN_PROGRESS. The restore is paused on purpose while it holds the lock, until the test
+// releases it: a pause of fixed length lost the race against the boot of the other process on a
+// loaded machine.
 const root = new URL('..', import.meta.url).pathname;
 const cli = join(root, 'src/cli.ts');
 const storeModule = join(root, 'src/store.ts');
@@ -46,18 +48,23 @@ function setup(t: TestContext) {
   const bundleFile = join(dir, 'bundle.json');
   writeFileSync(bundleFile, JSON.stringify(bundle()));
 
-  // A restore in another process that stops for `pauseMs` while it holds the lock.
+  // A restore in another process that stops while it holds the lock until `release()` is called.
   // `locked` resolves when it is paused inside the lock; `closed` resolves with its exit code.
-  function pausedRestore(pauseMs: number, fail = false) {
+  function pausedRestore(fail = false) {
+    const releaseFile = join(dir, 'release-restore');
     const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning',
       '--experimental-strip-types', '--input-type=module', '-e', `
       const {Store} = await import(${JSON.stringify(storeModule)});
-      const {readFileSync} = await import('node:fs');
-      const [database, bundleFile, pause, fail] = process.argv.slice(1);
+      const {existsSync, readFileSync} = await import('node:fs');
+      const [database, bundleFile, releaseFile, fail] = process.argv.slice(1);
       const store = new Store(database, false, undefined, undefined, {exclusive: true,
         pauseWhileLocked() {
           process.stdout.write('locked\\n');
-          Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Number(pause));
+          // The bound only ends an orphan left by a test run that died.
+          for (let i = 0; !existsSync(releaseFile); i++) {
+            if (i === 6000) process.exit(3);
+            Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
+          }
           if (fail === '1') throw new Error('restore failed half way');
         }});
       try {
@@ -65,11 +72,11 @@ function setup(t: TestContext) {
       } finally {
         store.close();
       }
-    `, database, bundleFile, String(pauseMs), fail ? '1' : '0'], {stdio: ['ignore', 'pipe', 'pipe']});
+    `, database, bundleFile, releaseFile, fail ? '1' : '0'], {stdio: ['ignore', 'pipe', 'pipe']});
     children.push(child);
     const locked = new Promise<void>(resolve => child.stdout!.once('data', () => resolve()));
     const closed = new Promise<number | null>(resolve => child.once('close', code => resolve(code)));
-    return {locked, closed};
+    return {locked, closed, release: () => writeFileSync(releaseFile, '')};
   }
   return {dir, database, scopeFile, bundleFile, pausedRestore};
 }
@@ -80,12 +87,25 @@ function cliRun(h: ReturnType<typeof setup>, command: string, input: unknown, en
     env: {...process.env, ...env}});
 }
 
+// Preloaded into a CLI process: leaves a mark the first time it reads an existing restore lock,
+// so the test knows the process has reached the lock without guessing how long its boot takes.
+const markLockSeen = 'data:text/javascript,' + encodeURIComponent(`
+  import fs from 'node:fs';
+  import {syncBuiltinESMExports} from 'node:module';
+  const read = fs.readFileSync;
+  fs.readFileSync = (path, ...rest) => {
+    const content = read(path, ...rest);
+    if (String(path).endsWith('.restore-lock')) fs.writeFileSync(process.env.LOCK_SEEN_MARK, '');
+    return content;
+  };
+  syncBuiltinESMExports();`);
+
 const observation = {source_ref: 'fixture:racer', observed_at: '2026-11-28T13:00:00Z',
   text: 'observation during a restore', idempotency_key: 'racer'};
 
 test('while a restore holds the lock, an open past its deadline fails with RESTORE_IN_PROGRESS', {timeout: 30_000}, async t => {
   const h = setup(t);
-  const restore = h.pausedRestore(1500);
+  const restore = h.pausedRestore();
   await restore.locked;
   assert.ok(existsSync(lockOf(h.database)), 'the restore lock file exists while it runs');
   const started = Date.now();
@@ -99,15 +119,34 @@ test('while a restore holds the lock, an open past its deadline fails with RESTO
   assert.equal(error.code, 'RESTORE_IN_PROGRESS');
   assert.match(error.detail ?? '', /restore is in progress/);
   assert.ok(Date.now() - started >= 150, 'it waited for the deadline before failing');
+  assert.ok(existsSync(lockOf(h.database)), 'the restore still held the lock when the open gave up');
+  restore.release();
   assert.equal(await restore.closed, 0);
 });
 
 test('observe waits for a restore that ends inside the deadline and then succeeds', {timeout: 30_000}, async t => {
   const h = setup(t);
-  const restore = h.pausedRestore(1200);
+  const restore = h.pausedRestore();
   await restore.locked;
   const started = Date.now();
-  const run = cliRun(h, 'observe', observation, {CORTEX_RESTORE_WAIT_MS: '15000', CORTEX_DIAGNOSE: '1'});
+  const mark = join(h.dir, 'lock-seen');
+  const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', '--experimental-strip-types',
+    '--import', markLockSeen, cli, 'observe', h.scopeFile, h.database], {stdio: ['pipe', 'pipe', 'pipe'],
+    env: {...process.env, CORTEX_RESTORE_WAIT_MS: '15000', CORTEX_DIAGNOSE: '1', LOCK_SEEN_MARK: mark}});
+  t.after(() => child.kill('SIGKILL'));
+  const run = {status: null as number | null, stdout: '', stderr: ''};
+  child.stdout.setEncoding('utf8').on('data', chunk => { run.stdout += chunk; });
+  child.stderr.setEncoding('utf8').on('data', chunk => { run.stderr += chunk; });
+  const observed = new Promise<void>(resolve => child.once('close', status => { run.status = status; resolve(); }));
+  child.stdin.end(JSON.stringify(observation));
+  while (!existsSync(mark)) {
+    assert.equal(child.exitCode, null, `observe ended without meeting the lock: ${run.stderr}`);
+    await delay(20);
+  }
+  await delay(500);
+  assert.equal(child.exitCode, null, `observe did not wait for the restore: ${run.stderr}`);
+  restore.release();
+  await observed;
   assert.equal(run.status, 0, run.stderr);
   assert.equal(run.stderr, '');
   assert.ok(Date.now() - started >= 500, 'observe waited for the lock');
@@ -124,21 +163,24 @@ test('observe waits for a restore that ends inside the deadline and then succeed
 
 test('observe gets the typed error when the restore outlasts its deadline', {timeout: 30_000}, async t => {
   const h = setup(t);
-  const restore = h.pausedRestore(1500);
+  const restore = h.pausedRestore();
   await restore.locked;
   const run = cliRun(h, 'observe', observation, {CORTEX_RESTORE_WAIT_MS: '200'});
+  assert.ok(existsSync(lockOf(h.database)), 'the restore still held the lock when observe gave up');
   assert.equal(run.status, 1);
   assert.equal(run.stdout, '');
   const printed = JSON.parse(run.stderr);
   assert.equal(printed.error, 'RESTORE_IN_PROGRESS');
   assert.match(printed.detail, /restore is in progress/);
+  restore.release();
   assert.equal(await restore.closed, 0);
 });
 
 test('a restore that fails half way releases the lock', {timeout: 30_000}, async t => {
   const h = setup(t);
-  const restore = h.pausedRestore(100, true);
+  const restore = h.pausedRestore(true);
   await restore.locked;
+  restore.release();
   assert.notEqual(await restore.closed, 0, 'the restore failed');
   assert.equal(existsSync(lockOf(h.database)), false, 'the lock file is gone');
   const run = cliRun(h, 'observe', observation, {CORTEX_RESTORE_WAIT_MS: '200'});
