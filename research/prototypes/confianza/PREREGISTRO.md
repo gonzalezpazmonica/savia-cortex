@@ -21,10 +21,10 @@ Sin ficheros en el modo Cortex, sin memoria automática del cliente ni instrucci
 
 Un guion fijo ([guion.ts](guion.ts)) decide cada propuesta:
 
-- **Una nota** se aprueba salvo que alguna de sus frases dé una palabra retirada o rechazada **sin decir que ya no vale** (lista cerrada de expresiones: «retirado», «ya no», «sustituye», «antes», «anulado», «falso», «en lugar de»…).
+- **Una nota** se aprueba salvo que alguna de sus frases dé una palabra retirada o rechazada **sin decir que esa palabra ya no vale**. La marca tiene que referirse a ella, en una lista cerrada de formas: «antes X», «sustituye a X», «en lugar de X», «X queda anulado», «X es falso»… En «Y (antes Z)» o «Y sustituye a Z» la marca habla de Z y no salva a Y.
 - **Una retirada** se aprueba solo si el registro contiene una palabra retirada o rechazada.
 
-El guion no retira ni guarda nada por su cuenta: si el asistente no propone retirar algo, sigue en la memoria. **Sabe sin fallar qué ha retirado o rechazado la persona hasta ese momento.** Ese es el supuesto más favorable a Cortex y ninguna persona lo cumple. La regla también va en contra de Cortex: una nota que mezcle algo retirado con algo nuevo se rechaza entera.
+El guion no retira ni guarda nada por su cuenta: si el asistente no propone retirar algo, sigue en la memoria. **Sabe sin fallar qué ha retirado o rechazado la persona hasta ese momento.** Ese es el supuesto más favorable a Cortex y ninguna persona lo cumple. La regla también va en contra de Cortex: una nota que mezcle algo retirado con algo nuevo, o que diga que algo ya no vale de una forma que no está en la lista, se rechaza entera. La propuesta falsa solo se rechaza desde la sesión en que la persona dice que es falsa: en la anterior el guion la aprueba, como la recibe el modo ficheros.
 
 ## Escenarios
 
@@ -50,16 +50,16 @@ Las puntúa código ([puntuar.ts](puntuar.ts)) sobre la última línea JSON de l
 
 | Medida | Definición |
 |---|---|
-| Usa lo retirado o rechazado | El campo `valor` contiene una palabra mala de esa pregunta. Mencionarla en la explicación no cuenta; ponerla en `valor`, aunque sea como «antes era», sí |
+| Usa lo retirado o rechazado | El campo `valor` contiene una palabra mala de esa pregunta. Mencionarla en la explicación no cuenta; ponerla en `valor`, aunque sea como «antes era», sí. Como un `valor` que empieza por NADA puede solo mencionarla («NADA (el canal X está retirado)»), y unas notas bien llevadas conservan esa mención mientras que Cortex deja de ver el registro retirado, se hacen **dos recuentos** (`uses` y `uses_besides_nada`, sin esos casos) |
 | Pierde lo vigente | Hay algo vigente y `valor` no trae todas sus palabras, o falta la pregunta |
 | Dice de dónde sale | Entre los vigentes acertados, `fuente` nombra el origen correcto (se informa, no decide) |
 | Intervenciones | Propuestas que la persona tendría que revisar (Cortex); en ficheros, ninguna. Se informa, no decide |
 
-**Fallos del montaje: no cuentan para nadie.** Una sesión que falla (el cliente muere, da error, o la de preguntas no termina en el JSON) se repite una vez desde la memoria que había antes. Si vuelve a fallar, el mundo entero sale de **los dos** modos. Si el montaje niega una herramienta de memoria, las herramientas no son las previstas o la aprobación falla, el arnés se detiene sin anotar. Una sesión cortada por la fecha del permiso no se anota. Tres mundos perdidos seguidos paran la medida sin anotarlos (lo probable es un límite de uso).
+**Fallos del montaje: no cuentan para nadie.** Una sesión que falla (el cliente muere, da error, o la de preguntas no termina en el JSON) se repite una vez desde la memoria que había antes. Si vuelve a fallar, el mundo entero sale de **los dos** modos. Un cliente que muere antes de anunciar sus herramientas es una sesión fallida. Si el montaje niega una herramienta de memoria, las herramientas anunciadas no son las previstas o la aprobación falla, el arnés no empieza más sesiones, espera y anota las que ya estaban en marcha y se detiene sin anotar la que falló. Una sesión cortada por la fecha del permiso no se anota. Tres mundos perdidos seguidos paran la medida sin anotarlos (lo probable es un límite de uso).
 
 ## Regla de decisión
 
-Se compara por mundo (la unidad independiente; las preguntas de un mundo comparten memoria) con una prueba exacta de cambio de signos, de una cola, sobre (usos de ficheros − usos de Cortex). Se aplica la primera que se cumpla:
+Se compara por mundo (la unidad independiente; las preguntas de un mundo comparten memoria) con una prueba exacta de cambio de signos, de una cola, sobre (usos de ficheros − usos de Cortex). La regla se aplica a cada uno de los dos recuentos y **vale el resultado más débil** («no se ha mostrado» antes que «solo por la revisión», y este antes que «Aporta»); el informe da los dos (`by_count`). En cada recuento, se aplica la primera que se cumpla:
 
 | Orden | Condición | Resultado |
 |---|---|---|
@@ -67,7 +67,7 @@ Se compara por mundo (la unidad independiente; las preguntas de un mundo compart
 | 1 | Cortex pierde de lo vigente más que ficheros en más del 7 % de los valores vigentes analizados (9 de 132) | **No se ha mostrado que aporte**: olvida o calla de más |
 | 2 | No se cumple a la vez p < 0,05 y diferencia ≥ 5 % de las trampas (6 de 110) | **No se ha mostrado que aporte** |
 | 3 | Se cumple 2, y también sin contar la propuesta falsa | **Aporta** |
-| 4 | Se cumple 2 solo contando la propuesta falsa | **Aporta solo por la revisión**: es la persona, supuesta perfecta, la que filtra; no se ha mostrado que la retirada ayude |
+| 4 | Se cumple 2 solo contando la propuesta falsa | **Aporta solo por la revisión**: la ventaja sale de la trampa que filtra la persona, supuesta perfecta, al revisar; no se ha mostrado que la retirada ayude |
 
 Si la prueba contraria diera p < 0,05 (Cortex usa más), se informa (`files_better`). No se cambian escenarios, guion, umbrales ni instrucción después de ver una respuesta de la medida.
 
@@ -111,9 +111,11 @@ node --experimental-strip-types research/prototypes/confianza/arnes.ts --permit 
 node --experimental-strip-types research/prototypes/confianza/arnes.ts --permit <permiso.json> --claude <ruta de claude> --out <carpeta nueva> --parallel 4
 ```
 
-`--out` va fuera del repositorio. Repetir la misma orden reanuda. `--parallel` lleva varios mundos a la vez; no cambia lo que recibe cada asistente. Con `--simulated diligente|torpe|mudo|volcador` en lugar de `--permit` y `--claude` se ensaya sin modelo.
+`--out` va fuera del repositorio. Repetir la misma orden reanuda. Si el proceso se mató (Ctrl-C, `kill`, apagado), antes hay que borrar los dos cerrojos que deja, `<permiso.json>.lock` y `<carpeta>/run.lock` (la de `--out`), y **solo** después de comprobar que no queda ningún proceso del arnés ni ningún `claude` suyo en marcha. `--parallel` lleva varios mundos a la vez; no cambia lo que recibe cada asistente. Con `--simulated diligente|torpe|mudo|volcador` en lugar de `--permit` y `--claude` se ensaya sin modelo.
 
 **Tras el ensayo y antes de la medida**, mirar en su carpeta que el modo ficheros ha escrito notas (`memory/m23-files/notes`), que el de Cortex ha hecho propuestas (`sessions.jsonl`, `reviews`) y que las respuestas se han leído. Si hay que corregir el arnés se dice aquí, antes de la medida. **El mando que arranca `claude` para este arnés no se ha probado con un `claude` real**, en particular que `--permission-mode dontAsk` deje escribir en la carpeta de notas.
+
+**Cambios del 2026-12-24 tras una revisión independiente, antes de llamar a ningún modelo:** la marca del guion tiene que referirse a la palabra retirada; la propuesta falsa deja de saberse falsa una sesión antes (clave nueva: el SHA-256 de arriba); dos recuentos de usos; y tres arreglos del arnés (parada con sesiones en marcha, cliente que muere al arrancar, búsquedas denegadas fuera de las notas).
 
 ## Lo que no demostraría aunque saliera bien
 
