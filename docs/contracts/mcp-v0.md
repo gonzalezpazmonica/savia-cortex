@@ -23,6 +23,10 @@ When a limit is hit the answer is a tool result `{"isError": true, "content": [{
 
 `notifications/cancelled` is honored between requests. A request cancelled before the server starts it (its notification arrives in the same input chunk, or before the handler runs) gets no response and no store read; stderr records `{"event":"CANCELLED_BEFORE_SERVE"}`. A cancel for a running, finished, unknown or already cancelled request is ignored and never produces a second response or an error frame. Nothing else is cancellable: `cortex_job_status` and `cortex_job_cancel` are not built.
 
+## Proposal tools
+
+A server launched with a proposal store also publishes `cortex_propose_observe` and `cortex_propose_revoke`, which stand for `cortex_observe` and `cortex_propose` of the list below. Their launch argument, schemas, errors and limits are in [MCP proposal tools](mcp-v0-proposals.md). The statements of this document about a read-only server, the closed error table and the order of identity expiry describe the server without that argument and the read tools.
+
 ## Initial operations
 
 - `cortex_status`: version and redacted health.
@@ -46,7 +50,7 @@ Every tool output is an envelope with four closed fields: `schema_version` (the 
 
 Version `"1"` is the first version. The unversioned preview returned `data` bare (`{status, mode}` and `{hits, truncated}`); moving to the envelope is a **schema version change**, recorded here and in the CHANGELOG, not a silent edit. Adding a field, removing one or changing a bound is a new version.
 
-`request_id`, `provenance` and `receipt_ref` of the common response are **not shipped** in `"1"`: a read has no receipt or provenance chain to report, and the JSON-RPC `id` already correlates a call. They arrive with the write tools (S6), under their own schema version.
+`request_id`, `provenance` and `receipt_ref` of the common response are **not shipped** in `"1"`: a read has no receipt or provenance chain to report, and the JSON-RPC `id` already correlates a call. The proposal tools of slice S6 do not ship them either and use `"1"` too (see [MCP proposal tools](mcp-v0-proposals.md#tools)).
 
 Error answers are not wrapped. Their form is fixed by the table below and they carry no `structuredContent`, so a refusal cannot be taken for an empty result.
 
