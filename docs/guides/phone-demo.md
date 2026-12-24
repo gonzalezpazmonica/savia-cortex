@@ -5,7 +5,7 @@ Es una prueba de [SC-012](../specs/SC-012-phone-approval-page.md): las escenas 1
 **Qué no hace todavía**
 
 - No guarda nada en ninguna memoria ni abre ninguna base de datos. Al parar, todo se olvida.
-- **No tiene cifrado (TLS) ni emparejamiento.** Por eso solo escucha en `127.0.0.1` y se niega a escuchar en cualquier otra dirección, también por la VPN. No la uses con datos reales.
+- Esta forma **no tiene cifrado (TLS) ni emparejamiento.** Por eso solo escucha en `127.0.0.1` y se niega a escuchar en cualquier otra dirección, también por la VPN. No la uses con datos reales. Para verla por la VPN, con cifrado y emparejamiento, sigue [la otra guía](phone-vpn.md).
 - No tiene «Anotar algo» (el final de la escena 2), ni buscar, ni historial.
 - Mientras está en marcha, cualquier programa del ordenador puede usarla. Con el cable puesto como se explica abajo, también cualquier aplicación del móvil.
 
@@ -14,7 +14,7 @@ Es una prueba de [SC-012](../specs/SC-012-phone-approval-page.md): las escenas 1
 - Un móvil **Android** con Chrome y un cable USB de datos.
 - En el ordenador: Node.js 22.16.0 o posterior, este repositorio en la rama de la prueba, y `adb` (paquete «Android SDK Platform-Tools»). Cortex no lo instala.
 
-Con un iPhone no hay un camino equivalente por cable. Espera a la versión con cifrado y emparejamiento.
+Con un iPhone no hay un camino equivalente por cable: usa [la guía por VPN](phone-vpn.md).
 
 ## Pasos
 

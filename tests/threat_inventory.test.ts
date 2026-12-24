@@ -3,7 +3,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { chmodSync, copyFileSync, existsSync, linkSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test, type TestContext } from 'node:test';
 import { identityFrom, isExpired } from '../src/identity.ts';
@@ -489,32 +489,44 @@ test('retries: a repeated write is one record, and the same key with other conte
 });
 
 // No provider exists; the control is that the sources hold nothing that can open a connection to one. The
-// phone demo (SC-012) is the one exception, stated here exactly: phone.ts creates a server, and the script
-// of its page asks only the server it came from.
-const OUTBOUND = /from 'node:(http|https|http2|net|tls|dgram|dns)'|\bimport\('node:|\bfetch\(|\bWebSocket\b/;
-const SERVER_IMPORT = "import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';";
+// phone page (SC-012) is the one exception. The exact lines that may listen are listed here, file by file;
+// the script of the page asks only /api/ of the server it came from.
+const NET = '(?:node:)?(?:http|https|http2|net|tls|dgram|dns)(?:/\\w+)?';
+const OUTBOUND = new RegExp(`(?:\\bfrom|\\bimport\\b|\\brequire\\s*\\()\\s*\\(?\\s*['"\`]${NET}['"\`]|\\bimport\\(\\s*['"\`]node:|` +
+  `\\b(?:getBuiltinModule|XMLHttpRequest|EventSource|sendBeacon|WebSocket)\\b|\\bfetch\\(`);
+const LISTENER: Record<string, string[]> = {
+  'phone.ts': [
+    "import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';",
+    "import { createServer as createSecureServer } from 'node:https';",
+    "import { BlockList, isIP, type Socket } from 'node:net';",
+  ],
+  'phone_page/app.js': ['await fetch(path, '],
+};
 
-test('provider fallback: no source file can open an outbound connection; the phone demo only listens', () => {
+test('provider fallback: no source file can open an outbound connection; only the phone page listens', () => {
   const src = join(root, 'src');
   const files = readdirSync(src, {recursive: true, withFileTypes: true}).filter(entry => entry.isFile());
+  const listed = new Set<string>();
   for (const entry of files) {
     const path = join(entry.parentPath, entry.name);
-    const name = path.slice(src.length + 1);
+    const name = relative(src, path);
     let code = readFileSync(path, 'utf8');
-    if (name === 'phone.ts') {
-      assert.ok(code.includes(SERVER_IMPORT), name);
-      code = code.replace(SERVER_IMPORT, '');
-    }
     if (name === 'phone_page/app.js') {
-      // One call to fetch, and every path it is given starts at the root of the page's own server.
+      // One call to fetch; every path it is given is under /api/, and no address of another host is written.
       assert.equal(code.match(/\bfetch\(/g)?.length, 1, name);
-      assert.ok(code.includes('await fetch(path, '), name);
-      const paths = [...code.matchAll(/(?<![\w.])call\(([^,)]*)/g)].map(found => found[1]).filter(arg => arg !== 'path');
-      assert.ok(paths.length > 0 && paths.every(arg => /^"\/(?!\/)[\w/]*"$/.test(arg)), paths.join(' '));
-      code = code.replace('await fetch(path, ', '');
+      const paths = [...code.matchAll(/(?<![\w.])(?:call|authed)\(([^,)]*)/g)].map(found => found[1])
+        .filter(arg => arg !== 'path');
+      assert.ok(paths.length > 0 && paths.every(arg => /^"\/api\/[\w/]*"$/.test(arg)), paths.join(' '));
+      assert.doesNotMatch(code, /["'`](?:[a-z][\w+.-]*:)?\/\//i, name);
+    }
+    for (const line of LISTENER[name] ?? []) {
+      assert.ok(code.includes(line), `${name}: ${line}`);
+      code = code.replace(line, '');
+      listed.add(name);
     }
     assert.doesNotMatch(code, OUTBOUND, name);
   }
+  assert.deepEqual([...listed].sort(), Object.keys(LISTENER).sort());
 });
 
 test('hostile input: a restore bundle that was edited is refused and writes nothing', t => {
