@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmodSync, chownSync, copyFileSync, existsSync, linkSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, linkSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -511,14 +511,21 @@ test('permissions: a main database that anyone can write is refused with a detai
   }
 });
 
+// Giving the file to a second group needs an account that has one, and chown fails in a user namespace.
+// The guard compares the group of the file with the group of the process, so the process is changed instead.
 test('permissions: a main database that another group can write is refused', t => {
-  const other = process.getgroups?.().find(gid => gid !== process.getgid?.());
-  if (other === undefined) return t.skip('this account has no second group');
   const w = workspace(t);
   ok(w, 'observe', observation('a', 'private text'));
-  chownSync(w.db, -1, other);
   chmodSync(w.db, 0o660);
-  assert.match(JSON.parse(cli(w, 'search', {query: 'private', limit: 1}).stderr).detail, /^DATABASE_OPEN_TO_OTHERS:/);
+  // Control: with the group of the process, this mode is used.
+  assert.equal(found(w, 'private'), 1);
+  const gid = statSync(w.db).gid + 1;
+  const run = spawnSync(process.execPath, [...NODE, '--import', `data:text/javascript,process.getgid=()=>${gid}`,
+    join(root, 'src', 'cli.ts'), 'search', w.scope, w.db],
+  {input: JSON.stringify({query: 'private', limit: 1}), encoding: 'utf8', timeout: 30_000, killSignal: 'SIGKILL'});
+  assert.equal(run.status, 1, run.stdout);
+  assert.equal(JSON.parse(run.stderr).error, 'UNAVAILABLE');
+  assert.match(JSON.parse(run.stderr).detail, /^DATABASE_OPEN_TO_OTHERS:/);
 });
 
 test('truncation: a database deleted on purpose can be started again beside its ledger', t => {
