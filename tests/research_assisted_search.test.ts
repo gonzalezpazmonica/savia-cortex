@@ -215,3 +215,46 @@ test('the spec and the preregistration say the measurement needs the grant of EC
   }
   for (const name of Object.keys(GRANT)) assert.match(repoText(PREREGISTRATION), new RegExp(`"${name}"`), name);
 });
+
+/** Replaces the question file by one with the registered sample, and gives the arguments and a real permit. */
+function registered(f: ReturnType<typeof fixture>, value: Record<string, unknown> = {}) {
+  const questions: Question[] = Array.from({length: 100}, (_, i) => ({id: `q${i}`,
+    idioma: i >= 50 && i < 75 ? 'en' : 'es', pregunta: '¿farol?', esperados: i < 75 ? ['docs/decisions/farol.md'] : []}));
+  const text = questions.map(q => JSON.stringify(q)).join('\n') + '\n';
+  writeFileSync(join(f.dir, 'questions.jsonl'), text);
+  const permit = f.permit({pilot: false, max_sessions: 20, max_cost: 100, max_tokens: 1e9, max_requests: 1000,
+    questions_sha256: createHash('sha256').update(text).digest('hex'), ...value});
+  return [...f.base, '--permit', permit, '--claude', f.fake];
+}
+
+const recorded = (f: ReturnType<typeof fixture>) => existsSync(join(f.dir, 'out', 'sessions.jsonl')) ?
+  readFileSync(join(f.dir, 'out', 'sessions.jsonl'), 'utf8').split('\n').filter(Boolean)
+    .map(line => JSON.parse(line) as Row) : [];
+
+test('three failed pairs in a row stop the run and are not recorded, so it can be resumed', async t => {
+  const f = fixture(t);
+  const args = registered(f);
+  process.env.FAKE_FAIL = '1'; // as an exhausted usage limit: every session fails
+  t.after(() => { delete process.env.FAKE_FAIL; });
+  const report = await run(args);
+  assert.deepEqual([report.stopped, f.spawned(), report.complete, report.verdict], ['failures', 6, false, null]);
+  assert.deepEqual(recorded(f), []);
+  // With the limit gone, the same run takes those pairs again.
+  delete process.env.FAKE_FAIL;
+  const resumed = await run(args);
+  assert.equal(resumed.stopped, 'cap');
+  assert.deepEqual(recorded(f).map(row => [row.id, row.failed]).slice(0, 3), [['q0', false], ['q0', false], ['q1', false]]);
+});
+
+test('failed pairs short of three are recorded as failed, also when the cap stops the run', async t => {
+  const f = fixture(t);
+  process.env.FAKE_FAIL = '1';
+  t.after(() => { delete process.env.FAKE_FAIL; });
+  const report = await run(registered(f, {max_sessions: 4}));
+  assert.equal(report.stopped, 'cap');
+  assert.deepEqual(recorded(f).map(row => row.failed), [true, true]);
+});
+
+test('the preregistration says when the run stops for failures', () => {
+  assert.match(repoText(PREREGISTRATION), /tres pares seguidos/);
+});
