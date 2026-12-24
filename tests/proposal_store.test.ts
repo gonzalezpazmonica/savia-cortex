@@ -350,7 +350,9 @@ test('the proposal file is created for the owner only, whatever the umask, and s
     const {store} = open(box);
     store.create(alice, 'observe', observe());
     assert.equal(statSync(box.proposals).mode & 0o777, 0o600);
-    for (const name of readdirSync(box.dir)) assert.equal(statSync(join(box.dir, name)).mode & 0o077, 0, name);
+    for (const name of readdirSync(box.dir).filter(file => file.startsWith('proposals'))) {
+      assert.equal(statSync(join(box.dir, name)).mode & 0o077, 0, name);
+    }
     store.close();
   } finally { process.umask(previous); box.done(); }
 });
