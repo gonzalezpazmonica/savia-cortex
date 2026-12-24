@@ -279,7 +279,7 @@ test('the preregistration declares what it drops from v0.1 and the grant EC-03 a
   const section = (n: number) => doc.split(`\n## ${n}. `)[1].split('\n## ')[0];
   const dropped = section(1).split('\n').filter(line => line.startsWith('|')).join('\n');
   assert.match(dropped, /Calibración de 24 casos.*8 casos/);
-  assert.match(dropped, /intervalos del 95 %/);
+  assert.match(dropped, /intervalos del 95 %.*sin intervalos/);
   assert.match(section(9), /EC-03\].*contracts\/cycles\.md.*proveedor.*plazo.*tokens.*peticiones.*moneda/);
 });
 
