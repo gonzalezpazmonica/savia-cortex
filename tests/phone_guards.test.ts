@@ -14,6 +14,8 @@ import { makeCert, phoneDir } from './support/phone_tls.ts';
 
 const TEST = {loopbackForTests: true};
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+// A server that starts when it should not is closed, so the test fails instead of hanging.
+const refusal = (dir: string) => startPairedPhone(dir, TEST).then(server => server.close());
 
 async function setup(t: TestContext, config: Record<string, unknown> = {}) {
   const made = phoneDir(t, config);
@@ -109,7 +111,7 @@ test('an origin with another address is refused, even if the certificate covers 
   const {dir} = phoneDir(t, {port: 8443, origin: 'https://127.0.0.9:8443'});
   makeCert(dir, {san: 'IP:127.0.0.2,IP:127.0.0.9'});
   new PhoneState(dir).close();
-  await assert.rejects(startPairedPhone(dir, TEST), {code: 'INVALID_INPUT', detail: /another address/});
+  await assert.rejects(refusal(dir), {code: 'INVALID_INPUT', detail: /another address/});
 });
 
 test('a phone directory or a key file that is a link is refused', async t => {
@@ -119,11 +121,11 @@ test('a phone directory or a key file that is a link is refused', async t => {
   state.close();
   const link = join(root, 'link');
   symlinkSync(dir, link);
-  await assert.rejects(startPairedPhone(link, TEST), {code: 'INVALID_INPUT', detail: /owner only/});
+  await assert.rejects(refusal(link), {code: 'INVALID_INPUT', detail: /owner only/});
   assert.throws(() => new PhoneState(link), {code: 'INVALID_INPUT'});
   renameSync(join(dir, 'server.key'), join(root, 'elsewhere.key'));
   symlinkSync(join(root, 'elsewhere.key'), join(dir, 'server.key'));
-  await assert.rejects(startPairedPhone(dir, TEST), {code: 'INVALID_INPUT', detail: /owner only/});
+  await assert.rejects(refusal(dir), {code: 'INVALID_INPUT', detail: /owner only/});
 });
 
 test('the history keeps the last 1,000 decisions', t => {
