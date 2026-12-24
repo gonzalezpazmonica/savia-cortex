@@ -89,7 +89,13 @@ function run(args: Args): number {
       };
       if (args.verb === 'list') {
         const listed = proposals.list(args.all ? {} : {state: 'PENDING'}, scope);
-        const views = listed.map(item => proposals.show(item.proposal_id, scope));
+        // One proposal whose text is withheld for the clock must not block the list of the others.
+        const views = listed.map(item => {
+          try { return proposals.show(item.proposal_id, scope); } catch (error) {
+            if (!(error instanceof CortexError && error.detail?.startsWith('CLOCK_BEHIND_PROPOSAL'))) throw error;
+            return {...item, payload: null, withheld: true};
+          }
+        });
         print({proposals: views.map(item => describe(item, target).data)},
           () => describeList(views, id => commandFor(args, 'show', [id]), process.stdout.columns));
         return 0;

@@ -51,6 +51,9 @@ const EXPLANATIONS: Record<string, string> = {
 };
 
 export function explain(code: string, detail?: string): string {
+  if (detail?.startsWith('CLOCK_BEHIND_PROPOSAL')) {
+    return 'El reloj de este equipo va por detrás de la propuesta. No se ha hecho nada: pon la hora bien o rechaza la propuesta.';
+  }
   if (detail?.startsWith('PROPOSAL_STORE_MISMATCH')) return 'Esa cola de propuestas es de otra base de recuerdos. No se ha hecho nada.';
   return EXPLANATIONS[code] ?? 'No se ha podido completar la orden.';
 }
@@ -190,7 +193,8 @@ export function describeList(views: ProposalView[], show: (id: string) => string
   if (views.length === 0) return 'No hay propuestas pendientes.\n';
   return views.map(view => {
     const payload = view.payload as Payload | null;
-    const content = payload === null ? '(texto ya borrado)' : visible(payload.text ?? payload.reason ?? '', true).shown;
+    const content = payload === null ? ((view as {withheld?: boolean}).withheld ?
+      '(texto retenido: el reloj de este equipo va atrasado)' : '(texto ya borrado)') : visible(payload.text ?? payload.reason ?? '', true).shown;
     const start = [...content];
     return [
       `${view.proposal_id}: ${view.operation === 'revoke' ? 'retirar un recuerdo' : 'guardar un recuerdo'}, ` +

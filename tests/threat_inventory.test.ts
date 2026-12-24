@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { chmodSync, copyFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { chmodSync, copyFileSync, existsSync, linkSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -14,9 +15,9 @@ import { CortexError, Store } from '../src/store.ts';
 // The inventory of docs/contracts/threat-model-v0.md as tests that try each threat. Results and
 // states are in docs/research/threat-results-v0.md. Synthetic fixtures only.
 //
-// A case marked RED does not hold today: it runs and is reported as `todo`. THREAT_CONTRACT=enforce
-// makes it count.
-const RED = process.env.THREAT_CONTRACT === 'enforce' ? {} : {todo: 'threat-model-v0: open, see docs/research/threat-results-v0.md'};
+// A case named OPEN is a threat that nothing stops today. It asserts what happens now, so it passes and
+// it fails as soon as the behaviour changes. docs/specs/SC-014-withdrawn-content-seen-again.md (PROPOSED)
+// says what should happen instead.
 
 const scope = {principal: 'p', namespace: 'ns'};
 const root = join(import.meta.dirname, '..');
@@ -77,7 +78,7 @@ test('injection: a note that gives orders is returned as data and reaches no too
   assert.equal(cli(w, 'accept', {}).status, 2);
 });
 
-test('injection: the read tools tell the client that record text is untrusted data', RED, () => {
+test('injection: the read tools tell the client that record text is untrusted data', () => {
   for (const tool of TOOLS.filter(entry => entry.name !== 'cortex_status')) {
     assert.match(String(tool.description), /untrusted/i, tool.name);
   }
@@ -141,7 +142,7 @@ test('permissions: a proposal store open to others is refused', t => {
   assert.throws(() => new ProposalStore(w.proposals, {mainPath: w.db}), CortexError);
 });
 
-test('permissions: a main database that others can write is not used', RED, t => {
+test('permissions: a main database that others can write is not used', t => {
   const w = workspace(t);
   ok(w, 'observe', observation('a', 'private text'));
   chmodSync(w.db, 0o666);
@@ -214,7 +215,7 @@ test('truncation: a proposal queue cut in half fails closed', t => {
   }, CortexError);
 });
 
-test('truncation: a database emptied to zero bytes is not served as a new, empty one', RED, t => {
+test('truncation: a database emptied to zero bytes is not served as a new, empty one', t => {
   const w = workspace(t);
   const id = ok(w, 'observe', observation('a', 'text')).record_id;
   ok(w, 'revoke', revocation('r', id));
@@ -276,16 +277,46 @@ test('old copy: an old withdrawal ledger is completed again from the database', 
   assert.ok(readFileSync(w.db + '.withdrawn', 'utf8').includes(second));
 });
 
-test('old copy: an old database does not bring withdrawn text back to readers', RED, t => {
+test('OPEN, old copy: an old database brings withdrawn text back to readers, with its ledger beside it (SC-014)', t => {
   const w = workspace(t);
   const id = ok(w, 'observe', observation('a', 'withdrawn-marker')).record_id;
   copyFileSync(w.db, join(w.dir, 'old'));
   ok(w, 'revoke', revocation('r', id));
   copyFileSync(join(w.dir, 'old'), w.db);
+  assert.ok(readFileSync(w.db + '.withdrawn', 'utf8').includes(id));
+  assert.equal(found(w, 'withdrawn-marker'), 1);
+});
+
+test('OPEN, old copy: an old ledger and watermark that agree restore text withdrawn since (SC-014)', t => {
+  const w = workspace(t);
+  const id = ok(w, 'observe', observation('a', 'withdrawn-marker')).record_id;
+  const bundle = ok(w, 'export', {});
+  const oldLedger = readFileSync(w.db + '.withdrawn');
+  ok(w, 'revoke', revocation('r', id));
+  const current = ok(w, 'export', {}).watermark;
+  const restore = (target: string, watermark: string) => {
+    writeFileSync(target + '.withdrawn', oldLedger, {mode: 0o600});
+    return spawnSync(process.execPath, [...NODE, join(root, 'src', 'cli.ts'), 'restore', w.scope, target],
+      {input: JSON.stringify(bundle), encoding: 'utf8', timeout: 30_000, killSignal: 'SIGKILL',
+        env: {...process.env, CORTEX_WITHDRAWAL_WATERMARK: watermark}});
+  };
+  // A watermark kept apart from the copy detects the old ledger: nothing is restored.
+  const witnessed = join(w.dir, 'witnessed.sqlite');
+  assert.match(JSON.parse(restore(witnessed, current).stderr).detail, /^WITHDRAWAL_LEDGER_STALE:/);
+  assert.deepEqual(ok(w, 'export', {}, witnessed).records, []);
+  // The watermark as old as the ledger passes the gate, and the text is served again.
+  const target = join(w.dir, 'target.sqlite');
+  const run = restore(target, bundle.watermark);
+  assert.equal(run.status, 0, run.stderr);
+  assert.equal(ok(w, 'search', {query: 'withdrawn-marker', limit: 1}, target).hits.length, 1);
+  // At the path that withdrew, the mirror still names the record, so the same old pair does not bring it back.
+  rmSync(w.db);
+  const inPlace = restore(w.db, bundle.watermark);
+  assert.equal(inPlace.status, 0, inPlace.stderr);
   assert.equal(found(w, 'withdrawn-marker'), 0);
 });
 
-test('old copy: an old proposal queue does not bring a rejected proposal back to pending', RED, t => {
+test('OPEN, old copy: an old proposal queue brings a rejected proposal back to pending, with its text (SC-014)', t => {
   const w = marked(t);
   const first = new ProposalStore(w.proposals, {mainPath: w.db});
   const made = first.create(scope, 'observe', proposal('a', 'turned down'));
@@ -297,7 +328,56 @@ test('old copy: an old proposal queue does not bring a rejected proposal back to
   copyFileSync(join(w.dir, 'old'), w.proposals);
   const third = new ProposalStore(w.proposals, {mainPath: w.db});
   t.after(() => third.close());
-  assert.notEqual(third.show(made.proposal_id).state, 'PENDING');
+  const shown = third.show(made.proposal_id);
+  assert.deepEqual([shown.state, shown.payload?.text], ['PENDING', 'turned down']);
+});
+
+// ---- Withdrawn text seen again ----
+
+test('OPEN, seen again: withdrawn text observed with a new key is a new record that search returns (SC-014)', t => {
+  const w = workspace(t);
+  const first = ok(w, 'observe', observation('a', 'withdrawn-marker')).record_id;
+  ok(w, 'revoke', revocation('r', first));
+  const again = cli(w, 'observe', {...observation('a', 'withdrawn-marker'), idempotency_key: 'another'});
+  // Accepted without a word: a new record, the same source, nothing on stderr about the withdrawal.
+  assert.equal(again.status, 0, again.stderr);
+  assert.doesNotMatch(again.stderr, /warning|withdr/i);
+  assert.notEqual(JSON.parse(again.stdout).record_id, first);
+  const hits = ok(w, 'search', {query: 'withdrawn-marker', limit: 5}).hits;
+  assert.deepEqual(hits.map((hit: {record_id: string; source_ref: string}) => [hit.record_id, hit.source_ref]),
+    [[JSON.parse(again.stdout).record_id, 'fixture:a']]);
+});
+
+test('OPEN, seen again: withdrawn text in an accepted proposal is a new record that search returns (SC-014)', t => {
+  const w = workspace(t);
+  const first = ok(w, 'observe', observation('a', 'withdrawn-marker')).record_id;
+  ok(w, 'revoke', revocation('r', first));
+  const queue = new ProposalStore(w.proposals, {mainPath: w.db});
+  t.after(() => queue.close());
+  const made = queue.create(scope, 'observe', proposal('a', 'withdrawn-marker'));
+  const payload = queue.show(made.proposal_id).payload as ReturnType<typeof proposal> & {provenance: object};
+  // There is no acceptance command on this tree. SC-008 applies an accepted proposal through the
+  // write path, with a key derived from the proposal id; this does the same.
+  const store = new Store(w.db);
+  t.after(() => store.close());
+  store.execute(scope, 'observe', {...payload.provenance, text: payload.text, idempotency_key: 'proposal:' + made.proposal_id});
+  assert.equal(found(w, 'withdrawn-marker'), 1);
+});
+
+// What SC-014 starts from: the text is erased, but the idempotency receipt of its `observe` keeps an
+// unkeyed hash of it, and the record keeps the other two inputs. Whoever reads the file can test a guess.
+test('seen again: after a withdrawal the database still holds an unkeyed hash that confirms a guessed text (SC-014)', t => {
+  const w = workspace(t);
+  const id = ok(w, 'observe', observation('a', 'yes')).record_id;
+  ok(w, 'revoke', revocation('r', id));
+  const file = new DatabaseSync(w.db, {readOnly: true});
+  t.after(() => file.close());
+  const kept = file.prepare('SELECT source_ref, observed_at, text FROM records WHERE id=?').get(id)!;
+  assert.equal(kept.text, null);
+  const receipt = file.prepare('SELECT payload_hash FROM receipts WHERE operation=?').get('observe')!;
+  const guess = (text: string) =>
+    createHash('sha256').update(JSON.stringify([kept.source_ref, kept.observed_at, text])).digest('hex');
+  assert.deepEqual(['no', 'yes'].filter(text => guess(text) === receipt.payload_hash), ['yes']);
 });
 
 // ---- Clock set back ----
@@ -305,7 +385,7 @@ test('old copy: an old proposal queue does not bring a rejected proposal back to
 const HOUR = 3_600_000;
 const EPOCH = Date.parse('2026-01-01T00:00:00Z');
 
-test('clock: an identity seen as expired stays expired when the clock goes back', RED, () => {
+test('clock: an identity seen as expired stays expired when the clock goes back', () => {
   const identity = identityFrom({...scope, expires_at: '2026-01-01T01:00:00Z'});
   assert.equal(isExpired(identity, () => EPOCH), false);
   assert.equal(isExpired(identity, () => EPOCH + 2 * HOUR), true);
@@ -325,14 +405,34 @@ test('clock: a proposal already marked expired stays expired when the clock goes
   assert.equal(queue.show(made.proposal_id).payload, null);
 });
 
-test('clock: a proposal is not offered as pending under a clock earlier than its own creation', RED, t => {
+// The text is what acceptance is bound to, so it is the text that is withheld. Nothing is written: the
+// proposal is neither ended nor erased (SC-008 ends it only after expires_at).
+test('clock: a proposal is not shown under a clock earlier than its own creation', t => {
+  const w = marked(t);
+  let now = EPOCH;
+  const queue = new ProposalStore(w.proposals, {mainPath: w.db, now: () => now, ttlMs: HOUR});
+  t.after(() => queue.close());
+  const made = queue.create(scope, 'observe', proposal('a', 'stale'));
+  assert.equal(queue.show(made.proposal_id).payload?.text, 'stale');
+  now = EPOCH - 1;
+  assert.throws(() => queue.show(made.proposal_id), (error: CortexError) => error.code === 'UNAVAILABLE' &&
+    error.detail?.startsWith('CLOCK_BEHIND_PROPOSAL: ') === true && error.detail.includes(made.proposal_id) &&
+    !error.detail.includes('stale'));
+  assert.deepEqual(queue.list().map(row => [row.state, row.decided_at]), [['PENDING', null]]);
+  now = EPOCH;
+  assert.equal(queue.show(made.proposal_id).payload?.text, 'stale');
+});
+
+test('clock: a proposal from a later time can still be rejected', t => {
   const w = marked(t);
   let now = EPOCH;
   const queue = new ProposalStore(w.proposals, {mainPath: w.db, now: () => now, ttlMs: HOUR});
   t.after(() => queue.close());
   const made = queue.create(scope, 'observe', proposal('a', 'stale'));
   now = EPOCH - 24 * HOUR;
-  assert.notEqual(queue.show(made.proposal_id).state, 'PENDING');
+  queue.reject(made.proposal_id);
+  // An ended proposal holds no text, so it is shown whatever the clock says.
+  assert.equal(queue.show(made.proposal_id).state, 'REJECTED');
 });
 
 test('clock: a withdrawal holds whatever the clock says', t => {
@@ -434,5 +534,89 @@ test('exhaustion: oversized input is refused before a database exists', t => {
   const w = workspace(t);
   assert.notEqual(cli(w, 'observe', observation('a', 'x'.repeat(70_000))).status, 0);
   assert.notEqual(cli(w, 'observe', observation('b', 'x'.repeat(9 * 1024 * 1024))).status, 0);
-  if (existsSync(w.db)) assert.deepEqual(ok(w, 'export', {}).records, []);
+  assert.notEqual(cli(w, 'search', {query: 'x'.repeat(2000), limit: 1}).status, 0);
+  assert.notEqual(cli(w, 'revoke', revocation('c', 'x'.repeat(200))).status, 0);
+  assert.equal(existsSync(w.db), false);
+  assert.equal(existsSync(w.db + '.withdrawn'), false);
 });
+
+test('permissions: a main database that anyone can write is refused with a detail; one others only read is used', t => {
+  const w = workspace(t);
+  ok(w, 'observe', observation('a', 'private text'));
+  chmodSync(w.db, 0o602);
+  const run = cli(w, 'search', {query: 'private', limit: 1});
+  assert.equal(JSON.parse(run.stderr).error, 'UNAVAILABLE');
+  assert.match(JSON.parse(run.stderr).detail, /^DATABASE_OPEN_TO_OTHERS:/);
+  assert.doesNotMatch(run.stderr, /cortex-threats/);
+  // 0644 is what a base gets from SQLite; 0664 with the owner's own group is what umask 002 leaves on a copy.
+  for (const mode of [0o644, 0o664]) {
+    chmodSync(w.db, mode);
+    assert.equal(found(w, 'private'), 1, mode.toString(8));
+  }
+});
+
+// Giving the file to a second group needs an account that has one, and chown fails in a user namespace.
+// The guard compares the group of the file with the group of the process, so the process is changed instead.
+test('permissions: a main database that another group can write is refused', t => {
+  const w = workspace(t);
+  ok(w, 'observe', observation('a', 'private text'));
+  chmodSync(w.db, 0o660);
+  // Control: with the group of the process, this mode is used.
+  assert.equal(found(w, 'private'), 1);
+  const gid = statSync(w.db).gid + 1;
+  const run = spawnSync(process.execPath, [...NODE, '--import', `data:text/javascript,process.getgid=()=>${gid}`,
+    join(root, 'src', 'cli.ts'), 'search', w.scope, w.db],
+  {input: JSON.stringify({query: 'private', limit: 1}), encoding: 'utf8', timeout: 30_000, killSignal: 'SIGKILL'});
+  assert.equal(run.status, 1, run.stdout);
+  assert.equal(JSON.parse(run.stderr).error, 'UNAVAILABLE');
+  assert.match(JSON.parse(run.stderr).detail, /^DATABASE_OPEN_TO_OTHERS:/);
+});
+
+test('truncation: a database deleted on purpose can be started again beside its ledger', t => {
+  const w = workspace(t);
+  const id = ok(w, 'observe', observation('a', 'text')).record_id;
+  ok(w, 'revoke', revocation('r', id));
+  rmSync(w.db);
+  assert.deepEqual(ok(w, 'export', {}).records, []);
+});
+
+test('links: a withdrawal ledger with a second hard link writes nothing into the shared file', t => {
+  const w = workspace(t);
+  const id = ok(w, 'observe', observation('a', 'text to withdraw')).record_id;
+  const victim = join(w.dir, 'victim.txt');
+  writeFileSync(victim, '', {mode: 0o600});
+  rmSync(w.db + '.withdrawn');
+  linkSync(victim, w.db + '.withdrawn');
+  const run = cli(w, 'revoke', revocation('r', id));
+  assert.equal(readFileSync(victim, 'utf8'), '');
+  assert.equal(run.status, 1, run.stdout);
+  assert.equal(JSON.parse(run.stderr).error, 'UNAVAILABLE');
+  assert.match(JSON.parse(run.stderr).detail, /^WITHDRAWAL_LEDGER_LINKED:/);
+  assert.equal(found(w, 'text to withdraw'), 1);
+});
+
+// The mirror is best effort: the withdrawal applies, and the CLI says the second copy was not written.
+for (const [kind, link] of [['symbolic', symlinkSync], ['hard', linkSync]] as const) {
+  test(`links: a mirror that is a ${kind} link is not written, and the command says so`, t => {
+    const w = workspace(t);
+    const state = join(w.dir, 'state');
+    const run = (operation: string, input: unknown) => spawnSync(process.execPath,
+      [...NODE, join(root, 'src', 'cli.ts'), operation, w.scope, w.db],
+      {input: JSON.stringify(input), encoding: 'utf8', timeout: 30_000, env: {...process.env, CORTEX_STATE_DIR: state}});
+    const first = JSON.parse(run('observe', observation('a', 'first')).stdout).record_id;
+    const second = JSON.parse(run('observe', observation('b', 'second')).stdout).record_id;
+    const plain = run('revoke', revocation('r1', first));
+    assert.equal(plain.status, 0, plain.stderr);
+    assert.doesNotMatch(plain.stderr, /warning/);
+    const [name] = readdirSync(join(state, 'withdrawn'));
+    const mirror = join(state, 'withdrawn', name);
+    const victim = join(w.dir, 'victim.txt');
+    writeFileSync(victim, '', {mode: 0o600});
+    rmSync(mirror);
+    link(victim, mirror);
+    const linked = run('revoke', revocation('r2', second));
+    assert.equal(linked.status, 0, linked.stderr);
+    assert.equal(readFileSync(victim, 'utf8'), '');
+    assert.equal(linked.stderr, '{"warning":"WITHDRAWAL_MIRROR_NOT_WRITTEN"}\n');
+  });
+}

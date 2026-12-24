@@ -11,6 +11,10 @@ export type Identity = {
 
 export type Clock = () => number;
 
+// Identities read from a scope, and those of them this process has already seen expired.
+const loaded = new WeakSet<Identity>();
+const seenExpired = new WeakSet<Identity>();
+
 // Accepts exactly what the store accepts as a timestamp (one shared validator).
 function utcInstant(value: unknown): number {
   return Date.parse(timestamp(value));
@@ -23,14 +27,20 @@ export function identityFrom(value: unknown): Identity {
     if (!KEYS.includes(key)) throw new CortexError('INVALID_INPUT');
   }
   const scope = scopeFrom(config);
-  return {scope, expiresAt: Object.hasOwn(config, 'expires_at') ? utcInstant(config.expires_at) : null};
+  const identity = {scope, expiresAt: Object.hasOwn(config, 'expires_at') ? utcInstant(config.expires_at) : null};
+  loaded.add(identity);
+  return identity;
 }
 
 export function loadIdentity(path: string): Identity {
   return identityFrom(JSON.parse(readFileSync(path, 'utf8')));
 }
 
-// Valid strictly before expires_at; expired from that instant on.
+// Valid strictly before expires_at; expired from that instant on. For an identity read from a scope,
+// a clock set back afterwards does not revive it in the same process; nothing is kept across processes.
 export function isExpired(identity: Identity, now: Clock = Date.now): boolean {
-  return identity.expiresAt !== null && now() >= identity.expiresAt;
+  if (seenExpired.has(identity)) return true;
+  const expired = identity.expiresAt !== null && now() >= identity.expiresAt;
+  if (expired && loaded.has(identity)) seenExpired.add(identity);
+  return expired;
 }

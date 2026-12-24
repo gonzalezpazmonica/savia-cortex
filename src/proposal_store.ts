@@ -217,6 +217,18 @@ function view(row: Row): ProposalView {
   return {...summary(row), payload: row.payload === null ? null : JSON.parse(String(row.payload))};
 }
 
+// Acceptance binds to the hash (SC-008): a text that no longer matches it is not shown under it.
+function intact(row: Row): ProposalView {
+  const shown = view(row);
+  if (shown.payload !== null && sha(shown.payload) !== shown.payload_hash) throw new CortexError('UNAVAILABLE');
+  return shown;
+}
+
+function clockBehind(id: string): CortexError {
+  return new CortexError('UNAVAILABLE', 'CLOCK_BEHIND_PROPOSAL: the clock of this computer is earlier than the ' +
+    `creation of proposal ${id}. Set the clock right and try again, or reject that proposal`);
+}
+
 function applied(row: Row): ApplyReceipt | null {
   return row.state !== 'ACCEPTED' ? null :
     {record_id: String(row.record_id), version: Number(row.record_version), receipt: String(row.apply_receipt)};
@@ -489,18 +501,23 @@ export class ProposalStore {
 
   show(id: string, owner?: Scope): ProposalView {
     const wanted = bounded(id, 128);
+    // Refusals come after the commit, so that what settling recorded stays recorded.
     const row = this.transaction(() => this.find(wanted, owner));
     if (!row) throw new CortexError('NOT_FOUND');
-    const shown = view(row);
-    // Acceptance binds to the hash (SC-008): a text that no longer matches it is not shown under it.
-    if (shown.payload !== null && sha(shown.payload) !== shown.payload_hash) throw new CortexError('UNAVAILABLE');
-    return shown;
+    // A clock earlier than the creation cannot say whether the proposal has expired. Its text is withheld
+    // and nothing is written. Only that much is seen: a clock set back to after the creation is not.
+    if (row.state === 'PENDING' && this.iso() < String(row.proposed_at)) {
+      throw clockBehind(String(row.id));
+    }
+    return intact(row);
   }
 
-  // What the proposer may learn (SC-008 decision 4): never the text.
+  // What the proposer may learn (SC-008 decision 4): never the text, so the clock does not matter here.
   status(id: string, owner: Scope): ProposalStatus {
-    const shown = this.show(id, owner);
-    const row = this.db.prepare('SELECT record_id, record_version FROM proposals WHERE id=?').get(shown.proposal_id)!;
+    const wanted = bounded(id, 128);
+    const row = this.transaction(() => this.find(wanted, owner));
+    if (!row) throw new CortexError('NOT_FOUND');
+    const shown = intact(row);
     return {
       proposal_id: shown.proposal_id, state: shown.state,
       ...(shown.state === 'ACCEPTED' ? {record_id: String(row.record_id), version: Number(row.record_version)} : {}),
@@ -539,6 +556,8 @@ export class ProposalStore {
           failure_code: after.failure_code === null ? null : String(after.failure_code), applied: applied(after), repeated};
       };
       if (before.state !== 'PENDING') return done(true);
+      // As `show`: a clock earlier than the creation cannot say whether the proposal has expired.
+      if (this.iso() < String(before.proposed_at)) return 'CLOCK_BEHIND';
       // The trigger keeps the payload from changing; this catches a file edited around it.
       const payload = JSON.parse(String(before.payload)) as Record<string, unknown>;
       if (sha(payload) !== seen) return 'HASH_MISMATCH';
@@ -566,6 +585,7 @@ export class ProposalStore {
       this.accepted(wanted, receipt);
       return done(false);
     });
+    if (outcome === 'CLOCK_BEHIND') throw clockBehind(wanted);
     if (typeof outcome === 'string') throw new CortexError(outcome);
     return outcome;
   }

@@ -99,8 +99,8 @@ test('the queue is discarded with the server stopped (r1 P2-4)', () => {
 
 test('G4 and G10 describe the code as it is (r1 P2-5)', () => {
   const gaps = read('docs/contracts/drafts/G2-proposal-gaps.md');
-  assert.match(read('src/identity.ts').split('\n')[33], /^export function isExpired/);
-  assert.match(row(gaps, '| G4 |'), /`src\/identity\.ts:34-36`/);
+  assert.match(read('src/identity.ts').split('\n')[40], /^export function isExpired/);
+  assert.match(row(gaps, '| G4 |'), /`src\/identity\.ts:41-46`/);
   const g10 = row(gaps, '| G10 |');
   // The row cites lines of the commit it names; here only the claim is checked against the code.
   assert.match(read('src/proposal_store.ts'), /list\(filter: \{namespace\?/);
