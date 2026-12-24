@@ -18,6 +18,7 @@ const FLAGS = ['--disable-warning=ExperimentalWarning', '--experimental-strip-ty
 const SCOPE = {principal: 'banco', namespace: 'banco'};
 const WHEN = '2026-12-24T00:00:00Z';
 const TOKEN = /zz[0-9a-f]{8}qq/g;
+const BAD_LINE = 'no es json\n';
 const CLI_TIMEOUT_MS = 120_000;
 
 type Dict = Record<string, any>;
@@ -26,7 +27,7 @@ type Instance = {
   ids: Set<string>; claims: Set<string>; proposalIds: Set<string>; live?: Client;
   // Clients whose server was launched with the proposal store, and so offer its status tool.
   proposing: WeakSet<Client>;
-  // Left with a malformed ledger by a restore that was refused: its export has to refuse too.
+  // Left with a malformed ledger by a restore that was refused: reading it has to refuse too.
   damaged?: boolean;
 };
 type Snapshot = {bundle: Dict; ledger: string; watermark: string; ids: Set<string>; instance: string};
@@ -158,7 +159,27 @@ export async function drive(source: Source, scenario: Scenario, dir: string): Pr
     }
   }
 
+  // A ledger with a line that is not one of it: export and search have to refuse (SC-007 A5, and review r1
+  // of SC-014). Then the documented repair, so that what was left in that database can still be looked for.
+  function repair(at: Instance) {
+    for (const [operation, input] of [['export', {}], ['search', {query: 'nota', limit: 1}]] as const) {
+      try {
+        open(at).execute(SCOPE, operation, input);
+        wrong(`${operation} answered over a damaged ledger`);
+      } catch (error) {
+        const detail = String((error as {detail?: string}).detail);
+        if (!detail.includes('WITHDRAWAL_LEDGER_UNREADABLE')) wrong(`${operation}: ${code(error)}`);
+        out('reply', detail, {}, at);
+      }
+    }
+    shut(at);
+    const ledger = `${at.db}.withdrawn`;
+    writeFileSync(ledger, readFileSync(ledger, 'utf8').replace(BAD_LINE, ''));
+    at.damaged = false;
+  }
+
   async function look(at: Instance, full: boolean) {
+    if (at.damaged) repair(at);
     const store = open(at);
     const read = (operation: string, input: Dict) => store.execute(SCOPE, operation, input);
     for (const id of at.ids) {
@@ -168,12 +189,7 @@ export async function drive(source: Source, scenario: Scenario, dir: string): Pr
       }
     }
     for (const query of [...tokens, 'nota']) out('search', read('search', {query, limit: 50}), {query}, at);
-    const refusal = (detail: unknown) => at.damaged && String(detail).includes('WITHDRAWAL_LEDGER_UNREADABLE');
-    try { out('export', read('export', {}), {}, at); } catch (error) {
-      const detail = (error as {detail?: string}).detail;
-      if (refusal(detail)) out('reply', detail, {}, at);
-      else wrong(`export: ${code(error)}`);
-    }
+    try { out('export', read('export', {}), {}, at); } catch (error) { wrong(`export: ${code(error)}`); }
     for (const claim of at.claims) {
       for (const view of ['status', 'context', 'explanation', 'citations']) {
         try { out(`claim-${view}`, read('claim_view', {claim_id: claim, view}), {claim}, at); } catch (error) {
@@ -190,7 +206,7 @@ export async function drive(source: Source, scenario: Scenario, dir: string): Pr
     }
     const exported = await command('export', {}, {}, at);
     if (exported.status === 0) out('cli-export', exported.reply, {}, at);
-    else if (!refusal(exported.stderr)) wrong(`cli export: ${exported.stderr}`);
+    else wrong(`cli export: ${exported.stderr}`);
     if (existsSync(at.proposals)) {
       const listed = await cli(['proposals', 'list', scopeFile, at.db, at.proposals, '--all', '--json'], undefined, {}, at);
       if (listed.status === 0) out('cli-proposals', listed.reply, {}, at);
@@ -251,7 +267,9 @@ export async function drive(source: Source, scenario: Scenario, dir: string): Pr
           return;
         }
         const run = await command('revoke', input, next.kill ? {BANK_KILL: next.kill} : {}, here, done => {
-          if (next.kill ? next.kill === 'after-commit' : done.status === 0) retired([input.record_id], undefined);
+          // Also when cut before the commit: the ledger has the line, so the record has to stay hidden
+          // (SC-014 rule 8), and serving it would be a reappearance.
+          if (next.kill || done.status === 0) retired([input.record_id], undefined);
         });
         if (next.kill) killed(run, 'revoke');
         else if (run.status === 0) out('reply', run.reply);
@@ -263,7 +281,7 @@ export async function drive(source: Source, scenario: Scenario, dir: string): Pr
         if (next.fail) retire.push({record_id: 'no-such-record', expected_version: 1, reason: 'x', idempotency_key: 'bad'});
         const input = {schema_version: 1, observe: next.save.map(item => observation(item.rec, item.text)), retire};
         const run = await command('batch', input, next.kill ? {BANK_KILL: next.kill} : {}, here, done => {
-          if (next.fail || (next.kill ? next.kill !== 'after-commit' : done.status !== 0)) return;
+          if (next.fail || (!next.kill && done.status !== 0)) return;
           if (!next.kill) next.save.forEach((item, i) => record(item.rec, done.reply.observe[i].record_id, item.text));
           if (retire.length) retired(retire.map(item => item.record_id), undefined);
         });
@@ -342,7 +360,7 @@ export async function drive(source: Source, scenario: Scenario, dir: string): Pr
         const current = open(from).execute(SCOPE, 'export', {}).watermark as string;
         let ledger = next.ledger === 'current' ? readFileSync(`${from.db}.withdrawn`, 'utf8') : snapshots.get(next.ledger)!.ledger;
         if (next.damage === 'cut-line') ledger = ledger.split('\n').filter(Boolean).slice(0, -1).map(l => l + '\n').join('');
-        if (next.damage === 'bad-line') ledger += 'no es json\n';
+        if (next.damage === 'bad-line') ledger += BAD_LINE;
         const target = instance(next.target);
         shut(target);
         if (next.lostBase) for (const suffix of ['', '.withdrawn']) rmSync(target.db + suffix, {force: true});
