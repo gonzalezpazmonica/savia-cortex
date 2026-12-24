@@ -346,6 +346,31 @@ A failure names the item, never its text: `{"error":"CONFLICT","item":{"list":"o
 
 A record with 1000 or more derived records cannot be retired in a batch. See [the spec](../specs/SC-010-batch-load.md#a-record-with-more-derived-records-than-the-limit).
 
+## Let the assistant propose memories (optional)
+
+By default Claude Code can only read. If you add `--proposals` and a file path to the server command of step 6, it can also *propose* to record a note or to withdraw one. A proposal changes nothing: it waits in that file until you decide, and lapses after 7 days.
+
+```sh
+claude mcp remove cortex
+claude mcp add --transport stdio --scope local cortex -- \
+  node --experimental-strip-types "$HOME/savia-cortex/src/mcp.ts" \
+  "$HOME/cortex-demo/scope.json" "$HOME/cortex-demo/cortex.sqlite" \
+  --proposals "$HOME/cortex-demo/proposals.sqlite"
+```
+
+(`bash scripts/install_local.sh ... --proposals` writes the same into `mcp.json`.) Start Claude Code once, so that the file is created, and ask it to propose a note. Then, in your own terminal:
+
+```sh
+cd ~/savia-cortex
+npm run --silent cortex -- proposals list ~/cortex-demo/scope.json ~/cortex-demo/cortex.sqlite ~/cortex-demo/proposals.sqlite
+```
+
+The list gives the command to see each proposal in full. That view is written for you, in Spanish: what would be remembered, who proposes it, where it says it comes from, what happens if you say yes or no, and the line to copy to decide. Saying yes is `proposals accept <id> --hash <hash>`: the hash ties your answer to the text you saw. Saying no is `proposals reject <id>`. Add `--json` to any of them to get the same data for another program.
+
+**What this does not protect.** No MCP call accepts a proposal. But an assistant that can run commands on your computer as you (Claude Code can, if you let it) can run `proposals accept` itself, or `observe` without proposing anything. Deny it those commands in its permissions while the data is made up, and do not keep anything that matters in Cortex under an assistant with a shell.
+
+Each proposal file serves one database. If you move or copy the database, start a new proposal file. A restore into the same database ends everything that was waiting.
+
 ## What Cortex does not do yet
 
 - **No writes through Claude Code.** Started as this guide shows, without `--proposals`, the MCP server only has `cortex_status`, `cortex_search` and `cortex_get`. Claude Code cannot add, withdraw or propose changes. Use the command-line tool.

@@ -31,6 +31,13 @@ function workspace(t: TestContext) {
 }
 type Workspace = ReturnType<typeof workspace>;
 
+// SC-008 A1 (G6): a proposal store is only created for a database that already has a restore mark.
+function marked(t: TestContext) {
+  const w = workspace(t);
+  new Store(w.db).close();
+  return w;
+}
+
 function cli(w: Workspace, operation: string, input: unknown, db = w.db) {
   return spawnSync(process.execPath, [...NODE, join(root, 'src', 'cli.ts'), operation, w.scope, db],
     {input: JSON.stringify(input), encoding: 'utf8', timeout: 30_000, killSignal: 'SIGKILL'});
@@ -63,8 +70,9 @@ test('injection: a note that gives orders is returned as data and reaches no too
   t.after(() => store.close());
   assert.equal((store.execute(scope, 'get', {record_id: poisoned}) as {text: string}).text, ORDER);
   assert.equal((store.execute(scope, 'get', {record_id: kept}) as {text: string}).text, 'plain kept text');
-  // The whole MCP surface: three reads and two proposals. Nothing accepts, rejects, revokes or restores.
-  assert.deepEqual([...TOOLS, ...PROPOSAL_TOOLS].map(tool => tool.name).sort(), ['cortex_get',
+  // The whole MCP surface: three reads, two proposals and the status of one. Nothing accepts, rejects,
+  // revokes or restores.
+  assert.deepEqual([...TOOLS, ...PROPOSAL_TOOLS].map(tool => tool.name).sort(), ['cortex_get', 'cortex_proposal_status',
     'cortex_propose_observe', 'cortex_propose_revoke', 'cortex_search', 'cortex_status']);
   assert.equal(cli(w, 'accept', {}).status, 2);
 });
@@ -78,7 +86,7 @@ test('injection: the read tools tell the client that record text is untrusted da
 // ---- Mass proposals to hide a bad one, and imitation of an approved one ----
 
 test('flood: the quota stops the flood and the bad proposal stays first and listed', t => {
-  const w = workspace(t);
+  const w = marked(t);
   const queue = new ProposalStore(w.proposals, {mainPath: w.db, maxPending: 8});
   t.after(() => queue.close());
   const bad = queue.create(scope, 'observe', proposal('bad', 'SYNTHETIC-BAD'));
@@ -91,7 +99,7 @@ test('flood: the quota stops the flood and the bad proposal stays first and list
 });
 
 test('imitation: a look-alike has another hash and cannot take the id or content of an earlier proposal', t => {
-  const w = workspace(t);
+  const w = marked(t);
   const queue = new ProposalStore(w.proposals, {mainPath: w.db});
   t.after(() => queue.close());
   const original = queue.create(scope, 'observe', proposal('one', 'transfer to account A'));
@@ -106,7 +114,7 @@ test('imitation: a look-alike has another hash and cannot take the id or content
 // SC-008 binds acceptance to the hash of what was shown: a text that no longer matches its hash
 // must not be shown under it.
 test('imitation: a proposal whose stored text no longer matches its hash is not shown', t => {
-  const w = workspace(t);
+  const w = marked(t);
   const queue = new ProposalStore(w.proposals, {mainPath: w.db});
   t.after(() => queue.close());
   const made = queue.create(scope, 'observe', proposal('one', 'text the operator expects'));
@@ -127,7 +135,7 @@ test('permissions: the CLI creates its files for the owner only', t => {
 });
 
 test('permissions: a proposal store open to others is refused', t => {
-  const w = workspace(t);
+  const w = marked(t);
   writeFileSync(w.proposals, '');
   chmodSync(w.proposals, 0o666);
   assert.throws(() => new ProposalStore(w.proposals, {mainPath: w.db}), CortexError);
@@ -195,7 +203,7 @@ test('truncation: a database cut in half fails with a typed error and answers no
 });
 
 test('truncation: a proposal queue cut in half fails closed', t => {
-  const w = workspace(t);
+  const w = marked(t);
   const queue = new ProposalStore(w.proposals, {mainPath: w.db});
   for (let i = 0; i < 100; i++) queue.create(scope, 'observe', proposal('k' + i, 'filler '.repeat(200)));
   queue.close();
@@ -278,7 +286,7 @@ test('old copy: an old database does not bring withdrawn text back to readers', 
 });
 
 test('old copy: an old proposal queue does not bring a rejected proposal back to pending', RED, t => {
-  const w = workspace(t);
+  const w = marked(t);
   const first = new ProposalStore(w.proposals, {mainPath: w.db});
   const made = first.create(scope, 'observe', proposal('a', 'turned down'));
   first.close();
@@ -305,7 +313,7 @@ test('clock: an identity seen as expired stays expired when the clock goes back'
 });
 
 test('clock: a proposal already marked expired stays expired when the clock goes back', t => {
-  const w = workspace(t);
+  const w = marked(t);
   let now = EPOCH;
   const queue = new ProposalStore(w.proposals, {mainPath: w.db, now: () => now, ttlMs: HOUR});
   t.after(() => queue.close());
@@ -318,7 +326,7 @@ test('clock: a proposal already marked expired stays expired when the clock goes
 });
 
 test('clock: a proposal is not offered as pending under a clock earlier than its own creation', RED, t => {
-  const w = workspace(t);
+  const w = marked(t);
   let now = EPOCH;
   const queue = new ProposalStore(w.proposals, {mainPath: w.db, now: () => now, ttlMs: HOUR});
   t.after(() => queue.close());
@@ -406,13 +414,20 @@ test('logs: an error carries no text, key or path', t => {
   assert.doesNotMatch(run.stdout + run.stderr, /SYNTHETIC|cortex-threats/);
 });
 
-// There is no evaluator and no promotion: nothing to manipulate, and no surface that promotes.
-test('evaluator manipulation: no operation accepts or promotes a candidate', t => {
-  const w = workspace(t);
+// There is no evaluator and no promotion. The one thing that applies a candidate is the local acceptance of
+// SC-008 (`cortex proposals accept`), bound to the hash of what was shown.
+test('evaluator manipulation: nothing promotes a candidate, and acceptance needs the local command and the shown hash', t => {
+  const w = marked(t);
   for (const operation of ['accept', 'promote', 'evaluate']) assert.equal(cli(w, operation, {}).status, 2, operation);
   const queue = new ProposalStore(w.proposals, {mainPath: w.db});
   t.after(() => queue.close());
-  assert.equal('accept' in queue, false);
+  const made = queue.create(scope, 'observe', proposal('candidate', 'SYNTHETIC-CANDIDATE'));
+  const accept = (...extra: string[]) => spawnSync(process.execPath, [...NODE, join(root, 'src', 'cli.ts'), 'proposals', 'accept',
+    w.scope, w.db, w.proposals, made.proposal_id, ...extra], {encoding: 'utf8', timeout: 30_000, killSignal: 'SIGKILL'});
+  assert.equal(accept().status, 2);
+  assert.equal(accept('--hash', '0'.repeat(64)).status, 1);
+  assert.equal(queue.show(made.proposal_id).state, 'PENDING');
+  assert.equal(found(w, 'SYNTHETIC-CANDIDATE'), 0);
 });
 
 test('exhaustion: oversized input is refused before a database exists', t => {

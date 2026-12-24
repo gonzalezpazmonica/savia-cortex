@@ -1,12 +1,12 @@
 # SC-008 — MCP proposals with local acceptance
 
-**Status:** APPROVED (2026-12-09, decision of the owner by interactive question; four decisions taken, see [Decisions](#decisions)) · **Version:** 0.2 · **Implementation:** partial: proposal store (S5) and the two proposal tools over MCP (S6, [contract](../contracts/mcp-v0-proposals.md)); no status tool, no acceptance channel · **Gate:** G2 · **Depends on:** SC-003, SC-006, SC-007
+**Status:** APPROVED (2026-12-09, decision of the owner by interactive question; four decisions taken, see [Decisions](#decisions)) · **Version:** 0.2 · **Amended by:** [annex A1](SC-008-A1-acceptance-gaps.md), approved 2026-12-24 · **Implementation:** store (S5 and S5b), proposal and status tools over MCP (S6 and S7, [contract](../contracts/mcp-v0-proposals.md)) and the local `proposals` commands (S7); no acceptance run or execution receipt yet (S8) · **Gate:** G2 · **Depends on:** SC-003, SC-006, SC-007
 
 [SC-003](SC-003-mcp-stdio.md) requires that "mutations are staged proposals requiring provenance, idempotency key and expected version". It does not say where proposals are stored, who accepts them, or how acceptance works. This spec defines that contract. Four design decisions were open. The owner took them on 2026-12-09, as recorded in [Decisions](#decisions) and [Minor questions](#minor-questions-decided). The options not chosen stay in the text with their reasons. This approval does not mark any acceptance criterion as met.
 
 ## Current state
 
-- The MCP server opens the database read-only ([`src/mcp.ts`](../../src/mcp.ts)) and publishes `cortex_status`, `cortex_search` and `cortex_get`. No MCP tool writes it. Launched with a proposal store, it also publishes the two proposal tools, which write only that store ([contract](../contracts/mcp-v0-proposals.md)).
+- The MCP server opens the database read-only ([`src/mcp.ts`](../../src/mcp.ts)) and publishes `cortex_status`, `cortex_search` and `cortex_get`. No MCP tool writes it. Launched with a proposal store, it also publishes the two proposal tools and `cortex_proposal_status`, which write only that store ([contract](../contracts/mcp-v0-proposals.md)).
 - Writes go through the local CLI and [`Store.execute`](../../src/store.ts). Idempotency there is keyed by principal, namespace, operation and request key. A replay returns the original receipt, and a different payload under the same key returns `CONFLICT`. A stale revoke returns `STALE_VERSION`.
 - Two open pull requests change the MCP boundary. One adds typed `INVALID_INPUT` and `UNKNOWN_TOOL` errors that are raised before storage is read. The other adds the disconnect deadline in the [MCP contract](../contracts/mcp-v0.md). This spec assumes both behaviors and does not repeat them.
 - A separate proposed change adds an optional `expires_at` field to the scope file. This spec relies on that field only as described in [Identity expiry](#identity-expiry).

@@ -6,6 +6,7 @@ import { join, relative } from 'node:path';
 import { Worker } from 'node:worker_threads';
 import { test } from 'node:test';
 import { ProposalStore } from '../src/proposal_store.ts';
+import { Store } from '../src/store.ts';
 
 const scope = { principal: 'codex-test', namespace: 'test-space' };
 const input = (key = 'key-1') => ({
@@ -19,7 +20,8 @@ function fixture() {
   const dir = mkdtempSync(join(tmpdir(), 'proposal-store-codex-'));
   const mainPath = join(dir, 'main.sqlite');
   const proposalPath = join(dir, 'proposals.sqlite');
-  writeFileSync(mainPath, 'main database placeholder');
+  // SC-008 A1 (G6): the store needs a real main database with its restore mark.
+  new Store(mainPath).close();
   return { dir, mainPath, proposalPath, cleanup: () => rmSync(dir, { recursive: true, force: true }) };
 }
 
