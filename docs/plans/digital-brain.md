@@ -2,6 +2,8 @@
 
 **Estado: PROPOSED** (2026-12-24). No cambia [ROADMAP.md](../../ROADMAP.md), ninguna spec, contrato ni puerta, y no concede ninguna implementación. Objetivo a medio plazo fijado por la operadora: un Digital Brain de referencia, puntero, competitivo, funcional, eficiente e innovador.
 
+> **Nota de integración (2026-12-24).** La sección 1 y la columna «Hoy» describen `d862ddc`. El árbol que integra esta hoja de ruta trae además las herramientas MCP de propuesta y estado (S6 y S7), la aprobación o el rechazo desde la terminal (S5b y S7, [recibo](../contracts/receipts/EC-04-S5b-S7-grant.md)), la [carga por lotes](../specs/SC-010-batch-load.md) y el aviso de capacidad de la copia. Por eso quedan superadas las frases «no se puede proponer ni aprobar» y «SC-008 aún sin construir», y la decisión 2 ya está tomada. Sigue sin haber interfaz para móvil, y las medidas y las apuestas no se han ejecutado.
+
 ## 1. Punto de partida
 
 Cortex es hoy una **memoria local de notas para una persona que usa la terminal**, con retirada cuidadosa. Todavía no es un Digital Brain. Base examinada: `d862ddc`.
