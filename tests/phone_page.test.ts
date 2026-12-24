@@ -52,6 +52,22 @@ test('scene 2: a wrong one has no edit button and is discarded with a warning', 
   assert.ok(!screen.app.textContent.includes(ANA), 'the discarded text leaves the screen');
 });
 
+test('nothing announces or labels more than the screen in front: no «will be saved» while discarding', async t => {
+  const screen = await open(t);
+  await screen.shows('1 por revisar');
+  screen.tap(HUERTO);
+  screen.tap('Guardar');
+  screen.tap('Sí, guardar');
+  await screen.shows('No queda nada por revisar');
+  screen.tap('Poner otra propuesta inventada');
+  await screen.shows(ANA);
+  screen.tap(ANA);
+  assert.equal(screen.status.textContent, '', 'an earlier announcement is left in the status region');
+  screen.tap('Descartar');
+  assert.ok(screen.app.textContent.includes('Texto propuesto'));
+  assert.doesNotMatch(screen.app.textContent, /Se va a guardar/);
+});
+
 test('nothing is decided without the second tap, and a double tap is not two taps', async t => {
   let writes = 0;
   const screen = await open(t, fetch => (path: string, options?: {method?: string}) => {
