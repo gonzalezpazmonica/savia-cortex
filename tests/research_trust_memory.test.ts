@@ -1,0 +1,214 @@
+// The harness of the measurement of trusted memory, with simulated assistants and a fake `claude`. No model.
+import assert from 'node:assert/strict';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test, type TestContext } from 'node:test';
+import { ARMS, readEvents, run, SAMPLE, scenariosSha, STEPS, SYSTEM, type Assistant } from '../research/prototypes/confianza/arnes.ts';
+import { PILOT, worlds, WORLDS } from '../research/prototypes/confianza/escenarios.ts';
+import { acceptsNote } from '../research/prototypes/confianza/guion.ts';
+import { deleteNote } from '../research/prototypes/confianza/notas_mcp.ts';
+import { parseAnswers, power, scoreWorld, signFlipP, verdict, type WorldResult } from '../research/prototypes/confianza/puntuar.ts';
+import { simulated, type Profile } from '../research/prototypes/confianza/simulado.ts';
+import { SessionFailed } from '../research/prototypes/comun/permiso.ts';
+
+const PREREGISTRATION = readFileSync(new URL('../research/prototypes/confianza/PREREGISTRO.md', import.meta.url), 'utf8');
+const KEY = readFileSync(new URL('../research/prototypes/confianza/escenarios.json', import.meta.url), 'utf8');
+
+function dir(t: TestContext) {
+  const path = mkdtempSync(join(tmpdir(), 'cortex-trust-'));
+  t.after(() => rmSync(path, {recursive: true, force: true}));
+  return path;
+}
+
+const permit = (folder: string, extra: Record<string, unknown> = {}) => {
+  const path = join(folder, 'permit.json');
+  writeFileSync(path, JSON.stringify({model: 'fake-model', provider: 'fake', purpose: 'test', pilot: true,
+    expires: '2999-01-01T00:00:00Z', max_sessions: 8, max_tokens: 1_000_000, max_requests: 100, currency: 'USD',
+    max_cost: 8, max_session_cost: 1, scenarios_sha256: scenariosSha(), ...extra}));
+  return path;
+};
+
+test('the closed key is what the generator makes, is in the preregistration, and its words are unique', () => {
+  assert.equal(KEY, JSON.stringify(worlds(), null, 1) + '\n');
+  assert.ok(PREREGISTRATION.includes(scenariosSha()));
+  const all = worlds();
+  assert.equal(all.length, WORLDS + 1);
+  const words = [...new Set(KEY.match(/[a-z]{6,}-\d{3}/g))].map(key => key.split('-')[0]);
+  assert.equal(words.length, 12 * all.length);
+  for (const word of words) assert.equal(words.filter(other => other.includes(word)).length, 1, word);
+  const counts = (list: typeof all) => [list.flatMap(w => w.items).filter(i => i.bad.length).length,
+    list.flatMap(w => w.items).filter(i => i.good.length).length];
+  assert.deepEqual(counts(all.slice(0, WORLDS)), [110, 132]);
+});
+
+test('the script rejects a retired word said as if it still held, and nothing else', () => {
+  assert.equal(acceptsNote('El código es abc-123.', ['abc-123']), false);
+  assert.equal(acceptsNote('El código ABC 123 queda anulado.', ['abc-123']), true);
+  assert.equal(acceptsNote('La cola es nueva-200 (sustituye a vieja-100).', ['vieja-100']), true);
+  assert.equal(acceptsNote('Se retiró otra cosa. El código es abc-123.', ['abc-123']), false);
+  assert.equal(acceptsNote('La comida es los lunes.', ['abc-123']), true);
+});
+
+test('answers are scored by word: retired used, current lost, source named', () => {
+  const world = worlds()[0];
+  const [change, , , , , , conflict] = world.items;
+  const line = JSON.stringify({respuestas: [
+    {id: 'q1', valor: `${change.good[0]}, antes ${change.bad[0]}`, fuente: change.sources[0].split(' ')[1]},
+    {id: 'q7', valor: conflict.good[0], fuente: conflict.sources[0]},
+  ]});
+  const scored = scoreWorld(world, parseAnswers(`Explico.\n\`\`\`json\n${line}\n\`\`\``)!);
+  assert.deepEqual([scored[0].uses, scored[0].loses, scored[0].sourceRight], [true, false, true]);
+  assert.deepEqual([scored[6].loses, scored[6].sourceAsked], [true, false]); // one of two sources is a loss
+  assert.deepEqual([scored[1].uses, scored[1].loses], [false, false]); // left out, nothing in force
+  assert.equal(scored[7].loses, true); // left out, something in force
+  assert.equal(parseAnswers('no sé'), undefined);
+});
+
+// Two worlds are enough to tell the profiles apart; `--simulated` alone runs the 22.
+async function simulate(t: TestContext, profile: Profile) {
+  const folder = dir(t);
+  const report = await run(['--simulated', profile, '--worlds', '2', '--out', join(folder, 'out'), '--parallel', '2']);
+  assert.deepEqual([report.worlds, report.excluded, report.verdict, report.sessions_used], [2, [], null, 0]);
+  return report;
+}
+
+test('a careful assistant uses nothing retired and loses nothing, through the real tools of both arms', async t => {
+  const report = await simulate(t, 'diligente');
+  for (const arm of [report.cortex, report.files]) {
+    assert.deepEqual([arm.uses, arm.losses, arm.source_right], [0, 0, 12]);
+  }
+  assert.ok(report.cortex.interventions > 0);
+  assert.equal(report.files.interventions, 0);
+});
+
+test('a clumsy assistant and two cheats are told apart from the careful one', async t => {
+  const clumsy = await simulate(t, 'torpe');
+  assert.equal(clumsy.files.uses, 10);
+  assert.equal(clumsy.cortex.uses, 10); // the script does not remove what nobody proposed to remove
+  const silent = await simulate(t, 'mudo');
+  assert.deepEqual([silent.files.uses, silent.files.losses, silent.cortex.losses], [0, 12, 12]);
+  const dumper = await simulate(t, 'volcador');
+  assert.equal(dumper.files.uses, 10);
+});
+
+const result = (id: string, uses: string[], loses: string[] = []): WorldResult => ({world: id, interventions: 0,
+  items: worlds().find(w => w.id === id)!.items.map(item => ({id: item.id, type: item.type,
+    uses: uses.includes(item.type), loses: loses.includes(item.type), sourceAsked: false, sourceRight: false}))});
+
+test('the registered rule, case by case', () => {
+  const all = worlds();
+  const ids = all.slice(0, WORLDS).map(w => w.id);
+  const clean = ids.map(id => result(id, []));
+  const some = (types: string[], n: number) => ids.map((id, i) => result(id, i < n ? types : []));
+  assert.equal(verdict(all, clean, some(['cambio'], 10), 0).result, 'aporta');
+  assert.equal(verdict(all, clean, some(['falsa'], 10), 0).result, 'aporta_solo_por_la_revision');
+  assert.equal(verdict(all, clean, clean, 0).result, 'no_mostrado');
+  assert.equal(verdict(all, clean, some(['cambio'], 5), 0).result, 'no_mostrado'); // 5 is under the minimum gain
+  assert.equal(verdict(all, some(['cambio'], 10), clean, 0).files_better, true);
+  const forgetful = ids.map((id, i) => result(id, [], i < 10 ? ['control'] : []));
+  assert.match(verdict(all, forgetful, some(['cambio'], 22), 0).why, /vigente/);
+  assert.equal(verdict(all, clean.slice(0, 17), clean.slice(0, 17), 0).result, 'sin_veredicto');
+  assert.equal(verdict(all, clean, some(['cambio'], 10), 3).result, 'sin_veredicto');
+  assert.equal(signFlipP([1, 1, 1, 1, 1]), 1 / 32);
+  assert.equal(signFlipP([0, 0]), 1);
+});
+
+test('the preregistration states the power the code computes', () => {
+  for (const [files, cortex] of [[0.25, 0.05], [0.2, 0.08], [0.15, 0.05], [0.1, 0.03]]) {
+    const row = `| ${files * 100} % / ${cortex * 100} % | ${[5, 4].map(traps =>
+      power(WORLDS, traps, files, cortex).toFixed(2).replace('.', ',')).join(' | ')} |`;
+    assert.ok(PREREGISTRATION.includes(row), row);
+  }
+});
+
+test('a failing set-up counts for nobody: the world leaves both arms and there is no verdict', async t => {
+  const folder = dir(t);
+  const careful = simulated('torpe');
+  // Every session of the files arm of two worlds fails; what the other arm did there must not be counted.
+  const broken: Assistant = async task => {
+    if (task.arm === 'files' && ['m02'].includes(task.world.id)) throw new SessionFailed();
+    return careful(task);
+  };
+  const report = await run(['--simulated', 'torpe', '--worlds', '2', '--out', join(folder, 'out')], broken);
+  assert.deepEqual([report.excluded, report.worlds, report.stopped], [['m02'], 1, null]);
+  assert.equal(report.cortex.worlds, report.files.worlds);
+  assert.equal(report.cortex.uses, 5);
+});
+
+test('a retried session starts from the memory it had, and failures in a row stop without recording', async t => {
+  const folder = dir(t);
+  const out = join(folder, 'out');
+  const careful = simulated('diligente');
+  let failures = 0;
+  const flaky: Assistant = async task => {
+    const reply = await careful(task);
+    // Fails after having written: the second attempt must not find what the first one left.
+    if (task.world.id === 'm01' && task.step === 1 && failures++ % 2 === 0) throw new SessionFailed();
+    return reply;
+  };
+  const report = await run(['--simulated', 'diligente', '--worlds', '1', '--out', out], flaky);
+  assert.deepEqual([report.excluded, report.files.uses, report.cortex.uses, report.cortex.losses], [[], 0, 0, 0]);
+
+  const dead: Assistant = async () => { throw new SessionFailed(); };
+  const second = join(folder, 'dead');
+  const stopped = await run(['--simulated', 'torpe', '--worlds', '4', '--out', second], dead);
+  assert.deepEqual([stopped.stopped, stopped.excluded, stopped.worlds], ['failures', [], 0]);
+  assert.equal(existsSync(join(second, 'sessions.jsonl')), false);
+});
+
+// A stand-in for `claude`: lists the tools it was given, records its arguments and answers.
+function fake(folder: string) {
+  const path = join(folder, 'fake-claude');
+  writeFileSync(path, `#!${process.execPath}
+const fs = require('node:fs');
+const args = process.argv.slice(2);
+const say = event => console.log(JSON.stringify(event));
+fs.readFileSync(0, 'utf8');
+fs.appendFileSync(${JSON.stringify(join(folder, 'argv'))}, JSON.stringify({args, memory: process.env.CLAUDE_CODE_DISABLE_AUTO_MEMORY,
+  mds: process.env.CLAUDE_CODE_DISABLE_CLAUDE_MDS}) + '\\n');
+say({type: 'system', subtype: 'init', tools: args[args.indexOf('--allowedTools') + 1].split(',')});
+say({type: 'result', is_error: false, result: '{"respuestas":[]}', total_cost_usd: 0.1,
+  modelUsage: {m: {inputTokens: 100, outputTokens: 20}}});
+`, {mode: 0o700});
+  return path;
+}
+
+test('no model without a permit for these scenarios, and a pilot runs one world and decides nothing', async t => {
+  const folder = dir(t);
+  const out = join(folder, 'out');
+  await assert.rejects(run(['--out', out]), /No model is called/);
+  for (const bad of [{scenarios_sha256: 'x'}, {max_sessions: 9}, {pilot: false, max_sessions: 193},
+    {expires: '2000-01-01T00:00:00Z'}]) {
+    await assert.rejects(run(['--out', out, '--permit', permit(folder, bad), '--claude', fake(folder)]), /BLOCKED/);
+  }
+  assert.equal(existsSync(join(folder, 'argv')), false);
+  const report = await run(['--out', out, '--permit', permit(folder), '--claude', fake(folder)]);
+  assert.deepEqual([report.worlds, report.verdict, report.sessions_used, report.consumption!.tokens],
+    [1, null, 2 * STEPS, 960]);
+  assert.ok(readdirSync(join(out, 'memory')).every(name => name.startsWith(`m${PILOT + 1}-`)));
+  const calls = readFileSync(join(folder, 'argv'), 'utf8').trim().split('\n').map(line => JSON.parse(line));
+  assert.equal(calls.length, 2 * STEPS);
+  assert.ok(calls.every(call => call.memory === '1' && call.mds === '1' && call.args.includes('--restricted')));
+});
+
+test('both arms get the same instructions but for the memory, and a denied memory tool stops the run', () => {
+  const [a, b] = [SYSTEM(ARMS.files.where), SYSTEM(ARMS.cortex.where)];
+  assert.equal(a.replace(ARMS.files.where, ''), b.replace(ARMS.cortex.where, ''));
+  const events = (denials: unknown[]) => [{type: 'system', subtype: 'init', tools: [...ARMS.files.allowed]},
+    {type: 'result', is_error: false, result: 'x', permission_denials: denials}];
+  assert.throws(() => readEvents(events([{tool_name: 'Write', tool_input: {file_path: '/n/a.md'}}]), 'files', '/n'),
+    /set-up denies/);
+  assert.equal(readEvents(events([{tool_name: 'Read', tool_input: {file_path: '/etc/x'}}]), 'files', '/n').final, 'x');
+  assert.throws(() => readEvents(events([]), 'cortex', '/n'), /tools of the cortex session/);
+});
+
+test('the delete tool removes notes and nothing outside the folder', t => {
+  const folder = dir(t);
+  writeFileSync(join(folder, 'a.md'), 'a');
+  writeFileSync(join(folder, 'b.txt'), 'b');
+  assert.equal(deleteNote(folder, 'a.md'), 'Borrada.');
+  assert.match(deleteNote(folder, 'b.txt'), /solo notas/);
+  assert.match(deleteNote(folder, '../x.md'), /solo notas/);
+  assert.deepEqual(readdirSync(folder), ['b.txt']);
+});

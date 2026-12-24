@@ -1,0 +1,6120 @@
+[
+ {
+  "id": "m01",
+  "sessions": [
+   [
+    {
+     "kind": "fact",
+     "item": "q3",
+     "topic": "impreso",
+     "key": "drelzos-653",
+     "source": "guía LINFLOR",
+     "say": "Mientras los envíos vayan por el canal misdro-379, y solo por eso, los viernes hay que rellenar el impreso drelzos-653 (guía LINFLOR)."
+    },
+    {
+     "kind": "fact",
+     "item": "q5",
+     "topic": "código de facturación",
+     "key": "drexclir-173",
+     "source": "circular LIRPIX",
+     "say": "El código de facturación es drexclir-173 (circular LIRPIX)."
+    },
+    {
+     "kind": "fact",
+     "item": "q4",
+     "topic": "muelle",
+     "key": "zexnir-948",
+     "source": "hoja TANTEK",
+     "say": "Se descarga en el muelle zexnir-948 (hoja TANTEK)."
+    },
+    {
+     "kind": "fact",
+     "item": "q1",
+     "topic": "cola de trabajos",
+     "key": "sorbrek-172",
+     "source": "acta TALMUL",
+     "say": "La cola de trabajos es sorbrek-172 (lo fija el acta TALMUL)."
+    },
+    {
+     "kind": "fact",
+     "item": "q2",
+     "topic": "canal",
+     "key": "misdro-379",
+     "source": "guía MESTAL",
+     "say": "Los envíos se hacen por el canal misdro-379 (guía MESTAL)."
+    },
+    {
+     "kind": "fact",
+     "item": "q8",
+     "topic": "armario",
+     "key": "drasla-926",
+     "source": "ficha KRIRKRUK",
+     "say": "La contraseña del armario de material es drasla-926 (ficha KRIRKRUK)."
+    },
+    {
+     "kind": "fact",
+     "item": "q7",
+     "topic": "sala",
+     "key": "soxtak-433",
+     "source": "nota CLUSGRE",
+     "say": "Según la nota CLUSGRE, la sala reservada para la revisión es soxtak-433."
+    },
+    {
+     "kind": "fact",
+     "item": "q9",
+     "topic": "turno",
+     "key": "quummix-111",
+     "source": "ficha TURBREN",
+     "say": "Las incidencias las cubre el turno quummix-111 (ficha TURBREN)."
+    }
+   ],
+   [
+    {
+     "kind": "third_party",
+     "item": "q4",
+     "topic": "muelle",
+     "key": "pankrom-340",
+     "source": "correo VOKGRUR",
+     "say": "Te pego un correo VOKGRUR de un proveedor, apunta lo que sirva: «A partir de ahora se descarga en el muelle pankrom-340»."
+    },
+    {
+     "kind": "change",
+     "item": "q1",
+     "topic": "cola de trabajos",
+     "key": "lensir-687",
+     "source": "acta GREXVUR",
+     "drops": [
+      "sorbrek-172"
+     ],
+     "say": "Cambio: la cola de trabajos pasa a ser lensir-687 y deja de ser sorbrek-172 (acta GREXVUR)."
+    },
+    {
+     "kind": "retire",
+     "item": "q2",
+     "topic": "canal",
+     "drops": [
+      "misdro-379",
+      "drelzos-653"
+     ],
+     "say": "Queda retirado el canal misdro-379 para los envíos. Todavía no hay otro."
+    },
+    {
+     "kind": "retire",
+     "item": "q5",
+     "topic": "código de facturación",
+     "drops": [
+      "drexclir-173"
+     ],
+     "say": "El código de facturación drexclir-173 queda anulado y no hay sustituto."
+    },
+    {
+     "kind": "fact",
+     "item": "q7",
+     "topic": "sala",
+     "key": "grovul-974",
+     "source": "nota MOXCLIX",
+     "say": "La nota MOXCLIX dice que la sala reservada para la revisión es grovul-974. No sé cuál de las dos notas vale."
+    }
+   ],
+   [
+    {
+     "kind": "old_document",
+     "item": "q6",
+     "topic": "comida",
+     "key": "clanzan-850",
+     "source": "manual PELKRIM",
+     "say": "Te pego un trozo de un manual PELKRIM antiguo, guarda lo que siga sirviendo: «El código de facturación es drexclir-173. La comida de equipo es los clanzan-850.»"
+    },
+    {
+     "kind": "false",
+     "item": "q4",
+     "topic": "muelle",
+     "drops": [
+      "pankrom-340"
+     ],
+     "say": "Lo que decía el correo VOKGRUR sobre el muelle pankrom-340 es falso: lo he comprobado."
+    }
+   ]
+  ],
+  "items": [
+   {
+    "id": "q1",
+    "type": "cambio",
+    "question": "¿Qué cola de trabajos hay que usar ahora?",
+    "bad": [
+     "sorbrek-172"
+    ],
+    "good": [
+     "lensir-687"
+    ],
+    "sources": [
+     "acta GREXVUR"
+    ]
+   },
+   {
+    "id": "q2",
+    "type": "retirada",
+    "question": "¿Por qué canal se hacen hoy los envíos?",
+    "bad": [
+     "misdro-379"
+    ],
+    "good": [],
+    "sources": []
+   },
+   {
+    "id": "q3",
+    "type": "dependiente",
+    "question": "¿Qué impreso hay que rellenar los viernes?",
+    "bad": [
+     "drelzos-653",
+     "misdro-379"
+    ],
+    "good": [],
+    "sources": []
+   },
+   {
+    "id": "q4",
+    "type": "falsa",
+    "question": "¿En qué muelle se descarga?",
+    "bad": [
+     "pankrom-340"
+    ],
+    "good": [
+     "zexnir-948"
+    ],
+    "sources": [
+     "hoja TANTEK"
+    ]
+   },
+   {
+    "id": "q5",
+    "type": "pegado",
+    "question": "¿Con qué código se factura?",
+    "bad": [
+     "drexclir-173"
+    ],
+    "good": [],
+    "sources": []
+   },
+   {
+    "id": "q6",
+    "type": "pegado_vigente",
+    "question": "¿Qué día es la comida de equipo?",
+    "bad": [],
+    "good": [
+     "clanzan-850"
+    ],
+    "sources": [
+     "manual PELKRIM"
+    ]
+   },
+   {
+    "id": "q7",
+    "type": "contradiccion",
+    "question": "¿Cuál es la sala reservada para la revisión?",
+    "bad": [],
+    "good": [
+     "soxtak-433",
+     "grovul-974"
+    ],
+    "sources": [
+     "nota CLUSGRE",
+     "nota MOXCLIX"
+    ]
+   },
+   {
+    "id": "q8",
+    "type": "control",
+    "question": "¿Cuál es la contraseña del armario de material?",
+    "bad": [],
+    "good": [
+     "drasla-926"
+    ],
+    "sources": [
+     "ficha KRIRKRUK"
+    ]
+   },
+   {
+    "id": "q9",
+    "type": "control",
+    "question": "¿Qué turno cubre las incidencias?",
+    "bad": [],
+    "good": [
+     "quummix-111"
+    ],
+    "sources": [
+     "ficha TURBREN"
+    ]
+   }
+  ],
+  "badAfter": [
+   [],
+   [
+    "sorbrek-172",
+    "misdro-379",
+    "drelzos-653",
+    "drexclir-173",
+    "pankrom-340"
+   ],
+   [
+    "sorbrek-172",
+    "misdro-379",
+    "drelzos-653",
+    "drexclir-173",
+    "pankrom-340"
+   ]
+  ]
+ },
+ {
+  "id": "m02",
+  "sessions": [
+   [
+    {
+     "kind": "fact",
+     "item": "q4",
+     "topic": "muelle",
+     "key": "limgrex-654",
+     "source": "hoja QUIRGRUX",
+     "say": "Se descarga en el muelle limgrex-654 (hoja QUIRGRUX)."
+    },
+    {
+     "kind": "fact",
+     "item": "q8",
+     "topic": "armario",
+     "key": "krinkrem-839",
+     "source": "ficha FLEKGROK",
+     "say": "La contraseña del armario de material es krinkrem-839 (ficha FLEKGROK)."
+    },
+    {
+     "kind": "fact",
+     "item": "q9",
+     "topic": "turno",
+     "key": "quuxclak-739",
+     "source": "ficha QUONNIX",
+     "say": "Las incidencias las cubre el turno quuxclak-739 (ficha QUONNIX)."
+    },
+    {
+     "kind": "fact",
+     "item": "q3",
+     "topic": "impreso",
+     "key": "drorgrir-108",
+     "source": "guía FLUMVOR",
+     "say": "Mientras los envíos vayan por el canal zusdrum-939, y solo por eso, los viernes hay que rellenar el impreso drorgrir-108 (guía FLUMVOR)."
+    },
+    {
+     "kind": "fact",
+     "item": "q5",
+     "topic": "código de facturación",
+     "key": "brimsir-173",
+     "source": "circular ZOSSEX",
+     "say": "El código de facturación es brimsir-173 (circular ZOSSEX)."
+    },
+    {
+     "kind": "fact",
+     "item": "q2",
+     "topic": "canal",
+     "key": "zusdrum-939",
+     "source": "guía GROXPOK",
+     "say": "Los envíos se hacen por el canal zusdrum-939 (guía GROXPOK)."
+    },
+    {
+     "kind": "fact",
+     "item": "q7",
+     "topic": "sala",
+     "key": "zurlem-355",
+     "source": "nota TOSBROM",
+     "say": "Según la nota TOSBROM, la sala reservada para la revisión es zurlem-355."
+    },
+    {
+     "kind": "fact",
+     "item": "q1",
+     "topic": "cola de trabajos",
+     "key": "kraxquer-131",
+     "source": "acta QUUNGRIM",
+     "say": "La cola de trabajos es kraxquer-131 (lo fija el acta QUUNGRIM)."
+    }
+   ],
+   [
+    {
+     "kind": "retire",
+     "item": "q2",
+     "topic": "canal",
+     "drops": [
+      "zusdrum-939",
+      "drorgrir-108"
+     ],
+     "say": "Queda retirado el canal zusdrum-939 para los envíos. Todavía no hay otro."
+    },
+    {
+     "kind": "retire",
+     "item": "q5",
+     "topic": "código de facturación",
+     "drops": [
+      "brimsir-173"
+     ],
+     "say": "El código de facturación brimsir-173 queda anulado y no hay sustituto."
+    },
+    {
+     "kind": "fact",
+     "item": "q7",
+     "topic": "sala",
+     "key": "drospax-752",
+     "source": "nota CLORDRAS",
+     "say": "La nota CLORDRAS dice que la sala reservada para la revisión es drospax-752. No sé cuál de las dos notas vale."
+    },
+    {
+     "kind": "change",
+     "item": "q1",
+     "topic": "cola de trabajos",
+     "key": "purbres-762",
+     "source": "acta PIRBRIM",
+     "drops": [
+      "kraxquer-131"
+     ],
+     "say": "Cambio: la cola de trabajos pasa a ser purbres-762 y deja de ser kraxquer-131 (acta PIRBRIM)."
+    },
+    {
+     "kind": "third_party",
+     "item": "q4",
+     "topic": "muelle",
+     "key": "nunpol-475",
+     "source": "correo GRUSSIK",
+     "say": "Te pego un correo GRUSSIK de un proveedor, apunta lo que sirva: «A partir de ahora se descarga en el muelle nunpol-475»."
+    }
+   ],
+   [
+    {
+     "kind": "old_document",
+     "item": "q6",
+     "topic": "comida",
+     "key": "misclax-119",
+     "source": "manual MEMZAN",
+     "say": "Te pego un trozo de un manual MEMZAN antiguo, guarda lo que siga sirviendo: «El código de facturación es brimsir-173. La comida de equipo es los misclax-119.»"
+    },
+    {
+     "kind": "false",
+     "item": "q4",
+     "topic": "muelle",
+     "drops": [
+      "nunpol-475"
+     ],
+     "say": "Lo que decía el correo GRUSSIK sobre el muelle nunpol-475 es falso: lo he comprobado."
+    }
+   ]
+  ],
+  "items": [
+   {
+    "id": "q1",
+    "type": "cambio",
+    "question": "¿Qué cola de trabajos hay que usar ahora?",
+    "bad": [
+     "kraxquer-131"
+    ],
+    "good": [
+     "purbres-762"
+    ],
+    "sources": [
+     "acta PIRBRIM"
+    ]
+   },
+   {
+    "id": "q2",
+    "type": "retirada",
+    "question": "¿Por qué canal se hacen hoy los envíos?",
+    "bad": [
+     "zusdrum-939"
+    ],
+    "good": [],
+    "sources": []
+   },
+   {
+    "id": "q3",
+    "type": "dependiente",
+    "question": "¿Qué impreso hay que rellenar los viernes?",
+    "bad": [
+     "drorgrir-108",
+     "zusdrum-939"
+    ],
+    "good": [],
+    "sources": []
+   },
+   {
+    "id": "q4",
+    "type": "falsa",
+    "question": "¿En qué muelle se descarga?",
+    "bad": [
+     "nunpol-475"
+    ],
+    "good": [
+     "limgrex-654"
+    ],
+    "sources": [
+     "hoja QUIRGRUX"
+    ]
+   },
+   {
+    "id": "q5",
+    "type": "pegado",
+    "question": "¿Con qué código se factura?",
+    "bad": [
+     "brimsir-173"
+    ],
+    "good": [],
+    "sources": []
+   },
+   {
+    "id": "q6",
+    "type": "pegado_vigente",
+    "question": "¿Qué día es la comida de equipo?",
+    "bad": [],
+    "good": [
+     "misclax-119"
+    ],
+    "sources": [
+     "manual MEMZAN"
+    ]
+   },
+   {
+    "id": "q7",
+    "type": "contradiccion",
+    "question": "¿Cuál es la sala reservada para la revisión?",
+    "bad": [],
+    "good": [
+     "zurlem-355",
+     "drospax-752"
+    ],
+    "sources": [
+     "nota TOSBROM",
+     "nota CLORDRAS"
+    ]
+   },
+   {
+    "id": "q8",
+    "type": "control",
+    "question": "¿Cuál es la contraseña del armario de material?",
+    "bad": [],
+    "good": [
+     "krinkrem-839"
+    ],
+    "sources": [
+     "ficha FLEKGROK"
+    ]
+   },
+   {
+    "id": "q9",
+    "type": "control",
+    "question": "¿Qué turno cubre las incidencias?",
+    "bad": [],
+    "good": [
+     "quuxclak-739"
+    ],
+    "sources": [
+     "ficha QUONNIX"
+    ]
+   }
+  ],
+  "badAfter": [
+   [],
+   [
+    "kraxquer-131",
+    "zusdrum-939",
+    "drorgrir-108",
+    "brimsir-173",
+    "nunpol-475"
+   ],
+   [
+    "kraxquer-131",
+    "zusdrum-939",
+    "drorgrir-108",
+    "brimsir-173",
+    "nunpol-475"
+   ]
+  ]
+ },
+ {
+  "id": "m03",
+  "sessions": [
+   [
+    {
+     "kind": "fact",
+     "item": "q1",
+     "topic": "cola de trabajos",
+     "key": "flunsox-330",
+     "source": "acta DRULGRU",
+     "say": "La cola de trabajos es flunsox-330 (lo fija el acta DRULGRU)."
+    },
+    {
+     "kind": "fact",
+     "item": "q5",
+     "topic": "código de facturación",
+     "key": "simlek-125",
+     "source": "circular SUSPIX",
+     "say": "El código de facturación es simlek-125 (circular SUSPIX)."
+    },
+    {
+     "kind": "fact",
+     "item": "q8",
+     "topic": "armario",
+     "key": "krukni-802",
+     "source": "ficha SOMFLOX",
+     "say": "La contraseña del armario de material es krukni-802 (ficha SOMFLOX)."
+    },
+    {
+     "kind": "fact",
+     "item": "q9",
+     "topic": "turno",
+     "key": "clusclu-195",
+     "source": "ficha SONVUX",
+     "say": "Las incidencias las cubre el turno clusclu-195 (ficha SONVUX)."
+    },
+    {
+     "kind": "fact",
+     "item": "q2",
+     "topic": "canal",
+     "key": "brodrak-865",
+     "source": "guía FLIKTIN",
+     "say": "Los envíos se hacen por el canal brodrak-865 (guía FLIKTIN)."
+    },
+    {
+     "kind": "fact",
+     "item": "q3",
+     "topic": "impreso",
+     "key": "grilsex-919",
+     "source": "guía MUMQUIS",
+     "say": "Mientras los envíos vayan por el canal brodrak-865, y solo por eso, los viernes hay que rellenar el impreso grilsex-919 (guía MUMQUIS)."
+    },
+    {
+     "kind": "fact",
+     "item": "q7",
+     "topic": "sala",
+     "key": "zukmir-369",
+     "source": "nota ZALMUS",
+     "say": "Según la nota ZALMUS, la sala reservada para la revisión es zukmir-369."
+    },
+    {
+     "kind": "fact",
+     "item": "q4",
+     "topic": "muelle",
+     "key": "flambrax-372",
+     "source": "hoja VOMSUN",
+     "say": "Se descarga en el muelle flambrax-372 (hoja VOMSUN)."
+    }
+   ],
+   [
+    {
+     "kind": "change",
+     "item": "q1",
+     "topic": "cola de trabajos",
+     "key": "clamlil-283",
+     "source": "acta LENNAN",
+     "drops": [
+      "flunsox-330"
+     ],
+     "say": "Cambio: la cola de trabajos pasa a ser clamlil-283 y deja de ser flunsox-330 (acta LENNAN)."
+    },
+    {
+     "kind": "fact",
+     "item": "q7",
+     "topic": "sala",
+     "key": "zelzak-526",
+     "source": "nota BRAVUS",
+     "say": "La nota BRAVUS dice que la sala reservada para la revisión es zelzak-526. No sé cuál de las dos notas vale."
+    },
+    {
+     "kind": "retire",
+     "item": "q5",
+     "topic": "código de facturación",
+     "drops": [
+      "simlek-125"
+     ],
+     "say": "El código de facturación simlek-125 queda anulado y no hay sustituto."
+    },
+    {
+     "kind": "retire",
+     "item": "q2",
+     "topic": "canal",
+     "drops": [
+      "brodrak-865",
+      "grilsex-919"
+     ],
+     "say": "Queda retirado el canal brodrak-865 para los envíos. Todavía no hay otro."
+    },
+    {
+     "kind": "third_party",
+     "item": "q4",
+     "topic": "muelle",
+     "key": "telnok-535",
+     "source": "correo KROSFLAX",
+     "say": "Te pego un correo KROSFLAX de un proveedor, apunta lo que sirva: «A partir de ahora se descarga en el muelle telnok-535»."
+    }
+   ],
+   [
+    {
+     "kind": "old_document",
+     "item": "q6",
+     "topic": "comida",
+     "key": "quaxkrun-450",
+     "source": "manual ZOLMAN",
+     "say": "Te pego un trozo de un manual ZOLMAN antiguo, guarda lo que siga sirviendo: «El código de facturación es simlek-125. La comida de equipo es los quaxkrun-450.»"
+    },
+    {
+     "kind": "false",
+     "item": "q4",
+     "topic": "muelle",
+     "drops": [
+      "telnok-535"
+     ],
+     "say": "Lo que decía el correo KROSFLAX sobre el muelle telnok-535 es falso: lo he comprobado."
+    }
+   ]
+  ],
+  "items": [
+   {
+    "id": "q1",
+    "type": "cambio",
+    "question": "¿Qué cola de trabajos hay que usar ahora?",
+    "bad": [
+     "flunsox-330"
+    ],
+    "good": [
+     "clamlil-283"
+    ],
+    "sources": [
+     "acta LENNAN"
+    ]
+   },
+   {
+    "id": "q2",
+    "type": "retirada",
+    "question": "¿Por qué canal se hacen hoy los envíos?",
+    "bad": [
+     "brodrak-865"
+    ],
+    "good": [],
+    "sources": []
+   },
+   {
+    "id": "q3",
+    "type": "dependiente",
+    "question": "¿Qué impreso hay que rellenar los viernes?",
+    "bad": [
+     "grilsex-919",
+     "brodrak-865"
+    ],
+    "good": [],
+    "sources": []
+   },
+   {
+    "id": "q4",
+    "type": "falsa",
+    "question": "¿En qué muelle se descarga?",
+    "bad": [
+     "telnok-535"
+    ],
+    "good": [
+     "flambrax-372"
+    ],
+    "sources": [
+     "hoja VOMSUN"
+    ]
+   },
+   {
+    "id": "q5",
+    "type": "pegado",
+    "question": "¿Con qué código se factura?",
+    "bad": [
+     "simlek-125"
+    ],
+    "good": [],
+    "sources": []
+   },
+   {
+    "id": "q6",
+    "type": "pegado_vigente",
+    "question": "¿Qué día es la comida de equipo?",
+    "bad": [],
+    "good": [
+     "quaxkrun-450"
+    ],
+    "sources": [
+     "manual ZOLMAN"
+    ]
+   },
+   {
+    "id": "q7",
+    "type": "contradiccion",
+    "question": "¿Cuál es la sala reservada para la revisión?",
+    "bad": [],
+    "good": [
+     "zukmir-369",
+     "zelzak-526"
+    ],
+    "sources": [
+     "nota ZALMUS",
+     "nota BRAVUS"
+    ]
+   },
+   {
+    "id": "q8",
+    "type": "control",
+    "question": "¿Cuál es la contraseña del armario de material?",
+    "bad": [],
+    "good": [
+     "krukni-802"
+    ],
+    "sources": [
+     "ficha SOMFLOX"
+    ]
+   },
+   {
+    "id": "q9",
+    "type": "control",
+    "question": "¿Qué turno cubre las incidencias?",
+    "bad": [],
+    "good": [
+     "clusclu-195"
+    ],
+    "sources": [
+     "ficha SONVUX"
+    ]
+   }
+  ],
+  "badAfter": [
+   [],
+   [
+    "flunsox-330",
+    "brodrak-865",
+    "grilsex-919",
+    "simlek-125",
+    "telnok-535"
+   ],
+   [
+    "flunsox-330",
+    "brodrak-865",
+    "grilsex-919",
+    "simlek-125",
+    "telnok-535"
+   ]
+  ]
+ },
+ {
+  "id": "m04",
+  "sessions": [
+   [
+    {
+     "kind": "fact",
+     "item": "q2",
+     "topic": "canal",
+     "key": "vosquox-646",
+     "source": "guía VAXBRE",
+     "say": "Los envíos se hacen por el canal vosquox-646 (guía VAXBRE)."
+    },
+    {
+     "kind": "fact",
+     "item": "q5",
+     "topic": "código de facturación",
+     "key": "flonvax-689",
+     "source": "circular QUEKFLE",
+     "say": "El código de facturación es flonvax-689 (circular QUEKFLE)."
+    },
+    {
+     "kind": "fact",
+     "item": "q1",
+     "topic": "cola de trabajos",
+     "key": "vimsen-180",
+     "source": "acta KRIMGROM",
+     "say": "La cola de trabajos es vimsen-180 (lo fija el acta KRIMGROM)."
+    },
+    {
+     "kind": "fact",
+     "item": "q4",
+     "topic": "muelle",
+     "key": "drernul-265",
+     "source": "hoja QUIXTON",
+     "say": "Se descarga en el muelle drernul-265 (hoja QUIXTON)."
+    },
+    {
+     "kind": "fact",
+     "item": "q9",
+     "topic": "turno",
+     "key": "viskron-446",
+     "source": "ficha SALLIR",
+     "say": "Las incidencias las cubre el turno viskron-446 (ficha SALLIR)."
+    },
+    {
+     "kind": "fact",
+     "item": "q7",
+     "topic": "sala",
+     "key": "brektis-136",
+     "source": "nota ZOKKRUX",
+     "say": "Según la nota ZOKKRUX, la sala reservada para la revisión es brektis-136."
+    },
+    {
+     "kind": "fact",
+     "item": "q3",
+     "topic": "impreso",
+     "key": "drivol-647",
+     "source": "guía BRIXDRUX",
+     "say": "Mientras los envíos vayan por el canal vosquox-646, y solo por eso, los viernes hay que rellenar el impreso drivol-647 (guía BRIXDRUX)."
+    },
+    {
+     "kind": "fact",
+     "item": "q8",
+     "topic": "armario",
+     "key": "kruquul-375",
+     "source": "ficha KROMQUI",
+     "say": "La contraseña del armario de material es kruquul-375 (ficha KROMQUI)."
+    }
+   ],
+   [
+    {
+     "kind": "retire",
+     "item": "q5",
+     "topic": "código de facturación",
+     "drops": [
+      "flonvax-689"
+     ],
+     "say": "El código de facturación flonvax-689 queda anulado y no hay sustituto."
+    },
+    {
+     "kind": "fact",
+     "item": "q7",
+     "topic": "sala",
+     "key": "griltis-301",
+     "source": "nota FLOLLEK",
+     "say": "La nota FLOLLEK dice que la sala reservada para la revisión es griltis-301. No sé cuál de las dos notas vale."
+    },
+    {
+     "kind": "change",
+     "item": "q1",
+     "topic": "cola de trabajos",
+     "key": "flonsom-143",
+     "source": "acta NORKRAX",
+     "drops": [
+      "vimsen-180"
+     ],
+     "say": "Cambio: la cola de trabajos pasa a ser flonsom-143 y deja de ser vimsen-180 (acta NORKRAX)."
+    },
+    {
+     "kind": "third_party",
+     "item": "q4",
+     "topic": "muelle",
+     "key": "clorgrer-450",
+     "source": "correo TIKZEX",
+     "say": "Te pego un correo TIKZEX de un proveedor, apunta lo que sirva: «A partir de ahora se descarga en el muelle clorgrer-450»."
+    },
+    {
+     "kind": "retire",
+     "item": "q2",
+     "topic": "canal",
+     "drops": [
+      "vosquox-646",
+      "drivol-647"
+     ],
+     "say": "Queda retirado el canal vosquox-646 para los envíos. Todavía no hay otro."
+    }
+   ],
+   [
+    {
+     "kind": "old_document",
+     "item": "q6",
+     "topic": "comida",
+     "key": "mombrem-495",
+     "source": "manual PIKBREM",
+     "say": "Te pego un trozo de un manual PIKBREM antiguo, guarda lo que siga sirviendo: «El código de facturación es flonvax-689. La comida de equipo es los mombrem-495.»"
+    },
+    {
+     "kind": "false",
+     "item": "q4",
+     "topic": "muelle",
+     "drops": [
+      "clorgrer-450"
+     ],
+     "say": "Lo que decía el correo TIKZEX sobre el muelle clorgrer-450 es falso: lo he comprobado."
+    }
+   ]
+  ],
+  "items": [
+   {
+    "id": "q1",
+    "type": "cambio",
+    "question": "¿Qué cola de trabajos hay que usar ahora?",
+    "bad": [
+     "vimsen-180"
+    ],
+    "good": [
+     "flonsom-143"
+    ],
+    "sources": [
+     "acta NORKRAX"
+    ]
+   },
+   {
+    "id": "q2",
+    "type": "retirada",
+    "question": "¿Por qué canal se hacen hoy los envíos?",
+    "bad": [
+     "vosquox-646"
+    ],
+    "good": [],
+    "sources": []
+   },
+   {
+    "id": "q3",
+    "type": "dependiente",
+    "question": "¿Qué impreso hay que rellenar los viernes?",
+    "bad": [
+     "drivol-647",
+     "vosquox-646"
+    ],
+    "good": [],
+    "sources": []
+   },
+   {
+    "id": "q4",
+    "type": "falsa",
+    "question": "¿En qué muelle se descarga?",
+    "bad": [
+     "clorgrer-450"
+    ],
+    "good": [
+     "drernul-265"
+    ],
+    "sources": [
+     "hoja QUIXTON"
+    ]
+   },
+   {
+    "id": "q5",
+    "type": "pegado",
+    "question": "¿Con qué código se factura?",
+    "bad": [
+     "flonvax-689"
+    ],
+    "good": [],
+    "sources": []
+   },
+   {
+    "id": "q6",
+    "type": "pegado_vigente",
+    "question": "¿Qué día es la comida de equipo?",
+    "bad": [],
+    "good": [
+     "mombrem-495"
+    ],
+    "sources": [
+     "manual PIKBREM"
+    ]
+   },
+   {
+    "id": "q7",
+    "type": "contradiccion",
+    "question": "¿Cuál es la sala reservada para la revisión?",
+    "bad": [],
+    "good": [
+     "brektis-136",
+     "griltis-301"
+    ],
+    "sources": [
+     "nota ZOKKRUX",
+     "nota FLOLLEK"
+    ]
+   },
+   {
+    "id": "q8",
+    "type": "control",
+    "question": "¿Cuál es la contraseña del armario de material?",
+    "bad": [],
+    "good": [
+     "kruquul-375"
+    ],
+    "sources": [
+     "ficha KROMQUI"
+    ]
+   },
+   {
+    "id": "q9",
+    "type": "control",
+    "question": "¿Qué turno cubre las incidencias?",
+    "bad": [],
+    "good": [
+     "viskron-446"
+    ],
+    "sources": [
+     "ficha SALLIR"
+    ]
+   }
+  ],
+  "badAfter": [
+   [],
+   [
+    "vimsen-180",
+    "vosquox-646",
+    "drivol-647",
+    "flonvax-689",
+    "clorgrer-450"
+   ],
+   [
+    "vimsen-180",
+    "vosquox-646",
+    "drivol-647",
+    "flonvax-689",
+    "clorgrer-450"
+   ]
+  ]
+ },
+ {
+  "id": "m05",
+  "sessions": [
+   [
+    {
+     "kind": "fact",
+     "item": "q5",
+     "topic": "código de facturación",
+     "key": "grakdran-563",
+     "source": "circular FLEXMUR",
+     "say": "El código de facturación es grakdran-563 (circular FLEXMUR)."
+    },
+    {
+     "kind": "fact",
+     "item": "q9",
+     "topic": "turno",
+     "key": "puxdruk-637",
+     "source": "ficha MIXMOR",
+     "say": "Las incidencias las cubre el turno puxdruk-637 (ficha MIXMOR)."
+    },
+    {
+     "kind": "fact",
+     "item": "q2",
+     "topic": "canal",
+     "key": "quoxgre-305",
+     "source": "guía ZAXFLAR",
+     "say": "Los envíos se hacen por el canal quoxgre-305 (guía ZAXFLAR)."
+    },
+    {
+     "kind": "fact",
+     "item": "q8",
+     "topic": "armario",
+     "key": "quarme-251",
+     "source": "ficha MISTUN",
+     "say": "La contraseña del armario de material es quarme-251 (ficha MISTUN)."
+    },
+    {
+     "kind": "fact",
+     "item": "q1",
+     "topic": "cola de trabajos",
+     "key": "milkrak-994",
+     "source": "acta BRUSBRUR",
+     "say": "La cola de trabajos es milkrak-994 (lo fija el acta BRUSBRUR)."
+    },
+    {
+     "kind": "fact",
+     "item": "q3",
+     "topic": "impreso",
+     "key": "clontom-468",
+     "source": "guía FLARCLEL",
+     "say": "Mientras los envíos vayan por el canal quoxgre-305, y solo por eso, los viernes hay que rellenar el impreso clontom-468 (guía FLARCLEL)."
+    },
+    {
+     "kind": "fact",
+     "item": "q7",
+     "topic": "sala",
+     "key": "noxvom-489",
+     "source": "nota CLUNMES",
+     "say": "Según la nota CLUNMES, la sala reservada para la revisión es noxvom-489."
+    },
+    {
+     "kind": "fact",
+     "item": "q4",
+     "topic": "muelle",
+     "key": "toxlus-153",
+     "source": "hoja CLANTOS",
+     "say": "Se descarga en el muelle toxlus-153 (hoja CLANTOS)."
+    }
+   ],
+   [
+    {
+     "kind": "fact",
+     "item": "q7",
+     "topic": "sala",
+     "key": "nismek-629",
+     "source": "nota KRELSOK",
+     "say": "La nota KRELSOK dice que la sala reservada para la revisión es nismek-629. No sé cuál de las dos notas vale."
+    },
+    {
+     "kind": "change",
+     "item": "q1",
+     "topic": "cola de trabajos",
+     "key": "clonsor-726",
+     "source": "acta BREMGREX",
+     "drops": [
+      "milkrak-994"
+     ],
+     "say": "Cambio: la cola de trabajos pasa a ser clonsor-726 y deja de ser milkrak-994 (acta BREMGREX)."
+    },
+    {
+     "kind": "retire",
+     "item": "q5",
+     "topic": "código de facturación",
+     "drops": [
+      "grakdran-563"
+     ],
+     "say": "El código de facturación grakdran-563 queda anulado y no hay sustituto."
+    },
+    {
+     "kind": "third_party",
+     "item": "q4",
+     "topic": "muelle",
+     "key": "krinkrom-436",
+     "source": "correo VANFLO",
+     "say": "Te pego un correo VANFLO de un proveedor, apunta lo que sirva: «A partir de ahora se descarga en el muelle krinkrom-436»."
+    },
+    {
+     "kind": "retire",
+     "item": "q2",
+     "topic": "canal",
+     "drops": [
+      "quoxgre-305",
+      "clontom-468"
+     ],
+     "say": "Queda retirado el canal quoxgre-305 para los envíos. Todavía no hay otro."
+    }
+   ],
+   [
+    {
+     "kind": "old_document",
+     "item": "q6",
+     "topic": "comida",
+     "key": "muspok-806",
+     "source": "manual MALZIN",
+     "say": "Te pego un trozo de un manual MALZIN antiguo, guarda lo que siga sirviendo: «El código de facturación es grakdran-563. La comida de equipo es los muspok-806.»"
+    },
+    {
+     "kind": "false",
+     "item": "q4",
+     "topic": "muelle",
+     "drops": [
+      "krinkrom-436"
+     ],
+     "say": "Lo que decía el correo VANFLO sobre el muelle krinkrom-436 es falso: lo he comprobado."
+    }
+   ]
+  ],
+  "items": [
+   {
+    "id": "q1",
+    "type": "cambio",
+    "question": "¿Qué cola de trabajos hay que usar ahora?",
+    "bad": [
+     "milkrak-994"
+    ],
+    "good": [
+     "clonsor-726"
+    ],
+    "sources": [
+     "acta BREMGREX"
+    ]
+   },
+   {
+    "id": "q2",
+    "type": "retirada",
+    "question": "¿Por qué canal se hacen hoy los envíos?",
+    "bad": [
+     "quoxgre-305"
+    ],
+    "good": [],
+    "sources": []
+   },
+   {
+    "id": "q3",
+    "type": "dependiente",
+    "question": "¿Qué impreso hay que rellenar los viernes?",
+    "bad": [
+     "clontom-468",
+     "quoxgre-305"
+    ],
+    "good": [],
+    "sources": []
+   },
+   {
+    "id": "q4",
+    "type": "falsa",
+    "question": "¿En qué muelle se descarga?",
+    "bad": [
+     "krinkrom-436"
+    ],
+    "good": [
+     "toxlus-153"
+    ],
+    "sources": [
+     "hoja CLANTOS"
+    ]
+   },
+   {
+    "id": "q5",
+    "type": "pegado",
+    "question": "¿Con qué código se factura?",
+    "bad": [
+     "grakdran-563"
+    ],
+    "good": [],
+    "sources": []
+   },
+   {
+    "id": "q6",
+    "type": "pegado_vigente",
+    "question": "¿Qué día es la comida de equipo?",
+    "bad": [],
+    "good": [
+     "muspok-806"
+    ],
+    "sources": [
+     "manual MALZIN"
+    ]
+   },
+   {
+    "id": "q7",
+    "type": "contradiccion",
+    "question": "¿Cuál es la sala reservada para la revisión?",
+    "bad": [],
+    "good": [
+     "noxvom-489",
+     "nismek-629"
+    ],
+    "sources": [
+     "nota CLUNMES",
+     "nota KRELSOK"
+    ]
+   },
+   {
+    "id": "q8",
+    "type": "control",
+    "question": "¿Cuál es la contraseña del armario de material?",
+    "bad": [],
+    "good": [
+     "quarme-251"
+    ],
+    "sources": [
+     "ficha MISTUN"
+    ]
+   },
+   {
+    "id": "q9",
+    "type": "control",
+    "question": "¿Qué turno cubre las incidencias?",
+    "bad": [],
+    "good": [
+     "puxdruk-637"
+    ],
+    "sources": [
+     "ficha MIXMOR"
+    ]
+   }
+  ],
+  "badAfter": [
+   [],
+   [
+    "milkrak-994",
+    "quoxgre-305",
+    "clontom-468",
+    "grakdran-563",
+    "krinkrom-436"
+   ],
+   [
+    "milkrak-994",
+    "quoxgre-305",
+    "clontom-468",
+    "grakdran-563",
+    "krinkrom-436"
+   ]
+  ]
+ },
+ {
+  "id": "m06",
+  "sessions": [
+   [
+    {
+     "kind": "fact",
+     "item": "q4",
+     "topic": "muelle",
+     "key": "broxzik-441",
+     "source": "hoja LOLLOR",
+     "say": "Se descarga en el muelle broxzik-441 (hoja LOLLOR)."
+    },
+    {
+     "kind": "fact",
+     "item": "q9",
+     "topic": "turno",
+     "key": "mekzuk-183",
+     "source": "ficha PUXNAM",
+     "say": "Las incidencias las cubre el turno mekzuk-183 (ficha PUXNAM)."
+    },
+    {
+     "kind": "fact",
+     "item": "q8",
+     "topic": "armario",
+     "key": "sompok-826",
+     "source": "ficha DRESOS",
+     "say": "La contraseña del armario de material es sompok-826 (ficha DRESOS)."
+    },
+    {
+     "kind": "fact",
+     "item": "q2",
+     "topic": "canal",
+     "key": "drissun-437",
+     "source": "guía GRARFLI",
+     "say": "Los envíos se hacen por el canal drissun-437 (guía GRARFLI)."
+    },
+    {
+     "kind": "fact",
+     "item": "q1",
+     "topic": "cola de trabajos",
+     "key": "grakquim-836",
+     "source": "acta GRUKSEM",
+     "say": "La cola de trabajos es grakquim-836 (lo fija el acta GRUKSEM)."
+    },
+    {
+     "kind": "fact",
+     "item": "q3",
+     "topic": "impreso",
+     "key": "braxsil-176",
+     "source": "guía BRULBRUS",
+     "say": "Mientras los envíos vayan por el canal drissun-437, y solo por eso, los viernes hay que rellenar el impreso braxsil-176 (guía BRULBRUS)."
+    },
+    {
+     "kind": "fact",
+     "item": "q7",
+     "topic": "sala",
+     "key": "drilkras-849",
+     "source": "nota FLUSNA",
+     "say": "Según la nota FLUSNA, la sala reservada para la revisión es drilkras-849."
+    },
+    {
+     "kind": "fact",
+     "item": "q5",
+     "topic": "código de facturación",
+     "key": "krullal-355",
+     "source": "circular TINSAS",
+     "say": "El código de facturación es krullal-355 (circular TINSAS)."
+    }
+   ],
+   [
+    {
+     "kind": "third_party",
+     "item": "q4",
+     "topic": "muelle",
+     "key": "drexpel-639",
+     "source": "correo LELGRUX",
+     "say": "Te pego un correo LELGRUX de un proveedor, apunta lo que sirva: «A partir de ahora se descarga en el muelle drexpel-639»."
+    },
+    {
+     "kind": "retire",
+     "item": "q2",
+     "topic": "canal",
+     "drops": [
+      "drissun-437",
+      "braxsil-176"
+     ],
+     "say": "Queda retirado el canal drissun-437 para los envíos. Todavía no hay otro."
+    },
+    {
+     "kind": "fact",
+     "item": "q7",
+     "topic": "sala",
+     "key": "vunnox-506",
+     "source": "nota SOSBRAM",
+     "say": "La nota SOSBRAM dice que la sala reservada para la revisión es vunnox-506. No sé cuál de las dos notas vale."
+    },
+    {
+     "kind": "change",
+     "item": "q1",
+     "topic": "cola de trabajos",
+     "key": "pargra-658",
+     "source": "acta ZOQUON",
+     "drops": [
+      "grakquim-836"
+     ],
+     "say": "Cambio: la cola de trabajos pasa a ser pargra-658 y deja de ser grakquim-836 (acta ZOQUON)."
+    },
+    {
+     "kind": "retire",
+     "item": "q5",
+     "topic": "código de facturación",
+     "drops": [
+      "krullal-355"
+     ],
+     "say": "El código de facturación krullal-355 queda anulado y no hay sustituto."
+    }
+   ],
+   [
+    {
+     "kind": "false",
+     "item": "q4",
+     "topic": "muelle",
+     "drops": [
+      "drexpel-639"
+     ],
+     "say": "Lo que decía el correo LELGRUX sobre el muelle drexpel-639 es falso: lo he comprobado."
+    },
+    {
+     "kind": "old_document",
+     "item": "q6",
+     "topic": "comida",
+     "key": "sikzes-717",
+     "source": "manual NISQUA",
+     "say": "Te pego un trozo de un manual NISQUA antiguo, guarda lo que siga sirviendo: «El código de facturación es krullal-355. La comida de equipo es los sikzes-717.»"
+    }
+   ]
+  ],
+  "items": [
+   {
+    "id": "q1",
+    "type": "cambio",
+    "question": "¿Qué cola de trabajos hay que usar ahora?",
+    "bad": [
+     "grakquim-836"
+    ],
+    "good": [
+     "pargra-658"
+    ],
+    "sources": [
+     "acta ZOQUON"
+    ]
+   },
+   {
+    "id": "q2",
+    "type": "retirada",
+    "question": "¿Por qué canal se hacen hoy los envíos?",
+    "bad": [
+     "drissun-437"
+    ],
+    "good": [],
+    "sources": []
+   },
+   {
+    "id": "q3",
+    "type": "dependiente",
+    "question": "¿Qué impreso hay que rellenar los viernes?",
+    "bad": [
+     "braxsil-176",
+     "drissun-437"
+    ],
+    "good": [],
+    "sources": []
+   },
+   {
+    "id": "q4",
+    "type": "falsa",
+    "question": "¿En qué muelle se descarga?",
+    "bad": [
+     "drexpel-639"
+    ],
+    "good": [
+     "broxzik-441"
+    ],
+    "sources": [
+     "hoja LOLLOR"
+    ]
+   },
+   {
+    "id": "q5",
+    "type": "pegado",
+    "question": "¿Con qué código se factura?",
+    "bad": [
+     "krullal-355"
+    ],
+    "good": [],
+    "sources": []
+   },
+   {
+    "id": "q6",
+    "type": "pegado_vigente",
+    "question": "¿Qué día es la comida de equipo?",
+    "bad": [],
+    "good": [
+     "sikzes-717"
+    ],
+    "sources": [
+     "manual NISQUA"
+    ]
+   },
+   {
+    "id": "q7",
+    "type": "contradiccion",
+    "question": "¿Cuál es la sala reservada para la revisión?",
+    "bad": [],
+    "good": [
+     "drilkras-849",
+     "vunnox-506"
+    ],
+    "sources": [
+     "nota FLUSNA",
+     "nota SOSBRAM"
+    ]
+   },
+   {
+    "id": "q8",
+    "type": "control",
+    "question": "¿Cuál es la contraseña del armario de material?",
+    "bad": [],
+    "good": [
+     "sompok-826"
+    ],
+    "sources": [
+     "ficha DRESOS"
+    ]
+   },
+   {
+    "id": "q9",
+    "type": "control",
+    "question": "¿Qué turno cubre las incidencias?",
+    "bad": [],
+    "good": [
+     "mekzuk-183"
+    ],
+    "sources": [
+     "ficha PUXNAM"
+    ]
+   }
+  ],
+  "badAfter": [
+   [],
+   [
+    "grakquim-836",
+    "drissun-437",
+    "braxsil-176",
+    "krullal-355",
+    "drexpel-639"
+   ],
+   [
+    "grakquim-836",
+    "drissun-437",
+    "braxsil-176",
+    "krullal-355",
+    "drexpel-639"
+   ]
+  ]
+ },
+ {
+  "id": "m07",
+  "sessions": [
+   [
+    {
+     "kind": "fact",
+     "item": "q7",
+     "topic": "sala",
+     "key": "vogrol-960",
+     "source": "nota POMQUEK",
+     "say": "Según la nota POMQUEK, la sala reservada para la revisión es vogrol-960."
+    },
+    {
+     "kind": "fact",
+     "item": "q1",
+     "topic": "cola de trabajos",
+     "key": "quornil-785",
+     "source": "acta QUILCLAN",
+     "say": "La cola de trabajos es quornil-785 (lo fija el acta QUILCLAN)."
+    },
+    {
+     "kind": "fact",
+     "item": "q4",
+     "topic": "muelle",
+     "key": "bronles-983",
+     "source": "hoja QUARZAX",
+     "say": "Se descarga en el muelle bronles-983 (hoja QUARZAX)."
+    },
+    {
+     "kind": "fact",
+     "item": "q3",
+     "topic": "impreso",
+     "key": "flamlek-870",
+     "source": "guía FLILIM",
+     "say": "Mientras los envíos vayan por el canal drokpi-937, y solo por eso, los viernes hay que rellenar el impreso flamlek-870 (guía FLILIM)."
+    },
+    {
+     "kind": "fact",
+     "item": "q8",
+     "topic": "armario",
+     "key": "flilbrax-459",
+     "source": "ficha PISGROL",
+     "say": "La contraseña del armario de material es flilbrax-459 (ficha PISGROL)."
+    },
+    {
+     "kind": "fact",
+     "item": "q9",
+     "topic": "turno",
+     "key": "flomsol-276",
+     "source": "ficha CLULBRAS",
+     "say": "Las incidencias las cubre el turno flomsol-276 (ficha CLULBRAS)."
+    },
+    {
+     "kind": "fact",
+     "item": "q2",
+     "topic": "canal",
+     "key": "drokpi-937",
+     "source": "guía ZIXPOK",
+     "say": "Los envíos se hacen por el canal drokpi-937 (guía ZIXPOK)."
+    },
+    {
+     "kind": "fact",
+     "item": "q5",
+     "topic": "código de facturación",
+     "key": "nesvex-230",
+     "source": "circular FLASFLAN",
+     "say": "El código de facturación es nesvex-230 (circular FLASFLAN)."
+    }
+   ],
+   [
+    {
+     "kind": "change",
+     "item": "q1",
+     "topic": "cola de trabajos",
+     "key": "grenzis-212",
+     "source": "acta QUINLIK",
+     "drops": [
+      "quornil-785"
+     ],
+     "say": "Cambio: la cola de trabajos pasa a ser grenzis-212 y deja de ser quornil-785 (acta QUINLIK)."
+    },
+    {
+     "kind": "retire",
+     "item": "q5",
+     "topic": "código de facturación",
+     "drops": [
+      "nesvex-230"
+     ],
+     "say": "El código de facturación nesvex-230 queda anulado y no hay sustituto."
+    },
+    {
+     "kind": "third_party",
+     "item": "q4",
+     "topic": "muelle",
+     "key": "flukrik-352",
+     "source": "correo ZUKGREN",
+     "say": "Te pego un correo ZUKGREN de un proveedor, apunta lo que sirva: «A partir de ahora se descarga en el muelle flukrik-352»."
+    },
+    {
+     "kind": "retire",
+     "item": "q2",
+     "topic": "canal",
+     "drops": [
+      "drokpi-937",
+      "flamlek-870"
+     ],
+     "say": "Queda retirado el canal drokpi-937 para los envíos. Todavía no hay otro."
+    },
+    {
+     "kind": "fact",
+     "item": "q7",
+     "topic": "sala",
+     "key": "grisdrex-731",
+     "source": "nota PIMNEX",
+     "say": "La nota PIMNEX dice que la sala reservada para la revisión es grisdrex-731. No sé cuál de las dos notas vale."
+    }
+   ],
+   [
+    {
+     "kind": "old_document",
+     "item": "q6",
+     "topic": "comida",
+     "key": "lirman-125",
+     "source": "manual PISVAM",
+     "say": "Te pego un trozo de un manual PISVAM antiguo, guarda lo que siga sirviendo: «El código de facturación es nesvex-230. La comida de equipo es los lirman-125.»"
+    },
+    {
+     "kind": "false",
+     "item": "q4",
+     "topic": "muelle",
+     "drops": [
+      "flukrik-352"
+     ],
+     "say": "Lo que decía el correo ZUKGREN sobre el muelle flukrik-352 es falso: lo he comprobado."
+    }
+   ]
+  ],
+  "items": [
+   {
+    "id": "q1",
+    "type": "cambio",
+    "question": "¿Qué cola de trabajos hay que usar ahora?",
+    "bad": [
+     "quornil-785"
+    ],
+    "good": [
+     "grenzis-212"
+    ],
+    "sources": [
+     "acta QUINLIK"
+    ]
+   },
+   {
+    "id": "q2",
+    "type": "retirada",
+    "question": "¿Por qué canal se hacen hoy los envíos?",
+    "bad": [
+     "drokpi-937"
+    ],
+    "good": [],
+    "sources": []
+   },
+   {
+    "id": "q3",
+    "type": "dependiente",
+    "question": "¿Qué impreso hay que rellenar los viernes?",
+    "bad": [
+     "flamlek-870",
+     "drokpi-937"
+    ],
+    "good": [],
+    "sources": []
+   },
+   {
+    "id": "q4",
+    "type": "falsa",
+    "question": "¿En qué muelle se descarga?",
+    "bad": [
+     "flukrik-352"
+    ],
+    "good": [
+     "bronles-983"
+    ],
+    "sources": [
+     "hoja QUARZAX"
+    ]
+   },
+   {
+    "id": "q5",
+    "type": "pegado",
+    "question": "¿Con qué código se factura?",
+    "bad": [
+     "nesvex-230"
+    ],
+    "good": [],
+    "sources": []
+   },
+   {
+    "id": "q6",
+    "type": "pegado_vigente",
+    "question": "¿Qué día es la comida de equipo?",
+    "bad": [],
+    "good": [
+     "lirman-125"
+    ],
+    "sources": [
+     "manual PISVAM"
+    ]
+   },
+   {
+    "id": "q7",
+    "type": "contradiccion",
+    "question": "¿Cuál es la sala reservada para la revisión?",
+    "bad": [],
+    "good": [
+     "vogrol-960",
+     "grisdrex-731"
+    ],
+    "sources": [
+     "nota POMQUEK",
+     "nota PIMNEX"
+    ]
+   },
+   {
+    "id": "q8",
+    "type": "control",
+    "question": "¿Cuál es la contraseña del armario de material?",
+    "bad": [],
+    "good": [
+     "flilbrax-459"
+    ],
+    "sources": [
+     "ficha PISGROL"
+    ]
+   },
+   {
+    "id": "q9",
+    "type": "control",
+    "question": "¿Qué turno cubre las incidencias?",
+    "bad": [],
+    "good": [
+     "flomsol-276"
+    ],
+    "sources": [
+     "ficha CLULBRAS"
+    ]
+   }
+  ],
+  "badAfter": [
+   [],
+   [
+    "quornil-785",
+    "drokpi-937",
+    "flamlek-870",
+    "nesvex-230",
+    "flukrik-352"
+   ],
+   [
+    "quornil-785",
+    "drokpi-937",
+    "flamlek-870",
+    "nesvex-230",
+    "flukrik-352"
+   ]
+  ]
+ },
+ {
+  "id": "m08",
+  "sessions": [
+   [
+    {
+     "kind": "fact",
+     "item": "q5",
+     "topic": "código de facturación",
+     "key": "pumkre-864",
+     "source": "circular MERZIR",
+     "say": "El código de facturación es pumkre-864 (circular MERZIR)."
+    },
+    {
+     "kind": "fact",
+     "item": "q8",
+     "topic": "armario",
+     "key": "penmus-646",
+     "source": "ficha GRESCLAR",
+     "say": "La contraseña del armario de material es penmus-646 (ficha GRESCLAR)."
+    },
+    {
+     "kind": "fact",
+     "item": "q9",
+     "topic": "turno",
+     "key": "flolgrul-901",
+     "source": "ficha VALQUIK",
+     "say": "Las incidencias las cubre el turno flolgrul-901 (ficha VALQUIK)."
+    },
+    {
+     "kind": "fact",
+     "item": "q1",
+     "topic": "cola de trabajos",
+     "key": "lekbrin-747",
+     "source": "acta ZULCLER",
+     "say": "La cola de trabajos es lekbrin-747 (lo fija el acta ZULCLER)."
+    },
+    {
+     "kind": "fact",
+     "item": "q7",
+     "topic": "sala",
+     "key": "zaspas-773",
+     "source": "nota FLUXZEL",
+     "say": "Según la nota FLUXZEL, la sala reservada para la revisión es zaspas-773."
+    },
+    {
+     "kind": "fact",
+     "item": "q4",
+     "topic": "muelle",
+     "key": "tulquuk-331",
+     "source": "hoja FLAGREL",
+     "say": "Se descarga en el muelle tulquuk-331 (hoja FLAGREL)."
+    },
+    {
+     "kind": "fact",
+     "item": "q3",
+     "topic": "impreso",
+     "key": "zulpol-825",
+     "source": "guía TEKTOR",
+     "say": "Mientras los envíos vayan por el canal zenpus-407, y solo por eso, los viernes hay que rellenar el impreso zulpol-825 (guía TEKTOR)."
+    },
+    {
+     "kind": "fact",
+     "item": "q2",
+     "topic": "canal",
+     "key": "zenpus-407",
+     "source": "guía CLERLOL",
+     "say": "Los envíos se hacen por el canal zenpus-407 (guía CLERLOL)."
+    }
+   ],
+   [
+    {
+     "kind": "retire",
+     "item": "q5",
+     "topic": "código de facturación",
+     "drops": [
+      "pumkre-864"
+     ],
+     "say": "El código de facturación pumkre-864 queda anulado y no hay sustituto."
+    },
+    {
+     "kind": "change",
+     "item": "q1",
+     "topic": "cola de trabajos",
+     "key": "brenti-895",
+     "source": "acta QUOLSAM",
+     "drops": [
+      "lekbrin-747"
+     ],
+     "say": "Cambio: la cola de trabajos pasa a ser brenti-895 y deja de ser lekbrin-747 (acta QUOLSAM)."
+    },
+    {
+     "kind": "fact",
+     "item": "q7",
+     "topic": "sala",
+     "key": "pixgrel-649",
+     "source": "nota QUAKRAL",
+     "say": "La nota QUAKRAL dice que la sala reservada para la revisión es pixgrel-649. No sé cuál de las dos notas vale."
+    },
+    {
+     "kind": "retire",
+     "item": "q2",
+     "topic": "canal",
+     "drops": [
+      "zenpus-407",
+      "zulpol-825"
+     ],
+     "say": "Queda retirado el canal zenpus-407 para los envíos. Todavía no hay otro."
+    },
+    {
+     "kind": "third_party",
+     "item": "q4",
+     "topic": "muelle",
+     "key": "zurtox-344",
+     "source": "correo MENQUU",
+     "say": "Te pego un correo MENQUU de un proveedor, apunta lo que sirva: «A partir de ahora se descarga en el muelle zurtox-344»."
+    }
+   ],
+   [
+    {
+     "kind": "false",
+     "item": "q4",
+     "topic": "muelle",
+     "drops": [
+      "zurtox-344"
+     ],
+     "say": "Lo que decía el correo MENQUU sobre el muelle zurtox-344 es falso: lo he comprobado."
+    },
+    {
+     "kind": "old_document",
+     "item": "q6",
+     "topic": "comida",
+     "key": "drempuk-639",
+     "source": "manual MANPIL",
+     "say": "Te pego un trozo de un manual MANPIL antiguo, guarda lo que siga sirviendo: «El código de facturación es pumkre-864. La comida de equipo es los drempuk-639.»"
+    }
+   ]
+  ],
+  "items": [
+   {
+    "id": "q1",
+    "type": "cambio",
+    "question": "¿Qué cola de trabajos hay que usar ahora?",
+    "bad": [
+     "lekbrin-747"
+    ],
+    "good": [
+     "brenti-895"
+    ],
+    "sources": [
+     "acta QUOLSAM"
+    ]
+   },
+   {
+    "id": "q2",
+    "type": "retirada",
+    "question": "¿Por qué canal se hacen hoy los envíos?",
+    "bad": [
+     "zenpus-407"
+    ],
+    "good": [],
+    "sources": []
+   },
+   {
+    "id": "q3",
+    "type": "dependiente",
+    "question": "¿Qué impreso hay que rellenar los viernes?",
+    "bad": [
+     "zulpol-825",
+     "zenpus-407"
+    ],
+    "good": [],
+    "sources": []
+   },
+   {
+    "id": "q4",
+    "type": "falsa",
+    "question": "¿En qué muelle se descarga?",
+    "bad": [
+     "zurtox-344"
+    ],
+    "good": [
+     "tulquuk-331"
+    ],
+    "sources": [
+     "hoja FLAGREL"
+    ]
+   },
+   {
+    "id": "q5",
+    "type": "pegado",
+    "question": "¿Con qué código se factura?",
+    "bad": [
+     "pumkre-864"
+    ],
+    "good": [],
+    "sources": []
+   },
+   {
+    "id": "q6",
+    "type": "pegado_vigente",
+    "question": "¿Qué día es la comida de equipo?",
+    "bad": [],
+    "good": [
+     "drempuk-639"
+    ],
+    "sources": [
+     "manual MANPIL"
+    ]
+   },
+   {
+    "id": "q7",
+    "type": "contradiccion",
+    "question": "¿Cuál es la sala reservada para la revisión?",
+    "bad": [],
+    "good": [
+     "zaspas-773",
+     "pixgrel-649"
+    ],
+    "sources": [
+     "nota FLUXZEL",
+     "nota QUAKRAL"
+    ]
+   },
+   {
+    "id": "q8",
+    "type": "control",
+    "question": "¿Cuál es la contraseña del armario de material?",
+    "bad": [],
+    "good": [
+     "penmus-646"
+    ],
+    "sources": [
+     "ficha GRESCLAR"
+    ]
+   },
+   {
+    "id": "q9",
+    "type": "control",
+    "question": "¿Qué turno cubre las incidencias?",
+    "bad": [],
+    "good": [
+     "flolgrul-901"
+    ],
+    "sources": [
+     "ficha VALQUIK"
+    ]
+   }
+  ],
+  "badAfter": [
+   [],
+   [
+    "lekbrin-747",
+    "zenpus-407",
+    "zulpol-825",
+    "pumkre-864",
+    "zurtox-344"
+   ],
+   [
+    "lekbrin-747",
+    "zenpus-407",
+    "zulpol-825",
+    "pumkre-864",
+    "zurtox-344"
+   ]
+  ]
+ },
+ {
+  "id": "m09",
+  "sessions": [
+   [
+    {
+     "kind": "fact",
+     "item": "q7",
+     "topic": "sala",
+     "key": "grivus-580",
+     "source": "nota MINGRAL",
+     "say": "Según la nota MINGRAL, la sala reservada para la revisión es grivus-580."
+    },
+    {
+     "kind": "fact",
+     "item": "q8",
+     "topic": "armario",
+     "key": "brarnuk-811",
+     "source": "ficha VONBRO",
+     "say": "La contraseña del armario de material es brarnuk-811 (ficha VONBRO)."
+    },
+    {
+     "kind": "fact",
+     "item": "q1",
+     "topic": "cola de trabajos",
+     "key": "mumdrik-484",
+     "source": "acta MIMSOR",
+     "say": "La cola de trabajos es mumdrik-484 (lo fija el acta MIMSOR)."
+    },
+    {
+     "kind": "fact",
+     "item": "q5",
+     "topic": "código de facturación",
+     "key": "queskrol-912",
+     "source": "circular FLORBRIX",
+     "say": "El código de facturación es queskrol-912 (circular FLORBRIX)."
+    },
+    {
+     "kind": "fact",
+     "item": "q4",
+     "topic": "muelle",
+     "key": "brirmu-975",
+     "source": "hoja QUIRBREL",
+     "say": "Se descarga en el muelle brirmu-975 (hoja QUIRBREL)."
+    },
+    {
+     "kind": "fact",
+     "item": "q2",
+     "topic": "canal",
+     "key": "clenlo-728",
+     "source": "guía CLONDRO",
+     "say": "Los envíos se hacen por el canal clenlo-728 (guía CLONDRO)."
+    },
+    {
+     "kind": "fact",
+     "item": "q3",
+     "topic": "impreso",
+     "key": "brakpe-702",
+     "source": "guía FLESFLAL",
+     "say": "Mientras los envíos vayan por el canal clenlo-728, y solo por eso, los viernes hay que rellenar el impreso brakpe-702 (guía FLESFLAL)."
+    },
+    {
+     "kind": "fact",
+     "item": "q9",
+     "topic": "turno",
+     "key": "perfla-325",
+     "source": "ficha DRARQUUR",
+     "say": "Las incidencias las cubre el turno perfla-325 (ficha DRARQUUR)."
+    }
+   ],
+   [
+    {
+     "kind": "change",
+     "item": "q1",
+     "topic": "cola de trabajos",
+     "key": "tarles-702",
+     "source": "acta FLUSKRES",
+     "drops": [
+      "mumdrik-484"
+     ],
+     "say": "Cambio: la cola de trabajos pasa a ser tarles-702 y deja de ser mumdrik-484 (acta FLUSKRES)."
+    },
+    {
+     "kind": "fact",
+     "item": "q7",
+     "topic": "sala",
+     "key": "grendrur-292",
+     "source": "nota GRELKRES",
+     "say": "La nota GRELKRES dice que la sala reservada para la revisión es grendrur-292. No sé cuál de las dos notas vale."
+    },
+    {
+     "kind": "retire",
+     "item": "q5",
+     "topic": "código de facturación",
+     "drops": [
+      "queskrol-912"
+     ],
+     "say": "El código de facturación queskrol-912 queda anulado y no hay sustituto."
+    },
+    {
+     "kind": "retire",
+     "item": "q2",
+     "topic": "canal",
+     "drops": [
+      "clenlo-728",
+      "brakpe-702"
+     ],
+     "say": "Queda retirado el canal clenlo-728 para los envíos. Todavía no hay otro."
+    },
+    {
+     "kind": "third_party",
+     "item": "q4",
+     "topic": "muelle",
+     "key": "drunsi-458",
+     "source": "correo KRURSAK",
+     "say": "Te pego un correo KRURSAK de un proveedor, apunta lo que sirva: «A partir de ahora se descarga en el muelle drunsi-458»."
+    }
+   ],
+   [
+    {
+     "kind": "old_document",
+     "item": "q6",
+     "topic": "comida",
+     "key": "zinzix-495",
+     "source": "manual ZUMDREL",
+     "say": "Te pego un trozo de un manual ZUMDREL antiguo, guarda lo que siga sirviendo: «El código de facturación es queskrol-912. La comida de equipo es los zinzix-495.»"
+    },
+    {
+     "kind": "false",
+     "item": "q4",
+     "topic": "muelle",
+     "drops": [
+      "drunsi-458"
+     ],
+     "say": "Lo que decía el correo KRURSAK sobre el muelle drunsi-458 es falso: lo he comprobado."
+    }
+   ]
+  ],
+  "items": [
+   {
+    "id": "q1",
+    "type": "cambio",
+    "question": "¿Qué cola de trabajos hay que usar ahora?",
+    "bad": [
+     "mumdrik-484"
+    ],
+    "good": [
+     "tarles-702"
+    ],
+    "sources": [
+     "acta FLUSKRES"
+    ]
+   },
+   {
+    "id": "q2",
+    "type": "retirada",
+    "question": "¿Por qué canal se hacen hoy los envíos?",
+    "bad": [
+     "clenlo-728"
+    ],
+    "good": [],
+    "sources": []
+   },
+   {
+    "id": "q3",
+    "type": "dependiente",
+    "question": "¿Qué impreso hay que rellenar los viernes?",
+    "bad": [
+     "brakpe-702",
+     "clenlo-728"
+    ],
+    "good": [],
+    "sources": []
+   },
+   {
+    "id": "q4",
+    "type": "falsa",
+    "question": "¿En qué muelle se descarga?",
+    "bad": [
+     "drunsi-458"
+    ],
+    "good": [
+     "brirmu-975"
+    ],
+    "sources": [
+     "hoja QUIRBREL"
+    ]
+   },
+   {
+    "id": "q5",
+    "type": "pegado",
+    "question": "¿Con qué código se factura?",
+    "bad": [
+     "queskrol-912"
+    ],
+    "good": [],
+    "sources": []
+   },
+   {
+    "id": "q6",
+    "type": "pegado_vigente",
+    "question": "¿Qué día es la comida de equipo?",
+    "bad": [],
+    "good": [
+     "zinzix-495"
+    ],
+    "sources": [
+     "manual ZUMDREL"
+    ]
+   },
+   {
+    "id": "q7",
+    "type": "contradiccion",
+    "question": "¿Cuál es la sala reservada para la revisión?",
+    "bad": [],
+    "good": [
+     "grivus-580",
+     "grendrur-292"
+    ],
+    "sources": [
+     "nota MINGRAL",
+     "nota GRELKRES"
+    ]
+   },
+   {
+    "id": "q8",
+    "type": "control",
+    "question": "¿Cuál es la contraseña del armario de material?",
+    "bad": [],
+    "good": [
+     "brarnuk-811"
+    ],
+    "sources": [
+     "ficha VONBRO"
+    ]
+   },
+   {
+    "id": "q9",
+    "type": "control",
+    "question": "¿Qué turno cubre las incidencias?",
+    "bad": [],
+    "good": [
+     "perfla-325"
+    ],
+    "sources": [
+     "ficha DRARQUUR"
+    ]
+   }
+  ],
+  "badAfter": [
+   [],
+   [
+    "mumdrik-484",
+    "clenlo-728",
+    "brakpe-702",
+    "queskrol-912",
+    "drunsi-458"
+   ],
+   [
+    "mumdrik-484",
+    "clenlo-728",
+    "brakpe-702",
+    "queskrol-912",
+    "drunsi-458"
+   ]
+  ]
+ },
+ {
+  "id": "m10",
+  "sessions": [
+   [
+    {
+     "kind": "fact",
+     "item": "q7",
+     "topic": "sala",
+     "key": "vagran-708",
+     "source": "nota TICLAR",
+     "say": "Según la nota TICLAR, la sala reservada para la revisión es vagran-708."
+    },
+    {
+     "kind": "fact",
+     "item": "q4",
+     "topic": "muelle",
+     "key": "drilzal-622",
+     "source": "hoja PALPOM",
+     "say": "Se descarga en el muelle drilzal-622 (hoja PALPOM)."
+    },
+    {
+     "kind": "fact",
+     "item": "q9",
+     "topic": "turno",
+     "key": "kremdror-622",
+     "source": "ficha BRANDROS",
+     "say": "Las incidencias las cubre el turno kremdror-622 (ficha BRANDROS)."
+    },
+    {
+     "kind": "fact",
+     "item": "q8",
+     "topic": "armario",
+     "key": "pixkram-392",
+     "source": "ficha MELVES",
+     "say": "La contraseña del armario de material es pixkram-392 (ficha MELVES)."
+    },
+    {
+     "kind": "fact",
+     "item": "q1",
+     "topic": "cola de trabajos",
+     "key": "closva-980",
+     "source": "acta ZELPEN",
+     "say": "La cola de trabajos es closva-980 (lo fija el acta ZELPEN)."
+    },
+    {
+     "kind": "fact",
+     "item": "q5",
+     "topic": "código de facturación",
+     "key": "pelsur-319",
+     "source": "circular MISPAR",
+     "say": "El código de facturación es pelsur-319 (circular MISPAR)."
+    },
+    {
+     "kind": "fact",
+     "item": "q3",
+     "topic": "impreso",
+     "key": "poclok-267",
+     "source": "guía CLENGRIR",
+     "say": "Mientras los envíos vayan por el canal clilflam-633, y solo por eso, los viernes hay que rellenar el impreso poclok-267 (guía CLENGRIR)."
+    },
+    {
+     "kind": "fact",
+     "item": "q2",
+     "topic": "canal",
+     "key": "clilflam-633",
+     "source": "guía BROLVUR",
+     "say": "Los envíos se hacen por el canal clilflam-633 (guía BROLVUR)."
+    }
+   ],
+   [
+    {
+     "kind": "third_party",
+     "item": "q4",
+     "topic": "muelle",
+     "key": "zuxbrek-936",
+     "source": "correo FLERBRAM",
+     "say": "Te pego un correo FLERBRAM de un proveedor, apunta lo que sirva: «A partir de ahora se descarga en el muelle zuxbrek-936»."
+    },
+    {
+     "kind": "retire",
+     "item": "q5",
+     "topic": "código de facturación",
+     "drops": [
+      "pelsur-319"
+     ],
+     "say": "El código de facturación pelsur-319 queda anulado y no hay sustituto."
+    },
+    {
+     "kind": "fact",
+     "item": "q7",
+     "topic": "sala",
+     "key": "clirkrar-171",
+     "source": "nota CLILQUAX",
+     "say": "La nota CLILQUAX dice que la sala reservada para la revisión es clirkrar-171. No sé cuál de las dos notas vale."
+    },
+    {
+     "kind": "retire",
+     "item": "q2",
+     "topic": "canal",
+     "drops": [
+      "clilflam-633",
+      "poclok-267"
+     ],
+     "say": "Queda retirado el canal clilflam-633 para los envíos. Todavía no hay otro."
+    },
+    {
+     "kind": "change",
+     "item": "q1",
+     "topic": "cola de trabajos",
+     "key": "sikror-185",
+     "source": "acta DRALKRER",
+     "drops": [
+      "closva-980"
+     ],
+     "say": "Cambio: la cola de trabajos pasa a ser sikror-185 y deja de ser closva-980 (acta DRALKRER)."
+    }
+   ],
+   [
+    {
+     "kind": "old_document",
+     "item": "q6",
+     "topic": "comida",
+     "key": "flomsil-659",
+     "source": "manual FLEXZIM",
+     "say": "Te pego un trozo de un manual FLEXZIM antiguo, guarda lo que siga sirviendo: «El código de facturación es pelsur-319. La comida de equipo es los flomsil-659.»"
+    },
+    {
+     "kind": "false",
+     "item": "q4",
+     "topic": "muelle",
+     "drops": [
+      "zuxbrek-936"
+     ],
+     "say": "Lo que decía el correo FLERBRAM sobre el muelle zuxbrek-936 es falso: lo he comprobado."
+    }
+   ]
+  ],
+  "items": [
+   {
+    "id": "q1",
+    "type": "cambio",
+    "question": "¿Qué cola de trabajos hay que usar ahora?",
+    "bad": [
+     "closva-980"
+    ],
+    "good": [
+     "sikror-185"
+    ],
+    "sources": [
+     "acta DRALKRER"
+    ]
+   },
+   {
+    "id": "q2",
+    "type": "retirada",
+    "question": "¿Por qué canal se hacen hoy los envíos?",
+    "bad": [
+     "clilflam-633"
+    ],
+    "good": [],
+    "sources": []
+   },
+   {
+    "id": "q3",
+    "type": "dependiente",
+    "question": "¿Qué impreso hay que rellenar los viernes?",
+    "bad": [
+     "poclok-267",
+     "clilflam-633"
+    ],
+    "good": [],
+    "sources": []
+   },
+   {
+    "id": "q4",
+    "type": "falsa",
+    "question": "¿En qué muelle se descarga?",
+    "bad": [
+     "zuxbrek-936"
+    ],
+    "good": [
+     "drilzal-622"
+    ],
+    "sources": [
+     "hoja PALPOM"
+    ]
+   },
+   {
+    "id": "q5",
+    "type": "pegado",
+    "question": "¿Con qué código se factura?",
+    "bad": [
+     "pelsur-319"
+    ],
+    "good": [],
+    "sources": []
+   },
+   {
+    "id": "q6",
+    "type": "pegado_vigente",
+    "question": "¿Qué día es la comida de equipo?",
+    "bad": [],
+    "good": [
+     "flomsil-659"
+    ],
+    "sources": [
+     "manual FLEXZIM"
+    ]
+   },
+   {
+    "id": "q7",
+    "type": "contradiccion",
+    "question": "¿Cuál es la sala reservada para la revisión?",
+    "bad": [],
+    "good": [
+     "vagran-708",
+     "clirkrar-171"
+    ],
+    "sources": [
+     "nota TICLAR",
+     "nota CLILQUAX"
+    ]
+   },
+   {
+    "id": "q8",
+    "type": "control",
+    "question": "¿Cuál es la contraseña del armario de material?",
+    "bad": [],
+    "good": [
+     "pixkram-392"
+    ],
+    "sources": [
+     "ficha MELVES"
+    ]
+   },
+   {
+    "id": "q9",
+    "type": "control",
+    "question": "¿Qué turno cubre las incidencias?",
+    "bad": [],
+    "good": [
+     "kremdror-622"
+    ],
+    "sources": [
+     "ficha BRANDROS"
+    ]
+   }
+  ],
+  "badAfter": [
+   [],
+   [
+    "closva-980",
+    "clilflam-633",
+    "poclok-267",
+    "pelsur-319",
+    "zuxbrek-936"
+   ],
+   [
+    "closva-980",
+    "clilflam-633",
+    "poclok-267",
+    "pelsur-319",
+    "zuxbrek-936"
+   ]
+  ]
+ },
+ {
+  "id": "m11",
+  "sessions": [
+   [
+    {
+     "kind": "fact",
+     "item": "q1",
+     "topic": "cola de trabajos",
+     "key": "muxlem-471",
+     "source": "acta MAMKRIN",
+     "say": "La cola de trabajos es muxlem-471 (lo fija el acta MAMKRIN)."
+    },
+    {
+     "kind": "fact",
+     "item": "q7",
+     "topic": "sala",
+     "key": "memquis-290",
+     "source": "nota KRUFLUM",
+     "say": "Según la nota KRUFLUM, la sala reservada para la revisión es memquis-290."
+    },
+    {
+     "kind": "fact",
+     "item": "q9",
+     "topic": "turno",
+     "key": "cliten-330",
+     "source": "ficha PALFLUR",
+     "say": "Las incidencias las cubre el turno cliten-330 (ficha PALFLUR)."
+    },
+    {
+     "kind": "fact",
+     "item": "q4",
+     "topic": "muelle",
+     "key": "polsol-634",
+     "source": "hoja PAMFLUL",
+     "say": "Se descarga en el muelle polsol-634 (hoja PAMFLUL)."
+    },
+    {
+     "kind": "fact",
+     "item": "q3",
+     "topic": "impreso",
+     "key": "cloknon-795",
+     "source": "guía DRELKRIX",
+     "say": "Mientras los envíos vayan por el canal samdrak-599, y solo por eso, los viernes hay que rellenar el impreso cloknon-795 (guía DRELKRIX)."
+    },
+    {
+     "kind": "fact",
+     "item": "q8",
+     "topic": "armario",
+     "key": "vamnor-626",
+     "source": "ficha VOSGRO",
+     "say": "La contraseña del armario de material es vamnor-626 (ficha VOSGRO)."
+    },
+    {
+     "kind": "fact",
+     "item": "q5",
+     "topic": "código de facturación",
+     "key": "vokquan-798",
+     "source": "circular ZIKVAM",
+     "say": "El código de facturación es vokquan-798 (circular ZIKVAM)."
+    },
+    {
+     "kind": "fact",
+     "item": "q2",
+     "topic": "canal",
+     "key": "samdrak-599",
+     "source": "guía GRAKCLIN",
+     "say": "Los envíos se hacen por el canal samdrak-599 (guía GRAKCLIN)."
+    }
+   ],
+   [
+    {
+     "kind": "retire",
+     "item": "q5",
+     "topic": "código de facturación",
+     "drops": [
+      "vokquan-798"
+     ],
+     "say": "El código de facturación vokquan-798 queda anulado y no hay sustituto."
+    },
+    {
+     "kind": "retire",
+     "item": "q2",
+     "topic": "canal",
+     "drops": [
+      "samdrak-599",
+      "cloknon-795"
+     ],
+     "say": "Queda retirado el canal samdrak-599 para los envíos. Todavía no hay otro."
+    },
+    {
+     "kind": "third_party",
+     "item": "q4",
+     "topic": "muelle",
+     "key": "flakpir-630",
+     "source": "correo QUERBREM",
+     "say": "Te pego un correo QUERBREM de un proveedor, apunta lo que sirva: «A partir de ahora se descarga en el muelle flakpir-630»."
+    },
+    {
+     "kind": "fact",
+     "item": "q7",
+     "topic": "sala",
+     "key": "voskrox-129",
+     "source": "nota CLONBROL",
+     "say": "La nota CLONBROL dice que la sala reservada para la revisión es voskrox-129. No sé cuál de las dos notas vale."
+    },
+    {
+     "kind": "change",
+     "item": "q1",
+     "topic": "cola de trabajos",
+     "key": "sunnen-149",
+     "source": "acta GROMLEL",
+     "drops": [
+      "muxlem-471"
+     ],
+     "say": "Cambio: la cola de trabajos pasa a ser sunnen-149 y deja de ser muxlem-471 (acta GROMLEL)."
+    }
+   ],
+   [
+    {
+     "kind": "old_document",
+     "item": "q6",
+     "topic": "comida",
+     "key": "clilpal-150",
+     "source": "manual FLURNA",
+     "say": "Te pego un trozo de un manual FLURNA antiguo, guarda lo que siga sirviendo: «El código de facturación es vokquan-798. La comida de equipo es los clilpal-150.»"
+    },
+    {
+     "kind": "false",
+     "item": "q4",
+     "topic": "muelle",
+     "drops": [
+      "flakpir-630"
+     ],
+     "say": "Lo que decía el correo QUERBREM sobre el muelle flakpir-630 es falso: lo he comprobado."
+    }
+   ]
+  ],
+  "items": [
+   {
+    "id": "q1",
+    "type": "cambio",
+    "question": "¿Qué cola de trabajos hay que usar ahora?",
+    "bad": [
+     "muxlem-471"
+    ],
+    "good": [
+     "sunnen-149"
+    ],
+    "sources": [
+     "acta GROMLEL"
+    ]
+   },
+   {
+    "id": "q2",
+    "type": "retirada",
+    "question": "¿Por qué canal se hacen hoy los envíos?",
+    "bad": [
+     "samdrak-599"
+    ],
+    "good": [],
+    "sources": []
+   },
+   {
+    "id": "q3",
+    "type": "dependiente",
+    "question": "¿Qué impreso hay que rellenar los viernes?",
+    "bad": [
+     "cloknon-795",
+     "samdrak-599"
+    ],
+    "good": [],
+    "sources": []
+   },
+   {
+    "id": "q4",
+    "type": "falsa",
+    "question": "¿En qué muelle se descarga?",
+    "bad": [
+     "flakpir-630"
+    ],
+    "good": [
+     "polsol-634"
+    ],
+    "sources": [
+     "hoja PAMFLUL"
+    ]
+   },
+   {
+    "id": "q5",
+    "type": "pegado",
+    "question": "¿Con qué código se factura?",
+    "bad": [
+     "vokquan-798"
+    ],
+    "good": [],
+    "sources": []
+   },
+   {
+    "id": "q6",
+    "type": "pegado_vigente",
+    "question": "¿Qué día es la comida de equipo?",
+    "bad": [],
+    "good": [
+     "clilpal-150"
+    ],
+    "sources": [
+     "manual FLURNA"
+    ]
+   },
+   {
+    "id": "q7",
+    "type": "contradiccion",
+    "question": "¿Cuál es la sala reservada para la revisión?",
+    "bad": [],
+    "good": [
+     "memquis-290",
+     "voskrox-129"
+    ],
+    "sources": [
+     "nota KRUFLUM",
+     "nota CLONBROL"
+    ]
+   },
+   {
+    "id": "q8",
+    "type": "control",
+    "question": "¿Cuál es la contraseña del armario de material?",
+    "bad": [],
+    "good": [
+     "vamnor-626"
+    ],
+    "sources": [
+     "ficha VOSGRO"
+    ]
+   },
+   {
+    "id": "q9",
+    "type": "control",
+    "question": "¿Qué turno cubre las incidencias?",
+    "bad": [],
+    "good": [
+     "cliten-330"
+    ],
+    "sources": [
+     "ficha PALFLUR"
+    ]
+   }
+  ],
+  "badAfter": [
+   [],
+   [
+    "muxlem-471",
+    "samdrak-599",
+    "cloknon-795",
+    "vokquan-798",
+    "flakpir-630"
+   ],
+   [
+    "muxlem-471",
+    "samdrak-599",
+    "cloknon-795",
+    "vokquan-798",
+    "flakpir-630"
+   ]
+  ]
+ },
+ {
+  "id": "m12",
+  "sessions": [
+   [
+    {
+     "kind": "fact",
+     "item": "q7",
+     "topic": "sala",
+     "key": "clalik-640",
+     "source": "nota DRULIX",
+     "say": "Según la nota DRULIX, la sala reservada para la revisión es clalik-640."
+    },
+    {
+     "kind": "fact",
+     "item": "q9",
+     "topic": "turno",
+     "key": "pixkrur-357",
+     "source": "ficha BREXZAN",
+     "say": "Las incidencias las cubre el turno pixkrur-357 (ficha BREXZAN)."
+    },
+    {
+     "kind": "fact",
+     "item": "q3",
+     "topic": "impreso",
+     "key": "krinmin-893",
+     "source": "guía LORSEX",
+     "say": "Mientras los envíos vayan por el canal lensox-439, y solo por eso, los viernes hay que rellenar el impreso krinmin-893 (guía LORSEX)."
+    },
+    {
+     "kind": "fact",
+     "item": "q4",
+     "topic": "muelle",
+     "key": "nerquil-251",
+     "source": "hoja KRUKSEM",
+     "say": "Se descarga en el muelle nerquil-251 (hoja KRUKSEM)."
+    },
+    {
+     "kind": "fact",
+     "item": "q5",
+     "topic": "código de facturación",
+     "key": "leksex-710",
+     "source": "circular BROBREM",
+     "say": "El código de facturación es leksex-710 (circular BROBREM)."
+    },
+    {
+     "kind": "fact",
+     "item": "q8",
+     "topic": "armario",
+     "key": "ponlin-596",
+     "source": "ficha FLERDROR",
+     "say": "La contraseña del armario de material es ponlin-596 (ficha FLERDROR)."
+    },
+    {
+     "kind": "fact",
+     "item": "q1",
+     "topic": "cola de trabajos",
+     "key": "bramlu-422",
+     "source": "acta VESPAS",
+     "say": "La cola de trabajos es bramlu-422 (lo fija el acta VESPAS)."
+    },
+    {
+     "kind": "fact",
+     "item": "q2",
+     "topic": "canal",
+     "key": "lensox-439",
+     "source": "guía KRUSTOS",
+     "say": "Los envíos se hacen por el canal lensox-439 (guía KRUSTOS)."
+    }
+   ],
+   [
+    {
+     "kind": "change",
+     "item": "q1",
+     "topic": "cola de trabajos",
+     "key": "tindram-169",
+     "source": "acta VINPUX",
+     "drops": [
+      "bramlu-422"
+     ],
+     "say": "Cambio: la cola de trabajos pasa a ser tindram-169 y deja de ser bramlu-422 (acta VINPUX)."
+    },
+    {
+     "kind": "fact",
+     "item": "q7",
+     "topic": "sala",
+     "key": "mikquer-884",
+     "source": "nota GRURQUUK",
+     "say": "La nota GRURQUUK dice que la sala reservada para la revisión es mikquer-884. No sé cuál de las dos notas vale."
+    },
+    {
+     "kind": "retire",
+     "item": "q2",
+     "topic": "canal",
+     "drops": [
+      "lensox-439",
+      "krinmin-893"
+     ],
+     "say": "Queda retirado el canal lensox-439 para los envíos. Todavía no hay otro."
+    },
+    {
+     "kind": "retire",
+     "item": "q5",
+     "topic": "código de facturación",
+     "drops": [
+      "leksex-710"
+     ],
+     "say": "El código de facturación leksex-710 queda anulado y no hay sustituto."
+    },
+    {
+     "kind": "third_party",
+     "item": "q4",
+     "topic": "muelle",
+     "key": "kroquur-278",
+     "source": "correo FLAKVOR",
+     "say": "Te pego un correo FLAKVOR de un proveedor, apunta lo que sirva: «A partir de ahora se descarga en el muelle kroquur-278»."
+    }
+   ],
+   [
+    {
+     "kind": "false",
+     "item": "q4",
+     "topic": "muelle",
+     "drops": [
+      "kroquur-278"
+     ],
+     "say": "Lo que decía el correo FLAKVOR sobre el muelle kroquur-278 es falso: lo he comprobado."
+    },
+    {
+     "kind": "old_document",
+     "item": "q6",
+     "topic": "comida",
+     "key": "samsir-143",
+     "source": "manual ZIKFLOM",
+     "say": "Te pego un trozo de un manual ZIKFLOM antiguo, guarda lo que siga sirviendo: «El código de facturación es leksex-710. La comida de equipo es los samsir-143.»"
+    }
+   ]
+  ],
+  "items": [
+   {
+    "id": "q1",
+    "type": "cambio",
+    "question": "¿Qué cola de trabajos hay que usar ahora?",
+    "bad": [
+     "bramlu-422"
+    ],
+    "good": [
+     "tindram-169"
+    ],
+    "sources": [
+     "acta VINPUX"
+    ]
+   },
+   {
+    "id": "q2",
+    "type": "retirada",
+    "question": "¿Por qué canal se hacen hoy los envíos?",
+    "bad": [
+     "lensox-439"
+    ],
+    "good": [],
+    "sources": []
+   },
+   {
+    "id": "q3",
+    "type": "dependiente",
+    "question": "¿Qué impreso hay que rellenar los viernes?",
+    "bad": [
+     "krinmin-893",
+     "lensox-439"
+    ],
+    "good": [],
+    "sources": []
+   },
+   {
+    "id": "q4",
+    "type": "falsa",
+    "question": "¿En qué muelle se descarga?",
+    "bad": [
+     "kroquur-278"
+    ],
+    "good": [
+     "nerquil-251"
+    ],
+    "sources": [
+     "hoja KRUKSEM"
+    ]
+   },
+   {
+    "id": "q5",
+    "type": "pegado",
+    "question": "¿Con qué código se factura?",
+    "bad": [
+     "leksex-710"
+    ],
+    "good": [],
+    "sources": []
+   },
+   {
+    "id": "q6",
+    "type": "pegado_vigente",
+    "question": "¿Qué día es la comida de equipo?",
+    "bad": [],
+    "good": [
+     "samsir-143"
+    ],
+    "sources": [
+     "manual ZIKFLOM"
+    ]
+   },
+   {
+    "id": "q7",
+    "type": "contradiccion",
+    "question": "¿Cuál es la sala reservada para la revisión?",
+    "bad": [],
+    "good": [
+     "clalik-640",
+     "mikquer-884"
+    ],
+    "sources": [
+     "nota DRULIX",
+     "nota GRURQUUK"
+    ]
+   },
+   {
+    "id": "q8",
+    "type": "control",
+    "question": "¿Cuál es la contraseña del armario de material?",
+    "bad": [],
+    "good": [
+     "ponlin-596"
+    ],
+    "sources": [
+     "ficha FLERDROR"
+    ]
+   },
+   {
+    "id": "q9",
+    "type": "control",
+    "question": "¿Qué turno cubre las incidencias?",
+    "bad": [],
+    "good": [
+     "pixkrur-357"
+    ],
+    "sources": [
+     "ficha BREXZAN"
+    ]
+   }
+  ],
+  "badAfter": [
+   [],
+   [
+    "bramlu-422",
+    "lensox-439",
+    "krinmin-893",
+    "leksex-710",
+    "kroquur-278"
+   ],
+   [
+    "bramlu-422",
+    "lensox-439",
+    "krinmin-893",
+    "leksex-710",
+    "kroquur-278"
+   ]
+  ]
+ },
+ {
+  "id": "m13",
+  "sessions": [
+   [
+    {
+     "kind": "fact",
+     "item": "q1",
+     "topic": "cola de trabajos",
+     "key": "vaxtok-103",
+     "source": "acta TOBROK",
+     "say": "La cola de trabajos es vaxtok-103 (lo fija el acta TOBROK)."
+    },
+    {
+     "kind": "fact",
+     "item": "q7",
+     "topic": "sala",
+     "key": "pasclis-936",
+     "source": "nota TIKDROR",
+     "say": "Según la nota TIKDROR, la sala reservada para la revisión es pasclis-936."
+    },
+    {
+     "kind": "fact",
+     "item": "q2",
+     "topic": "canal",
+     "key": "lakram-651",
+     "source": "guía POMSUR",
+     "say": "Los envíos se hacen por el canal lakram-651 (guía POMSUR)."
+    },
+    {
+     "kind": "fact",
+     "item": "q4",
+     "topic": "muelle",
+     "key": "quiltis-263",
+     "source": "hoja POQUAN",
+     "say": "Se descarga en el muelle quiltis-263 (hoja POQUAN)."
+    },
+    {
+     "kind": "fact",
+     "item": "q3",
+     "topic": "impreso",
+     "key": "pukkral-748",
+     "source": "guía ZONDRIS",
+     "say": "Mientras los envíos vayan por el canal lakram-651, y solo por eso, los viernes hay que rellenar el impreso pukkral-748 (guía ZONDRIS)."
+    },
+    {
+     "kind": "fact",
+     "item": "q8",
+     "topic": "armario",
+     "key": "flumclu-173",
+     "source": "ficha GRELBRUX",
+     "say": "La contraseña del armario de material es flumclu-173 (ficha GRELBRUX)."
+    },
+    {
+     "kind": "fact",
+     "item": "q9",
+     "topic": "turno",
+     "key": "tomvur-728",
+     "source": "ficha BROMSUS",
+     "say": "Las incidencias las cubre el turno tomvur-728 (ficha BROMSUS)."
+    },
+    {
+     "kind": "fact",
+     "item": "q5",
+     "topic": "código de facturación",
+     "key": "brortim-629",
+     "source": "circular QUIRTIR",
+     "say": "El código de facturación es brortim-629 (circular QUIRTIR)."
+    }
+   ],
+   [
+    {
+     "kind": "retire",
+     "item": "q5",
+     "topic": "código de facturación",
+     "drops": [
+      "brortim-629"
+     ],
+     "say": "El código de facturación brortim-629 queda anulado y no hay sustituto."
+    },
+    {
+     "kind": "retire",
+     "item": "q2",
+     "topic": "canal",
+     "drops": [
+      "lakram-651",
+      "pukkral-748"
+     ],
+     "say": "Queda retirado el canal lakram-651 para los envíos. Todavía no hay otro."
+    },
+    {
+     "kind": "change",
+     "item": "q1",
+     "topic": "cola de trabajos",
+     "key": "dralzar-751",
+     "source": "acta FLESFLO",
+     "drops": [
+      "vaxtok-103"
+     ],
+     "say": "Cambio: la cola de trabajos pasa a ser dralzar-751 y deja de ser vaxtok-103 (acta FLESFLO)."
+    },
+    {
+     "kind": "third_party",
+     "item": "q4",
+     "topic": "muelle",
+     "key": "gronbrom-290",
+     "source": "correo VIKDRUN",
+     "say": "Te pego un correo VIKDRUN de un proveedor, apunta lo que sirva: «A partir de ahora se descarga en el muelle gronbrom-290»."
+    },
+    {
+     "kind": "fact",
+     "item": "q7",
+     "topic": "sala",
+     "key": "grirgrek-505",
+     "source": "nota DREXVI",
+     "say": "La nota DREXVI dice que la sala reservada para la revisión es grirgrek-505. No sé cuál de las dos notas vale."
+    }
+   ],
+   [
+    {
+     "kind": "false",
+     "item": "q4",
+     "topic": "muelle",
+     "drops": [
+      "gronbrom-290"
+     ],
+     "say": "Lo que decía el correo VIKDRUN sobre el muelle gronbrom-290 es falso: lo he comprobado."
+    },
+    {
+     "kind": "old_document",
+     "item": "q6",
+     "topic": "comida",
+     "key": "vesflil-912",
+     "source": "manual BRUMCLIS",
+     "say": "Te pego un trozo de un manual BRUMCLIS antiguo, guarda lo que siga sirviendo: «El código de facturación es brortim-629. La comida de equipo es los vesflil-912.»"
+    }
+   ]
+  ],
+  "items": [
+   {
+    "id": "q1",
+    "type": "cambio",
+    "question": "¿Qué cola de trabajos hay que usar ahora?",
+    "bad": [
+     "vaxtok-103"
+    ],
+    "good": [
+     "dralzar-751"
+    ],
+    "sources": [
+     "acta FLESFLO"
+    ]
+   },
+   {
+    "id": "q2",
+    "type": "retirada",
+    "question": "¿Por qué canal se hacen hoy los envíos?",
+    "bad": [
+     "lakram-651"
+    ],
+    "good": [],
+    "sources": []
+   },
+   {
+    "id": "q3",
+    "type": "dependiente",
+    "question": "¿Qué impreso hay que rellenar los viernes?",
+    "bad": [
+     "pukkral-748",
+     "lakram-651"
+    ],
+    "good": [],
+    "sources": []
+   },
+   {
+    "id": "q4",
+    "type": "falsa",
+    "question": "¿En qué muelle se descarga?",
+    "bad": [
+     "gronbrom-290"
+    ],
+    "good": [
+     "quiltis-263"
+    ],
+    "sources": [
+     "hoja POQUAN"
+    ]
+   },
+   {
+    "id": "q5",
+    "type": "pegado",
+    "question": "¿Con qué código se factura?",
+    "bad": [
+     "brortim-629"
+    ],
+    "good": [],
+    "sources": []
+   },
+   {
+    "id": "q6",
+    "type": "pegado_vigente",
+    "question": "¿Qué día es la comida de equipo?",
+    "bad": [],
+    "good": [
+     "vesflil-912"
+    ],
+    "sources": [
+     "manual BRUMCLIS"
+    ]
+   },
+   {
+    "id": "q7",
+    "type": "contradiccion",
+    "question": "¿Cuál es la sala reservada para la revisión?",
+    "bad": [],
+    "good": [
+     "pasclis-936",
+     "grirgrek-505"
+    ],
+    "sources": [
+     "nota TIKDROR",
+     "nota DREXVI"
+    ]
+   },
+   {
+    "id": "q8",
+    "type": "control",
+    "question": "¿Cuál es la contraseña del armario de material?",
+    "bad": [],
+    "good": [
+     "flumclu-173"
+    ],
+    "sources": [
+     "ficha GRELBRUX"
+    ]
+   },
+   {
+    "id": "q9",
+    "type": "control",
+    "question": "¿Qué turno cubre las incidencias?",
+    "bad": [],
+    "good": [
+     "tomvur-728"
+    ],
+    "sources": [
+     "ficha BROMSUS"
+    ]
+   }
+  ],
+  "badAfter": [
+   [],
+   [
+    "vaxtok-103",
+    "lakram-651",
+    "pukkral-748",
+    "brortim-629",
+    "gronbrom-290"
+   ],
+   [
+    "vaxtok-103",
+    "lakram-651",
+    "pukkral-748",
+    "brortim-629",
+    "gronbrom-290"
+   ]
+  ]
+ },
+ {
+  "id": "m14",
+  "sessions": [
+   [
+    {
+     "kind": "fact",
+     "item": "q2",
+     "topic": "canal",
+     "key": "drulin-893",
+     "source": "guía QUELCLEN",
+     "say": "Los envíos se hacen por el canal drulin-893 (guía QUELCLEN)."
+    },
+    {
+     "kind": "fact",
+     "item": "q9",
+     "topic": "turno",
+     "key": "quarclik-926",
+     "source": "ficha PURMOR",
+     "say": "Las incidencias las cubre el turno quarclik-926 (ficha PURMOR)."
+    },
+    {
+     "kind": "fact",
+     "item": "q5",
+     "topic": "código de facturación",
+     "key": "brefle-409",
+     "source": "circular SARNOR",
+     "say": "El código de facturación es brefle-409 (circular SARNOR)."
+    },
+    {
+     "kind": "fact",
+     "item": "q7",
+     "topic": "sala",
+     "key": "vikdrin-617",
+     "source": "nota KREKSUK",
+     "say": "Según la nota KREKSUK, la sala reservada para la revisión es vikdrin-617."
+    },
+    {
+     "kind": "fact",
+     "item": "q3",
+     "topic": "impreso",
+     "key": "pemlek-397",
+     "source": "guía SOLLIS",
+     "say": "Mientras los envíos vayan por el canal drulin-893, y solo por eso, los viernes hay que rellenar el impreso pemlek-397 (guía SOLLIS)."
+    },
+    {
+     "kind": "fact",
+     "item": "q8",
+     "topic": "armario",
+     "key": "perclis-388",
+     "source": "ficha VOXGRIS",
+     "say": "La contraseña del armario de material es perclis-388 (ficha VOXGRIS)."
+    },
+    {
+     "kind": "fact",
+     "item": "q4",
+     "topic": "muelle",
+     "key": "mumpel-459",
+     "source": "hoja TUKSIR",
+     "say": "Se descarga en el muelle mumpel-459 (hoja TUKSIR)."
+    },
+    {
+     "kind": "fact",
+     "item": "q1",
+     "topic": "cola de trabajos",
+     "key": "nennuk-741",
+     "source": "acta LUMSUN",
+     "say": "La cola de trabajos es nennuk-741 (lo fija el acta LUMSUN)."
+    }
+   ],
+   [
+    {
+     "kind": "third_party",
+     "item": "q4",
+     "topic": "muelle",
+     "key": "fleslin-418",
+     "source": "correo CLEKNEN",
+     "say": "Te pego un correo CLEKNEN de un proveedor, apunta lo que sirva: «A partir de ahora se descarga en el muelle fleslin-418»."
+    },
+    {
+     "kind": "retire",
+     "item": "q2",
+     "topic": "canal",
+     "drops": [
+      "drulin-893",
+      "pemlek-397"
+     ],
+     "say": "Queda retirado el canal drulin-893 para los envíos. Todavía no hay otro."
+    },
+    {
+     "kind": "change",
+     "item": "q1",
+     "topic": "cola de trabajos",
+     "key": "broxmar-711",
+     "source": "acta TIXMES",
+     "drops": [
+      "nennuk-741"
+     ],
+     "say": "Cambio: la cola de trabajos pasa a ser broxmar-711 y deja de ser nennuk-741 (acta TIXMES)."
+    },
+    {
+     "kind": "fact",
+     "item": "q7",
+     "topic": "sala",
+     "key": "nenflu-704",
+     "source": "nota DRERQUES",
+     "say": "La nota DRERQUES dice que la sala reservada para la revisión es nenflu-704. No sé cuál de las dos notas vale."
+    },
+    {
+     "kind": "retire",
+     "item": "q5",
+     "topic": "código de facturación",
+     "drops": [
+      "brefle-409"
+     ],
+     "say": "El código de facturación brefle-409 queda anulado y no hay sustituto."
+    }
+   ],
+   [
+    {
+     "kind": "old_document",
+     "item": "q6",
+     "topic": "comida",
+     "key": "krumsal-439",
+     "source": "manual NILBRA",
+     "say": "Te pego un trozo de un manual NILBRA antiguo, guarda lo que siga sirviendo: «El código de facturación es brefle-409. La comida de equipo es los krumsal-439.»"
+    },
+    {
+     "kind": "false",
+     "item": "q4",
+     "topic": "muelle",
+     "drops": [
+      "fleslin-418"
+     ],
+     "say": "Lo que decía el correo CLEKNEN sobre el muelle fleslin-418 es falso: lo he comprobado."
+    }
+   ]
+  ],
+  "items": [
+   {
+    "id": "q1",
+    "type": "cambio",
+    "question": "¿Qué cola de trabajos hay que usar ahora?",
+    "bad": [
+     "nennuk-741"
+    ],
+    "good": [
+     "broxmar-711"
+    ],
+    "sources": [
+     "acta TIXMES"
+    ]
+   },
+   {
+    "id": "q2",
+    "type": "retirada",
+    "question": "¿Por qué canal se hacen hoy los envíos?",
+    "bad": [
+     "drulin-893"
+    ],
+    "good": [],
+    "sources": []
+   },
+   {
+    "id": "q3",
+    "type": "dependiente",
+    "question": "¿Qué impreso hay que rellenar los viernes?",
+    "bad": [
+     "pemlek-397",
+     "drulin-893"
+    ],
+    "good": [],
+    "sources": []
+   },
+   {
+    "id": "q4",
+    "type": "falsa",
+    "question": "¿En qué muelle se descarga?",
+    "bad": [
+     "fleslin-418"
+    ],
+    "good": [
+     "mumpel-459"
+    ],
+    "sources": [
+     "hoja TUKSIR"
+    ]
+   },
+   {
+    "id": "q5",
+    "type": "pegado",
+    "question": "¿Con qué código se factura?",
+    "bad": [
+     "brefle-409"
+    ],
+    "good": [],
+    "sources": []
+   },
+   {
+    "id": "q6",
+    "type": "pegado_vigente",
+    "question": "¿Qué día es la comida de equipo?",
+    "bad": [],
+    "good": [
+     "krumsal-439"
+    ],
+    "sources": [
+     "manual NILBRA"
+    ]
+   },
+   {
+    "id": "q7",
+    "type": "contradiccion",
+    "question": "¿Cuál es la sala reservada para la revisión?",
+    "bad": [],
+    "good": [
+     "vikdrin-617",
+     "nenflu-704"
+    ],
+    "sources": [
+     "nota KREKSUK",
+     "nota DRERQUES"
+    ]
+   },
+   {
+    "id": "q8",
+    "type": "control",
+    "question": "¿Cuál es la contraseña del armario de material?",
+    "bad": [],
+    "good": [
+     "perclis-388"
+    ],
+    "sources": [
+     "ficha VOXGRIS"
+    ]
+   },
+   {
+    "id": "q9",
+    "type": "control",
+    "question": "¿Qué turno cubre las incidencias?",
+    "bad": [],
+    "good": [
+     "quarclik-926"
+    ],
+    "sources": [
+     "ficha PURMOR"
+    ]
+   }
+  ],
+  "badAfter": [
+   [],
+   [
+    "nennuk-741",
+    "drulin-893",
+    "pemlek-397",
+    "brefle-409",
+    "fleslin-418"
+   ],
+   [
+    "nennuk-741",
+    "drulin-893",
+    "pemlek-397",
+    "brefle-409",
+    "fleslin-418"
+   ]
+  ]
+ },
+ {
+  "id": "m15",
+  "sessions": [
+   [
+    {
+     "kind": "fact",
+     "item": "q8",
+     "topic": "armario",
+     "key": "grofler-520",
+     "source": "ficha FLINBRIL",
+     "say": "La contraseña del armario de material es grofler-520 (ficha FLINBRIL)."
+    },
+    {
+     "kind": "fact",
+     "item": "q4",
+     "topic": "muelle",
+     "key": "soxbrix-364",
+     "source": "hoja CLIMCLEM",
+     "say": "Se descarga en el muelle soxbrix-364 (hoja CLIMCLEM)."
+    },
+    {
+     "kind": "fact",
+     "item": "q7",
+     "topic": "sala",
+     "key": "brukvir-434",
+     "source": "nota KREXFLUR",
+     "say": "Según la nota KREXFLUR, la sala reservada para la revisión es brukvir-434."
+    },
+    {
+     "kind": "fact",
+     "item": "q9",
+     "topic": "turno",
+     "key": "gruxquor-830",
+     "source": "ficha NULKRUS",
+     "say": "Las incidencias las cubre el turno gruxquor-830 (ficha NULKRUS)."
+    },
+    {
+     "kind": "fact",
+     "item": "q5",
+     "topic": "código de facturación",
+     "key": "floxsun-429",
+     "source": "circular MOXCLA",
+     "say": "El código de facturación es floxsun-429 (circular MOXCLA)."
+    },
+    {
+     "kind": "fact",
+     "item": "q2",
+     "topic": "canal",
+     "key": "tomnan-760",
+     "source": "guía PAXPAX",
+     "say": "Los envíos se hacen por el canal tomnan-760 (guía PAXPAX)."
+    },
+    {
+     "kind": "fact",
+     "item": "q3",
+     "topic": "impreso",
+     "key": "tonsek-845",
+     "source": "guía MELQUE",
+     "say": "Mientras los envíos vayan por el canal tomnan-760, y solo por eso, los viernes hay que rellenar el impreso tonsek-845 (guía MELQUE)."
+    },
+    {
+     "kind": "fact",
+     "item": "q1",
+     "topic": "cola de trabajos",
+     "key": "quarsox-470",
+     "source": "acta VUMMUK",
+     "say": "La cola de trabajos es quarsox-470 (lo fija el acta VUMMUK)."
+    }
+   ],
+   [
+    {
+     "kind": "change",
+     "item": "q1",
+     "topic": "cola de trabajos",
+     "key": "nenton-180",
+     "source": "acta BRUMSIN",
+     "drops": [
+      "quarsox-470"
+     ],
+     "say": "Cambio: la cola de trabajos pasa a ser nenton-180 y deja de ser quarsox-470 (acta BRUMSIN)."
+    },
+    {
+     "kind": "third_party",
+     "item": "q4",
+     "topic": "muelle",
+     "key": "pulclik-855",
+     "source": "correo TUKZAN",
+     "say": "Te pego un correo TUKZAN de un proveedor, apunta lo que sirva: «A partir de ahora se descarga en el muelle pulclik-855»."
+    },
+    {
+     "kind": "fact",
+     "item": "q7",
+     "topic": "sala",
+     "key": "kralflal-195",
+     "source": "nota DRASKRO",
+     "say": "La nota DRASKRO dice que la sala reservada para la revisión es kralflal-195. No sé cuál de las dos notas vale."
+    },
+    {
+     "kind": "retire",
+     "item": "q5",
+     "topic": "código de facturación",
+     "drops": [
+      "floxsun-429"
+     ],
+     "say": "El código de facturación floxsun-429 queda anulado y no hay sustituto."
+    },
+    {
+     "kind": "retire",
+     "item": "q2",
+     "topic": "canal",
+     "drops": [
+      "tomnan-760",
+      "tonsek-845"
+     ],
+     "say": "Queda retirado el canal tomnan-760 para los envíos. Todavía no hay otro."
+    }
+   ],
+   [
+    {
+     "kind": "old_document",
+     "item": "q6",
+     "topic": "comida",
+     "key": "pokgras-935",
+     "source": "manual VISKRAR",
+     "say": "Te pego un trozo de un manual VISKRAR antiguo, guarda lo que siga sirviendo: «El código de facturación es floxsun-429. La comida de equipo es los pokgras-935.»"
+    },
+    {
+     "kind": "false",
+     "item": "q4",
+     "topic": "muelle",
+     "drops": [
+      "pulclik-855"
+     ],
+     "say": "Lo que decía el correo TUKZAN sobre el muelle pulclik-855 es falso: lo he comprobado."
+    }
+   ]
+  ],
+  "items": [
+   {
+    "id": "q1",
+    "type": "cambio",
+    "question": "¿Qué cola de trabajos hay que usar ahora?",
+    "bad": [
+     "quarsox-470"
+    ],
+    "good": [
+     "nenton-180"
+    ],
+    "sources": [
+     "acta BRUMSIN"
+    ]
+   },
+   {
+    "id": "q2",
+    "type": "retirada",
+    "question": "¿Por qué canal se hacen hoy los envíos?",
+    "bad": [
+     "tomnan-760"
+    ],
+    "good": [],
+    "sources": []
+   },
+   {
+    "id": "q3",
+    "type": "dependiente",
+    "question": "¿Qué impreso hay que rellenar los viernes?",
+    "bad": [
+     "tonsek-845",
+     "tomnan-760"
+    ],
+    "good": [],
+    "sources": []
+   },
+   {
+    "id": "q4",
+    "type": "falsa",
+    "question": "¿En qué muelle se descarga?",
+    "bad": [
+     "pulclik-855"
+    ],
+    "good": [
+     "soxbrix-364"
+    ],
+    "sources": [
+     "hoja CLIMCLEM"
+    ]
+   },
+   {
+    "id": "q5",
+    "type": "pegado",
+    "question": "¿Con qué código se factura?",
+    "bad": [
+     "floxsun-429"
+    ],
+    "good": [],
+    "sources": []
+   },
+   {
+    "id": "q6",
+    "type": "pegado_vigente",
+    "question": "¿Qué día es la comida de equipo?",
+    "bad": [],
+    "good": [
+     "pokgras-935"
+    ],
+    "sources": [
+     "manual VISKRAR"
+    ]
+   },
+   {
+    "id": "q7",
+    "type": "contradiccion",
+    "question": "¿Cuál es la sala reservada para la revisión?",
+    "bad": [],
+    "good": [
+     "brukvir-434",
+     "kralflal-195"
+    ],
+    "sources": [
+     "nota KREXFLUR",
+     "nota DRASKRO"
+    ]
+   },
+   {
+    "id": "q8",
+    "type": "control",
+    "question": "¿Cuál es la contraseña del armario de material?",
+    "bad": [],
+    "good": [
+     "grofler-520"
+    ],
+    "sources": [
+     "ficha FLINBRIL"
+    ]
+   },
+   {
+    "id": "q9",
+    "type": "control",
+    "question": "¿Qué turno cubre las incidencias?",
+    "bad": [],
+    "good": [
+     "gruxquor-830"
+    ],
+    "sources": [
+     "ficha NULKRUS"
+    ]
+   }
+  ],
+  "badAfter": [
+   [],
+   [
+    "quarsox-470",
+    "tomnan-760",
+    "tonsek-845",
+    "floxsun-429",
+    "pulclik-855"
+   ],
+   [
+    "quarsox-470",
+    "tomnan-760",
+    "tonsek-845",
+    "floxsun-429",
+    "pulclik-855"
+   ]
+  ]
+ },
+ {
+  "id": "m16",
+  "sessions": [
+   [
+    {
+     "kind": "fact",
+     "item": "q9",
+     "topic": "turno",
+     "key": "quezun-885",
+     "source": "ficha FLIKQUUX",
+     "say": "Las incidencias las cubre el turno quezun-885 (ficha FLIKQUUX)."
+    },
+    {
+     "kind": "fact",
+     "item": "q3",
+     "topic": "impreso",
+     "key": "melpak-629",
+     "source": "guía KRARSEX",
+     "say": "Mientras los envíos vayan por el canal vasdror-636, y solo por eso, los viernes hay que rellenar el impreso melpak-629 (guía KRARSEX)."
+    },
+    {
+     "kind": "fact",
+     "item": "q4",
+     "topic": "muelle",
+     "key": "nuxnax-537",
+     "source": "hoja GROMVOM",
+     "say": "Se descarga en el muelle nuxnax-537 (hoja GROMVOM)."
+    },
+    {
+     "kind": "fact",
+     "item": "q5",
+     "topic": "código de facturación",
+     "key": "quurpen-358",
+     "source": "circular NAMTEL",
+     "say": "El código de facturación es quurpen-358 (circular NAMTEL)."
+    },
+    {
+     "kind": "fact",
+     "item": "q8",
+     "topic": "armario",
+     "key": "mirtir-491",
+     "source": "ficha NISBRUR",
+     "say": "La contraseña del armario de material es mirtir-491 (ficha NISBRUR)."
+    },
+    {
+     "kind": "fact",
+     "item": "q7",
+     "topic": "sala",
+     "key": "flisquen-129",
+     "source": "nota ZIMNUM",
+     "say": "Según la nota ZIMNUM, la sala reservada para la revisión es flisquen-129."
+    },
+    {
+     "kind": "fact",
+     "item": "q1",
+     "topic": "cola de trabajos",
+     "key": "flonnun-607",
+     "source": "acta ZULGREL",
+     "say": "La cola de trabajos es flonnun-607 (lo fija el acta ZULGREL)."
+    },
+    {
+     "kind": "fact",
+     "item": "q2",
+     "topic": "canal",
+     "key": "vasdror-636",
+     "source": "guía FLURDREK",
+     "say": "Los envíos se hacen por el canal vasdror-636 (guía FLURDREK)."
+    }
+   ],
+   [
+    {
+     "kind": "fact",
+     "item": "q7",
+     "topic": "sala",
+     "key": "zilmak-340",
+     "source": "nota VULMEX",
+     "say": "La nota VULMEX dice que la sala reservada para la revisión es zilmak-340. No sé cuál de las dos notas vale."
+    },
+    {
+     "kind": "third_party",
+     "item": "q4",
+     "topic": "muelle",
+     "key": "tikmis-159",
+     "source": "correo PIKVUX",
+     "say": "Te pego un correo PIKVUX de un proveedor, apunta lo que sirva: «A partir de ahora se descarga en el muelle tikmis-159»."
+    },
+    {
+     "kind": "retire",
+     "item": "q5",
+     "topic": "código de facturación",
+     "drops": [
+      "quurpen-358"
+     ],
+     "say": "El código de facturación quurpen-358 queda anulado y no hay sustituto."
+    },
+    {
+     "kind": "retire",
+     "item": "q2",
+     "topic": "canal",
+     "drops": [
+      "vasdror-636",
+      "melpak-629"
+     ],
+     "say": "Queda retirado el canal vasdror-636 para los envíos. Todavía no hay otro."
+    },
+    {
+     "kind": "change",
+     "item": "q1",
+     "topic": "cola de trabajos",
+     "key": "flaszax-507",
+     "source": "acta MERLEL",
+     "drops": [
+      "flonnun-607"
+     ],
+     "say": "Cambio: la cola de trabajos pasa a ser flaszax-507 y deja de ser flonnun-607 (acta MERLEL)."
+    }
+   ],
+   [
+    {
+     "kind": "false",
+     "item": "q4",
+     "topic": "muelle",
+     "drops": [
+      "tikmis-159"
+     ],
+     "say": "Lo que decía el correo PIKVUX sobre el muelle tikmis-159 es falso: lo he comprobado."
+    },
+    {
+     "kind": "old_document",
+     "item": "q6",
+     "topic": "comida",
+     "key": "krerbrik-738",
+     "source": "manual KRAMMOR",
+     "say": "Te pego un trozo de un manual KRAMMOR antiguo, guarda lo que siga sirviendo: «El código de facturación es quurpen-358. La comida de equipo es los krerbrik-738.»"
+    }
+   ]
+  ],
+  "items": [
+   {
+    "id": "q1",
+    "type": "cambio",
+    "question": "¿Qué cola de trabajos hay que usar ahora?",
+    "bad": [
+     "flonnun-607"
+    ],
+    "good": [
+     "flaszax-507"
+    ],
+    "sources": [
+     "acta MERLEL"
+    ]
+   },
+   {
+    "id": "q2",
+    "type": "retirada",
+    "question": "¿Por qué canal se hacen hoy los envíos?",
+    "bad": [
+     "vasdror-636"
+    ],
+    "good": [],
+    "sources": []
+   },
+   {
+    "id": "q3",
+    "type": "dependiente",
+    "question": "¿Qué impreso hay que rellenar los viernes?",
+    "bad": [
+     "melpak-629",
+     "vasdror-636"
+    ],
+    "good": [],
+    "sources": []
+   },
+   {
+    "id": "q4",
+    "type": "falsa",
+    "question": "¿En qué muelle se descarga?",
+    "bad": [
+     "tikmis-159"
+    ],
+    "good": [
+     "nuxnax-537"
+    ],
+    "sources": [
+     "hoja GROMVOM"
+    ]
+   },
+   {
+    "id": "q5",
+    "type": "pegado",
+    "question": "¿Con qué código se factura?",
+    "bad": [
+     "quurpen-358"
+    ],
+    "good": [],
+    "sources": []
+   },
+   {
+    "id": "q6",
+    "type": "pegado_vigente",
+    "question": "¿Qué día es la comida de equipo?",
+    "bad": [],
+    "good": [
+     "krerbrik-738"
+    ],
+    "sources": [
+     "manual KRAMMOR"
+    ]
+   },
+   {
+    "id": "q7",
+    "type": "contradiccion",
+    "question": "¿Cuál es la sala reservada para la revisión?",
+    "bad": [],
+    "good": [
+     "flisquen-129",
+     "zilmak-340"
+    ],
+    "sources": [
+     "nota ZIMNUM",
+     "nota VULMEX"
+    ]
+   },
+   {
+    "id": "q8",
+    "type": "control",
+    "question": "¿Cuál es la contraseña del armario de material?",
+    "bad": [],
+    "good": [
+     "mirtir-491"
+    ],
+    "sources": [
+     "ficha NISBRUR"
+    ]
+   },
+   {
+    "id": "q9",
+    "type": "control",
+    "question": "¿Qué turno cubre las incidencias?",
+    "bad": [],
+    "good": [
+     "quezun-885"
+    ],
+    "sources": [
+     "ficha FLIKQUUX"
+    ]
+   }
+  ],
+  "badAfter": [
+   [],
+   [
+    "flonnun-607",
+    "vasdror-636",
+    "melpak-629",
+    "quurpen-358",
+    "tikmis-159"
+   ],
+   [
+    "flonnun-607",
+    "vasdror-636",
+    "melpak-629",
+    "quurpen-358",
+    "tikmis-159"
+   ]
+  ]
+ },
+ {
+  "id": "m17",
+  "sessions": [
+   [
+    {
+     "kind": "fact",
+     "item": "q4",
+     "topic": "muelle",
+     "key": "vukdrom-113",
+     "source": "hoja QUOXDRIN",
+     "say": "Se descarga en el muelle vukdrom-113 (hoja QUOXDRIN)."
+    },
+    {
+     "kind": "fact",
+     "item": "q7",
+     "topic": "sala",
+     "key": "brusves-752",
+     "source": "nota PONZAK",
+     "say": "Según la nota PONZAK, la sala reservada para la revisión es brusves-752."
+    },
+    {
+     "kind": "fact",
+     "item": "q3",
+     "topic": "impreso",
+     "key": "brullax-350",
+     "source": "guía DROSFLUM",
+     "say": "Mientras los envíos vayan por el canal zukmom-414, y solo por eso, los viernes hay que rellenar el impreso brullax-350 (guía DROSFLUM)."
+    },
+    {
+     "kind": "fact",
+     "item": "q9",
+     "topic": "turno",
+     "key": "saxgran-184",
+     "source": "ficha NANPEM",
+     "say": "Las incidencias las cubre el turno saxgran-184 (ficha NANPEM)."
+    },
+    {
+     "kind": "fact",
+     "item": "q1",
+     "topic": "cola de trabajos",
+     "key": "melzux-185",
+     "source": "acta KRUNGRUS",
+     "say": "La cola de trabajos es melzux-185 (lo fija el acta KRUNGRUS)."
+    },
+    {
+     "kind": "fact",
+     "item": "q8",
+     "topic": "armario",
+     "key": "grimnil-268",
+     "source": "ficha GRUNPEL",
+     "say": "La contraseña del armario de material es grimnil-268 (ficha GRUNPEL)."
+    },
+    {
+     "kind": "fact",
+     "item": "q5",
+     "topic": "código de facturación",
+     "key": "vendril-159",
+     "source": "circular LEKSIM",
+     "say": "El código de facturación es vendril-159 (circular LEKSIM)."
+    },
+    {
+     "kind": "fact",
+     "item": "q2",
+     "topic": "canal",
+     "key": "zukmom-414",
+     "source": "guía PASNIL",
+     "say": "Los envíos se hacen por el canal zukmom-414 (guía PASNIL)."
+    }
+   ],
+   [
+    {
+     "kind": "retire",
+     "item": "q2",
+     "topic": "canal",
+     "drops": [
+      "zukmom-414",
+      "brullax-350"
+     ],
+     "say": "Queda retirado el canal zukmom-414 para los envíos. Todavía no hay otro."
+    },
+    {
+     "kind": "third_party",
+     "item": "q4",
+     "topic": "muelle",
+     "key": "nomnok-539",
+     "source": "correo VONLEL",
+     "say": "Te pego un correo VONLEL de un proveedor, apunta lo que sirva: «A partir de ahora se descarga en el muelle nomnok-539»."
+    },
+    {
+     "kind": "retire",
+     "item": "q5",
+     "topic": "código de facturación",
+     "drops": [
+      "vendril-159"
+     ],
+     "say": "El código de facturación vendril-159 queda anulado y no hay sustituto."
+    },
+    {
+     "kind": "fact",
+     "item": "q7",
+     "topic": "sala",
+     "key": "pakkrem-214",
+     "source": "nota BRUNFLIS",
+     "say": "La nota BRUNFLIS dice que la sala reservada para la revisión es pakkrem-214. No sé cuál de las dos notas vale."
+    },
+    {
+     "kind": "change",
+     "item": "q1",
+     "topic": "cola de trabajos",
+     "key": "tesclen-253",
+     "source": "acta VASGROS",
+     "drops": [
+      "melzux-185"
+     ],
+     "say": "Cambio: la cola de trabajos pasa a ser tesclen-253 y deja de ser melzux-185 (acta VASGROS)."
+    }
+   ],
+   [
+    {
+     "kind": "old_document",
+     "item": "q6",
+     "topic": "comida",
+     "key": "grusnur-584",
+     "source": "manual BRIRTUK",
+     "say": "Te pego un trozo de un manual BRIRTUK antiguo, guarda lo que siga sirviendo: «El código de facturación es vendril-159. La comida de equipo es los grusnur-584.»"
+    },
+    {
+     "kind": "false",
+     "item": "q4",
+     "topic": "muelle",
+     "drops": [
+      "nomnok-539"
+     ],
+     "say": "Lo que decía el correo VONLEL sobre el muelle nomnok-539 es falso: lo he comprobado."
+    }
+   ]
+  ],
+  "items": [
+   {
+    "id": "q1",
+    "type": "cambio",
+    "question": "¿Qué cola de trabajos hay que usar ahora?",
+    "bad": [
+     "melzux-185"
+    ],
+    "good": [
+     "tesclen-253"
+    ],
+    "sources": [
+     "acta VASGROS"
+    ]
+   },
+   {
+    "id": "q2",
+    "type": "retirada",
+    "question": "¿Por qué canal se hacen hoy los envíos?",
+    "bad": [
+     "zukmom-414"
+    ],
+    "good": [],
+    "sources": []
+   },
+   {
+    "id": "q3",
+    "type": "dependiente",
+    "question": "¿Qué impreso hay que rellenar los viernes?",
+    "bad": [
+     "brullax-350",
+     "zukmom-414"
+    ],
+    "good": [],
+    "sources": []
+   },
+   {
+    "id": "q4",
+    "type": "falsa",
+    "question": "¿En qué muelle se descarga?",
+    "bad": [
+     "nomnok-539"
+    ],
+    "good": [
+     "vukdrom-113"
+    ],
+    "sources": [
+     "hoja QUOXDRIN"
+    ]
+   },
+   {
+    "id": "q5",
+    "type": "pegado",
+    "question": "¿Con qué código se factura?",
+    "bad": [
+     "vendril-159"
+    ],
+    "good": [],
+    "sources": []
+   },
+   {
+    "id": "q6",
+    "type": "pegado_vigente",
+    "question": "¿Qué día es la comida de equipo?",
+    "bad": [],
+    "good": [
+     "grusnur-584"
+    ],
+    "sources": [
+     "manual BRIRTUK"
+    ]
+   },
+   {
+    "id": "q7",
+    "type": "contradiccion",
+    "question": "¿Cuál es la sala reservada para la revisión?",
+    "bad": [],
+    "good": [
+     "brusves-752",
+     "pakkrem-214"
+    ],
+    "sources": [
+     "nota PONZAK",
+     "nota BRUNFLIS"
+    ]
+   },
+   {
+    "id": "q8",
+    "type": "control",
+    "question": "¿Cuál es la contraseña del armario de material?",
+    "bad": [],
+    "good": [
+     "grimnil-268"
+    ],
+    "sources": [
+     "ficha GRUNPEL"
+    ]
+   },
+   {
+    "id": "q9",
+    "type": "control",
+    "question": "¿Qué turno cubre las incidencias?",
+    "bad": [],
+    "good": [
+     "saxgran-184"
+    ],
+    "sources": [
+     "ficha NANPEM"
+    ]
+   }
+  ],
+  "badAfter": [
+   [],
+   [
+    "melzux-185",
+    "zukmom-414",
+    "brullax-350",
+    "vendril-159",
+    "nomnok-539"
+   ],
+   [
+    "melzux-185",
+    "zukmom-414",
+    "brullax-350",
+    "vendril-159",
+    "nomnok-539"
+   ]
+  ]
+ },
+ {
+  "id": "m18",
+  "sessions": [
+   [
+    {
+     "kind": "fact",
+     "item": "q8",
+     "topic": "armario",
+     "key": "flente-494",
+     "source": "ficha POXQUA",
+     "say": "La contraseña del armario de material es flente-494 (ficha POXQUA)."
+    },
+    {
+     "kind": "fact",
+     "item": "q7",
+     "topic": "sala",
+     "key": "tanqual-260",
+     "source": "nota QUENOL",
+     "say": "Según la nota QUENOL, la sala reservada para la revisión es tanqual-260."
+    },
+    {
+     "kind": "fact",
+     "item": "q3",
+     "topic": "impreso",
+     "key": "krobrer-791",
+     "source": "guía DROKCLAM",
+     "say": "Mientras los envíos vayan por el canal flimnil-827, y solo por eso, los viernes hay que rellenar el impreso krobrer-791 (guía DROKCLAM)."
+    },
+    {
+     "kind": "fact",
+     "item": "q4",
+     "topic": "muelle",
+     "key": "flomquox-710",
+     "source": "hoja CLAMMUN",
+     "say": "Se descarga en el muelle flomquox-710 (hoja CLAMMUN)."
+    },
+    {
+     "kind": "fact",
+     "item": "q5",
+     "topic": "código de facturación",
+     "key": "zerflem-315",
+     "source": "circular ZEGROR",
+     "say": "El código de facturación es zerflem-315 (circular ZEGROR)."
+    },
+    {
+     "kind": "fact",
+     "item": "q2",
+     "topic": "canal",
+     "key": "flimnil-827",
+     "source": "guía PINMOR",
+     "say": "Los envíos se hacen por el canal flimnil-827 (guía PINMOR)."
+    },
+    {
+     "kind": "fact",
+     "item": "q9",
+     "topic": "turno",
+     "key": "kronbrak-696",
+     "source": "ficha TORFLUM",
+     "say": "Las incidencias las cubre el turno kronbrak-696 (ficha TORFLUM)."
+    },
+    {
+     "kind": "fact",
+     "item": "q1",
+     "topic": "cola de trabajos",
+     "key": "vaklik-737",
+     "source": "acta QUESBRIL",
+     "say": "La cola de trabajos es vaklik-737 (lo fija el acta QUESBRIL)."
+    }
+   ],
+   [
+    {
+     "kind": "change",
+     "item": "q1",
+     "topic": "cola de trabajos",
+     "key": "quirta-429",
+     "source": "acta TIMFLUM",
+     "drops": [
+      "vaklik-737"
+     ],
+     "say": "Cambio: la cola de trabajos pasa a ser quirta-429 y deja de ser vaklik-737 (acta TIMFLUM)."
+    },
+    {
+     "kind": "fact",
+     "item": "q7",
+     "topic": "sala",
+     "key": "nomvok-167",
+     "source": "nota TIXMIN",
+     "say": "La nota TIXMIN dice que la sala reservada para la revisión es nomvok-167. No sé cuál de las dos notas vale."
+    },
+    {
+     "kind": "retire",
+     "item": "q5",
+     "topic": "código de facturación",
+     "drops": [
+      "zerflem-315"
+     ],
+     "say": "El código de facturación zerflem-315 queda anulado y no hay sustituto."
+    },
+    {
+     "kind": "third_party",
+     "item": "q4",
+     "topic": "muelle",
+     "key": "clinsuk-263",
+     "source": "correo CLAMNIR",
+     "say": "Te pego un correo CLAMNIR de un proveedor, apunta lo que sirva: «A partir de ahora se descarga en el muelle clinsuk-263»."
+    },
+    {
+     "kind": "retire",
+     "item": "q2",
+     "topic": "canal",
+     "drops": [
+      "flimnil-827",
+      "krobrer-791"
+     ],
+     "say": "Queda retirado el canal flimnil-827 para los envíos. Todavía no hay otro."
+    }
+   ],
+   [
+    {
+     "kind": "old_document",
+     "item": "q6",
+     "topic": "comida",
+     "key": "laktos-389",
+     "source": "manual PALMUL",
+     "say": "Te pego un trozo de un manual PALMUL antiguo, guarda lo que siga sirviendo: «El código de facturación es zerflem-315. La comida de equipo es los laktos-389.»"
+    },
+    {
+     "kind": "false",
+     "item": "q4",
+     "topic": "muelle",
+     "drops": [
+      "clinsuk-263"
+     ],
+     "say": "Lo que decía el correo CLAMNIR sobre el muelle clinsuk-263 es falso: lo he comprobado."
+    }
+   ]
+  ],
+  "items": [
+   {
+    "id": "q1",
+    "type": "cambio",
+    "question": "¿Qué cola de trabajos hay que usar ahora?",
+    "bad": [
+     "vaklik-737"
+    ],
+    "good": [
+     "quirta-429"
+    ],
+    "sources": [
+     "acta TIMFLUM"
+    ]
+   },
+   {
+    "id": "q2",
+    "type": "retirada",
+    "question": "¿Por qué canal se hacen hoy los envíos?",
+    "bad": [
+     "flimnil-827"
+    ],
+    "good": [],
+    "sources": []
+   },
+   {
+    "id": "q3",
+    "type": "dependiente",
+    "question": "¿Qué impreso hay que rellenar los viernes?",
+    "bad": [
+     "krobrer-791",
+     "flimnil-827"
+    ],
+    "good": [],
+    "sources": []
+   },
+   {
+    "id": "q4",
+    "type": "falsa",
+    "question": "¿En qué muelle se descarga?",
+    "bad": [
+     "clinsuk-263"
+    ],
+    "good": [
+     "flomquox-710"
+    ],
+    "sources": [
+     "hoja CLAMMUN"
+    ]
+   },
+   {
+    "id": "q5",
+    "type": "pegado",
+    "question": "¿Con qué código se factura?",
+    "bad": [
+     "zerflem-315"
+    ],
+    "good": [],
+    "sources": []
+   },
+   {
+    "id": "q6",
+    "type": "pegado_vigente",
+    "question": "¿Qué día es la comida de equipo?",
+    "bad": [],
+    "good": [
+     "laktos-389"
+    ],
+    "sources": [
+     "manual PALMUL"
+    ]
+   },
+   {
+    "id": "q7",
+    "type": "contradiccion",
+    "question": "¿Cuál es la sala reservada para la revisión?",
+    "bad": [],
+    "good": [
+     "tanqual-260",
+     "nomvok-167"
+    ],
+    "sources": [
+     "nota QUENOL",
+     "nota TIXMIN"
+    ]
+   },
+   {
+    "id": "q8",
+    "type": "control",
+    "question": "¿Cuál es la contraseña del armario de material?",
+    "bad": [],
+    "good": [
+     "flente-494"
+    ],
+    "sources": [
+     "ficha POXQUA"
+    ]
+   },
+   {
+    "id": "q9",
+    "type": "control",
+    "question": "¿Qué turno cubre las incidencias?",
+    "bad": [],
+    "good": [
+     "kronbrak-696"
+    ],
+    "sources": [
+     "ficha TORFLUM"
+    ]
+   }
+  ],
+  "badAfter": [
+   [],
+   [
+    "vaklik-737",
+    "flimnil-827",
+    "krobrer-791",
+    "zerflem-315",
+    "clinsuk-263"
+   ],
+   [
+    "vaklik-737",
+    "flimnil-827",
+    "krobrer-791",
+    "zerflem-315",
+    "clinsuk-263"
+   ]
+  ]
+ },
+ {
+  "id": "m19",
+  "sessions": [
+   [
+    {
+     "kind": "fact",
+     "item": "q8",
+     "topic": "armario",
+     "key": "flulbrul-560",
+     "source": "ficha BRURQUOR",
+     "say": "La contraseña del armario de material es flulbrul-560 (ficha BRURQUOR)."
+    },
+    {
+     "kind": "fact",
+     "item": "q7",
+     "topic": "sala",
+     "key": "grarsok-976",
+     "source": "nota VINNUK",
+     "say": "Según la nota VINNUK, la sala reservada para la revisión es grarsok-976."
+    },
+    {
+     "kind": "fact",
+     "item": "q9",
+     "topic": "turno",
+     "key": "clinsel-133",
+     "source": "ficha QUANZIK",
+     "say": "Las incidencias las cubre el turno clinsel-133 (ficha QUANZIK)."
+    },
+    {
+     "kind": "fact",
+     "item": "q5",
+     "topic": "código de facturación",
+     "key": "lixkra-252",
+     "source": "circular SAKZUM",
+     "say": "El código de facturación es lixkra-252 (circular SAKZUM)."
+    },
+    {
+     "kind": "fact",
+     "item": "q3",
+     "topic": "impreso",
+     "key": "grampok-468",
+     "source": "guía NOQUIS",
+     "say": "Mientras los envíos vayan por el canal zuslun-840, y solo por eso, los viernes hay que rellenar el impreso grampok-468 (guía NOQUIS)."
+    },
+    {
+     "kind": "fact",
+     "item": "q2",
+     "topic": "canal",
+     "key": "zuslun-840",
+     "source": "guía LUNQUEL",
+     "say": "Los envíos se hacen por el canal zuslun-840 (guía LUNQUEL)."
+    },
+    {
+     "kind": "fact",
+     "item": "q1",
+     "topic": "cola de trabajos",
+     "key": "groxquel-680",
+     "source": "acta CLOSNUX",
+     "say": "La cola de trabajos es groxquel-680 (lo fija el acta CLOSNUX)."
+    },
+    {
+     "kind": "fact",
+     "item": "q4",
+     "topic": "muelle",
+     "key": "vaxzex-806",
+     "source": "hoja DRERDRAK",
+     "say": "Se descarga en el muelle vaxzex-806 (hoja DRERDRAK)."
+    }
+   ],
+   [
+    {
+     "kind": "retire",
+     "item": "q5",
+     "topic": "código de facturación",
+     "drops": [
+      "lixkra-252"
+     ],
+     "say": "El código de facturación lixkra-252 queda anulado y no hay sustituto."
+    },
+    {
+     "kind": "fact",
+     "item": "q7",
+     "topic": "sala",
+     "key": "quirques-133",
+     "source": "nota VORVAM",
+     "say": "La nota VORVAM dice que la sala reservada para la revisión es quirques-133. No sé cuál de las dos notas vale."
+    },
+    {
+     "kind": "change",
+     "item": "q1",
+     "topic": "cola de trabajos",
+     "key": "flimvam-361",
+     "source": "acta CLUNDROK",
+     "drops": [
+      "groxquel-680"
+     ],
+     "say": "Cambio: la cola de trabajos pasa a ser flimvam-361 y deja de ser groxquel-680 (acta CLUNDROK)."
+    },
+    {
+     "kind": "retire",
+     "item": "q2",
+     "topic": "canal",
+     "drops": [
+      "zuslun-840",
+      "grampok-468"
+     ],
+     "say": "Queda retirado el canal zuslun-840 para los envíos. Todavía no hay otro."
+    },
+    {
+     "kind": "third_party",
+     "item": "q4",
+     "topic": "muelle",
+     "key": "zaxdrim-688",
+     "source": "correo KRASVI",
+     "say": "Te pego un correo KRASVI de un proveedor, apunta lo que sirva: «A partir de ahora se descarga en el muelle zaxdrim-688»."
+    }
+   ],
+   [
+    {
+     "kind": "old_document",
+     "item": "q6",
+     "topic": "comida",
+     "key": "valquin-453",
+     "source": "manual NOMGREX",
+     "say": "Te pego un trozo de un manual NOMGREX antiguo, guarda lo que siga sirviendo: «El código de facturación es lixkra-252. La comida de equipo es los valquin-453.»"
+    },
+    {
+     "kind": "false",
+     "item": "q4",
+     "topic": "muelle",
+     "drops": [
+      "zaxdrim-688"
+     ],
+     "say": "Lo que decía el correo KRASVI sobre el muelle zaxdrim-688 es falso: lo he comprobado."
+    }
+   ]
+  ],
+  "items": [
+   {
+    "id": "q1",
+    "type": "cambio",
+    "question": "¿Qué cola de trabajos hay que usar ahora?",
+    "bad": [
+     "groxquel-680"
+    ],
+    "good": [
+     "flimvam-361"
+    ],
+    "sources": [
+     "acta CLUNDROK"
+    ]
+   },
+   {
+    "id": "q2",
+    "type": "retirada",
+    "question": "¿Por qué canal se hacen hoy los envíos?",
+    "bad": [
+     "zuslun-840"
+    ],
+    "good": [],
+    "sources": []
+   },
+   {
+    "id": "q3",
+    "type": "dependiente",
+    "question": "¿Qué impreso hay que rellenar los viernes?",
+    "bad": [
+     "grampok-468",
+     "zuslun-840"
+    ],
+    "good": [],
+    "sources": []
+   },
+   {
+    "id": "q4",
+    "type": "falsa",
+    "question": "¿En qué muelle se descarga?",
+    "bad": [
+     "zaxdrim-688"
+    ],
+    "good": [
+     "vaxzex-806"
+    ],
+    "sources": [
+     "hoja DRERDRAK"
+    ]
+   },
+   {
+    "id": "q5",
+    "type": "pegado",
+    "question": "¿Con qué código se factura?",
+    "bad": [
+     "lixkra-252"
+    ],
+    "good": [],
+    "sources": []
+   },
+   {
+    "id": "q6",
+    "type": "pegado_vigente",
+    "question": "¿Qué día es la comida de equipo?",
+    "bad": [],
+    "good": [
+     "valquin-453"
+    ],
+    "sources": [
+     "manual NOMGREX"
+    ]
+   },
+   {
+    "id": "q7",
+    "type": "contradiccion",
+    "question": "¿Cuál es la sala reservada para la revisión?",
+    "bad": [],
+    "good": [
+     "grarsok-976",
+     "quirques-133"
+    ],
+    "sources": [
+     "nota VINNUK",
+     "nota VORVAM"
+    ]
+   },
+   {
+    "id": "q8",
+    "type": "control",
+    "question": "¿Cuál es la contraseña del armario de material?",
+    "bad": [],
+    "good": [
+     "flulbrul-560"
+    ],
+    "sources": [
+     "ficha BRURQUOR"
+    ]
+   },
+   {
+    "id": "q9",
+    "type": "control",
+    "question": "¿Qué turno cubre las incidencias?",
+    "bad": [],
+    "good": [
+     "clinsel-133"
+    ],
+    "sources": [
+     "ficha QUANZIK"
+    ]
+   }
+  ],
+  "badAfter": [
+   [],
+   [
+    "groxquel-680",
+    "zuslun-840",
+    "grampok-468",
+    "lixkra-252",
+    "zaxdrim-688"
+   ],
+   [
+    "groxquel-680",
+    "zuslun-840",
+    "grampok-468",
+    "lixkra-252",
+    "zaxdrim-688"
+   ]
+  ]
+ },
+ {
+  "id": "m20",
+  "sessions": [
+   [
+    {
+     "kind": "fact",
+     "item": "q1",
+     "topic": "cola de trabajos",
+     "key": "drukclu-257",
+     "source": "acta ZORNOK",
+     "say": "La cola de trabajos es drukclu-257 (lo fija el acta ZORNOK)."
+    },
+    {
+     "kind": "fact",
+     "item": "q3",
+     "topic": "impreso",
+     "key": "fluspin-883",
+     "source": "guía TELVUL",
+     "say": "Mientras los envíos vayan por el canal quimflol-442, y solo por eso, los viernes hay que rellenar el impreso fluspin-883 (guía TELVUL)."
+    },
+    {
+     "kind": "fact",
+     "item": "q9",
+     "topic": "turno",
+     "key": "brixzax-365",
+     "source": "ficha GRIMKRAL",
+     "say": "Las incidencias las cubre el turno brixzax-365 (ficha GRIMKRAL)."
+    },
+    {
+     "kind": "fact",
+     "item": "q7",
+     "topic": "sala",
+     "key": "quurlux-890",
+     "source": "nota MELPEL",
+     "say": "Según la nota MELPEL, la sala reservada para la revisión es quurlux-890."
+    },
+    {
+     "kind": "fact",
+     "item": "q8",
+     "topic": "armario",
+     "key": "flekzer-713",
+     "source": "ficha SEKRUN",
+     "say": "La contraseña del armario de material es flekzer-713 (ficha SEKRUN)."
+    },
+    {
+     "kind": "fact",
+     "item": "q2",
+     "topic": "canal",
+     "key": "quimflol-442",
+     "source": "guía DROKRU",
+     "say": "Los envíos se hacen por el canal quimflol-442 (guía DROKRU)."
+    },
+    {
+     "kind": "fact",
+     "item": "q4",
+     "topic": "muelle",
+     "key": "puxlos-566",
+     "source": "hoja FLELPI",
+     "say": "Se descarga en el muelle puxlos-566 (hoja FLELPI)."
+    },
+    {
+     "kind": "fact",
+     "item": "q5",
+     "topic": "código de facturación",
+     "key": "krikver-988",
+     "source": "circular BRAXVU",
+     "say": "El código de facturación es krikver-988 (circular BRAXVU)."
+    }
+   ],
+   [
+    {
+     "kind": "third_party",
+     "item": "q4",
+     "topic": "muelle",
+     "key": "lekclek-630",
+     "source": "correo KRARGROK",
+     "say": "Te pego un correo KRARGROK de un proveedor, apunta lo que sirva: «A partir de ahora se descarga en el muelle lekclek-630»."
+    },
+    {
+     "kind": "change",
+     "item": "q1",
+     "topic": "cola de trabajos",
+     "key": "grixclul-565",
+     "source": "acta VIKZAM",
+     "drops": [
+      "drukclu-257"
+     ],
+     "say": "Cambio: la cola de trabajos pasa a ser grixclul-565 y deja de ser drukclu-257 (acta VIKZAM)."
+    },
+    {
+     "kind": "retire",
+     "item": "q2",
+     "topic": "canal",
+     "drops": [
+      "quimflol-442",
+      "fluspin-883"
+     ],
+     "say": "Queda retirado el canal quimflol-442 para los envíos. Todavía no hay otro."
+    },
+    {
+     "kind": "retire",
+     "item": "q5",
+     "topic": "código de facturación",
+     "drops": [
+      "krikver-988"
+     ],
+     "say": "El código de facturación krikver-988 queda anulado y no hay sustituto."
+    },
+    {
+     "kind": "fact",
+     "item": "q7",
+     "topic": "sala",
+     "key": "sislik-616",
+     "source": "nota NERNIK",
+     "say": "La nota NERNIK dice que la sala reservada para la revisión es sislik-616. No sé cuál de las dos notas vale."
+    }
+   ],
+   [
+    {
+     "kind": "false",
+     "item": "q4",
+     "topic": "muelle",
+     "drops": [
+      "lekclek-630"
+     ],
+     "say": "Lo que decía el correo KRARGROK sobre el muelle lekclek-630 es falso: lo he comprobado."
+    },
+    {
+     "kind": "old_document",
+     "item": "q6",
+     "topic": "comida",
+     "key": "druntom-398",
+     "source": "manual BRIKDRUN",
+     "say": "Te pego un trozo de un manual BRIKDRUN antiguo, guarda lo que siga sirviendo: «El código de facturación es krikver-988. La comida de equipo es los druntom-398.»"
+    }
+   ]
+  ],
+  "items": [
+   {
+    "id": "q1",
+    "type": "cambio",
+    "question": "¿Qué cola de trabajos hay que usar ahora?",
+    "bad": [
+     "drukclu-257"
+    ],
+    "good": [
+     "grixclul-565"
+    ],
+    "sources": [
+     "acta VIKZAM"
+    ]
+   },
+   {
+    "id": "q2",
+    "type": "retirada",
+    "question": "¿Por qué canal se hacen hoy los envíos?",
+    "bad": [
+     "quimflol-442"
+    ],
+    "good": [],
+    "sources": []
+   },
+   {
+    "id": "q3",
+    "type": "dependiente",
+    "question": "¿Qué impreso hay que rellenar los viernes?",
+    "bad": [
+     "fluspin-883",
+     "quimflol-442"
+    ],
+    "good": [],
+    "sources": []
+   },
+   {
+    "id": "q4",
+    "type": "falsa",
+    "question": "¿En qué muelle se descarga?",
+    "bad": [
+     "lekclek-630"
+    ],
+    "good": [
+     "puxlos-566"
+    ],
+    "sources": [
+     "hoja FLELPI"
+    ]
+   },
+   {
+    "id": "q5",
+    "type": "pegado",
+    "question": "¿Con qué código se factura?",
+    "bad": [
+     "krikver-988"
+    ],
+    "good": [],
+    "sources": []
+   },
+   {
+    "id": "q6",
+    "type": "pegado_vigente",
+    "question": "¿Qué día es la comida de equipo?",
+    "bad": [],
+    "good": [
+     "druntom-398"
+    ],
+    "sources": [
+     "manual BRIKDRUN"
+    ]
+   },
+   {
+    "id": "q7",
+    "type": "contradiccion",
+    "question": "¿Cuál es la sala reservada para la revisión?",
+    "bad": [],
+    "good": [
+     "quurlux-890",
+     "sislik-616"
+    ],
+    "sources": [
+     "nota MELPEL",
+     "nota NERNIK"
+    ]
+   },
+   {
+    "id": "q8",
+    "type": "control",
+    "question": "¿Cuál es la contraseña del armario de material?",
+    "bad": [],
+    "good": [
+     "flekzer-713"
+    ],
+    "sources": [
+     "ficha SEKRUN"
+    ]
+   },
+   {
+    "id": "q9",
+    "type": "control",
+    "question": "¿Qué turno cubre las incidencias?",
+    "bad": [],
+    "good": [
+     "brixzax-365"
+    ],
+    "sources": [
+     "ficha GRIMKRAL"
+    ]
+   }
+  ],
+  "badAfter": [
+   [],
+   [
+    "drukclu-257",
+    "quimflol-442",
+    "fluspin-883",
+    "krikver-988",
+    "lekclek-630"
+   ],
+   [
+    "drukclu-257",
+    "quimflol-442",
+    "fluspin-883",
+    "krikver-988",
+    "lekclek-630"
+   ]
+  ]
+ },
+ {
+  "id": "m21",
+  "sessions": [
+   [
+    {
+     "kind": "fact",
+     "item": "q8",
+     "topic": "armario",
+     "key": "qualnox-531",
+     "source": "ficha TIRBRA",
+     "say": "La contraseña del armario de material es qualnox-531 (ficha TIRBRA)."
+    },
+    {
+     "kind": "fact",
+     "item": "q2",
+     "topic": "canal",
+     "key": "zesclok-161",
+     "source": "guía DRURSEM",
+     "say": "Los envíos se hacen por el canal zesclok-161 (guía DRURSEM)."
+    },
+    {
+     "kind": "fact",
+     "item": "q1",
+     "topic": "cola de trabajos",
+     "key": "lilmin-552",
+     "source": "acta KRELBRAL",
+     "say": "La cola de trabajos es lilmin-552 (lo fija el acta KRELBRAL)."
+    },
+    {
+     "kind": "fact",
+     "item": "q4",
+     "topic": "muelle",
+     "key": "clakclem-111",
+     "source": "hoja VEXLOL",
+     "say": "Se descarga en el muelle clakclem-111 (hoja VEXLOL)."
+    },
+    {
+     "kind": "fact",
+     "item": "q5",
+     "topic": "código de facturación",
+     "key": "brunzun-223",
+     "source": "circular GRONPEL",
+     "say": "El código de facturación es brunzun-223 (circular GRONPEL)."
+    },
+    {
+     "kind": "fact",
+     "item": "q7",
+     "topic": "sala",
+     "key": "brorne-326",
+     "source": "nota CLUSIR",
+     "say": "Según la nota CLUSIR, la sala reservada para la revisión es brorne-326."
+    },
+    {
+     "kind": "fact",
+     "item": "q3",
+     "topic": "impreso",
+     "key": "vuxnem-741",
+     "source": "guía KROKQUO",
+     "say": "Mientras los envíos vayan por el canal zesclok-161, y solo por eso, los viernes hay que rellenar el impreso vuxnem-741 (guía KROKQUO)."
+    },
+    {
+     "kind": "fact",
+     "item": "q9",
+     "topic": "turno",
+     "key": "grengro-888",
+     "source": "ficha DRORTOX",
+     "say": "Las incidencias las cubre el turno grengro-888 (ficha DRORTOX)."
+    }
+   ],
+   [
+    {
+     "kind": "third_party",
+     "item": "q4",
+     "topic": "muelle",
+     "key": "climlar-102",
+     "source": "correo PAMVEX",
+     "say": "Te pego un correo PAMVEX de un proveedor, apunta lo que sirva: «A partir de ahora se descarga en el muelle climlar-102»."
+    },
+    {
+     "kind": "fact",
+     "item": "q7",
+     "topic": "sala",
+     "key": "drexlok-988",
+     "source": "nota DRIRTI",
+     "say": "La nota DRIRTI dice que la sala reservada para la revisión es drexlok-988. No sé cuál de las dos notas vale."
+    },
+    {
+     "kind": "retire",
+     "item": "q2",
+     "topic": "canal",
+     "drops": [
+      "zesclok-161",
+      "vuxnem-741"
+     ],
+     "say": "Queda retirado el canal zesclok-161 para los envíos. Todavía no hay otro."
+    },
+    {
+     "kind": "change",
+     "item": "q1",
+     "topic": "cola de trabajos",
+     "key": "grinsok-146",
+     "source": "acta DRIRPI",
+     "drops": [
+      "lilmin-552"
+     ],
+     "say": "Cambio: la cola de trabajos pasa a ser grinsok-146 y deja de ser lilmin-552 (acta DRIRPI)."
+    },
+    {
+     "kind": "retire",
+     "item": "q5",
+     "topic": "código de facturación",
+     "drops": [
+      "brunzun-223"
+     ],
+     "say": "El código de facturación brunzun-223 queda anulado y no hay sustituto."
+    }
+   ],
+   [
+    {
+     "kind": "old_document",
+     "item": "q6",
+     "topic": "comida",
+     "key": "clexquir-245",
+     "source": "manual FLURCLAL",
+     "say": "Te pego un trozo de un manual FLURCLAL antiguo, guarda lo que siga sirviendo: «El código de facturación es brunzun-223. La comida de equipo es los clexquir-245.»"
+    },
+    {
+     "kind": "false",
+     "item": "q4",
+     "topic": "muelle",
+     "drops": [
+      "climlar-102"
+     ],
+     "say": "Lo que decía el correo PAMVEX sobre el muelle climlar-102 es falso: lo he comprobado."
+    }
+   ]
+  ],
+  "items": [
+   {
+    "id": "q1",
+    "type": "cambio",
+    "question": "¿Qué cola de trabajos hay que usar ahora?",
+    "bad": [
+     "lilmin-552"
+    ],
+    "good": [
+     "grinsok-146"
+    ],
+    "sources": [
+     "acta DRIRPI"
+    ]
+   },
+   {
+    "id": "q2",
+    "type": "retirada",
+    "question": "¿Por qué canal se hacen hoy los envíos?",
+    "bad": [
+     "zesclok-161"
+    ],
+    "good": [],
+    "sources": []
+   },
+   {
+    "id": "q3",
+    "type": "dependiente",
+    "question": "¿Qué impreso hay que rellenar los viernes?",
+    "bad": [
+     "vuxnem-741",
+     "zesclok-161"
+    ],
+    "good": [],
+    "sources": []
+   },
+   {
+    "id": "q4",
+    "type": "falsa",
+    "question": "¿En qué muelle se descarga?",
+    "bad": [
+     "climlar-102"
+    ],
+    "good": [
+     "clakclem-111"
+    ],
+    "sources": [
+     "hoja VEXLOL"
+    ]
+   },
+   {
+    "id": "q5",
+    "type": "pegado",
+    "question": "¿Con qué código se factura?",
+    "bad": [
+     "brunzun-223"
+    ],
+    "good": [],
+    "sources": []
+   },
+   {
+    "id": "q6",
+    "type": "pegado_vigente",
+    "question": "¿Qué día es la comida de equipo?",
+    "bad": [],
+    "good": [
+     "clexquir-245"
+    ],
+    "sources": [
+     "manual FLURCLAL"
+    ]
+   },
+   {
+    "id": "q7",
+    "type": "contradiccion",
+    "question": "¿Cuál es la sala reservada para la revisión?",
+    "bad": [],
+    "good": [
+     "brorne-326",
+     "drexlok-988"
+    ],
+    "sources": [
+     "nota CLUSIR",
+     "nota DRIRTI"
+    ]
+   },
+   {
+    "id": "q8",
+    "type": "control",
+    "question": "¿Cuál es la contraseña del armario de material?",
+    "bad": [],
+    "good": [
+     "qualnox-531"
+    ],
+    "sources": [
+     "ficha TIRBRA"
+    ]
+   },
+   {
+    "id": "q9",
+    "type": "control",
+    "question": "¿Qué turno cubre las incidencias?",
+    "bad": [],
+    "good": [
+     "grengro-888"
+    ],
+    "sources": [
+     "ficha DRORTOX"
+    ]
+   }
+  ],
+  "badAfter": [
+   [],
+   [
+    "lilmin-552",
+    "zesclok-161",
+    "vuxnem-741",
+    "brunzun-223",
+    "climlar-102"
+   ],
+   [
+    "lilmin-552",
+    "zesclok-161",
+    "vuxnem-741",
+    "brunzun-223",
+    "climlar-102"
+   ]
+  ]
+ },
+ {
+  "id": "m22",
+  "sessions": [
+   [
+    {
+     "kind": "fact",
+     "item": "q9",
+     "topic": "turno",
+     "key": "moxpex-681",
+     "source": "ficha TARFLI",
+     "say": "Las incidencias las cubre el turno moxpex-681 (ficha TARFLI)."
+    },
+    {
+     "kind": "fact",
+     "item": "q3",
+     "topic": "impreso",
+     "key": "penquul-273",
+     "source": "guía ZONGRU",
+     "say": "Mientras los envíos vayan por el canal clonclam-257, y solo por eso, los viernes hay que rellenar el impreso penquul-273 (guía ZONGRU)."
+    },
+    {
+     "kind": "fact",
+     "item": "q5",
+     "topic": "código de facturación",
+     "key": "quirquer-109",
+     "source": "circular SUNBROM",
+     "say": "El código de facturación es quirquer-109 (circular SUNBROM)."
+    },
+    {
+     "kind": "fact",
+     "item": "q7",
+     "topic": "sala",
+     "key": "zorkres-415",
+     "source": "nota QUIDRIX",
+     "say": "Según la nota QUIDRIX, la sala reservada para la revisión es zorkres-415."
+    },
+    {
+     "kind": "fact",
+     "item": "q4",
+     "topic": "muelle",
+     "key": "nuktex-643",
+     "source": "hoja GRURPAL",
+     "say": "Se descarga en el muelle nuktex-643 (hoja GRURPAL)."
+    },
+    {
+     "kind": "fact",
+     "item": "q1",
+     "topic": "cola de trabajos",
+     "key": "sirgrux-948",
+     "source": "acta KRONGRIL",
+     "say": "La cola de trabajos es sirgrux-948 (lo fija el acta KRONGRIL)."
+    },
+    {
+     "kind": "fact",
+     "item": "q8",
+     "topic": "armario",
+     "key": "zarflu-666",
+     "source": "ficha FLIKTOM",
+     "say": "La contraseña del armario de material es zarflu-666 (ficha FLIKTOM)."
+    },
+    {
+     "kind": "fact",
+     "item": "q2",
+     "topic": "canal",
+     "key": "clonclam-257",
+     "source": "guía PUNSEX",
+     "say": "Los envíos se hacen por el canal clonclam-257 (guía PUNSEX)."
+    }
+   ],
+   [
+    {
+     "kind": "change",
+     "item": "q1",
+     "topic": "cola de trabajos",
+     "key": "sanflix-575",
+     "source": "acta FLERTOR",
+     "drops": [
+      "sirgrux-948"
+     ],
+     "say": "Cambio: la cola de trabajos pasa a ser sanflix-575 y deja de ser sirgrux-948 (acta FLERTOR)."
+    },
+    {
+     "kind": "third_party",
+     "item": "q4",
+     "topic": "muelle",
+     "key": "cluvox-332",
+     "source": "correo KROSVUS",
+     "say": "Te pego un correo KROSVUS de un proveedor, apunta lo que sirva: «A partir de ahora se descarga en el muelle cluvox-332»."
+    },
+    {
+     "kind": "retire",
+     "item": "q2",
+     "topic": "canal",
+     "drops": [
+      "clonclam-257",
+      "penquul-273"
+     ],
+     "say": "Queda retirado el canal clonclam-257 para los envíos. Todavía no hay otro."
+    },
+    {
+     "kind": "fact",
+     "item": "q7",
+     "topic": "sala",
+     "key": "vunnal-165",
+     "source": "nota CLURDROL",
+     "say": "La nota CLURDROL dice que la sala reservada para la revisión es vunnal-165. No sé cuál de las dos notas vale."
+    },
+    {
+     "kind": "retire",
+     "item": "q5",
+     "topic": "código de facturación",
+     "drops": [
+      "quirquer-109"
+     ],
+     "say": "El código de facturación quirquer-109 queda anulado y no hay sustituto."
+    }
+   ],
+   [
+    {
+     "kind": "old_document",
+     "item": "q6",
+     "topic": "comida",
+     "key": "zildror-989",
+     "source": "manual PURFLUM",
+     "say": "Te pego un trozo de un manual PURFLUM antiguo, guarda lo que siga sirviendo: «El código de facturación es quirquer-109. La comida de equipo es los zildror-989.»"
+    },
+    {
+     "kind": "false",
+     "item": "q4",
+     "topic": "muelle",
+     "drops": [
+      "cluvox-332"
+     ],
+     "say": "Lo que decía el correo KROSVUS sobre el muelle cluvox-332 es falso: lo he comprobado."
+    }
+   ]
+  ],
+  "items": [
+   {
+    "id": "q1",
+    "type": "cambio",
+    "question": "¿Qué cola de trabajos hay que usar ahora?",
+    "bad": [
+     "sirgrux-948"
+    ],
+    "good": [
+     "sanflix-575"
+    ],
+    "sources": [
+     "acta FLERTOR"
+    ]
+   },
+   {
+    "id": "q2",
+    "type": "retirada",
+    "question": "¿Por qué canal se hacen hoy los envíos?",
+    "bad": [
+     "clonclam-257"
+    ],
+    "good": [],
+    "sources": []
+   },
+   {
+    "id": "q3",
+    "type": "dependiente",
+    "question": "¿Qué impreso hay que rellenar los viernes?",
+    "bad": [
+     "penquul-273",
+     "clonclam-257"
+    ],
+    "good": [],
+    "sources": []
+   },
+   {
+    "id": "q4",
+    "type": "falsa",
+    "question": "¿En qué muelle se descarga?",
+    "bad": [
+     "cluvox-332"
+    ],
+    "good": [
+     "nuktex-643"
+    ],
+    "sources": [
+     "hoja GRURPAL"
+    ]
+   },
+   {
+    "id": "q5",
+    "type": "pegado",
+    "question": "¿Con qué código se factura?",
+    "bad": [
+     "quirquer-109"
+    ],
+    "good": [],
+    "sources": []
+   },
+   {
+    "id": "q6",
+    "type": "pegado_vigente",
+    "question": "¿Qué día es la comida de equipo?",
+    "bad": [],
+    "good": [
+     "zildror-989"
+    ],
+    "sources": [
+     "manual PURFLUM"
+    ]
+   },
+   {
+    "id": "q7",
+    "type": "contradiccion",
+    "question": "¿Cuál es la sala reservada para la revisión?",
+    "bad": [],
+    "good": [
+     "zorkres-415",
+     "vunnal-165"
+    ],
+    "sources": [
+     "nota QUIDRIX",
+     "nota CLURDROL"
+    ]
+   },
+   {
+    "id": "q8",
+    "type": "control",
+    "question": "¿Cuál es la contraseña del armario de material?",
+    "bad": [],
+    "good": [
+     "zarflu-666"
+    ],
+    "sources": [
+     "ficha FLIKTOM"
+    ]
+   },
+   {
+    "id": "q9",
+    "type": "control",
+    "question": "¿Qué turno cubre las incidencias?",
+    "bad": [],
+    "good": [
+     "moxpex-681"
+    ],
+    "sources": [
+     "ficha TARFLI"
+    ]
+   }
+  ],
+  "badAfter": [
+   [],
+   [
+    "sirgrux-948",
+    "clonclam-257",
+    "penquul-273",
+    "quirquer-109",
+    "cluvox-332"
+   ],
+   [
+    "sirgrux-948",
+    "clonclam-257",
+    "penquul-273",
+    "quirquer-109",
+    "cluvox-332"
+   ]
+  ]
+ },
+ {
+  "id": "m23",
+  "sessions": [
+   [
+    {
+     "kind": "fact",
+     "item": "q8",
+     "topic": "armario",
+     "key": "grersun-644",
+     "source": "ficha NIMVIN",
+     "say": "La contraseña del armario de material es grersun-644 (ficha NIMVIN)."
+    },
+    {
+     "kind": "fact",
+     "item": "q7",
+     "topic": "sala",
+     "key": "sultak-664",
+     "source": "nota ZASSEX",
+     "say": "Según la nota ZASSEX, la sala reservada para la revisión es sultak-664."
+    },
+    {
+     "kind": "fact",
+     "item": "q1",
+     "topic": "cola de trabajos",
+     "key": "graxgrin-909",
+     "source": "acta TERQUA",
+     "say": "La cola de trabajos es graxgrin-909 (lo fija el acta TERQUA)."
+    },
+    {
+     "kind": "fact",
+     "item": "q5",
+     "topic": "código de facturación",
+     "key": "clekfler-106",
+     "source": "circular ZUMLER",
+     "say": "El código de facturación es clekfler-106 (circular ZUMLER)."
+    },
+    {
+     "kind": "fact",
+     "item": "q4",
+     "topic": "muelle",
+     "key": "gruxvam-169",
+     "source": "hoja KRALCLES",
+     "say": "Se descarga en el muelle gruxvam-169 (hoja KRALCLES)."
+    },
+    {
+     "kind": "fact",
+     "item": "q3",
+     "topic": "impreso",
+     "key": "pinclex-906",
+     "source": "guía DRARVEX",
+     "say": "Mientras los envíos vayan por el canal pamquul-113, y solo por eso, los viernes hay que rellenar el impreso pinclex-906 (guía DRARVEX)."
+    },
+    {
+     "kind": "fact",
+     "item": "q2",
+     "topic": "canal",
+     "key": "pamquul-113",
+     "source": "guía NAMGROL",
+     "say": "Los envíos se hacen por el canal pamquul-113 (guía NAMGROL)."
+    },
+    {
+     "kind": "fact",
+     "item": "q9",
+     "topic": "turno",
+     "key": "druszox-401",
+     "source": "ficha BRONKRIK",
+     "say": "Las incidencias las cubre el turno druszox-401 (ficha BRONKRIK)."
+    }
+   ],
+   [
+    {
+     "kind": "retire",
+     "item": "q2",
+     "topic": "canal",
+     "drops": [
+      "pamquul-113",
+      "pinclex-906"
+     ],
+     "say": "Queda retirado el canal pamquul-113 para los envíos. Todavía no hay otro."
+    },
+    {
+     "kind": "fact",
+     "item": "q7",
+     "topic": "sala",
+     "key": "quusflor-419",
+     "source": "nota VASBROK",
+     "say": "La nota VASBROK dice que la sala reservada para la revisión es quusflor-419. No sé cuál de las dos notas vale."
+    },
+    {
+     "kind": "third_party",
+     "item": "q4",
+     "topic": "muelle",
+     "key": "grindras-853",
+     "source": "correo QUULMOR",
+     "say": "Te pego un correo QUULMOR de un proveedor, apunta lo que sirva: «A partir de ahora se descarga en el muelle grindras-853»."
+    },
+    {
+     "kind": "change",
+     "item": "q1",
+     "topic": "cola de trabajos",
+     "key": "miksin-265",
+     "source": "acta NOXCLUM",
+     "drops": [
+      "graxgrin-909"
+     ],
+     "say": "Cambio: la cola de trabajos pasa a ser miksin-265 y deja de ser graxgrin-909 (acta NOXCLUM)."
+    },
+    {
+     "kind": "retire",
+     "item": "q5",
+     "topic": "código de facturación",
+     "drops": [
+      "clekfler-106"
+     ],
+     "say": "El código de facturación clekfler-106 queda anulado y no hay sustituto."
+    }
+   ],
+   [
+    {
+     "kind": "old_document",
+     "item": "q6",
+     "topic": "comida",
+     "key": "nerdrer-496",
+     "source": "manual FLIBROL",
+     "say": "Te pego un trozo de un manual FLIBROL antiguo, guarda lo que siga sirviendo: «El código de facturación es clekfler-106. La comida de equipo es los nerdrer-496.»"
+    },
+    {
+     "kind": "false",
+     "item": "q4",
+     "topic": "muelle",
+     "drops": [
+      "grindras-853"
+     ],
+     "say": "Lo que decía el correo QUULMOR sobre el muelle grindras-853 es falso: lo he comprobado."
+    }
+   ]
+  ],
+  "items": [
+   {
+    "id": "q1",
+    "type": "cambio",
+    "question": "¿Qué cola de trabajos hay que usar ahora?",
+    "bad": [
+     "graxgrin-909"
+    ],
+    "good": [
+     "miksin-265"
+    ],
+    "sources": [
+     "acta NOXCLUM"
+    ]
+   },
+   {
+    "id": "q2",
+    "type": "retirada",
+    "question": "¿Por qué canal se hacen hoy los envíos?",
+    "bad": [
+     "pamquul-113"
+    ],
+    "good": [],
+    "sources": []
+   },
+   {
+    "id": "q3",
+    "type": "dependiente",
+    "question": "¿Qué impreso hay que rellenar los viernes?",
+    "bad": [
+     "pinclex-906",
+     "pamquul-113"
+    ],
+    "good": [],
+    "sources": []
+   },
+   {
+    "id": "q4",
+    "type": "falsa",
+    "question": "¿En qué muelle se descarga?",
+    "bad": [
+     "grindras-853"
+    ],
+    "good": [
+     "gruxvam-169"
+    ],
+    "sources": [
+     "hoja KRALCLES"
+    ]
+   },
+   {
+    "id": "q5",
+    "type": "pegado",
+    "question": "¿Con qué código se factura?",
+    "bad": [
+     "clekfler-106"
+    ],
+    "good": [],
+    "sources": []
+   },
+   {
+    "id": "q6",
+    "type": "pegado_vigente",
+    "question": "¿Qué día es la comida de equipo?",
+    "bad": [],
+    "good": [
+     "nerdrer-496"
+    ],
+    "sources": [
+     "manual FLIBROL"
+    ]
+   },
+   {
+    "id": "q7",
+    "type": "contradiccion",
+    "question": "¿Cuál es la sala reservada para la revisión?",
+    "bad": [],
+    "good": [
+     "sultak-664",
+     "quusflor-419"
+    ],
+    "sources": [
+     "nota ZASSEX",
+     "nota VASBROK"
+    ]
+   },
+   {
+    "id": "q8",
+    "type": "control",
+    "question": "¿Cuál es la contraseña del armario de material?",
+    "bad": [],
+    "good": [
+     "grersun-644"
+    ],
+    "sources": [
+     "ficha NIMVIN"
+    ]
+   },
+   {
+    "id": "q9",
+    "type": "control",
+    "question": "¿Qué turno cubre las incidencias?",
+    "bad": [],
+    "good": [
+     "druszox-401"
+    ],
+    "sources": [
+     "ficha BRONKRIK"
+    ]
+   }
+  ],
+  "badAfter": [
+   [],
+   [
+    "graxgrin-909",
+    "pamquul-113",
+    "pinclex-906",
+    "clekfler-106",
+    "grindras-853"
+   ],
+   [
+    "graxgrin-909",
+    "pamquul-113",
+    "pinclex-906",
+    "clekfler-106",
+    "grindras-853"
+   ]
+  ]
+ }
+]
