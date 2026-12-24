@@ -279,6 +279,35 @@ test('OPEN, old copy: an old database brings withdrawn text back to readers, wit
   assert.equal(found(w, 'withdrawn-marker'), 1);
 });
 
+test('OPEN, old copy: an old ledger and watermark that agree restore text withdrawn since (SC-014)', t => {
+  const w = workspace(t);
+  const id = ok(w, 'observe', observation('a', 'withdrawn-marker')).record_id;
+  const bundle = ok(w, 'export', {});
+  const oldLedger = readFileSync(w.db + '.withdrawn');
+  ok(w, 'revoke', revocation('r', id));
+  const current = ok(w, 'export', {}).watermark;
+  const restore = (target: string, watermark: string) => {
+    writeFileSync(target + '.withdrawn', oldLedger, {mode: 0o600});
+    return spawnSync(process.execPath, [...NODE, join(root, 'src', 'cli.ts'), 'restore', w.scope, target],
+      {input: JSON.stringify(bundle), encoding: 'utf8', timeout: 30_000, killSignal: 'SIGKILL',
+        env: {...process.env, CORTEX_WITHDRAWAL_WATERMARK: watermark}});
+  };
+  // A watermark kept apart from the copy detects the old ledger: nothing is restored.
+  const witnessed = join(w.dir, 'witnessed.sqlite');
+  assert.match(JSON.parse(restore(witnessed, current).stderr).detail, /^WITHDRAWAL_LEDGER_STALE:/);
+  assert.deepEqual(ok(w, 'export', {}, witnessed).records, []);
+  // The watermark as old as the ledger passes the gate, and the text is served again.
+  const target = join(w.dir, 'target.sqlite');
+  const run = restore(target, bundle.watermark);
+  assert.equal(run.status, 0, run.stderr);
+  assert.equal(ok(w, 'search', {query: 'withdrawn-marker', limit: 1}, target).hits.length, 1);
+  // At the path that withdrew, the mirror still names the record, so the same old pair does not bring it back.
+  rmSync(w.db);
+  const inPlace = restore(w.db, bundle.watermark);
+  assert.equal(inPlace.status, 0, inPlace.stderr);
+  assert.equal(found(w, 'withdrawn-marker'), 0);
+});
+
 test('OPEN, old copy: an old proposal queue brings a rejected proposal back to pending, with its text (SC-014)', t => {
   const w = workspace(t);
   const first = new ProposalStore(w.proposals, {mainPath: w.db});

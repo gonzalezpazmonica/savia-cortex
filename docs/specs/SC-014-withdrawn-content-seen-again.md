@@ -4,7 +4,7 @@
 
 ## Problem
 
-A withdrawal names a record identifier, not what the record said. Four cases follow from that or from a copy put back by hand. Each has a test in [`tests/threat_inventory.test.ts`](../../tests/threat_inventory.test.ts) that asserts what happens today, with a name that starts with `OPEN`.
+A withdrawal names a record identifier, not what the record said. Five cases follow from that or from an old copy put back. Each has a test in [`tests/threat_inventory.test.ts`](../../tests/threat_inventory.test.ts) that asserts what happens today, with a name that starts with `OPEN`.
 
 | Case | Today |
 |---|---|
@@ -12,6 +12,7 @@ A withdrawal names a record identifier, not what the record said. Four cases fol
 | The same text arrives in a proposal and is accepted | The same |
 | An older copy of the database file is put back beside its ledger | The withdrawn text is searchable again |
 | An older copy of the proposal store is put back | A rejected proposal is pending again, with its text |
+| An older bundle is restored with a ledger and watermark from before the withdrawal, away from the mirror | The gate passes and the withdrawn text is searchable. Not solved: see [below](#old-ledger-and-watermark-that-agree) |
 
 ## What the database already keeps of a withdrawn text
 
@@ -42,6 +43,16 @@ A fingerprint is a value computed from a text that lets the store recognise it l
 10. **A pending proposal whose text was withdrawn after it was made** is covered by rule 5.
 
 Not covered: database and ledger put back together with no mirror outside the copy; database and proposal store put back together.
+
+## Old ledger and watermark that agree
+
+A backup that holds bundle, ledger and watermark of the same moment passes the gate of SC-007 A5 whatever was withdrawn later. A5 states this under its limit that remains: the watermark proves that the ledger reaches it, not that either is current. The mirror under the state directory still covers a restore at the path that withdrew, if it did not go back with the copy. It covers no other path and no other machine. Rules 1 to 10 do not close this case: a mark carried by the old ledger is as old as the ledger.
+
+**Witness that would detect it:** a log of watermarks kept apart from everything a copy can roll back, on another machine, a removable medium or paper, and given the new value after every withdrawal. At `restore` the operator takes the required watermark from it. An old ledger does not reach that value, so the gate fails with `WITHDRAWAL_LEDGER_STALE` and the target stays empty (tested by passing the current watermark).
+
+**Cost:** one more step for the operator after every withdrawal and one more thing to keep. A log that Cortex wrote itself would need a second configured location and one more write per withdrawal, an amendment of A5, and an answer for a medium that is absent: hold the withdrawal or leave a gap. No network and no dependency. The log holds counts and hashes, no text.
+
+**Not solved.** Nothing in Cortex writes, keeps or checks such a log, and no rule or slice here proposes it. It misses a withdrawal made after its last entry, and it detects nothing if it is restored from the same backup. A watermark inside the bundle or a signature does not replace it: both show where a value comes from, not that it is the latest.
 
 ## Fit with SC-007 A5
 
@@ -83,7 +94,7 @@ All offline, on synthetic data.
 8. An older database beside a newer ledger returns zero hits for the withdrawn text, warns once per command, and erases nothing.
 9. An older proposal store does not offer a rejected or accepted proposal as pending.
 10. A command reads the ledger once, whatever the number of items.
-11. The four `OPEN` tests are turned into their protected form, one with the slice that closes it.
+11. The four `OPEN` tests of the first four cases are turned into their protected form, one with the slice that closes it. The test of the fifth stays `OPEN`: no slice closes it.
 
 ## Slices
 
@@ -105,3 +116,4 @@ Each is one day with tests and review.
 2. **What happens on a match?** (a) Stop and ask for an express answer — recommended. (b) Store and warn.
 3. **Old database.** (a) The ledger hides at read time — recommended. (b) Keep it as a documented limit: use `export` and `restore`.
 4. **Old proposal store.** (a) Record outcomes in the main database, with the acceptance work — recommended. (b) Documented limit.
+5. **Old ledger and watermark.** (a) Keep it as a documented limit and tell operators to keep the latest watermark apart from their backups — recommended. (b) Specify a watermark log that Cortex writes.
