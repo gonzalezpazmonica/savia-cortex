@@ -149,7 +149,8 @@ export function syncedTable(db: DatabaseSync, namespace: string): string | undef
 export function faithful(db: DatabaseSync, table: string, namespace: string, inTime: () => void,
   progress: {after: number}): boolean {
   const rule = claims.hiddenRow(db);
-  const records = db.prepare(`SELECT rowid AS key, id, source_ref, text FROM records
+  // NOT INDEXED walks the table by rowid: with the key index SQLite would sort every text first.
+  const records = db.prepare(`SELECT rowid AS key, id, source_ref, text FROM records NOT INDEXED
     WHERE namespace=? AND rowid>? AND text IS NOT NULL AND NOT ${rule.sql} ORDER BY rowid`)
     .iterate(namespace, progress.after, ...rule.bind(namespace));
   const rows = db.prepare(`SELECT rowid AS key, title, body, record_id FROM ${table} WHERE rowid>? ORDER BY rowid`)
