@@ -1,0 +1,88 @@
+// SC-014: what lets the store recognise a withdrawn text without keeping it. A mark is HMAC-SHA-256 over
+// namespace and normalised text under a random key of this instance. The key lives in a file of its owner
+// under the state directory, never inside the database, the ledger or a bundle.
+import { createHmac, randomBytes, randomUUID } from 'node:crypto';
+import { closeSync, constants, fstatSync, fsyncSync, linkSync, mkdirSync, openSync, readFileSync, unlinkSync, writeSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { dirname, isAbsolute, join } from 'node:path';
+
+export function stateDir(): string {
+  // XDG spec: a relative XDG_STATE_HOME is invalid and must be ignored.
+  const xdg = process.env.XDG_STATE_HOME;
+  const base = xdg && isAbsolute(xdg) ? xdg : join(homedir(), '.local', 'state');
+  return process.env.CORTEX_STATE_DIR || join(base, 'savia-cortex');
+}
+
+const keyFile = () => join(stateDir(), 'withdrawal.key');
+
+// A keyring: one key per line. The first one makes new marks; the others are there to recognise marks made
+// by another instance, whose key the operator appended.
+export type Keyring = {status: 'ok'; keys: Map<string, Buffer>; current: string} | {status: 'absent' | 'unreadable'};
+
+export const MARK = /^[0-9a-f]{16}:[0-9a-f]{64}$/;
+
+const hmac = (key: Buffer, value: string) => createHmac('sha256', key).update(value).digest('hex');
+const idOf = (key: Buffer) => hmac(key, 'cortex withdrawal key id').slice(0, 16);
+
+export function readKeyring(): Keyring {
+  let content: string;
+  try {
+    const fd = openSync(keyFile(), constants.O_RDONLY | constants.O_NONBLOCK);
+    try {
+      const file = fstatSync(fd);
+      // A key that others can read protects nothing: it is refused, not tightened.
+      if (!file.isFile() || (file.mode & 0o077) !== 0) return {status: 'unreadable'};
+      content = readFileSync(fd, 'utf8');
+    } finally {
+      closeSync(fd);
+    }
+  } catch (error) {
+    const {code} = error as NodeJS.ErrnoException;
+    return {status: code === 'ENOENT' || code === 'ENOTDIR' ? 'absent' : 'unreadable'};
+  }
+  const found = content.split('\n').map(line => line.trim()).filter(Boolean);
+  if (found.length === 0 || found.some(line => !/^[0-9a-f]{64}$/.test(line))) return {status: 'unreadable'};
+  const keys = new Map(found.map(line => {
+    const key = Buffer.from(line, 'hex');
+    return [idOf(key), key];
+  }));
+  return {status: 'ok', keys, current: keys.keys().next().value!};
+}
+
+// Creates the key file unless there is one. It is on disk before any mark made with it: a mark whose key
+// was lost in a crash would stop every later write. Two processes that create it at once end with one key.
+export function createKeyring(): Keyring {
+  const file = keyFile();
+  const draft = `${file}.${randomUUID()}`;
+  try {
+    mkdirSync(dirname(file), {recursive: true, mode: 0o700});
+    const fd = openSync(draft, 'wx', 0o600);
+    try {
+      writeSync(fd, randomBytes(32).toString('hex') + '\n');
+      fsyncSync(fd);
+    } finally {
+      closeSync(fd);
+    }
+    try {
+      linkSync(draft, file);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+    } finally {
+      unlinkSync(draft);
+    }
+    const directory = openSync(dirname(file), constants.O_RDONLY);
+    try { fsyncSync(directory); } finally { closeSync(directory); }
+  } catch {
+    // Read back below: what counts is what a later command will find.
+  }
+  return readKeyring();
+}
+
+// Unicode NFC, each run of white space one space, ends trimmed, lower case independent of locale.
+export function normalise(text: string): string {
+  return text.normalize('NFC').replace(/\s+/gu, ' ').trim().toLowerCase().normalize('NFC');
+}
+
+export function markOf(keyId: string, key: Buffer, namespace: string, text: string): string {
+  return `${keyId}:${hmac(key, JSON.stringify([namespace, normalise(text)]))}`;
+}

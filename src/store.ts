@@ -1,10 +1,10 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { appendFileSync, closeSync, constants, existsSync, fstatSync, mkdirSync, openSync, readFileSync, realpathSync, statSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import * as claims from './claims.ts';
 import * as fts from './fts.ts';
+import { createKeyring, MARK, markOf, readKeyring, stateDir } from './marks.ts';
 import { CortexError } from './errors.ts';
 import { acquireRestoreLock, READ_RESTORE_WAIT_MS, RESTORE_WAIT_MS, type RestoreLock, waitForRestore } from './restore_lock.ts';
 import { fts5Problem } from './runtime.ts';
@@ -21,6 +21,11 @@ type RecordRow = {
   recorded_at: string; text: string | null; withdrawn_at: string | null;
 };
 type Receipt = { record_id: string; version: number; receipt: string };
+// One line of the withdrawal ledger. `mark` (SC-014) recognises the erased text; older lines have none.
+type Entry = {namespace: string; id: string; mark?: string};
+export type StoreWarning = {warning: string; detail?: string; record_ids?: string[]};
+
+const entryKey = (entry: Entry) => JSON.stringify([entry.namespace, entry.id]);
 type Command = 'observe' | 'search' | 'get' | 'revoke' | 'export' | 'restore' |
   'claim_add' | 'claim_group' | 'claim_view' | 'withdraw' | 'recompute' | 'status';
 const MAX_BUNDLE_RECORDS = 4096;
@@ -269,7 +274,9 @@ export class Store {
   // Set when a write to the mirror was refused because the mirror is a link.
   mirrorLinked = false;
   // Ids withdrawn inside the open transaction; written to the side ledger just before COMMIT.
-  private pendingWithdrawn: Array<{namespace: string; id: string}> = [];
+  private pendingWithdrawn: Entry[] = [];
+  // What the command has to tell the operator besides its reply.
+  readonly warnings: StoreWarning[] = [];
   private readonly options: StoreOptions;
   // The ledger files that were on disk before this store opened the database (SC-007 A5 rule 10).
   private readonly ledgersBefore: string[];
@@ -557,16 +564,12 @@ export class Store {
   // no location, so no ledger, and cannot be a restore target.
   private ledgerPaths(): string[] {
     if (this.path === '' || this.path === ':memory:') return [];
-    // XDG spec: a relative XDG_STATE_HOME is invalid and must be ignored.
-    const xdg = process.env.XDG_STATE_HOME;
-    const base = xdg && isAbsolute(xdg) ? xdg : join(homedir(), '.local', 'state');
-    const state = process.env.CORTEX_STATE_DIR || join(base, 'savia-cortex');
     let real = resolve(this.path);
     try { real = realpathSync(real); } catch {
       try { real = join(realpathSync(dirname(real)), basename(real)); } catch { /* keep the resolved path */ }
     }
     const key = createHash('sha256').update(real).digest('hex');
-    return [this.path + '.withdrawn', join(state, 'withdrawn', key + '.jsonl')];
+    return [this.path + '.withdrawn', join(stateDir(), 'withdrawn', key + '.jsonl')];
   }
 
   // The sibling ledger (first) is required; the state-dir mirror (second) is best effort: without a
@@ -574,8 +577,8 @@ export class Store {
   // losing the base and its sibling ledger together is absent.
   private isMirror(file: string) { return file !== this.path + '.withdrawn'; }
 
-  private readLedger(file: string, strict: boolean): Array<{namespace: string; id: string}> {
-    const out: Array<{namespace: string; id: string}> = [];
+  private readLedger(file: string, strict: boolean): Entry[] {
+    const out: Entry[] = [];
     let content: string;
     try { content = readFileSync(file, 'utf8'); } catch (error) {
       // Strict readers (restore) fail closed with the contract's error, not a raw EACCES/EISDIR.
@@ -585,8 +588,10 @@ export class Store {
     for (const line of content.split('\n')) {
       if (!line) continue;
       try {
-        const {namespace, id} = object(JSON.parse(line));
-        if (typeof namespace === 'string' && typeof id === 'string') out.push({namespace, id});
+        const {namespace, id, mark} = object(JSON.parse(line));
+        const marked = typeof mark === 'string' && MARK.test(mark);
+        if (strict && mark !== undefined && !marked) throw new CortexError('UNAVAILABLE');
+        if (typeof namespace === 'string' && typeof id === 'string') out.push({namespace, id, ...(marked ? {mark} : {})});
         else if (strict) throw new CortexError('UNAVAILABLE');
       } catch (error) {
         if (strict) throw error instanceof CortexError ? error : new CortexError('UNAVAILABLE');
@@ -595,7 +600,7 @@ export class Store {
     return out;
   }
 
-  private appendLedger(file: string, entries: Array<{namespace: string; id: string}>) {
+  private appendLedger(file: string, entries: Entry[]) {
     mkdirSync(join(file, '..'), {recursive: true, mode: 0o700});
     const text = entries.map(entry => JSON.stringify(entry) + '\n').join('');
     // A last line that lost its line feed would swallow the first entry appended to it.
@@ -624,27 +629,36 @@ export class Store {
   private syncLedgers() {
     const files = this.ledgerPaths();
     if (files.length === 0) return;
-    const known = new Map<string, {namespace: string; id: string}>();
-    const key = (e: {namespace: string; id: string}) => JSON.stringify([e.namespace, e.id]);
+    // Each id once, with its mark if any file has it.
+    const known = new Map<string, Entry>();
+    const learn = (entry: Entry) => {
+      if (entry.mark !== undefined || !known.has(entryKey(entry))) known.set(entryKey(entry), entry);
+    };
+    // Per file: the ids it holds, and whether it holds their mark.
     const per = files.map(file => {
-      const have = new Set<string>();
+      const have = new Map<string, boolean>();
       try {
-        if (existsSync(file)) for (const e of this.readLedger(file, false)) { have.add(key(e)); known.set(key(e), e); }
+        if (existsSync(file)) {
+          for (const entry of this.readLedger(file, false)) {
+            have.set(entryKey(entry), have.get(entryKey(entry)) === true || entry.mark !== undefined);
+            learn(entry);
+          }
+        }
       } catch (error) { if (!this.isMirror(file)) throw error; }
       return have;
     });
     // SC-007 A5 rule 12: every record reads hide, also what derives from a withdrawn source and
     // has not been settled yet.
     for (const r of this.db.prepare(`SELECT namespace, id FROM records WHERE ${claims.WITHDRAWN_ROW}`).all()) {
-      const e = {namespace: String(r.namespace), id: String(r.id)};
-      known.set(key(e), e);
+      learn({namespace: String(r.namespace), id: String(r.id)});
     }
     for (const r of this.db.prepare('SELECT DISTINCT namespace FROM claim_refs WHERE derived_from IS NOT NULL').all()) {
       const namespace = String(r.namespace);
-      for (const id of claims.derivedFromWithdrawn(this.db, namespace)) known.set(key({namespace, id}), {namespace, id});
+      for (const id of claims.derivedFromWithdrawn(this.db, namespace)) learn({namespace, id});
     }
     files.forEach((file, i) => {
-      const missing = [...known].filter(([k]) => !per[i].has(k)).map(([, e]) => e);
+      const missing = [...known].filter(([key, entry]) =>
+        !per[i].has(key) || (entry.mark !== undefined && !per[i].get(key))).map(([, entry]) => entry);
       // The mirror is only created once something was withdrawn; the sibling ledger always exists.
       if (missing.length === 0 && (existsSync(file) || this.isMirror(file))) return;
       try { this.appendLedger(file, missing); } catch (error) {
@@ -678,7 +692,7 @@ export class Store {
   }
 
   // The entries of one ledger file; a file that cannot be read whole fails.
-  private strictLedger(file: string): Array<{namespace: string; id: string}> {
+  private strictLedger(file: string): Entry[] {
     try {
       return this.readLedger(file, true);
     } catch {
@@ -718,7 +732,35 @@ export class Store {
     const held = new Set(existsSync(sibling) ?
       this.readLedger(sibling, false).filter(entry => entry.namespace === namespace).map(entry => entry.id) : []);
     for (const entry of this.pendingWithdrawn) if (entry.namespace === namespace) held.add(entry.id);
-    for (const id of hidden) if (!held.has(id)) this.pendingWithdrawn.push({namespace, id});
+    for (const id of hidden) if (!held.has(id)) this.pendingWithdrawn.push(this.entry(namespace, id));
+  }
+
+  // Whether any line of either ledger carries a mark: then a key has existed and is not made anew.
+  private ledgersHoldMarks(): boolean {
+    return this.ledgerPaths().some(file => {
+      try { return existsSync(file) && this.readLedger(file, false).some(entry => entry.mark !== undefined); }
+      catch { return false; }
+    });
+  }
+
+  // SC-014 rule 1: the ledger line of a record that is being withdrawn, with the mark of its text, computed
+  // while the text is still there. A withdrawal is never held back for want of a key: it applies unmarked
+  // and the operator is told.
+  private entry(namespace: string, id: string): Entry {
+    if (this.ledgerPaths().length === 0) return {namespace, id};
+    const text = this.db.prepare('SELECT text FROM records WHERE namespace=? AND id=?').get(namespace, id)?.text;
+    if (typeof text !== 'string') return {namespace, id};
+    let ring = readKeyring();
+    if (ring.status === 'absent' && !this.ledgersHoldMarks()) ring = createKeyring();
+    if (ring.status !== 'ok') {
+      if (!this.warnings.some(warning => warning.warning === 'WITHDRAWAL_NOT_MARKED')) {
+        this.warnings.push({warning: 'WITHDRAWAL_NOT_MARKED', detail: 'the records are withdrawn, but the withdrawal ' +
+          `key is ${ring.status}: no mark was left, so this text will not be recognised if it is saved again. ` +
+          'Recover withdrawal.key in the state directory (CORTEX_STATE_DIR, else ~/.local/state/savia-cortex)'});
+      }
+      return {namespace, id};
+    }
+    return {namespace, id, mark: markOf(ring.current, ring.keys.get(ring.current)!, namespace, text)};
   }
 
   // SC-007 A5 rules 10 and 11. Before anything is written: a ledger that was there before this restore
@@ -741,11 +783,12 @@ export class Store {
 
   // SC-006 revocation: the text is erased and unindexed in the caller's transaction.
   private withdrawRecord(namespace: string, id: string, rowid: number) {
+    const entry = this.entry(namespace, id);
     fts.unindexRecord(this.db, fts.ensureIndex(this.db, namespace), rowid);
     this.db.prepare(`
       UPDATE records SET version=2, text=NULL, withdrawn_at=? WHERE namespace=? AND id=?
     `).run(new Date().toISOString(), namespace, id);
-    this.pendingWithdrawn.push({namespace, id});
+    this.pendingWithdrawn.push(entry);
   }
 
   // Rule 5 at recomputation: whatever still derives from a withdrawn source, past the bound of the

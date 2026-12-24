@@ -76,6 +76,7 @@ async function main() {
       process.stdout.write(JSON.stringify(reply) + '\n');
       if (command === 'observe') warnBackup(store, scope);
       if (store.mirrorLinked) process.stderr.write(JSON.stringify({warning: 'WITHDRAWAL_MIRROR_NOT_WRITTEN'}) + '\n');
+      for (const warning of store.warnings) process.stderr.write(JSON.stringify(warning) + '\n');
     } finally {
       store.close();
     }
