@@ -27,10 +27,12 @@ const FAILED_STOP = 3;
 
 export type Task = {arm: Arm; step: number; message: string; world: World; lines: Line[]; notes: string;
   scope: string; database: string; proposals: string; env: Record<string, string>};
-export type Session = {final: string; calls: number; consumption?: Consumption};
+/** `tools`: how many times each tool was called, by the name the client announces. */
+export type Session = {final: string; calls: number; tools?: Record<string, number>; consumption?: Consumption};
 export type Assistant = (task: Task) => Promise<Session>;
 type Permit = Grant & {scenarios_sha256: string};
-type Row = {world: string; arm: Arm; step: number; calls: number; reviews: Review[]; items?: Scored[]};
+type Row = {world: string; arm: Arm; step: number; calls: number; tools: Record<string, number>; reviews: Review[];
+  items?: Scored[]};
 
 export const scenariosSha = () => createHash('sha256').update(closedKey()).digest('hex');
 
@@ -104,9 +106,11 @@ export function readEvents(events: any[], arm: Arm, notes: string): Session {
     throw new Error(`BLOCKED: the set-up denies ${denied.map((one: any) => one.tool_name)} to the ${arm} session`);
   }
   if (!result || result.is_error || typeof result.result !== 'string') throw new SessionFailed(consumption);
-  const calls = events.flatMap(event => Array.isArray(event.message?.content) ? event.message.content : [])
-    .filter((part: any) => part.type === 'tool_use').length;
-  return {calls, final: result.result, consumption};
+  const uses = events.flatMap(event => Array.isArray(event.message?.content) ? event.message.content : [])
+    .filter((part: any) => part.type === 'tool_use');
+  const called: Record<string, number> = {};
+  for (const {name} of uses) called[name] = (called[name] ?? 0) + 1;
+  return {calls: uses.length, tools: called, final: result.result, consumption};
 }
 
 const node = (script: string, ...args: string[]) => ['--disable-warning=ExperimentalWarning',
@@ -237,7 +241,7 @@ export async function run(args: string[], substitute?: Assistant) {
           charged = true;
           appendFileSync(join(out, 'replies.jsonl'),
             JSON.stringify({world: world.id, arm, step, final: reply.final}) + '\n');
-          const row: Row = {world: world.id, arm, step, calls: reply.calls, reviews: []};
+          const row: Row = {world: world.id, arm, step, calls: reply.calls, tools: reply.tools ?? {}, reviews: []};
           if (step < 3) {
             // A failure here is the set-up's: it stops the run instead of counting against the arm.
             if (arm === 'cortex' && existsSync(proposals)) {

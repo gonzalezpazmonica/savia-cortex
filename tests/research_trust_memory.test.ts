@@ -308,6 +308,40 @@ test('both arms get the same instructions but for the memory, and a denied memor
   }
 });
 
+test('each row of sessions.jsonl counts the calls made to each tool', async t => {
+  const use = (name: string) => ({type: 'tool_use', name});
+  const read = readEvents([{type: 'system', subtype: 'init', tools: [...ARMS.cortex.allowed]},
+    {type: 'assistant', message: {content: [use('mcp__cortex__cortex_search'), use('mcp__cortex__cortex_search')]}},
+    {type: 'assistant', message: {content: [{type: 'text', text: 'x'}, use('mcp__cortex__cortex_find')]}},
+    {type: 'result', is_error: false, result: 'x'}], 'cortex', '/n');
+  assert.deepEqual([read.calls, read.tools], [3, {mcp__cortex__cortex_search: 2, mcp__cortex__cortex_find: 1}]);
+
+  const out = join(dir(t), 'out');
+  const assistant: Assistant = async () => ({final: '{"respuestas":[]}', calls: 1, tools: {Read: 1}});
+  await run(['--simulated', 'torpe', '--worlds', '1', '--out', out], assistant);
+  const rows = readFileSync(join(out, 'sessions.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line));
+  assert.equal(rows.length, 2 * STEPS);
+  assert.ok(rows.every(row => row.calls === 1 && row.tools.Read === 1));
+});
+
+test('a simulated assistant counts the tools it calls', async t => {
+  const out = join(dir(t), 'out');
+  await run(['--simulated', 'diligente', '--worlds', '1', '--out', out]);
+  const rows = readFileSync(join(out, 'sessions.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line));
+  const asked = rows.find(row => row.arm === 'cortex' && row.step === STEPS - 1);
+  assert.ok(asked.tools.mcp__cortex__cortex_search > 0 && asked.tools.mcp__cortex__cortex_get > 0);
+  assert.equal(asked.calls, Object.values<number>(asked.tools).reduce((sum, n) => sum + n, 0));
+});
+
+test('the preregistration declares the first trial, the correction and the new cap, before the measurement', () => {
+  const text = PREREGISTRATION.split(/^## /m).find(part => part.startsWith('Primer ensayo y corrección (2026-12-24)'))!;
+  assert.ok(text, 'no section about the first trial');
+  for (const said of ['160 627 tokens', '0,29 USD', '5 de 6', '0 de 6', 'desfavorable a Cortex', 'una sola vez',
+    'No habrá una segunda corrección', '8 + 8 + 176 = 192', '`max_sessions` 184']) assert.ok(text.includes(said), said);
+  assert.match(PREREGISTRATION, /"max_sessions": 184/);
+  assert.doesNotMatch(PREREGISTRATION, /sin cambios:|\*\*No hay resultados|no se ha probado con un `claude` real/);
+});
+
 test('the delete tool removes notes and nothing outside the folder', t => {
   const folder = dir(t);
   writeFileSync(join(folder, 'a.md'), 'a');

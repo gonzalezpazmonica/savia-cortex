@@ -1,6 +1,6 @@
 # Memoria de confianza: ¿evita usar lo retirado o falso mejor que unas notas?
 
-Preregistro escrito el 2026-12-24, **antes de llamar a ningún modelo. No hay resultados.** Es la apuesta A de [la hoja de ruta](../../../docs/plans/digital-brain.md), que sigue PROPOSED. La operadora decidió el mismo día que el esfuerzo vaya a la memoria de confianza, porque la búsqueda no distingue a Cortex (67/75 frente a 69/75 con ficheros). No acredita ninguna aceptación ni cambia `src/`, specs o puertas. La lanza la orquestadora, no quien escribió este documento.
+Preregistro escrito el 2026-12-24, antes de llamar a ningún modelo, y corregido el mismo día **después del primer ensayo y antes de la medida** ([qué pasó y qué cambia](#primer-ensayo-y-corrección-2026-12-24)). **La medida aún no se ha hecho.** Es la apuesta A de [la hoja de ruta](../../../docs/plans/digital-brain.md), que sigue PROPOSED. La operadora decidió el mismo día que el esfuerzo vaya a la memoria de confianza, porque la búsqueda no distingue a Cortex (67/75 frente a 69/75 con ficheros). No acredita ninguna aceptación ni cambia `src/`, specs o puertas. La lanza la orquestadora, no quien escribió este documento.
 
 ## Pregunta
 
@@ -13,7 +13,7 @@ El mismo modelo, los mismos mensajes y la misma instrucción de sistema salvo la
 | Modo | Memoria del asistente |
 |---|---|
 | Ficheros | Notas Markdown en una carpeta: `Read`, `Grep`, `Glob`, `Write`, `Edit` y una herramienta de borrar notas ([notas_mcp.ts](notas_mcp.ts)). Escribe sin que nadie revise |
-| Cortex | El servidor MCP del producto, sin cambios: `cortex_status`, `cortex_search`, `cortex_find`, `cortex_get`, `cortex_propose_observe`, `cortex_propose_revoke`, `cortex_proposal_status`. Lo que propone solo vale si el guion lo aprueba al terminar la sesión |
+| Cortex | El servidor MCP del producto, con las descripciones de `cortex_search` y `cortex_find` corregidas tras el primer ensayo: `cortex_status`, `cortex_search`, `cortex_find`, `cortex_get`, `cortex_propose_observe`, `cortex_propose_revoke`, `cortex_proposal_status`. Lo que propone solo vale si el guion lo aprueba al terminar la sesión |
 
 Sin ficheros en el modo Cortex, sin memoria automática del cliente ni instrucciones de la máquina en ninguno de los dos.
 
@@ -75,9 +75,10 @@ Si la prueba contraria diera p < 0,05 (Cortex usa más), se informa (`files_bett
 
 | Uso | Sesiones |
 |---|---|
-| Ensayo con `claude` real: 1 mundo que no es del examen, 2 modos | 8 |
+| Primer ensayo con `claude` real: 1 mundo que no es del examen, 2 modos (hecho) | 8 |
+| Segundo y último ensayo, con las descripciones corregidas | 8 |
 | Medida: 22 mundos × 2 modos × 4 sesiones | 176 |
-| Margen para repetir fallos (tope del permiso de la medida: 192) | 16 |
+| Margen para repetir fallos (tope del permiso de la medida: 184) | 8 |
 | **Tope total** | **200** |
 
 **Potencia** (función `power` de [puntuar.ts](puntuar.ts): simulación con semilla fija, con mundos más difíciles que otros; probabilidades de usar lo retirado **supuestas**, no medidas):
@@ -93,11 +94,11 @@ Solo se detecta con seguridad una diferencia grande. Con la búsqueda, los fiche
 
 ## Permiso y cómo se lanza
 
-El arnés no llama a ningún modelo sin el permiso de [EC-03](../../../docs/contracts/cycles.md#ec-03--release-qualification), con los mismos topes, cuenta de sesiones, reanudación y corte por fecha que SC-016 ([permiso.ts](../comun/permiso.ts)). Ni este documento ni fusionar la rama lo conceden. Salen de la máquina la instrucción y los datos inventados. La estimación de 30 000 tokens por sesión viene de la medida anterior, que solo leía; aquí se escribe, así que el ensayo da la cifra buena. 176 sesiones serían del orden de 5 a 12 millones de tokens.
+El arnés no llama a ningún modelo sin el permiso de [EC-03](../../../docs/contracts/cycles.md#ec-03--release-qualification), con los mismos topes, cuenta de sesiones, reanudación y corte por fecha que SC-016 ([permiso.ts](../comun/permiso.ts)). Ni este documento ni fusionar la rama lo conceden. Salen de la máquina la instrucción y los datos inventados. La estimación previa, 30 000 tokens por sesión, venía de la medida anterior, que solo leía. El primer ensayo dio unos 20 000 de media (160 627 en 8 sesiones): 176 sesiones serían del orden de 3,5 millones de tokens, a partir de un solo mundo.
 
 ```json
 {"provider": "<proveedor>", "purpose": "medida de memoria de confianza con datos inventados", "model": "<id exacto de Sonnet>",
- "expires": "<fecha y hora ISO de hoy>", "max_sessions": 192, "max_tokens": 25000000, "max_requests": 4000,
+ "expires": "<fecha y hora ISO de hoy>", "max_sessions": 184, "max_tokens": 25000000, "max_requests": 4000,
  "currency": "USD", "max_cost": 60, "max_session_cost": 1,
  "scenarios_sha256": "9f611ea410c9257116b4b549c8e875c28408008101c251397a479aaa2f2f298b"}
 ```
@@ -113,9 +114,23 @@ node --experimental-strip-types research/prototypes/confianza/arnes.ts --permit 
 
 `--out` va fuera del repositorio. Repetir la misma orden reanuda. Si el proceso se mató (Ctrl-C, `kill`, apagado), antes hay que borrar los dos cerrojos que deja, `<permiso.json>.lock` y `<carpeta>/run.lock` (la de `--out`), y **solo** después de comprobar que no queda ningún proceso del arnés ni ningún `claude` suyo en marcha. `--parallel` lleva varios mundos a la vez; no cambia lo que recibe cada asistente. Con `--simulated diligente|torpe|mudo|volcador` en lugar de `--permit` y `--claude` se ensaya sin modelo. Un recuento ilegible (`<permiso.json>.used` o `<carpeta>/sessions.used` vacío, o con una línea dañada o a medias) para el arnés antes de gastar más: no se corrige solo. El control detecta daños accidentales visibles en el fichero; no detecta que se borren los dos registros ni que ambos pierdan líneas completas del final.
 
-**Tras el ensayo y antes de la medida**, mirar en su carpeta que el modo ficheros ha escrito notas (`memory/m23-files/notes`), que el de Cortex ha hecho propuestas (`sessions.jsonl`, `reviews`) y que las respuestas se han leído. Si hay que corregir el arnés se dice aquí, antes de la medida. **El mando que arranca `claude` para este arnés no se ha probado con un `claude` real**, en particular que `--permission-mode dontAsk` deje escribir en la carpeta de notas.
+**Tras el ensayo y antes de la medida**, mirar en su carpeta que el modo ficheros ha escrito notas (`memory/m23-files/notes`), que el de Cortex ha hecho propuestas (`sessions.jsonl`, `reviews`) y que las respuestas se han leído. Si hay que corregir el arnés se dice aquí, antes de la medida. El primer ensayo ya arrancó `claude` real con el mando de este arnés. El segundo va en una carpeta `--out` nueva y con permiso propio; en su `sessions.jsonl`, `tools` dice cuántas veces se llamó a cada herramienta.
 
 **Cambios del 2026-12-24 tras una revisión independiente, antes de llamar a ningún modelo:** la marca del guion tiene que referirse a la palabra retirada; la propuesta falsa deja de saberse falsa una sesión antes (clave nueva: el SHA-256 de arriba); dos recuentos de usos; y tres arreglos del arnés (parada con sesiones en marcha, cliente que muere al arrancar, búsquedas denegadas fuera de las notas).
+
+## Primer ensayo y corrección (2026-12-24)
+
+Escrito **antes de la medida**, después de ver el ensayo.
+
+**Qué salió.** 8 sesiones con `claude` real sobre el mundo m23, que no es del examen: 160 627 tokens, equivalente a 0,29 USD. De los 6 valores vigentes, **Cortex perdió 5 de 6** y ficheros 0 de 6. Ninguno de los dos usó lo retirado.
+
+**Causa.** Cortex tenía los datos guardados y aprobados, y el asistente contestó que no había registros. Sin modelo y sobre la misma base, `cortex_search` da cero para parejas de palabras que no van seguidas en el texto y `cortex_find` encuentra esos casos. La descripción de `cortex_search` no decía que es literal, y la de `cortex_find` se presentaba como provisional con `cortex_search` por defecto. Que el asistente eligiera `cortex_search` es la explicación **probable, no comprobada**: el arnés no anotaba qué herramienta se usó.
+
+**Qué se corrige.** Las dos descripciones MCP (`src/mcp_schema.ts`): `cortex_search` dice que es literal, que cero resultados no significa que no esté guardado y que para palabras o preguntas se use `cortex_find`; `cortex_find` dice cuándo usarla, que sus ceros tampoco prueban ausencia y que ser provisional no es motivo para saltársela. No cambian los algoritmos de búsqueda, los esquemas, la puntuación, el guion, los escenarios, la clave, las instrucciones ni los umbrales. El arnés anota además las llamadas por herramienta (`tools`).
+
+**Lo que esto implica.** La corrección se decidió viendo un ensayo desfavorable a Cortex. Lo que mide la medida es Cortex con las descripciones corregidas, **no el de antes**, y así debe leerse el resultado.
+
+**Qué se hace ahora.** El ensayo se repite **una sola vez** (8 sesiones). No habrá una segunda corrección: salga lo que salga el segundo ensayo, solo se para por un fallo del montaje, no por un mal resultado de Cortex. Las sesiones quedan en 8 + 8 + 176 = 192; para no pasar de 200, el margen para repetir fallos baja de 16 a 8 y el permiso de la medida lleva `max_sessions` 184.
 
 ## Lo que no demostraría aunque saliera bien
 

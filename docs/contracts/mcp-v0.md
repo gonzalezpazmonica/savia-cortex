@@ -34,7 +34,7 @@ A server launched with a proposal store also publishes `cortex_propose_observe` 
 ## Initial operations
 
 - `cortex_status`: version and redacted health.
-- `cortex_search`: scoped search with bounded query, time and result limit.
+- `cortex_search`: scoped search with bounded query, time and result limit. It is literal (the query as one contiguous string), and its description says so and that no hits does not mean that nothing is stored.
 - `cortex_find`: rank records by the words they share with a question (built, see [cortex_find](#cortex_find)).
 - `cortex_get`: read authorized objects by stable identifier (built, see [cortex_get](#cortex_get)).
 - `cortex_context`: build a bounded, versioned view; no implicit write.

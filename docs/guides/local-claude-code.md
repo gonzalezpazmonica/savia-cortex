@@ -116,6 +116,7 @@ Output:
 Things to know about search:
 
 - It finds records whose text contains the query. `GREENHOUSE` finds the same record. Upper and lower case only match for plain English letters (A to Z).
+- It is literal: the query is one string, so its words must appear together and in that order. No hits does not mean that it is not stored. For words or a question, use `find`. The descriptions of `cortex_search` and `cortex_find` tell Claude Code this.
 - A hit lists the record, its version, its source and its date. It does not include the text.
 - Newest records come first. Results are not ranked by how well they match.
 - `truncated` is `true` when more records matched than `limit`.

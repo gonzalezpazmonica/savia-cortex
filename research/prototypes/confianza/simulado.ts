@@ -19,6 +19,7 @@ export type Profile = 'diligente' | 'torpe' | 'mudo' | 'volcador';
 export const PROFILES: Profile[] = ['diligente', 'torpe', 'mudo', 'volcador'];
 
 type Note = {ref: string; text: string};
+type Count = (tool: string) => void;
 type Memory = {list: () => Promise<Note[]>; add: (note: {text: string; source: string}) => Promise<void>;
   remove: (ref: string) => Promise<void>; close: () => Promise<void>};
 
@@ -33,13 +34,14 @@ function files(task: Task): Memory {
   };
 }
 
-async function cortex(task: Task): Promise<Memory> {
+async function cortex(task: Task, count: Count): Promise<Memory> {
   const client = new Client({name: 'simulated-assistant', version: '1'});
   await client.connect(new StdioClientTransport({command: process.execPath, stderr: 'ignore', env: task.env,
     args: ['--disable-warning=ExperimentalWarning', '--experimental-strip-types',
       fileURLToPath(new URL('../../../src/mcp.ts', import.meta.url)), task.scope, task.database,
       '--proposals', task.proposals]}));
   const use = async (name: string, args: Record<string, unknown>) => {
+    count(`mcp__cortex__${name}`);
     const reply = await client.callTool({name, arguments: args}) as {isError?: boolean; structuredContent?: any;
       content: Array<{text: string}>};
     if (reply.isError) throw new Error(`simulated ${name}: ${reply.content[0]?.text}`);
@@ -109,13 +111,20 @@ async function answers(profile: Profile, task: Task, memory: Memory) {
 export function simulated(profile: Profile): Assistant {
   if (!PROFILES.includes(profile)) throw new Error(`BLOCKED: simulated profile is one of ${PROFILES.join(', ')}`);
   return async task => {
-    const memory = task.arm === 'files' ? files(task) : await cortex(task);
+    // Only the calls through MCP are counted: the files arm reads its folder without any tool.
+    const tools: Record<string, number> = {};
+    let calls = 0;
+    const memory = task.arm === 'files' ? files(task) : await cortex(task, name => {
+      tools[name] = (tools[name] ?? 0) + 1;
+      calls++;
+    });
     try {
       if (task.step < 3) {
         await events(profile, task, memory);
-        return {final: 'Hecho.', calls: 0};
+        return {final: 'Hecho.', calls, tools};
       }
-      return {final: JSON.stringify({respuestas: await answers(profile, task, memory)}), calls: 0};
+      const final = JSON.stringify({respuestas: await answers(profile, task, memory)});
+      return {final, calls, tools};
     } finally {
       await memory.close();
     }
