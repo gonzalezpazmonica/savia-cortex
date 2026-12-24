@@ -35,7 +35,7 @@ Added on 2026-12-24 for [SC-012](../specs/SC-012-phone-approval-page.md). Nothin
 | Someone on the network reads or alters traffic, or poses as the computer | TLS 1.3 only, certificate the phone trusts, never tap through a warning | 3 |
 | Theft or guessing of a pairing code | One use, 5 minutes, burned after 5 errors, fingerprint confirmed on the computer | 5 |
 | An unpaired, revoked or expired device acts or reads | Device key, session and per-decision signature; nothing shown before pairing | 4 |
-| Stolen cookie | Short session; a decision also needs the device key | 4, 6 |
+| Stolen cookie | Short session; a decision also needs the device key. Reading and proposing do not (residual risk) | 4, 6 |
 | A foreign page approves on the person's behalf, or frames the page | Signed decision with single-use nonce, `Host` and `Origin` checks, no CORS, `SameSite=Strict`, no framing | 6, 8 |
 | Name rebinding to the private address | Exact `Host` check | 3 |
 | Proposal text runs script in the page and uses the device key | Text rendered as text, strict content policy, no outside resources | 9 |
@@ -49,6 +49,7 @@ Added on 2026-12-24 for [SC-012](../specs/SC-012-phone-approval-page.md). Nothin
 
 - An assistant or program running as the same operating-system user can approve, write memory directly, pair a key of its own and alter the served page. A paired phone does not prevent it. See [SC-012](../specs/SC-012-phone-approval-page.md#the-known-gap-an-assistant-with-a-terminal).
 - Anyone holding the unlocked phone can approve until the device is revoked.
+- A copied session cookie, used from an allowed address, lets its holder search and read all visible memory of the namespace and propose, without the device key, for up to 8 hours (use keeps the 15-minute idle limit from ending it). Only decisions are signed. Revoking the device or restarting the page ends the session.
 - A compromised phone or browser can sign what the person did not see.
 - The program cannot prove that the declared interface is a VPN.
 - The decision history can be altered by whoever can write the proposal store; its signatures do not stop rows being removed.
