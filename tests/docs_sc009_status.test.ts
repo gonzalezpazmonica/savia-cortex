@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { RULES } from '../src/relevance.ts';
+import { queryTerms, RULES } from '../src/relevance.ts';
 
 const read = (p: string) => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8');
 // The text from a heading up to the next heading.
@@ -37,6 +37,11 @@ test('the contract and the spec say what is compared with the records and what i
     assert.match(text, /compares? (the rows of )?the index with the records/);
     assert.match(text, /`_data`, `_idx` and `_docsize`[^.]*not compared/);
   }
+});
+
+test('the spec declares that two forms of a word count as two matches', () => {
+  assert.deepEqual(queryTerms('limite limitado').searched, ['limite', 'limitado']);
+  assert.match(section(spec, '## Declared limits'), /two forms of the same word count as two terms/);
 });
 
 test('the floor by document is marked as a proposal, beside the approved rule', () => {
