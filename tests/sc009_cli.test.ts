@@ -39,5 +39,5 @@ test('find refuses a bad query with the typed code, and the usage names it', t =
   assert.deepEqual([bad.status, bad.stderr], [1, '{"error":"INVALID_INPUT"}\n']);
   const usage = run('nothing', {});
   assert.equal(usage.status, 2);
-  assert.match(usage.stderr, /^Usage: cortex <observe\|search\|find\|revoke\|export\|restore\|batch> /);
+  assert.match(usage.stderr, /^Usage: cortex <observe\|search\|find\|revoke\|export\|restore\|batch\|status> /);
 });

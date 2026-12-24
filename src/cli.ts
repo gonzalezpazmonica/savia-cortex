@@ -1,9 +1,11 @@
+import { existsSync } from 'node:fs';
 import { BatchError, parseBatch, runBatch } from './batch.ts';
 import { isExpired, loadIdentity } from './identity.ts';
-import { ProposalStore } from './proposal_store.ts';
-import { CortexError, MAX_BUNDLE_BYTES, Store } from './store.ts';
+import { ProposalStore, refuseMainDatabase } from './proposal_store.ts';
+import { runProposals } from './proposals_cli.ts';
+import { backupWarning, CortexError, MAX_BUNDLE_BYTES, Store } from './store.ts';
 
-const operations = ['observe', 'search', 'find', 'revoke', 'export', 'restore', 'batch'] as const;
+const operations = ['observe', 'search', 'find', 'revoke', 'export', 'restore', 'batch', 'status'] as const;
 
 async function readInput() {
   const chunks: Buffer[] = [];
@@ -25,13 +27,26 @@ function restoreWaitFromEnv(): number | undefined {
   return Number(raw);
 }
 
+// On stderr, so the reply of observe keeps its shape. The note is already saved: a failure to
+// measure never turns that into an error.
+function warnBackup(store: Store, scope: {principal: string; namespace: string}) {
+  try {
+    const warning = backupWarning(store.backupStatus(scope));
+    if (warning) process.stderr.write(JSON.stringify(warning) + '\n');
+  } catch {
+    process.stderr.write(JSON.stringify({warning: 'BACKUP_STATUS_UNKNOWN'}) + '\n');
+  }
+}
+
 async function main() {
   process.umask(0o077);
   const args = process.argv.slice(2);
+  // SC-008 acceptance has its own arguments and reads no standard input.
+  if (args[0] === 'proposals') return runProposals(args.slice(1));
   const [operation, configPath, databasePath] = args;
   const command = operations.find(value => value === operation);
   if (args.length !== 3 || !command || !configPath || !databasePath) {
-    process.stderr.write('Usage: cortex <observe|search|find|revoke|export|restore|batch> <scope.json> <database>\n');
+    process.stderr.write('Usage: cortex <observe|search|find|revoke|export|restore|batch|status> <scope.json> <database>\n');
     process.exitCode = 2;
     return;
   }
@@ -45,20 +60,32 @@ async function main() {
   // only touched when the operator names it, and it is opened before the main database so that
   // a path that is the main database is refused before anything is created.
   const proposalsPath = command === 'restore' ? process.env.CORTEX_PROPOSALS_DB : undefined;
-  const proposals = proposalsPath ? new ProposalStore(proposalsPath, {mainPath: databasePath}) : undefined;
+  // A store that does not exist has nothing to invalidate and is not created.
+  if (proposalsPath) refuseMainDatabase(proposalsPath, databasePath);
+  const proposals = proposalsPath && existsSync(proposalsPath) ?
+    new ProposalStore(proposalsPath, {mainPath: databasePath, forRestore: true}) : undefined;
   try {
-    const store = new Store(databasePath, false, undefined, undefined,
+    // status only reads, and must not create a database that is not there.
+    const store = new Store(databasePath, command === 'status', undefined, undefined,
       {exclusive: command === 'restore', restoreWaitMs: restoreWaitFromEnv()});
     try {
       const reply = command === 'batch' ? runBatch(store, scope, batch!) : store.execute(scope, command, input);
       process.stdout.write(JSON.stringify(reply) + '\n');
+      if (command === 'observe') warnBackup(store, scope);
     } finally {
       store.close();
     }
     // Only once the restore has validated and applied: a rejected restore changes nothing, so
     // it must not end any proposal. If this step fails the restore stands, and the command
     // still exits with an error.
-    proposals?.invalidateNamespace(scope.namespace);
+    try {
+      proposals?.invalidateNamespace(scope.namespace);
+    } catch (error) {
+      if (!(error instanceof CortexError)) throw error;
+      throw new CortexError(error.code, 'RESTORE_APPLIED_PROPOSALS_PENDING: the records are restored, but the pending ' +
+        `proposals could not be ended (${error.detail ?? error.code}). If the database of that proposal store is lost ` +
+        'for good, discard the proposal store.', error);
+    }
   } finally {
     proposals?.close();
   }

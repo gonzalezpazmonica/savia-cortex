@@ -24,7 +24,8 @@ const root = fileURLToPath(new URL('..', import.meta.url));
 const NODE_FLAGS = ['--disable-warning=ExperimentalWarning', '--experimental-strip-types'];
 const READ_TOOLS = ['cortex_find', 'cortex_get', 'cortex_search', 'cortex_status'];
 const PROPOSE = ['cortex_propose_observe', 'cortex_propose_revoke'];
-const ALL_TOOLS = [...READ_TOOLS, ...PROPOSE].sort();
+// S7 adds the status tool; it proposes nothing and decides nothing (tests/sc008_s7_mcp.test.ts).
+const ALL_TOOLS = [...READ_TOOLS, ...PROPOSE, 'cortex_proposal_status'].sort();
 const scope = {principal: 'fixture', namespace: 'alpha'};
 const OBSERVED = '2026-12-20T09:00:00Z';
 type Json = Record<string, any>;
@@ -200,7 +201,7 @@ test('discovery: closed and versioned schemas, no identity or decision argument,
     assert.equal(tool._meta.schema_version, '1', tool.name);
   }
   for (const name of ['cortex_accept_proposal', 'cortex_reject_proposal', 'cortex_proposals_accept',
-    'cortex_proposals_list', 'cortex_proposal_status', 'cortex_observe', 'cortex_revoke']) {
+    'cortex_proposals_list', 'cortex_observe', 'cortex_revoke']) {
     const response = await s.call(name, {proposal_id: 'x'});
     assert.deepEqual(response.error.data, {code: 'UNKNOWN_TOOL'}, name);
   }

@@ -164,7 +164,7 @@ Every `sh` block of `docs/guides/local-claude-code.md` was run in order, in one 
 - Node.js 22.16.0, the `engines` floor, was not run.
 - ARM64, macOS and Windows were not run.
 - `scripts/test_offline.sh` did not run on this host (above).
-- Claude Code keeps its own state file up to date while it runs. In the earlier run, on `7e6a247`, no MCP server or project entry was added to it and `~/.savia/cortex` was unchanged; this was not checked again.
+- Claude Code keeps its own state file up to date while it runs. In the earlier run, on `7e6a247`, no MCP server or project entry was added to it; this was not checked again.
 - `install_local.sh` changed in this branch; `src/` did not. `src/store.ts` changed on `main` (#84, the SC-007 A5 restore gate).
 
 ## Before acceptance

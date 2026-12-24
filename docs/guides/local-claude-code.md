@@ -365,13 +365,38 @@ A failure names the item, never its text: `{"error":"CONFLICT","item":{"list":"o
 
 A record with 1000 or more derived records cannot be retired in a batch. See [the spec](../specs/SC-010-batch-load.md#a-record-with-more-derived-records-than-the-limit).
 
+## Let the assistant propose memories (optional)
+
+By default Claude Code can only read. If you add `--proposals` and a file path to the server command of step 6, it can also *propose* to record a note or to withdraw one. A proposal changes nothing: it waits in that file until you decide, and lapses after 7 days.
+
+```sh
+claude mcp remove cortex
+claude mcp add --transport stdio --scope local cortex -- \
+  node --experimental-strip-types "$HOME/savia-cortex/src/mcp.ts" \
+  "$HOME/cortex-demo/scope.json" "$HOME/cortex-demo/cortex.sqlite" \
+  --proposals "$HOME/cortex-demo/proposals.sqlite"
+```
+
+(`bash scripts/install_local.sh ... --proposals` writes the same into `mcp.json`.) Start Claude Code once, so that the file is created, and ask it to propose a note. Then, in your own terminal:
+
+```sh
+cd ~/savia-cortex
+npm run --silent cortex -- proposals list ~/cortex-demo/scope.json ~/cortex-demo/cortex.sqlite ~/cortex-demo/proposals.sqlite
+```
+
+The list gives the command to see each proposal in full. That view is written for you, in Spanish: what would be remembered, who proposes it, where it says it comes from, what happens if you say yes or no, and the line to copy to decide. Saying yes is `proposals accept <id> --hash <hash>`: the hash ties your answer to the text you saw. Saying no is `proposals reject <id>`. Add `--json` to any of them to get the same data for another program.
+
+**What this does not protect.** No MCP call accepts a proposal. But an assistant that can run commands on your computer as you (Claude Code can, if you let it) can run `proposals accept` itself, or `observe` without proposing anything. Deny it those commands in its permissions while the data is made up, and do not keep anything that matters in Cortex under an assistant with a shell.
+
+Each proposal file serves one database. If you move or copy the database, start a new proposal file. A restore into the same database ends everything that was waiting.
+
 ## What Cortex does not do yet
 
 - **No writes through Claude Code.** Started as this guide shows, without `--proposals`, the MCP server only reads: `cortex_status`, `cortex_search`, `cortex_find` and `cortex_get`. Claude Code cannot add, withdraw or propose changes. Use the command-line tool.
 - **No meaning-based search.** `search` returns matching records newest first, at most 50; `find` ranks by shared words only.
 - **No text in search results.** Hits point to records; `cortex_get` returns the text of one.
 - **No network service.** There is no HTTP server. Cortex only runs as a local process started by Claude Code.
-- **Exports have limits.** At most 4,096 records and 8 MiB per export.
+- **Exports have limits.** At most 4,096 records and 8 MiB per export, for the whole namespace. Saving is not stopped by them. Withdrawn records still count. From 80% of either limit, `observe` also writes a warning on standard error (`BACKUP_NEAR_LIMIT`, later `BACKUP_OVER_LIMIT`) with `notes_left`, and `printf '{}\n' | npm run --silent cortex -- status <scope.json> <database>` reports the same at any time. `cortex_status` in Claude Code does not report it yet.
 - **Preview only.** Use made-up data. Data formats may change between versions.
 
 ## If something fails
@@ -380,7 +405,7 @@ The command-line tool prints errors as JSON on standard error, for example `{"er
 
 | You see | What it means | What to do |
 |---|---|---|
-| `Usage: cortex <observe\|search\|find\|revoke\|export\|restore\|batch> <scope.json> <database>` | An argument is missing. | Pass the operation, the scope file and the database, in that order. |
+| `Usage: cortex <observe\|search\|revoke\|export\|restore\|batch\|status> <scope.json> <database>` | An argument is missing. | Pass the operation, the scope file and the database, in that order. |
 | `{"error":"INVALID_INPUT"}` | The JSON is broken, a field is missing or empty, the date is not in UTC with `Z`, or `limit` is outside 1 to 50. | Compare your input with the examples above. |
 | `{"error":"IDENTITY_EXPIRED"}` | `scope.json` has an `expires_at` that has already passed. Claude Code shows the same word as the tool result. | Set a later `expires_at` in UTC with `Z` (for example `"2027-01-31T00:00:00Z"`), or remove the field to have no expiry. |
 | `{"error":"CONFLICT"}` | You reused an idempotency key with different content. | Use a new `idempotency_key` for a new request. |
@@ -392,7 +417,7 @@ The command-line tool prints errors as JSON on standard error, for example `{"er
 | `{"error":"TARGET_NOT_EMPTY"}` | Restore needs an empty database. | Restore to a new file name. |
 | `{"error":"UNAVAILABLE","detail":"WITHDRAWAL_..."}` | `restore` is missing the withdrawal ledger or the watermark, or they do not match. Nothing was restored. | Do what `detail` says. Do not use an older watermark. |
 | `{"error":"RESTORE_IN_PROGRESS",...}` | A restore of this database is still running. | Retry later, or raise `CORTEX_RESTORE_WAIT_MS`. |
-| `{"error":"LIMIT_EXCEEDED"}` | The input or the export is larger than 8 MiB, the export has more than 4,096 records, or a batch has more than 500 items. | Split the data. Larger exports are not supported yet. |
+| `{"error":"LIMIT_EXCEEDED",...}` | The input or the export is larger than 8 MiB, the export has more than 4,096 records, or a batch has more than 500 items. A refused export loses nothing: the database is unchanged. | Split the input. For a refused export, keep your last export and follow `detail`. Do not delete the database. Exports over the limit are not supported yet. |
 | `{"error":"LIMIT_EXCEEDED","limit":"withdrawn_records"}` | The batch would withdraw more than 1000 records, derived ones included. Nothing was applied. | Retire fewer records per batch. |
 | `{"error":"UNAVAILABLE"}` | Cortex could not open or use the files. | Check the paths, and that the database exists and you can read it. |
 
