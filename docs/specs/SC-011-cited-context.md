@@ -26,7 +26,7 @@ Output `data` in the [current envelope](../contracts/mcp-v0.md#schema-version), 
 | Field | Content |
 |---|---|
 | `content_role` | The constant `untrusted_data` |
-| `outcome` | `fragments`, `nothing_relevant`, `no_searchable_terms` or `over_budget` |
+| `outcome` | `fragments`, `nothing_relevant`, `no_searchable_terms` or `none_returned` |
 | `fragments` | List, in order. Empty unless `outcome` is `fragments` |
 | `omitted` | Counts of relevant units left out, by reason: `budget`, `pending` |
 
@@ -54,7 +54,7 @@ Each fragment:
 
 `max_bytes` bounds the UTF-8 length of the serialized `data` object, metadata included, not only the text. Bytes are used because they need no tokenizer and can be checked by any client.
 
-Units are added in candidate order: first one block per record, then a second block per record, never more than two per record (conflict partners count) and eight in total. A unit that does not fit is skipped, counted in `omitted.budget`, and the next one is tried. If there are candidates and no unit fits, the outcome is `over_budget`.
+Units are added in candidate order: first one block per record, then a second block per record, never more than two per record (conflict partners count) and eight in total. A unit that does not fit these limits is skipped, counted in `omitted.budget`, and the next one is tried. A second block is tried only if the first unit of its record was returned. If there are candidates and no unit is returned, the outcome is `none_returned` and `omitted` says why.
 
 ## Contradictions
 
@@ -62,9 +62,10 @@ Only contradictions the operator declared in a claim (annex A1) are detected. No
 
 - When a candidate is cited by a claim that has at least one valid source on each side, its block and a block from the other side form **one unit**, even if the other record did not match the query. Both are returned, adjacent and marked with the same `claim_id`, or neither is. One side alone is never returned.
 - With several records on the other side, the one with the latest `observed_at` (then lowest id) is shown.
-- A record in several such claims pulls one partner for each. All of them are one unit; if it does not fit, none is returned.
+- A record in several such claims pulls one partner for each, and each partner pulls its own in the same way, until none is missing. All of them are one unit; if it does not fit, none is returned. A record in conflict with many others may therefore never be served here; `get` still reads it.
+- Every block of a record in conflict, the second included, carries its marks and travels only with its partners.
 - `claim_state` is the A1 state. The claim statement is not returned.
-- A candidate cited by a claim that is pending recomputation is not served here and counts in `omitted.pending` (A1 serves nothing about a pending claim, so its sides cannot be shown).
+- A unit holding a record cited by a claim that is pending recomputation, as candidate or partner, is not returned and counts in `omitted.pending` (A1 serves nothing about a pending claim, so its sides cannot be shown).
 
 Two records with the same `source_ref` are not treated as a contradiction: one reference may hold many sections. The older one carries `newer_same_source`.
 
@@ -109,11 +110,11 @@ Synthetic data, network denied. Each fails before the implementation and passes 
 |---|---|---|
 | C-1 | Generated records with long lines, multibyte and control characters, at minimum, default and maximum budget | Serialized `data` never exceeds `max_bytes` |
 | C-2 | Every returned fragment | `text` equals bytes `start_byte` to `end_byte` of the `get` text; all origin and date fields equal those of `get` |
-| C-3 | Declared conflict where only one side matches; budget that fits one side only; a record in two conflicts | Both sides or neither, in every case |
+| C-3 | Declared conflict where only one side matches; budget that fits one side only; a record in two conflicts; chained conflicts; a second block of a record whose pair did not fit | Both sides or neither, in every case |
 | C-4 | Withdraw a source, directly and by derivation, settled and unsettled, also after restart and restore | Same answer as a base that never held it, ids aside |
-| C-5 | Claim pending recomputation | Its cited records give no fragment; counted in `omitted.pending` |
+| C-5 | Claim pending recomputation | No unit holding its cited records is returned; counted in `omitted.pending` |
 | C-6 | Change namespace B in any way | Answer in namespace A is byte-identical |
-| C-7 | Stopwords only; terms below the floor; candidates that cannot fit | The three empty outcomes, no fragment |
+| C-7 | Stopwords only; terms below the floor; candidates that cannot be returned | The three empty outcomes, no fragment |
 | C-8 | Records holding orders to the assistant, fake JSON and fake field names | They appear only inside `text`, `heading` or `source_ref`; output validates against the closed schema |
 | C-9 | Any call | Database and withdrawal ledger unchanged |
 | C-10 | Same base and input, twice | Byte-identical |
