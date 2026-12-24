@@ -377,7 +377,7 @@ Each proposal file serves one database. If you move or copy the database, start 
 - **No relevance ranking.** Search returns matching records newest first, at most 50.
 - **No text in search results.** Hits point to records; `cortex_get` returns the text of one.
 - **No network service.** There is no HTTP server. Cortex only runs as a local process started by Claude Code.
-- **Exports have limits.** At most 4,096 records and 8 MiB per export, for the whole namespace. Saving is not stopped by them. Withdrawn records still count. From 80% of either limit, `observe` also writes a warning on standard error (`BACKUP_NEAR_LIMIT`, later `BACKUP_OVER_LIMIT`) with `notes_left`, and `printf '{}\n' | npm run --silent cortex -- status <scope.json> <database>` reports the same at any time. `cortex_status` in Claude Code does not report it yet.
+- **Exports have limits.** At most 4,096 records and 8 MiB per export, for the whole namespace. Saving is not stopped by them. Withdrawn records still count. From 80% of either limit, `observe`, a `batch` with observations and `proposals accept` of a new note also write a warning on standard error (`BACKUP_NEAR_LIMIT`, later `BACKUP_OVER_LIMIT`) with `notes_left`, and `printf '{}\n' | npm run --silent cortex -- status <scope.json> <database>` reports the same at any time. `cortex_status` in Claude Code does not report it yet.
 - **Preview only.** Use made-up data. Data formats may change between versions.
 
 ## If something fails

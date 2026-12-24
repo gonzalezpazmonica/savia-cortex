@@ -1,9 +1,10 @@
 import { existsSync } from 'node:fs';
+import { warnBackup } from './backup_warning.ts';
 import { BatchError, parseBatch, runBatch } from './batch.ts';
 import { isExpired, loadIdentity } from './identity.ts';
 import { ProposalStore, refuseMainDatabase } from './proposal_store.ts';
 import { runProposals } from './proposals_cli.ts';
-import { backupWarning, CortexError, MAX_BUNDLE_BYTES, Store } from './store.ts';
+import { CortexError, MAX_BUNDLE_BYTES, Store } from './store.ts';
 
 const operations = ['observe', 'search', 'revoke', 'export', 'restore', 'batch', 'status'] as const;
 
@@ -25,17 +26,6 @@ function restoreWaitFromEnv(): number | undefined {
   if (raw === undefined) return undefined;
   if (!/^[1-9]\d{0,8}$/.test(raw)) throw new CortexError('INVALID_INPUT');
   return Number(raw);
-}
-
-// On stderr, so the reply of observe keeps its shape. The note is already saved: a failure to
-// measure never turns that into an error.
-function warnBackup(store: Store, scope: {principal: string; namespace: string}) {
-  try {
-    const warning = backupWarning(store.backupStatus(scope));
-    if (warning) process.stderr.write(JSON.stringify(warning) + '\n');
-  } catch {
-    process.stderr.write(JSON.stringify({warning: 'BACKUP_STATUS_UNKNOWN'}) + '\n');
-  }
 }
 
 async function main() {
@@ -72,6 +62,8 @@ async function main() {
       const reply = command === 'batch' ? runBatch(store, scope, batch!) : store.execute(scope, command, input);
       process.stdout.write(JSON.stringify(reply) + '\n');
       if (command === 'observe') warnBackup(store, scope);
+      // A batch that only retires saves no record.
+      if (batch?.observe.length) warnBackup(store, scope, 'the batch was saved');
     } finally {
       store.close();
     }

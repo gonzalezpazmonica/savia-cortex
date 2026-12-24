@@ -40,15 +40,15 @@ export type BackupStatus = {
 };
 
 // What the warning after a save says; undefined while there is room.
-export function backupWarning(status: BackupStatus) {
+export function backupWarning(status: BackupStatus, saved = 'the note was saved') {
   if (status.state === 'ok') return undefined;
   const over = status.state === 'over_limit';
   return {
     warning: over ? 'BACKUP_OVER_LIMIT' : 'BACKUP_NEAR_LIMIT',
     detail: over ?
-      'the note was saved, but this namespace no longer fits in a backup: export fails. Nothing was lost. ' +
+      `${saved}, but this namespace no longer fits in a backup: export fails. Nothing was lost. ` +
       'Run export to read what to do' :
-      `the note was saved. About ${status.notes_left} more notes fit in a backup (limit: ${MAX_BUNDLE_RECORDS} ` +
+      `${saved}. About ${status.notes_left} more notes fit in a backup (limit: ${MAX_BUNDLE_RECORDS} ` +
       'records and 8 MiB). Past that, saving still works but export fails',
     records: status.records, notes_left: status.notes_left,
   };
