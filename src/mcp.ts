@@ -78,7 +78,7 @@ async function main() {
   // The proposal tools exist only when the launch names a proposal store (docs/contracts/mcp-v0-proposals.md).
   const proposing = process.argv.length === 6 && flag === '--proposals' && !!proposalsPath;
   if (!(process.argv.length === 4 || proposing) || !scopePath || !databasePath) {
-    process.stderr.write('Usage: node --experimental-strip-types src/mcp.ts <scope.json> <database>\n');
+    process.stderr.write('Usage: node --experimental-strip-types src/mcp.ts <scope.json> <database> [--proposals <proposal-store>]\n');
     process.exitCode = 2;
     return;
   }
@@ -104,7 +104,7 @@ async function main() {
 
   const store = new Store(databasePath, true);
   const proposals = proposing ? openProposals({
-    path: proposalsPath, mainPath: databasePath, identity, records: store, diagnostic,
+    path: proposalsPath, mainPath: databasePath, identity, diagnostic,
     clientInfo: () => server.getClientVersion(),
   }) : undefined;
   const tools = proposals ? [...TOOLS, ...proposals.tools] : TOOLS;

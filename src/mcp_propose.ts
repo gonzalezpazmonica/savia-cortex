@@ -2,16 +2,17 @@ import { ErrorCode, McpError, type CallToolResult, type Tool } from '@modelconte
 import { isExpired, type Clock, type Identity } from './identity.ts';
 import { envelope, envelopeSchema, SCHEMA_VERSION } from './mcp_schema.ts';
 import { checkProposal, ProposalStore } from './proposal_store.ts';
-import { bounded, CortexError, type Store } from './store.ts';
+import { bounded, CortexError, Store } from './store.ts';
 
 // G2 slice S6: the two proposal tools of SC-008 over MCP (contract: docs/contracts/mcp-v0-proposals.md).
 // They only create PENDING proposals in the proposal store. Nothing here reads, decides or changes the
-// state of a proposal, and the main database is only read, through the server's read-only Store.
+// state of a proposal, and the main database is only read, through a read-only Store of its own.
 
 // A 64 KiB text can take six bytes per byte once escaped in JSON; the read server's 256 KiB frame
 // would cut it off before the size rule of SC-008 could answer.
 export const PROPOSAL_MAX_BUFFER = 512 * 1024;
 // The server answers nothing else while SQLite waits, and a disconnect must be served within 2000 ms.
+// It bounds both waits of a proposal call: the proposal store and the revoke check on the main database.
 const BUSY_MS = 500;
 
 const DOMAIN = ['IDENTITY_EXPIRED', 'CONFLICT', 'LIMIT_EXCEEDED', 'NOT_FOUND', 'STALE_VERSION', 'UNAVAILABLE'] as const;
@@ -135,13 +136,15 @@ export function proposalHandler(deps: ProposalDependencies): (call: Call) => Cal
 }
 
 /** Opens the proposal store named at launch; it refuses the main database and files open to others. */
-export function openProposals(options: Omit<ProposalDependencies, 'proposals'> & {path: string; mainPath: string}) {
+export function openProposals(options: Omit<ProposalDependencies, 'proposals' | 'records'> & {path: string; mainPath: string}) {
   const proposals = new ProposalStore(options.path, {mainPath: options.mainPath, busyMs: BUSY_MS});
-  const handle = proposalHandler({...options, proposals});
+  // The read tools keep their longer wait on their own connection.
+  const records = new Store(options.mainPath, true, undefined, BUSY_MS);
+  const handle = proposalHandler({...options, records, proposals});
   return {
     tools: PROPOSAL_TOOLS,
     serves: (name: unknown) => PROPOSAL_TOOLS.some(entry => entry.name === name),
     handle,
-    close: () => proposals.close(),
+    close: () => { records.close(); proposals.close(); },
   };
 }

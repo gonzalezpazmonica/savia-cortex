@@ -8,7 +8,7 @@
 node --experimental-strip-types src/mcp.ts <scope.json> <database> [--proposals <proposal-store>]
 ```
 
-The two tools exist only when the launch names a proposal store with `--proposals`. Without it the server publishes the read tools alone, their names answer `UNKNOWN_TOOL`, and no file is created. No environment variable publishes them: `CORTEX_PROPOSALS_DB` is read by `restore` only. The usage line printed for wrong arguments still shows the two required ones.
+The two tools exist only when the launch names a proposal store with `--proposals`. Without it the server publishes the read tools alone, their names answer `UNKNOWN_TOOL`, and no file is created. No environment variable publishes them: `CORTEX_PROPOSALS_DB` is read by `restore` only.
 
 The proposal store is a SQLite file of its own, created with mode 0600. The server refuses to start (`INVALID_INPUT`) when the path is the main database, a link or hard link to it or one of its side files, and (`UNAVAILABLE`) when the file is open to group or others. The main database is opened first, read-only, so a missing one creates nothing. `CORTEX_PROPOSAL_TTL_MS` sets the lifetime of new proposals (7 days by default). With `--proposals` the largest input frame grows from the read server's limit to 512 KiB, so that a text within bounds is not cut off by its JSON escaping.
 
@@ -37,7 +37,7 @@ The first two codes are JSON-RPC errors (-32602, `error.data` = `{"code": "<CODE
 | `LIMIT_EXCEEDED` | 256 pending proposals of this principal and namespace, or the 64 MiB ceiling of the store. A replay still answers. |
 | `NOT_FOUND` | Revoke only: the record is absent or belongs to another namespace; both answer the same bytes. |
 | `STALE_VERSION` | Revoke only: `expected_version` is not the current one. |
-| `UNAVAILABLE` | A storage failure, or the proposal store stayed locked for 500 ms. Nothing is stored; stderr gets the code only. |
+| `UNAVAILABLE` | A storage failure, or the proposal store, or the main database during the revoke check, stayed locked for 500 ms. Nothing is stored; stderr gets the code only. |
 
 ## Limits of this slice
 
@@ -47,4 +47,4 @@ The first two codes are JSON-RPC errors (-32602, `error.data` = `{"code": "<CODE
 - A proposal is not tied to one main database. A store reused with another database carries its proposals along.
 - A revoke proposal for an already withdrawn record at its current version (2) passes the advisory check, which compares the version only.
 - `cortex_status` still reports `reference-read-only`: the records are read-only for this process; the proposal store is not.
-- A call waiting for a locked proposal store is not interrupted. Several queued behind the same lock wait one after another, so a disconnect can then take longer than the [declared deadline](mcp-v0.md#disconnect). The tests cover one waiting call.
+- A call waiting for a locked proposal store or main database is not interrupted. Several queued behind the same lock wait one after another, so a disconnect can then take longer than the [declared deadline](mcp-v0.md#disconnect). The tests cover one waiting call.

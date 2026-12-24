@@ -50,7 +50,7 @@ Every tool output is an envelope with four closed fields: `schema_version` (the 
 
 Version `"1"` is the first version. The unversioned preview returned `data` bare (`{status, mode}` and `{hits, truncated}`); moving to the envelope is a **schema version change**, recorded here and in the CHANGELOG, not a silent edit. Adding a field, removing one or changing a bound is a new version.
 
-`request_id`, `provenance` and `receipt_ref` of the common response are **not shipped** in `"1"`: a read has no receipt or provenance chain to report, and the JSON-RPC `id` already correlates a call. They arrive with the write tools (S6), under their own schema version.
+`request_id`, `provenance` and `receipt_ref` of the common response are **not shipped** in `"1"`: a read has no receipt or provenance chain to report, and the JSON-RPC `id` already correlates a call. The proposal tools of slice S6 do not ship them either and use `"1"` too (see [MCP proposal tools](mcp-v0-proposals.md#tools)).
 
 Error answers are not wrapped. Their form is fixed by the table below and they carry no `structuredContent`, so a refusal cannot be taken for an empty result.
 

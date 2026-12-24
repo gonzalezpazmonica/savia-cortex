@@ -73,7 +73,8 @@ async function server(t: TestContext, f: Fixture, options: {proposals?: string |
     pending.get(message.id)?.resolve(line);
     pending.delete(message.id);
   });
-  child.once('exit', code => {
+  // 'close', not 'exit': an answer written just before the exit is still read first.
+  child.once('close', code => {
     for (const {reject} of pending.values()) reject(new Error(`server exited with ${code}: ${stderr}`));
     pending.clear();
   });
@@ -541,7 +542,25 @@ test('disconnect while a proposal waits for a lock: exit within 2000 ms and noth
   assert.equal(rows(f.proposals).length, 0);
 });
 
-test('disconnect right after a proposal call leaves it whole or absent, and a replay agrees', {timeout: 60_000}, async t => {
+test('disconnect while a revoke check waits for the main database: UNAVAILABLE, exit within 2000 ms, nothing queued', {timeout: 60_000}, async t => {
+  const f = fixture(t);
+  const s = await server(t, f);
+  const lock = new DatabaseSync(f.database);
+  t.after(() => lock.close());
+  lock.exec('BEGIN EXCLUSIVE');
+  const started = Date.now();
+  const answer = s.call('cortex_propose_revoke', revoke(f.own));
+  s.child.stdin.end();
+  const [code] = await s.exited;
+  const took = Date.now() - started;
+  assert.equal(code, 0, s.stderr());
+  assert.ok(took < 2000, `took ${took} ms`);
+  assertDomain(await answer, 'UNAVAILABLE');
+  lock.exec('ROLLBACK');
+  assert.equal(rows(f.proposals).length, 0);
+});
+
+test('disconnect right after a proposal call leaves it whole or absent, and a replay agrees',{timeout: 60_000}, async t => {
   const f = fixture(t);
   const s = await server(t, f);
   s.send({jsonrpc: '2.0', id: 90, method: 'tools/call', params: {name: 'cortex_propose_observe', arguments: observe()}});
