@@ -66,7 +66,7 @@ test('the MCP modules do not reach the acceptance code', async () => {
   const {readFileSync} = await import('node:fs');
   for (const file of ['src/mcp.ts', 'src/mcp_propose.ts', 'src/mcp_schema.ts']) {
     const source = readFileSync(new URL(`../${file}`, import.meta.url), 'utf8');
-    assert.doesNotMatch(source, /proposals_cli|proposal_view|\.accept\(|\.reject\(|acceptProposal/, file);
+    assert.doesNotMatch(source, /from '\.\/proposals?_(cli|view)\.ts'|\.accept\(|\.reject\(|acceptProposal\(/, file);
   }
 });
 

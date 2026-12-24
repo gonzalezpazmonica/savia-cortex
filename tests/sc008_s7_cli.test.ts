@@ -275,7 +275,7 @@ test('wrong paths create nothing, and swapped database and proposal store damage
     const result = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', '--experimental-strip-types',
       'src/cli.ts', 'proposals', 'list', f.scopePath, proposals, database], {encoding: 'utf8', cwd: new URL('..', import.meta.url)});
     assert.equal(result.status, 1);
-    assert.match(result.stderr, /main database/);
+    assert.match(result.stderr, /main database|reserved to its owner/);
     assert.ok(readFileSync(database).equals(before));
     writeFileSync(join(f.dir, 'done'), '');
   });

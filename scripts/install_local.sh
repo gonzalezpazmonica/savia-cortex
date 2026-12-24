@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 # Clean local install and first start of Cortex for one principal and namespace.
 #
-#   bash scripts/install_local.sh --home DIR --principal P --namespace N
+#   bash scripts/install_local.sh --home DIR --principal P --namespace N [--proposals]
+#
+# --proposals also lets the assistant propose memories (SC-008): mcp.json names DIR/proposals.sqlite,
+# and nothing is recorded until the operator accepts with `cortex proposals`. Off by default.
 #
 # Checks the Node version against package.json engines, that it runs TypeScript and that
 # node:sqlite ships FTS5, runs `npm ci --ignore-scripts` when node_modules is missing, then
@@ -21,13 +24,16 @@ set -euo pipefail
 umask 077
 
 usage() {
-  echo "Usage: bash scripts/install_local.sh --home DIR --principal P --namespace N" >&2
+  echo "Usage: bash scripts/install_local.sh --home DIR --principal P --namespace N [--proposals]" >&2
   exit 2
 }
 
-home='' principal='' namespace=''
+home='' principal='' namespace='' proposals=''
 while (($#)); do
   case "$1" in
+    --proposals)
+      proposals=yes
+      shift ;;
     --home|--principal|--namespace)
       (($# >= 2)) || usage
       declare "${1#--}=$2"
@@ -141,7 +147,7 @@ home=$(cd -- "$home" && pwd -P)
   import { chmodSync, existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
   import { join } from "node:path";
   import { pathToFileURL } from "node:url";
-  const [root, home, principal, namespace] = process.argv.slice(1);
+  const [root, home, principal, namespace, proposals] = process.argv.slice(1);
   const { scopeFrom, Store } = await import(pathToFileURL(join(root, "src/store.ts")).href);
   const say = message => process.stderr.write(`install_local: ${message}\n`);
   let scope;
@@ -173,7 +179,8 @@ home=$(cd -- "$home" && pwd -P)
   }
   chmodSync(files.db, 0o600);
   const args = ["--disable-warning=ExperimentalWarning", "--experimental-strip-types",
-    join(root, "src/mcp.ts"), files.scope, files.db];
+    join(root, "src/mcp.ts"), files.scope, files.db,
+    ...(proposals ? ["--proposals", join(home, "proposals.sqlite")] : [])];
   const mcpText = JSON.stringify({mcpServers: {"savia-cortex": {command: process.execPath, args}}}, null, 2) + "\n";
   if (existsSync(files.mcp)) {
     if (readFileSync(files.mcp, "utf8") !== mcpText) {
@@ -186,7 +193,7 @@ home=$(cd -- "$home" && pwd -P)
     say(`wrote ${files.mcp}.`);
   }
   chmodSync(files.mcp, 0o600);
-' "$root" "$home" "$principal" "$namespace"
+' "$root" "$home" "$principal" "$namespace" "$proposals"
 
 for name in scope.json cortex.sqlite mcp.json; do
   if [[ ! -s "$home/$name" ]]; then
@@ -195,5 +202,14 @@ for name in scope.json cortex.sqlite mcp.json; do
   fi
 done
 
-printf 'claude mcp add savia-cortex -- %q --disable-warning=ExperimentalWarning --experimental-strip-types %q %q %q\n' \
+extra=()
+if [[ -n "$proposals" ]]; then
+  extra=(--proposals "$home/proposals.sqlite")
+  say "proposals are on. After the assistant has been started once, review them with:"
+  say "$(printf '%q ' "$node_bin" --disable-warning=ExperimentalWarning --experimental-strip-types "$root/src/cli.ts" \
+    proposals list "$home/scope.json" "$home/cortex.sqlite" "$home/proposals.sqlite")"
+fi
+printf 'claude mcp add savia-cortex -- %q --disable-warning=ExperimentalWarning --experimental-strip-types %q %q %q' \
   "$node_bin" "$root/src/mcp.ts" "$home/scope.json" "$home/cortex.sqlite"
+if ((${#extra[@]})); then printf ' %q' "${extra[@]}"; fi
+printf '\n'
