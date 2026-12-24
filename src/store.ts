@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { appendFileSync, constants, existsSync, mkdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -11,6 +11,8 @@ import { fts5Problem } from './runtime.ts';
 
 export { CortexError };
 import type { Budget } from './mcp_budget.ts';
+
+const APPEND_NO_FOLLOW = constants.O_WRONLY | constants.O_APPEND | constants.O_CREAT | constants.O_NOFOLLOW;
 
 type Dict = Record<string, unknown>;
 type Scope = { principal: string; namespace: string };
@@ -468,7 +470,8 @@ export class Store {
     const text = entries.map(entry => JSON.stringify(entry) + '\n').join('');
     // A last line that lost its line feed would swallow the first entry appended to it.
     const open = text !== '' && existsSync(file) && /[^\n]$/.test(readFileSync(file, 'utf8'));
-    appendFileSync(file, (open ? '\n' : '') + text, {mode: 0o600});
+    // O_NOFOLLOW: a ledger replaced by a link must not make the store write into the file it names.
+    appendFileSync(file, (open ? '\n' : '') + text, {mode: 0o600, flag: APPEND_NO_FOLLOW});
   }
 
   private syncLedgers() {

@@ -1,6 +1,6 @@
 # Threat model v0
 
-**Status:** initial design inventory; no security assessment completed.
+**Status:** initial design inventory; no security assessment completed. [Threat tests](../research/threat-results-v0.md) record what each entry does today.
 
 ## Assets
 
