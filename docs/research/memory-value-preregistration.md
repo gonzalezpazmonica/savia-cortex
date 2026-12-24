@@ -15,6 +15,8 @@ Se toma: brazos pareados sobre un corpus sintético; mismo modelo, prompt y pres
 | Suite de derechos y resiliencia | La cubren las pruebas del repositorio; no depende de un modelo |
 | RSS, disco, tiempo de restauración y de revisión humana | No cambian la respuesta a esta pregunta |
 | 72 pares en 6 categorías | Pasan a **96 pares en 4 categorías** (24 por categoría) |
+| Calibración de 24 casos | Baja a **8 casos**: aquí solo comprueba el cableado y mide el coste. Con tan pocos no estima la discordancia |
+| Diferencias pareadas con intervalos del 95 % | El informe da la diferencia observada y el p de McNemar, **sin intervalos**: las reglas de la sección 5 no los usan. Se lee peor lo incierta que es la diferencia |
 | Evaluador distinto | El puntuador es determinista, pero tareas, oráculo y arnés tienen el mismo autor. Es un límite, no una sustitución equivalente |
 
 ## 2. Tareas
@@ -153,3 +155,4 @@ La calibración solo sirve para arreglar el cableado y medir el coste. No se cam
 | M3 | ¿Modelo y topes? | `claude-sonnet-5-6`, 0,20 USD por llamada |
 | M4 | ¿Calibración primero (tope 5 USD)? | Sí; el holdout se decide con su coste medido delante |
 | M5 | ¿Ejecutar antes de que `cortex_search` devuelva texto? | Sí: mide el Cortex de hoy, y la semilla de repetición queda para el cambio |
+| M6 | ¿Se concede el permiso de inferencia externa que pide [EC-03](../contracts/cycles.md): finalidad, proveedor, plazo, máximo de tokens, peticiones y moneda? Hoy **no está concedido**, y M3 y M4 (modelo y coste) no lo sustituyen | Concederlo por escrito antes de la calibración, o no ejecutar |
