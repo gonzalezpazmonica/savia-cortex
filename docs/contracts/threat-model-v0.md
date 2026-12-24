@@ -25,7 +25,7 @@ Deny by default; ACL before retrieval; untrusted model output; least privilege; 
 
 ## Phone page (SC-012, proposed)
 
-Added on 2026-12-24 for [SC-012](../specs/SC-012-phone-approval-page.md). The page it describes is not built: every mitigation below is a requirement, not a guarantee. What exists is a [demo](../guides/phone-demo.md) with invented data and no database, on 127.0.0.1 only, with `Host` and `Origin` checks and no TLS, pairing or session: whatever reaches that port (any local program or user, or a phone app when the port is forwarded) can read and decide the invented proposals. It extends the assets with device keys and records, pairing codes, sessions, the TLS key and the decision history.
+Added on 2026-12-24 for [SC-012](../specs/SC-012-phone-approval-page.md). The page it describes is not complete: every mitigation below is a requirement, not a guarantee. What exists uses invented data and no memory database: a [plain demo](../guides/phone-demo.md) on 127.0.0.1 only, with `Host` and `Origin` checks and no TLS, pairing or session, where whatever reaches that port (any local program or user, or a phone app when the port is forwarded) can read and decide the invented proposals; and a [version with TLS and pairing](../guides/phone-vpn.md), tested on loopback only, not on a real phone or VPN, and without an independent security review. It extends the assets with device keys and records, pairing codes, sessions, the TLS key and the decision history.
 
 **Trust boundaries:** phone to computer over the person's VPN; the browser page to the server; the server process to the memory files. The VPN is not trusted on its own: other machines on it are treated as hostile.
 
