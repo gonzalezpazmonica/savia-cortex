@@ -149,3 +149,8 @@ test('the spec does not say assistants cannot propose yet once the MCP proposal 
   assert.match(origin, /`--proposals`/);
   assert.match(block(spec, '## The known gap: an assistant with a terminal'), /assistants can already propose/);
 });
+
+test('the address rule names the demo as the exception to loopback for tests only', () => {
+  const address = block(spec, '### The address');
+  assert.match(address, /Loopback is accepted only by the tests and by the \[demo\]\(\.\.\/guides\/phone-demo\.md\)/);
+});

@@ -112,7 +112,9 @@ async function decide(item, action) {
   } catch (error) {
     busy = false;
     if (!error.code) return confirmStep(item, action, WORDS[action].unknown);
-    const why = error.code === "CHANGED" ? "El texto ha cambiado desde que lo viste." : "Esta propuesta ya no está por revisar.";
+    const why = error.code === "CHANGED" ? "El texto ha cambiado desde que lo viste." :
+      error.code === "NOT_PENDING" || error.code === "NOT_FOUND" ? "Esta propuesta ya no está por revisar." :
+      "El ordenador no ha aceptado la petición.";
     show("No se ha hecho nada", [el("p", null, why)], [button("Ver lo que hay", () => load(true))]);
     say("No se ha hecho nada. " + why);
     return;

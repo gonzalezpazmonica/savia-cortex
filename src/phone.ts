@@ -133,7 +133,8 @@ export async function startPhone(options: {address?: string; port?: number} = {}
     if (file) return reply(res, 200, file.body, file.type);
     if (!write) {
       const {id, payload, proposed_at, expires_at} = current;
-      return json(res, 200, {pending: current.decided ? [] : [{id, payload, proposed_at, expires_at}]});
+      // Pending is what still has its text: a decision that did not erase it would show here.
+      return json(res, 200, {pending: payload === null ? [] : [{id, payload, proposed_at, expires_at}]});
     }
     if (req.headers.origin !== origin) return fail(res, 403, 'FORBIDDEN');
     if (req.headers['content-type'] !== 'application/json') return fail(res, 415, 'INVALID_INPUT');

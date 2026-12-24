@@ -143,3 +143,74 @@ test('if the page is opened when the computer is off it says so and offers to re
   screen.tap('Volver a probar');
   await screen.shows('1 por revisar');
 });
+
+test('after a decision the server holds no text to serve: what is pending is what still has its text', async t => {
+  const server = await startPhone({port: 0});
+  t.after(() => server.close());
+  const screen = await openScreen(server.origin);
+  await screen.shows('1 por revisar');
+  screen.tap(HUERTO);
+  screen.tap('Guardar');
+  screen.tap('Sí, guardar');
+  await screen.shows('Guardado');
+  const other = await openScreen(server.origin);
+  await other.shows('No queda nada por revisar');
+  assert.ok(!other.app.textContent.includes(HUERTO));
+});
+
+test('coming back with nothing left to review loads what is pending now', async t => {
+  const server = await startPhone({port: 0});
+  t.after(() => server.close());
+  const away = await openScreen(server.origin);
+  await away.shows('1 por revisar');
+  const other = await openScreen(server.origin);
+  await other.shows('1 por revisar');
+  other.tap(HUERTO);
+  other.tap('Guardar');
+  other.tap('Sí, guardar');
+  await other.shows('Guardado');
+  away.comeBack();
+  // It had a proposal in the list, not the empty screen: it is left as it was.
+  assert.ok(away.app.textContent.includes(HUERTO));
+  other.tap('Poner otra propuesta inventada');
+  await other.shows(ANA);
+  other.comeBack();
+  assert.ok(other.app.textContent.includes(ANA));
+  const empty = await openScreen(server.origin);
+  await empty.shows(ANA);
+  empty.tap(ANA);
+  empty.tap('Descartar');
+  empty.tap('Sí, descartar');
+  await empty.shows('Descartado');
+  other.tap(ANA);
+  await other.shows('Lo propone');
+  other.comeBack();
+  assert.ok(other.app.textContent.includes('Lo propone'), 'an open proposal is not taken from the screen');
+  empty.tap('Poner otra propuesta inventada');
+  await empty.shows('1 por revisar');
+  empty.tap(HUERTO);
+  empty.tap('Guardar');
+  empty.tap('Sí, guardar');
+  await empty.shows('Guardado');
+  await empty.shows('No queda nada por revisar');
+  const third = await openScreen(server.origin);
+  await third.shows('No queda nada por revisar');
+  third.tap('Poner otra propuesta inventada');
+  await third.shows(ANA);
+  empty.comeBack();
+  await empty.shows('1 por revisar');
+});
+
+for (const [code, said] of [['NOT_PENDING', 'ya no está por revisar'], ['NOT_FOUND', 'ya no está por revisar'],
+  ['FORBIDDEN', 'El ordenador no ha aceptado la petición'], ['INVALID_INPUT', 'El ordenador no ha aceptado la petición']]) {
+  test(`a refusal ${code} says its own cause`, async t => {
+    const screen = await open(t, fetch => async (path: string, options?: {method?: string}) => path === '/api/decide' ?
+      {ok: false, status: 409, json: async () => ({error: code})} : fetch(path, options));
+    await screen.shows('1 por revisar');
+    screen.tap(HUERTO);
+    screen.tap('Guardar');
+    screen.tap('Sí, guardar');
+    await screen.shows('No se ha hecho nada');
+    assert.ok(screen.app.textContent.includes(said), screen.app.textContent);
+  });
+}
