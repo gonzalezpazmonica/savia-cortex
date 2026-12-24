@@ -143,3 +143,28 @@ test('if the page is opened when the computer is off it says so and offers to re
   screen.tap('Volver a probar');
   await screen.shows('1 por revisar');
 });
+
+test('coming back to an empty list shows what is pending now; an open proposal is left as it was', async t => {
+  const server = await startPhone({port: 0});
+  t.after(() => server.close());
+  const screen = await openScreen(server.origin);
+  await screen.shows('1 por revisar');
+  screen.tap('huerto');
+  screen.tap('Guardar');
+  screen.tap('Sí, guardar');
+  await screen.shows('Guardado');
+  // The next proposal arrives while the page is in the background.
+  const next = await openScreen(server.origin);
+  await next.shows('No queda nada por revisar');
+  screen.comeBack();
+  await screen.shows('No queda nada por revisar');
+  next.tap('Poner otra propuesta');
+  await next.shows('1 por revisar');
+  screen.comeBack();
+  await screen.shows('1 por revisar');
+  screen.tap('nueces');
+  await screen.shows('Lo propone');
+  screen.comeBack();
+  await new Promise(resolve => setTimeout(resolve, 200));
+  assert.match(screen.app.textContent, /Lo propone/);
+});

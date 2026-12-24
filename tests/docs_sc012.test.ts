@@ -161,3 +161,29 @@ test('the spec does not say assistants cannot propose yet once the MCP proposal 
   assert.match(origin, /`--proposals`/);
   assert.match(block(spec, '## The known gap: an assistant with a terminal'), /assistants can already propose/);
 });
+
+// Review r1 of the pairing slice.
+test('the spec does not say the acceptance command is missing once it exists', () => {
+  assert.match(read('src/cli.ts'), /args\[0\] === 'proposals'/);
+  assert.doesNotMatch(line(spec, '**Status:**'), /not yet on the default branch/);
+});
+
+test('the spec says the demo listens on loopback outside the tests too', () => {
+  const address = block(spec, '### The address');
+  assert.doesNotMatch(address, /\. Loopback is accepted only by the tests/);
+  assert.match(address, /With `--dir`, loopback is accepted only by the tests/);
+  assert.match(address, /without `--dir`[^.]*127\.0\.0\.1 only/);
+});
+
+test('the VPN guide does not take an allow rule as a closed port: the firewall state is checked', () => {
+  const step = line(read('docs/guides/phone-vpn.md'), 'ufw allow');
+  assert.match(step, /`sudo ufw status verbose`/);
+  assert.match(step, /Status: active/);
+  assert.match(step, /deny \(incoming\)/);
+});
+
+test('the browser check waits once for the foreign page', () => {
+  const waits = read('scripts/phone_browser_check.ts').split('\n')
+    .filter((l) => /(for|while) \(.*document\.title'\) === 'ajena'/.test(l));
+  assert.equal(waits.length, 1, waits.join('\n'));
+});
