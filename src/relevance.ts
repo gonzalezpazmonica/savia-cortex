@@ -144,12 +144,16 @@ export function syncedTable(db: DatabaseSync, namespace: string): string | undef
 }
 
 // Whether the index holds exactly the visible records of the namespace, each with the words derived
-// from it. Both sides are walked in rowid order, so nothing is held in memory.
-export function faithful(db: DatabaseSync, table: string, namespace: string, inTime: () => void): boolean {
+// from it. Both sides are walked in rowid order, so nothing is held in memory. `progress.after` is
+// the last rowid found equal: a walk cut by the deadline goes on from there.
+export function faithful(db: DatabaseSync, table: string, namespace: string, inTime: () => void,
+  progress: {after: number}): boolean {
   const rule = claims.hiddenRow(db);
   const records = db.prepare(`SELECT rowid AS key, id, source_ref, text FROM records
-    WHERE namespace=? AND text IS NOT NULL AND NOT ${rule.sql} ORDER BY rowid`).iterate(namespace, ...rule.bind(namespace));
-  const rows = db.prepare(`SELECT rowid AS key, title, body, record_id FROM ${table} ORDER BY rowid`).iterate();
+    WHERE namespace=? AND rowid>? AND text IS NOT NULL AND NOT ${rule.sql} ORDER BY rowid`)
+    .iterate(namespace, progress.after, ...rule.bind(namespace));
+  const rows = db.prepare(`SELECT rowid AS key, title, body, record_id FROM ${table} WHERE rowid>? ORDER BY rowid`)
+    .iterate(progress.after);
   try {
     for (;;) {
       inTime();
@@ -159,6 +163,7 @@ export function faithful(db: DatabaseSync, table: string, namespace: string, inT
       const {title, body} = fields(String(record.value.source_ref), String(record.value.text));
       if (row.value.key !== record.value.key || row.value.record_id !== record.value.id ||
           row.value.title !== title || row.value.body !== body) return false;
+      progress.after = Number(record.value.key);
     }
   } finally {
     records.return?.();

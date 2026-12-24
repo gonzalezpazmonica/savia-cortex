@@ -178,8 +178,9 @@ export type StoreOptions = {
 export class Store {
   private readonly db: DatabaseSync;
   private readonly readOnly: boolean;
-  // Per namespace, the data_version at which its relevance index was last compared with the records.
-  private readonly compared = new Map<string, number>();
+  // Per namespace, how far its relevance index has been compared with the records, and at which
+  // data_version.
+  private readonly compared = new Map<string, {version: number; after: number; done: boolean}>();
   private readonly path: string;
   private readonly waitMs: number;
   private readonly pause?: () => void;
@@ -623,9 +624,17 @@ export class Store {
   // connection, and this connection writes the index only together with the records.
   private indexMatches(table: string, namespace: string, inTime: () => void): boolean {
     const version = Number(this.db.prepare('PRAGMA data_version').get()!.data_version);
-    if (this.compared.get(namespace) === version) return true;
-    if (!relevance.faithful(this.db, table, namespace, inTime)) return false;
-    this.compared.set(namespace, version);
+    let progress = this.compared.get(namespace);
+    if (progress?.version !== version) {
+      progress = {version, after: 0, done: false};
+      this.compared.set(namespace, progress);
+    }
+    if (progress.done) return true;
+    if (!relevance.faithful(this.db, table, namespace, inTime, progress)) {
+      this.compared.delete(namespace);
+      return false;
+    }
+    progress.done = true;
     return true;
   }
 
