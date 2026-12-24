@@ -89,11 +89,16 @@ export function hiddenRow(db: DatabaseSync): {sql: string; bind: (namespace: str
 // The ids of one namespace that the rule above hides, in the order the records were written. Its two
 // halves are read apart, each through an index: joined by OR they walk the whole namespace.
 export function hiddenIds(db: DatabaseSync, namespace: string): string[] {
+  return hiddenRows(db, namespace).map(row => row.id);
+}
+
+export function hiddenRows(db: DatabaseSync, namespace: string): {rowid: number; id: string}[] {
   const derived = hasClaims(db) ?
     `UNION SELECT rowid, id FROM records WHERE namespace=? AND id IN (${DERIVED_FROM_WITHDRAWN})` : '';
   return db.prepare(`
     SELECT rowid AS position, id FROM records WHERE namespace=? AND (${WITHDRAWN_ROW}) ${derived} ORDER BY 1
-  `).all(namespace, ...(derived ? [namespace, namespace, namespace] : [])).map(row => String(row.id));
+  `).all(namespace, ...(derived ? [namespace, namespace, namespace] : []))
+    .map(row => ({rowid: Number(row.position), id: String(row.id)}));
 }
 
 export function derivedFromWithdrawn(db: DatabaseSync, namespace: string): Set<string> {

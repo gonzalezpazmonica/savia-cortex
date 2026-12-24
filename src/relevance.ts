@@ -15,7 +15,7 @@
 import { readFileSync } from 'node:fs';
 import type { DatabaseSync } from 'node:sqlite';
 import * as claims from './claims.ts';
-import { ensureNamespace, namespaceId, tableExists } from './fts.ts';
+import { ensureNamespace, namespaceId, recordNamespaces, tableExists } from './fts.ts';
 
 // The numbers of the matching rules (SC-009 rules 2, 4 and 5), tuned on the implementer's own
 // development questions and frozen (docs/research/sc009-development.md).
@@ -194,14 +194,15 @@ const REBUILD_PAST = 16;
 // version never goes back and claim references are only added), so this and `add` are enough.
 export function purge(db: DatabaseSync, namespace: string) {
   const table = indexTable(db, namespace)!;
-  const rule = claims.hiddenRow(db);
   const indexed = db.prepare(`SELECT 1 FROM ${table} WHERE rowid=?`);
-  const drop = db.prepare(`SELECT rowid AS key FROM records WHERE namespace=? AND ${rule.sql}`)
-    .all(namespace, ...rule.bind(namespace)).map(row => Number(row.key)).filter(key => indexed.get(key) !== undefined);
+  const drop = claims.hiddenRows(db, namespace).map(row => row.rowid).filter(key => indexed.get(key) !== undefined);
   if (drop.length === 0) return;
-  const stay = db.prepare(`SELECT count(*) AS n FROM records WHERE namespace=? AND text IS NOT NULL AND NOT ${rule.sql}`)
-    .get(namespace, ...rule.bind(namespace));
-  if (drop.length * REBUILD_PAST > Number(stay!.n)) return rebuild(db, namespace);
+  // Fewer than REBUILD_PAST rows stay for every one dropped: counted up to that bound only, from the
+  // index side, so the cost follows what is dropped and not the size of the namespace.
+  const enough = drop.length * (REBUILD_PAST + 1);
+  const rows = db.prepare(`SELECT count(*) AS n FROM
+    (SELECT 1 FROM ${table} AS t CROSS JOIN records ON records.rowid=t.rowid LIMIT ?)`).get(enough)!;
+  if (Number(rows.n) < enough) return rebuild(db, namespace);
   const remove = db.prepare(`DELETE FROM ${table} WHERE rowid=?`);
   for (const key of drop) remove.run(key);
 }
@@ -230,7 +231,5 @@ export function ensure(db: DatabaseSync, namespace: string): string {
 }
 
 export function outOfStep(db: DatabaseSync): string[] {
-  return db.prepare('SELECT DISTINCT namespace FROM records ORDER BY namespace').all()
-    .map(row => String(row.namespace))
-    .filter(namespace => syncedTable(db, namespace) === undefined);
+  return recordNamespaces(db).filter(namespace => syncedTable(db, namespace) === undefined);
 }

@@ -94,8 +94,8 @@ export function unindexRecord(db: DatabaseSync, table: string, rowid: number | b
   db.prepare(`DELETE FROM ${table} WHERE rowid=?`).run(rowid);
 }
 
-// Namespaces that hold records but have no index (for example a base written before indexes).
-export function missingIndexes(db: DatabaseSync): string[] {
+// The namespaces that hold records, in order.
+export function recordNamespaces(db: DatabaseSync): string[] {
   // One index seek per namespace (the next name after the last one), not one step per record:
   // SELECT DISTINCT walks every entry, and this runs at every open.
   return db.prepare(`
@@ -105,8 +105,12 @@ export function missingIndexes(db: DatabaseSync): string[] {
       SELECT (SELECT min(namespace) FROM records WHERE namespace>n.name) FROM n WHERE n.name IS NOT NULL
     ) SELECT name FROM n WHERE name IS NOT NULL ORDER BY name
   `).all()
-    .map(row => String(row.name))
-    .filter(namespace => indexTable(db, namespace) === undefined);
+    .map(row => String(row.name));
+}
+
+// Namespaces that hold records but have no index (for example a base written before indexes).
+export function missingIndexes(db: DatabaseSync): string[] {
+  return recordNamespaces(db).filter(namespace => indexTable(db, namespace) === undefined);
 }
 
 // The query as one FTS5 phrase: every character is literal, nothing is read as syntax.
