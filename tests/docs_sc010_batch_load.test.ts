@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { DatabaseSync } from 'node:sqlite';
 import { Store } from '../src/store.ts';
 
 // Review r1 of the SC-010 draft. The spec is PROPOSED and has no implementation: these tests hold
@@ -98,4 +101,91 @@ test('r1-P2-6: the measures name the commit, Node version, machine and script th
   assert.match(problem, /12 logical CPUs/);
   assert.match(problem, /`scripts\/probe_batch_load\.ts`/);
   assert.ok(existsSync(new URL('../scripts/probe_batch_load.ts', import.meta.url)));
+});
+
+// Review r2: the records a batch withdraws, derived ones included, have a limit.
+const limit = () => Number(/^\| Records withdrawn[^|]*\| (\d+) \|/m.exec(spec)?.[1] ?? NaN);
+
+test('r2-P1: the records one batch withdraws, derived ones included, have a limit', () => {
+  const n = limit();
+  assert.ok(n >= 500, 'a batch of 500 retirements without derived records must still fit');
+  const limits = section('Limits');
+  assert.match(limits, /named and derived/);
+  assert.match(limits, /\{"error":"LIMIT_EXCEEDED","limit":"withdrawn_records"\}/);
+  assert.match(limits, /before the ledger append/);
+  assert.match(limits, /nothing is applied/);
+  // The value comes with the measures of a cascade of that size.
+  assert.match(limits, new RegExp(`^\\| Cascade: ${n} records of 64 KiB[^\\n]*\\d+(\\.\\d+)? s`, 'm'));
+});
+
+test('r2-P1: B12 loads a cascade exactly at the limit and B16 one record over it', () => {
+  const n = limit();
+  assert.match(row('B12'), new RegExp(`withdraws exactly ${n} records[^|]*derived`));
+  assert.match(row('B16'), new RegExp(`${n + 1} records`));
+  assert.match(row('B16'), /`LIMIT_EXCEEDED`/);
+  assert.match(row('B16'), /ledger[^|]*unchanged/);
+  assert.match(row('D3'), new RegExp(`${n} records withdrawn`));
+});
+
+test('r2-P1: the contract says what to do with one record over the limit, and what revoke does today', () => {
+  const over = section('A record with more derived records than the limit');
+  assert.match(over, /cannot be split/);
+  assert.match(over, /`cortex revoke`/);
+  assert.match(over, /`revoke` has no such limit today/);
+  assert.match(over, /`UNAVAILABLE`/);
+});
+
+test('r2-P2-1: a COMMIT that fails without a crash leaves the ledger ahead, and the spec says so', t => {
+  // The premise, on today's `revoke`: a reader that keeps its transaction open makes COMMIT fail.
+  const dir = mkdtempSync(join(tmpdir(), 'cortex-sc010-'));
+  const database = join(dir, 'store.sqlite');
+  const open = new Store(database, false, undefined, 200);
+  const reader = new DatabaseSync(database, {readOnly: true});
+  t.after(() => { reader.close(); open.close(); rmSync(dir, {recursive: true, force: true}); });
+  const scope = {principal: 'p', namespace: 'n'};
+  const {record_id} = open.execute(scope, 'observe', {source_ref: 'fixture:doc',
+    observed_at: '2026-12-23T00:00:00Z', text: 'a text', idempotency_key: 'a'}) as {record_id: string};
+  const revoke = () => open.execute(scope, 'revoke',
+    {record_id, expected_version: 1, reason: 'replaced', idempotency_key: 'retire'}) as {version: number};
+  reader.exec('BEGIN');
+  reader.prepare('SELECT count(*) FROM records').get();
+  assert.throws(revoke, /database is locked/);
+  reader.exec('COMMIT');
+  assert.equal((open.execute(scope, 'get', {record_id}) as {version: number}).version, 1);
+  assert.match(readFileSync(database + '.withdrawn', 'utf8'), new RegExp(record_id));
+  assert.equal(revoke().version, 2);
+
+  assert.match(section('Atomicity'), /`COMMIT` that fails without a crash/);
+  assert.match(section('Resuming after a crash'), /`COMMIT` that fails without a crash[^\n]*`UNAVAILABLE`/);
+  assert.match(row('B17'), /`COMMIT` fails[^|]*without a crash/);
+});
+
+test('r2-P2-2: shapes are checked for the whole batch before any state', () => {
+  assert.match(section('Atomicity'), /within each phase/);
+  assert.match(row('B2'), /invalid shape in `retire`[^|]*conflict in `observe`/);
+});
+
+function probe(t: TestContext, kind: string, items: number, env: Record<string, string> = {}) {
+  const dir = mkdtempSync(join(tmpdir(), 'cortex-sc010-probe-'));
+  t.after(() => rmSync(dir, {recursive: true, force: true}));
+  const script = fileURLToPath(new URL('../scripts/probe_batch_load.ts', import.meta.url));
+  const run = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', '--experimental-strip-types',
+    script, '--case', dir, String(items), '200', 'off', kind], {encoding: 'utf8', env: {...process.env, ...env}});
+  assert.equal(run.status, 0, run.stderr);
+  return JSON.parse(run.stdout) as Record<string, any>;
+}
+
+test('r2-P1: the probe measures a cascade, one named record and the rest derived', t => {
+  const result = probe(t, 'cascade', 70);
+  assert.equal(result.case, 'cascade');
+  assert.equal(result.named, 1);
+  assert.equal(result.withdrawn, 70);
+  // What the cascade leaves behind: searches have to walk the whole derived set.
+  assert.equal(result.search_after.result, 'OK');
+  assert.equal(typeof result.search_after.ms, 'number');
+});
+
+test('r2-P2-3: commit_ms does not include the start of the paused reader', t => {
+  const result = probe(t, 'observe', 3, {PROBE_ONCE_DELAY_MS: '8000'});
+  assert.ok(result.commit_ms < 8000, `commit_ms ${result.commit_ms} includes the reader process`);
 });
