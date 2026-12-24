@@ -1,6 +1,6 @@
 # Memoria de confianza: ¿evita usar lo retirado o falso mejor que unas notas?
 
-Preregistro escrito el 2026-12-24, antes de llamar a ningún modelo, y corregido el mismo día **después del primer ensayo y antes de la medida** ([qué pasó y qué cambia](#primer-ensayo-y-corrección-2026-12-24)). **La medida aún no se ha hecho.** Es la apuesta A de [la hoja de ruta](../../../docs/plans/digital-brain.md), que sigue PROPOSED. La operadora decidió el mismo día que el esfuerzo vaya a la memoria de confianza, porque la búsqueda no distingue a Cortex (67/75 frente a 69/75 con ficheros). No acredita ninguna aceptación ni cambia `src/`, specs o puertas. La lanza la orquestadora, no quien escribió este documento.
+Preregistro escrito el 2026-12-24, antes de llamar a ningún modelo, y corregido el mismo día **después del primer ensayo y antes de la medida** ([qué pasó y qué cambia](#primer-ensayo-y-corrección-2026-12-24)). **La medida aún no se ha hecho.** Es la apuesta A de [la hoja de ruta](../../../docs/plans/digital-brain.md), que sigue PROPOSED. La operadora decidió el mismo día que el esfuerzo vaya a la memoria de confianza, porque la búsqueda no distingue a Cortex (67/75 frente a 69/75 con ficheros). No acredita ninguna aceptación ni cambia specs o puertas; de `src/` solo cambian las dos descripciones de las búsquedas ([primer ensayo](#primer-ensayo-y-corrección-2026-12-24)). La lanza la orquestadora, no quien escribió este documento.
 
 ## Pregunta
 
