@@ -79,10 +79,19 @@ async function main() {
     const store = new Store(databasePath, command === 'status', undefined, undefined,
       {exclusive: command === 'restore', restoreWaitMs: restoreWaitFromEnv(), ...answers});
     try {
-      const reply = command === 'batch' ? runBatch(store, scope, batch!) : store.execute(scope, command, input);
+      let reply, done = false;
+      try {
+        reply = command === 'batch' ? runBatch(store, scope, batch!) : store.execute(scope, command, input);
+        done = true;
+      } finally {
+        // Also when the command is refused: an older database is said (SC-014 rule 8). A damaged ledger is
+        // not repeated there: a refusal is one line, and the one it causes already says it.
+        for (const warning of store.warnings) {
+          if (done || warning.warning !== 'WITHDRAWAL_LEDGER_DAMAGED') process.stderr.write(JSON.stringify(warning) + '\n');
+        }
+      }
       process.stdout.write(JSON.stringify(reply) + '\n');
       if (store.mirrorLinked) process.stderr.write(JSON.stringify({warning: 'WITHDRAWAL_MIRROR_NOT_WRITTEN'}) + '\n');
-      for (const warning of store.warnings) process.stderr.write(JSON.stringify(warning) + '\n');
       if (command === 'observe') warnBackup(store, scope);
       // A batch that only retires saves no record.
       if (batch?.observe.length) warnBackup(store, scope, 'the batch was saved');

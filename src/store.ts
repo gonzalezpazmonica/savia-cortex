@@ -15,7 +15,13 @@ import type { Budget } from './mcp_budget.ts';
 
 // Says which write is putting lines into the ledgers and how long they were before it (SC-014 rule 8).
 const IN_FLIGHT = '.withdrawing';
-const WRITE_NO_FOLLOW = constants.O_WRONLY | constants.O_TRUNC | constants.O_CREAT | constants.O_NOFOLLOW;
+// A new file each time: whatever was at that path, a link included, is left as it was.
+const CREATE_NEW = constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW;
+// The start of a ledger line cut before it got to name a record.
+const CUT_BEFORE_ID = /^\{"namespace":"(?:[^"\\]|\\.)*(?:",?"?i?d?"?:?"?)?$/;
+const namesNothing = (line: string) => '{"namespace":"'.startsWith(line) || CUT_BEFORE_ID.test(line);
+// A ledger line cut short that still reaches the end of its record id.
+const CUT_AFTER_ID = /^\{"namespace":"(?:[^"\\]|\\.)*","id":"(?:[^"\\]|\\.)*"/;
 const APPEND_NO_FOLLOW = constants.O_WRONLY | constants.O_APPEND | constants.O_CREAT | constants.O_NOFOLLOW;
 
 type Dict = Record<string, unknown>;
@@ -30,6 +36,20 @@ type Entry = {namespace: string; id: string; mark?: string};
 export type StoreWarning = {warning: string; detail?: string; record_ids?: string[]};
 
 const MAX_WARNED_IDS = 100;
+
+// Which process a number stands for: the system gives the numbers out again. The boot and the tick it
+// started in; undefined when it is gone, dead and not reaped yet, or this system does not say (no /proc).
+function processBirth(pid: number): string | undefined {
+  try {
+    const stat = readFileSync(`/proc/${pid}/stat`, 'utf8');
+    // The name, in parentheses, may hold anything; the fields after it do not.
+    const fields = stat.slice(stat.lastIndexOf(')') + 2).split(' ');
+    if (fields[0] === 'Z' || fields[0] === 'X') return undefined;
+    return `${readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim()}:${fields[19]}`;
+  } catch {
+    return undefined;
+  }
+}
 const entryKey = (entry: Entry) => JSON.stringify([entry.namespace, entry.id]);
 type Command = 'observe' | 'search' | 'get' | 'revoke' | 'export' | 'restore' |
   'claim_add' | 'claim_group' | 'claim_view' | 'withdraw' | 'recompute' | 'status';
@@ -143,7 +163,8 @@ const RECOVERY = {
   WITHDRAWAL_LEDGER_UNREADABLE: 'the withdrawal ledger or its mirror cannot be read or has a malformed line. ' +
     'On the instance that holds the database, delete the malformed line from <database>.withdrawn (or from the ' +
     'mirror) and run the command again: opening the database adds back what it knows. Otherwise replace the file ' +
-    'with a good copy of the current ledger of the source instance',
+    'with a good copy of the current ledger of the source instance. A line added back from the database carries ' +
+    'no mark, so its text is not recognised if it is saved again: prefer a good copy that has the line',
   WITHDRAWAL_WATERMARK_MISSING: 'set CORTEX_WITHDRAWAL_WATERMARK to the latest watermark you retained, ' +
     'as reported by revoke, withdraw or export',
   WITHDRAWAL_WATERMARK_INVALID: 'CORTEX_WITHDRAWAL_WATERMARK is not of the form <count>:<64 lowercase hex digits>. ' +
@@ -317,12 +338,13 @@ export class Store {
   private pendingWithdrawn: Entry[] = [];
   private warnedByLedger = false;
   private announced = false;
+  private warnedDamaged = false;
   // Records whose text the open transaction erased, for their receipts (SC-014 rule 7).
   private erased: Array<{namespace: string; id: string}> = [];
   // What the command has to tell the operator besides its reply.
   readonly warnings: StoreWarning[] = [];
   // Parsed ledger files, kept while the file does not change: a command parses each one once.
-  private readonly parsed = new Map<string, {stamp: string; entries: Entry[]; damaged: boolean}>();
+  private readonly parsed = new Map<string, {stamp: string; entries: Entry[]; broken: string[]}>();
   // The marks of one namespace in both ledgers, for the open transaction.
   private marks?: {namespace: string; byMark: Map<string, Set<string>>; keyIds: Set<string>};
   private readonly options: StoreOptions;
@@ -458,6 +480,11 @@ export class Store {
     });
   }
 
+  // For a command that reads no record itself: says that the database is older than its ledger (rule 8).
+  checkLedger(namespace: string): void {
+    this.hiddenByLedger(namespace);
+  }
+
   // The express answers recorded in this database (SC-014 rule 4).
   answers(namespace: string): Array<{record_id: string; withdrawn_id: string; operation: string; answer: string; recorded_at: string}> {
     return this.db.prepare(`SELECT record_id, withdrawn_id, operation, answer, recorded_at FROM withdrawal_overrides
@@ -574,8 +601,10 @@ export class Store {
     if (this.announced || this.ledgerPaths().length === 0) return;
     const sizes = this.ledgerPaths().map(file => { try { return statSync(file).size; } catch { return 0; } });
     try {
-      const fd = openSync(this.path + IN_FLIGHT, WRITE_NO_FOLLOW, 0o600);
-      try { writeFileSync(fd, JSON.stringify({pid: process.pid, sizes})); } finally { closeSync(fd); }
+      try { unlinkSync(this.path + IN_FLIGHT); } catch { /* none left over */ }
+      const fd = openSync(this.path + IN_FLIGHT, CREATE_NEW, 0o600);
+      const note = {pid: process.pid, born: processBirth(process.pid), sizes};
+      try { writeFileSync(fd, JSON.stringify(note)); } finally { closeSync(fd); }
       this.announced = true;
     } catch { /* see above */ }
   }
@@ -586,15 +615,16 @@ export class Store {
     try { unlinkSync(this.path + IN_FLIGHT); } catch { /* a note of a dead or finished write is ignored */ }
   }
 
-  // The sizes the ledgers had before the write in progress, if its process is alive. A process that died
-  // left a write that failed: its lines count.
+  // The sizes the ledgers had before the write in progress, if the process that noted it is still that
+  // process and alive. A note that cannot be shown to be of a live write is a leftover of one that failed:
+  // its lines count, so a doubt hides and never shows.
   private writeInProgress(): number[] | undefined {
     try {
-      const {pid, sizes} = object(JSON.parse(readFileSync(this.path + IN_FLIGHT, 'utf8')));
+      const {pid, born, sizes} = object(JSON.parse(readFileSync(this.path + IN_FLIGHT, 'utf8')));
       if (!Number.isSafeInteger(pid) || (pid as number) <= 0 || !Array.isArray(sizes)) return undefined;
-      try { process.kill(pid as number, 0); } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'EPERM') return undefined;
-      }
+      // A note with the number of this process that this store did not write is a leftover.
+      if (pid === process.pid && !this.announced) return undefined;
+      if (typeof born !== 'string' || processBirth(pid as number) !== born) return undefined;
       return sizes.map(Number);
     } catch {
       return undefined;
@@ -754,44 +784,84 @@ export class Store {
   // losing the base and its sibling ledger together is absent.
   private isMirror(file: string) { return file !== this.path + '.withdrawn'; }
 
-  private readLedger(file: string, strict: boolean): Entry[] {
-    let stamp: string;
+  private cachedLedger(file: string) {
+    const {ino, size, mtimeNs, ctimeNs} = statSync(file, {bigint: true});
+    const stamp = `${ino}:${size}:${mtimeNs}:${ctimeNs}`;
     let cached = this.parsed.get(file);
+    if (cached?.stamp !== stamp) {
+      this.options.onLedgerParse?.(file);
+      cached = {stamp, ...this.parseLedger(readFileSync(file, 'utf8'))};
+      this.parsed.set(file, cached);
+    }
+    return cached;
+  }
+
+  private readLedger(file: string, strict: boolean): Entry[] {
+    let cached;
     try {
-      const {ino, size, mtimeNs, ctimeNs} = statSync(file, {bigint: true});
-      stamp = `${ino}:${size}:${mtimeNs}:${ctimeNs}`;
-      if (cached?.stamp !== stamp) cached = undefined;
-      if (cached === undefined) {
-        this.options.onLedgerParse?.(file);
-        cached = {stamp, ...this.parseLedger(readFileSync(file, 'utf8'))};
-        this.parsed.set(file, cached);
-      }
+      cached = this.cachedLedger(file);
     } catch (error) {
       // Strict readers (restore) fail closed with the contract's error, not a raw EACCES/EISDIR.
       if (strict) throw new CortexError('UNAVAILABLE');
       throw error;
     }
-    if (strict && cached.damaged) throw new CortexError('UNAVAILABLE');
+    if (strict && cached.broken.length > 0) throw new CortexError('UNAVAILABLE');
     return cached.entries;
   }
 
-  // The lines that can be read, and whether any could not be read whole.
-  private parseLedger(content: string): {entries: Entry[]; damaged: boolean} {
+  // The lines that can be read, and those that could not be read whole.
+  private parseLedger(content: string): {entries: Entry[]; broken: string[]} {
     const entries: Entry[] = [];
-    let damaged = false;
+    const broken: string[] = [];
     for (const line of content.split('\n')) {
       if (!line) continue;
       try {
         const {namespace, id, mark} = object(JSON.parse(line));
         const marked = typeof mark === 'string' && MARK.test(mark);
-        if (mark !== undefined && !marked) damaged = true;
-        if (typeof namespace === 'string' && typeof id === 'string') entries.push({namespace, id, ...(marked ? {mark} : {})});
-        else damaged = true;
+        const named = typeof namespace === 'string' && typeof id === 'string';
+        if (named) entries.push({namespace, id, ...(marked ? {mark} : {})});
+        if (!named || (mark !== undefined && !marked)) broken.push(line);
       } catch {
-        damaged = true;
+        broken.push(line);
       }
     }
-    return {entries, damaged};
+    return {entries, broken};
+  }
+
+  // SC-014 (review r1): a line that cannot be read whole is not passed over in silence. It is tolerated, and
+  // said, only when a whole marked line of either file says the same: the same record, or for a line cut
+  // short past its id, one that starts with it. Otherwise what it withdrew cannot be known: reads and
+  // writes of text stop. One exception lets reads go on, and be told: the start of a line that had not got to
+  // name a record, what a write leaves when it dies early (SC-007 A5).
+  private checkDamage(writing: boolean): void {
+    const files = this.ledgerPaths().flatMap(file => {
+      try { return existsSync(file) ? [this.cachedLedger(file)] : []; } catch {
+        if (!this.isMirror(file)) throw gateError('WITHDRAWAL_LEDGER_UNREADABLE');
+        return [];
+      }
+    });
+    const broken = files.flatMap(file => file.broken);
+    if (broken.length === 0) return;
+    const whole = files.flatMap(file => file.entries).filter(entry => entry.mark !== undefined);
+    const keys = new Set(whole.map(entryKey));
+    const lines = whole.map(entry => JSON.stringify(entry));
+    const held = (line: string) => {
+      try {
+        const {namespace, id} = object(JSON.parse(line));
+        return typeof namespace === 'string' && typeof id === 'string' && keys.has(entryKey({namespace, id}));
+      } catch {
+        return CUT_AFTER_ID.test(line) && lines.some(full => full.startsWith(line));
+      }
+    };
+    const unheld = broken.filter(line => !held(line));
+    if (unheld.some(line => writing || !namesNothing(line))) throw gateError('WITHDRAWAL_LEDGER_UNREADABLE');
+    if (this.warnedDamaged) return;
+    this.warnedDamaged = true;
+    this.warnings.push({warning: 'WITHDRAWAL_LEDGER_DAMAGED', detail: 'the withdrawal ledger or its mirror has a ' +
+      'malformed line. ' + (unheld.length === 0 ? 'Another whole line says the same. Until it is deleted nothing ' +
+      'can be withdrawn or restored' : 'It does not say which record it was about, so a withdrawn record of an ' +
+      'older database may be shown. Until it is repaired nothing can be saved, withdrawn or restored') +
+      '. ' + RECOVERY.WITHDRAWAL_LEDGER_UNREADABLE});
   }
 
   private appendLedger(file: string, entries: Entry[]) {
@@ -942,6 +1012,7 @@ export class Store {
   // back from before the withdrawal, or a withdrawal that failed to commit. Reads hide them and nothing is
   // erased. What the claim rule already hides is left to that rule.
   private hiddenByLedger(namespace: string): Set<string> {
+    this.checkDamage(false);
     const ids = (entries: Entry[]) => entries.filter(entry => entry.namespace === namespace).map(entry => entry.id);
     // The ledgers first, the note after: a line of an unfinished write is then always covered by it.
     const read = this.ledgerPaths().map(file => {
@@ -982,6 +1053,7 @@ export class Store {
 
   private marksOf(namespace: string) {
     if (this.marks?.namespace === namespace) return this.marks;
+    this.checkDamage(true);
     const byMark = new Map<string, Set<string>>();
     const keyIds = new Set<string>();
     for (const file of this.ledgerPaths()) {

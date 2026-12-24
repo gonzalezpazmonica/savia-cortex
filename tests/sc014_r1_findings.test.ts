@@ -82,6 +82,16 @@ for (const [where, chars] of [['inside the mark', 10], ['inside the id', 110]] a
   });
 }
 
+test('P2-2: a line cut before it names a record is said on a read and stops saving text', t => {
+  const {w} = retired(t);
+  cut(sibling(w), 150);
+  noMirror(w);
+  const run = search(w);
+  assert.equal(run.status, 0, run.stderr);
+  assert.deepEqual(messages(run.stderr).map(message => message.warning), ['WITHDRAWAL_LEDGER_DAMAGED']);
+  assert.match(observeAgain(w).stderr, /WITHDRAWAL_LEDGER_UNREADABLE/);
+});
+
 test('P2-2: a line that is not one of the ledger stops reads, mirror or not', t => {
   const {w} = retired(t);
   writeFileSync(sibling(w), readFileSync(sibling(w), 'utf8') + 'not a line\n');

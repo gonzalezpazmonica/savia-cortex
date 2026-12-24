@@ -97,6 +97,8 @@ function run(args: Args): number {
           throw error;
         }
       };
+      // Accepting reads the ledger on its way; the others say it here (SC-014 rule 8).
+      if (args.verb !== 'accept') main.checkLedger(scope.namespace);
       if (args.verb === 'list') {
         const listed = proposals.list(args.all ? {} : {state: 'PENDING'}, scope);
         // One proposal the clock cannot judge does not hide the others: it is named without its text.
@@ -140,7 +142,6 @@ function run(args: Args): number {
       }
       const outcome = proposals.accept(args.id, args.hash, scope,
         {main, identityExpired: () => isExpired(identity), despite: args.despite});
-      for (const warning of main.warnings) process.stderr.write(JSON.stringify(warning) + '\n');
       let watermark: string | undefined;
       let watermarkProblem: string | undefined;
       if (outcome.applied && outcome.proposal.operation === 'revoke') {
@@ -161,6 +162,7 @@ function run(args: Args): number {
       if (accepted && outcome.proposal.operation === 'observe') warnBackup(main, scope);
       return accepted ? 0 : 1;
     } finally {
+      for (const warning of main.warnings) process.stderr.write(JSON.stringify(warning) + '\n');
       main.close();
     }
   } finally {
