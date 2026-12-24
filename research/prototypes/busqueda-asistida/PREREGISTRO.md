@@ -2,6 +2,8 @@
 
 Preregistro escrito el 2026-12-24, **antes de llamar a ningún modelo**. Es la medida de [SC-016](../../../docs/specs/SC-016-assisted-search.md). No acredita ninguna aceptación, tampoco de SC-009. La lanza la orquestadora, no quien escribió este documento.
 
+Cambiado el mismo día, tras una revisión independiente y también antes de llamar a ningún modelo: permiso de EC-03 con topes de consumo, parada tras tres pares fallidos, recuento en `--out`, qué es terminar en el JSON, mismo consejo a los dos modos y el supuesto de la potencia. La muestra, las medidas y la regla de decisión no cambian.
+
 ## Pregunta
 
 Con un asistente que ya entiende el significado, ¿acierta más buscando con `cortex_find` y la descripción propuesta que buscando en los mismos documentos en Markdown con sus herramientas normales? **Si no gana, Cortex no aporta en búsqueda y se publica así.**
