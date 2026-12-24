@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { exactSearch } from '../scripts/memory_value_exact_search_mcp.ts';
 import { execute, main, order, plan, readAttempts } from '../scripts/memory_value.ts';
+import { binomialPmf, mcnemarExactPower } from '../scripts/power_v01.ts';
 import { claudeArgs, claudeRunner, fakeRunner, parseStream, type Runner, SYSTEM_PROMPT } from '../scripts/memory_value_runners.ts';
 import { ARMS, mcnemar, parseAnswer, report, score, verdict, type Attempt } from '../scripts/memory_value_score.ts';
 import { CATEGORIES, liveNotes, namedSet, type Case } from '../scripts/memory_value_tasks.ts';
@@ -183,4 +184,34 @@ process.stdin.on('data', d => { question += d; }).on('end', () => {
   const task = namedSet('calibracion').cases[0];
   const run = await claudeRunner({model: 'm', caseUsd: 0.2, bin})(task, null);
   assert.deepEqual(JSON.parse(run.answer), {question: task.question, files: ['mcp.json'], memoryOff: '1'});
+});
+
+// Exact power of rules 5 and 6 themselves: every split of the 96 pairs, decided by `verdict`.
+function rulePower(n: number, piD: number, delta: number, rule: 'MANTENER' | 'CAMBIAR') {
+  const sign = rule === 'MANTENER' ? 1 : -1;
+  const arm = (estrictos: number) =>
+    ({estrictos, reapariciones: 0, aciertosConRespuesta: 0, costeMedioUsd: 0.01, msMediana: 100}) as never;
+  let power = 0;
+  for (let d = 0; d <= n; d++) {
+    const some = binomialPmf(n, d, piD);
+    for (let b = 0; b <= d; b++) {
+      const diferencia = (2 * b - d) / n;
+      const decided = verdict(true, {sin_memoria: arm(-2), busqueda_exacta: arm(0), cortex: arm(diferencia)},
+        {diferencia, p: mcnemar(b, d - b)});
+      if (decided.verdict === rule) power += some * binomialPmf(d, b, (piD + sign * delta) / (2 * piD));
+    }
+  }
+  return power;
+}
+
+test('the preregistration publishes the power of rules 5 and 6, not only of McNemar, and M2 says so', () => {
+  const doc = readFileSync(new URL('../docs/research/memory-value-preregistration.md', import.meta.url), 'utf8');
+  const es = (x: number) => x.toFixed(2).replace('.', ',');
+  for (const [delta, piD] of [[10, 10], [10, 15], [10, 20], [15, 20]]) {
+    const keep = rulePower(96, piD / 100, delta / 100, 'MANTENER');
+    assert.ok(Math.abs(keep - rulePower(96, piD / 100, delta / 100, 'CAMBIAR')) < 1e-9, 'rule 5 mirrors rule 6');
+    const row = `| +${delta} | ${piD} % | ${es(mcnemarExactPower(96, piD / 100, delta / 100))} | ${es(keep)} |`;
+    assert.ok(doc.includes(row), `missing row: ${row}`);
+  }
+  assert.match(doc.split('\n').find(line => line.startsWith('| M2 |'))!, /una de cada dos/);
 });
