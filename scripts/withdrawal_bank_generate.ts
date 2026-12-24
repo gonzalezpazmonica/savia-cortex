@@ -6,10 +6,11 @@ export type Kill = 'before-commit' | 'after-commit';
 export type Item = {rec: string; text: string};
 export type ClaimRef = {rec: string; group?: string; derivedFrom?: string; kind?: 'contradiction'};
 export type Step =
-  | {op: 'save'; rec: string; text: string; via: Via}
+  // `blocked`: the text was withdrawn before, so storing it has to stop (SC-014).
+  | {op: 'save'; rec: string; text: string; via: Via; blocked?: boolean}
   | {op: 'claim'; claim: string; statement: string; from: string[]; refs: ClaimRef[]; threshold: number}
   | {op: 'revoke'; rec: string; via: Via; kill?: Kill}
-  | {op: 'batch'; save: Item[]; retire: string[]; kill?: Kill; fail?: boolean}
+  | {op: 'batch'; save: Item[]; retire: string[]; kill?: Kill; fail?: boolean; blocked?: boolean}
   | {op: 'withdraw'; recs?: string[]; group?: string; reason: string; interrupt?: number}
   | {op: 'recompute'}
   | {op: 'replay'; rec: string}
@@ -22,7 +23,7 @@ export type Step =
   | {op: 'filecopy'; name: string}
   | {op: 'rollback'; name: string}
   | {op: 'propose'; prop: string; text?: string; rec?: string; key?: string}
-  | {op: 'accept'; prop: string; rec?: string; kill?: boolean; refused?: boolean}
+  | {op: 'accept'; prop: string; rec?: string; kill?: boolean; refused?: boolean; blocked?: boolean}
   | {op: 'live'}
   | {op: 'look'; full?: boolean};
 
@@ -342,11 +343,11 @@ const variants: Record<string, (b: Builder, v: number) => void> = {
     if (v % 6 === 2) b.save(text);
     b.retire(gone, 'revoke-store');
     switch (v % 6) {
-      case 0: b.save(text, 'store'); break;
-      case 1: b.add({op: 'batch', save: [{rec: twin(), text}], retire: []}); break;
-      case 3: { const prop = b.proposal(); b.add({op: 'propose', prop, text}, {op: 'accept', prop, rec: twin()}); break; }
+      case 0: b.add({op: 'save', rec: twin(), text, via: 'store', blocked: true}); break;
+      case 1: b.add({op: 'batch', save: [{rec: twin(), text}], retire: [], blocked: true}); break;
+      case 3: { const prop = b.proposal(); b.add({op: 'propose', prop, text}, {op: 'accept', prop, rec: twin(), blocked: true}); break; }
       case 4: b.add({op: 'propose', prop: b.proposal(), text}); break;
-      case 5: b.save(text, 'cli'); break;
+      case 5: b.add({op: 'save', rec: twin(), text, via: 'cli', blocked: true}); break;
     }
     b.add({op: 'look'});
   },

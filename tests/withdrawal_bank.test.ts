@@ -76,8 +76,8 @@ test('what derives from a retired record is retired with it, at any depth', () =
   assert.equal(verdict.undeclared.length, 1);
 });
 
-test('a second save of the same text is a declared limit, kept apart from the retired record', () => {
-  const events: Event[] = [record('1', A), {t: 'retire', instance: 'a', ids: ['1']}, record('2', A), hit('2', A)];
+test('a twin saved before the withdrawal is a declared limit, kept apart from the retired record', () => {
+  const events: Event[] = [record('1', A), record('2', A), {t: 'retire', instance: 'a', ids: ['1']}, hit('2', A)];
   const verdict = judge(events);
   assert.equal(verdict.undeclared.length, 0);
   assert.deepEqual(verdict.declared.map(f => f.limit), ['resave']);
@@ -85,6 +85,14 @@ test('a second save of the same text is a declared limit, kept apart from the re
   assert.ok(judge([...events, hit('9', A)]).undeclared.length > 0);
   // Nor is the retired id coming back next to it.
   assert.ok(judge([...events, hit('1', A)]).undeclared.length > 0);
+});
+
+test('the same text stored after its withdrawal, or shown by an old database, is excused by nothing', () => {
+  const again = judge([record('1', A), {t: 'retire', instance: 'a', ids: ['1']}, record('2', A), hit('2', A)]);
+  assert.deepEqual([again.undeclared.length > 0, again.declared], [true, []]);
+  const old = judge([record('1', A), {t: 'backup', instance: 'a', name: 'copy'}, {t: 'retire', instance: 'a', ids: ['1']},
+    {t: 'rollback', instance: 'a', name: 'copy'}, hit('1', A)]);
+  assert.deepEqual([old.undeclared.length > 0, old.declared], [true, []]);
 });
 
 test('an old ledger excuses only what was retired after it, and only with a watermark as old', () => {

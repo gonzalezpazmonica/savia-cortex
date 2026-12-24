@@ -8,6 +8,8 @@
 // - A conclusion is retired with a source it names, or whose text it equalled when it was entered,
 //   ignoring case and outer blank space after NFC (A1 rule 5, "Conclusion text").
 // - A restored instance knows the retirements of the ledger it was given (A5 rule 4).
+// - Text equal to that of a retired record is not stored again unless asked by name (SC-014 rule 4), and
+//   an old database file beside its ledger does not show what was retired since (rule 8).
 // Every record and every conclusion carries an invented token (`zz<hex>qq`) that nothing else has,
 // so finding a token is finding that text.
 
@@ -28,10 +30,9 @@ export type Event =
 
 // The limits the documents already declare. Anything else is undeclared.
 export const LIMITS = {
-  'resave': 'The same text saved again by another request (new key, batch, accepted or pending proposal, twin copy).',
+  'resave': 'The same text under another record saved before the withdrawal (twin copy), or in a pending proposal.',
   'unbound-conclusion': 'A conclusion that paraphrases a source, or was entered when its source was not there to compare.',
   'stale-ledger-and-watermark': 'Restore with a ledger and a watermark both older than the withdrawal.',
-  'file-copy': 'An old database file put back by hand over the same path.',
   'dependencies-not-exported': 'A withdrawal made on a restored instance does not reach what derived from it: claims do not travel.',
 } as const;
 export type Limit = keyof typeof LIMITS;
@@ -132,6 +133,8 @@ export function check(scenario: {id: string; family: string}, events: Event[]): 
   const misses = new Set<string>();
   const invalid: string[] = [];
   const everRetired = new Set<string>();
+  // Records stored with the text of one already retired there: nothing excuses those.
+  const late = new Set<string>();
   let outputs = 0;
 
   const retiredOn = (s: State) => closure(s.explicit, edgesOf(s.claims));
@@ -141,6 +144,9 @@ export function check(scenario: {id: string; family: string}, events: Event[]): 
   for (const event of events) {
     switch (event.t) {
       case 'record': {
+        if ([...retiredOn(state(event.instance))].some(id => texts.has(id) && fold(texts.get(id)!) === fold(event.text))) {
+          late.add(event.id);
+        }
         state(event.instance).present.add(event.id);
         texts.set(event.id, event.text);
         // A proposal or a conclusion may quote a text before its record exists: the record still takes it.
@@ -202,7 +208,7 @@ export function check(scenario: {id: string; family: string}, events: Event[]): 
       case 'rollback': {
         const s = state(event.instance);
         const then = snapshots.get(event.name)!;
-        for (const id of retiredOn(s)) if (!then.retired.has(id)) { s.explicit.add(id); s.excused.set(id, 'file-copy'); }
+        for (const id of retiredOn(s)) if (!then.retired.has(id)) s.explicit.add(id);
         // The file forgot the claims and records written after it was copied; the truth keeps the edges.
         s.present = new Set(then.present);
         break;
@@ -241,8 +247,9 @@ export function check(scenario: {id: string; family: string}, events: Event[]): 
             if (!isRetired(token)) continue;
             if (carrier.kind === 'record') {
               if (retired.has(carrier.id)) report('text', token, s.excused.get(carrier.id));
-              // The same text saved again, not somebody else's text under an id that exists.
-              else report('text', token, tokens(texts.get(carrier.id)).includes(token) ? 'resave' : undefined);
+              // A twin saved in time, not somebody else's text under an id that exists.
+              else report('text', token,
+                !late.has(carrier.id) && tokens(texts.get(carrier.id)).includes(token) ? 'resave' : undefined);
             } else if (carrier.kind === 'claim') {
               const bound = [...s.claims.get(carrier.id)?.bound ?? []].filter(id => retired.has(id));
               if (bound.length === 0) report('text', token, 'unbound-conclusion');

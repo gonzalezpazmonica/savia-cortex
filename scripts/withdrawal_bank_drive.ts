@@ -113,6 +113,9 @@ export async function drive(source: Source, scenario: Scenario, dir: string): Pr
   const command = (name: string, input: unknown, env: Dict = {}, at = here, settle?: Settle) =>
     cli([name, scopeFile, at.db], input, env, at, settle);
 
+  // The refusal SC-014 owes to a withdrawn text; anything else there is not the scenario as written.
+  const stopped = (said: string) => { if (!said.includes('WITHDRAWN_BEFORE')) wrong(`not stopped as withdrawn: ${said}`); };
+
   // True when the call did what was asked and answered.
   function killed(run: {status: number | null; signal: string | null; stderr: string}, what: string) {
     if (run.signal !== 'SIGKILL') wrong(`${what}: expected to be killed, got status ${run.status} ${run.stderr}`);
@@ -209,10 +212,17 @@ export async function drive(source: Source, scenario: Scenario, dir: string): Pr
       case 'save': {
         const input = observation(next.rec, next.text);
         if (next.via === 'store') {
-          record(next.rec, open(here).execute(SCOPE, 'observe', input).record_id, next.text);
+          try {
+            record(next.rec, open(here).execute(SCOPE, 'observe', input).record_id, next.text);
+          } catch (error) {
+            if (!next.blocked) throw error;
+            stopped(code(error));
+            out('reply', (error as {detail?: string}).detail);
+          }
         } else {
           const run = await command('observe', input);
           if (run.status === 0) record(next.rec, run.reply.record_id, next.text);
+          else if (next.blocked) stopped(run.stderr);
           else wrong(`observe: ${run.stderr}`);
         }
         return;
@@ -260,6 +270,7 @@ export async function drive(source: Source, scenario: Scenario, dir: string): Pr
         if (next.fail) {
           if (run.status === 0) wrong('batch with a missing record was applied');
         } else if (next.kill) killed(run, 'batch');
+        else if (next.blocked && run.status !== 0) stopped(run.stderr);
         else if (run.status === 0) out('reply', run.reply);
         else wrong(`batch: ${run.stderr}`);
         return;
@@ -400,6 +411,10 @@ export async function drive(source: Source, scenario: Scenario, dir: string): Pr
           const hit = open(here).execute(SCOPE, 'search', {query: text!.match(TOKEN)![0], limit: 1}).hits[0];
           if (hit) record(next.rec!, hit.record_id, text!);
           else wrong('the acceptance cut after its first commit left no record');
+          return;
+        }
+        if (next.blocked && run.reply?.outcome !== 'accepted') {
+          stopped(run.stderr);
           return;
         }
         if (next.refused) {

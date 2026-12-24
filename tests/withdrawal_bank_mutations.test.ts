@@ -15,9 +15,7 @@ const modules = sdk.slice(0, sdk.lastIndexOf(`${sep}node_modules${sep}`) + '/nod
 
 const MUTATIONS = [
   {name: 'reads stop hiding what derives from a withdrawn source', file: 'claims.ts', family: 'interrupted',
-    from: 'return hasClaims(db) ?\n    {sql:', to: 'return false ?\n    {sql:'},
-  {name: 'restore ignores the ledger and the manifest', file: 'store.ts', family: 'old-copy',
-    from: 'record.version === 1 && withdrawn.has(record.id) ?', to: 'false ?'},
+    from: 'const derived = hasClaims(db);', to: 'const derived = false;'},
   {name: 'restore accepts a ledger behind the watermark', file: 'store.ts', family: 'refused-restore',
     from: 'if (!present.some(file => marks.every(', to: 'if (false && !present.some(file => marks.every('},
   {name: 'claim views serve a conclusion taken from a withdrawn source', file: 'claims.ts', family: 'conclusion',
@@ -34,19 +32,32 @@ const reappears = (surface: string, instance: string, ...scenarios: string[]) =>
   for (const id of scenarios) assert.ok(found.includes(id), `${id}: not noticed on ${surface}: ${JSON.stringify(found)}`);
 };
 const store = (from: string, to: string): Edit => ({file: 'store.ts', from, to});
+// Since SC-014 rule 8 reads also hide what the ledger names, a second line behind `restore`. A mutation of
+// restore has to remove both, or nothing leaks and there is nothing to notice.
+const NO_LEDGER_READS = {file: 'store.ts', from: 'this.checkDamage(false);',
+  to: 'this.checkDamage(false); if (namespace) return new Set<string>();'};
 const RESTORE = 'return this.restoreLocked(namespace, records, named, version === 2 ? data.watermark as string : undefined);';
 const REVOKED = 'return {record_id: id, version: 2, receipt: randomUUID()};';
 const READ_TEXT = store('const current = this.db.prepare(\'SELECT rowid, version FROM',
   'const current = this.db.prepare(\'SELECT rowid, version, text FROM');
 
+const leaks = (report: Report) =>
+  assert.ok(report.undeclared.findings.length > 0, `the bank did not notice: ${JSON.stringify(report.invalid)}`);
+
 const PROBES: Probe[] = [
+  {name: 'restore ignores the ledger and the manifest', family: 'old-copy',
+    edits: [store('record.version === 1 && withdrawn.has(record.id) ?', 'false ?'), NO_LEDGER_READS], expect: leaks},
+  {name: 'a withdrawn text can be stored again', family: 'limit-resave',
+    edits: [store('if (found.some(id => !named.has(id))) {', 'if (found.length < 0) {')], expect: leaks},
+  {name: 'an old database shows what its ledger names', family: 'limit-file-copy',
+    edits: [NO_LEDGER_READS], expect: leaks},
   {name: 'a refused restore leaves the records written', family: 'refused-restore',
     edits: [store(RESTORE, `try { ${RESTORE} } catch (error) {
       this.transaction(() => { for (const r of records) this.insert(namespace, r); fts.rebuild(this.db, namespace); });
       throw error; }`)],
     expect: reappears('get', 'b', 'refused-restore-00', 'refused-restore-03')},
   {name: 'a cut restore leaves the records written', family: 'old-copy',
-    edits: [store('record.version === 1 && withdrawn.has(record.id) ?', 'false ?'),
+    edits: [store('record.version === 1 && withdrawn.has(record.id) ?', 'false ?'), NO_LEDGER_READS,
       store('fts.rebuild(this.db, namespace);\n      this.syncLedgers();',
         'fts.rebuild(this.db, namespace);\n      this.db.exec(\'COMMIT\'); this.db.exec(\'BEGIN IMMEDIATE\');\n      this.syncLedgers();')],
     expect: reappears('get', 'b', 'old-copy-03')},
