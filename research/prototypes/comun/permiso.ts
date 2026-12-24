@@ -55,6 +55,25 @@ export class SessionFailed extends Error {
   }
 }
 
+// The only lines a ledger may hold. A number is finite and not negative, as `charge` prints it.
+const NUMBER = String.raw`\d+(?:\.\d+)?(?:e[+-]?\d+)?`;
+const ENTRY = new RegExp(`^(?:S \\S.*|C ${NUMBER} ${NUMBER} ${NUMBER})$`);
+
+/** The lines of a ledger; none if there is no file. A damaged one blocks: what it spent is not known. */
+function entries(file: string): string[] {
+  if (!existsSync(file)) return [];
+  const all = readFileSync(file, 'utf8').split('\n');
+  // Every write ends its line, so anything after the last newline was cut short.
+  const cut = all.pop() !== '';
+  let open = 0; // sessions started and not yet charged
+  all.forEach((line, i) => {
+    open += line.startsWith('S ') ? 1 : -1;
+    if (!ENTRY.test(line) || open < 0) throw new Error(`BLOCKED: damaged ledger ${file}, line ${i + 1}`);
+  });
+  if (cut) throw new Error(`BLOCKED: damaged ledger ${file}, line ${all.length + 1}`);
+  return all;
+}
+
 /**
  * The count of what a permit has spent, kept beside the permit and in `out`: a copy of the permit under
  * another name shares the second. A line `S <label>` before each session and `C <tokens> <requests> <cost>`
@@ -73,8 +92,7 @@ export function ledger(permitPath: string | undefined, out: string, permit: Gran
     unlock();
     throw error;
   }
-  const lines = (file: string, tag: string) => existsSync(file) ?
-    readFileSync(file, 'utf8').split('\n').filter(line => line.startsWith(`${tag} `)) : [];
+  const lines = (file: string, tag: string) => entries(file).filter(line => line.startsWith(`${tag} `));
   const used = () => Math.max(0, ...ledgers.map(file => lines(file, 'S').length));
   const append = (line: string) => ledgers.forEach(file => appendFileSync(file, line));
   // A session that reported nothing (it died, or the run was killed) is charged its whole share of the caps.
@@ -87,6 +105,12 @@ export function ledger(permitPath: string | undefined, out: string, permit: Gran
       .map(([tokens, requests, cost]) => ({tokens, requests, cost}));
     return add([...known, ...Array.from({length: Math.max(0, lines(file, 'S').length - known.length)}, share)]);
   };
+  try {
+    ledgers.forEach(entries); // before any session
+  } catch (error) {
+    unlock();
+    throw error;
+  }
   // The larger of the two ledgers, measure by measure.
   const spent = (): Consumption => {
     const all = ledgers.map(spentIn);
@@ -108,8 +132,10 @@ export function ledger(permitPath: string | undefined, out: string, permit: Gran
     start: (label: string) => { if (permit) append(`S ${label}\n`); },
     charge: (consumption?: Consumption) => {
       if (!permit) return;
-      const value = consumption ?? share();
-      append(`C ${value.tokens} ${value.requests} ${value.cost}\n`);
+      const line = (value: Consumption) => `C ${value.tokens} ${value.requests} ${value.cost}`;
+      // A report the ledger could not read back counts as no report.
+      const reported = consumption && line(consumption);
+      append(`${reported && ENTRY.test(reported) ? reported : line(share())}\n`);
     },
   };
 }

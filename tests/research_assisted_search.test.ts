@@ -4,11 +4,12 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { mcnemarP, measures, parseFinal, power, readEvents, run, SAMPLE, verdict, type Question, type Row }
   from '../research/prototypes/busqueda-asistida/arnes.ts';
 import { PROPOSED_DESCRIPTION } from '../research/prototypes/busqueda-asistida/descripcion.ts';
+import { ledger } from '../research/prototypes/comun/permiso.ts';
 import { TOOLS } from '../src/mcp_schema.ts';
 import { Store } from '../src/store.ts';
 
@@ -372,6 +373,51 @@ test('a session started by a run that was killed is charged its share', async t 
   const report = await run([...f.base, '--permit', permit, '--claude', f.fake]);
   assert.deepEqual([report.stopped, f.spawned()], ['cap', 3]);
   assert.deepEqual(report.consumption, {tokens: 4000, requests: 80, cost: 4});
+});
+
+// What a damaged ledger may hold: each line was once read as no consumption, or as NaN, which no cap stops.
+const DAMAGED = ['C', 'C x 1 0.1', 'C 10 1', 'C 10 1 0.1 7', 'C 10  1 0.1', 'C -5000 1 0.1', 'C 10 1 NaN',
+  'c 10 1 0.1', 'S', 'basura'];
+
+test('a damaged ledger blocks the run before any session, whichever of the two it is', async t => {
+  for (const line of DAMAGED) {
+    const f = fixture(t);
+    const permit = f.permit({max_cost: 4, max_tokens: 4000});
+    const out = f.base[f.base.indexOf('--out') + 1];
+    mkdirSync(out, {recursive: true});
+    for (const file of [`${permit}.used`, join(out, 'sessions.used')]) writeFileSync(file, `S q1 cortex\n${line}\n`);
+    await assert.rejects(run([...f.base, '--permit', permit, '--claude', f.fake]),
+      /BLOCKED: damaged ledger .*line 2/, line);
+    assert.equal(f.spawned(), 0, line);
+    assert.ok(!existsSync(`${permit}.lock`) && !existsSync(join(out, 'run.lock')), line);
+  }
+  // One sound copy does not excuse the other; a line cut in the middle of its write, or a charge
+  // with no start, is damage too.
+  for (const text of ['S q1 cortex\nC 4000 80 4', 'C 10 1 0.1\n']) {
+    const f = fixture(t);
+    const permit = f.permit();
+    writeFileSync(`${permit}.used`, text);
+    await assert.rejects(run([...f.base, '--permit', permit, '--claude', f.fake]), /BLOCKED: damaged ledger/, text);
+    assert.equal(f.spawned(), 0, text);
+  }
+});
+
+test('a report that the ledger could not read back is charged as the whole share', t => {
+  const f = fixture(t);
+  const path = f.permit({max_sessions: 4, max_cost: 4, max_tokens: 4000, max_requests: 80});
+  const out = join(dirname(path), 'ledger');
+  mkdirSync(out);
+  const count = ledger(path, out, JSON.parse(readFileSync(path, 'utf8')));
+  t.after(count.unlock);
+  for (const bad of [{tokens: NaN, requests: 1, cost: 0}, {tokens: 1, requests: 1, cost: -1},
+    {tokens: Infinity, requests: 1, cost: 0}]) {
+    count.start('q');
+    count.charge(bad);
+  }
+  assert.deepEqual(count.spent(), {tokens: 3000, requests: 60, cost: 3});
+  count.start('q');
+  count.charge({tokens: 5, requests: 1, cost: 1e-7});
+  assert.deepEqual(count.spent(), {tokens: 3005, requests: 61, cost: 3 + 1e-7});
 });
 
 test('the documents say that saving a withdrawn text again stops until it is named', async t => {
