@@ -129,6 +129,8 @@ printf '%s\n' '{"query":"when is the greenhouse watered?","limit":5}' |
 
 `outcome` is `matches`, `nothing_relevant` or `no_searchable_terms`. Each hit says which of your words it holds (`matched_terms`) and where. A match is a record worth reading, not an answer. There are no synonyms, translation or typo correction. Use `search` to look up an exact string.
 
+**Not accepted:** `find` [failed its acceptance exam](../research/sc009-exam.md) on 2026-12-24. An accepted document was among the first five for 25 of 45 questions (15 of 32 in Spanish), and 8 of 12 questions with no answer still got `matches`. Do not rely on it to find something, or to tell you there is nothing.
+
 ## 6. Connect Claude Code
 
 Claude Code starts the Cortex MCP server itself, as a local process. It needs the full command with absolute paths to three files: `src/mcp.ts`, `scope.json` and `cortex.sqlite`.

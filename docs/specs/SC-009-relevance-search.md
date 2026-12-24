@@ -1,6 +1,6 @@
 # SC-009 — Relevance search without a model
 
-**Status:** APPROVED by the operator on 2026-12-23 (written answer) · [Approval receipt](../contracts/receipts/SC-009-approval.md) · [Cycle grant](../contracts/receipts/SC-009-grant.md) · **Depends on:** [SC-006](SC-006-deterministic-first-slice.md), [SC-003](SC-003-mcp-stdio.md).
+**Status:** APPROVED by the operator on 2026-12-23 (written answer) · [Approval receipt](../contracts/receipts/SC-009-approval.md) · [Cycle grant](../contracts/receipts/SC-009-grant.md) · **Implemented, not accepted:** [exam of 2026-12-24 failed](../research/sc009-exam.md) · **Depends on:** [SC-006](SC-006-deterministic-first-slice.md), [SC-003](SC-003-mcp-stdio.md).
 
 ## Why
 
@@ -36,6 +36,8 @@ Input, closed: `query` (same bounds as `search`) and `limit` (1 to 50). Output `
 
 The numbers in rules 2, 4 and 5 may be tuned on the author's own development questions. They are frozen in a commit before the exam below is read.
 
+**Numbers in force** (rules 2 and 4 above keep the approved text): the prefix is `max(5, length − 2)` characters, and one match is enough up to 3 terms. [Why they changed](../research/sc009-development.md).
+
 ## Guarantees
 
 - **Scope first.** One relevance index per namespace, named by the namespace's integer id. The namespace comes from the launch identity. Candidates, counts, statistics and order come from that namespace alone.
@@ -49,6 +51,8 @@ The numbers in rules 2, 4 and 5 may be tuned on the author's own development que
 ## Declared limits
 
 Spanish and English only; other languages are accepted without any quality claim, and scripts written without spaces are not supported. No synonyms, translation between languages, typo correction or real stemming: irregular forms do not match, and prefixes can join unrelated words. Removing diacritics also folds `ñ` into `n`. Negation is ignored ("no" is a stopword). Matching enough terms does not mean a record answers the question: `matches` is a list of candidates to read, not an answer. Embeddings are out of scope and need their own spec and dependency review.
+
+Divergence is detected from changes to `records` and `claim_refs` and from missing tables or triggers, not from the content of the index. If the index table itself is edited from outside Cortex, a deleted row goes unnoticed (`find` returns fewer records, with no error), and a row that points at another record gives `UNAVAILABLE` that a writable open does not repair. This narrows the "Rebuildable and transactional" guarantee.
 
 ## Acceptance
 

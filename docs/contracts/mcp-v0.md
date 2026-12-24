@@ -74,6 +74,8 @@ A frame over the transport buffer is a transport limit, not a tool error: the SD
 
 `cortex_find` is the relevance search of [SC-009](../specs/SC-009-relevance-search.md), born at schema version `"1"`. It is a new tool beside `cortex_search`, whose matching, order, schemas and errors do not change. A client that lists allowed tools has to add it.
 
+It is not accepted: it [failed its acceptance exam](../research/sc009-exam.md) on 2026-12-24 (E-1, E-3 and E-5 for Spanish). The shapes below describe what it does, with no claim about how well it finds.
+
 Input, closed and both required: `query` (same bounds as for `cortex_search`) and `limit` (1 to 50). More than 16 searched terms is `INVALID_INPUT`, refused before any store read. No query character is read as FTS5 syntax.
 
 Output, in the envelope, `data`, closed, all required:
@@ -90,6 +92,8 @@ Output, in the envelope, `data`, closed, all required:
 A term of five or more characters matches words starting with its first `max(5, length - 2)` characters; shorter terms match whole words. The title is the first non-blank line of the text, without leading `#`, together with `source_ref`; the body is the rest. Order is bm25 (title 4, body 1), then `recorded_at DESC, id ASC`, over the records of the namespace that are visible. No score is exposed and `matched_terms` repeats words of the query only.
 
 Both call limits apply. The work cap counts every record matching any term, before the floor; the deadline covers the whole call. The answers are `WORK_CAP_EXCEEDED` and `DEADLINE_EXCEEDED`, never a partial list. The server is read-only, so when the relevance index is missing or out of step it answers `UNAVAILABLE` until a writable open (any command-line operation on the database) rebuilds it; it never falls back to literal matching.
+
+Out of step means that `records` or `claim_refs` changed, or the index or what watches them is missing. The index table itself (`rel_ns_<id>`) is not watched. If it is edited from outside Cortex, a deleted row goes unnoticed (`find` answers with fewer records and no error), and a row that points at another record gives `UNAVAILABLE` that a writable open does not repair.
 
 ## cortex_get
 

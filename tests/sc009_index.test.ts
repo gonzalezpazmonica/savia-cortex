@@ -201,7 +201,8 @@ const DAMAGE: Array<[string, (db: DatabaseSync) => void, number]> = [
 ];
 
 for (const [what, damage, count] of DAMAGE) {
-  test(`R-4: when ${what}, a read-only store is UNAVAILABLE and a writable open rebuilds`, t => {
+  const repair = what.startsWith('an index row') ? 'an explicit rebuild repairs it' : 'a writable open rebuilds';
+  test(`R-4: when ${what}, a read-only store is UNAVAILABLE and ${repair}`, t => {
     const path = temp(t);
     const first = writer(t, path);
     for (const [ref, text] of CORPUS) first.observe(A, ref, text);

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- SC-009 after review: the local guide, the MCP contract and the spec say that `find` failed its acceptance exam and declare that edits of its index table from outside are not noticed; the spec links the numbers in force. The exam script checks `src/` by its tree and the development measurement reads a commit of `main`, so both can be repeated after a squash merge. `src/` unchanged.
 - SC-009 acceptance exam run against the frozen implementation: **failed** (E-1 25/45, E-3 4/12, E-5 Spanish 15/32; E-2, E-4 and E-5 English pass). Report, preregistration, script and raw answers in `docs/research/sc009-exam.md`; `src/`, thresholds and rules unchanged. That question set is now development data.
 - SC-009 matching numbers frozen after the implementer's own development questions (`docs/research/sc009-development.md`; not the exam): one match is enough up to three terms (spec text: two), and a prefix keeps at least five characters (spec text: four), both within the tuning the spec allows for rules 2 and 4.
 - SC-009 R-9: a test pins the three earlier MCP tools byte for byte. Earlier tests changed only where they list the published tools or the CLI usage line, plus the crash-recovery harness of step 1.

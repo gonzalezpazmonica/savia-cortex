@@ -27,6 +27,10 @@ Discarded before the run: x13 (its own author reports it as poorly supported), x
 
 One pass, no technical failure, no repetition. Each question was sent verbatim with `limit` 5 to `find` and then to `search`.
 
+What attests that the registration came before the run is the local commit dates only: the preregistration, script and results commits were pushed together. A next exam should push the registration before running.
+
+`scripts/sc009_exam.ts` checks that `src/` has the content of the frozen implementation (git tree `f541ec1f9c45db6b3e1360f5ff4efc27fccff2b1`), so it can be repeated from a clone that lacks that commit, as long as `src/` is unchanged.
+
 ## What the results show
 
 - `search` returned nothing for any of the 57 questions, so E-2 equals E-1 and passes while E-1 fails.
