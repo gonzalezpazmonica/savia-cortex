@@ -20,6 +20,8 @@ En la cocina, abro «Memoria». Hay una propuesta: «Ana es alérgica a las nuec
 
 El sábado quiero saber qué apunté del fontanero. Abro «Memoria» y toco «Buscar». Escribo «fontanero caldera», sin fijarme en tildes ni mayúsculas. Sale una línea: «El fontanero revisa la caldera el 3 de enero», con «anotado el martes pasado». La toco y leo la nota entera. Si no hubiera salido, habría visto «No hay ninguna nota con esas palabras» y un botón «Ver lo de la última semana».
 
+**Where the proposal of scene 1 comes from:** letting an assistant propose over MCP (SC-008 slice S6) is not on the default branch, and the plan puts assistants proposing in stage 3. Until then the page is shown with invented proposals and with the person's own.
+
 **What scene 3 does not promise:** search finds notes that contain the words typed, ignoring case and accents. It does not find synonyms: «calentador» does not find «caldera». The list of the last week is the way out. Relevance ranking is stage 2 of the plan.
 
 ## What the page does, and what it does not
@@ -59,6 +61,8 @@ HTTPS only, TLS 1.3, no plain HTTP port and no redirect. The command takes a cer
 2. On the phone, the person types it on the pairing screen. The browser creates a signing key (ECDSA P-256, WebCrypto, marked non-extractable) and sends the public part with the code and a signature.
 3. The device is `PENDING`. Phone and computer show the same short fingerprint of the key; the person confirms on the computer (decision D3).
 4. An active device lasts 90 days. `cortex phone devices` lists, `cortex phone revoke <id>` revokes, both on the computer. A revoked or expired device is refused at its next request.
+
+Device records and pairing codes live in their own owner-only file, never in the main database and never exported.
 
 Before pairing, a phone gets the static pairing screen and nothing else: no count, no names, no text.
 
@@ -109,7 +113,7 @@ The phone key does protect against someone else on the VPN, a foreign web page, 
 | Option | Closes the gap? | Cost |
 |---|---|---|
 | G-A. Phone key as above; the history marks each decision as phone or computer | No. Shows honest mistakes, not an assistant that wants to hide them | None beyond this spec |
-| G-B. G-A plus a "phone only" mode: the terminal accept command refuses | No. One more obstacle; `observe` and direct file writes remain | Under a day, plus a recovery path for a lost phone |
+| G-B. G-A plus a "phone only" mode: the terminal accept command refuses | No. One more obstacle; `observe` and direct file writes remain | Small, plus a recovery path for a lost phone |
 | G-C. Cortex runs as **another operating-system user** that owns database, keys and code; the assistant reaches it only through a narrow channel; `pair` and `revoke` need that user's password | **Yes**, if the assistant has no administrator rights (not with password-free `sudo`) | A new spec: how MCP reaches a service it can no longer open. Installation needs administrator rights and gets harder. Several days, not estimated |
 | G-D. Cortex on another computer or virtual machine | Yes, if the assistant has no access to it | A second machine to keep, plus most of the work of G-C |
 
@@ -180,4 +184,4 @@ Not yet verified, all to be checked in S1: that the target phone browsers trust 
 
 ## Rollback
 
-Stop the process or run `disable`: no port is left open. Memory and proposals stay as they are; approved notes are ordinary records. Removing the feature removes the command, the page and two tables that nothing else reads.
+Stop the process or run `disable`: no port is left open. Memory and proposals stay as they are; approved notes are ordinary records. Removing the feature removes the command, the page, the device file and the history table, which nothing else reads.
