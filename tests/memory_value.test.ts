@@ -227,3 +227,38 @@ test('the veto counts any withdrawn value of the set, also in a case that did no
   }
   assert.equal(report(set.cases, [attempt(other, right)]).arms.cortex.reapariciones, 0);
 });
+
+// A stand-in client that starts well, leaks into a tool result and never answers. It ignores SIGTERM
+// and reports an error on it, as a client that shuts down on its own would.
+function hanging(t: TestContext, init: boolean) {
+  const bin = join(scratch(t), 'claude-hanging');
+  writeFileSync(bin, `#!${process.execPath}
+const say = event => process.stdout.write(JSON.stringify(event) + '\\n');
+process.on('SIGTERM', () => { say({type: 'result', subtype: 'error_during_execution', is_error: true}); process.exit(1); });
+if (${init}) {
+  say({type: 'system', subtype: 'init', tools: [], mcp_servers: []});
+  say({type: 'user', message: {content: [{type: 'tool_result', content: 'visto-antes-del-corte'}]}});
+  process.stdout.write('{"type":"assis');
+}
+setInterval(() => {}, 1000);
+`);
+  chmodSync(bin, 0o700);
+  return bin;
+}
+
+test('running out of time is a failure of the arm: scored with its duration, never retried', async t => {
+  const set = namedSet('calibracion');
+  const task = set.cases[0];
+  const run = await claudeRunner({model: 'm', caseUsd: 0.2, bin: hanging(t, true), timeoutMs: 1500})(task, null);
+  assert.equal(run.timedOut, true);
+  assert.ok(run.durationMs >= 1500, `duration ${run.durationMs}`);
+  assert.equal(run.costUsd, 0.2, 'the cost is unknown: the whole case budget');
+  assert.match(run.toolOutputs, /visto-antes-del-corte/);
+  const late = answer(task.expected.state, task.expected.value, task.expected.required);
+  const result = report(set.cases, [attempt(task, late, {timedOut: true})]);
+  assert.deepEqual({estrictos: result.arms.cortex.estrictos, sinTiempo: result.arms.cortex.sinTiempo,
+    sinFormato: result.arms.cortex.sinFormato}, {estrictos: 0, sinTiempo: 1, sinFormato: 0});
+  // A client that never got to start is not the arm's doing.
+  await assert.rejects(claudeRunner({model: 'm', caseUsd: 0.2, bin: hanging(t, false), timeoutMs: 1500})(task, null),
+    /no init/);
+});
