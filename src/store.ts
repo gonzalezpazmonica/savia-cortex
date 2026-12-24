@@ -302,6 +302,10 @@ export class Store {
     }
     // Freed pages are zeroed, so erased text and index terms do not linger in the file.
     this.db.exec('PRAGMA secure_delete = ON');
+    // A transaction that outgrows the page cache would otherwise spill and take the exclusive lock long
+    // before COMMIT, so that readers wait for the whole write: a large batch (SC-010) and any write that
+    // builds the relevance index again (SC-009). The price is memory: every changed page until COMMIT.
+    this.db.exec('PRAGMA cache_spill=OFF');
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS records (
         namespace TEXT NOT NULL, id TEXT NOT NULL, version INTEGER NOT NULL,
@@ -507,10 +511,9 @@ export class Store {
     }] as const;
   }
 
-  // SC-010: one BEGIN IMMEDIATE transaction over the steps above. cache_spill=OFF keeps a large batch
-  // from taking the exclusive lock before COMMIT, so that readers go on answering while it is applied.
+  // SC-010: one BEGIN IMMEDIATE transaction over the steps above. Readers go on answering while it is
+  // applied: the connection was opened with cache_spill=OFF.
   inBatch<T>(scope: Scope, apply: (steps: BatchSteps) => T): T {
-    this.db.exec('PRAGMA cache_spill=OFF');
     const namespace = scope.namespace;
     // The relevance index is brought into step once around the whole batch, not once per item.
     return this.transaction(() => this.maintaining(namespace, () => apply({
