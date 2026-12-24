@@ -1,7 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { appendFileSync, closeSync, constants, existsSync, fstatSync, mkdirSync, openSync, readFileSync, realpathSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import * as claims from './claims.ts';
 import * as fts from './fts.ts';
@@ -390,8 +389,6 @@ export class Store {
       throw error;
     }
     this.db.exec(`PRAGMA busy_timeout = ${Math.trunc(busyTimeoutMs)}`);
-    // SC-014: what a withdrawal replaces must not linger in freed pages of the file.
-    if (!readOnly) this.db.exec('PRAGMA secure_delete = ON');
     try {
       fts.assertFts5(this.db, cause => new CortexError('UNAVAILABLE', undefined, cause));
       if (readOnly) {
@@ -403,7 +400,8 @@ export class Store {
       this.lock?.release();
       throw error;
     }
-    // Freed pages are zeroed, so erased text and index terms do not linger in the file.
+    // Freed pages are zeroed, so erased text and index terms, and what a withdrawal replaces (SC-014),
+    // do not linger in the file.
     this.db.exec('PRAGMA secure_delete = ON');
     // A transaction that outgrows the page cache would otherwise spill and take the exclusive lock long
     // before COMMIT, so that readers wait for the whole write: a large batch (SC-010) and any write that

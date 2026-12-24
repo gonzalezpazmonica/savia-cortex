@@ -426,7 +426,7 @@ Each proposal file serves one database. If you move or copy the database, start 
 - **No writes through Claude Code.** Started as this guide shows, without `--proposals`, the MCP server only reads: `cortex_status`, `cortex_search`, `cortex_find` and `cortex_get`. Claude Code cannot add, withdraw or propose changes. Use the command-line tool.
 - **No meaning-based search.** `search` returns matching records newest first, at most 50; `find` ranks by shared words only.
 - **No text in search results.** Hits point to records; `cortex_get` returns the text of one.
-- **No network service.** There is no HTTP server. Cortex only runs as a local process started by Claude Code.
+- **No network service in this setup.** The MCP server and the command-line tool open no port: Claude Code starts Cortex as a local process. The phone page is a separate server, parked and off, with made-up data, that only runs if you start it by hand ([on your own computer](phone-demo.md), or [with encryption and pairing](phone-vpn.md) on one private address). It does not open your memory.
 - **Exports have limits.** At most 4,096 records and 8 MiB per export, for the whole namespace. Saving is not stopped by them. Withdrawn records still count. From 80% of either limit, `observe`, a `batch` with observations and `proposals accept` of a new note also write a warning on standard error (`BACKUP_NEAR_LIMIT`, later `BACKUP_OVER_LIMIT`) with `notes_left`, and `printf '{}\n' | npm run --silent cortex -- status <scope.json> <database>` reports the same at any time. `cortex_status` in Claude Code does not report it yet.
 - **Preview only.** Use made-up data. Data formats may change between versions.
 
@@ -468,7 +468,7 @@ In Claude Code:
   `{"error":"UNAVAILABLE"}` usually means the database does not exist yet or a path is wrong. Add an observation first (step 4) and use absolute paths. `{"error":"INVALID_INPUT"}` means `scope.json` is not valid. A warning that SQLite is an experimental feature is normal, and so is the line `{"event":"SHUTDOWN","store":"closed"}`. If that is all you see and the command ends, the server command works, and the problem is in the Claude Code settings.
 - **`/mcp` shows pending approval.** Approve the `.mcp.json` server when Claude Code asks, or restart Claude Code in the project.
 - **A tool call fails with invalid arguments (`INVALID_INPUT`).** `cortex_search` accepts only `query` (1 to 1,024 bytes) and `limit` (1 to 50), both required. `cortex_get` accepts only `record_id` (1 to 128 characters of `A-Z a-z 0-9 . _ : -`).
-- **`UNKNOWN_TOOL`.** With the server started as this guide shows, without `--proposals`, only `cortex_status`, `cortex_search` and `cortex_get` exist. Writes go through the command-line tool.
+- **`UNKNOWN_TOOL`.** With the server started as this guide shows, without `--proposals`, only `cortex_status`, `cortex_search`, `cortex_find` and `cortex_get` exist. Writes go through the command-line tool.
 - **`cortex_get` says `NOT_FOUND`.** No record with that id in your namespace. Copy the `record_id` from a search hit.
 - **A tool result says `UNAVAILABLE`.** The database could not be read. Check that the file still exists and that no other program has locked it for long.
 
