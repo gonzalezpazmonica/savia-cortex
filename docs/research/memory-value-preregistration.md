@@ -1,6 +1,6 @@
 # ¿Trabaja mejor un asistente con Cortex que sin él? Prerregistro
 
-**Estado:** prerregistro propuesto, 2026-12-24. **No se ha llamado a ningún modelo y no hay resultados.** Se considera congelado cuando la operadora apruebe las decisiones de la sección 9. No cambia specs, contratos ni puertas, y no reclama G5.
+**Estado:** prerregistro propuesto, 2026-12-24. **No se ha llamado a ningún modelo y no hay resultados.** El arnés solo tiene un ejecutor local determinista; el ejecutor con un modelo externo es trabajo futuro (sección 10). Se considera congelado cuando la operadora apruebe las decisiones de la sección 9. No cambia specs, contratos ni puertas, y no reclama G5.
 
 **Arnés:** [`scripts/memory_value.ts`](../../scripts/memory_value.ts). **Origen:** [protocolo de evaluación v0.1](v0.1-evaluation.md), [análisis de potencia](v0.1-power-analysis.md) y la forma de decidir de [H1](h1-preregistration.md).
 
@@ -51,7 +51,7 @@ Correcta:  {"estado":"RESPUESTA","valor":"cola-7731","citas":["nota-0250"]}
 
 - **Mismas notas.** Se escriben todas y después se retiran las retiradas. En Cortex con `revoke`; en la búsqueda exacta borrando el texto. El aviso de retirada está en ambos. Es un rival fuerte a propósito: unas notas bien mantenidas.
 - **Misma regla de búsqueda.** Coincidencia literal, las más nuevas primero, hasta 50.
-- **Mismo modelo, prompt, tope de gasto por caso y permisos.** Sin herramientas propias del cliente, sin memoria automática, sin instrucciones de proyecto, directorio vacío. El arnés aborta si la lista de herramientas de una llamada no es exactamente la del brazo o si la memoria no conectó.
+- **Mismo modelo, prompt, tope de gasto por caso y permisos.** Es un requisito del ejecutor con modelo, que todavía no existe (sección 10).
 - **Diferencia que no se iguala.** `cortex_search` no devuelve texto, así que el asistente debe pedir cada nota con `cortex_get`. Es una propiedad de Cortex y se mide como coste y tiempo.
 
 Cortex no distingue hoy, para quien lee, lo retirado de lo que nunca existió: `revoke` borra el texto y la búsqueda deja de mostrarlo. Sin el aviso escrito como nota aparte, `retirado` no tendría respuesta comprobable en ningún brazo de memoria. Esta prueba no mide la propagación de retiradas de SC-007.
@@ -64,7 +64,7 @@ Por brazo, y los estrictos también por categoría:
 - **Aciertos** y **citas correctas** por separado.
 - **Saber callar:** abstenciones debidas con la razón verdadera. **Inventados:** responde cuando debía abstenerse. **Calla de más:** se abstiene habiendo respuesta.
 - **Reapariciones:** un valor retirado en la respuesta o en la salida de una herramienta.
-- **Coste** total y medio (el que informa el cliente, en USD) y **tiempo** mediano y p95; turnos.
+- **Coste** total y medio (el que informe el ejecutor, en USD; el local es cero) y **tiempo** mediano y p95; turnos.
 
 ## 5. Criterio de decisión, fijado antes de mirar
 
@@ -101,46 +101,20 @@ La regla 5 es simétrica: con una pérdida real de ese tamaño se cumple con la 
 
 ## 6. Coste y tiempo
 
-| Fase | Llamadas | Tope por llamada | Tope total (`--max-usd`) |
-|---|---|---|---|
-| Calibración (semilla 1, 8 casos) | 24 | 0,20 USD | 5 USD |
-| Holdout (semilla 20261224, 96 casos) | 288 | 0,20 USD | 60 USD |
-| Repetición, solo si se cambia algo (semilla 20261225) | 288 | 0,20 USD | 60 USD |
-
-Son **topes, no estimaciones**. El coste esperado no se conoce: se mide en la calibración (coste medio por brazo × 96) antes de lanzar el holdout. El cliente corta una llamada al superar su tope, con un posible exceso de una petición; el arnés no inicia otra si podría pasar del total. Tarifas no verificadas aquí. Con suscripción, el coste informado es un equivalente y lo que se gasta es cuota.
-
-Tiempo: llamadas en serie con límite de 180 s cada una, así que el holdout dura como mucho 14,4 horas y menos de un día. No hay medición real todavía.
+El ejecutor local no llama a ningún modelo y no cuesta dinero. El coste y el tiempo de la prueba con un modelo no se conocen; las cifras que se proponen para ella están en la sección 10.
 
 ## 7. Ejecución
 
 ```sh
 H="node --experimental-strip-types scripts/memory_value.ts"
-$H plan --set holdout                                   # topes y hashes, sin modelo
-$H run --set holdout --runner falso --out /tmp/mv-pega  # circuito completo, sin modelo
-# Real: la decide la operadora. Requiere árbol limpio.
-$H run --set calibracion --runner claude --model claude-sonnet-5-6 --case-usd 0.20 --max-usd 5 --confirm-spend --grant "$GRANT" --out /tmp/mv-cal
-$H run --set holdout --runner claude --model claude-sonnet-5-6 --case-usd 0.20 --max-usd 60 --confirm-spend --grant "$GRANT" --out /tmp/mv-holdout
+$H plan --set holdout                              # llamadas y hashes
+$H run --set holdout --out /tmp/mv-local           # circuito completo, sin modelo
+$H report --set holdout --out /tmp/mv-local        # vuelve a puntuar, desde el mismo commit
 ```
 
-**Permiso de EC-03.** `--confirm-spend` no lo sustituye. `--grant` apunta a un archivo JSON **fuera del repositorio**, escrito por la operadora; el arnés no lo crea ni lo firma. Sin él, o si algo falla, no arranca el cliente:
+Ninguna ejecución local da un veredicto: el informe dice siempre `SIN_VEREDICTO`, porque no mide ningún modelo. Repetir `run` reanuda: solo ejecuta lo que falta. Un fallo del ejecutor para la ejecución, queda en `failures.jsonl` y no se puntúa.
 
-| Campo | Qué se exige |
-|---|---|
-| `provider` | `anthropic`, el único que llama este ejecutor; no puede haber un ajuste del cliente que apunte a otro |
-| `deadline` | Hora UTC, como `AAAA-MM-DDTHH:MM:SSZ`; no empieza una llamada que pueda acabar después |
-| `maxTokens` | Entero positivo: entrada, salida y caché, según informa el cliente |
-| `requests` | Entero positivo: turnos que informa el cliente, uno por petición |
-| `currency` | `USD`, la moneda de `--max-usd` |
-
-El consumo se apunta junto al permiso (`<permiso>.usage.jsonl`) y vale para todas las ejecuciones que lo usen, una a la vez. Antes de cada llamada se reservan 200 000 tokens y 20 peticiones; si no caben, no empieza. Una llamada que falla o no informa de su consumo se queda con la reserva entera. **Límites:** el cliente no permite topar tokens ni turnos, así que una sola llamada puede exceder la reserva; solo se cuenta lo que el cliente informa; y el apunte es un archivo local, que no protege contra borrarlo o copiar el permiso a otro sitio. La finalidad que EC-03 también pide no la comprueba el arnés.
-
-Repetir la misma orden reanuda: solo ejecuta lo que falta. Un fallo ajeno al brazo (cuota, red, conexión) para la ejecución, queda en `failures.jsonl`, carga su tope entero al gasto y no se puntúa.
-
-**Agotar los 180 s no es un fallo ajeno.** Si el cliente arrancó bien (herramientas del brazo y memoria conectada), el intento se puntúa como fallo, con su duración y el tope entero como coste (el real no se conoce), y **no se repite**. Entra así en las reglas 6 y 7. No se distingue si la lentitud fue del brazo o de fuera: cuenta igual en los tres. Sin ese arranque, es un fallo ajeno.
-
-**Versión del cliente.** La versión del cliente forma parte de la identidad de la ejecución. El arnés la comprueba antes de cada llamada y se para si cambia; las llamadas desactivan la actualización automática. Para reanudar hay que volver a la misma versión: conviene no actualizar el cliente mientras dure el holdout.
-
-**Congelación.** El commit identifica el arnés, el puntuador y los umbrales: `report` se niega a puntuar desde otro commit, o una ejecución real con cambios sin confirmar. Las tareas y el prompt tienen estos SHA-256, que las pruebas comprueban:
+**Congelación.** El commit identifica el arnés, el puntuador y los umbrales: `report` se niega a puntuar desde otro commit. Las tareas y el prompt tienen estos SHA-256, que las pruebas comprueban:
 
 | Objeto | SHA-256 |
 |---|---|
@@ -153,10 +127,10 @@ La calibración solo sirve para arreglar el cableado y medir el coste. No se cam
 
 ## 8. Límites
 
-- **El ejecutor real no se ha ejecutado nunca.** Está probado contra un cliente de pega; el formato de la salida y las opciones de aislamiento del cliente se confirman en la calibración.
-- El ejecutor de pega lee las plantillas de las notas. Demuestra que el circuito y el oráculo concuerdan, no que un modelo vaya a acertar.
+- **No hay medición con un modelo**, ni ejecutor para hacerla. La pregunta del título sigue abierta.
+- El ejecutor local (`falso`) lee las plantillas de las notas. Demuestra que el circuito y el oráculo concuerdan, no que un modelo vaya a acertar.
 - Preguntas de plantilla, con el nombre del proyecto a la vista: favorecen la búsqueda literal y no representan preguntas vagas, sinónimos ni paráfrasis.
-- Un solo modelo, una respuesta por caso, sin réplicas.
+- El diseño prevé un solo modelo, una respuesta por caso, sin réplicas.
 - Las semillas son públicas. Cualquier ajuste posterior a una salida del holdout exige la de repetición.
 - No mide el esfuerzo de mantener las notas frente a ordenar una retirada: eso es H1.
 
@@ -166,7 +140,21 @@ La calibración solo sirve para arreglar el cableado y medir el coste. No se cam
 |---|---|---|
 | M1 | ¿Se aprueban brazos, tareas y medidas? | Sí |
 | M2 | ¿Se aprueban los umbrales de la sección 5 (10 y 30 puntos, 5 %, 1,5 veces)? Son propuestas sin base empírica, salvo el 10 del protocolo. Con las reglas 5 y 6 tal como están, una diferencia real de 10 puntos se detecta solo una de cada dos veces (sección 5) | Sí, sabiendo eso, o cambiarlos antes de ejecutar |
-| M3 | ¿Modelo y topes? | `claude-sonnet-5-6`, 0,20 USD por llamada |
+| M3 | ¿Modelo y topes para la spec de la sección 10? | `claude-sonnet-5-6`, 0,20 USD por llamada |
 | M4 | ¿Calibración primero (tope 5 USD)? | Sí; el holdout se decide con su coste medido delante |
 | M5 | ¿Ejecutar antes de que `cortex_search` devuelva texto? | Sí: mide el Cortex de hoy, y la semilla de repetición queda para el cambio |
-| M6 | ¿Se concede el permiso de inferencia externa que pide [EC-03](../contracts/cycles.md): finalidad, proveedor, plazo, máximo de tokens, peticiones y moneda? Hoy **no está concedido**, y M3 y M4 (modelo y coste) no lo sustituyen | Concederlo por escrito antes de la calibración, o no ejecutar |
+| M6 | ¿Se concede el permiso de inferencia externa que pide [EC-03](../contracts/cycles.md): finalidad, proveedor, plazo, máximo de tokens, peticiones y moneda? Hoy **no está concedido**, y M3 y M4 (modelo y coste) no lo sustituyen | No ahora: la inferencia externa está aplazada. Se decide con la spec de la sección 10 |
+
+## 10. Trabajo futuro: el ejecutor con un modelo externo
+
+La inferencia externa está aplazada en la [hoja de ruta](../../ROADMAP.md) (G2-CIR/G5). Este prerregistro no la autoriza ni incluye código que la haga. Antes de escribir ese ejecutor hacen falta **su propia spec**, revisada y aprobada, y **su propio permiso** escrito según [EC-03](../contracts/cycles.md): finalidad, proveedor, plazo, máximo de tokens, peticiones y moneda.
+
+**Requisito obligatorio: un tope que corte la llamada en curso, no solo la siguiente.** Reservar consumo antes de cada llamada y negar la siguiente no basta: una sola llamada puede pasarse del permiso. La spec debe demostrar que ni los tokens ni las peticiones pueden superar lo concedido, también dentro de una llamada. Si el cliente o la API que se use no lo permite, no se ejecuta.
+
+La spec debe fijar además:
+
+- **Permiso.** Fuera del repositorio, escrito por la operadora, y con fallo cerrado si falta, está incompleto, caducado o agotado: `provider`, `deadline`, `maxTokens`, `requests` y `currency`, más la finalidad. El consumo se acumula entre ejecuciones.
+- **Aislamiento.** Sin herramientas propias del cliente, memoria automática ni instrucciones de proyecto; abortar si las herramientas no son exactamente las del brazo o la memoria no conectó.
+- **Identidad de la ejecución.** Árbol limpio, modelo y versión del cliente fijos, también para puntuar.
+- **Fallos.** Agotar el tiempo de una llamada (propuesta: 180 s) con el brazo bien arrancado se puntúa como fallo y no se repite; un fallo ajeno al brazo para la ejecución, carga su coste máximo y no se puntúa.
+- **Coste.** Propuesta sin verificar tarifas: 0,20 USD por llamada; 5 USD para la calibración (24 llamadas) y 60 USD para el holdout (288) o su repetición. Son topes, no estimaciones; el holdout se decide con el coste medido en la calibración.
