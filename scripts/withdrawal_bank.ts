@@ -8,7 +8,7 @@
 // not served or a scenario that did not run as written.
 // What it measures and what it does not: docs/research/withdrawal-bank.md.
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { availableParallelism, cpus, loadavg, release, totalmem } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -27,8 +27,22 @@ export type Options = {
 
 type Found = Finding & {scenario: string};
 
-function git(...args: string[]): string {
-  try { return execFileSync('git', ['-C', ROOT, ...args], {encoding: 'utf8'}).trim(); } catch { return 'unknown'; }
+function git(root: string, ...args: string[]): string {
+  try {
+    return execFileSync('git', ['-C', root, ...args], {encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore']}).trim();
+  } catch { return 'unknown'; }
+}
+
+// What the report says was measured: the root that was run, not the tree the bank lives in. A root
+// that is not the top of its own repository has no commit to give (git would answer with the one of
+// whatever repository holds it).
+function measured(root: string) {
+  const top = git(root, 'rev-parse', '--show-toplevel');
+  const own = top !== 'unknown' && realpathSync(top) === realpathSync(root);
+  const ask = (...args: string[]) => own ? git(root, ...args) : 'unknown';
+  const status = ask('status', '--porcelain', '--', 'src');
+  return {src_external: realpathSync(root) !== realpathSync(ROOT), commit: ask('rev-parse', 'HEAD'),
+    src_tree: ask('rev-parse', 'HEAD:src'), src_modified: status === 'unknown' ? null : status !== ''};
 }
 
 function tally(verdicts: Verdict[], pick: (v: Verdict) => Finding[]) {
@@ -46,6 +60,7 @@ export async function runBank(options: Options) {
     .filter(s => (!options.only || s.id === options.only) && (!options.families || options.families.includes(s.family)));
   const root = resolve(options.src ?? ROOT);
   const source = await loadSource(root);
+  const origin = measured(root);
   mkdirSync(options.workdir, {recursive: true});
   const dir = mkdtempSync(join(resolve(options.workdir), 'bank-'));
   // The withdrawal mirror of every store goes under the work directory, never under the home.
@@ -85,8 +100,7 @@ export async function runBank(options: Options) {
   }
   return {
     bank: 'withdrawal', version: JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')).version as string,
-    commit: git('rev-parse', 'HEAD'), src_tree: git('rev-parse', 'HEAD:src'),
-    src_modified: git('status', '--porcelain', '--', 'src') !== '', seed,
+    ...origin, seed,
     machine: {os: `linux ${release()} ${process.arch}`, cpu: cpus()[0]?.model, cpus: cpus().length,
       ram_gib: Math.round(totalmem() / 2 ** 30), node: process.version, load_at_start: Math.round(load)},
     seconds: Math.round((Date.now() - started) / 1000),
