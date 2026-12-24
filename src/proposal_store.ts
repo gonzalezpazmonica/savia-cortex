@@ -339,6 +339,12 @@ export class ProposalStore {
     return this.transaction(() => {
       const row = this.db.prepare(`SELECT ${COLUMNS} FROM proposals WHERE id=?`).get(wanted);
       if (!row) throw new CortexError('NOT_FOUND');
+      // A clock earlier than the creation cannot say whether the proposal has expired. Its text is withheld
+      // and nothing is written. Only that much is seen: a clock set back to after the creation is not.
+      if (row.state === 'PENDING' && this.iso() < String(row.proposed_at)) {
+        throw new CortexError('UNAVAILABLE', 'CLOCK_BEHIND_PROPOSAL: the clock of this computer is earlier than the ' +
+          `creation of proposal ${String(row.id)}. Set the clock right and try again, or reject that proposal`);
+      }
       // Acceptance binds to the hash (SC-008): a text that no longer matches it is not shown under it.
       const payload = row.payload === null ? null : JSON.parse(String(row.payload));
       if (payload !== null && sha(payload) !== row.payload_hash) throw new CortexError('UNAVAILABLE');

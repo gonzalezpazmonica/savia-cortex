@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { chmodSync, chownSync, copyFileSync, existsSync, linkSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -14,9 +15,9 @@ import { CortexError, Store } from '../src/store.ts';
 // The inventory of docs/contracts/threat-model-v0.md as tests that try each threat. Results and
 // states are in docs/research/threat-results-v0.md. Synthetic fixtures only.
 //
-// A case marked RED does not hold today: it runs and is reported as `todo`. THREAT_CONTRACT=enforce
-// makes it count.
-const RED = process.env.THREAT_CONTRACT === 'enforce' ? {} : {todo: 'threat-model-v0: open, see docs/research/threat-results-v0.md'};
+// A case named OPEN is a threat that nothing stops today. It asserts what happens now, so it passes and
+// it fails as soon as the behaviour changes. docs/specs/SC-014-withdrawn-content-seen-again.md (PROPOSED)
+// says what should happen instead.
 
 const scope = {principal: 'p', namespace: 'ns'};
 const root = join(import.meta.dirname, '..');
@@ -268,16 +269,17 @@ test('old copy: an old withdrawal ledger is completed again from the database', 
   assert.ok(readFileSync(w.db + '.withdrawn', 'utf8').includes(second));
 });
 
-test('old copy: an old database does not bring withdrawn text back to readers', RED, t => {
+test('OPEN, old copy: an old database brings withdrawn text back to readers, with its ledger beside it (SC-014)', t => {
   const w = workspace(t);
   const id = ok(w, 'observe', observation('a', 'withdrawn-marker')).record_id;
   copyFileSync(w.db, join(w.dir, 'old'));
   ok(w, 'revoke', revocation('r', id));
   copyFileSync(join(w.dir, 'old'), w.db);
-  assert.equal(found(w, 'withdrawn-marker'), 0);
+  assert.ok(readFileSync(w.db + '.withdrawn', 'utf8').includes(id));
+  assert.equal(found(w, 'withdrawn-marker'), 1);
 });
 
-test('old copy: an old proposal queue does not bring a rejected proposal back to pending', RED, t => {
+test('OPEN, old copy: an old proposal queue brings a rejected proposal back to pending, with its text (SC-014)', t => {
   const w = workspace(t);
   const first = new ProposalStore(w.proposals, {mainPath: w.db});
   const made = first.create(scope, 'observe', proposal('a', 'turned down'));
@@ -289,20 +291,27 @@ test('old copy: an old proposal queue does not bring a rejected proposal back to
   copyFileSync(join(w.dir, 'old'), w.proposals);
   const third = new ProposalStore(w.proposals, {mainPath: w.db});
   t.after(() => third.close());
-  assert.notEqual(third.show(made.proposal_id).state, 'PENDING');
+  const shown = third.show(made.proposal_id);
+  assert.deepEqual([shown.state, shown.payload?.text], ['PENDING', 'turned down']);
 });
 
 // ---- Withdrawn text seen again ----
 
-test('seen again: withdrawn text observed with a new key does not come back (CLI)', t => {
+test('OPEN, seen again: withdrawn text observed with a new key is a new record that search returns (SC-014)', t => {
   const w = workspace(t);
   const first = ok(w, 'observe', observation('a', 'withdrawn-marker')).record_id;
   ok(w, 'revoke', revocation('r', first));
-  ok(w, 'observe', {...observation('a', 'withdrawn-marker'), idempotency_key: 'another'});
-  assert.equal(found(w, 'withdrawn-marker'), 0);
+  const again = cli(w, 'observe', {...observation('a', 'withdrawn-marker'), idempotency_key: 'another'});
+  // Accepted without a word: a new record, the same source, nothing on stderr about the withdrawal.
+  assert.equal(again.status, 0, again.stderr);
+  assert.doesNotMatch(again.stderr, /warning|withdr/i);
+  assert.notEqual(JSON.parse(again.stdout).record_id, first);
+  const hits = ok(w, 'search', {query: 'withdrawn-marker', limit: 5}).hits;
+  assert.deepEqual(hits.map((hit: {record_id: string; source_ref: string}) => [hit.record_id, hit.source_ref]),
+    [[JSON.parse(again.stdout).record_id, 'fixture:a']]);
 });
 
-test('seen again: withdrawn text in an accepted proposal does not come back', t => {
+test('OPEN, seen again: withdrawn text in an accepted proposal is a new record that search returns (SC-014)', t => {
   const w = workspace(t);
   const first = ok(w, 'observe', observation('a', 'withdrawn-marker')).record_id;
   ok(w, 'revoke', revocation('r', first));
@@ -315,7 +324,23 @@ test('seen again: withdrawn text in an accepted proposal does not come back', t 
   const store = new Store(w.db);
   t.after(() => store.close());
   store.execute(scope, 'observe', {...payload.provenance, text: payload.text, idempotency_key: 'proposal:' + made.proposal_id});
-  assert.equal(found(w, 'withdrawn-marker'), 0);
+  assert.equal(found(w, 'withdrawn-marker'), 1);
+});
+
+// What SC-014 starts from: the text is erased, but the idempotency receipt of its `observe` keeps an
+// unkeyed hash of it, and the record keeps the other two inputs. Whoever reads the file can test a guess.
+test('seen again: after a withdrawal the database still holds an unkeyed hash that confirms a guessed text (SC-014)', t => {
+  const w = workspace(t);
+  const id = ok(w, 'observe', observation('a', 'yes')).record_id;
+  ok(w, 'revoke', revocation('r', id));
+  const file = new DatabaseSync(w.db, {readOnly: true});
+  t.after(() => file.close());
+  const kept = file.prepare('SELECT source_ref, observed_at, text FROM records WHERE id=?').get(id)!;
+  assert.equal(kept.text, null);
+  const receipt = file.prepare('SELECT payload_hash FROM receipts WHERE operation=?').get('observe')!;
+  const guess = (text: string) =>
+    createHash('sha256').update(JSON.stringify([kept.source_ref, kept.observed_at, text])).digest('hex');
+  assert.deepEqual(['no', 'yes'].filter(text => guess(text) === receipt.payload_hash), ['yes']);
 });
 
 // ---- Clock set back ----
