@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- SC-013 drafted (PROPOSED, docs only): backups without the record limit as a set of parts with a manifest, restored in one transaction through the A5 gate; it rejects an incomplete set and keeps v1 and v2 restores unchanged. Incremental backup and file copy are considered and set aside. Nothing is implemented.
+
 - Export capacity is no longer silent: from 80% of the 4,096 record or 8 MiB export limit, `observe` in the CLI writes a `BACKUP_NEAR_LIMIT` or `BACKUP_OVER_LIMIT` warning on standard error with the notes left; a new CLI command `status` reports the same; a refused `export` now carries a `detail` saying that nothing was lost and what to do. Limits, bundle format, reply shapes and MCP schemas are unchanged.
 - SC-007 annex A5, the two cases left open: appending to a withdrawal ledger or mirror whose last line has no line feed no longer glues the new entry to it, and `export` of a namespace without records now fails with `WITHDRAWAL_LEDGER_UNREADABLE` on a ledger with a malformed line instead of reporting a shorter watermark. The A5 gate test checks that a refused restore left the target empty by reading the database.
 - SC-007 annex A5, review r1 of the implementation: with a malformed line in `<database>.withdrawn`, `revoke`, `withdraw` and `export` now fail with `WITHDRAWAL_LEDGER_UNREADABLE` instead of reporting a watermark that `restore` would refuse, a refused withdrawal is not recorded in the mirror, and the message says to delete the line. The status line of the annex no longer says it amends nothing: it changes `restore` and the bundle version of SC-006, whose amendment is pending.
