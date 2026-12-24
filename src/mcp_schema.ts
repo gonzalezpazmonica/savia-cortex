@@ -112,7 +112,10 @@ export const TOOLS: Tool[] = [
   {
     name: 'cortex_find',
     description: 'Rank active records of the launch namespace by the words they share with a question in Spanish or English. ' +
-      'Hits are candidates to read, not an answer. Use cortex_search to look up an exact string.',
+      'Hits are candidates to read, not an answer. PROVISIONAL, not accepted: cortex_search stays the default. ' +
+      'Measured on questions already used to work on it: an accepted document in the first five for 28 of 45 ' +
+      '(62 %, threshold 70 %) and for 17 of 32 in Spanish (53 %, threshold 60 %); no hits for 4 of 12 questions ' +
+      'with no answer (33 %, threshold 60 %).',
     inputSchema: {
       type: 'object',
       properties: {

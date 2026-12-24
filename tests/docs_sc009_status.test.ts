@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import { TOOLS } from '../src/mcp_schema.ts';
 import { queryTerms, RULES } from '../src/relevance.ts';
 
 const read = (p: string) => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8');
@@ -44,13 +45,40 @@ test('the spec declares that two forms of a word count as two matches', () => {
   assert.match(section(spec, '## Declared limits'), /two forms of the same word count as two terms/);
 });
 
-test('the floor by document is marked as a proposal, beside the approved rule', () => {
-  const text = section(spec, '## Proposed amendments, not approved');
-  assert.match(text, /PROPOSED/);
+test('the floor by document is an approved amendment, beside the approved rule', () => {
+  const text = section(spec, '## Amendments approved on 2026-12-24');
+  assert.equal(text.match(/^[1-4]\. /gm)?.length, 4);
   assert.match(text, /same `source_ref`/);
   assert.ok(text.includes(`${RULES.floorOwn === 2 ? 'two' : RULES.floorOwn} of its own`), 'own terms in force');
+  assert.match(text, /\(\.\.\/contracts\/receipts\/SC-009-provisional\.md\)/);
   assert.match(contract(), /same `source_ref`/);
-  assert.match(contract(), /PROPOSED/);
+  for (const value of [read(spec), contract()]) assert.doesNotMatch(value, /PROPOSED|not approved by the operator/);
+});
+
+// The last measurement of the code (docs/research/sc009-after-exam.md) beside the thresholds of the spec.
+const FIGURES = [/28 of 45[^.;]*62 %[^.;]*70 %/, /4 of 12[^.;]*33 %[^.;]*60 %/, /17 of 32[^.;]*53 %[^.;]*60 %/];
+
+test('the guide, the contract and the tool description say find is provisional, with its figures', () => {
+  const guide = section('docs/guides/local-claude-code.md', '### Ask with your own words: `find`');
+  const tool = TOOLS.find(value => value.name === 'cortex_find')!.description;
+  for (const text of [guide, contract(), tool]) {
+    assert.match(text, /PROVISIONAL, not accepted/i);
+    for (const figure of FIGURES) assert.match(text, figure);
+    assert.match(text, /already used/);
+    assert.match(text, /`?(cortex_)?search`? (stays|is still) the default/);
+  }
+});
+
+test('the receipt records what is approved and what is not, and accepts nothing', () => {
+  const path = 'docs/contracts/receipts/SC-009-provisional.md';
+  assert.match(read(path), /not a signed acceptance/);
+  assert.match(section(path, '## Approved'), /four amendments/);
+  assert.match(section(path, '## Approved'), /provisional/i);
+  const not = section(path, '## Not approved');
+  assert.match(not, /SC-009 is still not accepted/);
+  assert.match(not, /[Tt]hresholds do not change/);
+  for (const figure of FIGURES) assert.match(read(path), figure);
+  assert.match(read(spec).split('\n').find(line => line.startsWith('**Status:**'))!, /PROVISIONAL/);
 });
 
 test('the work after the exam publishes both halves and claims no acceptance', () => {

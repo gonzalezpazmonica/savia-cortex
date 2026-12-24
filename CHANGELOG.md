@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- SC-009 decision of 2026-12-24 ([receipt](docs/contracts/receipts/SC-009-provisional.md), not a signed acceptance): the four proposed amendments are approved, and `find` and `cortex_find` are incorporated as PROVISIONAL, not accepted. The guide, the MCP contract and the tool description give the last measured figures beside the thresholds (28/45, 4/12, Spanish 17/32); `search` stays the default. Thresholds unchanged; a new exam set is reserved for the next version.
 - SC-009 merged with `batch` (SC-010): a batch now keeps the relevance index in step in its own transaction. Past one record to drop for every 16 that stay, the index is rebuilt instead of deleting row by row, which with `secure-delete` made a batch that retired 254 records of 64 KiB take 313 s on a loaded machine (1.7 s after the change).
 - SC-009 review notes: the spec declares that two forms of a word count as two terms, and `scripts/sc009_variants.ts` repeats the table of discarded changes and the Spanish ceiling. Matching rules unchanged.
 - SC-009 review fix: rows added to the relevance index from outside at rowid 0, below it, or past what a JavaScript number holds are now noticed by `find` (a writable one rebuilds, a read-only one answers `UNAVAILABLE`). Before, it answered with a changed order, or failed for good.

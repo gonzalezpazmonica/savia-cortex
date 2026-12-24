@@ -78,7 +78,15 @@ A frame over the transport buffer is a transport limit, not a tool error: the SD
 
 `cortex_find` is the relevance search of [SC-009](../specs/SC-009-relevance-search.md), born at schema version `"1"`. It is a new tool beside `cortex_search`, whose matching, order, schemas and errors do not change. A client that lists allowed tools has to add it.
 
-It is not accepted: it [failed its acceptance exam](../research/sc009-exam.md) on 2026-12-24 (E-1, E-3 and E-5 for Spanish). The shapes below describe what it does, with no claim about how well it finds.
+It is **PROVISIONAL, not accepted** ([decision of 2026-12-24](receipts/SC-009-provisional.md)), and `cortex_search` stays the default. It [failed its acceptance exam](../research/sc009-exam.md) on 2026-12-24 (E-1, E-3 and E-5 for Spanish). The [last measurement](../research/sc009-after-exam.md) used questions already used to work on it, so it is not acceptance evidence:
+
+| Measure | Result |
+|---|---|
+| E-1, an accepted document in the first five | 28 of 45 (62 %, threshold 70 %) |
+| E-3, no hits for a question with no answer | 4 of 12 (33 %, threshold 60 %) |
+| E-5, E-1 in Spanish alone | 17 of 32 (53 %, threshold 60 %) |
+
+The shapes below describe what it does, with no claim about how well it finds.
 
 Input, closed and both required: `query` (same bounds as for `cortex_search`) and `limit` (1 to 50). More than 16 searched terms is `INVALID_INPUT`, refused before any store read. No query character is read as FTS5 syntax.
 
@@ -93,7 +101,7 @@ Output, in the envelope, `data`, closed, all required:
 | `hits` | `record_id`, `version`, `source_ref`, `observed_at`, `matched_terms` (each `{term, fields}`, `fields` being `title`, `body` or both). Empty unless `outcome` is `matches` |
 | `truncated` | More records reach the floor than `limit` |
 
-The floor counted over the records with the same `source_ref` is a [PROPOSED amendment](../specs/SC-009-relevance-search.md#proposed-amendments-not-approved) of the approved rule.
+The floor counted over the records with the same `source_ref` is an [amendment approved on 2026-12-24](../specs/SC-009-relevance-search.md#amendments-approved-on-2026-12-24) of the original rule.
 
 A term of five or more characters matches words starting with its first `max(5, length - 2)` characters; shorter terms match whole words. The title is the first non-blank line of the text, without leading `#`, together with `source_ref`; the body is the rest. Order is bm25 (title 4, body 1), then `recorded_at DESC, id ASC`, over the records of the namespace that are visible. No score is exposed and `matched_terms` repeats words of the query only.
 

@@ -1,6 +1,6 @@
 # SC-009 — Relevance search without a model
 
-**Status:** APPROVED by the operator on 2026-12-23 (written answer) · [Approval receipt](../contracts/receipts/SC-009-approval.md) · [Cycle grant](../contracts/receipts/SC-009-grant.md) · **Implemented, not accepted:** [exam of 2026-12-24 failed](../research/sc009-exam.md) · **Depends on:** [SC-006](SC-006-deterministic-first-slice.md), [SC-003](SC-003-mcp-stdio.md).
+**Status:** APPROVED by the operator on 2026-12-23 (written answer) · [Approval receipt](../contracts/receipts/SC-009-approval.md) · [Cycle grant](../contracts/receipts/SC-009-grant.md) · **Implemented, not accepted:** [exam of 2026-12-24 failed](../research/sc009-exam.md) · **`find` is PROVISIONAL** ([decision of 2026-12-24](../contracts/receipts/SC-009-provisional.md)) · **Depends on:** [SC-006](SC-006-deterministic-first-slice.md), [SC-003](SC-003-mcp-stdio.md).
 
 ## Why
 
@@ -38,9 +38,9 @@ The numbers in rules 2, 4 and 5 may be tuned on the author's own development que
 
 **Numbers in force** (rules 2 and 4 above keep the approved text): the prefix is `max(5, length − 2)` characters, and one match is enough up to 3 terms. [Why they changed](../research/sc009-development.md).
 
-## Proposed amendments, not approved
+## Amendments approved on 2026-12-24
 
-**PROPOSED on 2026-12-24, not approved by the operator.** The code of this revision already follows them, so approving the pull request means approving them; the text above and below stays as approved. [Measurements](../research/sc009-after-exam.md). No threshold changes.
+The operator approved these four amendments on 2026-12-24 ([receipt](../contracts/receipts/SC-009-provisional.md)). Where they differ from the text above and below, which stays as first approved, they are in force. [Measurements](../research/sc009-after-exam.md). No threshold changes, and approving them does not accept SC-009.
 
 1. **Rule 4, floor by document.** `required_matches` distinct terms are counted over all the visible records of the namespace with the same `source_ref`, and a record needs two of its own (one when `required_matches` is 1). A hit can then list fewer terms than `required_matches`. A `source_ref` shared by unrelated records (a chat, an inbox) lends them each other's words.
 2. **Rebuildable and transactional.** An index whose rows differ from the records is noticed by `find`, not by opening the store: a writable `find` rebuilds it and a read-only one answers `UNAVAILABLE`. Comparing on every writable open would add the cost of the comparison to each write.
@@ -61,7 +61,7 @@ The numbers in rules 2, 4 and 5 may be tuned on the author's own development que
 
 Spanish and English only; other languages are accepted without any quality claim, and scripts written without spaces are not supported. No synonyms, translation between languages, typo correction or real stemming: irregular forms do not match, and prefixes can join unrelated words. Removing diacritics also folds `ñ` into `n`. Negation is ignored ("no" is a stopword). Terms are deduplicated as written, so two forms of the same word count as two terms (`limite`, `limitado`): they raise `required_matches`, and one word of a record can satisfy both, also towards the two terms of its own. 1 of the 100 exam and development questions holds such a pair (q28); the effect on the results was not measured. Matching enough terms does not mean a record answers the question: `matches` is a list of candidates to read, not an answer. Embeddings are out of scope and need their own spec and dependency review.
 
-Changes to `records` and `claim_refs` and missing tables or triggers are noticed by marks. Edits of the index table leave no mark, so before answering `find` compares the rows of the index with the records, once per state of the file (PROPOSED, above). The FTS5 tables `_data`, `_idx` and `_docsize` are not compared: an edit of them from outside that SQLite does not report as corruption can change what matches or the order. The first `find` after another connection commits pays for the comparison: from 0.1 to 0.6 s with 4 000 records and from 3 to over 20 s with 100 000, as measured on a busy machine. A read-only server answers `DEADLINE_EXCEEDED` until the comparison, which resumes where it stopped, is complete; the command line pays it on every `find`.
+Changes to `records` and `claim_refs` and missing tables or triggers are noticed by marks. Edits of the index table leave no mark, so before answering `find` compares the rows of the index with the records, once per state of the file (amendment 2 above). The FTS5 tables `_data`, `_idx` and `_docsize` are not compared: an edit of them from outside that SQLite does not report as corruption can change what matches or the order. The first `find` after another connection commits pays for the comparison: from 0.1 to 0.6 s with 4 000 records and from 3 to over 20 s with 100 000, as measured on a busy machine. A read-only server answers `DEADLINE_EXCEEDED` until the comparison, which resumes where it stopped, is complete; the command line pays it on every `find`.
 
 ## Acceptance
 
@@ -96,6 +96,8 @@ A question set prepared independently, that the implementer has not seen. It nee
 | E-5 | E-1 for Spanish and for English, each on its own | at least 60 % |
 
 All must hold in one run. Results are reported per question, failures included. After a failed run, changes are allowed, but that set becomes development data and acceptance needs a new one. Call time over the exam corpus is recorded, with no threshold.
+
+Decided on 2026-12-24: the new set is reserved for the next version of `find`. This version stays provisional and is not run against it.
 
 ## Out of scope: batch loading
 

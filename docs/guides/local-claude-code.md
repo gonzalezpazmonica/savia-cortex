@@ -131,7 +131,13 @@ printf '%s\n' '{"query":"when is the greenhouse watered?","limit":5}' |
 
 `outcome` is `matches`, `nothing_relevant` or `no_searchable_terms`. Each hit says which of your words it holds (`matched_terms`) and where. A match is a record worth reading, not an answer. There are no synonyms, translation or typo correction. Use `search` to look up an exact string.
 
-**Not accepted:** `find` [failed its acceptance exam](../research/sc009-exam.md) on 2026-12-24. An accepted document was among the first five for 25 of 45 questions (15 of 32 in Spanish), and 8 of 12 questions with no answer still got `matches`. Do not rely on it to find something, or to tell you there is nothing. [Later changes](../research/sc009-after-exam.md), measured on those same questions, are not an acceptance either.
+**PROVISIONAL, not accepted.** `search` stays the default; use `find` knowing what was measured. It [failed its acceptance exam](../research/sc009-exam.md) on 2026-12-24. The [last measurement](../research/sc009-after-exam.md), on questions already used to work on it (so not an acceptance, and a new set should be expected to score lower):
+
+- An accepted document was among the first five for 28 of 45 questions with an answer (62 %, threshold 70 %).
+- 4 of 12 questions with no answer got no hits (33 %, threshold 60 %); the other 8 still got `matches`.
+- In Spanish alone, an accepted document was among the first five for 17 of 32 (53 %, threshold 60 %).
+
+Do not rely on it to find something, or to tell you there is nothing.
 
 ## 6. Connect Claude Code
 
