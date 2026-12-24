@@ -1,0 +1,21 @@
+{
+"version": 1,
+"groups": [
+["saldo","dinero","fondos"],["socio","miembro","member"],["paga","pagar","abona","abonar"],["local","sede"],["alarma","sirena"],
+["tóner","tinta"],["contraseña","clave","password"],["copia","backup","respaldo"],["vence","caduca","expira"],["subvención","grant","ayuda"],
+["ayuntamiento","consistorio"],["póliza","seguro","cobertura"],["voluntario","ayudante","volunteer"],["reparto","entrega","delivery"],["limpieza","fregar","friega"],
+["aforo","capacidad","capacity"],["sala","salón"],["acta","minutas","minutes"],["asamblea","junta"],["rifa","sorteo","lotería"],
+["boleto","papeleta"],["cerámica","pottery"],["taller","curso","course"],["préstamo","alquiler","loan"],["sillas","butacas"],
+["web","sitio","website"],["avería","apagón","fallo"],["contrato","agreement","contract"],["firma","sign"],["banco","entidad","bank"],
+["reunión","meeting"],["presupuesto","budget"],["factura","invoice"],["plazo","deadline"],["proveedor","distribuidor","supplier"],
+["ordenador","computadora","computer"],["correo","email"],["teléfono","móvil","phone"],["dirección","address"],["horario","schedule"],
+["precio","coste","importe","price"],["compra","pedido","order"],["avisar","notificar","notify"],["cerrar","close"],["abrir","open"],
+["inscripción","alta","registro"],["baja","cancelación"],["cartera","portfolio"],["procedencia","origen","origin"],["decisión","decide","decision"],
+["incidencia","ticket"],["informe","memoria","report"],["tarea","task"],["responsable","encargado","owner"],["permiso","licencia","autorización"],
+["evento","actividad","event"],["cartel","póster","poster"],["comida","catering","food"],["coche","vehículo","car"],["archivo","fichero","file"],
+["carpeta","folder"],["borrar","eliminar","delete"],["guardar","save","archivar"],["revisar","comprobar","check"],["cuota","tarifa","fee"],
+["ingreso","cobro","income"],["gasto","expense"],["donativo","donación","donation"],["empleado","trabajador","employee"],["infantil","niños","children"],
+["premio","galardón","prize"],["entrada","acceso"],["equipo","team"],["semana","week"],["año","year"],
+["mes","month"],["día","day"],["vacaciones","holidays"],["festivo","holiday"],["viaje","travel","trip"]
+]
+}
