@@ -71,18 +71,19 @@ export function power(n: number, win: number, loss: number): number {
 
 // ---- scoring ----
 
-/** The last line of the reply that is the JSON asked for; anything else is no usable answer. */
+/** The last line of the reply, if it is the JSON asked for; anything else is no usable answer. */
 export function parseFinal(text: string, files: string): Outcome | undefined {
-  for (const line of text.split('\n').reverse()) {
-    try {
-      const value = JSON.parse(line.trim().replace(/^`+|`+$/g, ''));
-      if (typeof value?.answered !== 'boolean' || !Array.isArray(value.documents)) continue;
-      const documents = value.documents.slice(0, 5).map((path: unknown) =>
-        String(path).replace(`${files}/`, '').replace(/^\.\//, ''));
-      return {answered: value.answered, documents: value.answered ? documents : []};
-    } catch { /* not this line */ }
+  // Blank lines and a closing code fence are not text after the answer.
+  const line = text.split('\n').map(part => part.trim()).filter(part => part && part !== '```').at(-1) ?? '';
+  try {
+    const value = JSON.parse(line.replace(/^`+|`+$/g, ''));
+    if (typeof value?.answered !== 'boolean' || !Array.isArray(value.documents)) return undefined;
+    const documents = value.documents.slice(0, 5).map((path: unknown) =>
+      String(path).replace(`${files}/`, '').replace(/^\.\//, ''));
+    return {answered: value.answered, documents: value.answered ? documents : []};
+  } catch {
+    return undefined;
   }
-  return undefined;
 }
 
 const median = (values: number[]) => {

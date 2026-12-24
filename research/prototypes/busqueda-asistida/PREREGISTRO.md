@@ -36,7 +36,9 @@ De cada pregunta, el asistente termina con hasta cinco rutas o con «nada respon
 | Llamadas | Usos de herramienta por pregunta (mediana y máximo) |
 | Texto leído | Bytes UTF-8 de los resultados de herramienta (mediana y total) |
 
-Una sesión que falla por motivo técnico se repite una vez. Si vuelve a fallar, o si la respuesta no termina en el JSON pedido, cuenta como fallo: ni acierto ni abstención.
+Una sesión que falla por motivo técnico se repite una vez. Si vuelve a fallar, o si la respuesta no termina en el JSON pedido, cuenta como fallo: ni acierto ni abstención. «Termina» es que la última línea sea ese JSON; solo se perdonan líneas en blanco, comillas invertidas alrededor y la marca que cierra un bloque de código.
+
+Una sesión que muere antes de listar sus herramientas no se puede comprobar: el arnés **se detiene** sin anotar el par. Al reanudar, ese par recibe intentos de más; la sesión gastada sigue contada en los topes.
 
 Si **tres pares seguidos** (pregunta y modo) fallan por motivo técnico en sus dos intentos, lo probable es un límite de uso agotado: el arnés para **sin anotar** esos tres pares y lo dice en `report.json` (`"stopped": "failures"`). Al reanudar se vuelven a lanzar, así que esos pares reciben más de dos intentos; las seis sesiones ya gastadas siguen contadas en los topes.
 
