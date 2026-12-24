@@ -1,6 +1,6 @@
 # SC-012 — Approve memories from the phone
 
-**Status:** PROPOSED (2026-12-24). Nothing here is implemented, scheduled or claimed. No cycle grant covers it. **Depends on:** [SC-008](SC-008-mcp-proposals.md), its annex A1 and its acceptance command (slices S5b and S7), [SC-006](SC-006-deterministic-first-slice.md) and [SC-007](SC-007-revisable-decisions.md) (hidden and withdrawn records). **Threats:** [threat model, phone page](../contracts/threat-model-v0.md#phone-page-sc-012-proposed).
+**Status:** PROPOSED (2026-12-24). No cycle grant covers it. Built so far: only a [demo of scenes 1 and 2](../guides/phone-demo.md) with invented data, on loopback, without TLS or pairing ([decision](../contracts/receipts/SC-012-demo-decision.md)). Nothing else here is implemented. **Depends on:** [SC-008](SC-008-mcp-proposals.md), its annex A1 and its acceptance command (slices S5b and S7), [SC-006](SC-006-deterministic-first-slice.md) and [SC-007](SC-007-revisable-decisions.md) (hidden and withdrawn records). **Threats:** [threat model, phone page](../contracts/threat-model-v0.md#phone-page-sc-012-proposed).
 
 On 2026-12-24 the operator decided, by interactive question, that they will approve memories from their phone, on a page of its own, reachable only over the person's VPN and only from an authorized device. They also approved the order of the Digital Brain plan (branch `agent/docs-20261224-digital-brain`, file `docs/plans/digital-brain.md`, itself still marked PROPOSED). This is stage 1 of that plan. The decision approves the direction, not this text.
 

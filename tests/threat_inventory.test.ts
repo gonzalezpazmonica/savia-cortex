@@ -485,12 +485,32 @@ test('retries: a repeated write is one record, and the same key with other conte
   assert.equal(JSON.parse(cli(w, 'observe', observation('a', 'different')).stderr).error, 'CONFLICT');
 });
 
-// No provider exists; the control is that the sources hold nothing that can open a connection.
-test('provider fallback: no source file imports a network module or calls fetch', () => {
+// No provider exists; the control is that the sources hold nothing that can open a connection to one. The
+// phone demo (SC-012) is the one exception, stated here exactly: phone.ts creates a server, and the script
+// of its page asks only the server it came from.
+const OUTBOUND = /from 'node:(http|https|http2|net|tls|dgram|dns)'|\bimport\('node:|\bfetch\(|\bWebSocket\b/;
+const SERVER_IMPORT = "import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';";
+
+test('provider fallback: no source file can open an outbound connection; the phone demo only listens', () => {
   const src = join(root, 'src');
-  for (const name of readdirSync(src)) {
-    assert.doesNotMatch(readFileSync(join(src, name), 'utf8'),
-      /from 'node:(http|https|http2|net|tls|dgram|dns)'|\bfetch\(|\bWebSocket\b/, name);
+  const files = readdirSync(src, {recursive: true, withFileTypes: true}).filter(entry => entry.isFile());
+  for (const entry of files) {
+    const path = join(entry.parentPath, entry.name);
+    const name = path.slice(src.length + 1);
+    let code = readFileSync(path, 'utf8');
+    if (name === 'phone.ts') {
+      assert.ok(code.includes(SERVER_IMPORT), name);
+      code = code.replace(SERVER_IMPORT, '');
+    }
+    if (name === 'phone_page/app.js') {
+      // One call to fetch, and every path it is given starts at the root of the page's own server.
+      assert.equal(code.match(/\bfetch\(/g)?.length, 1, name);
+      assert.ok(code.includes('await fetch(path, '), name);
+      const paths = [...code.matchAll(/(?<![\w.])call\(([^,)]*)/g)].map(found => found[1]).filter(arg => arg !== 'path');
+      assert.ok(paths.length > 0 && paths.every(arg => /^"\/(?!\/)[\w/]*"$/.test(arg)), paths.join(' '));
+      code = code.replace('await fetch(path, ', '');
+    }
+    assert.doesNotMatch(code, OUTBOUND, name);
   }
 });
 
