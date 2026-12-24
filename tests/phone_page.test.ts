@@ -226,6 +226,22 @@ test('coming back with nothing left to review loads what is pending now', async 
   await empty.shows('1 por revisar');
 });
 
+for (const code of ['TOO_MANY', 'BAD_NONCE']) {
+  test(`a refusal ${code} asks to press again and the proposal can still be saved`, async t => {
+    let refuse = true;
+    const screen = await open(t, fetch => async (path: string, options?: {method?: string}) => path === '/api/decide' && refuse ?
+      {ok: false, status: 429, json: async () => ({error: code})} : fetch(path, options));
+    await screen.shows('1 por revisar');
+    screen.tap(HUERTO);
+    screen.tap('Guardar');
+    screen.tap('Sí, guardar');
+    await screen.shows('Ahora no se ha podido');
+    refuse = false;
+    screen.tap('Sí, guardar');
+    await screen.shows('Guardado');
+  });
+}
+
 for (const [code, said] of [['NOT_PENDING', 'ya no está por revisar'], ['NOT_FOUND', 'ya no está por revisar'],
   ['FORBIDDEN', 'El ordenador no ha aceptado la petición'], ['INVALID_INPUT', 'El ordenador no ha aceptado la petición']]) {
   test(`a refusal ${code} says its own cause`, async t => {
