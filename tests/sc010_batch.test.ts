@@ -1,7 +1,8 @@
 // SC-010 acceptance criteria B2, B3, B6, B8 to B11 and B13 to B16, through the real CLI. B14 is
 // held by `fails`, which compares the whole of stderr in every failure below.
 import assert from 'node:assert/strict';
-import { copyFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { copyFileSync, existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { Store } from '../src/store.ts';
@@ -40,7 +41,7 @@ test('B2: the first failing item is named and nothing changes', t => {
   const before = {state: ws.state(), ledger: ws.ledger(), hits: ws.hits(MARKER)};
   const fill = (count: number) => Array.from({length: count}, (_, i) => observation(`fill-${i}`, `${MARKER} ${i}`));
   const unchanged = () => assert.deepEqual({state: ws.state(), ledger: ws.ledger(), hits: ws.hits(MARKER)}, before);
-  const last = (items: unknown[]) => ws.cli('batch', batchOf(fill(499 - items.length + 1), items));
+  const last = (items: unknown[]) => ws.cli('batch', batchOf(fill(500 - items.length), items));
 
   // A batch of 500 whose last item is stale, missing or in conflict.
   ws.fails(last([retirement(ws.c, 'again')]), {error: 'STALE_VERSION', item: {list: 'retire', index: 0}});
@@ -236,17 +237,21 @@ function cascade(t: TestContext, count: number) {
   return {...ws, root: ids[0]};
 }
 
+// What the mirror of the ledger, under the state directory of this run, holds for this database.
+const mirrored = (ws: ReturnType<typeof workspace>) => {
+  const state = process.env.CORTEX_STATE_DIR!;
+  const real = createHash('sha256').update(realpathSync(ws.database)).digest('hex');
+  const file = join(state, 'withdrawn', `${real}.jsonl`);
+  return existsSync(file) ? readFileSync(file, 'utf8') : '';
+};
 test('B16: 1001 withdrawn records is over the limit and leaves everything as it was', t => {
   const ws = cascade(t, 1001);
-  const mirror = () => {
-    const files = readFileSync(ws.database + '.withdrawn', 'utf8');
-    return {sibling: files, state: ws.state()};
-  };
-  const before = {...mirror(), hits: ws.hits('derived')};
+  const all = () => ({sibling: ws.ledger(), mirror: mirrored(ws), state: ws.state(), hits: ws.hits('derived')});
+  const before = all();
   ws.fails(ws.cli('batch', batchOf([observation('new')], [retirement(ws.root)])),
     {error: 'LIMIT_EXCEEDED', limit: 'withdrawn_records'});
-  assert.deepEqual({...mirror(), hits: ws.hits('derived')}, before);
-  assert.equal(before.sibling, '');
+  assert.deepEqual(all(), before);
+  assert.deepEqual([before.sibling, before.mirror], ['', '']);
 
   // An item error is reported before the limit.
   ws.fails(ws.cli('batch', batchOf(undefined, [retirement(ws.root), retirement('no-such-record')])),
@@ -272,5 +277,6 @@ test('records left unsettled by an earlier command count against the limit', t =
     {error: 'LIMIT_EXCEEDED', limit: 'withdrawn_records'});
   const reply = ws.ok('batch', batchOf(undefined, [retirement(other)]));
   assert.equal(reply.retire.length, 1);
+  assert.ok(mirrored(ws).includes(other), 'the path read above is the mirror');
   assert.equal(ws.state().records.filter(row => row.version === 2).length, 1001);
 });

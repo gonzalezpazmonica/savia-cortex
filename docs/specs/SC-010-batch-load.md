@@ -1,14 +1,14 @@
 # SC-010 — Batch load
 
-**Status:** PROPOSED · **Version:** 0.1 · **Implementation:** none · **Depends on:** SC-006, [SC-007 annex A5](SC-007-A5-withdrawal-manifest-restore.md); relates to [SC-007 annex A1](SC-007-A1-source-withdrawal-slice.md) and [SC-008](SC-008-mcp-proposals.md)
+**Status:** APPROVED on 2026-12-23 ([receipt](../contracts/receipts/SC-010-approval.md)) · **Version:** 0.1 · **Implementation:** `src/batch.ts` · **Depends on:** SC-006, [SC-007 annex A5](SC-007-A5-withdrawal-manifest-restore.md); relates to [SC-007 annex A1](SC-007-A1-source-withdrawal-slice.md) and [SC-008](SC-008-mcp-proposals.md)
 
-This spec is not approved. Nothing here is implemented, scheduled or claimed.
+Approved with the recommendations of [Decisions](#decisions), and built. Acceptance is recorded in [Recorded runs](#recorded-runs). No gate is claimed as met.
 
 ## Problem
 
 Loading 2503 public sections took more than 15 minutes, because each `cortex observe` starts a process. There is also no way to replace a changed document in one step: between `observe` and `revoke` a reader sees both versions, or neither.
 
-Sizing measures on synthetic sections, taken with [`scripts/probe_batch_load.ts`](../../scripts/probe_batch_load.ts) (`scripts/probe_batch_load.ts [workdir]`) on `src/` of commit `d862ddc`, Node v22.23.2, Linux x64, 12 logical CPUs (Intel i7-9750H), 2026-12-24. The machine was heavily loaded (1-minute load 43 to 81 in the full run), so wall times are pessimistic and vary between runs:
+Sizing measures on synthetic sections, taken with [`scripts/probe_batch_load.ts`](../../scripts/probe_batch_load.ts) (`scripts/probe_batch_load.ts [workdir]`), before there was a batch command, on `src/` of commit `d862ddc`, Node v22.23.2, Linux x64, 12 logical CPUs (Intel i7-9750H), 2026-12-24. The machine was heavily loaded (1-minute load 43 to 81 in the full run), so wall times are pessimistic and vary between runs:
 
 | Path | Time |
 |---|---|
@@ -40,6 +40,8 @@ To keep them answering, the batch connection sets `PRAGMA cache_spill=OFF`. The 
 A `COMMIT` that fails without a crash rolls back too: a reader that holds the database longer than the writer's 10 s, a full disk or an I/O error. Nothing is applied, but the ledger was already appended (see [Resuming after a crash](#resuming-after-a-crash)).
 
 There are two phases. First, all shapes and the limits of the input are validated before the database is opened. Then, inside the transaction, the first failing item rolls everything back. A shape error anywhere in the batch is therefore reported before any state error, whatever their positions. Items are applied, and shapes are checked, in one order within each phase: `observe` items in input order, then `retire` items in input order. The first failing item is the first one in that order. For a repeated key or `record_id`, it is the second occurrence. The error keeps today's code and adds the position, never text or keys: `{"error":"CONFLICT","item":{"list":"observe","index":12}}`.
+
+A batch whose retirements are all replays erases nothing: derived records are settled only when the batch retires something.
 
 Within one batch, a repeated `idempotency_key` in the same list, or a `record_id` retired twice, is `INVALID_INPUT`. Records that derive from retired ones are withdrawn once, after all items, in the same transaction.
 
@@ -143,7 +145,7 @@ The client sends one batch with the new or changed sections in `observe` and the
 
 ## Cycle and gate
 
-No cycle contract in [cycles.md](../contracts/cycles.md) covers this spec: it widens the write surface of SC-006 with a new command. It would run in a future cycle contract, written after the owner approves this text, against gate G3 (concurrency, revocation and restore). It is not part of G1 and not part of the G2 grant of EC-04.
+No cycle contract in [cycles.md](../contracts/cycles.md) covers this spec: it widens the write surface of SC-006 with a new command. It would run in a future cycle contract, written after the owner approves this text, against gate G3 (concurrency, revocation and restore). It is not part of G1 and not part of the G2 grant of EC-04. It was built under the [approval receipt](../contracts/receipts/SC-010-approval.md) without one, and G3 is not evaluated.
 
 ## Out of scope
 
@@ -173,7 +175,21 @@ Each is a test that fails before the implementation and passes after it, offline
 | B16 | A batch with one observation whose retirements and derived records come to 1001 records | `LIMIT_EXCEEDED` with `limit: withdrawn_records`. No record, receipt or search hit changes, and the ledger and its mirror are unchanged |
 | B17 | `COMMIT` fails without a crash (a reader holds its transaction past the writer's wait). Then resubmit | `UNAVAILABLE`, nothing applied, the retirements listed in the ledger. The resubmission applies them once |
 
-## Open decisions for the owner
+## Recorded runs
+
+B1, 2026-12-24, [`scripts/measure_batch_load.ts`](../../scripts/measure_batch_load.ts) (`<single|batch> <sections> <workdir>`), invented sections of 2 KB, Node v22.23.2, Linux x64, 12 logical CPUs. "Before" is one `cortex observe` per section, run with `src/` of commit `4f9e74e`. "After" is `cortex batch` in batches of 500. Commits are read from the database change counter.
+
+| Run | Sections | Processes | Commits | Total | 1-minute load at the end |
+|---|---|---|---|---|---|
+| Before | 2500 | 2500 | 2500 | 417.7 s | 4 |
+| After | 2500 | 5 | 5 | 2.5 s and 1.4 s | 13 and 3 |
+| After (B1) | 2503 | 6 | 6 | 2.6 s and 1.5 s | 12 and 3 |
+
+The load changed while these ran, so the two sides were not measured under the same load. B1 asks for the machine that runs the G1 acceptance: its receipt does not identify a machine, so that this is the same one is not verified. B12 is a test (`tests/sc010_batch_readers.test.ts`) and runs wherever the suite runs, with the same reservation.
+
+## Decisions
+
+All seven were adopted as recommended, by the task order recorded in the [approval receipt](../contracts/receipts/SC-010-approval.md). The two follow-up specs of D2 and D7 are not written.
 
 | # | Question | Recommendation |
 |---|---|---|

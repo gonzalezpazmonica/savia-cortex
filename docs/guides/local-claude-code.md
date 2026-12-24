@@ -302,6 +302,37 @@ Output:
 
 To let Claude Code use the restored copy, point the last path of the server command at `restored.sqlite` and reconnect from `/mcp`.
 
+## Load many notes, or replace a changed document
+
+`batch` adds and withdraws up to 500 items in one step. Either every item applies or none does, and a search sees the state before or after it, never half of it.
+
+```sh
+printf '%s\n' '{"schema_version":1,"observe":[{"source_ref":"fixture:manual","observed_at":"2026-11-28T12:00:00Z","text":"Section one of the demo manual.","idempotency_key":"manual:s1:r1"}]}' |
+  npm run --silent cortex -- batch ~/cortex-demo/scope.json ~/cortex-demo/cortex.sqlite
+```
+
+Example output:
+
+```text
+{"observe":[{"record_id":"5b0c…","version":1,"receipt":"9e41…","replayed":false,"state":"active"}],"retire":[]}
+```
+
+To withdraw in the same step, add a `retire` list whose items take the fields of `revoke`: `{"record_id":"…","expected_version":1,"reason":"replaced","idempotency_key":"manual:s1:r1:retire"}`. To replace a document that changed, send the new and changed sections in `observe` and the replaced and removed ones in `retire`. The answer then has a `watermark`: keep the latest one for `restore`. Cortex does not know which records form a document: keep the `record_id` of each section.
+
+Rules for the program that sends batches:
+
+- `observed_at` is part of what a key stands for. Use the document's revision time, not the time of the run, or sending the same load again returns `CONFLICT`.
+- Build each key from document id, section id and the revision where this text entered. A key made from the content alone breaks when a text goes back to an earlier value: it answers with the old, withdrawn record and adds nothing.
+- If a load stops half way, send its batches again from the first one, unchanged. Finished batches answer `"replayed":true` with the same receipts and the rest apply. A restored database is not a target for resubmission: backups carry no receipts, so the notes would be added twice.
+- `state` says whether the record is `active` or `withdrawn` now.
+- A retirement also withdraws the records derived from it, which the answer does not list. If a later batch names one of them and gets `STALE_VERSION`, it is already withdrawn: drop that item and send the batch again.
+
+Limits: 500 items, 8 MiB of input, 64 KiB per text and 1000 records withdrawn by one batch, derived ones included. Split a larger load: only each batch is atomic. While a large batch runs, another `observe` or `revoke` can fail with `UNAVAILABLE`; send it again with the same key. An export still stops at 4,096 records or 8 MiB and counts withdrawn records, so many replacements can make a namespace impossible to export.
+
+A failure names the item, never its text: `{"error":"CONFLICT","item":{"list":"observe","index":12}}`, counting from 0.
+
+A record with 1000 or more derived records cannot be retired in a batch. See [the spec](../specs/SC-010-batch-load.md#a-record-with-more-derived-records-than-the-limit).
+
 ## What Cortex does not do yet
 
 - **No writes through Claude Code.** The MCP server only has `cortex_status` and `cortex_search`. Claude Code cannot add, withdraw or propose changes. Use the command-line tool.
@@ -317,7 +348,7 @@ The command-line tool prints errors as JSON on standard error, for example `{"er
 
 | You see | What it means | What to do |
 |---|---|---|
-| `Usage: cortex <observe\|search\|revoke\|export\|restore> <scope.json> <database>` | An argument is missing. | Pass the operation, the scope file and the database, in that order. |
+| `Usage: cortex <observe\|search\|revoke\|export\|restore\|batch> <scope.json> <database>` | An argument is missing. | Pass the operation, the scope file and the database, in that order. |
 | `{"error":"INVALID_INPUT"}` | The JSON is broken, a field is missing or empty, the date is not in UTC with `Z`, or `limit` is outside 1 to 50. | Compare your input with the examples above. |
 | `{"error":"IDENTITY_EXPIRED"}` | `scope.json` has an `expires_at` that has already passed. Claude Code shows the same word as the tool result. | Set a later `expires_at` in UTC with `Z` (for example `"2027-01-31T00:00:00Z"`), or remove the field to have no expiry. |
 | `{"error":"CONFLICT"}` | You reused an idempotency key with different content. | Use a new `idempotency_key` for a new request. |
@@ -329,7 +360,8 @@ The command-line tool prints errors as JSON on standard error, for example `{"er
 | `{"error":"TARGET_NOT_EMPTY"}` | Restore needs an empty database. | Restore to a new file name. |
 | `{"error":"UNAVAILABLE","detail":"WITHDRAWAL_..."}` | `restore` is missing the withdrawal ledger or the watermark, or they do not match. Nothing was restored. | Do what `detail` says. Do not use an older watermark. |
 | `{"error":"RESTORE_IN_PROGRESS",...}` | A restore of this database is still running. | Retry later, or raise `CORTEX_RESTORE_WAIT_MS`. |
-| `{"error":"LIMIT_EXCEEDED"}` | The input or the export is larger than 8 MiB, or has more than 4,096 records. | Split the data. Larger exports are not supported yet. |
+| `{"error":"LIMIT_EXCEEDED"}` | The input or the export is larger than 8 MiB, the export has more than 4,096 records, or a batch has more than 500 items. | Split the data. Larger exports are not supported yet. |
+| `{"error":"LIMIT_EXCEEDED","limit":"withdrawn_records"}` | The batch would withdraw more than 1000 records, derived ones included. Nothing was applied. | Retire fewer records per batch. |
 | `{"error":"UNAVAILABLE"}` | Cortex could not open or use the files. | Check the paths, and that the database exists and you can read it. |
 
 In Claude Code:

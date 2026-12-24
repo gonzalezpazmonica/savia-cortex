@@ -8,8 +8,8 @@ import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import { Store } from '../src/store.ts';
 
-// Review r1 of the SC-010 draft. The spec is PROPOSED and has no implementation: these tests hold
-// its text to what the review measured and to what the code it builds on does today.
+// Review r1 of the SC-010 draft, made before there was an implementation: these tests hold the text
+// of the spec to what the review measured and to what the code it builds on does.
 const spec = readFileSync(new URL('../docs/specs/SC-010-batch-load.md', import.meta.url), 'utf8');
 const section = (title: string) => (spec.split(new RegExp(`^##+ ${title}$`, 'm'))[1] ?? '').split(/^##+ /m)[0];
 const row = (id: string) => spec.split('\n').find(line => line.startsWith(`| ${id} |`)) ?? '';

@@ -1,5 +1,5 @@
-// Sizing probe for SC-010 (batch load). There is no batch command: each case writes a batch of synthetic
-// items in one transaction of the real Store, through its private steps, and watches a read-only reader in
+// Sizing probe for SC-010 (batch load), written before `cortex batch` existed: each case writes a batch of
+// synthetic items in one transaction of the real Store, through its private steps, and watches a read-only reader in
 // another process. A `cascade` case retires one record from which all the others derive. Usage:
 //   node --disable-warning=ExperimentalWarning --experimental-strip-types scripts/probe_batch_load.ts [workdir]
 // Prints one JSON line per measure. Everything it writes stays under workdir (default: the temp directory).
