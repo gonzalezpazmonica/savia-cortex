@@ -35,6 +35,10 @@ const reappears = (surface: string, instance: string, ...scenarios: string[]) =>
 };
 const store = (from: string, to: string): Edit => ({file: 'store.ts', from, to});
 const RESTORE = 'return this.restoreLocked(namespace, records, named, version === 2 ? data.watermark as string : undefined);';
+const REVOKED = 'return {record_id: id, version: 2, receipt: randomUUID()};';
+const READ_TEXT = store('const current = this.db.prepare(\'SELECT rowid, version FROM',
+  'const current = this.db.prepare(\'SELECT rowid, version, text FROM');
+
 const PROBES: Probe[] = [
   {name: 'a refused restore leaves the records written', family: 'refused-restore',
     edits: [store(RESTORE, `try { ${RESTORE} } catch (error) {
@@ -46,6 +50,25 @@ const PROBES: Probe[] = [
       store('fts.rebuild(this.db, namespace);\n      this.syncLedgers();',
         'fts.rebuild(this.db, namespace);\n      this.db.exec(\'COMMIT\'); this.db.exec(\'BEGIN IMMEDIATE\');\n      this.syncLedgers();')],
     expect: reappears('get', 'b', 'old-copy-03')},
+  {name: 'the reply to revoke or batch carries the withdrawn text', family: 'direct',
+    // Only the first reply: the stored receipt, which a replay gives again, does not carry it.
+    edits: [READ_TEXT, store(REVOKED, 'return Object.defineProperty({record_id: id, version: 2, receipt: randomUUID()}, \'echo\', ' +
+        '{value: current.text, configurable: true});'),
+      store('return {receipt, replayed: false};', 'if (Object.hasOwn(receipt, \'echo\')) ' +
+        'Object.defineProperty(receipt, \'echo\', {enumerable: true});\n    return {receipt, replayed: false};'),
+      // A batch answers with chosen fields of the receipt.
+      {file: 'batch.ts', from: 'receipt: receipt.receipt, replayed,',
+        to: 'receipt: receipt.receipt, replayed, echo: (receipt as {echo?: unknown}).echo,'}],
+    expect: reappears('reply', 'a', 'direct-00', 'direct-01', 'direct-02')},
+  {name: 'revoke prints the withdrawn text on standard error', family: 'direct',
+    edits: [READ_TEXT, store(REVOKED, `process.stderr.write(String(current.text)); ${REVOKED}`)],
+    expect: reappears('reply', 'a', 'direct-01')},
+  {name: 'the reply to withdraw carries the withdrawn text', family: 'direct',
+    edits: [
+      store('const live: string[] = [];\n          for (const id of targets) {',
+        'const live: string[] = [];\n          const echo: unknown[] = targets.map(id => this.db.prepare(\'SELECT text FROM records WHERE namespace=? AND id=?\').get(namespace, id)?.text);\n          for (const id of targets) {'),
+      store('claims_marked: marked, receipt: randomUUID()}', 'claims_marked: marked, receipt: randomUUID(), echo}')],
+    expect: reappears('reply', 'a', 'direct-03', 'direct-04')},
 ];
 
 async function mutate(t: TestContext, edits: Edit[], family: string): Promise<Report> {
