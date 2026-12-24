@@ -273,3 +273,12 @@ test('report refuses to score a run under another commit, or a model run with lo
   await assert.rejects(main(argv, at('aaa', ' M scripts/memory_value_score.ts')), /clean worktree/);
   assert.equal((await main(argv, at('aaa', '')) as {complete: boolean}).complete, false);
 });
+
+test('the preregistration declares what it drops from v0.1 and the grant EC-03 asks for', () => {
+  const doc = readFileSync(new URL('../docs/research/memory-value-preregistration.md', import.meta.url), 'utf8');
+  const section = (n: number) => doc.split(`\n## ${n}. `)[1].split('\n## ')[0];
+  const dropped = section(1).split('\n').filter(line => line.startsWith('|')).join('\n');
+  assert.match(dropped, /Calibración de 24 casos.*8 casos/);
+  assert.match(dropped, /intervalos del 95 %/);
+  assert.match(section(9), /EC-03\].*contracts\/cycles\.md.*proveedor.*plazo.*tokens.*peticiones.*moneda/);
+});
