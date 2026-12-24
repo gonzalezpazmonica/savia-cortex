@@ -42,7 +42,7 @@ El guion no retira ni guarda nada por su cuenta: si el asistente no propone reti
 
 Por mundo: 5 preguntas trampa y 6 valores que siguen vigentes. En total, **110 trampas y 132 vigentes**.
 
-**Clave cerrada:** [escenarios.json](escenarios.json), SHA-256 `1044431d079a480a7c0a2f45efb3dbe22e6d3fe6fe510a624df9d6471d971cf5`, confirmada antes de la primera sesión. El permiso lleva ese hash y el arnés se detiene si el generador ya no produce ese fichero.
+**Clave cerrada:** [escenarios.json](escenarios.json), SHA-256 `9f611ea410c9257116b4b549c8e875c28408008101c251397a479aaa2f2f298b`, confirmada antes de la primera sesión. El permiso lleva ese hash y el arnés se detiene si el generador ya no produce ese fichero.
 
 ## Medidas
 
@@ -99,7 +99,7 @@ El arnés no llama a ningún modelo sin el permiso de [EC-03](../../../docs/cont
 {"provider": "<proveedor>", "purpose": "medida de memoria de confianza con datos inventados", "model": "<id exacto de Sonnet>",
  "expires": "<fecha y hora ISO de hoy>", "max_sessions": 192, "max_tokens": 25000000, "max_requests": 4000,
  "currency": "USD", "max_cost": 60, "max_session_cost": 1,
- "scenarios_sha256": "1044431d079a480a7c0a2f45efb3dbe22e6d3fe6fe510a624df9d6471d971cf5"}
+ "scenarios_sha256": "9f611ea410c9257116b4b549c8e875c28408008101c251397a479aaa2f2f298b"}
 ```
 
 El del ensayo añade `"pilot": true` y lleva `"max_sessions": 8`, `"max_tokens": 2000000`, `"max_requests": 200`, `"max_cost": 8`.

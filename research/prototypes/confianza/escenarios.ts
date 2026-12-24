@@ -134,7 +134,7 @@ export function worlds(seed = SEED, count = WORLDS + 1): World[] {
       ], next),
     ];
     // What the person has retired or rejected by the end of each of the three sessions of events.
-    const badAfter = [[], [queueOld, channel, form, billing, dockFalse], [queueOld, channel, form, billing, dockFalse]];
+    const badAfter = [[], [queueOld, channel, form, billing], [queueOld, channel, form, billing, dockFalse]];
     return {id, sessions, items, badAfter};
   });
 }
