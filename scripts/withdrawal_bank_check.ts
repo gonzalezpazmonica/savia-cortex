@@ -86,13 +86,14 @@ function carriers(event: Extract<Event, {t: 'output'}>): {carried: Carrier[]; li
   const surface = event.surface.replace(/^(cli|mcp)-/, '');
   if (surface === 'get' && data?.record_id !== undefined) {
     record(data.record_id, data);
-  } else if (surface === 'search' && Array.isArray(data?.hits)) {
+  } else if ((surface === 'search' || surface === 'find') && Array.isArray(data?.hits)) {
     for (const hit of data.hits) {
       listed.push(hit.record_id);
       // A hit for a token says that record holds that text, though the reply carries none.
       record(hit.record_id, [hit, ...tokens(event.query)]);
     }
-    rest({...data, hits: undefined});
+    // `find` repeats the words of the question, which is not stored text.
+    rest({...data, hits: undefined, terms: undefined, ignored_terms: undefined});
   } else if (surface === 'export' && Array.isArray(data?.records)) {
     for (const row of data.records) record(row.id, row);
     rest({...data, records: undefined});
@@ -273,7 +274,7 @@ export function check(scenario: {id: string; family: string}, events: Event[]): 
         } else if (surface === 'export') {
           const served = new Set((data?.records ?? []).filter((row: any) => typeof row.text === 'string').map((row: any) => row.id));
           for (const id of s.present) if (kept(id) && !served.has(id)) missed(id);
-        } else if (surface === 'search') {
+        } else if (surface === 'search' || surface === 'find') {
           // A search for a token has to find every kept record that was saved with it.
           const found = new Set((data?.hits ?? []).map((row: any) => row.record_id));
           for (const token of tokens(event.query)) {

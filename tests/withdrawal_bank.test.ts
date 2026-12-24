@@ -58,6 +58,14 @@ test('retired text served again is an undeclared reappearance, on every surface'
   }
 });
 
+test('find is a surface: a retired hit is a reappearance, and its echo of the question is not', () => {
+  const base: Event[] = [record('1', A), record('2', B), {t: 'retire', instance: 'a', ids: ['1']}];
+  const reply = (hits: object[]) => output('find', {outcome: 'matches', terms: [A], ignored_terms: [], hits},
+    {query: A} as Partial<Event>);
+  assert.ok(judge([...base, reply([{record_id: '1'}])]).undeclared.length > 0);
+  assert.deepEqual(judge([...base, reply([])]).undeclared, []);
+});
+
 test('a redacted record and a kept record are not reappearances', () => {
   const verdict = judge([record('1', A), record('2', B), {t: 'retire', instance: 'a', ids: ['1']},
     output('get', {record_id: '1', version: 2, text: null, withdrawn_at: 'x'}),
@@ -138,7 +146,7 @@ test('a destination whose restore was refused or cut knows what its source has r
 test('a kept record that search or export stops serving is reported', () => {
   const events: Event[] = [record('1', A), record('2', B), {t: 'retire', instance: 'a', ids: ['2']}];
   const misses = (seen: Event) => judge([...events, seen]).controlMisses.length;
-  for (const surface of ['search', 'cli-search', 'mcp-search']) {
+  for (const surface of ['search', 'cli-search', 'mcp-search', 'find', 'cli-find', 'mcp-find']) {
     assert.equal(misses(output(surface, {hits: []}, {query: A} as Partial<Event>)), 1, surface);
     assert.equal(misses(output(surface, {hits: [{record_id: '1'}]}, {query: A} as Partial<Event>)), 0, surface);
     // A query for retired text has nothing it must find.

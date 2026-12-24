@@ -153,16 +153,19 @@ export async function drive(source: Source, scenario: Scenario, dir: string): Pr
       const result = await call('cortex_search', {query, limit: 50});
       if (!result.isError) read('mcp-search', result, {query});
       else wrong(`cortex_search: ${result.content[0]?.text}`);
+      const ranked = await call('cortex_find', {query, limit: 50});
+      if (!ranked.isError) read('mcp-find', ranked, {query});
+      else wrong(`cortex_find: ${ranked.content[0]?.text}`);
     }
     if (at.proposing.has(client)) {
       for (const id of at.proposalIds) out('mcp-reply', await call('cortex_proposal_status', {proposal_id: id}), {}, at);
     }
   }
 
-  // A ledger with a line that is not one of it: export and search have to refuse (SC-007 A5, and review r1
+  // A ledger with a line that is not one of it: export, search and find have to refuse (SC-007 A5, and review r1
   // of SC-014). Then the documented repair, so that what was left in that database can still be looked for.
   function repair(at: Instance) {
-    for (const [operation, input] of [['export', {}], ['search', {query: 'nota', limit: 1}]] as const) {
+    for (const [operation, input] of [['export', {}], ['search', {query: 'nota', limit: 1}], ['find', {query: 'nota', limit: 1}]] as const) {
       try {
         open(at).execute(SCOPE, operation, input);
         wrong(`${operation} answered over a damaged ledger`);
@@ -188,7 +191,10 @@ export async function drive(source: Source, scenario: Scenario, dir: string): Pr
         else wrong(`get: ${code(error)}`);
       }
     }
-    for (const query of [...tokens, 'nota']) out('search', read('search', {query, limit: 50}), {query}, at);
+    for (const query of [...tokens, 'nota']) {
+      out('search', read('search', {query, limit: 50}), {query}, at);
+      try { out('find', read('find', {query, limit: 50}), {query}, at); } catch (error) { wrong(`find: ${code(error)}`); }
+    }
     try { out('export', read('export', {}), {}, at); } catch (error) { wrong(`export: ${code(error)}`); }
     for (const claim of at.claims) {
       for (const view of ['status', 'context', 'explanation', 'citations']) {
@@ -203,6 +209,9 @@ export async function drive(source: Source, scenario: Scenario, dir: string): Pr
       const run = await command('search', {query, limit: 50}, {}, at);
       if (run.status === 0) out('cli-search', run.reply, {query}, at);
       else wrong(`cli search: ${run.stderr}`);
+      const ranked = await command('find', {query, limit: 50}, {}, at);
+      if (ranked.status === 0) out('cli-find', ranked.reply, {query}, at);
+      else wrong(`cli find: ${ranked.stderr}`);
     }
     const exported = await command('export', {}, {}, at);
     if (exported.status === 0) out('cli-export', exported.reply, {}, at);
