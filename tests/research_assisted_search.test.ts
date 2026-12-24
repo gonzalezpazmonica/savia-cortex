@@ -10,6 +10,7 @@ import { mcnemarP, measures, parseFinal, power, run, SAMPLE, verdict, type Quest
   from '../research/prototypes/busqueda-asistida/arnes.ts';
 import { PROPOSED_DESCRIPTION } from '../research/prototypes/busqueda-asistida/descripcion.ts';
 import { TOOLS } from '../src/mcp_schema.ts';
+import { Store } from '../src/store.ts';
 
 const repoText = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
 const SPEC = 'docs/specs/SC-016-assisted-search.md';
@@ -288,4 +289,43 @@ test('a reply that does not end in the JSON asked for is a failure', () => {
 test('the preregistration says what counts as the end of a reply and what stops the harness', () => {
   assert.match(repoText(PREREGISTRATION), /última línea/);
   assert.match(repoText(PREREGISTRATION), /antes de listar sus herramientas/);
+});
+
+test('both assistants get the same advice on how to search', async t => {
+  const f = fixture(t);
+  await run([...f.base, '--permit', f.permit({}), '--claude', f.fake]);
+  const prompts = f.argv().map(args => args[args.indexOf('--system-prompt') + 1]);
+  const common = prompts.map(prompt => prompt.replace(/They are [^]*? record\. |They are [^]*? to it\. /, ''));
+  assert.equal(new Set(prompts).size, 2);
+  assert.equal(new Set(common).size, 1, 'the prompts differ only in where the documents are');
+  for (const advice of [/up to six/, /other words/, /other language/, /before answering/]) {
+    assert.match(common[0], advice);
+  }
+  assert.match(repoText(PREREGISTRATION), /mismo consejo de estrategia/);
+});
+
+test('the power stated for a smaller difference says under which share of discordant pairs', () => {
+  const figure = (value: number) => value.toFixed(2).replace('.', ',');
+  const text = repoText(PREREGISTRATION);
+  // Ten points: 15 % against 5 % is 20 % of discordant pairs; 17.5 % against 7.5 % is the 25 % used above.
+  assert.ok(text.includes(`${figure(power(SAMPLE.answerable, 0.15, 0.05))} con un 20 % de pares discordantes`));
+  assert.ok(text.includes(`${figure(power(SAMPLE.answerable, 0.175, 0.075))} con el 25 %`));
+});
+
+test('SC-016 says what a withdrawn record still gives away', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'cortex-withdrawn-'));
+  t.after(() => rmSync(dir, {recursive: true, force: true}));
+  const store = new Store(join(dir, 'store.sqlite'));
+  t.after(() => store.close());
+  const identity = {principal: 'p', namespace: 'n'};
+  const {record_id} = store.execute(identity, 'observe', {source_ref: 'nota.md', observed_at: '2026-12-01T10:00:00Z',
+    text: 'el farol', idempotency_key: 'a'}) as {record_id: string};
+  store.execute(identity, 'revoke', {record_id, expected_version: 1, reason: 'x', idempotency_key: 'b'});
+  const record = store.execute(identity, 'get', {record_id}) as Record<string, unknown>;
+  assert.deepEqual([record.text, record.source_ref], [null, 'nota.md']);
+  assert.ok(record.withdrawn_at);
+  assert.deepEqual((store.execute(identity, 'find', {query: 'farol', limit: 5}) as {hits: unknown[]}).hits, []);
+  const spec = repoText(SPEC);
+  assert.doesNotMatch(spec, /Withdrawn records are still never returned/);
+  assert.match(spec, /`withdrawn_at`/);
 });
