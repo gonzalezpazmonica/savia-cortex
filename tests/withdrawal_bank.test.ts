@@ -122,7 +122,7 @@ test('a kept record that is not served, or a scenario that checks nothing, is re
 test('one scenario of every family runs on the current src/ and checks something', {timeout: 600_000}, async t => {
   const workdir = mkdtempSync(join(tmpdir(), 'cortex-bank-'));
   t.after(() => rmSync(workdir, {recursive: true, force: true}));
-  const report = await runBank({workdir, seed: 20261224, perFamily: 1, jobs: 4});
+  const report = await runBank({workdir, seed: 20261224, perFamily: 1, jobs: 2});
   assert.equal(report.scenarios, FAMILIES.length);
   assert.deepEqual(report.invalid, []);
   assert.deepEqual(report.controlMisses, []);

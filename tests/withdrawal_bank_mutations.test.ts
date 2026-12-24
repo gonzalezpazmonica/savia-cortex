@@ -36,7 +36,7 @@ for (const mutation of MUTATIONS) {
     const source = readFileSync(file, 'utf8');
     assert.equal(source.split(mutation.from).length, 2, `the text to mutate is not in ${mutation.file} exactly once`);
     writeFileSync(file, source.replace(mutation.from, mutation.to));
-    const report = await runBank({workdir: join(dir, 'work'), perFamily: 6, families: [mutation.family], src: copy, jobs: 3});
+    const report = await runBank({workdir: join(dir, 'work'), perFamily: 6, families: [mutation.family], src: copy, jobs: 2});
     assert.ok(report.undeclared.findings.length > 0, `the bank did not notice: ${JSON.stringify(report.invalid)}`);
   });
 }
