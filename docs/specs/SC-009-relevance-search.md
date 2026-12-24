@@ -26,6 +26,12 @@ Input, closed: `query` (same bounds as `search`) and `limit` (1 to 50). Output `
 
 `hits` is empty unless `outcome` is `matches`. No score is exposed. `matched_terms` echoes words of the query only, never words of a record.
 
+## Context: assisted search (2026-12-24)
+
+Another set of questions, over another corpus, measured `find` alone beside an assistant ([SC-016](SC-016-assisted-search.md#result-of-2026-12-24)). It is **not acceptance evidence**, changes no threshold and does not accept SC-009.
+
+`find` alone, the question as asked: 37 of 75 (49 %, threshold 70 %), Spanish 26 of 50 (52 %, 60 %), correct silence 2 of 25 (8 %, 60 %). Its five results are sections and can belong to one document, so these figures are not comparable with those of the exam. An assistant that rewords and reads reached 67 of 75 with Cortex and 69 of 75 over the same documents as files.
+
 ## Matching rules
 
 1. **Terms.** Runs of letters and digits, lowercased, diacritics removed, duplicates removed. One-character terms and stopwords are ignored. The Spanish and English stopword lists are fixed files in the repository and hold no project names. More than 16 remaining terms is `INVALID_INPUT`. No query character is read as FTS5 syntax.

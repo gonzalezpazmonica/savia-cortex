@@ -49,12 +49,18 @@ Los umbrales son propuestos y se congelan antes de medir.
 |---|---|---|---|
 | **Referencia** | Una persona ajena reproduce instalación y medidas desde un commit: sí. Clientes MCP reales que completan el escenario: ≥ 3 | Recibo con versiones y hashes; matriz de compatibilidad | Sin reproducción ajena. 1 cliente (comparte SDK) |
 | **Puntero** | Reapariciones de material retirado en ≥ 200 escenarios adversos con derivados, reinicio y copia antigua: 0. Abstención con el motivo correcto: ≥ 90 % de las preguntas sin respuesta válida | Banco sintético con semilla fija | Hay pruebas dirigidas, no una tasa. Abstención sin superficie: no medible |
-| **Competitivo** | Examen de relevancia retenido: ≥ 70 % (no se rebaja). Frente a la mejor alternativa simple: ≥ +10 puntos con intervalo al 95 % sin cero | Examen que no ve quien construye; [protocolo v0.1](../research/v0.1-evaluation.md) | 56 % en la primera versión. Comparación sin ejecutar |
+| **Competitivo** | Examen de relevancia retenido: ≥ 70 % (no se rebaja). Frente a la mejor alternativa simple: ≥ +10 puntos con intervalo al 95 % sin cero | Examen que no ve quien construye; [protocolo v0.1](../research/v0.1-evaluation.md) | **No se cumple.** 56 % en la primera versión. Con asistente, frente a buscar en ficheros: 67/75 contra 69/75 (medida de abajo) |
 | **Funcional** | Una persona no técnica propone, aprueba desde el móvil y vuelve a encontrar, sin ayuda: ≥ 4 de 5 intentos, mediana ≤ 3 min | Sesión observada con datos inventados; la instalación la hace otra persona y se mide aparte | 0 de 5: imposible hoy |
 | **Eficiente** | p95 de búsqueda ≤ 200 ms con 10 000 notas. Llamadas a modelo o red en el camino básico: 0 | Guion de medida en máquina declarada | p95 15 ms con 10 000 notas sintéticas cortas, proceso ≈ 94 MB (medida única, Linux x86-64, Node 22.23.2, máquina cargada; solo búsqueda literal). 0 llamadas |
 | **Innovador** | Apuestas de la sección 4 que sobreviven a su prueba: ≥ 1, y ningún sistema de la sección 2 que ya la cumpla | Prueba preregistrada, resultado publicado aunque sea negativo | 0 ejecutadas |
 
 Cinco intentos de una persona solo detectan fallos gruesos; no demuestran que el producto sea usable en general.
+
+### Medida del 2026-12-24: la búsqueda no es donde Cortex se distingue
+
+Con 100 preguntas, un modelo y una ejecución ([SC-016](../specs/SC-016-assisted-search.md#result-of-2026-12-24), [resultado](../../research/prototypes/busqueda-asistida/RESULTADOS.md)), **no se ha mostrado que Cortex aporte en búsqueda** frente a que el asistente busque en los mismos documentos como ficheros: 67/75 contra 69/75, con más llamadas (mediana 8 contra 3). **El adjetivo «competitivo» no se cumple** y no se usa para Cortex.
+
+Lo que un fichero no hace por sí solo es que nada de lo que propone el asistente entre sin un sí, saber de dónde sale cada cosa, retirarla y que no vuelva. **No está medido que eso sea mejor**: es lo que las apuestas de la sección 4 tienen que probar.
 
 ## 4. Tres apuestas
 

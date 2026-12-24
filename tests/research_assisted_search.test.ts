@@ -342,6 +342,20 @@ test('a session running when the permit expires is cut, and no other one starts'
   assert.ok(Date.now() - started < 30_000);
 });
 
+test('the published report and verdict follow from the published sessions', () => {
+  const folder = 'research/prototypes/busqueda-asistida';
+  const jsonl = (name: string) => repoText(`${folder}/${name}`).split('\n').filter(Boolean).map(line => JSON.parse(line));
+  const questions = jsonl('preguntas-20261224.jsonl') as Question[];
+  const rows = jsonl('resultados-20261224.sessions.jsonl') as Row[];
+  const report = JSON.parse(repoText(`${folder}/resultados-20261224.report.json`));
+  const [cortex, files] = (['cortex', 'files'] as const).map(arm => rows.filter(row => row.arm === arm));
+  assert.deepEqual([rows.length, cortex.length, files.length], [200, 100, 100]);
+  assert.deepEqual(measures(questions, cortex), report.cortex);
+  assert.deepEqual(measures(questions, files), report.files);
+  assert.deepEqual(verdict(questions, cortex, files), report.verdict);
+  assert.equal(report.verdict.result, 'cortex_adds_nothing');
+});
+
 test('the result usage is counted when there is no per-model one, and a request is one message id', () => {
   const tools = ['Read', 'Grep', 'Glob'];
   const session = readEvents([{type: 'system', subtype: 'init', tools},

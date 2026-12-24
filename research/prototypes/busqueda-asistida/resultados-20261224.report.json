@@ -1,0 +1,68 @@
+{
+ "sha": "de6ee1ae3f959fd9b6d74e606d20733c170bd17b96e12840629814f5efb73e2e",
+ "revision": "8538419c619947798e235ac90d9343aa93c9749e",
+ "model": "claude-sonnet-5-5",
+ "simulated": false,
+ "pilot": false,
+ "complete": true,
+ "stopped": null,
+ "sessions_used": 200,
+ "consumption": {
+  "tokens": 6015532,
+  "requests": 896,
+  "cost": 8.412142399999997
+ },
+ "find_alone": {
+  "hits": 37,
+  "answerable": 75,
+  "hits_es": 26,
+  "answerable_es": 50,
+  "correct_silence": 2,
+  "unanswerable": 25,
+  "false_silence": 0,
+  "failed": 0,
+  "calls_median": 1,
+  "calls_max": 1,
+  "bytes_median": 1626.5,
+  "bytes_total": 156085
+ },
+ "cortex": {
+  "hits": 67,
+  "answerable": 75,
+  "hits_es": 44,
+  "answerable_es": 50,
+  "correct_silence": 23,
+  "unanswerable": 25,
+  "false_silence": 3,
+  "failed": 0,
+  "calls_median": 8,
+  "calls_max": 49,
+  "bytes_median": 8286,
+  "bytes_total": 1161456
+ },
+ "files": {
+  "hits": 69,
+  "answerable": 75,
+  "hits_es": 48,
+  "answerable_es": 50,
+  "correct_silence": 23,
+  "unanswerable": 25,
+  "false_silence": 3,
+  "failed": 0,
+  "calls_median": 3,
+  "calls_max": 13,
+  "bytes_median": 8474,
+  "bytes_total": 942723
+ },
+ "verdict": {
+  "wins": 3,
+  "losses": 5,
+  "p": 0.8554687500000009,
+  "result": "cortex_adds_nothing"
+ },
+ "against_find_alone": {
+  "wins": 34,
+  "losses": 4,
+  "p": 3.0192677513696116e-7
+ }
+}
