@@ -105,6 +105,19 @@ The times vary with the disk and the load more than with the size. 1000 is the l
 
 So the write lock can be held for several seconds. Readers go on answering while the batch is applied and wait only for `COMMIT`. Other writers wait 10 s: during a batch near 8 MiB on a loaded or slow machine, a concurrent `observe` or `revoke` can fail with `UNAVAILABLE` and has to be sent again with the same key. A client splits a larger load into several batches. Only each batch is atomic.
 
+### Times with the relevance index of `find`
+
+The times of this section were measured without the relevance index of [SC-009](SC-009-relevance-search.md), which every batch now keeps in step. With it a batch writes more, and a retirement of many records builds the index again, so the writes of `COMMIT` and the time of the write lock grow. B12 has failed with the index: in two runs of the suite one search answered `UNAVAILABLE`. On the same days `main`, without the index, did not fail in the four runs of its review. This is not fixed.
+
+Measured on 2026-12-24 with the data of B12, at 1-minute loads from 65 to 100, one run without the index and one or two with it. The rollback journal at `COMMIT` shows what the transaction rewrites:
+
+| Batch of B12 | Journal at `COMMIT`, without and with | `COMMIT`, without and with | Whole command, without and with |
+|---|---|---|---|
+| 500 retirements of 64 KiB records | 2 MiB and 219 MiB | 0.4 s and 1.6 to 2.1 s | 1.4 s and 28 to 31 s |
+| Cascade of 1000 records of 64 KiB | 56 MiB and 301 MiB | 0.3 s and 1.1 to 2.8 s | 4.4 s and 10 to 12 s |
+
+Deleting from the index row by row instead did not finish the 500 retirements in 9 minutes. The review of the change also measured small retirements, which delete row by row: 11 s for 20 of 340 records of 64 KiB, and 24 s for 200 of 3300 records of 4 KiB, more than the 10 s another writer waits.
+
 ### A record with more derived records than the limit
 
 One `retire` item and what derives from it cannot be split: a batch with a record that has 1000 or more derived records fails whole, however few items it has. The operator has two ways out.

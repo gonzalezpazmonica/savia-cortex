@@ -261,7 +261,7 @@ test('the published tool is closed, read-only and versioned, and its bounds are 
   const {rpc} = await server(t);
   const {frame} = await (async () => { rpc.write({jsonrpc: '2.0', id: 2, method: 'tools/list'}); return rpc.reply(2); })();
   const tools = frame.result.tools as Json[];
-  assert.deepEqual(tools.map(tool => tool.name).sort(), ['cortex_get', 'cortex_search', 'cortex_status']);
+  assert.deepEqual(tools.map(tool => tool.name).sort(), ['cortex_find', 'cortex_get', 'cortex_search', 'cortex_status']);
   const get = tools.find(tool => tool.name === 'cortex_get')!;
   assert.equal(get.annotations.readOnlyHint, true);
   assert.deepEqual(get._meta, {schema_version: '1'});

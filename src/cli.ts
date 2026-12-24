@@ -5,7 +5,7 @@ import { ProposalStore, refuseMainDatabase } from './proposal_store.ts';
 import { runProposals } from './proposals_cli.ts';
 import { backupWarning, CortexError, MAX_BUNDLE_BYTES, Store } from './store.ts';
 
-const operations = ['observe', 'search', 'revoke', 'export', 'restore', 'batch', 'status'] as const;
+const operations = ['observe', 'search', 'find', 'revoke', 'export', 'restore', 'batch', 'status'] as const;
 
 async function readInput() {
   const chunks: Buffer[] = [];
@@ -46,7 +46,7 @@ async function main() {
   const [operation, configPath, databasePath] = args;
   const command = operations.find(value => value === operation);
   if (args.length !== 3 || !command || !configPath || !databasePath) {
-    process.stderr.write('Usage: cortex <observe|search|revoke|export|restore|batch|status> <scope.json> <database>\n');
+    process.stderr.write('Usage: cortex <observe|search|find|revoke|export|restore|batch|status> <scope.json> <database>\n');
     process.exitCode = 2;
     return;
   }

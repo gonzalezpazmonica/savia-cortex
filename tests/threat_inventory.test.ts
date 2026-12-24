@@ -70,9 +70,9 @@ test('injection: a note that gives orders is returned as data and reaches no too
   t.after(() => store.close());
   assert.equal((store.execute(scope, 'get', {record_id: poisoned}) as {text: string}).text, ORDER);
   assert.equal((store.execute(scope, 'get', {record_id: kept}) as {text: string}).text, 'plain kept text');
-  // The whole MCP surface: three reads, two proposals and the status of one. Nothing accepts, rejects,
+  // The whole MCP surface: four reads, two proposals and the status of one. Nothing accepts, rejects,
   // revokes or restores.
-  assert.deepEqual([...TOOLS, ...PROPOSAL_TOOLS].map(tool => tool.name).sort(), ['cortex_get', 'cortex_proposal_status',
+  assert.deepEqual([...TOOLS, ...PROPOSAL_TOOLS].map(tool => tool.name).sort(), ['cortex_find', 'cortex_get', 'cortex_proposal_status',
     'cortex_propose_observe', 'cortex_propose_revoke', 'cortex_search', 'cortex_status']);
   assert.equal(cli(w, 'accept', {}).status, 2);
 });
@@ -390,7 +390,7 @@ test('retries: a repeated write is one record, and the same key with other conte
 // No provider exists; the control is that the sources hold nothing that can open a connection.
 test('provider fallback: no source file imports a network module or calls fetch', () => {
   const src = join(root, 'src');
-  for (const name of readdirSync(src)) {
+  for (const name of readdirSync(src, {recursive: true, encoding: 'utf8'}).filter(n => /\.(ts|txt)$/.test(n))) {
     assert.doesNotMatch(readFileSync(join(src, name), 'utf8'),
       /from 'node:(http|https|http2|net|tls|dgram|dns)'|\bfetch\(|\bWebSocket\b/, name);
   }

@@ -32,6 +32,8 @@ import { DatabaseSync } from 'node:sqlite';
 const spec = JSON.parse(process.env.CORTEX_CRASH_SPEC);
 const { Store } = await import(spec.store);
 const exec = DatabaseSync.prototype.exec;
+// Opened before the trap: opening may commit on its own (index rebuild); the kill belongs to the write.
+const store = new Store(spec.database);
 DatabaseSync.prototype.exec = function (sql) {
   if (sql.trim() === 'COMMIT') {
     const pending = {
@@ -46,7 +48,6 @@ DatabaseSync.prototype.exec = function (sql) {
   }
   return exec.call(this, sql);
 };
-const store = new Store(spec.database);
 const result = store.execute(spec.scope, spec.operation, spec.input);
 writeSync(1, JSON.stringify({completed: result}) + '\\n');
 `;

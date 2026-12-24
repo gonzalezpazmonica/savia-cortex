@@ -36,14 +36,19 @@ export function createSchema(db: DatabaseSync) {
   db.exec('CREATE TABLE IF NOT EXISTS namespaces (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE) STRICT');
 }
 
-function tableExists(db: DatabaseSync, name: string): boolean {
+export function tableExists(db: DatabaseSync, name: string): boolean {
   return db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?").get(name) !== undefined;
 }
 
-function namespaceId(db: DatabaseSync, namespace: string): number | undefined {
+export function namespaceId(db: DatabaseSync, namespace: string): number | undefined {
   if (!tableExists(db, 'namespaces')) return undefined;
   const row = db.prepare('SELECT id FROM namespaces WHERE name=?').get(namespace);
   return row === undefined ? undefined : Number(row.id);
+}
+
+export function ensureNamespace(db: DatabaseSync, namespace: string): number {
+  db.prepare('INSERT OR IGNORE INTO namespaces(name) VALUES(?)').run(namespace);
+  return namespaceId(db, namespace)!;
 }
 
 function tableName(id: number): string {
@@ -61,8 +66,7 @@ export function indexTable(db: DatabaseSync, namespace: string): string | undefi
 
 // Rebuild a namespace index from records. Must run inside the caller's write transaction.
 export function rebuild(db: DatabaseSync, namespace: string): number {
-  db.prepare('INSERT OR IGNORE INTO namespaces(name) VALUES(?)').run(namespace);
-  const table = tableName(namespaceId(db, namespace)!);
+  const table = tableName(ensureNamespace(db, namespace));
   db.exec(`DROP TABLE IF EXISTS ${table}`);
   db.exec(`CREATE VIRTUAL TABLE ${table} USING fts5(text, content='', contentless_delete=1, ${TOKENIZE})`);
   const result = db.prepare(`
