@@ -258,3 +258,21 @@ test('failed pairs short of three are recorded as failed, also when the cap stop
 test('the preregistration says when the run stops for failures', () => {
   assert.match(repoText(PREREGISTRATION), /tres pares seguidos/);
 });
+
+test('copies of one permit share the sessions already counted in the same --out', async t => {
+  const f = fixture(t);
+  const permit = f.permit({max_sessions: 2});
+  const copies = ['a', 'b'].map(name => join(f.dir, `${name}.json`));
+  for (const copy of copies) writeFileSync(copy, readFileSync(permit));
+  for (const path of [permit, ...copies]) await run([...f.base, '--permit', path, '--claude', f.fake]);
+  assert.equal(f.spawned(), 2);
+  assert.equal((await run([...f.base, '--permit', copies[0], '--claude', f.fake])).consumption.requests, 80);
+  // One run per --out at a time, whatever the permit is called.
+  writeFileSync(join(f.dir, 'out', 'run.lock'), '');
+  await assert.rejects(run([...f.base, '--permit', copies[1], '--claude', f.fake]), /EEXIST/);
+  assert.equal(existsSync(`${copies[1]}.lock`), false);
+});
+
+test('the preregistration says where the sessions are counted and what that does not stop', () => {
+  assert.match(repoText(PREREGISTRATION), /`<out>\/sessions\.used`/);
+});
