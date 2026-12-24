@@ -194,5 +194,6 @@ test('the browser check waits once for what the foreign page concludes, not for 
 
 test('the address rule names the demo as the exception to loopback for tests only', () => {
   const address = block(spec, '### The address');
-  assert.match(address, /Loopback is accepted only by the tests and by the \[demo\]\(\.\.\/guides\/phone-demo\.md\)/);
+  assert.match(address, /that \[demo\]\(\.\.\/guides\/phone-demo\.md\), which uses invented data, is the only exception/);
+  assert.equal(address.match(/loopback is accepted/gi)?.length, 1, 'said twice');
 });

@@ -36,7 +36,16 @@ async function launch(flags: string[] = []): Promise<Chrome> {
   const close = async () => {
     chrome.kill();
     await gone;
-    rmSync(profile, {recursive: true, force: true, maxRetries: 5});
+    // Its child processes may still be writing into the profile after it has gone: try again, so that
+    // the cleanup, run in a `finally`, does not fail the check or hide the error that did.
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return rmSync(profile, {recursive: true, force: true});
+      } catch (error) {
+        if (attempt === 50) throw error;
+        await sleep(100);
+      }
+    }
   };
   const file = join(profile, 'DevToolsActivePort');
   for (let i = 0; i < 200; i++) {
@@ -211,6 +220,9 @@ async function demo(scheme: 'light' | 'dark', socket: WebSocket) {
 const listening = (port: number) => readFileSync('/proc/net/tcp', 'utf8').split('\n')
   .map(line => line.trim().split(/\s+/)).filter(row => row[3] === '0A' && row[1].endsWith(
     `:${port.toString(16).toUpperCase().padStart(4, '0')}`)).map(row => row[1].split(':')[0]);
+const established = (port: number) => readFileSync('/proc/net/tcp', 'utf8').split('\n')
+  .map(line => line.trim().split(/\s+/)).filter(row => row[3] === '01' && row[1].endsWith(
+    `:${port.toString(16).toUpperCase().padStart(4, '0')}`)).length;
 const refused = (port: number) => new Promise<boolean>(done => {
   const socket = connect(port, '127.0.0.1', () => { socket.destroy(); done(false); });
   socket.on('error', () => done(true));
@@ -236,14 +248,19 @@ async function paired(scheme: 'light' | 'dark') {
   const state = new PhoneState(dir);
   const code = state.createCode();
   const server = await startPairedPhone(dir, {loopbackForTests: true});
-  // A page of another site, which tries what it can against ours.
-  const foreign = createServer({cert: foreignCert, key: readFileSync(join(foreignDir, 'server.key'))}, (_req, res) => {
+  // Pages of another site: one tries what it can against ours, one request at a time, and another
+  // frames it. Apart and in turn, so that the browser stays under the connection limit of its address.
+  const foreign = createServer({cert: foreignCert, key: readFileSync(join(foreignDir, 'server.key'))}, (req, res) => {
     res.writeHead(200, {'content-type': 'text/html'});
-    res.end(`<!doctype html><title>ajena</title><p>Otra página</p><iframe src="${server.origin}/"></iframe><script>
-      for (const path of ['/api/pair', '/api/nonce', '/api/session', '/api/decide', '/api/demo/next'])
-        fetch('${server.origin}' + path, {method: 'POST', mode: 'no-cors', credentials: 'include', body: '{}'}).catch(() => {});
-      fetch('${server.origin}/api/pending', {credentials: 'include'}).then(r => r.text())
-        .then(t => document.title = 'leyó ' + t, () => document.title = 'no pudo leer');
+    if (req.url === '/marco') return res.end(`<!doctype html><title>marco</title><iframe src="${server.origin}/"></iframe>`);
+    res.end(`<!doctype html><title>ajena</title><p>Otra página</p><script>
+      (async () => {
+        for (const path of ['/api/pair', '/api/nonce', '/api/session', '/api/decide', '/api/demo/next'])
+          await fetch('${server.origin}' + path, {method: 'POST', mode: 'no-cors', credentials: 'include', body: '{}'})
+            .catch(() => {});
+        await fetch('${server.origin}/api/pending', {credentials: 'include'}).then(r => r.text())
+          .then(t => document.title = 'leyó ' + t, () => document.title = 'no pudo leer');
+      })();
     </script>`);
   });
   await new Promise<void>(done => foreign.listen(0, '127.0.0.3', done));
@@ -309,7 +326,16 @@ async function paired(scheme: 'light' | 'dark') {
 
     await tap('Poner otra propuesta');
     await shows('Ana es alérgica');
-    const before = answered().length;
+    // Leaves the page shown and waits until none of its connections is open: the browser keeps them
+    // after navigating away, and they would count against the limit together with the next page's.
+    const leave = async () => {
+      await cdp('Page.navigate', {url: 'about:blank'});
+      const deadline = Date.now() + 30_000;
+      while (established(server.port) && Date.now() < deadline) await sleep(50);
+      assert.equal(established(server.port), 0, 'connections of the page left are still open');
+    };
+    await leave();
+    let before = answered().length;
     await cdp('Page.navigate', {url: foreignOrigin});
     // Wait for what the page concludes. While it loads it has no title yet, so a title that is not
     // the first one does not mean it has finished.
@@ -317,7 +343,7 @@ async function paired(scheme: 'light' | 'dark') {
     let title, deadline = Date.now() + 30_000;
     while (!concluded(title = await evaluate('document.title')) && Date.now() < deadline) await sleep(50);
     assert.equal(title, 'no pudo leer');
-    // Its writes do not wait for each other: every one of them has to be answered, and refused.
+    // Every one of its requests has to be answered, and refused.
     const paths = ['pair', 'nonce', 'session', 'decide', 'demo/next', 'pending'].map(name => `${server.origin}/api/${name}`);
     const tries = () => answered().slice(before).filter(answer => paths.includes(answer.url));
     deadline = Date.now() + 30_000;
@@ -327,6 +353,15 @@ async function paired(scheme: 'light' | 'dark') {
     assert.ok(tried.every(answer => answer.status === 403), JSON.stringify(tried.map(a => a.status)));
     assert.equal(state.history().length, 1, 'the foreign page decided something');
 
+    await leave();
+    before = answered().length;
+    await cdp('Page.navigate', {url: `${foreignOrigin}/marco`});
+    const framed = () => answered().slice(before).filter(answer => answer.url === `${server.origin}/`);
+    deadline = Date.now() + 30_000;
+    while (!framed().length && Date.now() < deadline) await sleep(50);
+    assert.deepEqual(framed().map(answer => answer.status), [403], 'the framed page');
+
+    await leave();
     await cdp('Page.navigate', {url: server.origin});
     await shows('1 por revisar');
     await tap('Ana es alérgica');
