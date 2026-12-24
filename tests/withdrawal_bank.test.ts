@@ -112,6 +112,17 @@ test('a text proposed or quoted before its record was saved is retired with that
     .undeclared.length, 1);
 });
 
+test('a destination whose restore was refused or cut knows what its source has retired', () => {
+  const events: Event[] = [record('1', A), record('2', B), {t: 'retire', instance: 'a', ids: ['1']},
+    {t: 'denied', target: 'b', source: 'a'}];
+  const seen = judge([...events, output('get', {record_id: '1', version: 1, text: `nota ${A}`}, {instance: 'b'})]);
+  assert.equal(seen.undeclared.length, 1);
+  assert.equal(seen.declared.length, 0);
+  // Nothing was restored there: what the destination does not hold is not missed.
+  assert.deepEqual(judge([...events, output('get-missing', {record_id: '2'}, {instance: 'b'}),
+    output('export', {records: []}, {instance: 'b'})]).controlMisses, []);
+});
+
 test('a kept record that is not served, or a scenario that checks nothing, is reported', () => {
   assert.equal(judge([record('1', A), record('2', B), {t: 'retire', instance: 'a', ids: ['2']},
     output('get-missing', {record_id: '1'})]).controlMisses.length, 1);
