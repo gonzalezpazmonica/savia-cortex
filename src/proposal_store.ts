@@ -492,14 +492,23 @@ export class ProposalStore {
     const row = this.transaction(() => {
       const found = this.find(wanted, owner);
       if (!found) throw new CortexError('NOT_FOUND');
-      // A clock earlier than the creation cannot say whether the proposal has expired. Its text is withheld
-      // and nothing is written. Only that much is seen: a clock set back to after the creation is not.
-      if (found.state === 'PENDING' && this.iso() < String(found.proposed_at)) {
-        throw new CortexError('UNAVAILABLE', 'CLOCK_BEHIND_PROPOSAL: the clock of this computer is earlier than the ' +
-          `creation of proposal ${String(found.id)}. Set the clock right and try again, or reject that proposal`);
-      }
+      const behind = this.clockBehind(found);
+      if (behind) throw behind;
       return found;
     });
+    return this.verified(row);
+  }
+
+  // A clock earlier than the creation cannot say whether the proposal has expired. Its text is withheld,
+  // it cannot be accepted and nothing is written. Only that much is seen: a clock set back to after the
+  // creation is not.
+  private clockBehind(row: Row): CortexError | undefined {
+    if (row.state !== 'PENDING' || this.iso() >= String(row.proposed_at)) return undefined;
+    return new CortexError('UNAVAILABLE', 'CLOCK_BEHIND_PROPOSAL: the clock of this computer is earlier than the ' +
+      `creation of proposal ${String(row.id)}. Set the clock right and try again, or reject that proposal`);
+  }
+
+  private verified(row: Row): ProposalView {
     const shown = view(row);
     // Acceptance binds to the hash (SC-008): a text that no longer matches it is not shown under it.
     if (shown.payload !== null && sha(shown.payload) !== shown.payload_hash) throw new CortexError('UNAVAILABLE');
@@ -507,8 +516,12 @@ export class ProposalStore {
   }
 
   // What the proposer may learn (SC-008 decision 4): never the text.
+  // It answers whatever the clock says: there is no text to withhold.
   status(id: string, owner: Scope): ProposalStatus {
-    const shown = this.show(id, owner);
+    const wanted = bounded(id, 128);
+    const found = this.transaction(() => this.find(wanted, owner));
+    if (!found) throw new CortexError('NOT_FOUND');
+    const shown = this.verified(found);
     const row = this.db.prepare('SELECT record_id, record_version FROM proposals WHERE id=?').get(shown.proposal_id)!;
     return {
       proposal_id: shown.proposal_id, state: shown.state,
@@ -538,7 +551,7 @@ export class ProposalStore {
     const wanted = bounded(id, 128);
     const seen = bounded(hash, 128);
     const scope = scopeFrom(owner);
-    const outcome = this.transaction((): AcceptOutcome | string => {
+    const outcome = this.transaction((): AcceptOutcome | CortexError | string => {
       const before = this.find(wanted, scope);
       if (!before) return 'NOT_FOUND';
       if (before.payload_hash !== seen) return 'HASH_MISMATCH';
@@ -551,6 +564,8 @@ export class ProposalStore {
       // The trigger keeps the payload from changing; this catches a file edited around it.
       const payload = JSON.parse(String(before.payload)) as Record<string, unknown>;
       if (sha(payload) !== seen) return 'HASH_MISMATCH';
+      const behind = this.clockBehind(before);
+      if (behind) return behind;
       if (options.identityExpired()) {
         this.failed(wanted, 'IDENTITY_EXPIRED');
         return done(false);
@@ -563,6 +578,8 @@ export class ProposalStore {
           // may have moved while this command waited for the lock.
           if (current !== mark) throw new CortexError('NAMESPACE_RESTORED');
           if (options.identityExpired()) throw new CortexError('IDENTITY_EXPIRED');
+          const late = this.clockBehind(before);
+          if (late) throw late;
           if (String(before.expires_at) <= this.iso()) throw new CortexError('PROPOSAL_EXPIRED');
         });
       } catch (error) {
@@ -576,6 +593,7 @@ export class ProposalStore {
       return done(false);
     });
     if (typeof outcome === 'string') throw new CortexError(outcome);
+    if (outcome instanceof CortexError) throw outcome;
     return outcome;
   }
 
