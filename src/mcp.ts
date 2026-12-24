@@ -132,8 +132,9 @@ async function main() {
   // malformed calls with an untyped InvalidParams that echoes the schema error.
   // Register on Protocol directly; results here are fixed shapes built by result().
   Protocol.prototype.setRequestHandler.call(server, cortexCallSchema, async ({params}: {params: Params}, extra: {signal: AbortSignal}) => {
-    // A proposal call with no call ahead of it starts at once: a disconnect that follows it still gets its
-    // answer (docs/contracts/mcp-v0-proposals.md). Every other call, and whatever follows, waits its turn.
+    // A proposal call with nothing ahead of it starts at once, so a disconnect that follows it does not drop
+    // it. Every other call, proposals included, waits its turn and is dropped without a reply if the client
+    // disconnects first (docs/contracts/mcp-v0-proposals.md).
     const ahead = pending > 0;
     const mine = nextTurn();
     if (ahead || !proposals?.serves(params?.name)) await mine;

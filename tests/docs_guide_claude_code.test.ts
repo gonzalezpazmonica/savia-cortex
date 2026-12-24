@@ -47,3 +47,10 @@ test('the examples show what the commands of the merged tree print', () => {
 test('the status example is the envelope the server answers', () => {
   assert.ok(guide.includes(JSON.stringify(envelope(STATUS))));
 });
+
+test('what the guide says the server cannot write is limited to the launch without proposals', () => {
+  for (const lead of ['**No writes through Claude Code.**', '**`UNKNOWN_TOOL`.**']) {
+    const line = guide.split('\n').find(text => text.startsWith(`- ${lead}`))!;
+    assert.match(line, /without `--proposals`/, lead);
+  }
+});

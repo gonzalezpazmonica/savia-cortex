@@ -348,7 +348,7 @@ A record with 1000 or more derived records cannot be retired in a batch. See [th
 
 ## What Cortex does not do yet
 
-- **No writes through Claude Code.** The MCP server only has `cortex_status`, `cortex_search` and `cortex_get`. Claude Code cannot add, withdraw or propose changes. Use the command-line tool.
+- **No writes through Claude Code.** Started as this guide shows, without `--proposals`, the MCP server only has `cortex_status`, `cortex_search` and `cortex_get`. Claude Code cannot add, withdraw or propose changes. Use the command-line tool.
 - **No relevance ranking.** Search returns matching records newest first, at most 50.
 - **No text in search results.** Hits point to records; `cortex_get` returns the text of one.
 - **No network service.** There is no HTTP server. Cortex only runs as a local process started by Claude Code.
@@ -388,7 +388,7 @@ In Claude Code:
   `{"error":"UNAVAILABLE"}` usually means the database does not exist yet or a path is wrong. Add an observation first (step 4) and use absolute paths. `{"error":"INVALID_INPUT"}` means `scope.json` is not valid. A warning that SQLite is an experimental feature is normal, and so is the line `{"event":"SHUTDOWN","store":"closed"}`. If that is all you see and the command ends, the server command works, and the problem is in the Claude Code settings.
 - **`/mcp` shows pending approval.** Approve the `.mcp.json` server when Claude Code asks, or restart Claude Code in the project.
 - **A tool call fails with invalid arguments (`INVALID_INPUT`).** `cortex_search` accepts only `query` (1 to 1,024 bytes) and `limit` (1 to 50), both required. `cortex_get` accepts only `record_id` (1 to 128 characters of `A-Z a-z 0-9 . _ : -`).
-- **`UNKNOWN_TOOL`.** Only `cortex_status`, `cortex_search` and `cortex_get` exist. Writes go through the command-line tool.
+- **`UNKNOWN_TOOL`.** With the server started as this guide shows, without `--proposals`, only `cortex_status`, `cortex_search` and `cortex_get` exist. Writes go through the command-line tool.
 - **`cortex_get` says `NOT_FOUND`.** No record with that id in your namespace. Copy the `record_id` from a search hit.
 - **A tool result says `UNAVAILABLE`.** The database could not be read. Check that the file still exists and that no other program has locked it for long.
 

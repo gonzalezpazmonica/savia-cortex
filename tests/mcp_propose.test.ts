@@ -574,6 +574,47 @@ test('disconnect right after a proposal call leaves it whole or absent, and a re
   assert.equal(rows(f.proposals).length, 1);
 });
 
+test('several queued proposals and end of input: the first is answered, the rest are dropped and can be sent again', {timeout: 60_000}, async t => {
+  const f = fixture(t);
+  const s = await server(t, f);
+  let stdout = '';
+  s.child.stdout.on('data', chunk => { stdout += chunk; });
+  const closed = once(s.child, 'close');
+  const lock = new DatabaseSync(f.proposals);
+  t.after(() => lock.close());
+  lock.exec('BEGIN EXCLUSIVE');
+  const frames = Array.from({length: 10}, (_, i) => JSON.stringify({jsonrpc: '2.0', id: 100 + i, method: 'tools/call',
+    params: {name: 'cortex_propose_observe', arguments: observe(`q${i}`)}}) + '\n').join('');
+  // One write within PIPE_BUF: the ten calls are queued together, behind the same lock.
+  assert.ok(Buffer.byteLength(frames) <= 4096);
+  s.child.stdin.end(frames);
+  const [code] = await closed;
+  assert.equal(code, 0, s.stderr());
+  const answers = stdout.split('\n').filter(Boolean).map(line => JSON.parse(line) as Json);
+  assert.deepEqual(answers.map(answer => answer.id), [100]);
+  assertDomain(answers[0]!, 'UNAVAILABLE');
+  lock.exec('ROLLBACK');
+  assert.equal(rows(f.proposals).length, 0);
+  const again = await server(t, f);
+  receiptOf(await again.call('cortex_propose_observe', observe('q9')));
+  assert.equal(rows(f.proposals).length, 1);
+});
+
+test('the proposal contract says what a disconnect does to queued proposals', () => {
+  const contract = readFileSync(join(root, 'docs/contracts/mcp-v0-proposals.md'), 'utf8');
+  assert.doesNotMatch(contract, /disconnect can then take longer/);
+  assert.match(contract, /queued[^\n]*dropped without a reply[^\n]*same idempotency key/i);
+  assert.match(contract, /nothing ahead of it starts at once/);
+});
+
+test('the S6 scope confirmation is not tied to one pull request and is not claimed', () => {
+  const read = (path: string) => readFileSync(join(root, path), 'utf8');
+  const status = read('docs/contracts/cycles.md').split('\n').find(line => line.startsWith('**Status: GRANTED'))!;
+  assert.doesNotMatch(status, /#8[89]\b/);
+  assert.match(status, /confirms that scope by merging the pull request that brings the slice into `main`/);
+  assert.doesNotMatch(read('docs/contracts/receipts/EC-04-acceptance-draft.md'), /S6, not granted/);
+});
+
 test('startup refuses a proposal path that is the main database or open to others, without touching either', {timeout: 90_000}, async t => {
   const f = fixture(t);
   const before = mainState(f);

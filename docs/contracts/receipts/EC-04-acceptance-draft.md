@@ -158,7 +158,7 @@ Every `sh` block of `docs/guides/local-claude-code.md` was run in order, in one 
   - `tests/mcp_real_client.test.ts`, several cases in the run at the highest load; 19 of 19 later.
   - Also in the highest-load runs: `tests/mcp_get.test.ts`, `tests/mcp_independent_client.test.ts` and other cases that start a server, and one restore deadline case. Some were cancelled by their timeout.
 - An independent review of an earlier commit of this branch, at a load of 67 to 85, also saw A6 fail alone 3 of 3 times and A5 of `tests/mcp_real_client.test.ts` time out at 60 s. Load is the likely cause, not a proven one: there was no control run on an idle host.
-- Replayed write (part of E2): not run, needs the write tools (S6, not granted).
+- Replayed write (part of E2): not run. It needs the write tools of slice S6 ([grant receipt](EC-04-S6-grant.md); scope as [EC-04](../cycles.md#ec-04--g2-mcp-stdio) states), which this run did not include.
 - Claude Code is a host client that needs a model and a network. EC-04 keeps such clients `NOT_TESTED` and outside its contract, so this run is additional information, not EC-04 evidence: no row of the Evidence table rests on it, and it does not replace the inspector. Whether to record it is the operator's call. Proposed row for SC-003 if accepted: Claude Code 2.1.354, protocol 2025-11-25, stdio, `LIMITED`: headless mode only, the calls above, no cancellation, no resources.
 - Not tried: the interactive `/mcp` screen, the approval question for `.mcp.json`, reconnecting to `restored.sqlite` from `/mcp`, cloning from GitHub.
 - Node.js 22.16.0, the `engines` floor, was not run.

@@ -47,4 +47,4 @@ The first two codes are JSON-RPC errors (-32602, `error.data` = `{"code": "<CODE
 - A proposal is not tied to one main database. A store reused with another database carries its proposals along.
 - A revoke proposal for an already withdrawn record at its current version (2) passes the advisory check, which compares the version only.
 - `cortex_status` still reports `reference-read-only`: the records are read-only for this process; the proposal store is not.
-- A call waiting for a locked proposal store or main database is not interrupted. Several queued behind the same lock wait one after another, so a disconnect can then take longer than the [declared deadline](mcp-v0.md#disconnect). The tests cover one waiting call.
+- A call waiting for a locked proposal store or main database is not interrupted. A proposal call with nothing ahead of it starts at once, so a disconnect that follows it does not drop it; every other call waits its turn. On a disconnect, proposal calls still queued are dropped without a reply and store nothing: send them again with the same idempotency key.
