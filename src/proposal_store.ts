@@ -339,7 +339,10 @@ export class ProposalStore {
     return this.transaction(() => {
       const row = this.db.prepare(`SELECT ${COLUMNS} FROM proposals WHERE id=?`).get(wanted);
       if (!row) throw new CortexError('NOT_FOUND');
-      return {...summary(row), payload: row.payload === null ? null : JSON.parse(String(row.payload))};
+      // Acceptance binds to the hash (SC-008): a text that no longer matches it is not shown under it.
+      const payload = row.payload === null ? null : JSON.parse(String(row.payload));
+      if (payload !== null && sha(payload) !== row.payload_hash) throw new CortexError('UNAVAILABLE');
+      return {...summary(row), payload};
     });
   }
 

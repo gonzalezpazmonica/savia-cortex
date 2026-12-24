@@ -11,7 +11,7 @@
 // removed by the next process that meets it. PID reuse by an unrelated live process would keep
 // such a lock alive until that process ends; the wait is bounded, so the effect is a typed
 // error, never a hang.
-import { type BigIntStats, closeSync, fstatSync, linkSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeSync } from 'node:fs';
+import { type BigIntStats, closeSync, fstatSync, linkSync, lstatSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeSync } from 'node:fs';
 import { CortexError } from './errors.ts';
 
 export const RESTORE_WAIT_MS = 10_000;
@@ -179,6 +179,15 @@ function ownerExists(lock: string): boolean {
   }
 }
 
+function occupied(path: string): boolean {
+  try {
+    lstatSync(path);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function busy(): CortexError {
   return new CortexError('RESTORE_IN_PROGRESS', 'a restore is in progress on this store; retry later');
 }
@@ -210,7 +219,9 @@ export function acquireRestoreLock(database: string, waitMs: number): RestoreLoc
       break;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
-      if (clearIfStale(lock)) continue;
+      // Retry at once only when the path is really free: a dangling link reads as absent but still
+      // makes the exclusive create fail, and it has to run into the deadline below.
+      if (clearIfStale(lock) && !occupied(lock)) continue;
       if (Date.now() >= deadline) throw busy();
       sleep(POLL_MS);
     }
