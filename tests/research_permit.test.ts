@@ -246,3 +246,29 @@ test('two copies of a permit at once: refused on the same --out, counted apart o
   await Promise.all([first, second]);
   assert.deepEqual([...at.locks, `${copy}.lock`, join(other, 'run.lock')].filter(existsSync), []);
 });
+
+// ---- inherited from the review of train G ----
+
+test('a count that is not finite, or a fraction of a token or of a request, is damage', t => {
+  const at = place(t);
+  for (const charge of ['C 1e999 1 0', 'C 1 1e999 0', 'C 1 1 1e999', 'C 10.5 1 0', 'C 10 1.5 0']) {
+    at.ledgers.forEach(file => writeFileSync(file, `S one\n${charge}\n`));
+    assert.throws(() => ledger(at.permit, at.out, grant()),
+      {message: `BLOCKED: damaged ledger ${at.ledgers[0]}, line 2`}, charge);
+  }
+});
+
+test('a report the ledger would not read back is charged as the whole share', t => {
+  const at = place(t);
+  const count = ledger(at.permit, at.out, grant());
+  try {
+    count.start('one'); count.charge({tokens: 10.5, requests: 1, cost: 0});
+    assert.deepEqual(count.spent(), {tokens: 50, requests: 2, cost: 1});
+  } finally { count.unlock(); }
+});
+
+test('the module and the preregistration say that a copy of the permit with another --out counts apart', () => {
+  const read = (path: string) => readFileSync(new URL(`../research/prototypes/${path}`, import.meta.url), 'utf8');
+  assert.ok(read('comun/permiso.ts').includes('a copy of the permit run with another `out` counts apart'));
+  assert.ok(read('confianza/PREREGISTRO.md').includes('una copia del permiso lanzada con otro `--out` cuenta aparte'));
+});
