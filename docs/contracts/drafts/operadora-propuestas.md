@@ -2,6 +2,8 @@
 
 **BORRADOR SIN FIRMAR. Nada de esto está concedido ni construido.** Hoy Cortex solo deja que un asistente lea.
 
+> **Actualización del 24 de diciembre de 2026.** La operadora aprobó la enmienda SC-008 A1 y las reglas de la #87 («Sí, aprobarlas»); ver el [recibo](../receipts/EC-04-S5b-S7-grant.md). Lo que sigue es el texto tal como se preguntó.
+
 ## Qué podrá hacer
 
 Un asistente conectado a Cortex podrá **proponer** guardar una nota o retirar una. La propuesta queda en una cola aparte. Tú la ves, y la aceptas o la rechazas con una orden en tu ordenador. Si no haces nada, caduca a los 7 días. El asistente puede preguntar en qué quedó.

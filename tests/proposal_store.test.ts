@@ -32,6 +32,8 @@ function clock(start = T0) {
 
 function open(box: ReturnType<typeof sandbox>, extra: Record<string, unknown> = {}) {
   const now = clock();
+  // SC-008 A1 (G6): a store is only created for a database that exists and has a restore mark.
+  if (!existsSync(box.main)) new Store(box.main).close();
   const store = new ProposalStore(box.proposals, {mainPath: box.main, now, ...extra});
   return {store, now};
 }
@@ -341,6 +343,8 @@ test('the withdrawal ledger of the main database is refused as a proposal path',
 
 test('the proposal file is created for the owner only, whatever the umask, and sidecars follow', () => {
   const box = sandbox();
+  // Created first: the mode of the main database and its ledger is not what this test is about.
+  new Store(box.main).close();
   const previous = process.umask(0o000);
   try {
     const {store} = open(box);
@@ -368,14 +372,18 @@ test('an existing proposal file open to group or others is refused, and one for 
   } finally { box.done(); }
 });
 
-test('opening the proposal store never opens or creates the main database', () => {
+test('the proposal store never writes or creates the main database, and needs it to be there (SC-008 A1)', () => {
   const box = sandbox();
   try {
+    assert.equal(code(() => new ProposalStore(box.proposals, {mainPath: box.main})), 'UNAVAILABLE');
+    assert.deepEqual(readdirSync(box.dir), [], 'neither file was created');
+    new Store(box.main).close();
+    const before = readFileSync(box.main);
     const {store} = open(box);
     store.create(alice, 'observe', observe());
     store.list();
     store.close();
-    assert.equal(existsSync(box.main), false);
+    assert.ok(readFileSync(box.main).equals(before));
   } finally { box.done(); }
 });
 
@@ -517,7 +525,8 @@ test('restore through the CLI invalidates the pending proposals of that namespac
     const after = open(box).store;
     assert.equal(after.show(mine.proposal_id).state, 'FAILED');
     assert.equal(after.show(mine.proposal_id).failure_code, 'NAMESPACE_RESTORED');
-    assert.equal(after.show(elsewhere.proposal_id).state, 'PENDING');
+    // SC-008 A1 (G6): restoring the bound database ends the queue of every namespace, wider than SC-008.
+    assert.equal(after.show(elsewhere.proposal_id).state, 'FAILED');
     after.close();
   } finally { box.done(); }
 });

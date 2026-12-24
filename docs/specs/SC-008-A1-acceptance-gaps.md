@@ -1,12 +1,12 @@
 # SC-008 annex A1 — What acceptance needs before it is built
 
-**Status:** PROPOSED. DRAFT, not approved by anyone. This annex amends nothing in force: [SC-008](SC-008-mcp-proposals.md) stays APPROVED as written until the operator approves this text. **Entry condition:** the operator grants the slices of the [EC-04 draft](../contracts/drafts/EC-04-S5-S7-draft.md), and asks for this amendment in the [decision page](../contracts/drafts/operadora-propuestas.md). Without it that grant cannot be given: it is an entry condition of the draft.
+**Status:** APPROVED (2026-12-24, operator, interactive question; [receipt](../contracts/receipts/EC-04-S5b-S7-grant.md)). It amends [SC-008](SC-008-mcp-proposals.md) as written below. **Implementation:** S5b and S7. The approval marks no acceptance criterion as met.
 
 ## Why
 
-The code of S5 and the text of SC-008 leave [gaps](../contracts/drafts/G2-proposal-gaps.md) that acceptance would inherit. Nothing below is implemented.
+The code of S5 and the text of SC-008 left [gaps](../contracts/drafts/G2-proposal-gaps.md) that acceptance would have inherited.
 
-## Proposed additional text
+## Additional text
 
 ### G1 Text of an accepted proposal
 

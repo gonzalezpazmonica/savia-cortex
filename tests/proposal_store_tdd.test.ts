@@ -4,6 +4,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync, statSync } from 'node
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ProposalStore } from '../src/proposal_store.ts';
+import { Store } from '../src/store.ts';
 
 // Independent coverage of the SC-008 proposal store, written by Codex (2026-12-23).
 
@@ -17,7 +18,8 @@ function fixture(t: { after: (fn: () => void) => void }) {
   const dir = mkdtempSync(join(tmpdir(), 'cortex-proposals-'));
   t.after(() => rmSync(dir, {recursive: true, force: true}));
   const mainPath = join(dir, 'main.sqlite');
-  writeFileSync(mainPath, 'base principal ficticia');
+  // SC-008 A1 (G6): the store needs a real main database with its restore mark.
+  new Store(mainPath).close();
   return {dir, mainPath, proposalPath: join(dir, 'proposals.sqlite')};
 }
 

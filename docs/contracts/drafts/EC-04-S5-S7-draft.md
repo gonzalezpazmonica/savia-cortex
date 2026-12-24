@@ -2,6 +2,8 @@
 
 > **This is a draft. It grants nothing.** No slice, budget or effect is authorized by this file. It becomes a grant only if the operator decides it by interactive question and the decision is recorded in a receipt under `docs/contracts/receipts/`.
 
+> **Update 2026-12-24.** The operator approved SC-008 annex A1 and the rules of PR #87; what that records is in the [grant receipt](../receipts/EC-04-S5b-S7-grant.md). The text below is the draft as it was asked.
+
 **Decision record:** none. **Signed by:** nobody. **Would revise:** [EC-04](../cycles.md#ec-04--g2-mcp-stdio), granted on 2026-12-08 for the read side only.
 
 ## State before this draft

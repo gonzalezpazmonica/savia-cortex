@@ -57,8 +57,8 @@ test('revocation by expires_at needs a server restart, and the draft says so (r1
 
 test('the operator is asked for the SC-008 amendment that the draft requires, with its text (r1 P1-2)', () => {
   const annex = read('docs/specs/SC-008-A1-acceptance-gaps.md');
-  assert.match(annex, /\*\*Status:\*\* PROPOSED\./);
-  assert.match(annex, /This annex amends nothing in force/);
+  assert.match(annex, /\*\*Status:\*\* APPROVED \(2026-12-24/);
+  assert.match(annex, /EC-04-S5b-S7-grant\.md/);
   for (const gap of ['G1', 'G2', 'G4', 'G5', 'G6']) assert.match(annex, new RegExp(`^### ${gap} `, 'm'), gap);
   const ask = row(read('docs/contracts/drafts/operadora-propuestas.md'), '| 7 |');
   assert.match(ask, /SC-008/);
@@ -102,7 +102,8 @@ test('G4 and G10 describe the code as it is (r1 P2-5)', () => {
   assert.match(read('src/identity.ts').split('\n')[33], /^export function isExpired/);
   assert.match(row(gaps, '| G4 |'), /`src\/identity\.ts:34-36`/);
   const g10 = row(gaps, '| G10 |');
-  assert.match(read('src/proposal_store.ts').split('\n')[310], /list\(filter: \{namespace\?/);
+  // The row cites lines of the commit it names; here only the claim is checked against the code.
+  assert.match(read('src/proposal_store.ts'), /list\(filter: \{namespace\?/);
   assert.match(g10, /`list` filters by namespace only when asked/);
   assert.match(g10, /`show` and `reject` have no filter/);
 });
@@ -157,7 +158,8 @@ test('a restore into the same empty base is caught without the variable (r2 P2-2
   delete env.CORTEX_PROPOSALS_DB;
   execFileSync(process.execPath, ['--disable-warning=ExperimentalWarning', '--experimental-strip-types',
     'src/cli.ts', 'restore', scopeFile, database], {cwd: root, env, input: JSON.stringify(bundle)});
-  assert.equal(proposals.show(proposal_id).state, 'PENDING', 'the code today leaves it pending');
+  assert.equal(proposals.show(proposal_id).state, 'FAILED', 'the gap G7 described is closed by the restore mark');
+  assert.equal(proposals.show(proposal_id).failure_code, 'NAMESPACE_RESTORED');
 
   const gap = row(read('docs/contracts/drafts/G2-proposal-gaps.md'), '| G7 |');
   assert.match(gap, /same empty database/);
