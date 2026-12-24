@@ -439,12 +439,31 @@ export class Store {
     `).all(JSON.stringify(proposals)).map(row => [String(row.request_key), JSON.parse(String(row.response)) as Receipt]);
   }
 
+  // SC-014 rule 5, for the local acceptance command only: the withdrawn records that held this text, and
+  // when (null when this database does not say). Fails closed without the key, as a write would.
+  withdrawnBefore(namespace: string, text: string): Array<{record_id: string; withdrawn_at: string | null}> {
+    this.marks = undefined;
+    const when = this.db.prepare('SELECT withdrawn_at FROM records WHERE namespace=? AND id=?');
+    return this.matching(namespace, text).map(id => {
+      const at = when.get(namespace, id)?.withdrawn_at;
+      return {record_id: id, withdrawn_at: typeof at === 'string' ? at : null};
+    });
+  }
+
+  // The express answers recorded in this database (SC-014 rule 4).
+  answers(namespace: string): Array<{record_id: string; withdrawn_id: string; operation: string; answer: string; recorded_at: string}> {
+    return this.db.prepare(`SELECT record_id, withdrawn_id, operation, answer, recorded_at FROM withdrawal_overrides
+      WHERE namespace=? ORDER BY rowid`).all(namespace) as ReturnType<Store['answers']>;
+  }
+
   // Applies an accepted proposal once. `check` runs inside the write transaction, before the change and only
   // when it has not been applied yet: what it throws leaves the database as it was.
-  acceptProposal(scope: Scope, proposalId: string, payload: Record<string, unknown>, check: (mark: string | undefined) => void) {
+  acceptProposal(scope: Scope, proposalId: string, payload: Record<string, unknown>, check: (mark: string | undefined) => void,
+                 despite: string[] = []) {
     const provenance = object(payload.provenance);
     const change = payload.operation === 'observe' ?
-      this.observeItem(scope, observeFields({...provenance, text: payload.text, idempotency_key: proposalId}))[4] :
+      this.observeItem(scope, observeFields({...provenance, text: payload.text, idempotency_key: proposalId,
+        ...(despite.length > 0 ? {despite_withdrawal: despite} : {})}), 'accept')[4] :
       this.revokeItem(scope, revokeFields({...payload, idempotency_key: proposalId}),
         () => this.settleDerived(scope.namespace))[4];
     return this.write(scope, 'accept', proposalId, payload, () => { check(this.restoreMark()); return change(); });

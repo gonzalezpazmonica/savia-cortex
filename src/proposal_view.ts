@@ -51,6 +51,14 @@ const EXPLANATIONS: Record<string, string> = {
 };
 
 export function explain(code: string, detail?: string): string {
+  if (code === 'WITHDRAWN_BEFORE') {
+    return 'Ese texto ya se retiró antes. No se ha hecho nada y la propuesta sigue pendiente. Míralo con «proposals show»: ' +
+      'si aun así quieres guardarlo, copia la línea para decir que sí que aparece allí.';
+  }
+  if (detail?.startsWith('WITHDRAWAL_KEY_')) {
+    return 'No se ha podido comprobar si ese texto se retiró antes: falta la clave de retiradas o no sirve. No se ha perdido ' +
+      'nada y la propuesta sigue pendiente. Recupera el fichero withdrawal.key y repite la orden.';
+  }
   if (detail?.startsWith('CLOCK_BEHIND_PROPOSAL')) {
     return 'El reloj de este equipo va por detrás de la propuesta. No se ha hecho nada: pon la hora bien o rechaza la propuesta.';
   }
@@ -97,7 +105,8 @@ type Payload = {
 };
 export type Commands = {accept: string; reject: string};
 
-export function describe(view: ProposalView, target: (id: unknown) => Target | undefined) {
+export function describe(view: ProposalView, target: (id: unknown) => Target | undefined,
+                         withdrawn: Array<{record_id: string; withdrawn_at: string | null}> = [], checkProblem?: string) {
   const payload = (view.payload ?? {}) as Payload;
   const pending = view.state === 'PENDING';
   const revoke = view.operation === 'revoke';
@@ -147,6 +156,8 @@ export function describe(view: ProposalView, target: (id: unknown) => Target | u
     text: shown.text, reason: shown.reason, record_source_ref: shown.record_source_ref,
     target_changed: changed, dependents, hidden_characters: escaped,
     effects: pending ? effects : null,
+    withdrawn_before: withdrawn,
+    ...(checkProblem === undefined ? {} : {withdrawn_check_problem: checkProblem}),
   };
 
   const text = (commands: Commands, screen?: number) => {
@@ -178,6 +189,18 @@ export function describe(view: ProposalView, target: (id: unknown) => Target | u
     if (escaped > 0) {
       out.push('', `Atención: hay ${escaped} carácter(es) invisibles o que cambian el orden de lectura.`,
         '  Se muestran escritos como \\u{…}. Si no sabes por qué están, rechaza la propuesta.');
+    }
+    if (pending && withdrawn.length > 0) {
+      out.push('', 'Atención: este mismo texto se retiró antes.');
+      for (const entry of withdrawn) {
+        out.push(`  El recuerdo ${visible(entry.record_id, true).shown} se retiró` +
+          (entry.withdrawn_at === null ? ' (no consta cuándo).' : ` el ${when(entry.withdrawn_at)}.`));
+      }
+      out.push('  Si dices que sí, volverá a aparecer al buscar. La línea para decir que sí lo indica con --despite-withdrawal.');
+    }
+    if (pending && checkProblem !== undefined) {
+      out.push('', 'No se ha podido comprobar si este texto se retiró antes (falta la clave de retiradas o no sirve).',
+        '  Mientras siga así, decir que sí fallará sin cambiar nada.');
     }
     if (pending) {
       out.push('', `Si dices que SÍ: ${effects.if_accepted}`, `Si dices que NO: ${effects.if_rejected}`,

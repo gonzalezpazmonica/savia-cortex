@@ -542,7 +542,8 @@ export class ProposalStore {
   // this store is held from the receipt lookup to the final state, the write to the main database
   // included, so nothing else can end the proposal in between (G15). The change is applied with the
   // principal and namespace of the proposal (G5), which `owner` must equal (G4).
-  accept(id: string, hash: string, owner: Scope, options: {main: Store; identityExpired: () => boolean}): AcceptOutcome {
+  accept(id: string, hash: string, owner: Scope,
+         options: {main: Store; identityExpired: () => boolean; despite?: string[]}): AcceptOutcome {
     const wanted = bounded(id, 128);
     const seen = bounded(hash, 128);
     const scope = scopeFrom(owner);
@@ -574,7 +575,7 @@ export class ProposalStore {
           if (current !== mark) throw new CortexError('NAMESPACE_RESTORED');
           if (options.identityExpired()) throw new CortexError('IDENTITY_EXPIRED');
           if (String(before.expires_at) <= this.iso()) throw new CortexError('PROPOSAL_EXPIRED');
-        });
+        }, options.despite);
       } catch (error) {
         if (!(error instanceof CortexError)) throw error;
         if (error.code === 'PROPOSAL_EXPIRED') this.expire();
