@@ -276,3 +276,16 @@ test('copies of one permit share the sessions already counted in the same --out'
 test('the preregistration says where the sessions are counted and what that does not stop', () => {
   assert.match(repoText(PREREGISTRATION), /`<out>\/sessions\.used`/);
 });
+
+test('a reply that does not end in the JSON asked for is a failure', () => {
+  const json = '{"answered":true,"documents":["a.md"]}';
+  assert.equal(parseFinal(`${json}\nBut I am not sure.`, '/c'), undefined);
+  assert.equal(parseFinal(`${json} trailing`, '/c'), undefined);
+  // Blank lines and the mark that closes a code block are not text after it.
+  assert.deepEqual(parseFinal(`Here:\n\`\`\`json\n${json}\n\`\`\`\n\n`, '/c'), {answered: true, documents: ['a.md']});
+});
+
+test('the preregistration says what counts as the end of a reply and what stops the harness', () => {
+  assert.match(repoText(PREREGISTRATION), /última línea/);
+  assert.match(repoText(PREREGISTRATION), /antes de listar sus herramientas/);
+});
