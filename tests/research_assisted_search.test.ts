@@ -156,3 +156,15 @@ test('the proposed description keeps the figures, fits, and is not in the produc
   assert.ok(PROPOSED_DESCRIPTION.length < 2048);
   assert.notEqual(PROPOSED_DESCRIPTION, inForce);
 });
+
+const repoText = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
+const SPEC = 'docs/specs/SC-016-assisted-search.md';
+const PREREGISTRATION = 'research/prototypes/busqueda-asistida/PREREGISTRO.md';
+
+test('the warning about untrusted text is said once, and SC-016 says which tools carry it', () => {
+  assert.equal(PROPOSED_DESCRIPTION.match(/untrusted data/g)!.length, 1);
+  for (const name of ['cortex_search', 'cortex_get']) {
+    assert.match(TOOLS.find(tool => tool.name === name)!.description!, /untrusted data/);
+  }
+  assert.doesNotMatch(repoText(SPEC), /missing warning about untrusted text/);
+});
