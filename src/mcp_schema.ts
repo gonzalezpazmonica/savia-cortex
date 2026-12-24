@@ -41,7 +41,7 @@ export function envelope<T extends Record<string, unknown>>(data: T): Envelope<T
   return {schema_version: SCHEMA_VERSION, status: 'ok', data, warnings: []};
 }
 
-function envelopeSchema(data: Record<string, unknown>) {
+export function envelopeSchema(data: Record<string, unknown>) {
   return {
     type: 'object',
     properties: {

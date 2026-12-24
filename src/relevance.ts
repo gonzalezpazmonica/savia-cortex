@@ -185,13 +185,25 @@ export function add(db: DatabaseSync, table: string, rowid: number | bigint, id:
   db.prepare(`INSERT INTO ${table}(rowid, title, body, record_id) VALUES(?,?,?,?)`).run(rowid, title, body, id);
 }
 
+// With `secure-delete`, taking one row out costs far more than putting one in: about twenty times,
+// measured with texts of 64 KiB. Past one row to drop for every this many that stay, the index is
+// built again, which also leaves it as if the others had never been inserted.
+const REBUILD_PAST = 16;
+
 // Drops from the index every record the visibility rule hides. Visibility only shrinks (a
 // version never goes back and claim references are only added), so this and `add` are enough.
 export function purge(db: DatabaseSync, namespace: string) {
   const table = indexTable(db, namespace)!;
   const rule = claims.hiddenRow(db);
-  db.prepare(`DELETE FROM ${table} WHERE rowid IN (SELECT rowid FROM records WHERE namespace=? AND ${rule.sql})`)
-    .run(namespace, ...rule.bind(namespace));
+  const indexed = db.prepare(`SELECT 1 FROM ${table} WHERE rowid=?`);
+  const drop = db.prepare(`SELECT rowid AS key FROM records WHERE namespace=? AND ${rule.sql}`)
+    .all(namespace, ...rule.bind(namespace)).map(row => Number(row.key)).filter(key => indexed.get(key) !== undefined);
+  if (drop.length === 0) return;
+  const stay = db.prepare(`SELECT count(*) AS n FROM records WHERE namespace=? AND text IS NOT NULL AND NOT ${rule.sql}`)
+    .get(namespace, ...rule.bind(namespace));
+  if (drop.length * REBUILD_PAST > Number(stay!.n)) return rebuild(db, namespace);
+  const remove = db.prepare(`DELETE FROM ${table} WHERE rowid=?`);
+  for (const key of drop) remove.run(key);
 }
 
 // Must run inside the caller's write transaction.

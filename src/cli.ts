@@ -1,8 +1,9 @@
+import { BatchError, parseBatch, runBatch } from './batch.ts';
 import { isExpired, loadIdentity } from './identity.ts';
 import { ProposalStore } from './proposal_store.ts';
 import { CortexError, MAX_BUNDLE_BYTES, Store } from './store.ts';
 
-const operations = ['observe', 'search', 'find', 'revoke', 'export', 'restore'] as const;
+const operations = ['observe', 'search', 'find', 'revoke', 'export', 'restore', 'batch'] as const;
 
 async function readInput() {
   const chunks: Buffer[] = [];
@@ -30,7 +31,7 @@ async function main() {
   const [operation, configPath, databasePath] = args;
   const command = operations.find(value => value === operation);
   if (args.length !== 3 || !command || !configPath || !databasePath) {
-    process.stderr.write('Usage: cortex <observe|search|find|revoke|export|restore> <scope.json> <database>\n');
+    process.stderr.write('Usage: cortex <observe|search|find|revoke|export|restore|batch> <scope.json> <database>\n');
     process.exitCode = 2;
     return;
   }
@@ -38,6 +39,8 @@ async function main() {
   if (isExpired(identity)) throw new CortexError('IDENTITY_EXPIRED');
   const {scope} = identity;
   const input = await readInput();
+  // SC-010: every shape and input limit of a batch is checked before the database is opened.
+  const batch = command === 'batch' ? parseBatch(input) : undefined;
   // SC-008: a restore invalidates the pending proposals of the namespace. The proposal store is
   // only touched when the operator names it, and it is opened before the main database so that
   // a path that is the main database is refused before anything is created.
@@ -47,7 +50,8 @@ async function main() {
     const store = new Store(databasePath, false, undefined, undefined,
       {exclusive: command === 'restore', restoreWaitMs: restoreWaitFromEnv()});
     try {
-      process.stdout.write(JSON.stringify(store.execute(scope, command, input)) + '\n');
+      const reply = command === 'batch' ? runBatch(store, scope, batch!) : store.execute(scope, command, input);
+      process.stdout.write(JSON.stringify(reply) + '\n');
     } finally {
       store.close();
     }
@@ -64,7 +68,9 @@ main().catch(error => {
   const code = error instanceof CortexError ? error.code :
     error instanceof SyntaxError || error instanceof TypeError ? 'INVALID_INPUT' : 'UNAVAILABLE';
   const detail = error instanceof CortexError ? error.detail : undefined;
-  process.stderr.write(JSON.stringify(detail === undefined ? {error: code} : {error: code, detail}) + '\n');
+  // SC-010: which item of a batch failed, or which limit; never its text or its key.
+  const context = error instanceof BatchError ? error.context : {};
+  process.stderr.write(JSON.stringify({error: code, ...(detail === undefined ? {} : {detail}), ...context}) + '\n');
   // Opt-in: the original cause is otherwise lost behind the generic code, which made an
   // intermittent CI failure undiagnosable. Never on by default.
   if (process.env.CORTEX_DIAGNOSE === '1' && code === 'UNAVAILABLE') {

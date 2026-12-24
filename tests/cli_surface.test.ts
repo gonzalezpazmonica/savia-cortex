@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
-const USAGE = 'Usage: cortex <observe|search|find|revoke|export|restore> <scope.json> <database>\n';
+const USAGE = 'Usage: cortex <observe|search|find|revoke|export|restore|batch> <scope.json> <database>\n';
 const MARKER = 'SYNTHETIC-MARKER-7f3c';
 const EIGHT_MIB = 8 * 1024 * 1024;
 
