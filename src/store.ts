@@ -1064,7 +1064,8 @@ export class Store {
   private hiddenByLedger(namespace: string): Set<string> {
     this.checkDamage(false);
     const ids = (entries: Entry[]) => entries.filter(entry => entry.namespace === namespace).map(entry => entry.id);
-    // The ledgers first, the note after: a line of an unfinished write is then always covered by it.
+    // The ledgers first, the note after: a line of a write still unfinished is then covered by it. A write
+    // that finished in between is seen by asking for the live records again once the note has been read.
     const read = this.ledgerPaths().map(file => {
       try {
         return existsSync(file) ? this.readLedger(file, false) : [];
@@ -1087,8 +1088,10 @@ export class Store {
         catch { return []; }
       }));
       live = live.filter(id => named.has(id));
-      if (live.length === 0) return new Set();
     }
+    // Inside a transaction no other write can commit, so this answers as before.
+    live = liveAmong(new Set(live));
+    if (live.length === 0) return new Set();
     const derived = claims.hasClaims(this.db) ? claims.derivedFromWithdrawn(this.db, namespace) : new Set<string>();
     const hidden = new Set(live.filter(id => !derived.has(id)));
     if (hidden.size > 0 && !this.warnedByLedger) {
