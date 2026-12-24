@@ -50,3 +50,9 @@ test('a block already returned has one defined behaviour (r1 P2-4)', () => {
   assert.match(c3, /second block of a record whose partner is already returned/);
   assert.match(c3, /no block twice/);
 });
+
+test('M-2 cannot be decided by a handful of questions (r1 P2-5)', () => {
+  const rule = line('M-1 and M-2 must hold in one run');
+  assert.match(rule, /at least 30 questions where `find` returns the accepted record in the first five/);
+  assert.match(rule, /with fewer, the run decides nothing/);
+});
