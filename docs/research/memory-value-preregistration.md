@@ -86,7 +86,16 @@ Tras un «cambiar» se corrige **una** vez y se repite con la semilla de repetic
 
 **Expectativa, no resultado:** aciertos casi empatados y más turnos en Cortex, porque hoy necesita una llamada por nota. El ejecutor de pega usa 6 turnos de media con Cortex y 2 con búsqueda. Lo probable es la regla 7 u 8.
 
-**Potencia** con 96 pares (McNemar exacto, `scripts/power_v01.ts`), si la ganancia real es de +10 puntos: 0,93 con un 10 % de pares discordantes, 0,67 con un 15 %, 0,53 con un 20 %. Con +15 puntos y 20 % de discordancia, 0,92. Una ventaja pequeña puede quedar sin detectar.
+**Potencia** con 96 pares (cálculo exacto, `scripts/power_v01.ts`). La regla 6 exige p ≤ 0,05 **y** una diferencia observada de al menos 10 puntos, así que su potencia no es la de McNemar:
+
+| Ganancia real (puntos) | Pares discordantes | Solo McNemar | Regla 6, la que decide |
+|---|---|---|---|
+| +10 | 10 % | 0,93 | 0,50 |
+| +10 | 15 % | 0,67 | 0,50 |
+| +10 | 20 % | 0,52 | 0,48 |
+| +15 | 20 % | 0,92 | 0,88 |
+
+La regla 5 es simétrica: con una pérdida real de ese tamaño se cumple con la misma probabilidad. Con una mejora real de justo 10 puntos, «Mantener» sale más o menos una de cada dos veces, y más pares no lo arreglan: la diferencia observada queda por encima de 10 solo la mitad de las veces ([análisis de potencia](v0.1-power-analysis.md), lectura estricta). Una ventaja de ese tamaño puede quedar sin detectar.
 
 ## 6. Coste y tiempo
 
@@ -138,7 +147,7 @@ La calibración solo sirve para arreglar el cableado y medir el coste. No se cam
 | ID | Decisión | Recomendación |
 |---|---|---|
 | M1 | ¿Se aprueban brazos, tareas y medidas? | Sí |
-| M2 | ¿Se aprueban los umbrales de la sección 5 (10 y 30 puntos, 5 %, 1,5 veces)? Son propuestas sin base empírica, salvo el 10 del protocolo | Sí, o cambiarlos antes de ejecutar |
+| M2 | ¿Se aprueban los umbrales de la sección 5 (10 y 30 puntos, 5 %, 1,5 veces)? Son propuestas sin base empírica, salvo el 10 del protocolo. Con las reglas 5 y 6 tal como están, una diferencia real de 10 puntos se detecta solo una de cada dos veces (sección 5) | Sí, sabiendo eso, o cambiarlos antes de ejecutar |
 | M3 | ¿Modelo y topes? | `claude-sonnet-5-6`, 0,20 USD por llamada |
 | M4 | ¿Calibración primero (tope 5 USD)? | Sí; el holdout se decide con su coste medido delante |
 | M5 | ¿Ejecutar antes de que `cortex_search` devuelva texto? | Sí: mide el Cortex de hoy, y la semilla de repetición queda para el cambio |
