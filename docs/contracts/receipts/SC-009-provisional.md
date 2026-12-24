@@ -19,6 +19,7 @@ This receipt records a decision. It is **not a signed acceptance**. It was writt
 
 - **SC-009 is still not accepted.** `find` [failed its acceptance exam](../../research/sc009-exam.md) on 2026-12-24.
 - Thresholds do not change.
+- The wait of a reader for a lock, raised from 3 s to 5 s so that B12 passes, departs from D3 of [SC-010](../../specs/SC-010-batch-load.md). It was not part of this decision and is pending the operator's confirmation.
 - No new exam set is used now: it is reserved for the next version of `find`. Acceptance still needs it.
 - No roadmap or compatibility status changes, and this receipt merges nothing.
 
