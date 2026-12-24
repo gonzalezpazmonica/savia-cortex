@@ -9,6 +9,9 @@
 // - `relevance_synced` holds the namespaces whose index is in step with the canonical tables.
 //   Triggers on `records` and `claim_refs` remove the mark on every change, whoever writes,
 //   including an older version of Cortex. Only the maintaining code puts it back.
+// - Edits of the index table itself leave no such mark: `faithful` compares its rows with the
+//   records before `find` answers. Triggers on FTS5 shadow tables could do it for free, but a
+//   connection in defensive mode then rejects the whole schema as malformed.
 import { readFileSync } from 'node:fs';
 import type { DatabaseSync } from 'node:sqlite';
 import * as claims from './claims.ts';
@@ -23,6 +26,7 @@ export const RULES = {
   floorOneUpTo: 3,   // with this many terms or fewer one is enough; with more:
   floorMin: 2,       // max(floorMin, ceil(n / floorDivisor)) distinct terms
   floorDivisor: 3,
+  floorOwn: 2,       // of those, how many the section itself must hold (the rest, its document)
   titleWeight: 4,
   bodyWeight: 1,
   maxTerms: 16,
@@ -66,11 +70,13 @@ export function requiredMatches(count: number): number {
 export type Matched = {term: string; fields: Array<'title' | 'body'>};
 
 // Which searched terms each indexed row holds, and where.
-export function matches(db: DatabaseSync, table: string, searched: string[]): Map<number, Matched[]> {
+export function matches(db: DatabaseSync, table: string, searched: string[],
+  inTime: () => void = () => {}): Map<number, Matched[]> {
   const found = new Map<number, Matched[]>();
   const select = db.prepare(`SELECT rowid AS key FROM ${table} WHERE ${table} MATCH ?`);
   for (const term of searched) {
     for (const field of ['title', 'body'] as const) {
+      inTime();
       for (const row of select.all(`${field} : ${expression(term)}`)) {
         const key = Number(row.key);
         const list = found.get(key) ?? [];
@@ -81,6 +87,21 @@ export function matches(db: DatabaseSync, table: string, searched: string[]): Ma
     }
   }
   return found;
+}
+
+// The rows that pass the relevance floor (rule 4). A row needs `floorOwn` searched terms of its own
+// (or `required`, when that is fewer) and `required` distinct ones among all the rows of its
+// document, the rows with the same `source_ref`. The index holds visible records only.
+export function aboveFloor(found: Map<number, Matched[]>, documents: Map<number, string>,
+  required: number): Map<number, Matched[]> {
+  const held = new Map<string, Set<string>>();
+  for (const [key, list] of found) {
+    const terms = held.get(documents.get(key)!) ?? new Set<string>();
+    for (const {term} of list) terms.add(term);
+    held.set(documents.get(key)!, terms);
+  }
+  const own = Math.min(RULES.floorOwn, required);
+  return new Map([...found].filter(([key, list]) => list.length >= own && held.get(documents.get(key)!)!.size >= required));
 }
 
 export function fields(sourceRef: string, text: string): {title: string; body: string} {
@@ -120,6 +141,29 @@ export function syncedTable(db: DatabaseSync, namespace: string): string | undef
   if (!schemaReady(db)) return undefined;
   if (!db.prepare('SELECT 1 FROM relevance_synced WHERE namespace=?').get(namespace)) return undefined;
   return indexTable(db, namespace);
+}
+
+// Whether the index holds exactly the visible records of the namespace, each with the words derived
+// from it. Both sides are walked in rowid order, so nothing is held in memory.
+export function faithful(db: DatabaseSync, table: string, namespace: string, inTime: () => void): boolean {
+  const rule = claims.hiddenRow(db);
+  const records = db.prepare(`SELECT rowid AS key, id, source_ref, text FROM records
+    WHERE namespace=? AND text IS NOT NULL AND NOT ${rule.sql} ORDER BY rowid`).iterate(namespace, ...rule.bind(namespace));
+  const rows = db.prepare(`SELECT rowid AS key, title, body, record_id FROM ${table} ORDER BY rowid`).iterate();
+  try {
+    for (;;) {
+      inTime();
+      const record = records.next();
+      const row = rows.next();
+      if (record.done || row.done) return record.done === row.done;
+      const {title, body} = fields(String(record.value.source_ref), String(record.value.text));
+      if (row.value.key !== record.value.key || row.value.record_id !== record.value.id ||
+          row.value.title !== title || row.value.body !== body) return false;
+    }
+  } finally {
+    records.return?.();
+    rows.return?.();
+  }
 }
 
 export function markSynced(db: DatabaseSync, namespace: string) {

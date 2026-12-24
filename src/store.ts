@@ -178,6 +178,8 @@ export type StoreOptions = {
 export class Store {
   private readonly db: DatabaseSync;
   private readonly readOnly: boolean;
+  // Per namespace, the data_version at which its relevance index was last compared with the records.
+  private readonly compared = new Map<string, number>();
   private readonly path: string;
   private readonly waitMs: number;
   private readonly pause?: () => void;
@@ -596,22 +598,45 @@ export class Store {
     if (!this.readOnly && !relevance.syncedTable(this.db, namespace)) {
       this.transaction(() => relevance.ensure(this.db, namespace));
     }
+    let answer = this.findInReadSnapshot(namespace, words, limit, inTime, budget?.workCap);
+    // The index does not match the records: a writable store rebuilds it, a reader cannot answer.
+    if (answer === undefined && !this.readOnly) {
+      this.transaction(() => relevance.rebuild(this.db, namespace));
+      answer = this.findInReadSnapshot(namespace, words, limit, inTime, budget?.workCap);
+    }
+    if (answer === undefined) throw new CortexError('UNAVAILABLE');
+    inTime();
+    return answer;
+  }
+
+  private findInReadSnapshot(namespace: string, words: {searched: string[]; ignored: string[]}, limit: number,
+    inTime: () => void, workCap?: number) {
     this.db.exec('BEGIN');
     try {
-      const answer = this.findInSnapshot(namespace, words, limit, inTime, budget?.workCap);
-      inTime();
-      return answer;
+      return this.findInSnapshot(namespace, words, limit, inTime, workCap);
     } finally {
       this.db.exec('COMMIT');
     }
   }
 
+  // Compared once per state of the file: `data_version` moves with every commit of another
+  // connection, and this connection writes the index only together with the records.
+  private indexMatches(table: string, namespace: string, inTime: () => void): boolean {
+    const version = Number(this.db.prepare('PRAGMA data_version').get()!.data_version);
+    if (this.compared.get(namespace) === version) return true;
+    if (!relevance.faithful(this.db, table, namespace, inTime)) return false;
+    this.compared.set(namespace, version);
+    return true;
+  }
+
+  // Undefined when the index does not match the records.
   private findInSnapshot(namespace: string, words: {searched: string[]; ignored: string[]}, limit: number,
     inTime: () => void, workCap?: number) {
     const table = relevance.syncedTable(this.db, namespace);
     if (!table && this.db.prepare('SELECT 1 FROM records WHERE namespace=? LIMIT 1').get(namespace)) {
       throw new CortexError('UNAVAILABLE');
     }
+    if (table && !this.indexMatches(table, namespace, inTime)) return undefined;
     const required = relevance.requiredMatches(words.searched.length);
     const answer = (hits: Array<Record<string, unknown>>) => ({
       outcome: words.searched.length === 0 ? 'no_searchable_terms' : hits.length > 0 ? 'matches' : 'nothing_relevant',
@@ -627,9 +652,13 @@ export class Store {
       if (Number(examined?.n) > workCap) throw new CortexError('WORK_CAP_EXCEEDED');
       inTime();
     }
-    const matched = relevance.matches(this.db, table, words.searched);
+    const matched = relevance.matches(this.db, table, words.searched, inTime);
     inTime();
-    const relevant = new Map([...matched].filter(([, terms]) => terms.length >= required));
+    const documents = new Map(this.db.prepare(`SELECT rowid AS key, source_ref FROM records
+      WHERE rowid IN (SELECT rowid FROM ${table} WHERE ${table} MATCH ?)`).all(anyTerm)
+      .map(row => [Number(row.key), String(row.source_ref)]));
+    const relevant = relevance.aboveFloor(matched, documents, required);
+    inTime();
     if (relevant.size === 0) return answer([]);
     const rule = claims.hiddenRow(this.db);
     const {titleWeight, bodyWeight} = relevance.RULES;
@@ -644,6 +673,7 @@ export class Store {
     `).iterate(anyTerm, ...rule.bind(namespace), namespace);
     const hits: Array<Record<string, unknown>> = [];
     for (const {key, indexed_id, hidden, ...hit} of ranked) {
+      inTime();
       const terms = relevant.get(Number(key));
       if (!terms) continue;
       // Every hit is the canonical row of what was indexed, and visible: otherwise the index diverged.
