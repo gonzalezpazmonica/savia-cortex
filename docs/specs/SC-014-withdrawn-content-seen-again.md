@@ -1,6 +1,6 @@
 # SC-014 — Withdrawn content that comes back
 
-**Status:** PROPOSED (2026-12-24). Nothing here is approved, implemented or scheduled. · **Depends on:** SC-006, [SC-007 A5](SC-007-A5-withdrawal-manifest-restore.md), [SC-008](SC-008-mcp-proposals.md), [SC-010](SC-010-batch-load.md)
+**Status:** APPROVED (2026-12-24, interactive question; [receipt](../contracts/receipts/SC-014-approval.md)), with the recommended option of each of the five decisions. The approval is not evidence that any criterion is met; what is built is under [Implementation](#implementation). · **Depends on:** SC-006, [SC-007 A5](SC-007-A5-withdrawal-manifest-restore.md), [SC-008](SC-008-mcp-proposals.md), [SC-010](SC-010-batch-load.md)
 
 ## Problem
 
@@ -117,3 +117,7 @@ Each is one day with tests and review.
 3. **Old database.** (a) The ledger hides at read time — recommended. (b) Keep it as a documented limit: use `export` and `restore`.
 4. **Old proposal store.** (a) Record outcomes in the main database, with the acceptance work — recommended. (b) Documented limit.
 5. **Old ledger and watermark.** (a) Keep it as a documented limit and tell operators to keep the latest watermark apart from their backups — recommended. (b) Specify a watermark log that Cortex writes.
+
+## Implementation
+
+Nothing yet.
