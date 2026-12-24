@@ -14,15 +14,15 @@ States: **covered** (every case tried holds), **partial** (some hold, or the con
 
 | Threat | Result today | State |
 |---|---|---|
-| Note text that gives orders to the assistant | The text is returned as data; no MCP tool decides or writes records. The read tools do not say that record text is untrusted (pending). Nothing can stop a client from obeying what it reads | partial |
+| Note text that gives orders to the assistant | The text is returned as data; no MCP tool decides or writes records. `cortex_search` and `cortex_get` say that record text is untrusted data. That is a hint to the client: nothing can stop a client from obeying what it reads | partial |
 | Mass proposals to hide a bad one | The pending quota holds and the first proposal stays listed. There is no review command yet, so what the operator would see is untested | partial |
 | Proposal that imitates an approved one | A look-alike gets another hash; a reused key with other content is refused; a stored text that no longer matches its hash is not shown (fixed). Acceptance is not built, so nothing is ever approved | partial |
-| Files open to others | New files are owner-only and an open proposal store is refused. An existing main database open to others is used (pending) | partial |
-| Files changed by links | Linked proposal store refused. A linked withdrawal ledger is no longer written through, and a dangling restore-lock link no longer blocks `restore` for ever (both fixed). Links elsewhere in the path of the main database are followed | partial |
-| Base or queue truncated half way | Cut in half, both fail with a typed error; a ledger cut mid-line stops the next withdrawal. A database emptied to zero bytes is served as new (pending) | partial |
+| Files open to others | New files are owner-only and an open proposal store is refused. A main database that anyone, or a group other than the caller's own, can write is refused. Write access of the caller's own group, the directory and the ledgers are not checked. A disk that cannot express owner-only permissions is now refused | partial |
+| Files changed by links | Linked proposal store refused. A withdrawal ledger that is a symbolic or hard link is not written through, and a dangling restore-lock link no longer blocks `restore` for ever. A linked mirror is not written; the CLI then warns `WITHDRAWAL_MIRROR_NOT_WRITTEN` and the withdrawal still applies, without its second copy. Links elsewhere in the path of the main database are followed | partial |
+| Base or queue truncated half way | Cut in half, both fail with a typed error; a ledger cut mid-line stops the next withdrawal. An empty database file beside its ledger is refused, except by `restore`. A database file that is missing is started anew, and one emptied without a ledger beside it is served as new | partial |
 | Two processes at once | Competing revocations apply once; a repeated key leaves one record. Restore locking and batches have their own tests | covered |
-| Old copy put in its place | An old ledger is completed again, and `restore` has the watermark gate of SC-007 A5. An old database or proposal store swapped in by file copy is accepted (both pending) | open |
-| Clock set back | Withdrawals do not depend on the clock; a marked expiry stays. An identity seen as expired is valid again under an earlier clock, and a proposal is still pending under a clock earlier than its creation (both pending) | partial |
+| Old copy put in its place | An old ledger is completed again, and `restore` has the watermark gate of SC-007 A5. An old database or proposal store put back by file copy is accepted (both pending) | open |
+| Clock set back | Withdrawals do not depend on the clock; a marked expiry stays. An identity seen as expired stays expired within one process, which matters for the MCP server; each CLI command is a new process and trusts the clock. A proposal is still pending under a clock earlier than its creation (pending) | partial |
 | Cross-namespace disclosure | Another namespace finds, reads and exports nothing. No summaries, reranking or caches exist | covered |
 | Revoked content reappears | Not through search, `get`, export or a rebuilt index. See the old-copy row | partial |
 | Forged identity, approval, provenance or version | A caller cannot choose namespace, id or version. Provenance is what the client claims; bundles are hashed, not signed | partial |
@@ -31,8 +31,25 @@ States: **covered** (every case tried holds), **partial** (some hold, or the con
 | Traversal, symlinks, SSRF, deserialization, archives | An edited bundle is refused and writes nothing; see the two link rows. Paths given by the operator are trusted; there is no URL fetch | partial |
 | Logs or receipts expose text | An error carries no text, key or path; receipts are covered by `tests/threat_coverage.test.ts` | covered |
 | Evaluator manipulation promotes a candidate | There is no evaluator and no promotion, so there is nothing to defend yet | open |
-| Resource exhaustion | Oversized input is refused and the quotas hold. Ended proposals keep their metadata for ever and count against the store ceiling | partial |
+| Resource exhaustion | Oversized input is refused before a database is created and the quotas hold. Ended proposals keep their metadata for ever and count against the store ceiling | partial |
 
 ## Decisions left to the operator
 
-Each pending case needs a change of contract or of behavior that this work does not decide: how record text is labelled for clients, whether a database open to others is refused, how an empty or older store is told apart from the right one, and what Cortex does with a clock it cannot trust.
+Three cases stay pending. None has a small change in `src/` that keeps the approved specs.
+
+| Pending case | Why it is not closed here | What is left for one person on their own computer | Decision needed |
+|---|---|---|---|
+| Old database put back | Reads would have to obey the ledger too. [SC-007 A5](../specs/SC-007-A5-withdrawal-manifest-restore.md) uses it for `restore` only, and a ledger line can outlive a withdrawal that failed to commit, so applying it to records could erase text nobody withdrew | Putting back an older copy of the database file, by hand or with a backup or sync tool, makes text withdrawn since then searchable again, also over MCP. Use `export` and `restore` to move or recover data | Whether the ledger also hides records at read time, as an amendment of SC-007 A5 |
+| Old proposal store put back | The store has nothing outside itself to compare with | A proposal already decided can show up as pending again. There is no acceptance command yet | Where a decision is recorded outside the proposal store. Belongs with the acceptance work of [SC-008](../specs/SC-008-mcp-proposals.md) |
+| Proposal under a clock earlier than its creation | SC-008 ends a proposal only after `expires_at`. Ending it on an earlier clock needs a new rule, and would erase its text after a passing clock error | A proposal can stay pending longer than its lifetime | Whether such a proposal is ended, or shown in some other way, as an amendment of SC-008 |
+
+No cycle contract in [cycles.md](../contracts/cycles.md) covers the threat tests or the changes they led to: there is no cycle or gate receipt, and nothing here claims G3.
+
+## For the acceptance command
+
+To be met by `proposals list`, `show`, `accept` and `reject` when they are built. None of this is built here.
+
+- `list` must check the namespace and the principal of each proposal against the scope file, and so must the other three commands. The payload hash covers neither, so the values stored in a row are not proof of them.
+- The hash does not cover `proposed_at` or `expires_at` either. Refusing to accept a proposal whose `proposed_at` is later than the clock, and leaving it pending, needs no new state.
+- A refusal of the main database (`DATABASE_OPEN_TO_OTHERS`, `DATABASE_EMPTIED`, `WITHDRAWAL_LEDGER_LINKED`) can be fixed by the operator: the proposal should stay pending, not end as `FAILED`.
+- A command that withdraws should print the `WITHDRAWAL_MIRROR_NOT_WRITTEN` warning as `src/cli.ts` does.
