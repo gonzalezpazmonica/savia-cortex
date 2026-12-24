@@ -293,6 +293,15 @@ test('both arms get the same instructions but for the memory, and a denied memor
     /set-up denies/);
   assert.equal(readEvents(events([{tool_name: 'Read', tool_input: {file_path: '/etc/x'}}]), 'files', '/n').final, 'x');
   assert.throws(() => readEvents(events([]), 'cortex', '/n'), /tools of the cortex session/);
+  // Grep and Glob name the folder in `path` (Glob, at times, only in an absolute pattern).
+  for (const [tool_name, tool_input] of [['Grep', {pattern: 'x', path: '/etc'}], ['Glob', {pattern: '*', path: '/home'}],
+    ['Glob', {pattern: '/home/**/*.md'}]] as const) {
+    assert.equal(readEvents(events([{tool_name, tool_input}]), 'files', '/n').final, 'x', JSON.stringify(tool_input));
+  }
+  // Inside the notes, or with no path at all, it is the set-up that denies.
+  for (const tool_input of [{pattern: 'x', path: '/n'}, {pattern: 'x', path: 'sub'}, {pattern: '/etc'}]) {
+    assert.throws(() => readEvents(events([{tool_name: 'Grep', tool_input}]), 'files', '/n'), /set-up denies/);
+  }
 });
 
 test('the delete tool removes notes and nothing outside the folder', t => {
