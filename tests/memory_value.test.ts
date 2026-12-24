@@ -262,3 +262,14 @@ test('running out of time is a failure of the arm: scored with its duration, nev
   await assert.rejects(claudeRunner({model: 'm', caseUsd: 0.2, bin: hanging(t, false), timeoutMs: 1500})(task, null),
     /no init/);
 });
+
+test('report refuses to score a run under another commit, or a model run with local changes', async t => {
+  const out = scratch(t);
+  const argv = ['report', '--set', 'calibracion', '--out', out];
+  const header = {set: 'calibracion', runner: 'claude', commit: 'aaa', tasksSha256: plan('calibracion').tasksSha256};
+  writeFileSync(join(out, 'run.json'), JSON.stringify(header));
+  const at = (head: string, status: string) => (...args: string[]) => args[0] === 'status' ? status : head;
+  await assert.rejects(main(argv, at('bbb', '')), /commit aaa/);
+  await assert.rejects(main(argv, at('aaa', ' M scripts/memory_value_score.ts')), /clean worktree/);
+  assert.equal((await main(argv, at('aaa', '')) as {complete: boolean}).complete, false);
+});
