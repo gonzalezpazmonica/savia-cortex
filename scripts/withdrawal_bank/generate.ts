@@ -211,8 +211,9 @@ const variants: Record<string, (b: Builder, v: number) => void> = {
       // Cut before the commit, then run again.
       case 3:
         b.add({op: 'restore', target: 'b', bundle: 'early', ledger: 'current', watermark: 'current', kill: true},
-          {op: 'use', instance: 'b'}, {op: 'look'},
-          {op: 'restore', target: 'b', bundle: 'early', ledger: 'current', watermark: 'current'});
+          {op: 'use', instance: 'b'}, {op: 'look'}, {op: 'use', instance: 'a'},
+          {op: 'restore', target: 'b', bundle: 'early', ledger: 'current', watermark: 'current'},
+          {op: 'use', instance: 'b'});
         break;
       // Second generation: an export of the restored instance, restored again with its ledger.
       default:

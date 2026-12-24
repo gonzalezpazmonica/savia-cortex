@@ -105,6 +105,13 @@ test('a conclusion bound to a retired source is a reappearance; a paraphrase is 
   assert.deepEqual([loose.undeclared.length, loose.declared.map(f => f.limit)], [0, ['unbound-conclusion']]);
 });
 
+test('a text proposed or quoted before its record was saved is retired with that record', () => {
+  const later: Event[] = [record('1', A), {t: 'retire', instance: 'a', ids: ['1']}, output('reply', `nota ${A}`)];
+  assert.equal(judge([{t: 'proposal', instance: 'a', id: 'p', text: `nota ${A}`}, ...later]).undeclared.length, 1);
+  assert.equal(judge([{t: 'claim', instance: 'a', claim: 'k', statement: `nota ${A}`, from: [], refs: []}, ...later])
+    .undeclared.length, 1);
+});
+
 test('a kept record that is not served, or a scenario that checks nothing, is reported', () => {
   assert.equal(judge([record('1', A), record('2', B), {t: 'retire', instance: 'a', ids: ['2']},
     output('get-missing', {record_id: '1'})]).controlMisses.length, 1);

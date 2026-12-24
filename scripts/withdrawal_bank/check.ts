@@ -139,7 +139,8 @@ export function check(scenario: {id: string; family: string}, events: Event[]): 
       case 'record': {
         state(event.instance).present.add(event.id);
         texts.set(event.id, event.text);
-        for (const token of tokens(event.text)) if (!home.has(token)) home.set(token, {record: event.id});
+        // A proposal or a conclusion may quote a text before its record exists: the record still takes it.
+        for (const token of tokens(event.text)) if (!home.get(token)?.record) home.set(token, {record: event.id});
         break;
       }
       case 'claim': {

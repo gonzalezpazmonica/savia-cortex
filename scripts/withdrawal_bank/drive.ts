@@ -24,6 +24,10 @@ type Dict = Record<string, any>;
 type Instance = {
   name: string; db: string; proposals: string; store?: any; queue?: any;
   ids: Set<string>; claims: Set<string>; proposalIds: Set<string>; live?: Client;
+  // Clients whose server was launched with the proposal store, and so offer its status tool.
+  proposing: WeakSet<Client>;
+  // Left with a malformed ledger by a restore that was refused: its export has to refuse too.
+  damaged?: boolean;
 };
 type Snapshot = {bundle: Dict; ledger: string; watermark: string; ids: Set<string>; instance: string};
 export type Source = {root: string; Store: any; ProposalStore: any};
@@ -60,7 +64,7 @@ export async function drive(source: Source, scenario: Scenario, dir: string): Pr
     let found = instances.get(name);
     if (!found) {
       found = {name, db: join(dir, `${name}.db`), proposals: join(dir, `${name}.queue.db`),
-        ids: new Set(), claims: new Set(), proposalIds: new Set()};
+        ids: new Set(), claims: new Set(), proposalIds: new Set(), proposing: new WeakSet()};
       instances.set(name, found);
     }
     return found;
@@ -113,6 +117,7 @@ export async function drive(source: Source, scenario: Scenario, dir: string): Pr
       env: process.env as Record<string, string>, stderr: 'pipe'});
     transport.stderr!.on('data', chunk => out('reply', String(chunk), {}, at));
     await client.connect(transport, {timeout: CLI_TIMEOUT_MS});
+    if (proposing.length) at.proposing.add(client);
     return client;
   }
 
@@ -136,7 +141,7 @@ export async function drive(source: Source, scenario: Scenario, dir: string): Pr
       if (!result.isError) read('mcp-search', result, {query});
       else wrong(`cortex_search: ${result.content[0]?.text}`);
     }
-    if (existsSync(at.proposals)) {
+    if (at.proposing.has(client)) {
       for (const id of at.proposalIds) out('mcp-reply', await call('cortex_proposal_status', {proposal_id: id}), {}, at);
     }
   }
@@ -151,7 +156,12 @@ export async function drive(source: Source, scenario: Scenario, dir: string): Pr
       }
     }
     for (const query of [...tokens, 'nota']) out('search', read('search', {query, limit: 50}), {query}, at);
-    try { out('export', read('export', {}), {}, at); } catch (error) { wrong(`export: ${code(error)}`); }
+    const refusal = (detail: unknown) => at.damaged && String(detail).includes('WITHDRAWAL_LEDGER_UNREADABLE');
+    try { out('export', read('export', {}), {}, at); } catch (error) {
+      const detail = (error as {detail?: string}).detail;
+      if (refusal(detail)) out('reply', detail, {}, at);
+      else wrong(`export: ${code(error)}`);
+    }
     for (const claim of at.claims) {
       for (const view of ['status', 'context', 'explanation', 'citations']) {
         try { out(`claim-${view}`, read('claim_view', {claim_id: claim, view}), {claim}, at); } catch (error) {
@@ -168,7 +178,7 @@ export async function drive(source: Source, scenario: Scenario, dir: string): Pr
     }
     const exported = await command('export', {}, {}, at);
     if (exported.status === 0) out('cli-export', exported.reply, {}, at);
-    else wrong(`cli export: ${exported.stderr}`);
+    else if (!refusal(exported.stderr)) wrong(`cli export: ${exported.stderr}`);
     if (existsSync(at.proposals)) {
       const listed = await cli(['proposals', 'list', scopeFile, at.db, at.proposals, '--all', '--json'], undefined, {}, at);
       if (listed.status === 0) out('cli-proposals', listed.reply, {}, at);
@@ -329,6 +339,7 @@ export async function drive(source: Source, scenario: Scenario, dir: string): Pr
         if (next.lostBase) target.claims.clear();
         if (next.kill) { killed(run, 'restore'); return; }
         if (next.refused) {
+          target.damaged = next.damage === 'bad-line';
           if (run.status === 0) wrong('a restore that had to be refused was applied');
           else return;
         } else if (run.status !== 0) { wrong(`restore: ${run.stderr}`); return; }
