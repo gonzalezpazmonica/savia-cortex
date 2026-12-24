@@ -201,7 +201,12 @@ function showSummary() {
   if (badYes.length >= 2) reasons.push("se aprobaron " + badYes.length + " cosas erróneas");
   if (median !== null && median > 20) reasons.push("la mediana pasó de 20 segundos");
   if (half) reasons.push("la lista se dejó a medias");
-  const verdict = reasons.length ? "La idea NO supera la prueba: " + reasons.join("; ") + "." : "La idea supera esta prueba.";
+  const outcome = reasons.length ? "La idea NO supera la prueba: " + reasons.join("; ") + "." : "No se refuta con estos umbrales.";
+  const verdict = [
+    state.attempt > 1 ? "Intento no válido: solo cuenta el primero." : "",
+    outcome,
+    goodNo.length ? "Aviso: hay " + goodNo.length + " cosas correctas rechazadas. Si son muchas, esto no debe presentarse como apoyo a la hipótesis." : ""
+  ].filter(Boolean).join(" ");
   const text = [
     "Resumen de la maqueta «Cosas por recordar»",
     "Intento: " + state.attempt,

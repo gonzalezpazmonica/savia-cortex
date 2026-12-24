@@ -47,7 +47,7 @@ Las otras 24 son correctas según la fuente que se muestra. Varias también camb
 
 ## Se informa, pero no decide
 
-Correctas rechazadas, aciertos, deshacer, paradas y salidas de la página. **Aviso:** con los umbrales de la hoja de ruta, decir «no» a todo, o hacerlo deprisa sin leer, no refuta la apuesta. Si las correctas rechazadas son muchas, el resultado no debe presentarse como apoyo a la hipótesis. No se ha fijado cuántas son muchas.
+Correctas rechazadas, aciertos, deshacer, paradas y salidas de la página. **Aviso:** con los umbrales de la hoja de ruta, decir «no» a todo, o hacerlo deprisa sin leer, no refuta la apuesta. Si las correctas rechazadas son muchas, el resultado no debe presentarse como apoyo a la hipótesis. No se ha fijado cuántas son muchas. El resumen nunca dice que la idea supera la prueba, solo que no se refuta; junto al veredicto avisa si hay correctas rechazadas y marca como no válido cualquier intento posterior al primero.
 
 ## Límites
 
