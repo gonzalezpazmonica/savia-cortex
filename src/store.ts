@@ -288,6 +288,8 @@ export type StoreOptions = {
   pauseWhileLocked?: () => void;
   // SC-014 rule 6: the operator states by name that this command does not check for withdrawn text.
   skipWithdrawalCheck?: boolean;
+  // SC-014: the records a `restore` keeps although their text was withdrawn under another identifier.
+  keep?: string[];
   // Test seam (SC-014 criterion 10): a ledger file is being parsed.
   onLedgerParse?: (file: string) => void;
   // Test seams of the SC-007 A1 slice. `afterWithdrawalRecorded` runs between the committed
@@ -1304,6 +1306,30 @@ export class Store {
     return exportLimit(Number(row.n));
   }
 
+  // SC-014 on `restore`: a record that would come back with a text withdrawn under another identifier, one
+  // that neither the ledger nor the manifest names, stops the restore unless the operator keeps it by name.
+  private checkRestored(namespace: string, records: RecordRow[]) {
+    const keep = new Set(this.options.keep);
+    const stopped: string[] = [];
+    let skipped = false;
+    for (const record of records) {
+      if (this.options.skipWithdrawalCheck) {
+        skipped ||= this.checkWithdrawn(namespace, record.text!, []).length > 0;
+        continue;
+      }
+      const found = this.matching(namespace, record.text!);
+      if (found.length === 0) continue;
+      if (!keep.has(record.id)) stopped.push(record.id);
+      else this.recordAnswer(namespace, record.id, 'restore', found.map(id => [id, 'kept']));
+    }
+    if (skipped) this.recordAnswer(namespace, '', 'restore', [['', 'check_skipped']]);
+    if (stopped.length > 0) {
+      throw new WithdrawnBefore(stopped, 'records of this bundle hold a text that was withdrawn under another ' +
+        'identifier. Nothing was restored and nothing was deleted. To keep them, run restore again adding ' +
+        '--keep <record_id> for each one in record_ids');
+    }
+  }
+
   private restoreLocked(namespace: string, records: RecordRow[], named: Set<string>, carried: string | undefined) {
     return this.transaction(() => {
       if (this.db.prepare('SELECT 1 FROM records LIMIT 1').get() ||
@@ -1312,6 +1338,7 @@ export class Store {
       }
       const withdrawn = this.gate(namespace, carried);
       for (const id of named) withdrawn.add(id);
+      this.checkRestored(namespace, records.filter(record => record.version === 1 && !withdrawn.has(record.id)));
       const now = new Date().toISOString();
       for (const record of records) {
         this.insert(namespace, record.version === 1 && withdrawn.has(record.id) ?

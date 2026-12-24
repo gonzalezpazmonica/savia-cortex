@@ -40,6 +40,19 @@ function warnBackup(store: Store, scope: {principal: string; namespace: string})
   }
 }
 
+// SC-014: the named options of the commands that store text. Skipping the check is for one command; `--keep`
+// answers a `restore` that stopped. Undefined for anything else.
+function answerFlags(command: string | undefined, flags: string[]) {
+  const keep: string[] = [];
+  let skip = false;
+  for (let i = 0; i < flags.length; i++) {
+    if (flags[i] === '--skip-withdrawal-check' && !skip && ['observe', 'batch', 'restore'].includes(command!)) skip = true;
+    else if (flags[i] === '--keep' && command === 'restore' && flags[i + 1]) keep.push(flags[++i]);
+    else return undefined;
+  }
+  return {skipWithdrawalCheck: skip, keep};
+}
+
 async function main() {
   process.umask(0o077);
   const args = process.argv.slice(2);
@@ -47,10 +60,8 @@ async function main() {
   if (args[0] === 'proposals') return runProposals(args.slice(1));
   const [operation, configPath, databasePath, ...flags] = args;
   const command = operations.find(value => value === operation);
-  // SC-014 rule 6: skipping the check is a named option of the commands that store text.
-  const skip = flags.length === 1 && flags[0] === '--skip-withdrawal-check' &&
-    (command === 'observe' || command === 'batch' || command === 'restore');
-  if (!command || !configPath || !databasePath || (flags.length > 0 && !skip)) {
+  const answers = answerFlags(command, flags);
+  if (!command || !configPath || !databasePath || !answers) {
     process.stderr.write('Usage: cortex <observe|search|revoke|export|restore|batch|status> <scope.json> <database>\n');
     process.exitCode = 2;
     return;
@@ -74,7 +85,7 @@ async function main() {
   try {
     // status only reads, and must not create a database that is not there.
     const store = new Store(databasePath, command === 'status', undefined, undefined,
-      {exclusive: command === 'restore', restoreWaitMs: restoreWaitFromEnv(), skipWithdrawalCheck: skip});
+      {exclusive: command === 'restore', restoreWaitMs: restoreWaitFromEnv(), ...answers});
     try {
       const reply = command === 'batch' ? runBatch(store, scope, batch!) : store.execute(scope, command, input);
       process.stdout.write(JSON.stringify(reply) + '\n');
