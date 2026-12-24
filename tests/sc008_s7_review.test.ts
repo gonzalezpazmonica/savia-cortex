@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { describe, describeList } from '../src/proposal_view.ts';
 import { observeInput, proposalsFixture, revokeInput, scope, type Json } from './support/proposals.ts';
 
 // Findings of the independent review r1 of S7.
@@ -44,4 +45,16 @@ test('P2-1: the record and the reason of a revocation, and the list preview, kee
   assertMargined(f.cli('show', [receipt.proposal_id]).stdout, ['OLD', 'REC', 'WHY', 'Si dices que SI:']);
   f.propose('observe', observeInput('wide', '字'.repeat(80)));
   assertMargined(f.cli('list').stdout, ['WHY', '字']);
+});
+
+test('P2-1: a terminal narrower than the usual width gets narrower lines', t => {
+  const f = proposalsFixture(t);
+  const receipt = f.propose('observe', observeInput('n', padded('TXT')));
+  const view = f.shown(receipt.proposal_id);
+  for (const output of [describe(view, () => undefined).text({accept: 'si', reject: 'no'}, 40), describeList([view], () => 'ver', 40)]) {
+    for (const line of output.split('\n').filter(line => /TXT|Si dices que SI:/.test(line))) {
+      assert.match(line, /^  \| /);
+      assert.ok(columns(line) <= 40, line);
+    }
+  }
 });
