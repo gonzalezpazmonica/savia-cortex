@@ -4,7 +4,7 @@
 
 ## What was measured
 
-[`tests/fixtures/sc009-development.json`](../../tests/fixtures/sc009-development.json): 43 questions (31 with an accepted document, 12 without), 21 in Spanish over a synthetic manual of 20 notes and 22 in English over the sections of `docs/` at commit `764d3ed`, without SC-009; 375 records together. Each question is sent verbatim with `limit` 5. Reproduce with `node --experimental-strip-types scripts/sc009_dev.ts --detail` (Node.js 22.23.2 here).
+[`tests/fixtures/sc009-development.json`](../../tests/fixtures/sc009-development.json): 43 questions (31 with an accepted document, 12 without), 21 in Spanish over a synthetic manual of 20 notes and 22 in English over the sections of `docs/` at commit `7e6a247` (on `main`; the measurement was first run at `764d3ed`, whose `docs/` differ only in SC-009, and gives the same table), without SC-009; 375 records together. Each question is sent verbatim with `limit` 5. Reproduce with `node --experimental-strip-types scripts/sc009_dev.ts --detail` (Node.js 22.23.2 here).
 
 E1, E3 and E4 are computed as the exam measures of the same name; `search` is the literal operation on the same questions.
 

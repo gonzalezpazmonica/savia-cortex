@@ -1,6 +1,6 @@
 {
   "note": "Development questions of SC-009, written by the implementer to tune rules 2, 4 and 5. They are not acceptance evidence and are not the exam. Spanish questions use the synthetic manual below; English questions use the sections of docs/ at the revision named in corpus_revision, without SC-009.",
-  "corpus_revision": "764d3ed",
+  "corpus_revision": "7e6a247d3a5b57888e70b92380ef3aec2d46a361",
   "sections": [
     ["huerto/riego.md", "Riego del huerto\nLos bancales se riegan al amanecer los lunes y los viernes. En julio y agosto se añade un riego el miércoles."],
     ["huerto/compost.md", "Compostera\nLos restos de poda se trituran antes de echarlos. No se admiten cítricos ni restos cocinados."],

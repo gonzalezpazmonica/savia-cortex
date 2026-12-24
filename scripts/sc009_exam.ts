@@ -3,10 +3,12 @@
 //
 //   node --experimental-strip-types scripts/sc009_exam.ts --corpus-repo <savia checkout> --out <results.json>
 //
-// It refuses to run unless the question file has the registered hash and src/ is the frozen commit.
+// It refuses to run unless the question file has the registered hash and src/ has the content of the
+// frozen commit. That is checked by the git tree hash of src/, computed from the files: a squash
+// merge keeps the content and loses the commit.
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -14,6 +16,7 @@ import { Store } from '../src/store.ts';
 
 export const REGISTERED = {
   implementation: '555f19ab2a4f849643863f15eeb4bd23b7527711',
+  implementation_tree: 'f541ec1f9c45db6b3e1360f5ff4efc27fccff2b1', // git rev-parse <implementation>:src
   corpus_revision: '8538419c619947798e235ac90d9343aa93c9749e',
   questions: 'tests/fixtures/sc009-exam-questions.jsonl',
   questions_sha256: 'cb22c840ce500c08a7d30b3c6b03bee29637190d306b3452704f7a0240c4e133',
@@ -33,7 +36,23 @@ export function sections(text: string): string[] {
   return text.split(/^(?=#{1,3} )/m).filter(part => part.trim() !== '');
 }
 
-const found = (hits: string[], accept: string[]) => hits.some(hit => accept.includes(hit));
+// The hash git gives the tree of a folder of plain files (no links, no executables, as in src/).
+export function treeHash(dir: string): string {
+  const object = (type: string, body: Buffer) =>
+    createHash('sha1').update(`${type} ${body.length}\0`).update(body).digest();
+  const tree = (folder: string): Buffer => object('tree', Buffer.concat(readdirSync(folder, {withFileTypes: true})
+    .map(entry => ({entry, order: Buffer.from(entry.isDirectory() ? `${entry.name}/` : entry.name)}))
+    .sort((a, b) => Buffer.compare(a.order, b.order))
+    .flatMap(({entry}) => {
+      const path = join(folder, entry.name);
+      return entry.isDirectory()
+        ? [Buffer.from(`40000 ${entry.name}\0`), tree(path)]
+        : [Buffer.from(`100644 ${entry.name}\0`), object('blob', readFileSync(path))];
+    })));
+  return tree(dir).toString('hex');
+}
+
+const found = (hits: string[], accept: string[]) =>hits.some(hit => accept.includes(hit));
 
 // E-1 to E-5. Thresholds are compared in integers: 100 * count against percent * of.
 export function measures(rows: Row[]): Measure[] {
@@ -121,9 +140,7 @@ function main(args: string[]) {
   const repo = option('--corpus-repo');
   const out = option('--out');
   const root = fileURLToPath(new URL('..', import.meta.url));
-  const own = (...list: string[]) => execFileSync('git', ['-C', root, ...list], {encoding: 'utf8'});
-  if (own('diff', '--name-only', REGISTERED.implementation, '--', 'src') !== '' ||
-      own('ls-files', '--others', '--', 'src') !== '') {
+  if (treeHash(join(root, 'src')) !== REGISTERED.implementation_tree) {
     throw new Error('src/ differs from the frozen implementation');
   }
   const file = readFileSync(join(root, REGISTERED.questions));
