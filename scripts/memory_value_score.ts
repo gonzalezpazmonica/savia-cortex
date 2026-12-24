@@ -16,7 +16,7 @@ export const THRESHOLDS = {
 
 export type Attempt = {
   caseId: string; arm: Arm; answer: string; toolOutputs: string;
-  costUsd: number; durationMs: number; turns: number; overBudget: boolean; timedOut?: boolean;
+  costUsd: number; durationMs: number; turns: number; overBudget: boolean; timedOut?: boolean; tokens?: number;
 };
 
 export type Score = {

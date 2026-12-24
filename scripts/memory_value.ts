@@ -3,9 +3,9 @@
 //   node --experimental-strip-types scripts/memory_value.ts plan
 //   node --experimental-strip-types scripts/memory_value.ts run --set calibracion --runner falso --out <dir>
 //   node --experimental-strip-types scripts/memory_value.ts run --set holdout --runner claude \
-//        --model <id> --case-usd 0.20 --max-usd 60 --confirm-spend --out <dir>
+//        --model <id> --case-usd 0.20 --max-usd 60 --confirm-spend --grant <file> --out <dir>
 //
-// `plan` and the fake runner call no model and cost nothing.
+// `plan` and the fake runner call no model and cost nothing. A real run needs the written EC-03 grant.
 
 import { execFileSync } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
@@ -13,6 +13,7 @@ import { join, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { buildArms } from './memory_value_arms.ts';
+import { openGrant, type Permit } from './memory_value_grant.ts';
 import { claudeRunner, fakeRunner, type Runner, SYSTEM_PROMPT } from './memory_value_runners.ts';
 import { ARMS, type Arm, type Attempt, report } from './memory_value_score.ts';
 import { hashOf, namedSet, SEEDS, type SetName, type TaskSet } from './memory_value_tasks.ts';
@@ -35,7 +36,7 @@ export function order(set: TaskSet): Array<{index: number; arm: Arm}> {
 // Runs what is missing and appends one line per attempt. It stops before a call that could take the
 // total over `maxUsd`; a failure that is not the arm's stops the run and is kept in failures.jsonl.
 export async function execute(set: TaskSet, out: string, runner: Runner, budget: {caseUsd: number; maxUsd: number},
-                              header: Record<string, unknown>) {
+                              header: Record<string, unknown>, permit?: Permit) {
   mkdirSync(out, {recursive: true, mode: 0o700});
   const headerPath = join(out, 'run.json');
   const identity = JSON.stringify({...header, tasksSha256: hashOf(set), promptSha256: hashOf(SYSTEM_PROMPT), caseUsd: budget.caseUsd});
@@ -44,25 +45,35 @@ export async function execute(set: TaskSet, out: string, runner: Runner, budget:
   const attemptsPath = join(out, 'attempts.jsonl');
   const attempts = readAttempts(out);
   const arms = buildArms(set, join(out, `memory-${Date.now()}-${process.pid}`));
-  let spent = attempts.reduce((sum, a) => sum + a.costUsd, 0) + lostUsd(out);
-  for (const {index, arm} of order(set)) {
-    const task = set.cases[index];
-    if (attempts.some(a => a.caseId === task.id && a.arm === arm)) continue;
-    if (spent + budget.caseUsd > budget.maxUsd + 1e-9) return {stopped: 'total budget', attempts, spent};
-    let attempt: Attempt;
-    try {
-      attempt = {caseId: task.id, arm, ...await runner(task, arms[arm])};
-    } catch (error) {
-      // What a failed call cost is unknown: the whole case budget is taken as spent.
-      appendFileSync(join(out, 'failures.jsonl'), JSON.stringify({caseId: task.id, arm, chargedUsd: budget.caseUsd,
-        error: error instanceof Error ? error.message : String(error)}) + '\n');
-      return {stopped: `failure in ${task.id}/${arm}; see failures.jsonl`, attempts, spent: spent + budget.caseUsd};
+  const release = permit?.lock();
+  try {
+    let spent = attempts.reduce((sum, a) => sum + a.costUsd, 0) + lostUsd(out);
+    for (const {index, arm} of order(set)) {
+      const task = set.cases[index];
+      if (attempts.some(a => a.caseId === task.id && a.arm === arm)) continue;
+      if (spent + budget.caseUsd > budget.maxUsd + 1e-9) return {stopped: 'total budget', attempts, spent};
+      const refused = permit?.blocked();
+      if (refused) return {stopped: refused, attempts, spent};
+      // Charged before the call: one that fails or is interrupted stays charged.
+      const settle = permit?.reserve();
+      let attempt: Attempt;
+      try {
+        attempt = {caseId: task.id, arm, ...await runner(task, arms[arm])};
+      } catch (error) {
+        // What a failed call cost is unknown: the whole case budget is taken as spent.
+        appendFileSync(join(out, 'failures.jsonl'), JSON.stringify({caseId: task.id, arm, chargedUsd: budget.caseUsd,
+          error: error instanceof Error ? error.message : String(error)}) + '\n');
+        return {stopped: `failure in ${task.id}/${arm}; see failures.jsonl`, attempts, spent: spent + budget.caseUsd};
+      }
+      settle?.(attempt);
+      appendFileSync(attemptsPath, JSON.stringify(attempt) + '\n');
+      attempts.push(attempt);
+      spent += attempt.costUsd;
     }
-    appendFileSync(attemptsPath, JSON.stringify(attempt) + '\n');
-    attempts.push(attempt);
-    spent += attempt.costUsd;
+    return {stopped: null, attempts, spent};
+  } finally {
+    release?.();
   }
-  return {stopped: null, attempts, spent};
 }
 
 function lines(path: string): any[] {
@@ -100,7 +111,7 @@ export async function main(argv: string[], git = repoGit): Promise<Record<string
   const {values, positionals} = parseArgs({args: argv, allowPositionals: true, options: {
     set: {type: 'string', default: 'calibracion'}, runner: {type: 'string', default: 'falso'}, out: {type: 'string'},
     model: {type: 'string'}, 'case-usd': {type: 'string', default: '0.20'}, 'max-usd': {type: 'string'},
-    'confirm-spend': {type: 'boolean', default: false},
+    'confirm-spend': {type: 'boolean', default: false}, grant: {type: 'string'},
   }});
   const [command] = positionals;
   if (!(values.set! in SEEDS)) throw new Error(`--set is one of ${Object.keys(SEEDS).join(', ')}`);
@@ -122,6 +133,7 @@ export async function main(argv: string[], git = repoGit): Promise<Record<string
 
   let runner: Runner;
   let maxUsd = Infinity;
+  let permit: Permit | undefined;
   const header: Record<string, unknown> = {set: name, runner: values.runner, commit: git('rev-parse', 'HEAD'), node: process.version};
   if (values.runner === 'claude') {
     // Nothing is spent without a model, a total ceiling and an explicit confirmation.
@@ -129,6 +141,8 @@ export async function main(argv: string[], git = repoGit): Promise<Record<string
     if (!values.model || !(maxUsd > 0) || !values['confirm-spend']) {
       throw new Error('a real run needs --model, --max-usd and --confirm-spend; `plan` shows the ceiling');
     }
+    // Before the client is started at all. --confirm-spend does not stand in for the grant.
+    permit = openGrant(values.grant, repo);
     if (git('status', '--porcelain')) throw new Error('a real run needs a clean worktree: the harness is frozen by its commit');
     header.model = values.model;
     header.claude = execFileSync('claude', ['--version'], {encoding: 'utf8'}).trim();
@@ -138,7 +152,7 @@ export async function main(argv: string[], git = repoGit): Promise<Record<string
   } else {
     throw new Error('--runner is falso or claude');
   }
-  const done = await execute(set, out, runner, {caseUsd, maxUsd}, header);
+  const done = await execute(set, out, runner, {caseUsd, maxUsd}, header, permit);
   const result = {stopped: done.stopped, spentUsd: done.spent, ...labelled(values.runner!, report(set.cases, done.attempts))};
   writeFileSync(join(out, 'report.json'), JSON.stringify(result, null, 2) + '\n');
   return result;

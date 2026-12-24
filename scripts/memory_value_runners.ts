@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { SERVER_NAME, type ServerSpec } from './memory_value_arms.ts';
+import { CALL_TIMEOUT_MS } from './memory_value_grant.ts';
 import type { Attempt } from './memory_value_score.ts';
 import type { Case } from './memory_value_tasks.ts';
 
@@ -116,7 +117,14 @@ export function parseStream(stream: string, server: ServerSpec, cutOff?: {durati
   }
   if (typeof result.total_cost_usd !== 'number') throw new Error('the result carries no cost');
   return {answer: String(result.result ?? ''), toolOutputs, costUsd: result.total_cost_usd,
-    durationMs: result.duration_ms ?? 0, turns: result.num_turns ?? 0, overBudget};
+    durationMs: result.duration_ms ?? 0, turns: result.num_turns ?? 0, overBudget, ...tokensOf(result.usage)};
+}
+
+// Every token the client reports, cached ones included. Nothing if input or output are missing.
+function tokensOf(usage: Record<string, unknown> | undefined): {tokens?: number} {
+  if (typeof usage?.input_tokens !== 'number' || typeof usage.output_tokens !== 'number') return {};
+  return {tokens: ['input_tokens', 'output_tokens', 'cache_creation_input_tokens', 'cache_read_input_tokens']
+    .reduce((sum, key) => sum + (typeof usage[key] === 'number' ? usage[key] as number : 0), 0)};
 }
 
 export function claudeRunner(options: ClaudeOptions): Runner {
@@ -140,7 +148,7 @@ export function claudeRunner(options: ClaudeOptions): Runner {
         const child = spawn(options.bin ?? 'claude', claudeArgs(server, config, options),
           {cwd, env, stdio: ['pipe', 'pipe', 'pipe']});
         // Killed outright: a client asked to stop could still write an error result and be retried.
-        const timer = setTimeout(() => { timedOut = true; child.kill('SIGKILL'); }, options.timeoutMs ?? 180_000);
+        const timer = setTimeout(() => { timedOut = true; child.kill('SIGKILL'); }, options.timeoutMs ?? CALL_TIMEOUT_MS);
         let out = '';
         let err = '';
         child.stdout.setEncoding('utf8').on('data', chunk => { out += chunk; });

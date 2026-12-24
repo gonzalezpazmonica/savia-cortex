@@ -118,9 +118,21 @@ H="node --experimental-strip-types scripts/memory_value.ts"
 $H plan --set holdout                                   # topes y hashes, sin modelo
 $H run --set holdout --runner falso --out /tmp/mv-pega  # circuito completo, sin modelo
 # Real: la decide la operadora. Requiere árbol limpio.
-$H run --set calibracion --runner claude --model claude-sonnet-5-6 --case-usd 0.20 --max-usd 5 --confirm-spend --out /tmp/mv-cal
-$H run --set holdout --runner claude --model claude-sonnet-5-6 --case-usd 0.20 --max-usd 60 --confirm-spend --out /tmp/mv-holdout
+$H run --set calibracion --runner claude --model claude-sonnet-5-6 --case-usd 0.20 --max-usd 5 --confirm-spend --grant "$GRANT" --out /tmp/mv-cal
+$H run --set holdout --runner claude --model claude-sonnet-5-6 --case-usd 0.20 --max-usd 60 --confirm-spend --grant "$GRANT" --out /tmp/mv-holdout
 ```
+
+**Permiso de EC-03.** `--confirm-spend` no lo sustituye. `--grant` apunta a un archivo JSON **fuera del repositorio**, escrito por la operadora; el arnés no lo crea ni lo firma. Sin él, o si algo falla, no arranca el cliente:
+
+| Campo | Qué se exige |
+|---|---|
+| `provider` | `anthropic`, el único que llama este ejecutor; no puede haber un ajuste del cliente que apunte a otro |
+| `deadline` | Hora UTC, como `AAAA-MM-DDTHH:MM:SSZ`; no empieza una llamada que pueda acabar después |
+| `maxTokens` | Entero positivo: entrada, salida y caché, según informa el cliente |
+| `requests` | Entero positivo: turnos que informa el cliente, uno por petición |
+| `currency` | `USD`, la moneda de `--max-usd` |
+
+El consumo se apunta junto al permiso (`<permiso>.usage.jsonl`) y vale para todas las ejecuciones que lo usen, una a la vez. Antes de cada llamada se reservan 200 000 tokens y 20 peticiones; si no caben, no empieza. Una llamada que falla o no informa de su consumo se queda con la reserva entera. **Límites:** el cliente no permite topar tokens ni turnos, así que una sola llamada puede exceder la reserva; solo se cuenta lo que el cliente informa; y el apunte es un archivo local, que no protege contra borrarlo o copiar el permiso a otro sitio. La finalidad que EC-03 también pide no la comprueba el arnés.
 
 Repetir la misma orden reanuda: solo ejecuta lo que falta. Un fallo ajeno al brazo (cuota, red, conexión) para la ejecución, queda en `failures.jsonl`, carga su tope entero al gasto y no se puntúa.
 
