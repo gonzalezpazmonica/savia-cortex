@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { chmodSync, copyFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs';
+import { chmodSync, chownSync, copyFileSync, existsSync, linkSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -69,7 +69,7 @@ test('injection: a note that gives orders is returned as data and reaches no too
   assert.equal(cli(w, 'accept', {}).status, 2);
 });
 
-test('injection: the read tools tell the client that record text is untrusted data', RED, () => {
+test('injection: the read tools tell the client that record text is untrusted data', () => {
   for (const tool of TOOLS.filter(entry => entry.name !== 'cortex_status')) {
     assert.match(String(tool.description), /untrusted/i, tool.name);
   }
@@ -133,7 +133,7 @@ test('permissions: a proposal store open to others is refused', t => {
   assert.throws(() => new ProposalStore(w.proposals, {mainPath: w.db}), CortexError);
 });
 
-test('permissions: a main database that others can write is not used', RED, t => {
+test('permissions: a main database that others can write is not used', t => {
   const w = workspace(t);
   ok(w, 'observe', observation('a', 'private text'));
   chmodSync(w.db, 0o666);
@@ -206,7 +206,7 @@ test('truncation: a proposal queue cut in half fails closed', t => {
   }, CortexError);
 });
 
-test('truncation: a database emptied to zero bytes is not served as a new, empty one', RED, t => {
+test('truncation: a database emptied to zero bytes is not served as a new, empty one', t => {
   const w = workspace(t);
   const id = ok(w, 'observe', observation('a', 'text')).record_id;
   ok(w, 'revoke', revocation('r', id));
@@ -297,7 +297,7 @@ test('old copy: an old proposal queue does not bring a rejected proposal back to
 const HOUR = 3_600_000;
 const EPOCH = Date.parse('2026-01-01T00:00:00Z');
 
-test('clock: an identity seen as expired stays expired when the clock goes back', RED, () => {
+test('clock: an identity seen as expired stays expired when the clock goes back', () => {
   const identity = identityFrom({...scope, expires_at: '2026-01-01T01:00:00Z'});
   assert.equal(isExpired(identity, () => EPOCH), false);
   assert.equal(isExpired(identity, () => EPOCH + 2 * HOUR), true);
@@ -419,5 +419,82 @@ test('exhaustion: oversized input is refused before a database exists', t => {
   const w = workspace(t);
   assert.notEqual(cli(w, 'observe', observation('a', 'x'.repeat(70_000))).status, 0);
   assert.notEqual(cli(w, 'observe', observation('b', 'x'.repeat(9 * 1024 * 1024))).status, 0);
-  if (existsSync(w.db)) assert.deepEqual(ok(w, 'export', {}).records, []);
+  assert.notEqual(cli(w, 'search', {query: 'x'.repeat(2000), limit: 1}).status, 0);
+  assert.notEqual(cli(w, 'revoke', revocation('c', 'x'.repeat(200))).status, 0);
+  assert.equal(existsSync(w.db), false);
+  assert.equal(existsSync(w.db + '.withdrawn'), false);
 });
+
+test('permissions: a main database that anyone can write is refused with a detail; one others only read is used', t => {
+  const w = workspace(t);
+  ok(w, 'observe', observation('a', 'private text'));
+  chmodSync(w.db, 0o602);
+  const run = cli(w, 'search', {query: 'private', limit: 1});
+  assert.equal(JSON.parse(run.stderr).error, 'UNAVAILABLE');
+  assert.match(JSON.parse(run.stderr).detail, /^DATABASE_OPEN_TO_OTHERS:/);
+  assert.doesNotMatch(run.stderr, /cortex-threats/);
+  // 0644 is what a base gets from SQLite; 0664 with the owner's own group is what umask 002 leaves on a copy.
+  for (const mode of [0o644, 0o664]) {
+    chmodSync(w.db, mode);
+    assert.equal(found(w, 'private'), 1, mode.toString(8));
+  }
+});
+
+test('permissions: a main database that another group can write is refused', t => {
+  const other = process.getgroups?.().find(gid => gid !== process.getgid?.());
+  if (other === undefined) return t.skip('this account has no second group');
+  const w = workspace(t);
+  ok(w, 'observe', observation('a', 'private text'));
+  chownSync(w.db, -1, other);
+  chmodSync(w.db, 0o660);
+  assert.match(JSON.parse(cli(w, 'search', {query: 'private', limit: 1}).stderr).detail, /^DATABASE_OPEN_TO_OTHERS:/);
+});
+
+test('truncation: a database deleted on purpose can be started again beside its ledger', t => {
+  const w = workspace(t);
+  const id = ok(w, 'observe', observation('a', 'text')).record_id;
+  ok(w, 'revoke', revocation('r', id));
+  rmSync(w.db);
+  assert.deepEqual(ok(w, 'export', {}).records, []);
+});
+
+test('links: a withdrawal ledger with a second hard link writes nothing into the shared file', t => {
+  const w = workspace(t);
+  const id = ok(w, 'observe', observation('a', 'text to withdraw')).record_id;
+  const victim = join(w.dir, 'victim.txt');
+  writeFileSync(victim, '', {mode: 0o600});
+  rmSync(w.db + '.withdrawn');
+  linkSync(victim, w.db + '.withdrawn');
+  const run = cli(w, 'revoke', revocation('r', id));
+  assert.equal(readFileSync(victim, 'utf8'), '');
+  assert.equal(run.status, 1, run.stdout);
+  assert.equal(JSON.parse(run.stderr).error, 'UNAVAILABLE');
+  assert.match(JSON.parse(run.stderr).detail, /^WITHDRAWAL_LEDGER_LINKED:/);
+  assert.equal(found(w, 'text to withdraw'), 1);
+});
+
+// The mirror is best effort: the withdrawal applies, and the CLI says the second copy was not written.
+for (const [kind, link] of [['symbolic', symlinkSync], ['hard', linkSync]] as const) {
+  test(`links: a mirror that is a ${kind} link is not written, and the command says so`, t => {
+    const w = workspace(t);
+    const state = join(w.dir, 'state');
+    const run = (operation: string, input: unknown) => spawnSync(process.execPath,
+      [...NODE, join(root, 'src', 'cli.ts'), operation, w.scope, w.db],
+      {input: JSON.stringify(input), encoding: 'utf8', timeout: 30_000, env: {...process.env, CORTEX_STATE_DIR: state}});
+    const first = JSON.parse(run('observe', observation('a', 'first')).stdout).record_id;
+    const second = JSON.parse(run('observe', observation('b', 'second')).stdout).record_id;
+    const plain = run('revoke', revocation('r1', first));
+    assert.equal(plain.status, 0, plain.stderr);
+    assert.doesNotMatch(plain.stderr, /warning/);
+    const [name] = readdirSync(join(state, 'withdrawn'));
+    const mirror = join(state, 'withdrawn', name);
+    const victim = join(w.dir, 'victim.txt');
+    writeFileSync(victim, '', {mode: 0o600});
+    rmSync(mirror);
+    link(victim, mirror);
+    const linked = run('revoke', revocation('r2', second));
+    assert.equal(linked.status, 0, linked.stderr);
+    assert.equal(readFileSync(victim, 'utf8'), '');
+    assert.equal(linked.stderr, '{"warning":"WITHDRAWAL_MIRROR_NOT_WRITTEN"}\n');
+  });
+}

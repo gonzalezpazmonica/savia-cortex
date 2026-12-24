@@ -1,7 +1,8 @@
 import { BatchError, parseBatch, runBatch } from './batch.ts';
 import { isExpired, loadIdentity } from './identity.ts';
 import { ProposalStore } from './proposal_store.ts';
-import { CortexError, MAX_BUNDLE_BYTES, Store } from './store.ts';
+import { fts5Problem } from './runtime.ts';
+import { checkInput, CortexError, MAX_BUNDLE_BYTES, Store } from './store.ts';
 
 const operations = ['observe', 'search', 'revoke', 'export', 'restore', 'batch'] as const;
 
@@ -41,6 +42,8 @@ async function main() {
   const input = await readInput();
   // SC-010: every shape and input limit of a batch is checked before the database is opened.
   const batch = command === 'batch' ? parseBatch(input) : undefined;
+  // A runtime without FTS5 is left for the store to report.
+  if (fts5Problem() === undefined) checkInput(scope, command, input);
   // SC-008: a restore invalidates the pending proposals of the namespace. The proposal store is
   // only touched when the operator names it, and it is opened before the main database so that
   // a path that is the main database is refused before anything is created.
@@ -52,6 +55,7 @@ async function main() {
     try {
       const reply = command === 'batch' ? runBatch(store, scope, batch!) : store.execute(scope, command, input);
       process.stdout.write(JSON.stringify(reply) + '\n');
+      if (store.mirrorLinked) process.stderr.write(JSON.stringify({warning: 'WITHDRAWAL_MIRROR_NOT_WRITTEN'}) + '\n');
     } finally {
       store.close();
     }
