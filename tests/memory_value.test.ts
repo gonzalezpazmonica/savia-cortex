@@ -282,3 +282,24 @@ test('the preregistration declares what it drops from v0.1 and the grant EC-03 a
   assert.match(dropped, /intervalos del 95 %/);
   assert.match(section(9), /EC-03\].*contracts\/cycles\.md.*proveedor.*plazo.*tokens.*peticiones.*moneda/);
 });
+
+test('a client that changes version stops the run before it spends, and auto update is off', async t => {
+  const dir = scratch(t);
+  const bin = join(dir, 'claude-versioned');
+  const asked = join(dir, 'asked');
+  writeFileSync(bin, `#!${process.execPath}
+const fs = require('node:fs');
+if (process.argv[2] === '--version') { console.log('2.0.0 (Claude Code)'); process.exit(0); }
+fs.writeFileSync(${JSON.stringify(asked)}, 'asked');
+console.log(JSON.stringify({type: 'system', subtype: 'init', tools: [], mcp_servers: []}));
+console.log(JSON.stringify({type: 'result', subtype: 'success', is_error: false, result: String(process.env.DISABLE_AUTOUPDATER), total_cost_usd: 0.01}));
+`);
+  chmodSync(bin, 0o700);
+  const task = namedSet('calibracion').cases[0];
+  const at = (version: string) => claudeRunner({model: 'm', caseUsd: 0.2, bin, version})(task, null);
+  await assert.rejects(at('1.0.0 (Claude Code)'), /client changed.*1\.0\.0.*2\.0\.0/);
+  assert.equal(existsSync(asked), false, 'no question was sent to the model');
+  assert.equal((await at('2.0.0 (Claude Code)')).answer, '1');
+  const doc = readFileSync(new URL('../docs/research/memory-value-preregistration.md', import.meta.url), 'utf8');
+  assert.match(doc, /versión del cliente/);
+});
