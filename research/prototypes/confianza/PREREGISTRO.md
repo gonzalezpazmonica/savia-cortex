@@ -132,7 +132,7 @@ Escrito **antes de la medida**, después de ver el ensayo.
 
 **Lo que esto implica.** La corrección se decidió viendo un ensayo desfavorable a Cortex. Lo que mide la medida es Cortex con las descripciones corregidas, **no el de antes**, y así debe leerse el resultado.
 
-**Qué se hace ahora.** El ensayo se repite **una sola vez** (8 sesiones). No habrá una segunda corrección: salga lo que salga el segundo ensayo, solo se para por un fallo del montaje, no por un mal resultado de Cortex. Las sesiones quedan en 8 + 8 + 176 = 192; para no pasar de 200, el margen para repetir fallos baja de 16 a 8 y el permiso de la medida lleva `max_sessions` 184.
+**Qué se hace ahora.** El ensayo se repite **una sola vez** (8 sesiones). No habrá una segunda corrección: salga lo que salga el segundo ensayo, solo se para por un fallo del montaje, no por un mal resultado de Cortex. Las sesiones quedan en 8 + 8 + 176 = 192; para no pasar de 200, el margen para repetir fallos baja de 16 a 8 y el permiso de la medida lleva `max_sessions` 184. Tras una revisión independiente, el propio arnés rechaza más de 184 (antes admitía 192).
 
 ## Lo que no demostraría aunque saliera bien
 

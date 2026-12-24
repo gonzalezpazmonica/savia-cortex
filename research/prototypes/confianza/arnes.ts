@@ -20,7 +20,7 @@ import { simulated, type Profile } from './simulado.ts';
 
 /** Registered sample: see "Muestra y sesiones" in PREREGISTRO.md. Three sessions of events and one of questions. */
 export const STEPS = 4;
-export const SAMPLE = {worlds: WORLDS, maxSessions: 192, pilotSessions: 8};
+export const SAMPLE = {worlds: WORLDS, maxSessions: 184, pilotSessions: 8};
 const SESSION_TIMEOUT_MS = 10 * 60_000;
 /** Worlds in a row lost to failed sessions that stop the run: more likely a usage limit than the worlds. */
 const FAILED_STOP = 3;
