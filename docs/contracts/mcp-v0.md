@@ -25,7 +25,7 @@ When a limit is hit the answer is a tool result `{"isError": true, "content": [{
 
 ## Proposal tools
 
-A server launched with a proposal store also publishes `cortex_propose_observe` and `cortex_propose_revoke`, which stand for `cortex_observe` and `cortex_propose` of the list below. Their launch argument, schemas, errors and limits are in [MCP proposal tools](mcp-v0-proposals.md). The statements of this document about a read-only server, the closed error table and the order of identity expiry describe the server without that argument and the read tools.
+A server launched with a proposal store also publishes `cortex_propose_observe` and `cortex_propose_revoke`, which stand for `cortex_observe` and `cortex_propose` of the list below, and `cortex_proposal_status`, which reports the state of one proposal. Their launch argument, schemas, errors and limits are in [MCP proposal tools](mcp-v0-proposals.md). The statements of this document about a read-only server, the closed error table and the order of identity expiry describe the server without that argument and the read tools.
 
 ## Initial operations
 
