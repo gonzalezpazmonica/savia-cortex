@@ -405,6 +405,8 @@ export class Store {
   // its sibling ledger is only created once the base has a schema, so zero bytes beside it is a loss.
   // The ledger is looked for before the size is read, so the very first open of a base, running
   // elsewhere, cannot trip this. A restore is exempt: it recovers an empty target and has its own gate.
+  // A restore running elsewhere can create the file after this open has waited for it, so an empty
+  // file is refused only if it is still empty once no restore holds the lock.
   private checkDatabaseFile() {
     let file;
     try { file = statSync(this.path); } catch { return; } // absent, or SQLite reports why
@@ -416,6 +418,8 @@ export class Store {
         'others or by another group. Check its content, reserve it to its owner (chmod 600) and run the command again');
     }
     if (file.size === 0 && !this.options.exclusive && this.ledgersBefore.includes(this.path + '.withdrawn')) {
+      waitForRestore(this.path, this.waitMs);
+      if (statSync(this.path, {throwIfNoEntry: false})?.size !== 0) return;
       throw new CortexError('UNAVAILABLE', 'DATABASE_EMPTIED: the database file is empty but its withdrawal ' +
         'ledger exists. Recover the database from a copy, or delete the empty file to start a new one');
     }
