@@ -94,9 +94,9 @@ function labelled(runner: string, result: ReturnType<typeof report>) {
     'calibración o ejecución incompleta: no decide' : 'ejecutor de pega: no mide ningún modelo'};
 }
 
-const git = (...args: string[]) => execFileSync('git', ['-C', repo, ...args], {encoding: 'utf8'}).trim();
+const repoGit = (...args: string[]) => execFileSync('git', ['-C', repo, ...args], {encoding: 'utf8'}).trim();
 
-export async function main(argv: string[]): Promise<Record<string, unknown>> {
+export async function main(argv: string[], git = repoGit): Promise<Record<string, unknown>> {
   const {values, positionals} = parseArgs({args: argv, allowPositionals: true, options: {
     set: {type: 'string', default: 'calibracion'}, runner: {type: 'string', default: 'falso'}, out: {type: 'string'},
     model: {type: 'string'}, 'case-usd': {type: 'string', default: '0.20'}, 'max-usd': {type: 'string'},
@@ -114,6 +114,9 @@ export async function main(argv: string[]): Promise<Record<string, unknown>> {
   if (command === 'report') {
     const stored = JSON.parse(readFileSync(join(out, 'run.json'), 'utf8'));
     if (stored.tasksSha256 !== hashOf(set)) throw new Error('--set does not match the tasks of this run');
+    // The commit freezes the scorer and the thresholds: an attempt is only scored by the code that ran it.
+    if (stored.commit !== git('rev-parse', 'HEAD')) throw new Error(`this run was made at commit ${stored.commit}; check it out`);
+    if (stored.runner === 'claude' && git('status', '--porcelain')) throw new Error('scoring a model run needs a clean worktree');
     return labelled(stored.runner, report(set.cases, readAttempts(out)));
   }
 
