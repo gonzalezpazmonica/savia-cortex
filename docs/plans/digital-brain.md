@@ -60,7 +60,7 @@ Cinco intentos de una persona solo detectan fallos gruesos; no demuestran que el
 
 Con 100 preguntas, un modelo y una ejecución ([SC-016](../specs/SC-016-assisted-search.md#result-of-2026-12-24), [resultado](../../research/prototypes/busqueda-asistida/RESULTADOS.md)), **no se ha mostrado que Cortex aporte en búsqueda** frente a que el asistente busque en los mismos documentos como ficheros: 67/75 contra 69/75, con más llamadas (mediana 8 contra 3). **El adjetivo «competitivo» no se cumple** y no se usa para Cortex.
 
-Lo que un fichero no hace por sí solo es que nada de lo que propone el asistente entre sin un sí, saber de dónde sale cada cosa, retirarla y que no vuelva. **No está medido que eso sea mejor**: es lo que las apuestas de la sección 4 tienen que probar.
+Lo que un fichero no hace por sí solo es que nada de lo que propone el asistente entre sin un sí, saber de dónde sale cada cosa y retirarla para que ese registro no se devuelva más. Restaurar una copia anterior no lo trae de vuelta; guardar otra vez el mismo texto sí. **No está medido que eso sea mejor**: es lo que las apuestas de la sección 4 tienen que probar.
 
 ## 4. Tres apuestas
 
