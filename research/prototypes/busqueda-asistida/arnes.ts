@@ -6,7 +6,8 @@
 //
 // No model is called without a permit: the grant of EC-03 (provider, purpose, deadline, maximum tokens,
 // requests and money) with the model, the question file, the corpus revision and a cap of sessions.
-// Every session is written in `<permit>.used` BEFORE it starts, and what it consumed after it ends.
+// Every session is written in `<permit>.used` and `<out>/sessions.used` BEFORE it starts, and what it
+// consumed after it ends.
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -300,25 +301,42 @@ export async function run(args: string[]) {
   const rows: Row[] = existsSync(sessionsPath) ?
     readFileSync(sessionsPath, 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line) as Row) : [];
 
-  const ledger = permitPath ? `${permitPath}.used` : undefined;
-  const lock = permitPath ? `${permitPath}.lock` : undefined;
-  if (lock) writeFileSync(lock, '', {flag: 'wx'}); // one run per permit at a time
+  // Counted beside the permit and in --out: a copy of the permit under another name shares the second.
+  const ledgers = permitPath ? [`${permitPath}.used`, join(out, 'sessions.used')] : [];
+  const locks: string[] = [];
+  const unlock = () => locks.forEach(path => rmSync(path, {force: true}));
+  try {
+    for (const path of permitPath ? [`${permitPath}.lock`, join(out, 'run.lock')] : []) {
+      writeFileSync(path, '', {flag: 'wx'}); // one run per permit, and per --out, at a time
+      locks.push(path);
+    }
+  } catch (error) {
+    unlock();
+    throw error;
+  }
   // A line `S <question> <arm>` before each session and `C <tokens> <requests> <cost>` after it.
-  const lines = (tag: string) => ledger && existsSync(ledger) ?
+  const lines = (ledger: string, tag: string) => existsSync(ledger) ?
     readFileSync(ledger, 'utf8').split('\n').filter(line => line.startsWith(`${tag} `)) : [];
-  const used = () => lines('S').length;
+  const used = () => Math.max(0, ...ledgers.map(ledger => lines(ledger, 'S').length));
+  const append = (line: string) => ledgers.forEach(ledger => appendFileSync(ledger, line));
   // A session that reported nothing (it died, or the run was killed) is charged its whole share of the caps.
   const share = (): Consumption => ({tokens: Math.ceil(permit!.max_tokens / permit!.max_sessions),
     requests: Math.ceil(permit!.max_requests / permit!.max_sessions), cost: permit!.max_session_cost});
-  const spent = (): Consumption => {
-    const known = lines('C').map(line => line.split(' ').slice(1).map(Number))
+  const add = (all: Consumption[]) => all.reduce((sum, one) => ({tokens: sum.tokens + one.tokens,
+    requests: sum.requests + one.requests, cost: sum.cost + one.cost}), {tokens: 0, requests: 0, cost: 0});
+  const spentIn = (ledger: string) => {
+    const known = lines(ledger, 'C').map(line => line.split(' ').slice(1).map(Number))
       .map(([tokens, requests, cost]) => ({tokens, requests, cost}));
-    const unknown = Array.from({length: Math.max(0, used() - known.length)}, share);
-    return [...known, ...unknown].reduce((sum, one) => ({tokens: sum.tokens + one.tokens,
-      requests: sum.requests + one.requests, cost: sum.cost + one.cost}), {tokens: 0, requests: 0, cost: 0});
+    return add([...known, ...Array.from({length: Math.max(0, lines(ledger, 'S').length - known.length)}, share)]);
+  };
+  // The larger of the two ledgers, measure by measure.
+  const spent = (): Consumption => {
+    const all = ledgers.map(spentIn);
+    const most = (name: keyof Consumption) => Math.max(0, ...all.map(one => one[name]));
+    return {tokens: most('tokens'), requests: most('requests'), cost: most('cost')};
   };
   const charge = (consumption = share()) =>
-    appendFileSync(ledger!, `C ${consumption.tokens} ${consumption.requests} ${consumption.cost}\n`);
+    append(`C ${consumption.tokens} ${consumption.requests} ${consumption.cost}\n`);
   // Tokens and requests are only known afterwards: the last session may pass them. Money is never started
   // without room for a whole session.
   const exhausted = () => {
@@ -382,7 +400,7 @@ export async function run(args: string[]) {
         for (let attempt = 0; attempt < 2; attempt++) {
           if (permit) {
             if (exhausted()) { stopped = 'cap'; break; }
-            appendFileSync(ledger!, `S ${q.id} ${arm}\n`);
+            append(`S ${q.id} ${arm}\n`);
           }
           try {
             const session: Session = await assistant({arm, question: q.pregunta, files, scope, database, env});
@@ -429,7 +447,7 @@ export async function run(args: string[]) {
   } finally {
     if (previous === undefined) delete process.env.CORTEX_STATE_DIR;
     else process.env.CORTEX_STATE_DIR = previous;
-    if (lock) rmSync(lock, {force: true});
+    unlock();
     rmSync(work, {recursive: true, force: true});
   }
 }

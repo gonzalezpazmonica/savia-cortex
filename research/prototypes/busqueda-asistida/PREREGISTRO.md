@@ -95,7 +95,7 @@ Qué acota cada campo:
 - `max_tokens` y `max_requests`: se cuentan al terminar cada sesión, así que **la última puede pasarlos**; después no empieza ninguna.
 - Una sesión que no informa de su consumo se cuenta como su parte entera de los topes.
 
-El arnés anota en `<permiso>.used` cada sesión **antes** de empezarla y su consumo al terminar.
+El arnés anota cada sesión **antes** de empezarla, y su consumo al terminar, en `<permiso>.used` y en `<out>/sessions.used`; vale la cifra mayor. Así una copia del permiso con otro nombre no estrena topes sobre la misma `--out`. **No impide** empezar de cero a quien copie el permiso y además use otra `--out`: el permiso lo respeta quien lanza.
 
 ```sh
 node --experimental-strip-types research/prototypes/busqueda-asistida/arnes.ts \
