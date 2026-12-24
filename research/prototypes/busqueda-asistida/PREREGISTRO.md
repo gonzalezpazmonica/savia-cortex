@@ -119,3 +119,11 @@ Antes de la medida: **el mando que arranca `claude` no se ha probado con un `cla
 - Buscar en ficheros solo sirve si las notas **son** ficheros: la medida no dice nada sobre retiradas, permisos ni procedencia, que Cortex hace y una carpeta no.
 - Los dos modos pueden rozar el máximo y no distinguirse.
 - El consejo de estrategia es común, pero la descripción de `cortex_find` añade lo suyo (que compara palabras, tres por llamada) y las herramientas de ficheros solo traen su descripción normal. La medida juzga Cortex **con** esa descripción: no separa cuánto pone cada cosa.
+
+## Cambios antes de la primera sesión de la medida (2026-12-24)
+
+- **Autoría de las preguntas.** Este documento pedía una persona, no un agente. La operadora decidió, al autorizar la medida, que las escribiera un agente de otro proveedor que no ha construido el buscador. Trabajó en cuatro lotes, cada uno con una cuarta parte de los documentos, con la orden de no mirar más que el corpus en su revisión. No se ha comprobado de forma independiente que no mirara nada más.
+- **Preguntas:** [preguntas-20261224.jsonl](preguntas-20261224.jsonl), SHA-256 `de6ee1ae3f959fd9b6d74e606d20733c170bd17b96e12840629814f5efb73e2e`, mezcladas con semilla fija. Todas las que tienen respuesta aceptan un solo documento: si otro también respondiera, contaría como fallo en los dos modos.
+- **Límite nuevo:** varias preguntas sin respuesta tratan temas lejanos al corpus y son fáciles de descartar. La abstención correcta saldrá alta en los dos modos y distinguirá poco.
+- **Modelo:** `claude-sonnet-5-5` en los dos modos. **Permiso:** 216 sesiones y 4 de ensayo, hasta las 22:15 del mismo día.
+- **Ensayo con `claude` real:** 4 sesiones, herramientas previstas en las dos ramas, sin corregir el arnés. Unos 26 000 tokens por sesión, muy por debajo de lo supuesto.
