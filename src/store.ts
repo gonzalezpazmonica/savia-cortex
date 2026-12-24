@@ -180,7 +180,7 @@ export class Store {
   private readonly readOnly: boolean;
   // Per namespace, how far its relevance index has been compared with the records, and at which
   // data_version.
-  private readonly compared = new Map<string, {version: number; after: number; done: boolean}>();
+  private readonly compared = new Map<string, {version: number; after: bigint | null; done: boolean}>();
   private readonly path: string;
   private readonly waitMs: number;
   private readonly pause?: () => void;
@@ -626,7 +626,7 @@ export class Store {
     const version = Number(this.db.prepare('PRAGMA data_version').get()!.data_version);
     let progress = this.compared.get(namespace);
     if (progress?.version !== version) {
-      progress = {version, after: 0, done: false};
+      progress = {version, after: null, done: false};
       this.compared.set(namespace, progress);
     }
     if (progress.done) return true;

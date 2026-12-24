@@ -145,30 +145,34 @@ export function syncedTable(db: DatabaseSync, namespace: string): string | undef
 
 // Whether the index holds exactly the visible records of the namespace, each with the words derived
 // from it. Both sides are walked in rowid order, so nothing is held in memory. `progress.after` is
-// the last rowid found equal: a walk cut by the deadline goes on from there.
+// the last rowid found equal: a walk cut by the deadline goes on from there. A walk that has not
+// started has no lower bound, and rowids are read as BigInt: an edit from outside can use any of them.
 export function faithful(db: DatabaseSync, table: string, namespace: string, inTime: () => void,
-  progress: {after: number}): boolean {
+  progress: {after: bigint | null}): boolean {
   const rule = claims.hiddenRow(db);
+  const [past, from] = progress.after === null ? ['', []] : ['AND rowid>?', [progress.after]];
   // NOT INDEXED walks the table by rowid: with the key index SQLite would sort every text first.
   const records = db.prepare(`SELECT rowid AS key, id, source_ref, text FROM records NOT INDEXED
-    WHERE namespace=? AND rowid>? AND text IS NOT NULL AND NOT ${rule.sql} ORDER BY rowid`)
-    .iterate(namespace, progress.after, ...rule.bind(namespace));
-  const rows = db.prepare(`SELECT rowid AS key, title, body, record_id FROM ${table} WHERE rowid>? ORDER BY rowid`)
-    .iterate(progress.after);
+    WHERE namespace=? ${past} AND text IS NOT NULL AND NOT ${rule.sql} ORDER BY rowid`);
+  const rows = db.prepare(`SELECT rowid AS key, title, body, record_id FROM ${table} WHERE 1 ${past} ORDER BY rowid`);
+  records.setReadBigInts(true);
+  rows.setReadBigInts(true);
+  const left = records.iterate(namespace, ...from, ...rule.bind(namespace));
+  const right = rows.iterate(...from);
   try {
     for (;;) {
       inTime();
-      const record = records.next();
-      const row = rows.next();
+      const record = left.next();
+      const row = right.next();
       if (record.done || row.done) return record.done === row.done;
       const {title, body} = fields(String(record.value.source_ref), String(record.value.text));
       if (row.value.key !== record.value.key || row.value.record_id !== record.value.id ||
           row.value.title !== title || row.value.body !== body) return false;
-      progress.after = Number(record.value.key);
+      progress.after = record.value.key as bigint;
     }
   } finally {
-    records.return?.();
-    rows.return?.();
+    left.return?.();
+    right.return?.();
   }
 }
 
