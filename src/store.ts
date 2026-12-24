@@ -159,6 +159,32 @@ function validateRecord(value: unknown): RecordRow {
   return record;
 }
 
+// The fields of one `observe` and one `revoke`, checked in this order. A batch item (SC-010) takes the same.
+export function observeFields(data: Dict) {
+  return {source_ref: bounded(data.source_ref, 1024), observed_at: timestamp(data.observed_at),
+    text: bounded(data.text, 65536), idempotency_key: bounded(data.idempotency_key, 256)};
+}
+
+export function revokeFields(data: Dict) {
+  return {record_id: bounded(data.record_id, 128),
+    expected_version: integer(data.expected_version, 1, Number.MAX_SAFE_INTEGER),
+    reason: bounded(data.reason, 1024), idempotency_key: bounded(data.idempotency_key, 256)};
+}
+
+// The write steps of `observe` and `revoke` inside one transaction, for src/batch.ts (SC-010).
+export type BatchSteps = {
+  observe(item: ReturnType<typeof observeFields>): {receipt: Receipt; replayed: boolean};
+  // Without the settlement of derived records: `settle` runs it once, after all items.
+  retire(item: ReturnType<typeof revokeFields>): {receipt: Receipt; replayed: boolean};
+  // How many records the transaction erases if `settle` runs now: those retired and those still derived.
+  withdrawnCount(): number;
+  settle(): void;
+  // The ids among these that no reader is served any more.
+  hidden(ids: string[]): Set<string>;
+  // Appends the ledger and reports the watermark in force, as `revoke` does.
+  watermark(): string;
+};
+
 export type StoreOptions = {
   // Take the exclusive restore lock before the database is opened and keep it until close().
   // The CLI sets it for `restore`, so even the schema statements of the open are covered.
@@ -296,31 +322,87 @@ export class Store {
     }
   }
 
+  // One idempotent write inside the caller's transaction: a known key answers its stored receipt.
+  private keyed(scope: Scope, operation: string, key: string, payload: unknown, apply: () => Receipt) {
+    const identity = [scope.principal, scope.namespace, operation, key];
+    const hash = sha(payload);
+    const existing = this.db.prepare(
+      'SELECT payload_hash, response FROM receipts WHERE principal=? AND namespace=? AND operation=? AND request_key=?'
+    ).get(...identity);
+    if (existing) {
+      if (existing.payload_hash !== hash) throw new CortexError('CONFLICT');
+      return {receipt: JSON.parse(String(existing.response)) as Receipt, replayed: true};
+    }
+    const receipt = apply();
+    this.db.prepare('INSERT INTO receipts VALUES(?, ?, ?, ?, ?, ?)').run(
+      ...identity, hash, JSON.stringify(receipt)
+    );
+    return {receipt, replayed: false};
+  }
+
   private write(scope: Scope, operation: string, key: string, payload: unknown, apply: () => Receipt,
                 reply: (receipt: Receipt) => Receipt = receipt => receipt) {
-    const run = () => {
-      const identity = [scope.principal, scope.namespace, operation, key];
-      const hash = sha(payload);
-      const existing = this.db.prepare(
-        'SELECT payload_hash, response FROM receipts WHERE principal=? AND namespace=? AND operation=? AND request_key=?'
-      ).get(...identity);
-      if (existing) {
-        if (existing.payload_hash !== hash) throw new CortexError('CONFLICT');
-        return JSON.parse(String(existing.response)) as Receipt;
-      }
-      const result = apply();
-      this.db.prepare('INSERT INTO receipts VALUES(?, ?, ?, ?, ?, ?)').run(
-        ...identity, hash, JSON.stringify(result)
-      );
-      return result;
-    };
     // `reply` runs inside the transaction, after the ledger has what this write withdraws.
     return this.transaction(() => {
-      const result = run();
-      this.recordWithdrawn();
-      this.pendingWithdrawn = [];
-      return reply(result);
+      const {receipt} = this.keyed(scope, operation, key, payload, apply);
+      this.flushWithdrawn();
+      return reply(receipt);
     });
+  }
+
+  private flushWithdrawn() {
+    this.recordWithdrawn();
+    this.pendingWithdrawn = [];
+  }
+
+  private observeItem(scope: Scope, {source_ref, observed_at, text, idempotency_key}: ReturnType<typeof observeFields>) {
+    return [scope, 'observe', idempotency_key, [source_ref, observed_at, text], () => {
+      const id = randomUUID();
+      const table = fts.ensureIndex(this.db, scope.namespace);
+      const rowid = this.insert(scope.namespace, {
+        id, version: 1, source_ref, observed_at, text,
+        recorded_at: new Date().toISOString(), withdrawn_at: null
+      });
+      fts.indexRecord(this.db, table, rowid, text);
+      return {record_id: id, version: 1, receipt: randomUUID()};
+    }] as const;
+  }
+
+  // `after` runs only when this call retires the record, not on a replay.
+  private revokeItem(scope: Scope, item: ReturnType<typeof revokeFields>, after: () => void) {
+    const {record_id: id, expected_version: version, reason, idempotency_key} = item;
+    return [scope, 'revoke', idempotency_key, [id, version, reason], () => {
+      const current = this.db.prepare('SELECT rowid, version FROM records WHERE namespace=? AND id=?').get(scope.namespace, id);
+      if (!current) throw new CortexError('NOT_FOUND');
+      if (current.version !== version) throw new CortexError('STALE_VERSION');
+      if (version !== 1) throw new CortexError('ALREADY_REVOKED');
+      this.withdrawRecord(scope.namespace, id, current.rowid as number);
+      after();
+      return {record_id: id, version: 2, receipt: randomUUID()};
+    }] as const;
+  }
+
+  // SC-010: one BEGIN IMMEDIATE transaction over the steps above. cache_spill=OFF keeps a large batch
+  // from taking the exclusive lock before COMMIT, so that readers go on answering while it is applied.
+  inBatch<T>(scope: Scope, apply: (steps: BatchSteps) => T): T {
+    this.db.exec('PRAGMA cache_spill=OFF');
+    const namespace = scope.namespace;
+    return this.transaction(() => apply({
+      observe: item => this.keyed(...this.observeItem(scope, item)),
+      retire: item => this.keyed(...this.revokeItem(scope, item, () => {})),
+      withdrawnCount: () => {
+        const derived = claims.hasClaims(this.db) ? claims.derivedFromWithdrawn(this.db, namespace) : new Set<string>();
+        const version = this.db.prepare('SELECT version FROM records WHERE namespace=? AND id=?');
+        return this.pendingWithdrawn.length + [...derived].filter(id => version.get(namespace, id)?.version === 1).length;
+      },
+      settle: () => this.settleDerived(namespace),
+      hidden: ids => {
+        const derived = claims.hasClaims(this.db) ? claims.derivedFromWithdrawn(this.db, namespace) : new Set<string>();
+        const version = this.db.prepare('SELECT version FROM records WHERE namespace=? AND id=?');
+        return new Set(ids.filter(id => derived.has(id) || version.get(namespace, id)?.version !== 1));
+      },
+      watermark: () => { this.flushWithdrawn(); return this.currentWatermark(namespace); },
+    }));
   }
 
   private insert(namespace: string, row: RecordRow) {
@@ -708,22 +790,8 @@ export class Store {
     }
     const namespace = scope.namespace;
     switch (operation) {
-      case 'observe': {
-        const source_ref = bounded(data.source_ref, 1024);
-        const observed_at = timestamp(data.observed_at);
-        const text = bounded(data.text, 65536);
-        return this.write(scope, operation, bounded(data.idempotency_key, 256),
-          [source_ref, observed_at, text], () => {
-            const id = randomUUID();
-            const table = fts.ensureIndex(this.db, namespace);
-            const rowid = this.insert(namespace, {
-              id, version: 1, source_ref, observed_at, text,
-              recorded_at: new Date().toISOString(), withdrawn_at: null
-            });
-            fts.indexRecord(this.db, table, rowid, text);
-            return {record_id: id, version: 1, receipt: randomUUID()};
-          });
-      }
+      case 'observe':
+        return this.write(...this.observeItem(scope, observeFields(data)));
       case 'search': {
         const query = bounded(data.query, 1024);
         const limit = integer(data.limit, 1, 50);
@@ -744,20 +812,9 @@ export class Store {
         return {record_id: shown.id, version: shown.version, source_ref: shown.source_ref, observed_at: shown.observed_at,
           recorded_at: shown.recorded_at, text: shown.text, withdrawn_at: shown.withdrawn_at};
       }
-      case 'revoke': {
-        const id = bounded(data.record_id, 128);
-        const version = integer(data.expected_version, 1, Number.MAX_SAFE_INTEGER);
-        const reason = bounded(data.reason, 1024);
-        return this.write(scope, operation, bounded(data.idempotency_key, 256), [id, version, reason], () => {
-          const current = this.db.prepare('SELECT rowid, version FROM records WHERE namespace=? AND id=?').get(namespace, id);
-          if (!current) throw new CortexError('NOT_FOUND');
-          if (current.version !== version) throw new CortexError('STALE_VERSION');
-          if (version !== 1) throw new CortexError('ALREADY_REVOKED');
-          this.withdrawRecord(namespace, id, current.rowid as number);
-          this.settleDerived(namespace);
-          return {record_id: id, version: 2, receipt: randomUUID()};
-        }, receipt => ({...receipt, watermark: this.currentWatermark(namespace)}));
-      }
+      case 'revoke':
+        return this.write(...this.revokeItem(scope, revokeFields(data), () => this.settleDerived(namespace)),
+          receipt => ({...receipt, watermark: this.currentWatermark(namespace)}));
       case 'claim_add': case 'claim_group': case 'claim_view': case 'withdraw': case 'recompute':
         return this.claimCommand(scope, operation, data);
       case 'export': {
