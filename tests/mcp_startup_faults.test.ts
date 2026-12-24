@@ -12,7 +12,7 @@ import { Store } from '../src/store.ts';
 // must exit on its own, keep stdout free of MCP frames and report only a typed code.
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const MARKER = 'SYNTHETIC-STARTUP-MARKER-41d9';
-const USAGE = 'Usage: node --experimental-strip-types src/mcp.ts <scope.json> <database>\n';
+const USAGE = 'Usage: node --experimental-strip-types src/mcp.ts <scope.json> <database> [--proposals <proposal-store>]\n';
 const DEADLINE_MS = 10_000;
 
 type Run = {status: number | null, signal: NodeJS.Signals | null, stdout: string, stderr: string};

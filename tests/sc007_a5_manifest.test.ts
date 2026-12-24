@@ -5,6 +5,7 @@ import { appendFileSync, copyFileSync, existsSync, mkdtempSync, readdirSync, rea
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
+import { Store } from '../src/store.ts';
 
 // SC-007 annex A5: the manifest (rules 1 to 4 and 7), the watermark replies (rule 9) and the cases of
 // rules 10 to 12 that the gate contract (sc007_a5_restore_gate.test.ts) does not cover.
@@ -169,6 +170,35 @@ test('rule 9: revoke and export report the current watermark, also on a replayed
   assert.equal(from.revoke('r2', second).watermark, markOf([first, second]));
   assert.equal(from.revoke('r1', first).watermark, markOf([first, second]));
   assert.equal(from.ok('export', {}).watermark, markOf([first, second]));
+});
+
+// Review of PR #84: `withdraw` is a Store command only, so its reply is checked in process.
+test('rule 9: withdraw reports the current watermark, also on a replayed request', () => {
+  const {db, state} = instance();
+  const saved = process.env.CORTEX_STATE_DIR;
+  process.env.CORTEX_STATE_DIR = state;
+  const store = new Store(db);
+  try {
+    const run = (op: Parameters<Store['execute']>[1], input: unknown) =>
+      store.execute({principal: 'p', namespace: 'ns'}, op, input) as any;
+    const observe = (key: string, text: string) => run('observe',
+      {idempotency_key: key, source_ref: 'fixture:' + key, observed_at: '2026-01-01T00:00:00Z', text}).record_id as string;
+    const first = observe('a', 'one');
+    const second = observe('b', 'two');
+    const reason = observe('why', 'reason text');
+    const withdraw = (key: string, id: string) => run('withdraw',
+      {idempotency_key: key, record_ids: [id], reason_record_id: reason});
+    const receipt = withdraw('w1', first);
+    assert.equal(receipt.watermark, markOf([first]));
+    assert.deepEqual(withdraw('w1', first), receipt);
+    assert.equal(withdraw('w2', second).watermark, markOf([first, second]));
+    // The replay of the first request keeps its receipt and reports the watermark due now.
+    assert.deepEqual(withdraw('w1', first), {...receipt, watermark: markOf([first, second])});
+  } finally {
+    store.close();
+    if (saved === undefined) delete process.env.CORTEX_STATE_DIR;
+    else process.env.CORTEX_STATE_DIR = saved;
+  }
 });
 
 test('rule 10: a refused restore creates neither the ledger nor the mirror, so retrying changes nothing', () => {
