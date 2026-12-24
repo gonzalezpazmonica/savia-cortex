@@ -62,40 +62,45 @@ async function held(t: TestContext) {
   return {w, id, writer, commit};
 }
 
-function readWith(w: Workspace, beforeNote: (read: () => number[] | undefined) => number[] | undefined) {
+// `find` (SC-009) asks the ledger through the same code, so it is held to the same three cases.
+const READS = ['search', 'find'] as const;
+
+function readWith(w: Workspace, operation: typeof READS[number], beforeNote: (read: () => number[] | undefined) => number[] | undefined) {
   const store = w.open(w.db, {}, true);
   const inside = store as unknown as Inside;
   const read = inside.writeInProgress.bind(store);
   let ran = 0;
   inside.writeInProgress = () => (ran++ === 0 ? beforeNote(read) : read());
-  const {hits} = store.execute(scope, 'search', {query: TEXT, limit: 5}) as {hits: object[]};
+  const {hits} = store.execute(scope, operation, {query: TEXT, limit: 5}) as {hits: object[]};
   const warnings = store.warnings.map(warning => warning.warning);
   return {ran, hits: hits.length, warnings};
 }
 
-test('a withdrawal that commits between the query and the note is not taken for an old database', async t => {
-  const {w, commit} = await held(t);
-  const seen = readWith(w, read => { commit(); return read(); });
-  assert.ok(seen.ran > 0, 'the reader never reached the note');
-  assert.deepEqual([seen.warnings, seen.hits], [[], 0]);
-});
-
-test('nor when the note it then finds is of a later write that already counts the line', async t => {
-  const {w, writer, commit} = await held(t);
-  const seen = readWith(w, read => {
-    commit();
-    // The next write of another process: its note starts where the ledger is now.
-    const note = w.db + '.withdrawing';
-    const sizes = [statSync(w.db + '.withdrawn').size, Number.MAX_SAFE_INTEGER];
-    writeFileSync(note, JSON.stringify({pid: writer.pid, born: born(writer.pid!), sizes}));
-    return read();
+for (const operation of READS) {
+  test(`${operation}: a withdrawal that commits between the query and the note is not taken for an old database`, async t => {
+    const {w, commit} = await held(t);
+    const seen = readWith(w, operation, read => { commit(); return read(); });
+    assert.ok(seen.ran > 0, 'the reader never reached the note');
+    assert.deepEqual([seen.warnings, seen.hits], [[], 0]);
   });
-  assert.deepEqual([seen.warnings, seen.hits], [[], 0]);
-});
 
-test('a withdrawal that is still writing is not warned about and its record is still served', async t => {
-  const {w, commit} = await held(t);
-  const seen = readWith(w, read => read());
-  assert.deepEqual([seen.warnings, seen.hits], [[], 1]);
-  commit();
-});
+  test(`${operation}: nor when the note it then finds is of a later write that already counts the line`, async t => {
+    const {w, writer, commit} = await held(t);
+    const seen = readWith(w, operation, read => {
+      commit();
+      // The next write of another process: its note starts where the ledger is now.
+      const note = w.db + '.withdrawing';
+      const sizes = [statSync(w.db + '.withdrawn').size, Number.MAX_SAFE_INTEGER];
+      writeFileSync(note, JSON.stringify({pid: writer.pid, born: born(writer.pid!), sizes}));
+      return read();
+    });
+    assert.deepEqual([seen.warnings, seen.hits], [[], 0]);
+  });
+
+  test(`${operation}: a withdrawal that is still writing is not warned about and its record is still served`, async t => {
+    const {w, commit} = await held(t);
+    const seen = readWith(w, operation, read => read());
+    assert.deepEqual([seen.warnings, seen.hits], [[], 1]);
+    commit();
+  });
+}
