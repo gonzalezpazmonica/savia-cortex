@@ -9,9 +9,10 @@ export class Node_ {
   kids: (Node_ | string)[] = [];
   attrs: Record<string, string> = {};
   value = '';
+  click: () => void = () => {};
   constructor(tag: string) { this.tag = tag; }
   setAttribute(k: string, v: unknown) { this.attrs[k] = String(v); }
-  addEventListener() {}
+  addEventListener(type: string, fn: () => void) { if (type === 'click') this.click = fn; }
   append(...kids: (Node_ | string)[]) { this.kids.push(...kids); }
   replaceChildren(...kids: (Node_ | string)[]) { this.kids = kids; }
   focus() {}
