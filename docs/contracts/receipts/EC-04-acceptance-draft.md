@@ -18,8 +18,8 @@
 
 | # | Category | Status | Where |
 |---|---|---|---|
-| E1 | Protocol conformance against a real client | PASS | `tests/mcp_real_client.test.ts` (19 of 19). The inspector uses the same SDK as the server, so it is not an independent implementation; `tests/mcp_independent_client.test.ts` is SDK-free but written here. Claude Code run below |
-| E2 | Denial evidence | MISS | Forged namespace or principal, expired identity and equal denial of an absent and a foreign id pass (`tests/mcp_get.test.ts`, inspector probes, Claude Code run). **Replayed write with no second effect is not shown:** there is no write tool in the read-side grant |
+| E1 | Protocol conformance against a real client | PASS | `tests/mcp_real_client.test.ts` (19 of 19). The inspector uses the same SDK as the server, so it is not an independent implementation; `tests/mcp_independent_client.test.ts` is SDK-free but written here |
+| E2 | Denial evidence | MISS | Forged namespace or principal, expired identity and equal denial of an absent and a foreign id pass (`tests/mcp_get.test.ts`, inspector probes in `tests/mcp_real_client.test.ts`). **Replayed write with no second effect is not shown:** there is no write tool in the read-side grant |
 | E3 | Cancellation and disconnect | PASS, depends on host load | `tests/mcp_cancellation.test.ts`, `tests/mcp_disconnect.test.ts`, hand-written client only. Neither real client sent a cancellation. Passed in the acceptance run on the commit above that exited 0; the same tests failed under heavier load (see below) |
 | E4 | Limit evidence | PASS | `tests/mcp_limits.test.ts`, `tests/mcp_cancellation.test.ts` (work cap, deadline), `tests/mcp_error_table.test.ts`. Read requests only; the deadline is checked after the statement returns, so it does not refuse before the read |
 | E5 | Error-path evidence | PASS | `tests/mcp_error_table.test.ts` reaches every row; `tests/mcp_stdout_hygiene.test.ts` |
@@ -159,7 +159,7 @@ Every `sh` block of `docs/guides/local-claude-code.md` was run in order, in one 
   - Also in the highest-load runs: `tests/mcp_get.test.ts`, `tests/mcp_independent_client.test.ts` and other cases that start a server, and one restore deadline case. Some were cancelled by their timeout.
 - An independent review of an earlier commit of this branch, at a load of 67 to 85, also saw A6 fail alone 3 of 3 times and A5 of `tests/mcp_real_client.test.ts` time out at 60 s. Load is the likely cause, not a proven one: there was no control run on an idle host.
 - Replayed write (part of E2): not run, needs the write tools (S6, not granted).
-- Claude Code is a host client that needs a model and a network. EC-04 keeps such clients `NOT_TESTED` and outside its contract, so this run is complementary evidence and does not replace the inspector. Whether to record it is the operator's call. Proposed row for SC-003 if accepted: Claude Code 2.1.354, protocol 2025-11-25, stdio, `LIMITED`: headless mode only, the calls above, no cancellation, no resources.
+- Claude Code is a host client that needs a model and a network. EC-04 keeps such clients `NOT_TESTED` and outside its contract, so this run is additional information, not EC-04 evidence: no row of the Evidence table rests on it, and it does not replace the inspector. Whether to record it is the operator's call. Proposed row for SC-003 if accepted: Claude Code 2.1.354, protocol 2025-11-25, stdio, `LIMITED`: headless mode only, the calls above, no cancellation, no resources.
 - Not tried: the interactive `/mcp` screen, the approval question for `.mcp.json`, reconnecting to `restored.sqlite` from `/mcp`, cloning from GitHub.
 - Node.js 22.16.0, the `engines` floor, was not run.
 - ARM64, macOS and Windows were not run.
