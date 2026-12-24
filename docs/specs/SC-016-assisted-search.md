@@ -45,7 +45,7 @@ The proposed text is in [`descripcion.ts`](../../research/prototypes/busqueda-as
 
 ## Result of 2026-12-24
 
-[Full report and raw data](../../research/prototypes/busqueda-asistida/RESULTADOS.md). 100 questions, one model (`claude-sonnet-5-5`), one run, 200 sessions, no technical failure.
+[Full report and raw data](../../research/prototypes/busqueda-asistida/RESULTADOS.md). 100 questions, one model (`claude-sonnet-5-5`), one run, 200 sessions, no technical failure. [Receipt of the grant and the execution](../contracts/receipts/SC-016-measurement.md).
 
 | Measure | `find` alone | Assistant with Cortex | Assistant with files |
 |---|---|---|---|

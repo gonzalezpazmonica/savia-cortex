@@ -37,7 +37,7 @@ Los umbrales se citan al lado, como pedía el preregistro; no aceptan nada.
 - **Peor en español:** 44/50 frente a 48/50.
 - **No ahorra texto:** la mediana es casi igual (un 2 % menos) y el total un 23 % mayor.
 
-El consumo se anotó para la ejecución entera, no por modo: 6 015 532 tokens, 896 peticiones y 8,41 USD según la estimación de `claude`.
+El consumo se anotó para la ejecución entera, no por modo: 6 015 532 tokens, 896 peticiones y 8,41 USD según la estimación de `claude`. Es el de la medida, sin el ensayo, que sumó 104 333 tokens, 18 peticiones y unos 0,14 USD. El permiso y la ejecución constan en su [recibo](../../../docs/contracts/receipts/SC-016-measurement.md).
 
 ## Lo que sí se ve (observación, no veredicto)
 

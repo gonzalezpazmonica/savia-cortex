@@ -403,7 +403,7 @@ test('the measurement has its receipt: grant, execution and consumption, pilot i
   const path = 'docs/contracts/receipts/SC-016-measurement.md';
   const receipt = repoText(path);
   const report = JSON.parse(repoText(`${folder}/resultados-20261224.report.json`));
-  const spaced = (value: number) => String(value).replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+  const spaced = (value: number) => value < 10_000 ? String(value) : String(value).replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
   // EC-03 (Entry) and «Execution receipt» of cycles.md.
   for (const fact of ['SC-016', 'EC-03', 'Grant reference', 'Anthropic', 'claude-sonnet-5-5', '2.1.354', '5295d8f',
     'agent/spec-20261224-relevancia-v2', '2026-12-24T22:15', 'Start', 'End', 'Deviations', 'Rollback', 'Open decisions']) {
