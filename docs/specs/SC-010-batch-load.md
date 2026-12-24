@@ -8,14 +8,14 @@ This spec is not approved. Nothing here is implemented, scheduled or claimed.
 
 Loading 2503 public sections took more than 15 minutes, because each `cortex observe` starts a process. There is also no way to replace a changed document in one step: between `observe` and `revoke` a reader sees both versions, or neither.
 
-Sizing measures on synthetic sections, taken with [`scripts/probe_batch_load.ts`](../../scripts/probe_batch_load.ts) (`scripts/probe_batch_load.ts [workdir]`) on `src/` of commit `d862ddc`, Node v22.23.3, Linux x64, 12 logical CPUs (Intel i7-9750H), 2026-12-23. The machine was heavily loaded (1-minute load 40 to 88), so wall times are pessimistic and vary between runs:
+Sizing measures on synthetic sections, taken with [`scripts/probe_batch_load.ts`](../../scripts/probe_batch_load.ts) (`scripts/probe_batch_load.ts [workdir]`) on `src/` of commit `d862ddc`, Node v22.23.2, Linux x64, 12 logical CPUs (Intel i7-9750H), 2026-12-24. The machine was heavily loaded (1-minute load 43 to 81 in the full run), so wall times are pessimistic and vary between runs:
 
 | Path | Time |
 |---|---|
-| One CLI `observe`, empty database, 2 KB | 1.5 s |
-| One CLI `observe`, 2503 records already stored | 2.2 s |
-| 2503 observations of 2 KB in one process, one commit each | 57.7 s |
-| 2503 observations of 2 KB in one process, one transaction | 10.1 s |
+| One CLI `observe`, empty database, 2 KB | 0.9 s |
+| One CLI `observe`, 2503 records already stored | 1.4 s |
+| 2503 observations of 2 KB in one process, one commit each | 46.6 s |
+| 2503 observations of 2 KB in one process, one transaction | 4.3 s |
 
 ## Contract
 
@@ -35,15 +35,17 @@ Both lists are optional, with at least one item between them. Objects are closed
 
 One batch is one process, one store open and one `BEGIN IMMEDIATE` transaction. Every item applies or none does: records, index, receipts and withdrawals. Readers see the state before the batch or after it.
 
-To keep them answering, the batch connection sets `PRAGMA cache_spill=OFF`. The database uses the rollback journal (`delete`): once a transaction outgrows the page cache, SQLite spills pages to the file and takes the exclusive lock long before `COMMIT`. In the probe, a batch of 500 texts of 2 KB or 16,000 bytes made a reader in another process fail with `UNAVAILABLE` after 3 s with the default, and answer in under 0.1 s with `cache_spill=OFF`. The cost is memory, since every changed page stays in the process until `COMMIT`: peak resident memory of the probe was 168 MiB for a batch near 8 MiB and 229 MiB for 500 retirements of 64 KiB records. Readers still wait while `COMMIT` writes, and that wait must stay under their 3 s. It depends on the disk, so it is an acceptance check (B12), not a promise of this text. WAL is not proposed here: it would be a change of journal mode with its own decision.
+To keep them answering, the batch connection sets `PRAGMA cache_spill=OFF`. The database uses the rollback journal (`delete`): once a transaction outgrows the page cache, SQLite spills pages to the file and takes the exclusive lock long before `COMMIT`. In the probe, a batch of 500 texts of 2 KB or 16,000 bytes made a reader in another process fail with `UNAVAILABLE` after 3 s with the default, and answer in under 0.1 s before `COMMIT` with `cache_spill=OFF`. The cost is memory, since every changed page stays in the process until `COMMIT`: peak resident memory of the probe was 168 MiB for a batch near 8 MiB and 229 MiB for 500 retirements of 64 KiB records. Readers still wait while `COMMIT` writes, and that wait must stay under their 3 s. It depends on the disk, so it is an acceptance check (B12), not a promise of this text. WAL is not proposed here: it would be a change of journal mode with its own decision.
 
-All shapes and limits are validated before the database is opened. Inside the transaction, the first failing item rolls everything back. Items are applied, and shapes are checked, in one order: `observe` items in input order, then `retire` items in input order. The first failing item is the first one in that order. For a repeated key or `record_id`, it is the second occurrence. The error keeps today's code and adds the position, never text or keys: `{"error":"CONFLICT","item":{"list":"observe","index":12}}`.
+A `COMMIT` that fails without a crash rolls back too: a reader that holds the database longer than the writer's 10 s, a full disk or an I/O error. Nothing is applied, but the ledger was already appended (see [Resuming after a crash](#resuming-after-a-crash)).
+
+There are two phases. First, all shapes and the limits of the input are validated before the database is opened. Then, inside the transaction, the first failing item rolls everything back. A shape error anywhere in the batch is therefore reported before any state error, whatever their positions. Items are applied, and shapes are checked, in one order within each phase: `observe` items in input order, then `retire` items in input order. The first failing item is the first one in that order. For a repeated key or `record_id`, it is the second occurrence. The error keeps today's code and adds the position, never text or keys: `{"error":"CONFLICT","item":{"list":"observe","index":12}}`.
 
 Within one batch, a repeated `idempotency_key` in the same list, or a `record_id` retired twice, is `INVALID_INPUT`. Records that derive from retired ones are withdrawn once, after all items, in the same transaction.
 
 The withdrawal ledger rules of annex A5 apply unchanged. The ledger is appended once, before `COMMIT`, and if it cannot be read or written the whole batch fails with the same code and `detail` as `revoke`. A batch with only observations adds nothing to it.
 
-One existing residue remains, as with `revoke` today: a crash between that append and `COMMIT` leaves the old record active and listed in the ledger. Resubmitting the batch retires it.
+One existing residue remains, as with `revoke` today: a crash or a failed `COMMIT` after that append leaves the old record active and listed in the ledger. Resubmitting the batch retires it.
 
 ### Keys and receipts
 
@@ -71,27 +73,53 @@ Client rules, to be written in the guide:
 | Items per batch, both lists together | 500 | `LIMIT_EXCEEDED` |
 | stdin | 8 MiB, as today | `LIMIT_EXCEEDED` |
 | `text` per item | 64 KiB, as today | `INVALID_INPUT` |
+| Records withdrawn by one batch, named and derived | 1000 | `LIMIT_EXCEEDED` |
 
-The limit of items does not bound the time or the memory of a batch. Measured by the same probe, with `cache_spill=OFF`, under the load stated above:
+The last limit counts named and derived records: every record whose text the transaction would erase, including derived records that an earlier command left unsettled. It is checked inside the transaction, after all items (so an item error is reported first), before any derived record is erased and before the ledger append. Over it the command answers `{"error":"LIMIT_EXCEEDED","limit":"withdrawn_records"}` and rolls back: nothing is applied, and neither the ledger nor its mirror gets a line. A batch without `retire` items withdraws nothing. Each text is at most 64 KiB, so the count also bounds the bytes erased.
+
+The limit of items does not bound the time or the memory of a batch: retirements carry no text in stdin, so the 8 MiB limit does not bound what they erase. Measured by the same probe, with `cache_spill=OFF`, under the load stated above:
 
 | Batch | Transaction, apply and `COMMIT` | CPU |
 |---|---|---|
-| 500 observations of 2 KB | 1.4 s | 0.2 s |
-| 500 observations of 16,000 bytes, near 8 MiB | 7.5 s | 1.3 s |
-| 127 observations of 64 KiB, near 8 MiB | 11.1 s | 1.2 s |
-| 500 retirements of 2 KB records | 2.3 s | 0.2 s |
-| 500 retirements of 64 KiB records | 3.2 s | 0.3 s |
+| 500 observations of 2 KB | 0.8 s | 0.2 s |
+| 500 observations of 16,000 bytes, near 8 MiB | 6.6 s | 1.2 s |
+| 127 observations of 64 KiB, near 8 MiB | 7.3 s | 1.1 s |
+| 500 retirements of 2 KB records | 0.7 s | 0.2 s |
+| 500 retirements of 64 KiB records | 2.0 s | 0.3 s |
 
-The review of this spec measured 5.4 s of CPU for 500 texts of 16 KiB with the default cache. Retirements carry no text in stdin, so the 8 MiB limit does not bound what they erase, and derived records add to it without a limit; a cascade was not measured.
+The review of this spec measured 5.4 s of CPU for 500 texts of 16 KiB with the default cache.
+
+The value of the last limit comes from cascades: one named record and the rest derived from it, in one level, with `cache_spill=OFF`. Times are the worst of five runs for 500 to 2000 records, of two for 4000, and one run for 8000, at 1-minute loads from 11 to 81. `COMMIT` includes the ledger append. The last column is the slowest search of a reader in a loop.
+
+| Cascade | Apply and `COMMIT` | `COMMIT` | Reader, worst |
+|---|---|---|---|
+| Cascade: 500 records of 64 KiB | 2.2 s | 1.2 s | 0.2 s |
+| Cascade: 1000 records of 64 KiB | 4.5 s | 2.3 s | 1.4 s |
+| Cascade: 2000 records of 64 KiB | 7.7 s | 3.2 s | 1.0 s |
+| Cascade: 4000 records of 64 KiB | 5.2 s | 1.5 s | 1.9 s |
+| Cascade: 8000 records of 64 KiB | 31.1 s | 3.5 s | 20.3 s |
+
+The times vary with the disk and the load more than with the size. 1000 is the largest size measured whose `COMMIT` stayed under the reader's 3 s in every run, with 0.7 s to spare in the worst one; at 2000 one run passed 3 s. It leaves room for 500 derived records in a batch of 500 retirements. The memory of a cascade stayed near 90 MiB (its records are written by another process). This is a measure on one machine, so B12 checks it again.
 
 So the write lock can be held for several seconds. Readers go on answering while the batch is applied and wait only for `COMMIT`. Other writers wait 10 s: during a batch near 8 MiB on a loaded or slow machine, a concurrent `observe` or `revoke` can fail with `UNAVAILABLE` and has to be sent again with the same key. A client splits a larger load into several batches. Only each batch is atomic.
+
+### A record with more derived records than the limit
+
+One `retire` item and what derives from it cannot be split: a batch with a record that has 1000 or more derived records fails whole, however few items it has. The operator has two ways out.
+
+- Retire derived records first, the deepest ones first, in earlier batches, until what remains fits. This needs their `record_id` values: no command lists what derives from a record. Today derived records are only declared through `claim_add` of the store, which the CLI and MCP do not expose, so whoever declared them has the ids.
+- Retire it with `cortex revoke`. `revoke` has no such limit today: it erases the whole cascade in one transaction, with no bound on ledger entries or lock time. With the default cache, which `revoke` uses, the probe's cascade of 500 left the reader answering, and those of 4000 (11.9 s) and 8000 (26.8 s) made it fail with `UNAVAILABLE`. Run it when readers can fail. Then send the batch without that item. The replacement is no longer atomic: between the two commands readers see both versions, or neither.
+
+Either way, search stays slower after a large cascade, because every search walks the derived set. One search with nothing else running took under 0.1 s after 500, about 0.1 s after 1000, 0.4 s after 2000 and 1.9 s after 4000, and the reader in the loop of the 8000 run saw 20 s. The MCP server drops a search after 5 s by default. This happens with `revoke` today and adds up over batches: the limit bounds one batch, not the sum. This spec changes neither `revoke` nor search.
 
 ### Resuming after a crash
 
 A killed batch leaves all of its records, index entries and receipts, or none of them. The ledger is a separate file, so there are two crash points before `COMMIT`:
 
 - Before the ledger append: nothing is applied and nothing is listed.
-- After the ledger append and before `COMMIT`: nothing is applied, and the ledger lists the retirements of the batch, up to 500 ids plus their derived records, while those records stay active.
+- After the ledger append and before `COMMIT`: nothing is applied, and the ledger lists the retirements of the batch, up to 500 named ids and, with their derived records, up to 1000 in all, while those records stay active.
+
+A `COMMIT` that fails without a crash leaves what the second case leaves, and the client gets `UNAVAILABLE`: an error does not mean that the ledger is unchanged. Resubmitting closes it in the same way. `revoke` behaves like this today.
 
 In the second case, a client that does not resubmit keeps reading the records, but a later `restore` with that ledger would withdraw them. Resubmitting the same batch retires them for real and closes the difference. Ledger entries are not removed.
 
@@ -106,7 +134,7 @@ The client sends one batch with the new or changed sections in `observe` and the
 - Retirement has the effects of `revoke`: the text is erased and unindexed, derived records go with it, and the withdrawal ledger records it.
 - A claim that cites a retired record stops counting it. Support does not move to the new record: the operator states it again.
 - Cortex does not infer which records belong to a document. Matching on `source_ref` could retire records the client did not mean to.
-- The replacement of one document must fit in one batch.
+- The replacement of one document must fit in one batch, within the limits of items and of records withdrawn.
 - A retirement can withdraw records that the batch does not name: those that derive from the retired one. The response does not list them. A later batch that retires one of them with a new key and `expected_version: 1` gets `STALE_VERSION` and fails whole, as `revoke` does today. A record only goes from version 1 to 2, so the error at that position means it is already withdrawn: the client drops that item and resubmits, since nothing was applied. Inside one batch this cannot happen, because derived records are withdrawn after all items.
 
 ## Relation with SC-008
@@ -128,7 +156,7 @@ Each is a test that fails before the implementation and passes after it, offline
 | ID | Check | Expected |
 |---|---|---|
 | B1 | Load 2503 sections of about 2 KB with `cortex batch`, on the machine that runs the G1 acceptance | 6 processes, 6 commits, 2503 records, total wall time ≤ 60 s. Time recorded next to the single-`observe` baseline |
-| B2 | Batch of 500 whose last item conflicts, is stale or is missing | Error names list and index. With failures in both lists, it names the `observe` one. Records, receipts, ledger and search hits are unchanged |
+| B2 | Batch of 500 whose last item conflicts, is stale or is missing | Error names list and index. With state failures in both lists, it names the `observe` one. With an invalid shape in `retire` and a conflict in `observe`, it names the `retire` one, and the database is not opened. Records, receipts, ledger and search hits are unchanged |
 | B3 | 501 items, stdin over 8 MiB, unknown key, repeated key, `record_id` twice, expired identity | The typed error. The database file is not created |
 | B4 | Kill the process before the ledger append, after the ledger append and before `COMMIT`, then after `COMMIT` and before the response. Resubmit | First: nothing applied, nothing listed, then applied once. Second: nothing applied, the retirements listed, then applied once. Third: same receipts, `replayed: true`, no new record |
 | B5 | Run a 6-batch load, kill it in the fourth, resubmit all six | Exactly one record per item |
@@ -138,10 +166,12 @@ Each is a test that fails before the implementation and passes after it, offline
 | B9 | Text A, then B, then A again, with keys built as the client rules say | Three records, only the last one active. A repeated first key answers `state: "withdrawn"` |
 | B10 | Retire a record that is the only support of a claim and the origin of a derived record | The claim is not served as `current`. The derived text is gone |
 | B11 | Export, retire in a batch, then restore that bundle with the current ledger and the `watermark` of the batch response | The retired text does not come back |
-| B12 | MCP searches in a loop during a load of 6 batches: full ones, at least one near 8 MiB of stdin and one that retires 500 records of 64 KiB. On the machine that runs the G1 acceptance | No `UNAVAILABLE` |
+| B12 | MCP searches in a loop during a load of 6 batches: full ones, at least one near 8 MiB of stdin, one that retires 500 records of 64 KiB and one that withdraws exactly 1000 records of 64 KiB, some named and most derived. On the machine that runs the G1 acceptance | No `UNAVAILABLE`; the batch at the limit is applied |
 | B13 | Batch with retirements over a ledger with a malformed line | `WITHDRAWAL_LEDGER_UNREADABLE`, nothing applied |
-| B14 | stderr of every failure above | Codes and positions only, except the fixed ledger `detail` of B13, the same text as `revoke`, which carries no user data |
+| B14 | stderr of every failure above | Codes, positions and the fixed limit name only, except the fixed ledger `detail` of B13, the same text as `revoke`, which carries no user data |
 | B15 | A batch retires A, which B derives from. A later batch retires B with a new key and `expected_version: 1` | `STALE_VERSION` at the position of B, nothing applied. B reads as `version` 2 |
+| B16 | A batch with one observation whose retirements and derived records come to 1001 records | `LIMIT_EXCEEDED` with `limit: withdrawn_records`. No record, receipt or search hit changes, and the ledger and its mirror are unchanged |
+| B17 | `COMMIT` fails without a crash (a reader holds its transaction past the writer's wait). Then resubmit | `UNAVAILABLE`, nothing applied, the retirements listed in the ledger. The resubmission applies them once |
 
 ## Open decisions for the owner
 
@@ -149,7 +179,8 @@ Each is a test that fails before the implementation and passes after it, offline
 |---|---|---|
 | D1 | All-or-nothing batch, or apply the good items and report the bad ones? | All-or-nothing, as written. Partial success would need the client to reconcile, and breaks the document replacement |
 | D2 | `export` stops at 4096 records or 8 MiB per namespace, and retired records count. With 2503 sections, 1594 replacements make the namespace impossible to export | Write a separate spec for larger or paged export before using replacement on a live corpus. This spec changes no export limit and does not refuse such a load |
-| D3 | 500 items per batch, or more? A document with more changes cannot be replaced in one step | Keep 500, with `cache_spill=OFF`. It does not bound time or memory: if B12 fails, add a limit on total bytes, retired ones included. Raise it only with a measured `COMMIT` under the reader's 3 s |
+| D3 | 500 items per batch, or more? A document with more changes cannot be replaced in one step | Keep 500, with `cache_spill=OFF`, and at most 1000 records withdrawn by one batch, derived ones included. 500 withdrawn would give more margin under the reader's 3 s, but a full batch of retirements could then carry no derived record. If B12 fails, lower the value or add a limit on total bytes. Raise either only with a measured `COMMIT` under 3 s |
 | D4 | Should receipts survive `restore`, so that a load can be resumed on a restored database? | No, not here. Document that a restored database is not a target for resubmission |
 | D5 | Should Cortex learn which records form a document and retire the missing ones itself? | No. It needs a new record field and migration. Keep the client explicit |
 | D6 | Should a batch item and a single command share receipts? | Yes, as written |
+| D7 | `revoke`, `withdraw` and `recompute` erase a cascade without a limit, and search slows down with the derived set. Fix them? | Write a separate spec. Decide it before derived records are used in bulk |

@@ -1,6 +1,6 @@
 // Sizing probe for SC-010 (batch load). There is no batch command: each case writes a batch of synthetic
 // items in one transaction of the real Store, through its private steps, and watches a read-only reader in
-// another process. Usage:
+// another process. A `cascade` case retires one record from which all the others derive. Usage:
 //   node --disable-warning=ExperimentalWarning --experimental-strip-types scripts/probe_batch_load.ts [workdir]
 // Prints one JSON line per measure. Everything it writes stays under workdir (default: the temp directory).
 import { spawn, spawnSync } from 'node:child_process';
@@ -76,14 +76,41 @@ function apply(store: any, observe: string[], retire: string[], atEnd: () => voi
   return ids;
 }
 
-// Child: one measured case on its own database, so that the peak memory is the case's own.
-async function runCase(dir: string, items: number, size: number, spill: boolean, retiring: boolean) {
-  const database = join(dir, 'store.sqlite');
-  const stop = join(dir, 'stop');
-  const texts = Array.from({length: items}, (_, i) => section(i + 1, size));
+// `items` records, all but the first declared as derived from it, in claims of 64 references. Written by
+// its own process, so that the peak memory of the case is that of the batch alone.
+function seedCascade(database: string, items: number, size: number) {
   const store = new Store(database) as any;
   apply(store, ['seed record'], [], () => {});
-  const retire = retiring ? apply(store, texts, [], () => {}) : [];
+  const ids = apply(store, Array.from({length: items}, (_, i) => section(i + 1, size)), [], () => {});
+  store.transaction(() => {
+    const claim = store.db.prepare('INSERT INTO claims VALUES(?,?,?,?,?,0)');
+    const ref = store.db.prepare('INSERT INTO claim_refs VALUES(?,?,?,?,?,?)');
+    for (let from = 1; from < ids.length; from += 63) {
+      claim.run(SCOPE.namespace, `claim-${from}`, 'probe', 1, 'current');
+      ref.run(SCOPE.namespace, `claim-${from}`, ids[0], 'support', 'g', null);
+      for (const id of ids.slice(from, from + 63)) ref.run(SCOPE.namespace, `claim-${from}`, id, 'support', null, ids[0]);
+    }
+  });
+  store.close();
+  process.stdout.write(ids[0]);
+}
+
+// Child: one measured case on its own database, so that the peak memory is the case's own.
+async function runCase(dir: string, items: number, size: number, spill: boolean, kind: string) {
+  const database = join(dir, 'store.sqlite');
+  const stop = join(dir, 'stop');
+  const cascade = kind === 'cascade';
+  let root = '';
+  if (cascade) {
+    const seeded = spawnSync(process.execPath, [...FLAGS, SELF, '--seed', database, String(items), String(size)],
+      {env: process.env, encoding: 'utf8'});
+    if (seeded.status !== 0) throw new Error(seeded.stderr);
+    root = seeded.stdout;
+  }
+  const texts = cascade ? [] : Array.from({length: items}, (_, i) => section(i + 1, size));
+  const store = new Store(database) as any;
+  if (!cascade) apply(store, ['seed record'], [], () => {});
+  const retire = cascade ? [root] : kind === 'retire' ? apply(store, texts, [], () => {}) : [];
   if (!spill) store.db.exec('PRAGMA cache_spill=OFF');
   const reader = spawn(process.execPath, [...FLAGS, SELF, '--reader', database, stop],
     {env: process.env, stdio: ['ignore', 'pipe', 'inherit']});
@@ -95,23 +122,30 @@ async function runCase(dir: string, items: number, size: number, spill: boolean,
   }));
   let paused: {result: string; ms: number} | undefined;
   let applied = 0;
+  let reading = 0;
   const cpu = process.cpuUsage();
   const from = performance.now();
-  apply(store, retiring ? [] : texts, retire, () => {
+  apply(store, kind === 'observe' ? texts : [], retire, () => {
     applied = performance.now() - from;
     // A reader in another process while the batch is complete and not yet committed.
     const one = spawnSync(process.execPath, [...FLAGS, SELF, '--once', database], {env: process.env, encoding: 'utf8'});
     paused = JSON.parse(one.stdout);
+    // Timed here, around the whole child: its start is not part of COMMIT.
+    reading = performance.now() - from - applied;
   });
   const total = performance.now() - from;
   const used = process.cpuUsage(cpu);
   writeFileSync(stop, '');
   await closed;
   const loop = JSON.parse(out.split('\n').filter(Boolean).at(-1)!);
+  const withdrawn = Number(store.db.prepare('SELECT count(*) AS n FROM records WHERE version=2').get().n);
   store.close();
-  console.log(JSON.stringify({case: retiring ? 'retire' : 'observe', items, bytes_each: size, cache_spill: spill,
-    apply_ms: Math.round(applied), commit_ms: Math.round(total - applied - (paused?.ms ?? 0)),
-    cpu_ms: Math.round((used.user + used.system) / 1000), reader_before_commit: paused, reader_loop: loop,
+  // One search with nothing else running: what the withdrawn set costs every reader from now on.
+  const searching = performance.now();
+  const after = {result: search(database), ms: Math.round(performance.now() - searching)};
+  console.log(JSON.stringify({case: kind, items, bytes_each: size, cache_spill: spill, named: retire.length, withdrawn,
+    apply_ms: Math.round(applied), commit_ms: Math.round(total - applied - reading),
+    cpu_ms: Math.round((used.user + used.system) / 1000), reader_before_commit: paused, reader_loop: loop, search_after: after,
     peak_rss_mib: Math.round(process.resourceUsage().maxRSS / 1024), load_1m: Math.round(loadavg()[0])}));
 }
 
@@ -146,13 +180,17 @@ function baselines(dir: string) {
 
 const [flag, ...rest] = process.argv.slice(2);
 if (flag === '--once') {
+  // Test seam: a slow reader start, which must not count as COMMIT time.
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Number(process.env.PROBE_ONCE_DELAY_MS ?? 0));
   const from = performance.now();
   const result = search(rest[0]);
   console.log(JSON.stringify({result, ms: Math.round(performance.now() - from)}));
 } else if (flag === '--reader') {
   readerLoop(rest[0], rest[1]);
 } else if (flag === '--case') {
-  await runCase(rest[0], Number(rest[1]), Number(rest[2]), rest[3] === 'spill', rest[4] === 'retire');
+  await runCase(rest[0], Number(rest[1]), Number(rest[2]), rest[3] === 'spill', rest[4]);
+} else if (flag === '--seed') {
+  seedCascade(rest[0], Number(rest[1]), Number(rest[2]));
 } else {
   const base = flag ?? tmpdir();
   mkdirSync(base, {recursive: true});
@@ -170,6 +208,9 @@ if (flag === '--once') {
       [127, 65536, 'off', 'observe'],
       // Retirements carry no text in stdin: 500 of them can erase 500 texts of 64 KiB.
       [500, 2048, 'off', 'retire'], [500, 65536, 'off', 'retire'],
+      // One named record and the rest derived from it; with the default cache it is today's `revoke`.
+      [500, 65536, 'spill', 'cascade'], [500, 65536, 'off', 'cascade'], [1000, 65536, 'off', 'cascade'],
+      [2000, 65536, 'off', 'cascade'], [4000, 65536, 'off', 'cascade'],
     ];
     cases.forEach(([items, size, spill, kind], i) => {
       const dir = join(work, `case-${i}`);
