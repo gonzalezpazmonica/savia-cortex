@@ -134,6 +134,8 @@ Escrito **antes de la medida**, después de ver el ensayo.
 
 **Qué se hace ahora.** El ensayo se repite **una sola vez** (8 sesiones). No habrá una segunda corrección: salga lo que salga el segundo ensayo, solo se para por un fallo del montaje, no por un mal resultado de Cortex. Las sesiones quedan en 8 + 8 + 176 = 192; para no pasar de 200, el margen para repetir fallos baja de 16 a 8 y el permiso de la medida lleva `max_sessions` 184. Tras una revisión independiente, el propio arnés rechaza más de 184 (antes admitía 192).
 
+**Cambios del arnés tras esa revisión, antes de la medida:** con `--parallel`, un mundo que termina después de la parada por tres mundos perdidos seguidos ya no los anota como excluidos (se repiten al reanudar), y el tope de un permiso de medida baja a 184. No cambia lo que recibe el asistente ni cómo se puntúa.
+
 ## Lo que no demostraría aunque saliera bien
 
 - **Un solo modelo** y una sola ejecución.

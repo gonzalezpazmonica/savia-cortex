@@ -284,7 +284,7 @@ export async function run(args: string[], substitute?: Assistant) {
           }
         }
       }
-      flush();
+      if (stopped !== 'failures') flush();
     };
     let taken = 0;
     const worker = async () => {
