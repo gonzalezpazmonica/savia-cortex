@@ -1,6 +1,6 @@
 # G2 plan — MCP stdio, by slice
 
-**Status:** S1 to S4 and S8 (read side) are granted under [EC-04](../contracts/cycles.md#ec-04--g2-mcp-stdio) ([grant receipt](../contracts/receipts/EC-04-grant.md), 2026-12-08); S5 is proposed in the [S5 grant receipt](../contracts/receipts/EC-04-S5-grant.md) (pending the operator's review and merge of PR #77); S6 and S7 are not granted. G2 is IN PROGRESS in the [roadmap](../../ROADMAP.md). The plan claims no acceptance scenario as met: the evidence of each slice is in its pull request and, at the end, in the S8 receipt.
+**Status:** S1 to S4 and S8 (read side) are granted under [EC-04](../contracts/cycles.md#ec-04--g2-mcp-stdio) ([grant receipt](../contracts/receipts/EC-04-grant.md), 2026-12-08); S5 is proposed in the [S5 grant receipt](../contracts/receipts/EC-04-S5-grant.md) (pending the operator's review and merge of PR #77); S6 is recorded in the [S6 grant receipt](../contracts/receipts/EC-04-S6-grant.md) (2026-12-23); S7 is not granted. G2 is IN PROGRESS in the [roadmap](../../ROADMAP.md). The plan claims no acceptance scenario as met: the evidence of each slice is in its pull request and, at the end, in the S8 receipt.
 
 Contract and spec: [SC-003](../specs/SC-003-mcp-stdio.md) (approved 2026-12-02), [MCP contract v0](../contracts/mcp-v0.md) (names and schemas not frozen) and, for proposals, [SC-008](../specs/SC-008-mcp-proposals.md) (APPROVED 2026-12-09).
 
@@ -80,6 +80,7 @@ S1 to S4 need no SC-008 decision and cover the read side. SC-008 was approved on
 
 ### S6 — Proposal tools over MCP (SC-008 approved)
 
+- **Status:** built on its own branch under the [S6 grant receipt](../contracts/receipts/EC-04-S6-grant.md). Contract: [MCP proposal tools](../contracts/mcp-v0-proposals.md), which also lists what this slice leaves open. No acceptance criterion is claimed as met here.
 - **Covers:** A3 in full for writes (forged namespace/principal, expired identity including an identical replay after expiry, replayed write); A2 on write payloads; Req "Identity comes from configured process/client context"; the order of checks in SC-008.
 - **Tests:** `tests/mcp_propose.test.ts` (new): both tools through the real client, every SC-008 error code, size limits, the database bytes of the main store unchanged after a proposal session (an extension of the existing "MCP-only session leaves the database unchanged" test), no tool or argument can accept or reject.
 - **Dependencies:** S3, S5.

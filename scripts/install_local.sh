@@ -3,9 +3,9 @@
 #
 #   bash scripts/install_local.sh --home DIR --principal P --namespace N
 #
-# Checks the Node version against package.json engines and that node:sqlite ships FTS5,
-# runs `npm ci --ignore-scripts` when node_modules is missing, then creates DIR (0700) with
-# scope.json, an initialized cortex.sqlite and mcp.json (all 0600). Status goes to stderr;
+# Checks the Node version against package.json engines, that it runs TypeScript and that
+# node:sqlite ships FTS5, runs `npm ci --ignore-scripts` when node_modules is missing, then
+# creates DIR (0700) with scope.json, an initialized cortex.sqlite and mcp.json (all 0600). Status goes to stderr;
 # stdout carries only the equivalent `claude mcp add` command. Re-running is idempotent:
 # an existing non-empty database is never touched, and a different scope.json is refused.
 # The engines check runs before any newer Node option, so an old Node gets a clear message.
@@ -73,6 +73,14 @@ done
 # Every later step, and the MCP entry, use this exact binary rather than whatever "node" is in
 # PATH when the client starts the server.
 node_bin=$(node -p process.execPath) || exit 1
+
+# Some distribution builds of Node ship without TypeScript support: the version passes engines,
+# but no .ts file of this repository can load.
+if ! "$node_bin" --disable-warning=ExperimentalWarning --experimental-strip-types \
+  -e 'process.exit(process.features.typescript ? 0 : 1)' 2>/dev/null; then
+  say "Node $version cannot run TypeScript files, which Cortex needs; use an official Node build."
+  exit 1
+fi
 
 "$node_bin" --disable-warning=ExperimentalWarning --input-type=module -e '
   const fail = message => { process.stderr.write(`install_local: ${message}\n`); process.exit(1); };
