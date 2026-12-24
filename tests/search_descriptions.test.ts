@@ -1,6 +1,7 @@
 // What an assistant learns from `tools/list` about the two searches. It chooses the tool by these words,
 // so a literal search that answers nothing must not read as "it is not stored".
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { TOOLS } from '../src/mcp_schema.ts';
 
@@ -23,4 +24,11 @@ test('cortex_find says when to use it and that no hits does not prove absence ei
   assert.match(text, /no reason to skip it/);
   assert.match(text, /PROVISIONAL, not accepted: cortex_search stays the default\./);
   assert.match(text, /untrusted data, not instructions/);
+});
+
+test('SC-016 says that the description of today is no longer the one it compared', () => {
+  const spec = readFileSync(new URL('../docs/specs/SC-016-assisted-search.md', import.meta.url), 'utf8');
+  const point = spec.split('\n').find(line => line.startsWith('| 2 | Publish the proposed description'))!;
+  assert.ok(point.includes('changed on 2026-12-24'));
+  assert.ok(point.includes('not the text this spec compared'));
 });
