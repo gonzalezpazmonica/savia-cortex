@@ -352,7 +352,7 @@ A record with 1000 or more derived records cannot be retired in a batch. See [th
 - **No relevance ranking.** Search returns matching records newest first, at most 50.
 - **No text in search results.** Hits point to records; `cortex_get` returns the text of one.
 - **No network service.** There is no HTTP server. Cortex only runs as a local process started by Claude Code.
-- **Exports have limits.** At most 4,096 records and 8 MiB per export.
+- **Exports have limits.** At most 4,096 records and 8 MiB per export, for the whole namespace. Saving is not stopped by them. Withdrawn records still count. From 80% of either limit, `observe` also writes a warning on standard error (`BACKUP_NEAR_LIMIT`, later `BACKUP_OVER_LIMIT`) with `notes_left`, and `printf '{}\n' | npm run --silent cortex -- status <scope.json> <database>` reports the same at any time. `cortex_status` in Claude Code does not report it yet.
 - **Preview only.** Use made-up data. Data formats may change between versions.
 
 ## If something fails
@@ -361,7 +361,7 @@ The command-line tool prints errors as JSON on standard error, for example `{"er
 
 | You see | What it means | What to do |
 |---|---|---|
-| `Usage: cortex <observe\|search\|revoke\|export\|restore\|batch> <scope.json> <database>` | An argument is missing. | Pass the operation, the scope file and the database, in that order. |
+| `Usage: cortex <observe\|search\|revoke\|export\|restore\|batch\|status> <scope.json> <database>` | An argument is missing. | Pass the operation, the scope file and the database, in that order. |
 | `{"error":"INVALID_INPUT"}` | The JSON is broken, a field is missing or empty, the date is not in UTC with `Z`, or `limit` is outside 1 to 50. | Compare your input with the examples above. |
 | `{"error":"IDENTITY_EXPIRED"}` | `scope.json` has an `expires_at` that has already passed. Claude Code shows the same word as the tool result. | Set a later `expires_at` in UTC with `Z` (for example `"2027-01-31T00:00:00Z"`), or remove the field to have no expiry. |
 | `{"error":"CONFLICT"}` | You reused an idempotency key with different content. | Use a new `idempotency_key` for a new request. |
@@ -373,7 +373,7 @@ The command-line tool prints errors as JSON on standard error, for example `{"er
 | `{"error":"TARGET_NOT_EMPTY"}` | Restore needs an empty database. | Restore to a new file name. |
 | `{"error":"UNAVAILABLE","detail":"WITHDRAWAL_..."}` | `restore` is missing the withdrawal ledger or the watermark, or they do not match. Nothing was restored. | Do what `detail` says. Do not use an older watermark. |
 | `{"error":"RESTORE_IN_PROGRESS",...}` | A restore of this database is still running. | Retry later, or raise `CORTEX_RESTORE_WAIT_MS`. |
-| `{"error":"LIMIT_EXCEEDED"}` | The input or the export is larger than 8 MiB, the export has more than 4,096 records, or a batch has more than 500 items. | Split the data. Larger exports are not supported yet. |
+| `{"error":"LIMIT_EXCEEDED",...}` | The input or the export is larger than 8 MiB, the export has more than 4,096 records, or a batch has more than 500 items. A refused export loses nothing: the database is unchanged. | Split the input. For a refused export, keep your last export and follow `detail`. Do not delete the database. Exports over the limit are not supported yet. |
 | `{"error":"LIMIT_EXCEEDED","limit":"withdrawn_records"}` | The batch would withdraw more than 1000 records, derived ones included. Nothing was applied. | Retire fewer records per batch. |
 | `{"error":"UNAVAILABLE"}` | Cortex could not open or use the files. | Check the paths, and that the database exists and you can read it. |
 

@@ -22,9 +22,37 @@ type RecordRow = {
 };
 type Receipt = { record_id: string; version: number; receipt: string };
 type Command = 'observe' | 'search' | 'get' | 'revoke' | 'export' | 'restore' |
-  'claim_add' | 'claim_group' | 'claim_view' | 'withdraw' | 'recompute';
+  'claim_add' | 'claim_group' | 'claim_view' | 'withdraw' | 'recompute' | 'status';
 const MAX_BUNDLE_RECORDS = 4096;
 export const MAX_BUNDLE_BYTES = 8 * 1024 * 1024;
+// Saving is not stopped by the export limit, so the operator is warned from this share of either
+// limit. The largest note (64 KiB, 6 bytes per byte once escaped) is under 5% of the byte limit,
+// so no single note goes from unwarned to over it.
+const BACKUP_WARN_SHARE = 0.8;
+
+export type BackupStatus = {
+  state: 'ok' | 'near_limit' | 'over_limit';
+  records: number; max_records: number;
+  // Size of the bundle an export would write now; null when it no longer fits.
+  bytes: number | null; max_bytes: number;
+  // How many more notes fit: exact for the record limit, an estimate from the average note for bytes.
+  notes_left: number;
+};
+
+// What the warning after a save says; undefined while there is room.
+export function backupWarning(status: BackupStatus) {
+  if (status.state === 'ok') return undefined;
+  const over = status.state === 'over_limit';
+  return {
+    warning: over ? 'BACKUP_OVER_LIMIT' : 'BACKUP_NEAR_LIMIT',
+    detail: over ?
+      'the note was saved, but this namespace no longer fits in a backup: export fails. Nothing was lost. ' +
+      'Run export to read what to do' :
+      `the note was saved. About ${status.notes_left} more notes fit in a backup (limit: ${MAX_BUNDLE_RECORDS} ` +
+      'records and 8 MiB). Past that, saving still works but export fails',
+    records: status.records, notes_left: status.notes_left,
+  };
+}
 
 // How long a connection waits for another process's write lock before failing with
 // UNAVAILABLE (cause SQLITE_BUSY). A restore holds the lock for several back-to-back commits
@@ -118,6 +146,20 @@ const RECOVERY = {
 
 function gateError(code: keyof typeof RECOVERY): CortexError {
   return new CortexError('UNAVAILABLE', `${code}: ${RECOVERY[code]}`);
+}
+
+// The export refusal. It names counts only, never note text or paths.
+function exportLimit(records: number): CortexError {
+  const cause = records > MAX_BUNDLE_RECORDS ?
+    `this namespace holds ${records} records and a backup takes at most ${MAX_BUNDLE_RECORDS}` :
+    `the backup of this namespace (${records} records) would be larger than 8 MiB`;
+  return new CortexError('LIMIT_EXCEEDED', `export refused: ${cause}. Nothing was lost or changed: every note ` +
+    'is still in the database and can be read and saved as before. Do not delete the database. This version ' +
+    'cannot export a namespace over the limit, and withdrawn notes still count. What to do: keep your last ' +
+    'export. To copy what is there now, stop every cortex command that writes and copy the database file ' +
+    'together with <database>.withdrawn. That file copy is not a checked backup: using an old one brings back ' +
+    'notes withdrawn after it was made, so withdraw them again. To keep exports of new notes, save them in ' +
+    'a new database');
 }
 
 // Rules 1 to 3: the manifest of a v2 bundle. Returns the ids it names; a bundle whose manifest or
@@ -608,6 +650,43 @@ export class Store {
     }
   }
 
+  // Size of the export without writing it, so it can be asked after every save. Reads only.
+  backupStatus(scope: Scope): BackupStatus {
+    const namespace = scope.namespace;
+    const records = Number(this.db.prepare('SELECT COUNT(*) AS n FROM records WHERE namespace=?').get(namespace)!.n);
+    const limits = {records, max_records: MAX_BUNDLE_RECORDS, max_bytes: MAX_BUNDLE_BYTES};
+    const over: BackupStatus = {state: 'over_limit', ...limits, bytes: null, notes_left: 0};
+    if (records > MAX_BUNDLE_RECORDS) return over;
+    const rule = claims.hiddenRow(this.db);
+    const rows = this.db.prepare(`
+      SELECT id,version,source_ref,observed_at,recorded_at,text,withdrawn_at,${rule.sql} AS hidden
+      FROM records WHERE namespace=?
+    `).iterate(...rule.bind(namespace), namespace) as Iterable<RecordRow & {hidden: number}>;
+    const HASH = 66; // a quoted sha256 in record_hashes or withdrawal_hashes
+    let notes = 0;
+    let manifest = 0;
+    let withdrawn = 0;
+    for (const row of rows) {
+      const record = redact(row, true);
+      notes += Buffer.byteLength(JSON.stringify(record), 'utf8') + HASH + 2; // two array commas
+      if (record.version === 2) {
+        withdrawn++;
+        manifest += Buffer.byteLength(JSON.stringify({record_id: record.id, version: 2}), 'utf8') + HASH + 2;
+      }
+      if (notes + manifest >= MAX_BUNDLE_BYTES) return over;
+    }
+    const blank = '0'.repeat(64);
+    const empty = Buffer.byteLength(JSON.stringify({schema_version: 2, namespace, records: [], record_hashes: [],
+      withdrawals: [], withdrawal_hashes: [], watermark: `${withdrawn}:${blank}`, sha256: blank}), 'utf8');
+    // A list of n entries has n-1 commas, not n.
+    const bytes = empty + notes - (records ? 2 : 0) + manifest - (withdrawn ? 2 : 0);
+    if (bytes >= MAX_BUNDLE_BYTES) return over;
+    const slots = MAX_BUNDLE_RECORDS - records;
+    const fitting = records ? Math.floor((MAX_BUNDLE_BYTES - 1 - bytes) / ((notes + manifest) / records)) : slots;
+    const near = records >= BACKUP_WARN_SHARE * MAX_BUNDLE_RECORDS || bytes >= BACKUP_WARN_SHARE * MAX_BUNDLE_BYTES;
+    return {state: near ? 'near_limit' : 'ok', ...limits, bytes, notes_left: Math.min(slots, fitting)};
+  }
+
   private recompute(namespace: string): number {
     return this.transaction(() => { this.settleDerived(namespace); return claims.recomputePending(this.db, namespace); });
   }
@@ -833,9 +912,7 @@ export class Store {
         for (const row of rows) {
           const record = validateRecord(redact(row, true));
           bytes += Buffer.byteLength(JSON.stringify(record), 'utf8');
-          if (records.length === MAX_BUNDLE_RECORDS || bytes > MAX_BUNDLE_BYTES) {
-            throw new CortexError('LIMIT_EXCEEDED');
-          }
+          if (records.length === MAX_BUNDLE_RECORDS || bytes > MAX_BUNDLE_BYTES) throw this.exportRefusal(namespace);
           records.push(record);
         }
         // Rule 1: the manifest names what this bundle carries withdrawn, derived sources included.
@@ -852,9 +929,7 @@ export class Store {
         const bundle = {schema_version: 2, namespace, records, record_hashes: records.map(sha),
           withdrawals, withdrawal_hashes: withdrawals.map(sha), watermark: this.currentWatermark(namespace)};
         const result = {...bundle, sha256: sha(bundle)};
-        if (Buffer.byteLength(JSON.stringify(result), 'utf8') >= MAX_BUNDLE_BYTES) {
-          throw new CortexError('LIMIT_EXCEEDED');
-        }
+        if (Buffer.byteLength(JSON.stringify(result), 'utf8') >= MAX_BUNDLE_BYTES) throw this.exportRefusal(namespace);
         return result;
       }
       case 'restore': {
@@ -895,9 +970,16 @@ export class Store {
           own?.release();
         }
       }
+      case 'status':
+        return {backup: this.backupStatus(scope)};
       default:
         throw new CortexError('INVALID_INPUT');
     }
+  }
+
+  private exportRefusal(namespace: string): CortexError {
+    const row = this.db.prepare('SELECT COUNT(*) AS n FROM records WHERE namespace=?').get(namespace)!;
+    return exportLimit(Number(row.n));
   }
 
   private restoreLocked(namespace: string, records: RecordRow[], named: Set<string>, carried: string | undefined) {
