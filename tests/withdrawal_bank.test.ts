@@ -139,6 +139,18 @@ test('a kept record that search or export stops serving is reported', () => {
   }
 });
 
+test('retired text under a record or a proposal that was never given it is not a declared limit', () => {
+  const events: Event[] = [record('1', A), record('2', B), {t: 'proposal', instance: 'a', id: 'p', text: 'nota otra'},
+    {t: 'retire', instance: 'a', ids: ['1']}];
+  for (const seen of [
+    output('get', {record_id: '2', version: 1, text: `nota ${A}`, withdrawn_at: null}),
+    output('cli-proposals', {proposals: [{proposal_id: 'p', operation: 'observe', text: `nota ${A}`}]}),
+  ]) {
+    const verdict = judge([...events, seen]);
+    assert.deepEqual([verdict.undeclared.length, verdict.declared], [1, []], JSON.stringify(seen));
+  }
+});
+
 test('a kept record that is not served, or a scenario that checks nothing, is reported', () => {
   assert.equal(judge([record('1', A), record('2', B), {t: 'retire', instance: 'a', ids: ['2']},
     output('get-missing', {record_id: '1'})]).controlMisses.length, 1);
