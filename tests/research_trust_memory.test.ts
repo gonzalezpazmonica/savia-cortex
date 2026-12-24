@@ -342,6 +342,21 @@ test('the preregistration declares the first trial, the correction and the new c
   assert.doesNotMatch(PREREGISTRATION, /sin cambios:|\*\*No hay resultados|no se ha probado con un `claude` real/);
 });
 
+test('the first trial is told as it was: four answered that there were no records, q6 found the value', () => {
+  const changelog = readFileSync(new URL('../CHANGELOG.md', import.meta.url), 'utf8');
+  const entry = changelog.split('\n').find(line => line.startsWith('- MCP descriptions of the two searches'))!;
+  const text = PREREGISTRATION.split(/^## /m).find(part => part.startsWith('Primer ensayo y corrección (2026-12-24)'))!;
+  for (const said of ['en 4 (q4, q7, q8 y q9) el asistente contestó que no había registros',
+    'En q6 encontró el dato y no lo dio por válido', '«sin verificar»', 'solo se dirige a las 4 primeras']) {
+    assert.ok(text.includes(said), said);
+  }
+  for (const said of ['in 4 the assistant answered that there were no records',
+    'in 1 (q6) it found the value and did not take it as valid', 'aims only at those 4']) {
+    assert.ok(entry.includes(said), said);
+  }
+  assert.doesNotMatch(entry, /no records for 5/);
+});
+
 test('the delete tool removes notes and nothing outside the folder', t => {
   const folder = dir(t);
   writeFileSync(join(folder, 'a.md'), 'a');
