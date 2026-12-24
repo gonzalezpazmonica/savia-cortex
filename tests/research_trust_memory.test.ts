@@ -363,6 +363,12 @@ test('the harness itself keeps the whole under 200 sessions: two trials and a me
   assert.equal(2 * SAMPLE.pilotSessions + SAMPLE.maxSessions, 200);
 });
 
+test('the preregistration does not say that src/ is untouched: the two descriptions changed', () => {
+  const opening = PREREGISTRATION.split('\n').find(line => line.startsWith('Preregistro escrito'))!;
+  assert.ok(opening.includes('ni cambia specs o puertas; de `src/` solo cambian las dos descripciones de las búsquedas'));
+  assert.doesNotMatch(opening, /ni cambia `src\/`/);
+});
+
 test('the delete tool removes notes and nothing outside the folder', t => {
   const folder = dir(t);
   writeFileSync(join(folder, 'a.md'), 'a');
