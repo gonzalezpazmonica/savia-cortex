@@ -166,4 +166,3 @@ Four findings, each with a test in [`tests/sc014_r1_findings.test.ts`](../../tes
 - A damaged ledger line stops reads and saving unless a whole marked line covers it (`WITHDRAWAL_LEDGER_DAMAGED` then). Limit: a line cut before it named a record lets reads go on with that warning, as SC-007 A5 had it, so an older database may show what it withdrew. Saving stops there too.
 - The note is a new file each time.
 - `proposals list`, `show` and `reject`, and a refused write, warn `WITHDRAWN_BY_LEDGER`.
-
