@@ -20,7 +20,7 @@ En la cocina, abro «Memoria». Hay una propuesta: «Ana es alérgica a las nuec
 
 El sábado quiero saber qué apunté del fontanero. Abro «Memoria» y toco «Buscar». Escribo «fontanero caldera», sin fijarme en tildes ni mayúsculas. Sale una línea: «El fontanero revisa la caldera el 3 de enero», con «anotado el martes pasado». La toco y leo la nota entera. Si no hubiera salido, habría visto «No hay ninguna nota con esas palabras» y un botón «Ver lo de la última semana».
 
-**Where the proposal of scene 1 comes from:** letting an assistant propose over MCP (SC-008 slice S6) is not on the default branch, and the plan puts assistants proposing in stage 3. Until then the page is shown with invented proposals and with the person's own.
+**Where the proposal of scene 1 comes from:** an assistant can propose over MCP (SC-008 slice S6, on the default branch) when the server is started with `--proposals`; the plan puts that in everyday use in stage 3. Until then the page is shown with invented proposals and with the person's own.
 
 **What scene 3 does not promise:** search finds notes that contain the words typed, ignoring case and accents. It does not find synonyms: «calentador» does not find «caldera». The list of the last week is the way out. Relevance ranking is stage 2 of the plan.
 
@@ -33,7 +33,7 @@ El sábado quiero saber qué apunté del fontanero. Abro «Memoria» y toco «Bu
 | Reject one | One at a time, with a confirmation tap. The text is erased (SC-008) |
 | Propose one of one's own | Creates a `PENDING` proposal through the same store; it is approved like any other. Source is recorded as written on that device |
 | Search and read | Current, visible records of one namespace. All typed words, case and accents folded. Also the list of the last 7 days by record date |
-| Show recent decisions | What, when, and whether it was from which phone or from the computer |
+| Show recent decisions | What, when, and whether it was signed by a paired key (which one) or done on the computer |
 
 Not in stage 1: revoking or withdrawing, editing a proposal, approving several at once, any setting, managing devices, export or restore, more than one namespace or person, notifications, offline use. A pending revocation proposal is shown only as a count: «hay cambios que se deciden en el ordenador».
 
@@ -47,13 +47,15 @@ The page is a separate command (`cortex phone serve`). No other command and not 
 
 ### The address
 
-The configuration names **one** address and the network interface that holds it, plus the client address ranges allowed (required, never `/0`). `serve` refuses, before opening a socket or writing a file: `0.0.0.0`, `::`, a public, multicast, broadcast or link-local address, more than one address, and an address that the named interface does not have. Loopback is accepted only by the tests. There is no flag to override.
+The configuration names **one** address and the network interface that holds it, plus the client address ranges allowed (required, never `/0`). It also names **one origin**, `https://<host>:<port>`: what the phone opens. The host is a name that resolves to that address inside the VPN, or, if the VPN offers no name, the address itself. The browser ties the key and the cookie to the origin, so changing it means pairing again. `serve` refuses, before opening a socket or writing a file: `0.0.0.0`, `::`, a public, multicast, broadcast or link-local address, more than one address, and an address that the named interface does not have. Loopback is accepted only by the tests. There is no flag to override.
 
 Two limits. A private address range does not prove that an interface is a VPN: the installer chooses it, and `serve` prints interface and address. And Linux may accept a packet for a local address that arrives through another interface, so the client ranges are checked on every connection and the guide asks for a firewall rule as well. Cortex does not configure the firewall.
 
 ### TLS
 
 HTTPS only, TLS 1.3, no plain HTTP port and no redirect. The command takes a certificate and key file; it generates none, because Node has no built-in way to do it. The key file must be readable by the owner only. Which certificate to use is decision D2. A certificate the phone does not trust is not supported: the guide must never tell a person to tap through a browser warning.
+
+A private VPN address brings no name and no trust with it: somebody has to provide both. Before opening a socket, `serve` checks with `node:crypto` that the certificate covers the host of the origin, that it is within its dates and that the key matches it. It cannot check that a phone trusts it. Only a real phone can, so S1 checks on each target phone browser, over the VPN, that the origin opens with no warning, that the page runs in a secure context and that the key is still there after closing the browser and restarting the phone. If any of that fails, S1 does not pass: the listener is stopped, no real data goes in, and D2 goes back to the operator. If no option passes, this design of a browser page cannot be used, and that is reported, not worked around.
 
 ### Pairing a phone
 
@@ -66,19 +68,31 @@ Device records and pairing codes live in their own owner-only file, never in the
 
 Before pairing, a phone gets the static pairing screen and nothing else: no count, no names, no text.
 
+### What the key proves
+
+A valid signature proves that whoever made it can use a private key that was confirmed on the computer. It does not prove more:
+
+- not that it is a phone: a script or a desktop browser can make such a key, and the confirmation on the computer only says that somebody accepted a fingerprint;
+- not that the key is kept in hardware or cannot be copied: `non-extractable` stops the page's scripts from reading it through WebCrypto, and does not say how or where the browser stores it;
+- not that a particular person, or any person, was there when it signed: any script of the same origin can use it, and so can whoever holds the unlocked phone.
+
+So «authorized device» in this spec means «holds a confirmed key». WebAuthn with user verification on every decision would add evidence that somebody unlocked the authenticator (decision D4). It would not close [the gap with an assistant](#the-known-gap-an-assistant-with-a-terminal) on the computer, which can write memory without going through any page.
+
 ### Session and requests
 
 - The phone opens a session by signing a fresh server nonce. Cookie `__Host-`, `Secure`, `HttpOnly`, `SameSite=Strict`. Idle limit 15 minutes, hard limit 8 hours, held in memory: a restart ends all sessions.
 - The nonce is requested when the person confirms («Sí, guardar», «Sí, descartar»), not when the text is shown, so reading time never counts against its 5 minutes.
 - If the session has ended by then, the phone opens a new one with the device key and then asks for the nonce; the person does nothing more, and the signature still covers the hash of the text on screen. If the proposal is no longer pending, or the device is no longer active, the screen says so in plain words and nothing changes.
-- Every request must carry the exact configured `Host`. Every write must carry the exact configured `Origin` and a JSON content type. No CORS headers.
+- Every request must carry the exact `Host` of the configured origin. Every write must carry that exact `Origin` and a JSON content type. No CORS headers.
 - **Every decision is signed by the device key** over: a version tag, the action, the proposal id, the payload hash, the device id and a single-use nonce that expires in 5 minutes. A page on another site can neither sign nor read the nonce, and a stolen cookie alone decides nothing.
 - Pages send `Content-Security-Policy: default-src 'self'; frame-ancestors 'none'` with no inline script, `Cache-Control: no-store` and `Referrer-Policy: no-referrer`. Nothing is loaded from outside.
 - Proposal text, provenance and record text are written as text, never as markup or links. Invisible and direction-changing characters are shown as visible marks, so the person sees that they are there.
 
 ### Bound to what was shown
 
-The server sends the canonical payload string that SC-008 hashes. The phone renders the screen from that string, computes its SHA-256 itself and signs that value. The server compares it with the stored `payload_hash` and applies the change through the SC-008 acceptance function, which rechecks state, expiry, identity and version inside its transaction. A different hash changes nothing and the proposal stays `PENDING`.
+The server sends the canonical payload string that SC-008 hashes. The page keeps that string as received, draws the text, the claimed source and its date from it, and at «Sí, guardar» computes SHA-256 of the same string itself and signs that value; it never fetches it again in between. The confirmation question stays on screen with the text. If anything makes the page draw the proposal again, the confirmation is cancelled. The server compares the hash with the stored `payload_hash` and applies the change through the SC-008 acceptance function, which rechecks state, expiry, identity and version inside its transaction. A different hash changes nothing and the proposal stays `PENDING`.
+
+Who proposes (principal and client name) and when it was received are not part of the hash. They come from columns that cannot change for that proposal id, which the signature names; the client name is still only a claim. All this binds the signature to what an honest page drew. It does not let anyone verify what a changed page or server put on the screen.
 
 ### Attempts and resources
 
@@ -115,7 +129,7 @@ Today [ROADMAP](../../ROADMAP.md) says HTTP exposure requires a separate contrac
 - write the database files, or change Cortex's code, including the page it serves;
 - run `cortex phone pair`, type the code into a key it created itself and confirm it. The server cannot tell a key held by a script from one held by a phone.
 
-The phone key does protect against someone else on the VPN, a foreign web page, and approving something other than what was shown. Against a copied cookie it protects decisions only: whoever holds one can search, read and propose until the session ends.
+The phone key does protect against someone else on the VPN and a foreign web page. With the page as shipped, it also ties each approval to the text that was drawn; it protects nothing against a page or server that has been changed ([what the key proves](#what-the-key-proves)). Against a copied cookie it protects decisions only: whoever holds one can search, read and propose until the session ends.
 
 | Option | Closes the gap? | Cost |
 |---|---|---|
@@ -124,7 +138,7 @@ The phone key does protect against someone else on the VPN, a foreign web page, 
 | G-C. Cortex runs as **another operating-system user** that owns database, keys and code; the assistant reaches it only through a narrow channel; `pair` and `revoke` need that user's password | **Yes**, if the assistant has no administrator rights (not with password-free `sudo`) | A new spec: how MCP reaches a service it can no longer open. Installation needs administrator rights and gets harder. Several days, not estimated |
 | G-D. Cortex on another computer or virtual machine | Yes, if the assistant has no access to it | A second machine to keep, plus most of the work of G-C |
 
-**Recommendation:** G-A in stage 1, described to the person as what it is, and G-C as its own spec before stage 3, when an assistant starts proposing. Until then nothing in Cortex or its documentation may say that only the phone can approve. SC-008 decision 2 already records this limit; this spec does not change it.
+**Recommendation:** G-A in stage 1, described to the person as what it is, and G-C as its own spec before stage 3, when assistants proposing becomes everyday use. Since slice S6, assistants can already propose where the server is started that way, so the order matters. Until then nothing in Cortex or its documentation may say that only the phone can approve. SC-008 decision 2 already records this limit; this spec does not change it.
 
 ## Reuse
 
@@ -160,9 +174,11 @@ Automated criteria run offline, on synthetic data, with no model, on loopback wi
 10. Every decision leaves one row with channel, device, time and outcome, and no text; logs hold no text, code, cookie or key. An approval interrupted between the record and the state update still ends with its row, filled when the next operation settles the proposal.
 11. Search returns a note for its words in another order, without accents and in another case, and never returns a revoked, withdrawn or other-namespace record.
 12. An automated check of the pages finds no unlabeled control and no target under 48 px; a manual pass at 200 % text size and with a screen reader is recorded.
-13. **Roadmap, observed session:** a non-technical person proposes, approves on the phone and finds it again, unaided: **at least 4 of 5 attempts succeed and the median time is at most 3 minutes**. Invented data only, no data about the person recorded; installation is done by someone else and timed apart. Approving a proposal that was planted as wrong makes the attempt fail. Five attempts by one person find gross faults only.
+13. **Roadmap, observed session:** a non-technical person proposes, approves on the phone and finds it again, unaided: **at least 4 of 5 attempts succeed and the median time is at most 3 minutes**. Invented data only, no data about the person recorded; installation is done by someone else and timed apart. Before confirming, the person says aloud what will be saved and where it says it comes from; getting either wrong makes the attempt fail, and so does approving a proposal that was planted as wrong. Five attempts by one person find gross faults only: they measure whether the page can be used, not security or consent.
 14. Stage 1 does not pass if fewer than 4 of 5 succeed, if an unpaired device approves, or if something enters memory through the page without an approval.
 15. A text left on screen for longer than 5 minutes, and for longer than 15 minutes, is still approved with the two taps, with nothing else asked of the person.
+16. The scripts the server ships are run in a test against a stand-in screen, with long, multi-line, markup-like and invisible-character texts. The whole text, source and date can be read back from the screen; the signed hash is that of the string they were drawn from; replacing the server's answer or redrawing after the text is shown never leads to signing something not on screen. The test is also run against a page broken on purpose, one that shows one text and signs another, and must fail there. What a real browser paints (nothing cut or hidden by styles) is checked by hand in the pass of criterion 12, with the longest text.
+17. `serve` refuses, before opening a socket, an origin that is not `https`, a certificate that does not cover the origin's host or is expired or not yet valid, and a key that does not match it. The real-phone check of [TLS](#tls) is recorded in S1.
 
 ## Slices
 
@@ -170,23 +186,23 @@ One working day each, with its tests. That is a target, not a measurement: a sli
 
 | Slice | Result you can see |
 |---|---|
-| S1 | Entry: a new cycle contract, or a revised EC-04, that covers this listener, granted and recorded. **A proposal on the phone.** `serve` with the address and TLS rules, pairing by code into a session, read-only list of seeded invented proposals. First check on a real phone that the chosen certificate and the key in the browser work |
+| S1 | Entry: a new cycle contract, or a revised EC-04, that covers this listener, granted and recorded. **A proposal on the phone.** `serve` with the address and TLS rules, pairing by code into a session, read-only list of seeded invented proposals. First the real-phone check of [TLS](#tls); if it fails, S1 stops there |
 | S2 | Device key, confirmation on the computer, revocation, expiry, limits |
-| S3 | Approve and reject, signed and bound to the hash; decision history. Needs SC-008 S7 merged |
+| S3 | Approve and reject, signed and bound to the hash, with the test of criterion 16; decision history. Needs SC-008 S7 merged |
 | S4 | «Anotar algo» |
 | S5 | Search, last week, read |
 | S6 | `disable`, accessibility pass, installation guide, changes to the three documents about HTTP. Then the observed session |
 
-Not yet verified, all to be checked in S1: that the target phone browsers trust a locally issued certificate once installed, honour its name limits, keep the key across weeks (some delete site data after days without a visit) and offer what the page needs.
+Not yet verified, all to be checked in S1: that the target phone browsers trust a locally issued certificate once installed (for a name, and for a bare address), honour its name limits, keep the key across weeks (some delete site data after days without a visit) and offer what the page needs.
 
 ## Decisions for the operator
 
 | # | Question | Options and cost | Recommendation |
 |---|---|---|---|
 | D1 | The assistant-with-terminal gap | G-A to G-D [above](#the-known-gap-an-assistant-with-a-terminal) | G-A now, G-C before stage 3 |
-| D2 | Which certificate | (a) Own local authority, limited to private addresses, installed once on the phone: no third party; a manual step by the installer, and whoever holds its key can impersonate private addresses to that phone. (b) Certificate the VPN provider issues for a machine name: nothing to install on the phone; depends on that provider and the machine name becomes public in certificate logs | (a); (b) accepted, since `serve` only takes files. Only (b) would later allow asking for the phone's fingerprint sensor |
+| D2 | Which certificate and which name | (a) Own local authority, installed once on the phone: no third party; a manual step by the installer. A limit on addresses alone leaves every domain name open, so whoever holds its key could pose as any website to that phone: the authority must be limited to the one name and address (both kinds of limit), or its key destroyed after issuing (renewing then means installing again). The name needs a resolver inside the VPN; without one, the certificate names the address. (b) Certificate the VPN provider issues for a machine name: nothing to install on the phone; depends on that provider and the machine name becomes public in certificate logs | (a); (b) accepted, since `serve` only takes files. Neither is verified on a phone until S1 |
 | D3 | Confirm the new phone on the computer | (a) Yes: one more step at installation. (b) No: whoever sees the code in time enrols | (a) |
-| D4 | Ask who is holding the phone | (a) No: an unlocked phone in another hand can approve. (b) A PIN on the page: more to remember, slower, weak. (c) Fingerprint sensor: needs D2 (b) and more work | (a) in stage 1, stated in the guide |
+| D4 | Ask who is holding the phone | (a) No: an unlocked phone in another hand can approve. (b) A PIN on the page: more to remember, slower, weak. (c) Fingerprint or phone lock on each decision (WebAuthn): needs an origin with a DNS name, not a bare address, and more work, with rules for synced keys, revocation and recovery still to be written; it adds a step to scenes 1 and 2, which would have to be confirmed again | (a) in stage 1, stated in the guide |
 | D5 | Keep the page running | (a) Started by hand: the phone fails after a computer restart. (b) A user service set up by the installer: a port open whenever the computer is on | (b), as an explicit installer step that `disable` also removes |
 
 ## Rollback
