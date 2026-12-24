@@ -28,3 +28,13 @@ test('M-1 compares against a reading that does not depend on what context cites 
   assert.match(spec, /cited records.*reported for information, with no threshold/);
   assert.match(line('| 5 |'), /\(a\) 0\.60 with coverage 80 %/);
 });
+
+test('records beyond the 20 candidates are announced and omitted counts are defined (r1 P2-3)', () => {
+  assert.match(line('| `truncated` |'), /More records pass the SC-009 floor than the 20 candidates/);
+  const units = line('`omitted` counts');
+  assert.match(units, /first and second unit of each candidate/);
+  assert.match(units, /including those not tried/);
+  assert.match(units, /Third and later blocks are never counted/);
+  assert.match(units, /Records past the 20th are not counted/);
+  assert.match(line('| C-7 |'), /more than 20 relevant records.*`truncated`/);
+});
