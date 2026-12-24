@@ -1,0 +1,158 @@
+// The measurement harness of SC-016, with a simulated assistant and a fake `claude`. No model.
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test, type TestContext } from 'node:test';
+import { mcnemarP, measures, parseFinal, power, run, SAMPLE, verdict, type Question, type Row }
+  from '../research/prototypes/busqueda-asistida/arnes.ts';
+import { PROPOSED_DESCRIPTION } from '../research/prototypes/busqueda-asistida/descripcion.ts';
+import { TOOLS } from '../src/mcp_schema.ts';
+
+const QUESTIONS: Question[] = [
+  {id: 'q1', idioma: 'es', pregunta: '¿Dónde está el farol del puerto?', esperados: ['docs/decisions/farol.md']},
+  {id: 'q2', idioma: 'en', pregunta: 'zeppelin walrus?', esperados: []},
+];
+
+function fixture(t: TestContext) {
+  const dir = mkdtempSync(join(tmpdir(), 'cortex-assisted-'));
+  t.after(() => rmSync(dir, {recursive: true, force: true}));
+  const repo = join(dir, 'repo');
+  mkdirSync(join(repo, 'docs/decisions'), {recursive: true});
+  writeFileSync(join(repo, 'docs/decisions/farol.md'), '# El farol\nEl farol está en el puerto.\n');
+  writeFileSync(join(repo, 'docs/decisions/pan.md'), '# Pan\nLa receta del pan.\n');
+  const git = (...args: string[]) => execFileSync('git', ['-C', repo, ...args], {encoding: 'utf8'}).trim();
+  git('init', '-q');
+  git('add', '.');
+  git('-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-qm', 'fixture');
+  const questions = join(dir, 'questions.jsonl');
+  const text = QUESTIONS.map(q => JSON.stringify(q)).join('\n') + '\n';
+  writeFileSync(questions, text);
+  const revision = git('rev-parse', 'HEAD');
+  const sha = createHash('sha256').update(text).digest('hex');
+  const base = ['--corpus-repo', repo, '--revision', revision, '--questions', questions, '--out', join(dir, 'out')];
+  const permit = (value: Record<string, unknown>) => {
+    const path = join(dir, 'permit.json');
+    writeFileSync(path, JSON.stringify({model: 'fake-model', questions_sha256: sha, corpus_revision: revision,
+      pilot: true, max_sessions: 4, ...value}));
+    return path;
+  };
+  // A stand-in for `claude`: records that it ran, lists the tools it was given and answers.
+  const fake = join(dir, 'fake-claude');
+  writeFileSync(fake, `#!${process.execPath}
+const fs = require('node:fs');
+const args = process.argv.slice(2);
+const tools = args[args.indexOf('--allowedTools') + 1].split(',');
+const question = fs.readFileSync(0, 'utf8');
+fs.appendFileSync(${JSON.stringify(join(dir, 'spawned'))}, 'x');
+const say = event => console.log(JSON.stringify(event));
+say({type: 'system', subtype: 'init', tools: process.env.FAKE_EXTRA ? [...tools, 'Bash'] : tools});
+if (process.env.FAKE_FAIL) process.exit(1);
+say({type: 'assistant', message: {content: [{type: 'tool_use', id: 't1', name: tools[0]}]}});
+say({type: 'user', message: {content: [{type: 'tool_result', tool_use_id: 't1', content: 'ñandú'}]}});
+const found = question.includes('farol');
+say({type: 'result', is_error: false, result: 'ok\\n' + JSON.stringify(
+  {answered: found, documents: found ? ['./docs/decisions/farol.md'] : []})});
+`, {mode: 0o700});
+  const spawned = () => existsSync(join(dir, 'spawned')) ? readFileSync(join(dir, 'spawned'), 'utf8').length : 0;
+  return {dir, base, permit, fake, spawned};
+}
+
+test('without a permit no model is called, and the permit must fit the run', async t => {
+  const f = fixture(t);
+  await assert.rejects(run([...f.base, '--claude', f.fake]), /No model is called/);
+  const bad: Array<Record<string, unknown>> = [{max_sessions: 5}, {max_sessions: 0}, {max_sessions: undefined},
+    {pilot: false, max_sessions: SAMPLE.maxSessions + 1}, {model: ''}, {questions_sha256: 'x'}, {corpus_revision: 'x'},
+    {pilot: false, max_sessions: 2}]; // the last one: a real run needs the registered sample
+  for (const value of bad) {
+    await assert.rejects(run([...f.base, '--permit', f.permit(value), '--claude', f.fake]), /BLOCKED/, JSON.stringify(value));
+  }
+  await assert.rejects(run([...f.base, '--permit', f.permit({})]), /missing --claude/);
+  assert.equal(f.spawned(), 0);
+});
+
+test('the simulated assistant goes through both arms and gets no verdict', async t => {
+  const f = fixture(t);
+  const report = await run([...f.base, '--simulated']);
+  assert.equal(report.complete, true);
+  assert.equal(report.verdict, null);
+  assert.equal(report.sessions_used, 0);
+  assert.equal(report.cortex!.hits, 1);
+  assert.equal(report.files!.hits, 1);
+  assert.equal(report.cortex!.correct_silence, 1);
+  assert.ok(report.cortex!.calls_max >= 2 && report.cortex!.bytes_total > 0);
+  assert.equal(report.find_alone.answerable, 1);
+  assert.equal(f.spawned(), 0);
+});
+
+test('every session is counted before it starts, and the cap stops the run', async t => {
+  const f = fixture(t);
+  const permit = f.permit({max_sessions: 3});
+  const args = [...f.base, '--permit', permit, '--claude', f.fake];
+  const report = await run(args);
+  assert.deepEqual([report.complete, report.verdict, report.sessions_used, f.spawned()], [false, null, 3, 3]);
+  // Run again: the ledger of the permit is full, nothing starts.
+  assert.equal((await run(args)).sessions_used, 3);
+  assert.equal(f.spawned(), 3);
+  assert.equal(existsSync(`${permit}.lock`), false);
+  writeFileSync(`${permit}.lock`, '');
+  await assert.rejects(run(args), /EEXIST/);
+});
+
+test('a whole run through the fake assistant reads calls, bytes and paths', async t => {
+  const f = fixture(t);
+  const report = await run([...f.base, '--permit', f.permit({}), '--claude', f.fake]);
+  assert.equal(report.complete, true);
+  assert.equal(report.verdict, null); // a pilot decides nothing
+  assert.equal(report.files!.hits, 1);
+  assert.equal(report.files!.bytes_total, 2 * Buffer.byteLength('ñandú'));
+  assert.equal(report.files!.calls_median, 1);
+});
+
+test('a session with a tool it should not have stops the run', async t => {
+  const f = fixture(t);
+  process.env.FAKE_EXTRA = '1';
+  t.after(() => { delete process.env.FAKE_EXTRA; });
+  await assert.rejects(run([...f.base, '--permit', f.permit({}), '--claude', f.fake]), /extra \[Bash\]/);
+  assert.equal(f.spawned(), 1);
+});
+
+test('a failed session is tried once more, counted, and recorded as failed', async t => {
+  const f = fixture(t);
+  process.env.FAKE_FAIL = '1';
+  t.after(() => { delete process.env.FAKE_FAIL; });
+  const report = await run([...f.base, '--permit', f.permit({}), '--claude', f.fake]);
+  assert.deepEqual([report.sessions_used, report.complete], [4, false]);
+  const rows = readFileSync(join(f.dir, 'out', 'sessions.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line));
+  assert.deepEqual(rows.map(row => row.failed), [true, true]);
+});
+
+test('the final line is read, and anything else is a failure, not an abstention', () => {
+  assert.deepEqual(parseFinal('text\n`{"answered":true,"documents":["/c/a.md"]}`\n', '/c'), {answered: true, documents: ['a.md']});
+  assert.deepEqual(parseFinal('{"answered":false,"documents":["a.md"]}', '/c'), {answered: false, documents: []});
+  assert.equal(parseFinal('I do not know', '/c'), undefined);
+  const questions: Question[] = [{id: 'n', idioma: 'es', pregunta: 'x', esperados: []}];
+  const failed: Row = {id: 'n', arm: 'files', failed: true, answered: false, documents: [], calls: 0, bytes: 0};
+  assert.equal(measures(questions, [failed]).correct_silence, 0);
+});
+
+test('the registered sample gives the registered power, and the verdict follows the rule', () => {
+  assert.equal(mcnemarP(5, 0), 1 / 32);
+  assert.ok(power(SAMPLE.answerable, 0.20, 0.05) >= 0.8);
+  const questions: Question[] = Array.from({length: 20}, (_, i) => ({id: `${i}`, idioma: 'es', pregunta: 'x', esperados: ['a.md']}));
+  const rows = (arm: 'cortex' | 'files', right: number): Row[] => questions.map((q, i) =>
+    ({id: q.id, arm, failed: false, answered: true, documents: [i < right ? 'a.md' : 'b.md'], calls: 1, bytes: 1}));
+  assert.equal(verdict(questions, rows('cortex', 15), rows('files', 10)).result, 'cortex_adds');
+  assert.equal(verdict(questions, rows('cortex', 12), rows('files', 10)).result, 'cortex_adds_nothing');
+  assert.equal(verdict(questions, rows('cortex', 10), rows('files', 15)).result, 'cortex_adds_nothing');
+});
+
+test('the proposed description keeps the figures, fits, and is not in the product', () => {
+  const inForce = TOOLS.find(tool => tool.name === 'cortex_find')!.description!;
+  assert.ok(PROPOSED_DESCRIPTION.endsWith(inForce.slice(inForce.indexOf('PROVISIONAL'))));
+  assert.match(PROPOSED_DESCRIPTION, /untrusted data/);
+  assert.ok(PROPOSED_DESCRIPTION.length < 2048);
+  assert.notEqual(PROPOSED_DESCRIPTION, inForce);
+});

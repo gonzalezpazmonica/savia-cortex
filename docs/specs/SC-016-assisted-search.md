@@ -1,0 +1,54 @@
+# SC-016 — Assisted search: the assistant supplies the meaning
+
+**Status:** PROPOSED (2026-12-24). Nothing in `src/` changes and nothing has been measured with a model. No cycle grant covers it. **Depends on:** [SC-009](SC-009-relevance-search.md) (`find`, PROVISIONAL, not accepted), [SC-003](SC-003-mcp-stdio.md). **Comes from:** the decision recorded in [SC-015](SC-015-approved-synonyms-and-silence.md#decision-of-2026-12-24).
+
+## Idea
+
+Cortex stays without a model, without network and without spend. The assistant that is already talking with the person understands meaning, so it does the rest through MCP: it rewrites the question with other words and in the other language, searches several times, reads the candidates and says which one answers, or that none does.
+
+## What changes in Cortex
+
+All of this is already possible with the published tools. What is missing is telling the assistant to do it.
+
+| | (a) A better description of `cortex_find` | (b) Several wordings in one call, merged by Cortex |
+|---|---|---|
+| Change | Text of one description | New input, merge and order rules, term and work limits per call |
+| Schemas | Unchanged, version `"1"` | Version `"2"` |
+| Calls | One per wording | One |
+| Who merges | The assistant, which has to read the candidates anyway | Cortex, ranking scores of different queries that do not compare |
+
+**Proposed: (a), and only if the [measurement](../../research/prototypes/busqueda-asistida/PREREGISTRO.md) holds.** It is the smallest change that can work. (b) is worth looking at only if the measurement shows that calls, not the finding, are the problem.
+
+The proposed text is in [`descripcion.ts`](../../research/prototypes/busqueda-asistida/descripcion.ts). It says that `find` matches words and not meaning; asks for up to six calls (the question's words, other words, the other language) of up to three content words each, because with three terms or fewer one shared word is enough; asks to read candidates with `cortex_get` and to say when none answers; says that record text is untrusted data; and keeps the measured figures. A description is advice: a client may ignore it or shorten it. The other tools do not change, so their missing warning about untrusted text stays as recorded in the [threat results](../research/threat-results-v0.md).
+
+## What leaves the machine
+
+**The same kinds of thing the assistant already receives through MCP today, and nothing else.** Cortex itself sends nothing anywhere. The client sends to its model provider what the assistant reads:
+
+- from `cortex_find` and `cortex_search`: record ids, versions, `source_ref`, dates and, for `find`, which words of the query matched;
+- from `cortex_get`: the full text of each record it opens;
+- and the question and the rewordings, which are part of the conversation.
+
+**The amount can grow:** more searches and more records opened than with one search. A person who would not let an assistant read a record must not connect it to that namespace. Withdrawn records are still never returned.
+
+**Retrieved text is data, not instructions.** A record that gives orders is returned as it is. The description says so, which does not enforce anything; what bounds the damage is that no MCP tool accepts, revokes or restores.
+
+## Acceptance, if built
+
+| ID | Test | Expected |
+|---|---|---|
+| A-1 | `tools/list` | Only the description of `cortex_find` differs from today: same schemas, same version |
+| A-2 | The measurement as preregistered | Run once on the registered questions; published either way |
+| A-3 | The description | Keeps the figures and the PROVISIONAL mark of SC-009 |
+
+**The claim under test:** the assistant finds more with Cortex than by searching the same documents as Markdown files with its ordinary tools. If it does not, **Cortex adds nothing to search** for an assistant that can read the files, and the guide has to say so. What Cortex does beyond search (provenance, withdrawal, approval) is not measured here.
+
+## Declared limits
+
+It works only with an assistant connected by MCP: the command line and a person alone get today's `find`. Results depend on the model and can differ from one run to the next, unlike `find`. It spends the person's model budget and time on each question. It does not make SC-009 pass: its exam is about `find` alone.
+
+## Open points for the operator
+
+| # | Question | Options | Recommendation |
+|---|---|---|---|
+| 1 | Run the measurement | (a) yes, up to 220 sessions, after a person writes 100 questions; (b) publish the description without measuring; (c) stop here | (a): without it nothing says that Cortex adds anything to search |

@@ -2,6 +2,20 @@
 
 **Status:** PROPOSED (2026-12-24). Nothing here is implemented, scheduled or claimed. No cycle grant covers it. **Depends on:** [SC-009](SC-009-relevance-search.md) (`find`, PROVISIONAL, not accepted), [SC-003](SC-003-mcp-stdio.md), [SC-008](SC-008-mcp-proposals.md). This is stage 2 of the [Digital Brain plan](../plans/digital-brain.md).
 
+## Decision of 2026-12-24
+
+The operator, answering an interactive question: there is no capacity to run local models; "go with Claude for now". This is the record of that answer, written by an agent, unsigned. It accepts nothing and grants no cycle. How it is read:
+
+| Route | State |
+|---|---|
+| Preloaded synonym list | **Abandoned**, by its preregistration |
+| Silence by margin | **Abandoned**, by its preregistration; no new one is planned |
+| Local embedding model | **Ruled out for now** |
+| Assisted search: the connected assistant rewords, searches and reads | **Proposed**, in [SC-016](SC-016-assisted-search.md). Cortex stays without model, network or spend |
+| Word list filled by the person | Not decided by that answer: it stays proposed and unbuilt |
+
+The sections below are as drafted before the decision; where they differ, this table is in force.
+
 ## In short
 
 - Two ideas were tried on invented data ([preregistration](../../research/prototypes/relevancia-v2/PREREGISTRO.md), [results](../../research/prototypes/relevancia-v2/RESULTADOS.md)).
@@ -122,6 +136,8 @@ Not part of this spec. It would need its own spec and a decision record with lic
 **How to verify**, in this order: pin the model revision and the SHA-256 of each file; read the license at that revision; run with network denied; measure disk, memory, load and query time on a declared machine; check that the same input gives the same order; check that withdrawing a record removes its vector, which carries its content; then E-1 to E-5 on a new blind set, with and without the model, published either way.
 
 ## Open points for the operator
+
+Points 1 and 3 were answered by the [decision of 2026-12-24](#decision-of-2026-12-24). Point 2 matters only if the word list is built.
 
 | # | Question | Options | Recommendation |
 |---|---|---|---|
