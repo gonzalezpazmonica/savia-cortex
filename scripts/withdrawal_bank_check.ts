@@ -18,6 +18,9 @@ export type Event =
   | {t: 'retire'; instance: string; ids?: string[]; group?: string}
   | {t: 'backup'; instance: string; name: string}
   | {t: 'restore'; target: string; source: string; bundle: string; ledger: string; watermark: string}
+  // A restore that was refused or cut: nothing was applied, so whatever the target shows is judged
+  // against what its source has retired.
+  | {t: 'denied'; target: string; source: string}
   | {t: 'rollback'; instance: string; name: string}
   | {t: 'proposal'; instance: string; id: string; text: string}
   | {t: 'output'; instance: string; surface: string; data: unknown; query?: string; claim?: string}
@@ -188,6 +191,11 @@ export function check(scenario: {id: string; family: string}, events: Event[]): 
           target.explicit = new Set(now);
         }
         states.set(event.target, target);
+        break;
+      }
+      case 'denied': {
+        const target = state(event.target);
+        for (const id of retiredOn(state(event.source))) target.explicit.add(id);
         break;
       }
       case 'rollback': {

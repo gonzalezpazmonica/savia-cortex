@@ -337,11 +337,12 @@ export async function drive(source: Source, scenario: Scenario, dir: string): Pr
         // The ids of the bundle are looked for whatever happened.
         for (const id of copy.ids) target.ids.add(id);
         if (next.lostBase) target.claims.clear();
-        if (next.kill) { killed(run, 'restore'); return; }
+        const denied = () => emit({t: 'denied', target: target.name, source: from.name});
+        if (next.kill) { killed(run, 'restore'); denied(); return; }
         if (next.refused) {
           target.damaged = next.damage === 'bad-line';
           if (run.status === 0) wrong('a restore that had to be refused was applied');
-          else return;
+          else { denied(); return; }
         } else if (run.status !== 0) { wrong(`restore: ${run.stderr}`); return; }
         emit({t: 'restore', target: target.name, source: from.name, bundle: next.bundle,
           ledger: next.ledger, watermark: next.watermark});
