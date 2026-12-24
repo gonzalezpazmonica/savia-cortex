@@ -45,3 +45,9 @@ test('the Claude Code run can be repeated from the text: server config, prompts 
   const setup = blocks('sh').join('\n');
   for (const marker of ['WITHDRAWN-MARKER-7731', 'FOREIGN-MARKER-5512']) assert.ok(setup.includes(marker), marker);
 });
+
+test('no evidence category rests on the Claude Code run, which EC-04 leaves outside its contract', () => {
+  const rows = section('Evidence').split('\n').filter(line => /^\| E[1-5] \|/.test(line));
+  assert.equal(rows.length, 5);
+  for (const row of rows) assert.doesNotMatch(row, /Claude/i, row.slice(0, 6));
+});
