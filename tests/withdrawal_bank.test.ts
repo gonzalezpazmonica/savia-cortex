@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { cpSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, sep } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { check, type Event } from '../scripts/withdrawal_bank_check.ts';
@@ -9,6 +11,8 @@ import { FAMILIES, generate } from '../scripts/withdrawal_bank_generate.ts';
 import { runBank } from '../scripts/withdrawal_bank.ts';
 
 const here = (path: string) => fileURLToPath(new URL(path, import.meta.url));
+const sdk = createRequire(import.meta.url).resolve('@modelcontextprotocol/sdk/client/index.js');
+const modules = sdk.slice(0, sdk.lastIndexOf(`${sep}node_modules${sep}`) + '/node_modules'.length);
 
 test('the generator and the checker share no logic with src/', () => {
   for (const file of ['generate.ts', 'check.ts', 'kill_hook.mjs']) {
@@ -149,6 +153,30 @@ test('retired text under a record or a proposal that was never given it is not a
     const verdict = judge([...events, seen]);
     assert.deepEqual([verdict.undeclared.length, verdict.declared], [1, []], JSON.stringify(seen));
   }
+});
+
+test('a measure of another src/ is not attributed to the commit of the bank', {timeout: 600_000}, async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'cortex-bank-external-'));
+  t.after(() => rmSync(dir, {recursive: true, force: true}));
+  const copy = join(dir, 'root');
+  cpSync(here('../src'), join(copy, 'src'), {recursive: true});
+  cpSync(here('../package.json'), join(copy, 'package.json'));
+  symlinkSync(modules, join(copy, 'node_modules'));
+  const options = {workdir: join(dir, 'work'), perFamily: 1, families: ['direct'], jobs: 1};
+  const outside = await runBank({...options, src: copy});
+  assert.deepEqual([outside.src_external, outside.commit, outside.src_tree, outside.src_modified],
+    [true, 'unknown', 'unknown', null]);
+  // A copy under its own control is attributed to its own commit.
+  const git = (...args: string[]) => execFileSync('git', ['-C', copy, '-c', 'user.name=banco',
+    '-c', 'user.email=banco@example.invalid', '-c', 'commit.gpgsign=false', ...args], {encoding: 'utf8'}).trim();
+  git('init', '--quiet');
+  git('add', 'src', 'package.json');
+  git('commit', '--quiet', '--no-verify', '-m', 'copia');
+  const own = await runBank({...options, src: copy});
+  assert.deepEqual([own.src_external, own.commit, own.src_modified], [true, git('rev-parse', 'HEAD'), false]);
+  const inside = await runBank(options);
+  assert.equal(inside.src_external, false);
+  assert.notEqual(inside.commit, own.commit);
 });
 
 test('a kept record that is not served, or a scenario that checks nothing, is reported', () => {
