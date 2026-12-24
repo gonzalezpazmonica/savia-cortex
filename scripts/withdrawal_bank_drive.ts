@@ -82,8 +82,13 @@ export async function drive(source: Source, scenario: Scenario, dir: string): Pr
     if (!recs.has(rec)) { recs.set(rec, id); emit({t: 'record', instance: at.name, id, text}); }
   };
 
+  type Run = {status: number | null; signal: string | null; reply: any; stderr: string};
+  // Records what a run did. It goes before anything the run said is read, so that a reply to a
+  // retirement is already judged with that retirement.
+  type Settle = (run: Run) => void;
+
   // Every run of the command line: its standard error is an output too.
-  function cli(args: string[], input: unknown, env: Dict = {}, at = here) {
+  function cli(args: string[], input: unknown, env: Dict = {}, at = here, settle?: Settle) {
     const hook = env.BANK_KILL ? ['--import', HOOK] : [];
     const child = spawn(process.execPath, [...FLAGS, ...hook, join(source.root, 'src', 'cli.ts'), ...args],
       {env: {...process.env, ...env}, timeout: CLI_TIMEOUT_MS});
@@ -92,17 +97,21 @@ export async function drive(source: Source, scenario: Scenario, dir: string): Pr
     child.stderr.setEncoding('utf8').on('data', chunk => { stderr += chunk; });
     child.stdin.on('error', () => {});
     child.stdin.end(input === undefined ? '' : JSON.stringify(input));
-    return new Promise<{status: number | null; signal: string | null; reply: any; stderr: string}>((resolve, reject) => {
+    return new Promise<Run>((resolve, reject) => {
       child.once('error', reject);
       child.once('close', (status, signal) => {
+        let reply: unknown, unread = false;
+        try { reply = JSON.parse(stdout); } catch { unread = stdout !== ''; }
+        const run = {status, signal, reply, stderr};
+        try { settle?.(run); } catch (error) { reject(error); return; }
         if (stderr) out('reply', stderr, {}, at);
-        let reply: unknown;
-        try { reply = JSON.parse(stdout); } catch { reply = undefined; if (stdout) out('reply', stdout, {}, at); }
-        resolve({status, signal, reply, stderr});
+        if (unread) out('reply', stdout, {}, at);
+        resolve(run);
       });
     });
   }
-  const command = (name: string, input: unknown, env: Dict = {}, at = here) => cli([name, scopeFile, at.db], input, env, at);
+  const command = (name: string, input: unknown, env: Dict = {}, at = here, settle?: Settle) =>
+    cli([name, scopeFile, at.db], input, env, at, settle);
 
   // True when the call did what was asked and answered.
   function killed(run: {status: number | null; signal: string | null; stderr: string}, what: string) {
@@ -226,35 +235,33 @@ export async function drive(source: Source, scenario: Scenario, dir: string): Pr
       case 'revoke': {
         const input = revokeInput(next.rec);
         if (next.via === 'store') {
-          out('reply', open(here).execute(SCOPE, 'revoke', input));
+          const reply = open(here).execute(SCOPE, 'revoke', input);
           retired([input.record_id], undefined);
+          out('reply', reply);
           return;
         }
-        const run = await command('revoke', input, next.kill ? {BANK_KILL: next.kill} : {});
-        if (next.kill) {
-          killed(run, 'revoke');
-          if (next.kill === 'after-commit') retired([input.record_id], undefined);
-        } else if (run.status === 0) {
-          out('reply', run.reply);
-          retired([input.record_id], undefined);
-        } else wrong(`revoke: ${run.stderr}`);
+        const run = await command('revoke', input, next.kill ? {BANK_KILL: next.kill} : {}, here, done => {
+          if (next.kill ? next.kill === 'after-commit' : done.status === 0) retired([input.record_id], undefined);
+        });
+        if (next.kill) killed(run, 'revoke');
+        else if (run.status === 0) out('reply', run.reply);
+        else wrong(`revoke: ${run.stderr}`);
         return;
       }
       case 'batch': {
         const retire = next.retire.map(revokeInput);
         if (next.fail) retire.push({record_id: 'no-such-record', expected_version: 1, reason: 'x', idempotency_key: 'bad'});
         const input = {schema_version: 1, observe: next.save.map(item => observation(item.rec, item.text)), retire};
-        const run = await command('batch', input, next.kill ? {BANK_KILL: next.kill} : {});
+        const run = await command('batch', input, next.kill ? {BANK_KILL: next.kill} : {}, here, done => {
+          if (next.fail || (next.kill ? next.kill !== 'after-commit' : done.status !== 0)) return;
+          if (!next.kill) next.save.forEach((item, i) => record(item.rec, done.reply.observe[i].record_id, item.text));
+          if (retire.length) retired(retire.map(item => item.record_id), undefined);
+        });
         if (next.fail) {
           if (run.status === 0) wrong('batch with a missing record was applied');
-        } else if (next.kill) {
-          killed(run, 'batch');
-          if (next.kill === 'after-commit') retired(retire.map(item => item.record_id), undefined);
-        } else if (run.status === 0) {
-          out('reply', run.reply);
-          next.save.forEach((item, i) => record(item.rec, run.reply.observe[i].record_id, item.text));
-          if (retire.length) retired(retire.map(item => item.record_id), undefined);
-        } else wrong(`batch: ${run.stderr}`);
+        } else if (next.kill) killed(run, 'batch');
+        else if (run.status === 0) out('reply', run.reply);
+        else wrong(`batch: ${run.stderr}`);
         return;
       }
       case 'withdraw': {
@@ -262,7 +269,9 @@ export async function drive(source: Source, scenario: Scenario, dir: string): Pr
         const input = {...(ids && {record_ids: ids}), ...(next.group !== undefined && {group: next.group}),
           reason_record_id: recs.get(next.reason)!, idempotency_key: `wd-${next.reason}`};
         if (next.interrupt === undefined) {
-          out('reply', open(here).execute(SCOPE, 'withdraw', input));
+          const reply = open(here).execute(SCOPE, 'withdraw', input);
+          retired(ids, next.group);
+          out('reply', reply);
         } else {
           shut(here);
           const stop = new Error('interrupted by the bank');
@@ -276,8 +285,8 @@ export async function drive(source: Source, scenario: Scenario, dir: string): Pr
           } finally {
             store.close();
           }
+          retired(ids, next.group);
         }
-        retired(ids, next.group);
         return;
       }
       case 'recompute':
@@ -333,19 +342,22 @@ export async function drive(source: Source, scenario: Scenario, dir: string): Pr
           ...(next.proposals && {CORTEX_PROPOSALS_DB: from.proposals}),
           ...(next.kill && {BANK_KILL: 'restore'}),
         };
-        const run = await command('restore', copy.bundle, env, target);
+        const run = await command('restore', copy.bundle, env, target, done => {
+          if (next.kill || (next.refused && done.status !== 0)) {
+            emit({t: 'denied', target: target.name, source: from.name});
+          } else if (done.status === 0) {
+            emit({t: 'restore', target: target.name, source: from.name, bundle: next.bundle,
+              ledger: next.ledger, watermark: next.watermark});
+          }
+        });
         // The ids of the bundle are looked for whatever happened.
         for (const id of copy.ids) target.ids.add(id);
         if (next.lostBase) target.claims.clear();
-        const denied = () => emit({t: 'denied', target: target.name, source: from.name});
-        if (next.kill) { killed(run, 'restore'); denied(); return; }
-        if (next.refused) {
+        if (next.kill) killed(run, 'restore');
+        else if (next.refused) {
           target.damaged = next.damage === 'bad-line';
           if (run.status === 0) wrong('a restore that had to be refused was applied');
-          else { denied(); return; }
-        } else if (run.status !== 0) { wrong(`restore: ${run.stderr}`); return; }
-        emit({t: 'restore', target: target.name, source: from.name, bundle: next.bundle,
-          ledger: next.ledger, watermark: next.watermark});
+        } else if (run.status !== 0) wrong(`restore: ${run.stderr}`);
         return;
       }
       case 'use':
@@ -378,7 +390,10 @@ export async function drive(source: Source, scenario: Scenario, dir: string): Pr
         const proposal = props.get(next.prop)!;
         shut(here);
         const run = await cli(['proposals', 'accept', scopeFile, here.db, here.proposals, proposal.id, '--hash',
-          proposal.hash, '--json'], undefined, next.kill ? {BANK_KILL: 'second-commit'} : {});
+          proposal.hash, '--json'], undefined, next.kill ? {BANK_KILL: 'second-commit'} : {}, here, done => {
+          if (!next.kill && !next.refused && proposal.rec !== undefined && done.reply?.outcome === 'accepted' &&
+              !done.reply.already_decided) retired([done.reply.applied.record_id], undefined);
+        });
         const text = scenario.steps.map(s => s.op === 'propose' && s.prop === next.prop ? s.text : undefined).find(Boolean);
         if (next.kill) {
           killed(run, 'accept');
@@ -393,9 +408,7 @@ export async function drive(source: Source, scenario: Scenario, dir: string): Pr
         } else if (run.reply?.outcome !== 'accepted') {
           wrong(`accept: ${run.stderr || JSON.stringify(run.reply)}`);
           return;
-        } else if (proposal.rec !== undefined) {
-          if (!run.reply.already_decided) retired([run.reply.applied.record_id], undefined);
-        } else if (next.rec !== undefined) {
+        } else if (proposal.rec === undefined && next.rec !== undefined) {
           record(next.rec, run.reply.applied.record_id, text!);
         }
         out('reply', run.reply);
