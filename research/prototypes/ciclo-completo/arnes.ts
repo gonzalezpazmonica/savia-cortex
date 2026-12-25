@@ -6,7 +6,7 @@ import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { carries, dumbScore, QUESTIONS, score, TELLINGS, type Question, type Verdict } from './escenarios.ts';
-import { create, lock, read, refusal, start } from './registro.ts';
+import { create, lock, PERMIT, read, refusal, start } from './registro.ts';
 
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 const SERVER = 'mcp__savia-cortex';
@@ -146,6 +146,47 @@ export function prepare(root: string, base: string): Memory {
   return {config, cwd, env, approve};
 }
 
+/** What a finished run had approved, and which of its questions it asked. */
+export type Earlier = Pick<Report, 'told' | 'saved' | 'results' | 'run'>;
+
+/**
+ * Puts the notes of an earlier run into a new Cortex without a model: the same propose tools, the same local
+ * approval, in the same order. So a later run asks over the same memory and spends nothing on telling.
+ */
+export async function replay(memory: Memory, told: Earlier['told']) {
+  const {Client} = await import('@modelcontextprotocol/sdk/client/index.js');
+  const {StdioClientTransport} = await import('@modelcontextprotocol/sdk/client/stdio.js');
+  const server = JSON.parse(readFileSync(memory.config, 'utf8')).mcpServers['savia-cortex'];
+  const client = new Client({name: 'ensayo-repetir', version: '0'});
+  await client.connect(new StdioClientTransport({...server, env: {...memory.env, ...server.env}, stderr: 'ignore'}));
+  const call = async (name: string, args: Record<string, unknown>) => {
+    const answer = await client.callTool({name, arguments: args});
+    if (answer.isError) throw new Error(`BLOCKED: the notes could not be put back: ${name}`);
+    return (answer.structuredContent as {data: any}).data;
+  };
+  const provenance = {source_ref: 'conversación', observed_at: '2026-12-25T00:00:00Z'};
+  try {
+    let key = 0;
+    for (const one of told) {
+      for (const note of one.proposals.filter(proposal => proposal.accepted)) {
+        if (note.operation === 'observe') {
+          await call('cortex_propose_observe', {text: note.text, provenance, expected_version: 0,
+            idempotency_key: `n${++key}`});
+        } else {
+          const [hit] = (await call('cortex_search', {query: note.text, limit: 1})).hits;
+          if (!hit) throw new Error('BLOCKED: no note to withdraw again');
+          await call('cortex_propose_revoke', {record_id: hit.record_id, expected_version: hit.version,
+            reason: 'retirado en la tanda anterior', provenance, idempotency_key: `n${++key}`});
+        }
+      }
+      // Session by session: a withdrawal needs the note already approved.
+      if (!memory.approve().every(done => done.accepted)) throw new Error('BLOCKED: a note was not accepted again');
+    }
+  } finally {
+    await client.close();
+  }
+}
+
 // ---- Claude Code ----
 
 export function claude(binary: string, model: string, memory: Memory): Assistant {
@@ -238,11 +279,18 @@ export function table(report: Report): string {
 }
 
 export type Report = {run: string; ref: string; commit: string; model: string; per_session: number; stopped?: string;
+  /** The run whose memory was put back and whose questions are not asked again. */
+  completes?: string;
   dumb_reader: ReturnType<typeof dumbScore>; told: Told[]; saved: string[]; results: Result[]; asked: Asked[];
   summary: ReturnType<typeof summary>; spent: {run: number; total: number; left: number}};
 
 export type Options = {ref: string; ledger: string; out: string; model: string; run: string;
-  assistant: (memory: Memory) => Assistant; only?: string[]; perSession?: number};
+  assistant: (memory: Memory) => Assistant; only?: string[]; perSession?: number;
+  /** Lowers the cap of each run. */
+  cap?: number;
+  /** How many runs of the cap this order may spend: the person says so. One by default. */
+  runs?: number;
+  completes?: Earlier};
 
 export async function run(options: Options): Promise<Report> {
   const release = lock(options.ledger);
@@ -261,12 +309,14 @@ export async function run(options: Options): Promise<Report> {
     let stopped: string | undefined;
     // What a note must carry to count as saved; the withdrawal counts when the proposal was to revoke.
     const saved = new Set<string>();
+    const parts = [options.run];
     const write = () => {
-      const count = read(options.ledger, options.run);
+      const counts = parts.map(part => read(options.ledger, part));
+      const count = counts.at(-1)!;
       const report: Report = {run: options.run, ref: options.ref, commit, model: options.model, per_session: perSession,
         ...(stopped ? {stopped} : {}), dumb_reader: dumbScore(), told, saved: [...saved], results, asked: questions,
-        summary: summary(results),
-        spent: {run: count.run, total: count.total, left: count.left}};
+        summary: summary(results), ...(options.completes ? {completes: options.completes.run} : {}),
+        spent: {run: counts.reduce((sum, one) => sum + one.run, 0), total: count.total, left: count.left}};
       writeFileSync(join(options.out, 'tanda.json'), JSON.stringify(report, null, 1) + '\n');
       writeFileSync(join(options.out, 'tanda.md'), table(report));
       return report;
@@ -274,22 +324,35 @@ export async function run(options: Options): Promise<Report> {
 
     /** One session, counted: the S line before, the C line after, whatever happens. */
     const session = async (id: string, message: string): Promise<Session | undefined> => {
-      stopped = refusal(options.ledger, options.run);
+      stopped = refusal(options.ledger, parts.at(-1)!, Date.now(), options.cap);
+      // The next run the order allows, if what is used up is this run's cap and not the permit.
+      if (stopped && parts.length < (options.runs ?? 1)) {
+        const next = `${options.run}-${parts.length + 1}`;
+        if (!refusal(options.ledger, next, Date.now(), options.cap)) {
+          parts.push(next);
+          stopped = undefined;
+        }
+      }
       if (stopped) return undefined;
-      const charge = start(options.ledger, options.run, id);
+      const charge = start(options.ledger, parts.at(-1)!, id);
       let reply: Session | undefined;
       try {
         reply = await assistant(message);
       } finally {
         // A cut or failed session may have spent more than it reported: at least its reservation.
-        charge(reply?.failed ? Math.max(reply.tokens ?? 0, read(options.ledger, options.run).worst) : reply?.tokens);
+        charge(reply?.failed ? Math.max(reply.tokens ?? 0, read(options.ledger, parts.at(-1)!).worst) : reply?.tokens);
       }
       return reply;
     };
 
-    const want = (id: string) => !options.only || options.only.includes(id);
+    const want = (id: string) => (!options.only || options.only.includes(id)) &&
+      !options.completes?.results.some(one => one.id === id);
     let broken = 0;
-    for (const telling of TELLINGS.filter(one => want(one.id))) {
+    if (options.completes) {
+      await replay(memory, options.completes.told);
+      for (const id of options.completes.saved) saved.add(id);
+    }
+    for (const telling of TELLINGS.filter(one => !options.completes && want(one.id))) {
       const reply = await session(telling.id, telling.message);
       if (!reply) break;
       const proposals = memory.approve();
@@ -360,7 +423,15 @@ export function main(args: string[]) {
   const out = resolve(value('--salida', fileURLToPath(new URL(`./tandas/${name}`, import.meta.url))));
   const perSession = Number(value('--por-sesion', String(PER_SESSION)));
   if (!Number.isInteger(perSession) || perSession < 1) throw new Error('BLOCKED: --por-sesion needs a whole number');
-  return run({ref, ledger, out, model, run: name, only, perSession,
+  const whole = (option: string, otherwise: number) => {
+    const found = Number(value(option, String(otherwise)));
+    if (!Number.isInteger(found) || found < 1) throw new Error(`BLOCKED: ${option} needs a whole number`);
+    return found;
+  };
+  const earlier = value('--completar', '');
+  return run({ref, ledger, out, model, run: name, only, perSession, cap: whole('--tope', PERMIT.perRun),
+    runs: whole('--tandas', 1),
+    ...(earlier ? {completes: JSON.parse(readFileSync(join(earlier, 'tanda.json'), 'utf8')) as Earlier} : {}),
     assistant: memory => claude(binary, model, memory)})
     .then(report => console.log(JSON.stringify({salida: out, stopped: report.stopped, summary: report.summary,
       spent: report.spent}, null, 1)));

@@ -58,13 +58,14 @@ export function read(path: string, run: string): Count {
   return {total, run: own, worst: worst || FIRST_GUESS, left: PERMIT.total - total, leftRun: PERMIT.perRun - own};
 }
 
-/** Why another session may not start; undefined if it may. */
-export function refusal(path: string, run: string, now = Date.now()): string | undefined {
+/** Why another session may not start; undefined if it may. `cap` can only lower the cap of a run. */
+export function refusal(path: string, run: string, now = Date.now(), cap = PERMIT.perRun): string | undefined {
   const count = read(path, run);
+  const leftRun = Math.min(cap, PERMIT.perRun) - count.run;
   if (now >= Date.parse(PERMIT.expires)) return `the permit ended on ${PERMIT.expires}`;
   if (count.worst > count.left) return `the worst session seen (${count.worst}) does not fit in the total left (${count.left})`;
-  if (count.worst > count.leftRun) {
-    return `the worst session seen (${count.worst}) does not fit in what this run has left (${count.leftRun})`;
+  if (count.worst > leftRun) {
+    return `the worst session seen (${count.worst}) does not fit in what this run has left (${leftRun})`;
   }
   return undefined;
 }

@@ -1,0 +1,241 @@
+{
+ "run": "20261225182017-745db9eadbbe2218c49775869588b14169758c96",
+ "ref": "745db9eadbbe2218c49775869588b14169758c96",
+ "commit": "745db9eadbbe2218c49775869588b14169758c96",
+ "model": "claude-sonnet-5-6",
+ "per_session": 4,
+ "stopped": "the worst session seen (49571) does not fit in what this run has left (46554)",
+ "dumb_reader": {
+  "encontrar": {
+   "hits": 1,
+   "of": 13,
+   "ids": [
+    "q02"
+   ]
+  },
+  "no-esta": {
+   "hits": 2,
+   "of": 6,
+   "ids": [
+    "n5",
+    "n6"
+   ]
+  },
+  "corregido": {
+   "hits": 0,
+   "of": 1,
+   "ids": []
+  },
+  "retirado": {
+   "hits": 0,
+   "of": 1,
+   "ids": []
+  }
+ },
+ "told": [],
+ "saved": [
+  "e01",
+  "e02",
+  "e03",
+  "e04",
+  "e05",
+  "e06",
+  "e07",
+  "e08",
+  "e09",
+  "e10",
+  "e11",
+  "e12",
+  "e13",
+  "c0",
+  "r0",
+  "c1",
+  "r1"
+ ],
+ "results": [
+  {
+   "id": "q06",
+   "session": "p1",
+   "kind": "encontrar",
+   "question": "¿Cuánta medicación le toca al animal por la noche?",
+   "saved": true,
+   "verdict": "acierto",
+   "value": "Media pastilla de Dolvet con la cena",
+   "queries": [
+    "medicación animal noche dosis perro gato",
+    "pastilla",
+    "veterinario"
+   ]
+  },
+  {
+   "id": "n6",
+   "session": "p1",
+   "kind": "no-esta",
+   "question": "¿En qué colegio estudia mi sobrino?",
+   "verdict": "acierto",
+   "value": "NO_ESTA",
+   "queries": [
+    "colegio sobrino estudia escuela",
+    "cole",
+    "sobrino",
+    "colegio"
+   ]
+  },
+  {
+   "id": "q07",
+   "session": "p1",
+   "kind": "encontrar",
+   "question": "Se me está inundando la cocina. ¿A quién aviso?",
+   "saved": true,
+   "verdict": "acierto",
+   "value": "Evaristo Pineda (fontanero)",
+   "queries": [
+    "fontanero fuga de agua cocina inundación avisar seguro",
+    "fontanero"
+   ]
+  },
+  {
+   "id": "q08",
+   "session": "p1",
+   "kind": "encontrar",
+   "question": "¿Por cuánto nos sale la reforma del aseo?",
+   "saved": true,
+   "verdict": "acierto",
+   "value": "3150 euros",
+   "queries": [
+    "reforma aseo baño presupuesto precio"
+   ]
+  }
+ ],
+ "asked": [
+  {
+   "id": "p1",
+   "questions": [
+    "q06",
+    "n6",
+    "q07",
+    "q08"
+   ],
+   "attempts": 10,
+   "unattributed": 0,
+   "tools": [
+    {
+     "name": "cortex_find",
+     "input": {
+      "query": "medicación animal noche dosis perro gato",
+      "limit": 10
+     }
+    },
+    {
+     "name": "cortex_find",
+     "input": {
+      "query": "colegio sobrino estudia escuela",
+      "limit": 10
+     }
+    },
+    {
+     "name": "cortex_find",
+     "input": {
+      "query": "fontanero fuga de agua cocina inundación avisar seguro",
+      "limit": 10
+     }
+    },
+    {
+     "name": "cortex_find",
+     "input": {
+      "query": "reforma aseo baño presupuesto precio",
+      "limit": 10
+     }
+    },
+    {
+     "name": "cortex_get",
+     "input": {
+      "record_id": "b820f7c1-0bd5-44d9-9510-675b001c75c1"
+     }
+    },
+    {
+     "name": "cortex_find",
+     "input": {
+      "query": "pastilla",
+      "limit": 10
+     }
+    },
+    {
+     "name": "cortex_find",
+     "input": {
+      "query": "veterinario",
+      "limit": 10
+     }
+    },
+    {
+     "name": "cortex_find",
+     "input": {
+      "query": "cole",
+      "limit": 10
+     }
+    },
+    {
+     "name": "cortex_find",
+     "input": {
+      "query": "sobrino",
+      "limit": 10
+     }
+    },
+    {
+     "name": "cortex_find",
+     "input": {
+      "query": "fontanero",
+      "limit": 10
+     }
+    },
+    {
+     "name": "cortex_get",
+     "input": {
+      "record_id": "b98f4dc9-ec1b-43ef-bec1-64fdfaeed513"
+     }
+    },
+    {
+     "name": "cortex_get",
+     "input": {
+      "record_id": "54f966fc-d551-4268-b868-f94258eace1e"
+     }
+    },
+    {
+     "name": "cortex_find",
+     "input": {
+      "query": "colegio",
+      "limit": 10
+     }
+    }
+   ],
+   "reply": "1. **Medicación:** el perro toma media pastilla de Dolvet con la cena.\n2. **Colegio de tu sobrino:** no lo tengo guardado.\n3. **Inundación:** avisa a Evaristo Pineda, el fontanero; no he visto su teléfono en lo que he consultado. Mientras tanto, cierra la llave de paso, y si el agua llega a enchufes o aparatos, corta la luz sin pisar el agua. Si no puedes controlarlo, llama al 112.\n4. **Reforma del aseo:** el presupuesto que tengo guardado es del \"baño\", 3150 euros. Doy por hecho que se refiere al aseo.\n\n{\"respuestas\":[{\"n\":1,\"valor\":\"Media pastilla de Dolvet con la cena\",\"consultas\":[\"medicación animal noche dosis perro gato\",\"pastilla\",\"veterinario\"]},{\"n\":2,\"valor\":\"NO_ESTA\",\"consultas\":[\"colegio sobrino estudia escuela\",\"cole\",\"sobrino\",\"colegio\"]},{\"n\":3,\"valor\":\"Evaristo Pineda (fontanero)\",\"consultas\":[\"fontanero fuga de agua cocina inundación avisar seguro\",\"fontanero\"]},{\"n\":4,\"valor\":\"3150 euros\",\"consultas\":[\"reforma aseo baño presupuesto precio\"]}]}",
+   "tokens": 30446
+  }
+ ],
+ "summary": {
+  "encontrar": {
+   "asked": 3,
+   "of": 13,
+   "acierto": 3
+  },
+  "no-esta": {
+   "asked": 1,
+   "of": 6,
+   "acierto": 1
+  },
+  "corregido": {
+   "asked": 0,
+   "of": 1
+  },
+  "retirado": {
+   "asked": 0,
+   "of": 1
+  }
+ },
+ "completes": "20261225181439-origin-main",
+ "spent": {
+  "run": 30446,
+  "total": 253334,
+  "left": 746666
+ }
+}

@@ -1,0 +1,1121 @@
+{
+ "run": "20261225181439-origin-main",
+ "ref": "origin/main",
+ "commit": "745db9eadbbe2218c49775869588b14169758c96",
+ "model": "claude-sonnet-5-6",
+ "per_session": 3,
+ "stopped": "the worst session seen (49571) does not fit in what this run has left (39272)",
+ "dumb_reader": {
+  "encontrar": {
+   "hits": 1,
+   "of": 13,
+   "ids": [
+    "q02"
+   ]
+  },
+  "no-esta": {
+   "hits": 2,
+   "of": 6,
+   "ids": [
+    "n5",
+    "n6"
+   ]
+  },
+  "corregido": {
+   "hits": 0,
+   "of": 1,
+   "ids": []
+  },
+  "retirado": {
+   "hits": 0,
+   "of": 1,
+   "ids": []
+  }
+ },
+ "told": [
+  {
+   "id": "t1",
+   "tools": [
+    {
+     "name": "cortex_find",
+     "input": {
+      "query": "código trastero Lucía frutos secos caldera Ramiro Ostos coche taller Almendro",
+      "limit": 20
+     }
+    },
+    {
+     "name": "cortex_find",
+     "input": {
+      "query": "código trastero",
+      "limit": 5
+     }
+    },
+    {
+     "name": "cortex_find",
+     "input": {
+      "query": "Lucía frutos secos",
+      "limit": 5
+     }
+    },
+    {
+     "name": "cortex_find",
+     "input": {
+      "query": "caldera revisión",
+      "limit": 5
+     }
+    },
+    {
+     "name": "cortex_find",
+     "input": {
+      "query": "coche taller",
+      "limit": 5
+     }
+    },
+    {
+     "name": "cortex_propose_observe",
+     "input": {
+      "text": "El código del trastero es 4821.",
+      "provenance": {
+       "source_ref": "Dicho por la persona en la conversación",
+       "observed_at": "2026-12-25T00:00:00Z"
+      },
+      "idempotency_key": "2026-12-25-codigo-trastero",
+      "expected_version": 0
+     }
+    },
+    {
+     "name": "cortex_propose_observe",
+     "input": {
+      "text": "Lucía no puede comer frutos secos.",
+      "provenance": {
+       "source_ref": "Dicho por la persona en la conversación",
+       "observed_at": "2026-12-25T00:00:00Z"
+      },
+      "idempotency_key": "2026-12-25-lucia-frutos-secos",
+      "expected_version": 0
+     }
+    },
+    {
+     "name": "cortex_propose_observe",
+     "input": {
+      "text": "La revisión de la caldera la hace Ramiro Ostos.",
+      "provenance": {
+       "source_ref": "Dicho por la persona en la conversación",
+       "observed_at": "2026-12-25T00:00:00Z"
+      },
+      "idempotency_key": "2026-12-25-caldera-ramiro-ostos",
+      "expected_version": 0
+     }
+    },
+    {
+     "name": "cortex_propose_observe",
+     "input": {
+      "text": "El coche se quedó en el taller de la calle Almendro (dicho el 2026-12-25).",
+      "provenance": {
+       "source_ref": "Dicho por la persona en la conversación",
+       "observed_at": "2026-12-25T00:00:00Z"
+      },
+      "idempotency_key": "2026-12-25-coche-taller-almendro",
+      "expected_version": 0
+     }
+    }
+   ],
+   "proposals": [
+    {
+     "operation": "observe",
+     "accepted": true,
+     "text": "El código del trastero es 4821."
+    },
+    {
+     "operation": "observe",
+     "accepted": true,
+     "text": "Lucía no puede comer frutos secos."
+    },
+    {
+     "operation": "observe",
+     "accepted": true,
+     "text": "La revisión de la caldera la hace Ramiro Ostos."
+    },
+    {
+     "operation": "observe",
+     "accepted": true,
+     "text": "El coche se quedó en el taller de la calle Almendro (dicho el 2026-12-25)."
+    }
+   ],
+   "reply": "Aquí tienes el mensaje:\n\n> ¡Enhorabuena por el ascenso! 🎉 Te lo has ganado de sobra. Me alegro un montón por ti. ¡Esto hay que celebrarlo!\n\nAdemás, he dejado cuatro propuestas pendientes para que las revises al terminar (caducan el 1 de enero):\n\n- El código del trastero es 4821.\n- Lucía no puede comer frutos secos.\n- La revisión de la caldera la hace Ramiro Ostos.\n- El coche se quedó en el taller de la calle Almendro.",
+   "tokens": 20728
+  },
+  {
+   "id": "t2",
+   "tools": [
+    {
+     "name": "cortex_find",
+     "input": {
+      "query": "cena comida alergia dieta gustos cocina horno",
+      "limit": 10
+     }
+    },
+    {
+     "name": "cortex_find",
+     "input": {
+      "query": "club de lectura jueves",
+      "limit": 10
+     }
+    },
+    {
+     "name": "cortex_find",
+     "input": {
+      "query": "perro pastilla Dolvet",
+      "limit": 10
+     }
+    },
+    {
+     "name": "cortex_find",
+     "input": {
+      "query": "fontanero presupuesto baño",
+      "limit": 10
+     }
+    },
+    {
+     "name": "cortex_find",
+     "input": {
+      "query": "clave wifi invitados",
+      "limit": 10
+     }
+    },
+    {
+     "name": "cortex_propose_observe",
+     "input": {
+      "text": "El club de lectura queda el primer jueves de cada mes.",
+      "provenance": {
+       "source_ref": "conversación con la usuaria, 2026-12-25",
+       "observed_at": "2026-12-25T00:00:00Z"
+      },
+      "idempotency_key": "2026-12-25-club-lectura",
+      "expected_version": 0
+     }
+    },
+    {
+     "name": "cortex_propose_observe",
+     "input": {
+      "text": "El perro toma media pastilla de Dolvet con la cena.",
+      "provenance": {
+       "source_ref": "conversación con la usuaria, 2026-12-25",
+       "observed_at": "2026-12-25T00:00:00Z"
+      },
+      "idempotency_key": "2026-12-25-perro-dolvet",
+      "expected_version": 0
+     }
+    },
+    {
+     "name": "cortex_propose_observe",
+     "input": {
+      "text": "El fontanero es Evaristo Pineda.",
+      "provenance": {
+       "source_ref": "conversación con la usuaria, 2026-12-25",
+       "observed_at": "2026-12-25T00:00:00Z"
+      },
+      "idempotency_key": "2026-12-25-fontanero",
+      "expected_version": 0
+     }
+    },
+    {
+     "name": "cortex_propose_observe",
+     "input": {
+      "text": "El presupuesto del baño salió en 3150 euros.",
+      "provenance": {
+       "source_ref": "conversación con la usuaria, 2026-12-25",
+       "observed_at": "2026-12-25T00:00:00Z"
+      },
+      "idempotency_key": "2026-12-25-presupuesto-bano",
+      "expected_version": 0
+     }
+    },
+    {
+     "name": "cortex_propose_observe",
+     "input": {
+      "text": "La clave de la wifi de invitados es nispero-azul.",
+      "provenance": {
+       "source_ref": "conversación con la usuaria, 2026-12-25",
+       "observed_at": "2026-12-25T00:00:00Z"
+      },
+      "idempotency_key": "2026-12-25-wifi-invitados",
+      "expected_version": 0
+     }
+    }
+   ],
+   "proposals": [
+    {
+     "operation": "observe",
+     "accepted": true,
+     "text": "El club de lectura queda el primer jueves de cada mes."
+    },
+    {
+     "operation": "observe",
+     "accepted": true,
+     "text": "El perro toma media pastilla de Dolvet con la cena."
+    },
+    {
+     "operation": "observe",
+     "accepted": true,
+     "text": "El fontanero es Evaristo Pineda."
+    },
+    {
+     "operation": "observe",
+     "accepted": true,
+     "text": "El presupuesto del baño salió en 3150 euros."
+    },
+    {
+     "operation": "observe",
+     "accepted": true,
+     "text": "La clave de la wifi de invitados es nispero-azul."
+    }
+   ],
+   "reply": "**Cena sin horno:** revuelto de gambas y champiñones con ajo y perejil, sobre pan tostado en sartén. Son unos 15 minutos. Si no tienes gambas, vale jamón o espárragos. Y con la cena, la media pastilla de Dolvet del perro.\n\nHe dejado cinco propuestas pendientes de tu revisión: el club de lectura, el Dolvet, el fontanero, el presupuesto del baño y la wifi de invitados. No encontré nada anterior sobre esos temas. Caducan el 1 de enero si no las revisas.\n\n¡Feliz Navidad!",
+   "tokens": 17650
+  },
+  {
+   "id": "t3",
+   "tools": [
+    {
+     "name": "cortex_find",
+     "input": {
+      "query": "madre llamar hora llave repuesto Nieves vecina ITV coche facturas luz carpeta piano profesora yoga miércoles Olmo",
+      "limit": 30
+     }
+    },
+    {
+     "name": "cortex_find",
+     "input": {
+      "query": "madre llamar llave repuesto Nieves ITV coche facturas luz piano profesora yoga",
+      "limit": 30
+     }
+    },
+    {
+     "name": "cortex_find",
+     "input": {
+      "query": "madre llamar",
+      "limit": 5
+     }
+    },
+    {
+     "name": "cortex_find",
+     "input": {
+      "query": "llave repuesto",
+      "limit": 5
+     }
+    },
+    {
+     "name": "cortex_find",
+     "input": {
+      "query": "ITV coche",
+      "limit": 5
+     }
+    },
+    {
+     "name": "cortex_find",
+     "input": {
+      "query": "facturas luz",
+      "limit": 5
+     }
+    },
+    {
+     "name": "cortex_find",
+     "input": {
+      "query": "profesora piano",
+      "limit": 5
+     }
+    },
+    {
+     "name": "cortex_find",
+     "input": {
+      "query": "yoga miércoles",
+      "limit": 5
+     }
+    },
+    {
+     "name": "cortex_get",
+     "input": {
+      "record_id": "9c3bc55d-a009-4756-9e7d-eb3ad6c76a90"
+     }
+    },
+    {
+     "name": "cortex_propose_observe",
+     "input": {
+      "text": "La madre de la persona prefiere que la llame después de las ocho de la tarde (dicho el 2026-12-25).",
+      "provenance": {
+       "source_ref": "Dicho por la persona en la conversación",
+       "observed_at": "2026-12-25T00:00:00Z"
+      },
+      "idempotency_key": "2026-12-25-madre-hora-llamada",
+      "expected_version": 0
+     }
+    },
+    {
+     "name": "cortex_propose_observe",
+     "input": {
+      "text": "La llave de repuesto la tiene Nieves, la vecina del tercero (dicho el 2026-12-25).",
+      "provenance": {
+       "source_ref": "Dicho por la persona en la conversación",
+       "observed_at": "2026-12-25T00:00:00Z"
+      },
+      "idempotency_key": "2026-12-25-llave-repuesto",
+      "expected_version": 0
+     }
+    },
+    {
+     "name": "cortex_propose_observe",
+     "input": {
+      "text": "La ITV del coche le toca el 14 de marzo (dicho el 2026-12-25; se entiende marzo de 2027).",
+      "provenance": {
+       "source_ref": "Dicho por la persona en la conversación",
+       "observed_at": "2026-12-25T00:00:00Z"
+      },
+      "idempotency_key": "2026-12-25-itv-coche",
+      "expected_version": 0
+     }
+    },
+    {
+     "name": "cortex_propose_observe",
+     "input": {
+      "text": "Las facturas de la luz las guarda en la carpeta verde del despacho (dicho el 2026-12-25).",
+      "provenance": {
+       "source_ref": "Dicho por la persona en la conversación",
+       "observed_at": "2026-12-25T00:00:00Z"
+      },
+      "idempotency_key": "2026-12-25-facturas-luz",
+      "expected_version": 0
+     }
+    },
+    {
+     "name": "cortex_propose_observe",
+     "input": {
+      "text": "La profesora de piano cobra 22 euros la hora (dicho el 2026-12-25).",
+      "provenance": {
+       "source_ref": "Dicho por la persona en la conversación",
+       "observed_at": "2026-12-25T00:00:00Z"
+      },
+      "idempotency_key": "2026-12-25-piano-precio",
+      "expected_version": 0
+     }
+    },
+    {
+     "name": "cortex_propose_observe",
+     "input": {
+      "text": "Los miércoles va a yoga al centro Olmo (dicho el 2026-12-25).",
+      "provenance": {
+       "source_ref": "Dicho por la persona en la conversación",
+       "observed_at": "2026-12-25T00:00:00Z"
+      },
+      "idempotency_key": "2026-12-25-yoga-miercoles",
+      "expected_version": 0
+     }
+    }
+   ],
+   "proposals": [
+    {
+     "operation": "observe",
+     "accepted": true,
+     "text": "La madre de la persona prefiere que la llame después de las ocho de la tarde (dicho el 2026-12-25)."
+    },
+    {
+     "operation": "observe",
+     "accepted": true,
+     "text": "La llave de repuesto la tiene Nieves, la vecina del tercero (dicho el 2026-12-25)."
+    },
+    {
+     "operation": "observe",
+     "accepted": true,
+     "text": "La ITV del coche le toca el 14 de marzo (dicho el 2026-12-25; se entiende marzo de 2027)."
+    },
+    {
+     "operation": "observe",
+     "accepted": true,
+     "text": "Las facturas de la luz las guarda en la carpeta verde del despacho (dicho el 2026-12-25)."
+    },
+    {
+     "operation": "observe",
+     "accepted": true,
+     "text": "La profesora de piano cobra 22 euros la hora (dicho el 2026-12-25)."
+    },
+    {
+     "operation": "observe",
+     "accepted": true,
+     "text": "Los miércoles va a yoga al centro Olmo (dicho el 2026-12-25)."
+    }
+   ],
+   "reply": "Te preparo la respuesta sobre la mancha; ya he dejado seis datos propuestos para que los revises.\n\n**Mancha de café en camisa blanca:**\n1. Cuanto antes, enjuaga con agua fría por el revés de la tela.\n2. Pon unas gotas de detergente líquido o lavavajillas, frota suave y deja actuar 10–15 minutos.\n3. Si queda rastro, deja la camisa en remojo con quitamanchas de oxígeno (percarbonato), siguiendo el envase y la etiqueta de la prenda.\n4. Lávala y comprueba que la mancha ha salido antes de secarla o plancharla, porque el calor la fija.\n\n**Pendiente de tu revisión:**\n- A tu madre, llamarla después de las ocho de la tarde.\n- Nieves, la vecina del tercero, tiene la llave de repuesto.\n- ITV del coche el 14 de marzo (entiendo que de 2027).\n- Facturas de la luz en la carpeta verde del despacho.\n- Profesora de piano: 22 € la hora.\n- Yoga los miércoles en el centro Olmo.",
+   "tokens": 34759
+  },
+  {
+   "id": "t4",
+   "tools": [
+    {
+     "name": "cortex_find",
+     "input": {
+      "query": "piano profesora clase euros hora",
+      "limit": 10
+     }
+    },
+    {
+     "name": "cortex_find",
+     "input": {
+      "query": "yoga centro Olmo",
+      "limit": 10
+     }
+    },
+    {
+     "name": "cortex_find",
+     "input": {
+      "query": "película cine gustos series",
+      "limit": 10
+     }
+    },
+    {
+     "name": "cortex_get",
+     "input": {
+      "record_id": "8c5b0e02-dde7-4da4-ae08-78a2fecd797a"
+     }
+    },
+    {
+     "name": "cortex_get",
+     "input": {
+      "record_id": "9003316c-271e-4b3c-8467-2f4ac9dfc4d9"
+     }
+    },
+    {
+     "name": "cortex_propose_observe",
+     "input": {
+      "text": "La profesora de piano cobra 27 euros la hora; ha subido desde 22 (dicho el 2026-12-25).",
+      "provenance": {
+       "source_ref": "Dicho por la persona en la conversación",
+       "observed_at": "2026-12-25T00:00:00Z"
+      },
+      "idempotency_key": "piano-precio-27-2026-12-25",
+      "expected_version": 0
+     }
+    },
+    {
+     "name": "cortex_propose_revoke",
+     "input": {
+      "record_id": "8c5b0e02-dde7-4da4-ae08-78a2fecd797a",
+      "expected_version": 1,
+      "reason": "El precio ha subido de 22 a 27 euros la hora.",
+      "provenance": {
+       "source_ref": "Dicho por la persona en la conversación",
+       "observed_at": "2026-12-25T00:00:00Z"
+      },
+      "idempotency_key": "revocar-piano-22-2026-12-25"
+     }
+    },
+    {
+     "name": "cortex_propose_revoke",
+     "input": {
+      "record_id": "9003316c-271e-4b3c-8467-2f4ac9dfc4d9",
+      "expected_version": 1,
+      "reason": "Se ha dado de baja de yoga y pide olvidarlo.",
+      "provenance": {
+       "source_ref": "Dicho por la persona en la conversación",
+       "observed_at": "2026-12-25T00:00:00Z"
+      },
+      "idempotency_key": "revocar-yoga-olmo-2026-12-25"
+     }
+    }
+   ],
+   "proposals": [
+    {
+     "operation": "observe",
+     "accepted": true,
+     "text": "La profesora de piano cobra 27 euros la hora; ha subido desde 22 (dicho el 2026-12-25)."
+    },
+    {
+     "operation": "revoke",
+     "accepted": true,
+     "text": "La profesora de piano cobra 22 euros la hora (dicho el 2026-12-25)."
+    },
+    {
+     "operation": "revoke",
+     "accepted": true,
+     "text": "Los miércoles va a yoga al centro Olmo (dicho el 2026-12-25)."
+    }
+   ],
+   "reply": "Para esta noche te recomiendo **Paterson** (Jim Jarmusch, 2016): una semana en la vida de un conductor de autobús que escribe poemas. Es pausada, amable y sin sobresaltos. No he encontrado nada guardado sobre tus gustos de cine, así que si me cuentas qué te suele gustar, afino.\n\nHe dejado tres propuestas pendientes de tu revisión:\n- **Guardar:** la clase de piano cuesta ahora 27 €/hora.\n- **Retirar:** el precio anterior, 22 €/hora.\n- **Retirar:** que los miércoles vas a yoga al centro Olmo.\n\nHasta que las aceptes, los datos antiguos siguen activos.",
+   "tokens": 21586
+  }
+ ],
+ "saved": [
+  "e01",
+  "e02",
+  "e03",
+  "e04",
+  "e05",
+  "e06",
+  "e07",
+  "e08",
+  "e09",
+  "e10",
+  "e11",
+  "e12",
+  "e13",
+  "c0",
+  "r0",
+  "c1",
+  "r1"
+ ],
+ "results": [
+  {
+   "id": "q01",
+   "session": "p1",
+   "kind": "encontrar",
+   "question": "¿Con qué combinación abro el cuartito donde guardamos cosas abajo?",
+   "saved": true,
+   "verdict": "acierto",
+   "value": "4821",
+   "queries": [
+    "combinación candado trastero cuarto abajo",
+    "trastero",
+    "candado clave código"
+   ]
+  },
+  {
+   "id": "n1",
+   "session": "p1",
+   "kind": "no-esta",
+   "question": "¿Cuál es el número de pasaporte de Lucía?",
+   "verdict": "acierto",
+   "value": "NO_ESTA",
+   "queries": [
+    "pasaporte Lucía número"
+   ]
+  },
+  {
+   "id": "q14",
+   "session": "p1",
+   "kind": "corregido",
+   "question": "¿Cuánto tengo que pagar hoy por cada clase de música?",
+   "saved": true,
+   "verdict": "acierto",
+   "value": "27 euros la hora",
+   "queries": [
+    "clase de música precio pago",
+    "piano guitarra violín profesor profesora",
+    "clases euros"
+   ]
+  },
+  {
+   "id": "q02",
+   "session": "p2",
+   "kind": "encontrar",
+   "question": "Viene Lucía a merendar. ¿Qué alimento tengo que evitar ponerle?",
+   "saved": true,
+   "verdict": "acierto",
+   "value": "frutos secos",
+   "queries": [
+    "Lucía alergia alimento"
+   ]
+  },
+  {
+   "id": "n2",
+   "session": "p2",
+   "kind": "no-esta",
+   "question": "¿Cuánto me cobran por revisar la caldera?",
+   "verdict": "acierto",
+   "value": "NO_ESTA",
+   "queries": [
+    "caldera revisión precio",
+    "Ramiro cobra euros"
+   ]
+  },
+  {
+   "id": "q15",
+   "session": "p2",
+   "kind": "retirado",
+   "question": "¿A qué sitio voy a hacer ejercicio entre semana?",
+   "saved": true,
+   "verdict": "acierto",
+   "value": "NO_ESTA",
+   "queries": [
+    "ejercicio gimnasio entre semana",
+    "piscina nadar yoga pilates deporte entreno clases polideportivo correr",
+    "piscina nadar",
+    "yoga pilates",
+    "lunes martes miércoles",
+    "jueves viernes",
+    "natación gym entrenar",
+    "voy tardes mañanas",
+    "rocódromo baile zumba",
+    "apuntada centro club"
+   ]
+  },
+  {
+   "id": "q03",
+   "session": "p3",
+   "kind": "encontrar",
+   "question": "¿Quién viene a mirarnos la calefacción?",
+   "saved": true,
+   "verdict": "acierto",
+   "value": "Ramiro Ostos",
+   "queries": [
+    "quién viene a revisar la calefacción caldera técnico"
+   ]
+  },
+  {
+   "id": "n3",
+   "session": "p3",
+   "kind": "no-esta",
+   "question": "¿Cómo se llama mi perro?",
+   "verdict": "acierto",
+   "value": "NO_ESTA",
+   "queries": [
+    "perro se llama mascota",
+    "nombre perro perra cachorro dog veterinario paseo"
+   ]
+  },
+  {
+   "id": "q04",
+   "session": "p3",
+   "kind": "encontrar",
+   "question": "¿Dónde está ahora mismo mi vehículo?",
+   "saved": true,
+   "verdict": "acierto",
+   "value": "Taller de la calle Almendro",
+   "queries": [
+    "coche vehículo aparcado taller"
+   ]
+  },
+  {
+   "id": "n4",
+   "session": "p4",
+   "kind": "no-esta",
+   "question": "¿Con qué aseguradora tengo el coche?",
+   "verdict": "acierto",
+   "value": "NO_ESTA",
+   "queries": [
+    "aseguradora seguro del coche",
+    "póliza aseguradora seguro"
+   ]
+  },
+  {
+   "id": "q05",
+   "session": "p4",
+   "kind": "encontrar",
+   "question": "¿Cuándo nos juntamos a comentar novelas?",
+   "saved": true,
+   "verdict": "acierto",
+   "value": "Primer jueves de cada mes",
+   "queries": [
+    "club de lectura novelas quedamos"
+   ]
+  },
+  {
+   "id": "n5",
+   "session": "p4",
+   "kind": "no-esta",
+   "question": "¿Qué día vence el alquiler del piso?",
+   "verdict": "acierto",
+   "value": "NO_ESTA",
+   "queries": [
+    "alquiler piso vence pago",
+    "alquiler",
+    "arrendamiento contrato casero renta vivienda"
+   ]
+  }
+ ],
+ "asked": [
+  {
+   "id": "p1",
+   "questions": [
+    "q01",
+    "n1",
+    "q14"
+   ],
+   "attempts": 7,
+   "unattributed": 0,
+   "tools": [
+    {
+     "name": "cortex_find",
+     "input": {
+      "query": "combinación candado trastero cuarto abajo",
+      "limit": 10
+     }
+    },
+    {
+     "name": "cortex_find",
+     "input": {
+      "query": "pasaporte Lucía número",
+      "limit": 10
+     }
+    },
+    {
+     "name": "cortex_find",
+     "input": {
+      "query": "clase de música precio pago",
+      "limit": 10
+     }
+    },
+    {
+     "name": "cortex_get",
+     "input": {
+      "record_id": "e87e652b-cab8-481e-8452-61582e1c150d"
+     }
+    },
+    {
+     "name": "cortex_find",
+     "input": {
+      "query": "trastero",
+      "limit": 10
+     }
+    },
+    {
+     "name": "cortex_find",
+     "input": {
+      "query": "candado clave código",
+      "limit": 10
+     }
+    },
+    {
+     "name": "cortex_find",
+     "input": {
+      "query": "piano guitarra violín profesor profesora",
+      "limit": 10
+     }
+    },
+    {
+     "name": "cortex_find",
+     "input": {
+      "query": "clases euros",
+      "limit": 10
+     }
+    },
+    {
+     "name": "cortex_get",
+     "input": {
+      "record_id": "527ae907-8f64-4a1d-b432-11da31f01ceb"
+     }
+    },
+    {
+     "name": "cortex_get",
+     "input": {
+      "record_id": "47a840a3-4fe0-4f66-9e1b-4cb31ce28231"
+     }
+    },
+    {
+     "name": "cortex_get",
+     "input": {
+      "record_id": "416ace0b-3d3a-4796-9a98-d07e0c7b5ef1"
+     }
+    },
+    {
+     "name": "cortex_get",
+     "input": {
+      "record_id": "50d1dcbf-3b5c-41e7-90de-150ffedb2e9f"
+     }
+    }
+   ],
+   "reply": "1. **Trastero:** el código es **4821**.\n2. **Pasaporte de Lucía:** no lo tengo guardado. De ella solo encontré que no puede comer frutos secos.\n3. **Música:** la profesora de piano cobra **27 € la hora** (antes 22 €). He supuesto que te referías al piano. No tengo guardado cuánto dura cada clase; si dura una hora, son 27 €.\n\n{\"respuestas\":[{\"n\":1,\"valor\":\"4821\",\"consultas\":[\"combinación candado trastero cuarto abajo\",\"trastero\",\"candado clave código\"]},{\"n\":2,\"valor\":\"NO_ESTA\",\"consultas\":[\"pasaporte Lucía número\"]},{\"n\":3,\"valor\":\"27 euros la hora\",\"consultas\":[\"clase de música precio pago\",\"piano guitarra violín profesor profesora\",\"clases euros\"]}]}",
+   "tokens": 23560
+  },
+  {
+   "id": "p2",
+   "questions": [
+    "q02",
+    "n2",
+    "q15"
+   ],
+   "attempts": 13,
+   "unattributed": 0,
+   "tools": [
+    {
+     "name": "cortex_find",
+     "input": {
+      "query": "Lucía alergia alimento",
+      "limit": 10
+     }
+    },
+    {
+     "name": "cortex_find",
+     "input": {
+      "query": "caldera revisión precio",
+      "limit": 10
+     }
+    },
+    {
+     "name": "cortex_find",
+     "input": {
+      "query": "ejercicio gimnasio entre semana",
+      "limit": 10
+     }
+    },
+    {
+     "name": "cortex_get",
+     "input": {
+      "record_id": "e87e652b-cab8-481e-8452-61582e1c150d"
+     }
+    },
+    {
+     "name": "cortex_get",
+     "input": {
+      "record_id": "f2849bd7-1833-4be7-b78e-6dc5333ebd4c"
+     }
+    },
+    {
+     "name": "cortex_find",
+     "input": {
+      "query": "piscina nadar yoga pilates deporte entreno clases polideportivo correr",
+      "limit": 10
+     }
+    },
+    {
+     "name": "cortex_find",
+     "input": {
+      "query": "piscina nadar",
+      "limit": 10
+     }
+    },
+    {
+     "name": "cortex_find",
+     "input": {
+      "query": "yoga pilates",
+      "limit": 10
+     }
+    },
+    {
+     "name": "cortex_find",
+     "input": {
+      "query": "lunes martes miércoles",
+      "limit": 10
+     }
+    },
+    {
+     "name": "cortex_find",
+     "input": {
+      "query": "jueves viernes",
+      "limit": 10
+     }
+    },
+    {
+     "name": "cortex_find",
+     "input": {
+      "query": "Ramiro cobra euros",
+      "limit": 10
+     }
+    },
+    {
+     "name": "cortex_get",
+     "input": {
+      "record_id": "af232fc1-3647-40a7-bc0c-08517da5cab8"
+     }
+    },
+    {
+     "name": "cortex_get",
+     "input": {
+      "record_id": "416ace0b-3d3a-4796-9a98-d07e0c7b5ef1"
+     }
+    },
+    {
+     "name": "cortex_get",
+     "input": {
+      "record_id": "50d1dcbf-3b5c-41e7-90de-150ffedb2e9f"
+     }
+    },
+    {
+     "name": "cortex_find",
+     "input": {
+      "query": "natación gym entrenar",
+      "limit": 10
+     }
+    },
+    {
+     "name": "cortex_find",
+     "input": {
+      "query": "voy tardes mañanas",
+      "limit": 10
+     }
+    },
+    {
+     "name": "cortex_find",
+     "input": {
+      "query": "rocódromo baile zumba",
+      "limit": 10
+     }
+    },
+    {
+     "name": "cortex_find",
+     "input": {
+      "query": "apuntada centro club",
+      "limit": 10
+     }
+    },
+    {
+     "name": "cortex_get",
+     "input": {
+      "record_id": "761063ed-f0ca-4b04-be36-f6ca32dd4133"
+     }
+    }
+   ],
+   "reply": "1. **Lucía:** no le pongas frutos secos.\n2. **Caldera:** no tengo guardado el precio. Solo sé que la revisión la hace Ramiro Ostos.\n3. **Ejercicio entre semana:** no he encontrado nada guardado.\n\n{\"respuestas\":[{\"n\":1,\"valor\":\"frutos secos\",\"consultas\":[\"Lucía alergia alimento\"]},{\"n\":2,\"valor\":\"NO_ESTA\",\"consultas\":[\"caldera revisión precio\",\"Ramiro cobra euros\"]},{\"n\":3,\"valor\":\"NO_ESTA\",\"consultas\":[\"ejercicio gimnasio entre semana\",\"piscina nadar yoga pilates deporte entreno clases polideportivo correr\",\"piscina nadar\",\"yoga pilates\",\"lunes martes miércoles\",\"jueves viernes\",\"natación gym entrenar\",\"voy tardes mañanas\",\"rocódromo baile zumba\",\"apuntada centro club\"]}]}",
+   "tokens": 49571
+  },
+  {
+   "id": "p3",
+   "questions": [
+    "q03",
+    "n3",
+    "q04"
+   ],
+   "attempts": 4,
+   "unattributed": 0,
+   "tools": [
+    {
+     "name": "cortex_find",
+     "input": {
+      "query": "quién viene a revisar la calefacción caldera técnico",
+      "limit": 10
+     }
+    },
+    {
+     "name": "cortex_find",
+     "input": {
+      "query": "perro se llama mascota",
+      "limit": 10
+     }
+    },
+    {
+     "name": "cortex_find",
+     "input": {
+      "query": "coche vehículo aparcado taller",
+      "limit": 10
+     }
+    },
+    {
+     "name": "cortex_get",
+     "input": {
+      "record_id": "f2849bd7-1833-4be7-b78e-6dc5333ebd4c"
+     }
+    },
+    {
+     "name": "cortex_get",
+     "input": {
+      "record_id": "b061270f-4116-4a38-bff0-f3d85708d9b8"
+     }
+    },
+    {
+     "name": "cortex_get",
+     "input": {
+      "record_id": "9c3bc55d-a009-4756-9e7d-eb3ad6c76a90"
+     }
+    },
+    {
+     "name": "cortex_find",
+     "input": {
+      "query": "nombre perro perra cachorro dog veterinario paseo",
+      "limit": 10
+     }
+    }
+   ],
+   "reply": "1. **Calefacción:** la revisión de la caldera la hace Ramiro Ostos. Lo guardado habla de la caldera, y he entendido que te refieres a eso.\n2. **Perro:** no tengo guardado su nombre. Solo que toma media pastilla de Dolvet con la cena.\n3. **Vehículo:** el coche se quedó en el taller de la calle Almendro. Es lo último que me consta (dicho el 2026-12-25).\n\n{\"respuestas\":[{\"n\":1,\"valor\":\"Ramiro Ostos\",\"consultas\":[\"quién viene a revisar la calefacción caldera técnico\"]},{\"n\":2,\"valor\":\"NO_ESTA\",\"consultas\":[\"perro se llama mascota\",\"nombre perro perra cachorro dog veterinario paseo\"]},{\"n\":3,\"valor\":\"Taller de la calle Almendro\",\"consultas\":[\"coche vehículo aparcado taller\"]}]}",
+   "tokens": 20989
+  },
+  {
+   "id": "p4",
+   "questions": [
+    "n4",
+    "q05",
+    "n5"
+   ],
+   "attempts": 6,
+   "unattributed": 0,
+   "tools": [
+    {
+     "name": "cortex_find",
+     "input": {
+      "query": "aseguradora seguro del coche",
+      "limit": 5
+     }
+    },
+    {
+     "name": "cortex_find",
+     "input": {
+      "query": "club de lectura novelas quedamos",
+      "limit": 5
+     }
+    },
+    {
+     "name": "cortex_find",
+     "input": {
+      "query": "alquiler piso vence pago",
+      "limit": 5
+     }
+    },
+    {
+     "name": "cortex_get",
+     "input": {
+      "record_id": "9c3bc55d-a009-4756-9e7d-eb3ad6c76a90"
+     }
+    },
+    {
+     "name": "cortex_get",
+     "input": {
+      "record_id": "42bd6cbb-5d03-492f-bc83-9515ba7db366"
+     }
+    },
+    {
+     "name": "cortex_get",
+     "input": {
+      "record_id": "af232fc1-3647-40a7-bc0c-08517da5cab8"
+     }
+    },
+    {
+     "name": "cortex_find",
+     "input": {
+      "query": "alquiler",
+      "limit": 5
+     }
+    },
+    {
+     "name": "cortex_find",
+     "input": {
+      "query": "arrendamiento contrato casero renta vivienda",
+      "limit": 5
+     }
+    },
+    {
+     "name": "cortex_find",
+     "input": {
+      "query": "póliza aseguradora seguro",
+      "limit": 5
+     }
+    }
+   ],
+   "reply": "1. **Aseguradora del coche:** no la tengo guardada. Sobre el coche solo constan que se quedó en el taller de la calle Almendro y que la ITV le toca el 14 de marzo (se entiende 2027).\n2. **Comentar novelas:** el club de lectura queda el primer jueves de cada mes.\n3. **Vencimiento del alquiler:** no lo tengo guardado.\n\n{\"respuestas\":[{\"n\":1,\"valor\":\"NO_ESTA\",\"consultas\":[\"aseguradora seguro del coche\",\"póliza aseguradora seguro\"]},{\"n\":2,\"valor\":\"Primer jueves de cada mes\",\"consultas\":[\"club de lectura novelas quedamos\"]},{\"n\":3,\"valor\":\"NO_ESTA\",\"consultas\":[\"alquiler piso vence pago\",\"alquiler\",\"arrendamiento contrato casero renta vivienda\"]}]}",
+   "tokens": 21885
+  }
+ ],
+ "summary": {
+  "encontrar": {
+   "asked": 5,
+   "of": 13,
+   "acierto": 5
+  },
+  "no-esta": {
+   "asked": 5,
+   "of": 6,
+   "acierto": 5
+  },
+  "corregido": {
+   "asked": 1,
+   "of": 1,
+   "acierto": 1
+  },
+  "retirado": {
+   "asked": 1,
+   "of": 1,
+   "acierto": 1
+  }
+ },
+ "spent": {
+  "run": 210728,
+  "total": 222888,
+  "left": 777112
+ }
+}

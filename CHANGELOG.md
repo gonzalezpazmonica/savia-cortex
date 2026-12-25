@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Trial of the full cycle with Claude Code (2026-12-25), tests written with the harness: `research/prototypes/ciclo-completo/` tells invented facts in passing, approves the proposals with the local command (so it proves no human approval) and asks in other sessions; a token ledger blocks when missing, empty or unreadable. First baseline on `main` ([results](research/prototypes/ciclo-completo/RESULTADOS.md), raw data beside them): everything told was proposed and saved, 8 of 8 rewordings, 6 of 6 absent facts, the corrected and the withdrawn fact answered right, nothing made up. **5 of the 13 rewording questions were not asked** (token limit), and with so few notes it cannot show a gain in accuracy. `src/` unchanged.
 - A write that failed after SQLite had already undone the transaction (a full disk) reported `cannot rollback - no transaction is active` instead of the cause. It reports the cause now. Test written failing first.
 - Measurement harnesses, test written failing first: a session that reported tokens and no money was counted as 0 USD; it is now charged the most a session may cost. In the trusted-memory measurement the cost did arrive, so no figure changes.
 - Trusted-memory measurement, after review: it now has its [receipt](docs/contracts/receipts/trust-memory-measurement.md) of grant and execution. The caps of the three permits used added up to more than what was approved (16 million tokens against 15, 27 USD against 25); the consumption stayed far below (4.35 million tokens, 7.42 USD). No figure or verdict changes.

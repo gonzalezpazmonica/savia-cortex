@@ -183,6 +183,46 @@ test('the run stops before the session that would not fit, and says so', async t
   assert.match(report.stopped!, /does not fit in what this run has left \(50000\)/);
 });
 
+test('a second run is spent only if the order says so, and counts apart', async t => {
+  const folder = dir(t);
+  const path = ledger(t);
+  t.mock.timers.enable({apis: ['Date'], now: BEFORE});
+  let calls = 0;
+  const assistant = () => async (): Promise<Session> => { calls++; return {reply: '', tools: [], tokens: 50_000}; };
+  const report = await run({ref: 'HEAD', ledger: path, out: join(folder, 'out'), model: 'x', run: 'test', runs: 2,
+    assistant});
+  assert.equal(calls, 10);
+  assert.equal(read(path, 'test').run, 250_000);
+  assert.equal(read(path, 'test-2').run, 250_000);
+  assert.equal(report.spent.run, 500_000);
+  assert.match(report.stopped!, /does not fit in what this run has left/);
+});
+
+test('the cap of a run can be lowered and never raised', t => {
+  const path = ledger(t, 'S r a 1\nC r a 40000\n');
+  assert.match(refusal(path, 'r', BEFORE, 70_000)!, /left \(30000\)/);
+  assert.equal(refusal(path, 'r', BEFORE, 9_000_000), undefined);
+  writeFileSync(path, 'CORTEX-ENSAYO 1\nS r a 1\nC r a 215000\n');
+  assert.match(refusal(path, 'r', BEFORE, 9_000_000)!, /left \(35000\)/);
+});
+
+test('completing a run puts its notes back without a model and asks only what was not asked', async t => {
+  const folder = dir(t);
+  const path = ledger(t);
+  t.mock.timers.enable({apis: ['Date'], now: BEFORE});
+  const note = (operation: string, text: string) => ({operation, accepted: true, text});
+  const earlier = {run: 'first', saved: ['e02', 'r1'], results: QUESTIONS.filter(one => one.id !== 'q02')
+    .map(one => ({id: one.id}) as never), told: [
+    {id: 't1', tools: [], reply: '', proposals: [note('observe', 'Lucía no puede comer frutos secos.'),
+      note('observe', 'Los miércoles va a yoga al centro Olmo.')]},
+    {id: 't4', tools: [], reply: '', proposals: [note('revoke', 'Los miércoles va a yoga al centro Olmo.')]}]};
+  const report = await run({ref: 'HEAD', ledger: path, out: join(folder, 'out'), model: 'x', run: 'test',
+    completes: earlier, assistant: memory => claude(FAKE, 'x', memory)});
+  assert.equal(report.completes, 'first');
+  assert.equal(report.told.length, 0);
+  assert.deepEqual(report.results.map(one => [one.id, one.saved, one.verdict]), [['q02', true, 'acierto']]);
+});
+
 test('a session that fails or throws is charged at least the worst seen', async t => {
   const folder = dir(t);
   const path = ledger(t);
