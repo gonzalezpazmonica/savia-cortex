@@ -149,8 +149,10 @@ export function ledger(permitPath: string | undefined, out: string, permit: Gran
     charge: (consumption?: Consumption) => {
       if (!permit) return;
       const line = (value: Consumption) => `C ${value.tokens} ${value.requests} ${value.cost}`;
+      // Money not reported arrives as 0, which tokens cannot cost: charged as the most a session may cost.
       // A report the ledger could not read back counts as no report.
-      const reported = consumption && line(consumption);
+      const reported = consumption &&
+        line(consumption.cost === 0 ? {...consumption, cost: permit.max_session_cost} : consumption);
       append(`${reported && readable(reported) ? reported : line(share())}\n`);
     },
   };
