@@ -145,7 +145,8 @@ test('no turn of phrase belongs only to the pairs asked about', () => {
     asked.add(`${before.split(' | ')[2].split(':')[0]}: ${q.attribute}:`);
   }
   const rest = entries(notes).filter(line => !asked.has(line.split(' | ')[2].split(':').slice(0, 2).join(':') + ':'));
-  for (const phrase of ['queda retirado', 'creo que', 'en mi hoja figura', 'pasa a ser', 'pasa a llamarse']) {
+  for (const phrase of ['queda retirado', 'creo que', 'en mi hoja figura', 'pasa a ser', 'pasa a llamarse',
+    'Existe solo mientras haya']) {
     assert.ok(rest.some(line => line.includes(phrase)), phrase);
   }
   for (const [attribute] of ATTRIBUTES) {
@@ -208,5 +209,24 @@ test('a fixed number of questions per world needs the previous name, in every re
       const contested = hidden.filter(q => q.type === 'contradiccion').length;
       assert.deepEqual([hidden.length - contested, contested], [3, 1], `${JSON.stringify(cell)} seed ${seed}`);
     }
+  }
+});
+
+test('the filler has whole chains, with the channel retired and not, and its sheets follow them', () => {
+  for (const seed of PROBE_SEEDS) {
+    const notes = generate({seed, ...HARDEST, renamed: false, style: 'fichas'});
+    const asked = new Set(notes.questions.map(q => q.project));
+    const said = entries(notes).map(line => line.split(' | ')[2]);
+    const fallen: string[] = [];
+    const standing: string[] = [];
+    for (const line of said) {
+      const [, project, attribute] = line.match(/^(\S+): (.+?): es \S+ Existe solo mientras haya canal de envíos\.$/) ?? [];
+      if (!project || asked.has(project)) continue;
+      const retired = said.some(one => one.startsWith(`${project}: canal de envíos: `) && one.includes('queda retirado'));
+      (retired ? fallen : standing).push(project);
+      const sheet = notes.files[`fichas/${project}.md`].split('\n').find(one => one.startsWith(`- ${attribute}: `))!;
+      assert.equal(sheet.includes('RETIRADO'), retired, `seed ${seed} ${project}: ${sheet}`);
+    }
+    assert.ok(fallen.length > 10 && standing.length > 10, `seed ${seed}: ${fallen.length} and ${standing.length}`);
   }
 });
