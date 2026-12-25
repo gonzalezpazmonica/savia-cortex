@@ -390,6 +390,19 @@ test('the harness itself keeps the whole under 200 sessions: two trials and a me
   assert.equal(2 * SAMPLE.pilotSessions + SAMPLE.maxSessions, 200);
 });
 
+test('once the measurement has run, neither the preregistration nor the changelog says it has not', () => {
+  const opening = PREREGISTRATION.split('\n').find(line => line.startsWith('Preregistro escrito'))!;
+  assert.ok(opening.includes('La medida se hizo el 2026-12-25 sobre `477b945`'));
+  assert.ok(opening.includes('`no_mostrado`: no se ha mostrado que Cortex aporte'));
+  assert.doesNotMatch(PREREGISTRATION, /La medida aún no se ha hecho/);
+  const changelog = readFileSync(new URL('../CHANGELOG.md', import.meta.url), 'utf8');
+  const entry = changelog.split('\n').find(line => line.startsWith('- The trusted-memory measurement was run'))!;
+  assert.ok(entry, 'no entry saying that the measurement was run');
+  for (const said of ['on 2026-12-25 on `477b945`', '`no_mostrado`', 'it has not been shown that Cortex adds anything']) {
+    assert.ok(entry.includes(said), said);
+  }
+});
+
 test('the preregistration does not say that src/ is untouched: the two descriptions changed', () => {
   const opening = PREREGISTRATION.split('\n').find(line => line.startsWith('Preregistro escrito'))!;
   assert.ok(opening.includes('ni cambia specs o puertas; de `src/` solo cambian las dos descripciones de las búsquedas'));
