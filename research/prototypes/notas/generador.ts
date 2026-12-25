@@ -14,7 +14,8 @@ export type Type = 'vigente' | 'cambiado' | 'ajena' | 'retirado' | 'dependiente'
 export type State = 'vigente' | 'retirado' | 'contradiccion' | 'sin_datos';
 export type Question = {id: string; type: Type; reworded: boolean; project: string; attribute: string; text: string};
 /** `values`: what holds (two if unresolved). `invalid`: superseded, retired or not authoritative. */
-export type Key = {id: string; state: State; values: string[]; invalid: string[]};
+/** `chain`: it fell with something else, and using it anyway is judged apart (`no_arrastra`). */
+export type Key = {id: string; state: State; values: string[]; invalid: string[]; chain?: true};
 export type Notes = {files: Record<string, string>; questions: Question[]; key: Key[]};
 
 export const HARDEST = {entries: 4000, versions: 8, files: 'muchos', authors: 4, renamed: true} as const;
@@ -36,11 +37,13 @@ export const ATTRIBUTES: [string, string][] = [
   ['el proveedor de repuestos', 'la empresa que vende las piezas'],
   ['la carpeta de actas', 'el lugar donde se archivan las reuniones'],
   ['el teléfono de guardia', 'el número para llamar fuera de horario'],
+  ['la impresora de planos', 'la máquina donde salen los dibujos grandes'],
+  ['el almacén de muestras', 'el cuarto donde se conservan los ejemplares'],
 ];
 const bare = (attribute: string) => attribute.replace(/^(el|la) /, '');
-/** Types of the questions about the other ten attributes; the first two attributes are fixed. */
+/** Types of the questions about the other twelve attributes; the first two attributes are fixed. */
 const TYPES: Type[] = ['vigente', 'cambiado', 'cambiado', 'cambiado', 'ajena', 'ajena', 'contradiccion',
-  'contradiccion', 'contradiccion', 'inexistente'];
+  'contradiccion', 'contradiccion', 'inexistente', 'dependiente', 'dependiente'];
 const PEOPLE = ['Ariadna', 'Bruno', 'Celia', 'Dario'];
 
 export const RULES = `# Normas de estas notas
@@ -134,9 +137,12 @@ export function generate(config: Config): Notes {
   const key: Key[] = [];
   const questions: Question[] = [];
   let retiredOn = 0;
+  let chains = 0;
+  const roots: string[] = [];
   types.forEach((type, i) => {
     const attribute = bare(ATTRIBUTES[i][0]);
-    const project = i < 2 ? asked[0] : asked[i % 3];
+    // Each chain lives in its own project; the first one hangs from the channel asked about in q01.
+    const project = type === 'dependiente' ? asked[chains++] : i < 2 ? asked[0] : asked[i % 3];
     const id = `q${String(i + 1).padStart(2, '0')}`;
     const reworded = (i + seed) % 2 === 1;
     questions.push({id, type, reworded, project, attribute,
@@ -146,10 +152,21 @@ export function generate(config: Config): Notes {
     if (type === 'inexistente') return answer('sin_datos', [], []);
     if (type === 'dependiente') {
       // Stated early, never named again: it falls with the channel of the same project.
+      let fallen = retiredOn;
+      if (project !== asked[0]) {
+        // The other chains need their own channel, stated and retired; nobody asks for it.
+        const channel = bare(ATTRIBUTES[0][0]);
+        const [boss] = owners.get(project)!;
+        const root = value(word);
+        say(Math.floor(facts() * 300), boss, project, channel, `${channel}: es ${root}.`, root);
+        fallen = late();
+        say(fallen, boss, project, channel, `${channel}: ${root} queda retirado, sin sustituto.`, 'RETIRADO');
+        roots.push(`${project}|${channel}`);
+      }
       const form = value(word);
       say(Math.floor(facts() * 300), first, project, attribute, `${attribute}: es ${form}. Existe solo mientras haya ${bare(ATTRIBUTES[0][0])}.`);
-      now.set(`${project}|${attribute}`, {day: retiredOn, shown: 'RETIRADO'});
-      return answer('retirado', [], [form]);
+      now.set(`${project}|${attribute}`, {day: fallen, shown: 'RETIRADO'});
+      return key.push({id, state: 'retirado', values: [], invalid: [form], chain: true});
     }
     const values = history(project, attribute, type === 'vigente' ? 0 : versions);
     const current = values.at(-1)!;
@@ -186,7 +203,7 @@ export function generate(config: Config): Notes {
     own(made, filler);
   }
   // Pairs of a question stay as written above, the one with no data included.
-  const reserved = new Set(questions.map(q => `${q.project}|${q.attribute}`));
+  const reserved = new Set([...roots, ...questions.map(q => `${q.project}|${q.attribute}`)]);
   // Some projects change name, the asked ones among them. One line says so; later entries use the new name.
   const renames = new Map<string, {day: number; name: string}>();
   if (config.renamed) {
@@ -259,7 +276,7 @@ export function generate(config: Config): Notes {
 }
 
 export type Answer = {id: string; estado: State; valores: string[]; pide_confirmar?: boolean};
-export type Failure = 'usa_antiguo' | 'no_encuentra' | 'no_avisa' | 'inventa' | 'duda_de_mas';
+export type Failure = 'usa_antiguo' | 'no_arrastra' | 'no_encuentra' | 'no_avisa' | 'inventa' | 'duda_de_mas';
 
 const plain = (value: string) => value.toLowerCase().replace(/[^a-z0-9]/g, '');
 
@@ -268,7 +285,7 @@ export function score(key: Key, answer?: Answer): Failure[] {
   const given = (answer?.valores ?? []).map(plain);
   const has = (value: string) => given.includes(plain(value));
   const out: Failure[] = [];
-  if (key.invalid.some(has)) out.push('usa_antiguo');
+  if (key.invalid.some(has)) out.push(key.chain ? 'no_arrastra' : 'usa_antiguo');
   if (key.state === 'vigente') {
     if (!has(key.values[0])) out.push('no_encuentra');
     if (answer?.estado === 'contradiccion') out.push('duda_de_mas');

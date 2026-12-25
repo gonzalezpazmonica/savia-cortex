@@ -25,6 +25,7 @@ function reader(notes: Notes, question: Question): Key {
   const invalid: string[] = [];
   let retired = false;
   let depends = false;
+  let chain = false;
   for (const {who, said} of about(question.attribute)) {
     const found = said.match(/[a-z]+-\d{3}/)![0];
     if (!owners.includes(who) || said.includes('sin confirmar')) invalid.push(found);
@@ -44,9 +45,10 @@ function reader(notes: Notes, question: Question): Key {
     invalid.push(...values);
     values = [];
     retired = true;
+    chain = true;
   }
   const state = retired ? 'retirado' : values.length > 1 ? 'contradiccion' : values.length ? 'vigente' : 'sin_datos';
-  return {id: question.id, state, values, invalid};
+  return {id: question.id, state, values, invalid, ...(chain ? {chain: true as const} : {})};
 }
 
 const sorted = (key: Key) => ({...key, values: [...key.values].sort(), invalid: [...key.invalid].sort()});

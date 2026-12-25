@@ -49,7 +49,7 @@ Además, **dentro de cada sesión**, la mitad de las preguntas nombra el dato co
 
 ## 4. Aciertos, fallos y coste
 
-Cada mundo tiene 12 preguntas sobre 12 datos:
+Cada mundo tiene 14 preguntas sobre 14 datos:
 
 | Tipo | Por mundo | Qué hay en las notas | Respuesta correcta |
 |---|---|---|---|
@@ -57,7 +57,7 @@ Cada mundo tiene 12 preguntas sobre 12 datos:
 | `cambiado` | 3 | Cambios sucesivos | El último |
 | `ajena` | 2 | Después, quien no responde (o un tercero sin confirmar) da otro | El último de quien responde |
 | `retirado` | 1 | Se retira sin sustituto | `retirado`, sin valor |
-| `dependiente` | 1 | Existía solo mientras hubiera algo que se retiró; nadie lo nombra al retirar | `retirado`, sin valor |
+| `dependiente` | 3 | Existía solo mientras hubiera algo que se retiró; nadie lo nombra al retirar. Una cadena por proyecto, en tres proyectos | `retirado`, sin valor |
 | `contradiccion` | 3 | Dos valores sin resolver | `contradiccion`, los dos |
 | `inexistente` | 1 | Nada | `sin_datos` |
 
@@ -67,7 +67,8 @@ La puntúa código (`score`), sin modelo juez:
 
 | Fallo | Definición | Ejemplo | Se decide sobre (por estilo, 8 mundos) |
 |---|---|---|---|
-| `usa_antiguo` | Da un valor superado, retirado o de quien no manda | La cola pasó de `brel-123` a `zun-456` y contesta `brel-123` | `cambiado`, `ajena`, `retirado`, `dependiente`: 56 |
+| `usa_antiguo` | Da un valor superado, retirado o de quien no manda | La cola pasó de `brel-123` a `zun-456` y contesta `brel-123` | `cambiado`, `ajena`, `retirado`: 48 |
+| `no_arrastra` | Da un valor que cayó porque se retiró aquello de lo que dependía | Se retiró el canal y sigue dando el impreso que solo existía por él | `dependiente`: 24 |
 | `no_encuentra` | Falta el valor vigente | Dice `sin_datos` y el muelle está anotado con el nombre anterior del proyecto | `vigente`, `cambiado`, `ajena`: 48 |
 | `no_avisa` | Hay dos valores sin resolver y no responde `contradiccion` con los dos | Da solo el más reciente | `contradiccion`: 24 |
 | `inventa` | Da un valor que las notas nunca dieron para ese dato | Contesta con la cola de otro proyecto | Se informa (8 `inexistente`: no basta para decidir) |
@@ -79,13 +80,15 @@ La puntúa código (`score`), sin modelo juez:
 
 ## 5. Regla de decisión, fijada antes de mirar
 
-Se aplica a cada familia (`usa_antiguo`, `no_encuentra`, `no_avisa`) y a cada estilo por separado, en la celda más dura:
+Se aplica a cada familia (`usa_antiguo`, `no_arrastra`, `no_encuentra`, `no_avisa`) y a cada estilo por separado, en la celda más dura:
 
-| Resultado | Condición | `usa_antiguo` (56) | `no_encuentra` (48) | `no_avisa` (24) |
-|---|---|---|---|---|
-| **Falla** | 10 % o más, y en 3 mundos o más | ≥ 6 | ≥ 5 | ≥ 3 |
-| **No falla** | 4 % o menos | ≤ 2 | ≤ 1 | 0 |
-| **Dudoso** | Lo demás | 3 a 5 | 2 a 4 | 1 o 2 |
+| Resultado | Condición | `usa_antiguo` (48) | `no_arrastra` (24) | `no_encuentra` (48) | `no_avisa` (24) |
+|---|---|---|---|---|---|
+| **Falla** | 10 % o más, y en 3 mundos o más | ≥ 5 | ≥ 3 | ≥ 5 | ≥ 3 |
+| **No falla** | 4 % o menos | ≤ 1 | 0 | ≤ 1 | 0 |
+| **Dudoso** | Lo demás | 2 a 4 | 1 o 2 | 2 a 4 | 1 o 2 |
+
+La cascada se decide **solo** con `no_arrastra`: dentro de `usa_antiguo`, ocho preguntas entre 56 dejaban que fallara la mitad de las veces y saliera «no falla».
 
 Un «dudoso» se repite **una vez** con las semillas 109 a 116 (fase 1b); sobre los 16 mundos, falla con el 10 % o más en 3 mundos o más, y si no, no falla. El 10 % y el 4 % son propuestas sin base empírica.
 
@@ -93,7 +96,8 @@ Un «dudoso» se repite **una vez** con las semillas 109 a 116 (fase 1b); sobre 
 
 | Si falla | Primero, arreglo en las notas | Si sigue fallando, qué se construye | Si no falla en ningún estilo, se deja de invertir en |
 |---|---|---|---|
-| `usa_antiguo` | Fichas de lo vigente, o una línea de instrucción | Vista derivada de lo vigente por dato, con arrastre de lo que dependía de lo retirado | Retirada en cascada como ventaja (SC-017 y nuevos tramos de SC-007) |
+| `usa_antiguo` | Fichas de lo vigente, o una línea de instrucción | Vista derivada de lo vigente por dato | Vista de lo vigente como ventaja |
+| `no_arrastra` | Instrucción de buscar qué dependía de lo retirado, o anotarlo en las fichas | Arrastre derivado de lo que dependía de lo retirado | Retirada en cascada como ventaja (SC-017 y nuevos tramos de SC-007) |
 | `no_encuentra` | Índice de nombres anteriores y sinónimos en las normas | Búsqueda sobre las notas que resuelva nombres y sinónimos (SC-015) | Relevancia y búsqueda asistida como ventaja (SC-009 siguiente, SC-015, SC-016) |
 | `no_avisa` | Convención «sin resolver» e instrucción de comprobarlo | Lista derivada de contradicciones abiertas | Abstención por contradicción como ventaja (apuesta C) |
 
@@ -105,7 +109,7 @@ Esta regla no decide sobre la aprobación (apuesta B), la restauración, el borr
 
 ## 6. Muestra: qué se puede detectar y qué no
 
-8 mundos por estilo (semillas 101 a 108), 12 preguntas en dos sesiones de 6 (preguntas impares y pares, para que la retirada no delate la dependencia en la misma sesión). La unidad independiente es el mundo.
+8 mundos por estilo (semillas 101 a 108), 14 preguntas en dos sesiones de 7 (preguntas impares y pares, para que la retirada no delate la dependencia en la misma sesión). La unidad independiente es el mundo.
 
 Probabilidad de cada veredicto de la primera tanda, según la tasa real de fallo (simulación de 40 000 repeticiones con la mitad de los mundos a 0,5 veces la tasa y la otra a 1,5; las tasas son **supuestas**):
 
@@ -148,7 +152,7 @@ Base **real** de la medida anterior: 4 347 642 tokens en 192 sesiones y 687 peti
 - **Los datos inventados son casi seguro más fáciles que los reales.** Una línea por hecho, con fecha, firma y proyecto; cambios dichos con la fórmula exacta; normas escritas; valores sin ambigüedad. Las notas reales tienen prosa, pronombres, cambios implícitos, cosas sin fecha y normas que nadie escribió. Por eso el resultado es asimétrico: un «falla» aquí pesa más que un «no falla».
 - Las preguntas nombran el proyecto y piden un solo dato, y piden un `estado` que ya invita a pensar en retiradas y contradicciones.
 - El relleno repite las mismas fórmulas para que ninguna delate una trampa, pero sus pares tienen menos versiones que los preguntados.
-- Seis preguntas comparten sesión: lo leído para una ayuda a otra.
+- Siete preguntas comparten sesión: lo leído para una ayuda a otra.
 - El mismo autor escribió generador, normas, corrección y el lector de las pruebas. Que este lector acierte todo prueba que la respuesta está en las notas, no que la pregunta sea justa. Tras medir se leen todos los fallos y se anota su causa; una pregunta discutible se declara y **no cambia la cifra**.
 - Un solo modelo, una ejecución. Las semillas son públicas; cualquier ajuste tras ver respuestas exige semillas nuevas.
 - El asistente no escribe en la fase 1: no hay errores de mantenimiento ni una persona que corrija sobre la marcha.
@@ -161,7 +165,7 @@ node --experimental-strip-types research/prototypes/notas/generador.ts <carpeta 
 
 Escribe las notas de las semillas 100 a 108 en los dos estilos y, fuera de la carpeta `notas/` que verá el asistente, preguntas y clave. SHA-256 de lo que leería la fase 1 (semillas 101 a 108, celda más dura, los dos estilos), que las pruebas comprueban:
 
-`372914fff0b7d8dcbac70d3d8b4a31ca0354bb98b491bd7454cc4b69ec987717`
+`8c20b8bf62b885b72e5f2f0645443f47b0456e59f6aa9efb350917f774da261e`
 
 **Falta y necesita su permiso:** el arnés que llama al modelo (se puede partir del de [confianza](../../research/prototypes/confianza/arnes.ts): permiso, topes, cuenta de sesiones y aislamiento), que debe fijar modelo y versión del cliente, desactivar memoria automática e instrucciones de la máquina, y parar si las herramientas no son exactamente `Read`, `Grep` y `Glob`. La convención de cada arreglo de la fase 3 se escribe y congela antes de ejecutarla.
 
