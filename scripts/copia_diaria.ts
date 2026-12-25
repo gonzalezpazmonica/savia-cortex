@@ -137,7 +137,11 @@ function status(destination: string) {
   const name = lastGood(destination);
   if (!name) throw new Error(`ninguna copia buena en ${destination}`);
   const hours = hoursSince(name);
-  if (hours > MAX_AGE_HOURS) throw new Error(`la última copia buena tiene ${Math.floor(hours)} horas (${name})`);
+  // Left by a clock that was ahead: it would silence this warning until that date, with or without new copies.
+  if (hours < 0) {
+    throw new Error(`la copia ${name} tiene fecha futura: revisa el reloj y, si está bien, aparta esa carpeta`);
+  }
+  if (hours > MAX_AGE_HOURS)throw new Error(`la última copia buena tiene ${Math.floor(hours)} horas (${name})`);
   process.stdout.write(`copia buena de hace ${Math.floor(hours)} horas: ${name}\n`);
 }
 
