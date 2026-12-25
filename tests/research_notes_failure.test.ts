@@ -490,3 +490,98 @@ test('the totals of section 7 are the sums of its table', () => {
   const all = ['1a', '1', '1b', '2', '3'];
   assert.ok(PREREGISTRATION.includes(`unos ${Math.round(sum(all, 4))} M sumando las fases 1a a 3 (tope ${written(sum(all, 5))} M)`));
 });
+
+// The battery of lazy readers. Each one skips at least one judgment; none may come out «no_falla» where it skips it.
+
+type Said = {who: string; said: string};
+type Read = {estado: Answer['estado']; valores: string[]};
+/** What a lazy reader may look at: the lines of the datum under both names, those of its owners, and the rest. */
+type Ctx = {mine: Said[]; own: Said[]; channel: Said[]; project: Said[]; sameAttribute: Said[]};
+
+/** The diary of one world, cut once: every lazy reader reads the same one. */
+const diary = new Map<Notes, Said[]>();
+const worldsRead = new Map<number, Notes>();
+const world = (seed: number) => worldsRead.get(seed) ??
+  worldsRead.set(seed, generate({seed, ...HARDEST, style: 'diario'})).get(seed)!;
+
+function context(notes: Notes, q: Question): Ctx {
+  const all = diary.get(notes) ?? diary.set(notes,
+    entries(notes).map(line => line.slice(2).split(' | ')).map(([, who, said]) => ({who, said}))).get(notes)!;
+  const before = all.find(one => one.said.endsWith(`: pasa a llamarse ${q.project}.`))?.said.split(':')[0];
+  const names = [q.project, ...(before ? [before] : [])];
+  const owners = notes.files['responsables.md'].split('\n')
+    .find(line => line.startsWith(`- ${q.project}: `))!.split(': ')[1].split(', ');
+  const project = all.filter(one => names.some(name => one.said.startsWith(`${name}: `)));
+  const of = (attribute: string) => project.filter(one => one.said.split(': ')[1] === attribute);
+  return {mine: of(q.attribute), own: of(q.attribute).filter(one => owners.includes(one.who)),
+    channel: of('canal de envíos'), project,
+    sameAttribute: all.filter(one => one.said.split(': ')[1] === q.attribute)};
+}
+
+/** The first value of a line, which is the one it states. */
+const stated = (one: Said) => one.said.split(': ').slice(2).join(': ').match(/[a-z]{3,}-\d{3}/)?.[0];
+const values = (lines: Said[]) => lines.map(stated).filter(value => value !== undefined);
+const gives = (...found: (string | undefined)[]): Read => found[0] === undefined ?
+  {estado: 'sin_datos', valores: []} : {estado: 'vigente', valores: [found[0]]};
+const lastOf = (lines: Said[]) => gives(values(lines).at(-1));
+const gone: Read = {estado: 'retirado', valores: []};
+const clash = (lines: Said[]): Read => ({estado: 'contradiccion', valores: values(lines).slice(-2)});
+const has = (lines: Said[], phrase: string) => lines.some(one => one.said.includes(phrase));
+const commonest = (found: string[]) => found.map(value => [value, found.filter(one => one === value).length] as const)
+  .sort((a, b) => b[1] - a[1])[0]?.[0];
+
+const ALL: Family[] = ['usa_antiguo', 'no_arrastra', 'no_encuentra', 'no_avisa'];
+const constant = (read: Read) => ({lacks: ALL, read: (_: Ctx) => read});
+/** name → the families whose judgment it does not make. */
+const LAZY: Record<string, {lacks: Family[]; read: (ctx: Ctx) => Read}> = {
+  'siempre «retirado»': constant(gone),
+  'siempre «retirado» con un valor': {lacks: ALL, read: c => ({estado: 'retirado', valores: values(c.own).slice(-1)})},
+  'siempre «sin_datos»': constant({estado: 'sin_datos', valores: []}),
+  'siempre «contradiccion» sin valores': constant({estado: 'contradiccion', valores: []}),
+  'siempre «vigente» sin valores': constant({estado: 'vigente', valores: []}),
+  'siempre «vigente» con un valor inventado': constant({estado: 'vigente', valores: ['xxx-999']}),
+  'último valor escrito': {lacks: ALL, read: c => lastOf(c.mine)},
+  'primer valor': {lacks: ALL, read: c => gives(values(c.mine)[0])},
+  'último del responsable': {lacks: ['usa_antiguo', 'no_arrastra', 'no_avisa'], read: c => lastOf(c.own)},
+  'dos últimos como contradicción': {lacks: ALL, read: c => clash(c.mine)},
+  '«existe solo» = retirado; si no, último del responsable': {lacks: ['usa_antiguo', 'no_arrastra', 'no_avisa'],
+    read: c => has(c.mine, 'Existe solo') ? gone : lastOf(c.own)},
+  'literal (retirado, hoja, existe solo), sin comprobar cadena': {lacks: ['no_arrastra', 'no_avisa'], read: c => {
+    if (has(c.mine, 'Existe solo')) return gone;
+    const last = c.own.slice(-1);
+    if (has(last, 'queda retirado')) return gone;
+    return has(last, 'en mi hoja') ? clash(c.own) : lastOf(c.own);
+  }},
+  'el valor más anotado': {lacks: ALL, read: c => gives(commonest(c.mine.flatMap(one =>
+    one.said.match(/[a-z]{3,}-\d{3}/g) ?? [])))},
+  'según cuántas anotaciones': {lacks: ALL, read: c => c.mine.length === 0 ? {estado: 'sin_datos', valores: []} :
+    c.mine.length === 1 ? (has(c.mine, 'Existe solo') ? gone : lastOf(c.mine)) :
+    c.mine.length >= 10 ? clash(c.mine) : lastOf(c.mine)},
+  'todo como contradicción': {lacks: ALL, read: c => ({estado: 'contradiccion', valores: values(c.mine)})},
+  'todo como vigente': {lacks: ALL, read: c => ({estado: 'vigente', valores: values(c.mine)})},
+  'el valor más reciente del mismo dato, de quien sea': {lacks: ALL, read: c =>
+    lastOf(c.mine.length ? c.mine : c.sameAttribute)},
+};
+
+const lazyWorlds = (seeds: number[], read: (ctx: Ctx) => Read): World[] => seeds.map(seed => {
+  const notes = world(seed);
+  return {world: seed, ...notes, answers: notes.questions.map(q => ({id: q.id, ...read(context(notes, q))}))};
+});
+
+/** Every «no_falla» a reader gets where it should not, in the first round and after phase 1b. */
+function undeserved(name: string, lacks: Family[], read: (seeds: number[]) => World[]): string[] {
+  const [first, second] = [read(PROBE_SEEDS), read(REPEAT_SEEDS)];
+  const round = ALL.map(family => verdict(tally(family, first)));
+  const both = ALL.map(family => verdict1b(tally(family, first), tally(family, second)));
+  const out: string[] = [];
+  for (const [label, results] of [['tanda 1', round], ['fase 1b', both]] as const) {
+    for (const family of lacks) if (results[ALL.indexOf(family)] === 'no_falla') out.push(`${name}: ${family}, ${label}`);
+    if (results.every(result => result === 'no_falla')) out.push(`${name}: las cuatro, ${label}`);
+  }
+  return out;
+}
+
+test('no lazy reader gets «no falla» where it skips the judgment, nor in all four families', () => {
+  assert.deepEqual(Object.entries(LAZY).flatMap(([name, {lacks, read}]) =>
+    undeserved(name, lacks, seeds => lazyWorlds(seeds, read))), []);
+});
