@@ -8,7 +8,7 @@ import {
 import { isExpired, loadIdentity } from './identity.ts';
 import { readBudget } from './mcp_budget.ts';
 import { openProposals, PROPOSAL_MAX_BUFFER } from './mcp_propose.ts';
-import { RECORD_ID, STATUS, TOOLS, envelope } from './mcp_schema.ts';
+import { PROPOSING_STATUS, RECORD_ID, STATUS, TOOLS, envelope, readTools } from './mcp_schema.ts';
 import { CortexError, Store } from './store.ts';
 
 // Accept any tools/call params so that every malformed call reaches the handler
@@ -107,7 +107,7 @@ async function main() {
     path: proposalsPath, mainPath: databasePath, identity, diagnostic,
     clientInfo: () => server.getClientVersion(),
   }) : undefined;
-  const tools = proposals ? [...TOOLS, ...proposals.tools] : TOOLS;
+  const tools = [...readTools(!!proposals), ...proposals?.tools ?? []];
   let storeOpen = true;
   const closeStore = () => {
     if (!storeOpen) return;
@@ -159,7 +159,7 @@ async function main() {
     switch (call.name) {
       case 'cortex_status':
         if (Object.keys(args).length > 0) throw invalidInput();
-        return result(STATUS);
+        return result(proposals ? PROPOSING_STATUS : STATUS);
       case 'cortex_search':
         if (Object.keys(args).some(key => key !== 'query' && key !== 'limit')) throw invalidInput();
         return read(() => store.execute(scope, 'search', {query: args.query, limit: args.limit}, budget));

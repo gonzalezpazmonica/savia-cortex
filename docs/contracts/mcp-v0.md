@@ -82,7 +82,7 @@ A frame over the transport buffer is a transport limit, not a tool error: the SD
 
 `cortex_find` is the relevance search of [SC-009](../specs/SC-009-relevance-search.md), born at schema version `"1"`. It is a new tool beside `cortex_search`, whose matching, order, schemas and errors do not change. A client that lists allowed tools has to add it.
 
-It is **PROVISIONAL, not accepted** ([decision of 2026-12-24](receipts/SC-009-provisional.md)), and `cortex_search` stays the default. It [failed its acceptance exam](../research/sc009-exam.md) on 2026-12-24 (E-1, E-3 and E-5 for Spanish). The [last measurement](../research/sc009-after-exam.md) used questions already used to work on it, so it is not acceptance evidence:
+It is **PROVISIONAL, not accepted** ([decision of 2026-12-24](receipts/SC-009-provisional.md)), and `search` is still the default of the command line. The tool descriptions tell an assistant to ask `cortex_find` first ([SC-009-A1](../specs/SC-009-A1-find-first.md), not yet approved). It [failed its acceptance exam](../research/sc009-exam.md) on 2026-12-24 (E-1, E-3 and E-5 for Spanish). The [last measurement](../research/sc009-after-exam.md) used questions already used to work on it, so it is not acceptance evidence:
 
 | Measure | Result |
 |---|---|
