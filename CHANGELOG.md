@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- SC-009 annex A1 ([record](docs/specs/SC-009-A1-find-recall-attempt.md), 2026-12-25): an invented Spanish bank (235 notes, 160 questions, half reserved) and `scripts/findbank.ts` measure how much `find` finds. No deterministic change reached the bar: the best one gained 3.4 points in the first five on the reserved half (10 asked) and answered every unanswerable question, so it is not adopted. `src/` unchanged.
 - A write that failed after SQLite had already undone the transaction (a full disk) reported `cannot rollback - no transaction is active` instead of the cause. It reports the cause now. Test written failing first.
 - Measurement harnesses, test written failing first: a session that reported tokens and no money was counted as 0 USD; it is now charged the most a session may cost. In the trusted-memory measurement the cost did arrive, so no figure changes.
 - Trusted-memory measurement, after review: it now has its [receipt](docs/contracts/receipts/trust-memory-measurement.md) of grant and execution. The caps of the three permits used added up to more than what was approved (16 million tokens against 15, 27 USD against 25); the consumption stayed far below (4.35 million tokens, 7.42 USD). No figure or verdict changes.

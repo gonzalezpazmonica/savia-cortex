@@ -4,7 +4,9 @@
 //
 // Round 1 sends each question as written, `limit` 5. Round 2 sends the reformulation written
 // beforehand in the bank for every question round 1 failed, and for every one it answered with
-// nothing: that is what an assistant would do. The reserved half prints totals only.
+// nothing. The reserved half prints totals only. `round2` knows which answers were wrong, so it is
+// the ceiling of a second try; `retry if empty` repeats only when nothing came back, which an
+// assistant can tell without knowing the answer.
 // --src runs another copy of src/ (for example the one before a change) on the same bank.
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -42,7 +44,7 @@ function ask(query: string, accept: string[]) {
 try {
   notes.forEach(({id, text}) => store.execute(scope, 'observe',
     {source_ref: `nota/${id}`, observed_at: '2026-12-01T10:00:00Z', text, idempotency_key: id}));
-  const total = {first: 0, five: 0, five2: 0, wrong: 0, wrong2: 0, silent: 0};
+  const total = {first: 0, five: 0, five2: 0, wrong: 0, wrong2: 0, silent: 0, empty2: 0};
   let known = 0;
   for (const {id, q, reform, accept} of questions) {
     const one = ask(q, accept);
@@ -52,6 +54,7 @@ try {
       known++;
       if (one.at === 0) total.first++;
       if (one.at >= 0) total.five++; else if (!one.answered) total.silent++;
+      if (one.at >= 0 || (!one.answered && two.at >= 0)) total.empty2++;
       if (one.at >= 0 || two.at >= 0) total.five2++;
       else if (values.detail && half === 'dev') console.log(`miss ${id} ${q} | ${reform} -> ${one.shown.join(' ')} | ${two.shown.join(' ')} (want ${accept})`);
     } else {
@@ -62,7 +65,8 @@ try {
   const none = questions.length - known;
   const share = (n: number, of: number) => `${n}/${of} (${(100 * n / of).toFixed(1)} %)`;
   console.log(`${half}: ${notes.length} notes | first ${share(total.first, known)} | top5 ${share(total.five, known)} | ` +
-    `false ${share(total.wrong, none)} | silent ${total.silent} | round2 top5 ${share(total.five2, known)} false ${share(total.wrong2, none)}`);
+    `false ${share(total.wrong, none)} | silent ${total.silent} | round2 top5 ${share(total.five2, known)} false ${share(total.wrong2, none)} | ` +
+    `retry if empty top5 ${share(total.empty2, known)}`);
 } finally {
   store.close();
   rmSync(dir, {recursive: true, force: true});
