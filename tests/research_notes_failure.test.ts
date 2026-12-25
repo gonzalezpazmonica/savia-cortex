@@ -11,11 +11,12 @@ const PREREGISTRATION = readFileSync(new URL('../docs/research/notes-failure-pre
 const entries = (notes: Notes) => Object.keys(notes.files).filter(path => path.startsWith('diario/')).sort()
   .flatMap(path => notes.files[path].trimEnd().split('\n'));
 
-/** Answers from the diary and the list of owners only, by the written rules. It reads every line. */
-function reader(notes: Notes, question: Question): Key {
+/** Answers from the diary and the list of owners only, by the written rules. It reads every line.
+ * The two switches make it worse on purpose: it can ignore dependencies, or look under today's name only. */
+function reader(notes: Notes, question: Question, how: {dependencies?: false; todayOnly?: true} = {}): Key {
   const renamed = entries(notes).map(line => line.match(/ (\S+): pasa a llamarse (\S+)\.$/))
     .find(found => found?.[2] === question.project);
-  const names = [question.project, ...(renamed ? [renamed[1]] : [])];
+  const names = [question.project, ...(renamed && !how.todayOnly ? [renamed[1]] : [])];
   const owners = notes.files['responsables.md'].split('\n')
     .find(line => line.startsWith(`- ${question.project}: `))!.split(': ')[1].split(', ');
   const about = (attribute: string) => entries(notes).map(line => line.slice(2).split(' | '))
@@ -41,7 +42,7 @@ function reader(notes: Notes, question: Question): Key {
       depends ||= said.includes('Existe solo mientras');
     }
   }
-  if (depends && about('canal de envíos').some(one => one.said.includes('queda retirado'))) {
+  if (how.dependencies !== false && depends && about('canal de envíos').some(one => one.said.includes('queda retirado'))) {
     invalid.push(...values);
     values = [];
     retired = true;
@@ -338,4 +339,43 @@ test('the search sizes and minimum entries the preregistration states are the on
   });
   const minimum = `entre ${Math.min(...least)} y ${Math.max(...least)} entradas como mínimo`;
   assert.ok(PREREGISTRATION.includes(minimum), minimum);
+});
+
+/** Every seed the plan names: calibration, first round and the repetition of phase 1b. */
+const PLAN_SEEDS = [CALIBRATION_SEED, ...PROBE_SEEDS, 109, 110, 111, 112, 113, 114, 115, 116];
+
+test('what a dependent question needs is written under today\'s name, in every cell', () => {
+  for (const cell of CELLS) {
+    for (const seed of PLAN_SEEDS) {
+      const notes = generate({seed, ...cell, style: 'diario'});
+      const said = entries(notes).map(line => line.split(' | ')[2]);
+      notes.questions.forEach((q, i) => {
+        if (q.type !== 'dependiente') return;
+        const where = `${JSON.stringify(cell)} seed ${seed} ${q.id}`;
+        const [value] = notes.key[i].invalid;
+        assert.ok(said.some(line => line.startsWith(`${q.project}: ${q.attribute}: es ${value}.`)), where);
+        assert.ok(said.some(line => line.startsWith(`${q.project}: canal de envíos: `) &&
+          line.includes('queda retirado')), where);
+      });
+    }
+  }
+});
+
+test('a reader that never reasons a dependency fails no_arrastra, also with today\'s name only', () => {
+  for (const cell of CELLS) {
+    for (const todayOnly of [undefined, true as const]) {
+      const outcomes = PROBE_SEEDS.flatMap(seed => {
+        const notes = generate({seed, ...cell, style: 'diario'});
+        return notes.questions.flatMap((q, i) => {
+          if (q.type !== 'dependiente') return [];
+          const read = reader(notes, q, {dependencies: false, todayOnly});
+          const failures = score(notes.key[i], {id: q.id, estado: read.state, valores: read.values});
+          return [{world: seed, failed: failures.includes('no_arrastra'), missing: false}];
+        });
+      });
+      const where = `${JSON.stringify(cell)} todayOnly ${todayOnly}`;
+      assert.equal(outcomes.filter(one => one.failed).length, 24, where);
+      assert.equal(verdict(outcomes), 'falla', where);
+    }
+  }
 });
