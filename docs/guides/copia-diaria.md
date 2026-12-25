@@ -79,11 +79,23 @@ Un fallo del temporizador queda en `journalctl --user -u cortex-copia`, donde na
 ## Recuperar
 
 1. Crea una instalación nueva con `scripts/install_local.sh` y el mismo principal y namespace (están en `resumen.json`). No guardes nada en ella.
-2. Pon el registro de retiradas junto a la base nueva. **Si sobrevive el `<base>.withdrawn` de la base perdida, usa ese**: es más reciente, y con el de la copia volvería lo retirado después de ella.
-3. Restaura con la marca de agua de la copia:
+2. Pon el registro de retiradas junto a la base nueva. Haz **solo una** de estas dos cosas.
+
+   **Si sobrevive el `<base>.withdrawn` de la base perdida, usa ese**: es más reciente, y con el de la copia volvería lo retirado después de ella. Si la base nueva está en la misma ruta que la perdida, ya está en su sitio: no copies nada.
+
+```sh
+cp <base-perdida>.withdrawn <base-nueva>.withdrawn
+```
+
+   Solo si no sobrevive, usa el de la copia. Lo retirado después de ella volverá: retíralo otra vez.
 
 ```sh
 cp <copia>/retiradas.jsonl <base-nueva>.withdrawn
+```
+
+3. Restaura con la marca de agua de la copia:
+
+```sh
 CORTEX_WITHDRAWAL_WATERMARK=$(cat <copia>/marca.txt) node --experimental-strip-types src/cli.ts restore <scope.json> <base-nueva> < <copia>/bundle.json
 ```
 
