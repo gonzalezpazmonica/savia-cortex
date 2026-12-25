@@ -280,3 +280,24 @@ test('C6: the guide says earlier copies keep the text of what was withdrawn late
   assert.ok(!before.includes(w.copies()[0]));
   assert.doesNotMatch(JSON.stringify(w.snapshot(w.copies()[0])), /4512/);
 });
+
+test('C1: a restored copy with the same count but another content is not kept', t => {
+  const w = world(t);
+  w.note('El invernadero se riega los martes.');
+  const first = w.good();
+  w.note('Otro recuerdo.');
+  // What was exported and what comes back differ in one fingerprint: the file is written as it was, and
+  // only the list the script holds to compare with is changed afterwards.
+  const out = w.copy(`const real = JSON.stringify;
+    JSON.stringify = (value, ...rest) => {
+      const text = real(value, ...rest);
+      if (value?.record_hashes && new Error().stack.split('\\n')[2].includes('copia_diaria.ts')) {
+        JSON.stringify = real;
+        value.record_hashes[0] = '0'.repeat(64);
+      }
+      return text;
+    };`);
+  assert.notEqual(out.status, 0);
+  assert.match(out.stderr, /AVISO.*no cuadra.*recuento 2 de 2, 1 huellas/);
+  assert.deepEqual(w.copies(), [first]);
+});
