@@ -74,10 +74,14 @@ function diagnostic(code: string, detail?: string) {
 
 async function main() {
   process.umask(0o077);
-  const [scopePath, databasePath, flag, proposalsPath] = process.argv.slice(2);
+  // --form, last, asks the person in the client for each proposal (SC-008 A2). Off unless given.
+  const argv = process.argv.slice(2);
+  const form = argv.length === 5 && argv[4] === '--form';
+  if (form) argv.pop();
+  const [scopePath, databasePath, flag, proposalsPath] = argv;
   // The proposal tools exist only when the launch names a proposal store (docs/contracts/mcp-v0-proposals.md).
-  const proposing = process.argv.length === 6 && flag === '--proposals' && !!proposalsPath;
-  if (!(process.argv.length === 4 || proposing) || !scopePath || !databasePath) {
+  const proposing = argv.length === 4 && flag === '--proposals' && !!proposalsPath;
+  if (!(argv.length === 2 && process.argv.length === 4 || proposing) || !scopePath || !databasePath) {
     process.stderr.write('Usage: node --experimental-strip-types src/mcp.ts <scope.json> <database> [--proposals <proposal-store>]\n');
     process.exitCode = 2;
     return;
@@ -106,6 +110,10 @@ async function main() {
   const proposals = proposing ? openProposals({
     path: proposalsPath, mainPath: databasePath, identity, diagnostic,
     clientInfo: () => server.getClientVersion(),
+    form: form ? {scopePath, client: {
+      supported: () => !!server.getClientCapabilities()?.elicitation?.form,
+      ask: (params, options) => server.elicitInput(params, options),
+    }} : undefined,
   }) : undefined;
   const tools = proposals ? [...TOOLS, ...proposals.tools] : TOOLS;
   let storeOpen = true;
@@ -148,7 +156,7 @@ async function main() {
     }
     const call = params ?? {};
     // Proposal calls keep their own order of checks (SC-008): shape and size first, then expiry.
-    if (proposals?.serves(call.name)) return proposals.handle(call);
+    if (proposals?.serves(call.name)) return proposals.handle(call, extra.signal);
     if (isExpired(identity)) return {isError: true, content: [{type: 'text', text: 'IDENTITY_EXPIRED'}]};
     if (typeof call.name !== 'string' || call.task !== undefined) throw invalidInput();
     if (!TOOLS.some(tool => tool.name === call.name)) {

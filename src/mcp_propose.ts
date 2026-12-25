@@ -1,6 +1,7 @@
 import { ErrorCode, McpError, type CallToolResult, type Tool } from '@modelcontextprotocol/sdk/types.js';
 import { isExpired, type Clock, type Identity } from './identity.ts';
 import { envelope, envelopeSchema, SCHEMA_VERSION } from './mcp_schema.ts';
+import { APPROVAL_SCHEMA, formApproval, type Approval, type FormClient } from './mcp_form.ts';
 import { checkProposal, ProposalStore, refuseMainDatabase } from './proposal_store.ts';
 import { bounded, CortexError, Store } from './store.ts';
 
@@ -102,6 +103,21 @@ const PROPOSAL_STATUS: Tool = {
 };
 PROPOSAL_TOOLS.push(PROPOSAL_STATUS);
 
+// With --form the two propose tools say that the person is asked, and their receipt may carry what came of it.
+function withForm(entry: Tool): Tool {
+  if (!(entry.name in OPERATIONS)) return entry;
+  const schema = structuredClone(entry.outputSchema) as unknown as {oneOf: [{properties: {data: {properties: Record<string, object>}}}]};
+  schema.oneOf[0].properties.data.properties.approval = APPROVAL_SCHEMA;
+  return {
+    ...entry,
+    description: entry.description!.replace('Stores a PENDING proposal and changes no record. No MCP call can accept or reject it.',
+      'Stores a PENDING proposal, then Cortex itself asks the person to decide in a form. Only their answer to that ' +
+      'form decides: no tool, argument or text of yours does. Tell them what approval.message says. The form ' +
+      'shows at most four short lines: keep each text to one fact of under 250 characters.'),
+    outputSchema: schema as unknown as Tool['outputSchema'],
+  };
+}
+
 type Call = Record<string, unknown>;
 type ClientInfo = {name?: unknown; version?: unknown} | undefined;
 export type ProposalDependencies = {
@@ -111,6 +127,7 @@ export type ProposalDependencies = {
   clientInfo: () => ClientInfo;
   diagnostic: (code: string) => void;
   now?: Clock;
+  approve?: (id: string, request: {signal?: AbortSignal}) => Promise<Approval>;
 };
 
 function refusal(code: string): CallToolResult {
@@ -126,7 +143,7 @@ function declared(value: unknown): string | undefined {
   try { return bounded(value, 256); } catch { return undefined; }
 }
 
-export function proposalHandler(deps: ProposalDependencies): (call: Call) => CallToolResult {
+export function proposalHandler(deps: ProposalDependencies): (call: Call, signal?: AbortSignal) => CallToolResult | Promise<CallToolResult> {
   const {identity, records, proposals} = deps;
   const {scope} = identity;
   const answer = (data: Record<string, unknown>): CallToolResult => {
@@ -152,7 +169,7 @@ export function proposalHandler(deps: ProposalDependencies): (call: Call) => Cal
       return failure(error);
     }
   };
-  return call => {
+  return (call, signal) => {
     if (call.name === STATUS_TOOL) return status(call);
     const operation = OPERATIONS[call.name as ToolName];
     const input = call.arguments as Record<string, unknown>;
@@ -171,7 +188,12 @@ export function proposalHandler(deps: ProposalDependencies): (call: Call) => Cal
       // 3, 4 and 6 (idempotency, limits, insert) happen inside create, in one transaction.
       const receipt = proposals.create(scope, operation, input,
         {clientName: declared(client?.name), clientVersion: declared(client?.version)}, admit);
-      return answer(receipt);
+      if (!deps.approve) return answer(receipt);
+      // The proposal is stored whatever happens while asking: the receipt is answered either way.
+      return deps.approve(receipt.proposal_id, {signal}).then(approval => answer({...receipt, approval}), () => {
+        deps.diagnostic('FORM_UNAVAILABLE');
+        return answer(receipt);
+      });
     } catch (error) {
       return failure(error);
     }
@@ -183,7 +205,8 @@ export function proposalHandler(deps: ProposalDependencies): (call: Call) => Cal
  * of another database. Undefined on a database without a restore mark: this process cannot create one, so
  * no proposal tool is offered and no store is created (SC-008 A1, G6).
  */
-export function openProposals(options: Omit<ProposalDependencies, 'proposals' | 'records'> & {path: string; mainPath: string}) {
+export function openProposals(options: Omit<ProposalDependencies, 'proposals' | 'records' | 'approve'> &
+  {path: string; mainPath: string; form?: {scopePath: string; client: FormClient}}) {
   // The read tools keep their longer wait on their own connection.
   const records = new Store(options.mainPath, true, undefined, BUSY_MS);
   let proposals: ProposalStore;
@@ -199,9 +222,12 @@ export function openProposals(options: Omit<ProposalDependencies, 'proposals' | 
     records.close();
     throw error;
   }
-  const handle = proposalHandler({...options, records, proposals});
+  const approve = options.form && formApproval({...options.form, databasePath: options.mainPath,
+    proposalsPath: options.path, diagnostic: options.diagnostic,
+    status: id => proposals.status(id, options.identity.scope)});
+  const handle = proposalHandler({...options, records, proposals, approve});
   return {
-    tools: PROPOSAL_TOOLS,
+    tools: options.form ? PROPOSAL_TOOLS.map(withForm) : PROPOSAL_TOOLS,
     serves: (name: unknown) => PROPOSAL_TOOLS.some(entry => entry.name === name),
     handle,
     close: () => { records.close(); proposals.close(); },

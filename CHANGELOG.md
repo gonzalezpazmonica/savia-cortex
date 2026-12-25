@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Say yes inside the conversation (SC-008 annex A2, PROPOSED; off unless the server is launched with `--form`), tests written failing first: after a proposal, Cortex asks the person through an MCP form that shows the stored text, or the record to withdraw, and applies the answer with the existing `cortex proposals` commands. Closing, cancelling, a timeout or any other answer leave it pending. Claude Code 2.1.354 shows whole only 4 rows of a form message, so a longer note gets no form and the terminal command instead. A client can answer for the person: see the [annex](docs/specs/SC-008-A2-form-approval.md). `scripts/demo_form.sh` shows it on invented data.
 - A write that failed after SQLite had already undone the transaction (a full disk) reported `cannot rollback - no transaction is active` instead of the cause. It reports the cause now. Test written failing first.
 - Measurement harnesses, test written failing first: a session that reported tokens and no money was counted as 0 USD; it is now charged the most a session may cost. In the trusted-memory measurement the cost did arrive, so no figure changes.
 - Trusted-memory measurement, after review: it now has its [receipt](docs/contracts/receipts/trust-memory-measurement.md) of grant and execution. The caps of the three permits used added up to more than what was approved (16 million tokens against 15, 27 USD against 25); the consumption stayed far below (4.35 million tokens, 7.42 USD). No figure or verdict changes.
