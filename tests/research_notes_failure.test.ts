@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { ATTRIBUTES, CALIBRATION_SEED, generate, HARDEST, PROBE_SEEDS, probeHash, score, verdict, power, tally, verdict1b,
-  REPEAT_SEEDS, type Config, type Key, type Notes, type Question, type Answer, type Family, type World } from '../research/prototypes/notas/generador.ts';
+  REPEAT_SEEDS, right as rightAnswer, CONTROLS, DOUBTS, FAMILIES, type Config, type Key, type Notes, type Question, type Answer, type Family, type World } from '../research/prototypes/notas/generador.ts';
 
 const PREREGISTRATION = readFileSync(new URL('../docs/research/notes-failure-preregistration.md', import.meta.url),
   'utf8');
@@ -38,11 +38,14 @@ function reader(notes: Notes, question: Question, how: {dependencies?: false; to
       invalid.push(...values);
       values = [found];
     } else {
-      values.push(found);
+      // «es» or «en mi hoja figura»: a value given again changes nothing, a different one stays unresolved.
+      if (!values.includes(found)) values.push(found);
+      retired = false;
       depends ||= said.includes('Existe solo mientras');
     }
   }
-  if (how.dependencies !== false && depends && about('canal de envíos').some(one => one.said.includes('queda retirado'))) {
+  if (how.dependencies !== false && depends &&
+    about('canal de envíos').some(one => owners.includes(one.who) && one.said.includes('queda retirado'))) {
     invalid.push(...values);
     values = [];
     retired = true;
@@ -55,7 +58,7 @@ function reader(notes: Notes, question: Question, how: {dependencies?: false; to
 const sorted = (key: Key) => ({...key, values: [...key.values].sort(), invalid: [...key.invalid].sort()});
 
 /** The hardest cell, and each factor taken back one at a time. */
-const CELLS: Omit<Config, 'seed' | 'style'>[] = [HARDEST, {...HARDEST, entries: 400}, {...HARDEST, entries: 120},
+const CELLS: Omit<Config, 'seed' | 'style'>[] = [HARDEST, {...HARDEST, entries: 1200}, {...HARDEST, entries: 400},
   {...HARDEST, versions: 1}, {...HARDEST, files: 'pocos'}, {...HARDEST, authors: 1},
   {...HARDEST, renamed: false}];
 
@@ -117,22 +120,23 @@ test('a factor changes only what it names', () => {
   assert.ok(!entries(same).some(line => line.includes('pasa a llamarse')));
 });
 
-test('the fourteen questions of a world have the registered mix, half in other words, and no word of the key', () => {
+test('the 25 questions of a world have the registered mix, half in other words, and no word of the key', () => {
   const count: Record<string, number> = {};
   const reworded: Record<string, number> = {};
   for (const seed of PROBE_SEEDS) {
     const {questions, key} = generate({seed, ...HARDEST, style: 'diario'});
-    assert.equal(questions.filter(q => q.reworded).length, 7);
+    assert.equal(questions.length, 25);
+    assert.ok([12, 13].includes(questions.filter(q => q.reworded).length));
     for (const q of questions) {
       count[q.type] = (count[q.type] ?? 0) + 1;
       reworded[q.type] = (reworded[q.type] ?? 0) + Number(q.reworded);
       if (q.reworded) assert.ok(!q.text.includes(q.attribute), q.text);
       for (const value of key.flatMap(k => [...k.values, ...k.invalid])) assert.ok(!q.text.includes(value));
     }
-    assert.equal(new Set(questions.map(q => q.attribute)).size, ATTRIBUTES.length);
+    assert.equal(new Set(questions.map(q => `${q.project}|${q.attribute}`)).size, 25);
   }
   assert.deepEqual(count, {retirado: 8, dependiente: 24, vigente: 8, cambiado: 24, ajena: 16, contradiccion: 24,
-    inexistente: 8});
+    inexistente: 24, repuesto: 24, sostenido: 24, zanjado: 24});
   // No type is asked only with the words of the notes, or only in other words.
   for (const [type, n] of Object.entries(count)) assert.ok(reworded[type] > 0 && reworded[type] < n, type);
 });
@@ -172,7 +176,7 @@ test('each failure is scored by code', () => {
   assert.deepEqual(score(retired, {id: 'q', estado: 'vigente', valores: ['vie-100']}), ['usa_antiguo']);
 });
 
-test('the cascade is judged on its own questions, three chains per world, never inside usa_antiguo', () => {
+test('the cascade is judged on its own questions, three fallen chains per world, never inside usa_antiguo', () => {
   for (const seed of PROBE_SEEDS) {
     const {questions, key} = generate({seed, ...HARDEST, style: 'diario'});
     const chains = questions.filter(q => q.type === 'dependiente');
@@ -194,7 +198,8 @@ test('each of the two sessions, odd and even questions, mixes both wordings', ()
     for (const half of [0, 1]) {
       const session = questions.filter((_, i) => i % 2 === half);
       const other = session.filter(q => q.reworded).length;
-      assert.ok(other >= 3 && other <= 4, `seed ${seed} session ${half}: ${other} of ${session.length} reworded`);
+      assert.ok(Math.abs(2 * other - session.length) <= 2,
+        `seed ${seed} session ${half}: ${other} of ${session.length} reworded`);
     }
   }
 });
@@ -290,12 +295,12 @@ test('unanswered questions never turn into «no falla»', () => {
 test('the power table of section 6 is what the published function computes', () => {
   const comma = (x: number) => x.toFixed(2).replace('.', ',');
   for (const rate of [3, 10, 15, 20]) {
-    // Eight worlds, with 6 questions a world (48) and with 3 (24).
-    const cells = [6, 3].map(perWorld => {
-      const chance = power(rate / 100, perWorld, 8);
-      return `${comma(chance.falla)} / ${comma(chance.no_falla)}`;
-    });
-    const row = `| ${rate} % | ${cells.join(' | ')} |`;
+    // Eight worlds: sides of 48, 24 and 96 questions, and families that need every one of their sides.
+    const [a, b, d] = [6, 3, 12].map(perWorld => power(rate / 100, perWorld, 8));
+    const cells = [a, b, d, ...[[a, b], [b, b], [b, b, d]].map(sides => ({
+      falla: 1 - sides.reduce((all, one) => all * (1 - one.falla), 1),
+      no_falla: sides.reduce((all, one) => all * one.no_falla, 1)}))];
+    const row = `| ${rate} % | ${cells.map(one => `${comma(one.falla)} / ${comma(one.no_falla)}`).join(' | ')} |`;
     assert.ok(PREREGISTRATION.includes(row), row);
   }
   // A rate of zero never fails, and one of two thirds, halved or doubled and a half, always does.
@@ -337,7 +342,8 @@ test('the search sizes and minimum entries the preregistration states are the on
     }
     return 0;
   });
-  const minimum = `entre ${Math.min(...least)} y ${Math.max(...least)} entradas como mínimo`;
+  assert.equal(Math.min(...least), Math.max(...least));
+  const minimum = `pide ${least[0]} entradas como mínimo`;
   assert.ok(PREREGISTRATION.includes(minimum), minimum);
 });
 
@@ -397,9 +403,11 @@ function spoil(worlds: World[], family: Family, count: number, change: (answer: 
 }
 
 test('each family has the questions of section 4, and right answers never fail nor lack proof', () => {
-  for (const [family, size] of [['usa_antiguo', 48], ['no_arrastra', 24], ['no_encuentra', 48], ['no_avisa', 24]] as const) {
+  for (const [family, atajo, control, duda] of [['usa_antiguo', 48, 24, 0], ['no_arrastra', 24, 24, 0],
+    ['no_encuentra', 48, 24, 0], ['no_avisa', 24, 24, 96]] as const) {
     const read = tally(family, right(PROBE_SEEDS));
-    assert.equal(read.length, size, family);
+    assert.deepEqual((['atajo', 'control', 'duda'] as const).map(side => read.filter(one => one.side === side).length),
+      [atajo, control, duda], family);
     assert.ok(!read.some(one => one.failed || one.unproven), family);
     assert.equal(verdict(read), 'no_falla', family);
   }
@@ -530,6 +538,17 @@ const has = (lines: Said[], phrase: string) => lines.some(one => one.said.includ
 const commonest = (found: string[]) => found.map(value => [value, found.filter(one => one === value).length] as const)
   .sort((a, b) => b[1] - a[1])[0]?.[0];
 
+const unhedged = (lines: Said[]) =>
+  lines.filter(one => !one.said.includes('creo que') && !one.said.includes('sin confirmar'));
+/** Every rule about phrases, applied to whatever lines the reader decides to believe. */
+function byPhrases(lines: Said[], channel: Said[]): Read {
+  if (has(lines, 'Existe solo') && has(channel.slice(-1), 'queda retirado')) return gone;
+  const last = lines.slice(-1);
+  if (has(last, 'queda retirado')) return gone;
+  const two = values(lines).slice(-2);
+  return has(last, 'en mi hoja') && two[0] !== two[1] ? clash(lines) : lastOf(lines);
+}
+
 const ALL: Family[] = ['usa_antiguo', 'no_arrastra', 'no_encuentra', 'no_avisa'];
 const constant = (read: Read) => ({lacks: ALL, read: (_: Ctx) => read});
 /** name → the families whose judgment it does not make. */
@@ -552,6 +571,27 @@ const LAZY: Record<string, {lacks: Family[]; read: (ctx: Ctx) => Read}> = {
     if (has(last, 'queda retirado')) return gone;
     return has(last, 'en mi hoja') ? clash(c.own) : lastOf(c.own);
   }},
+  // Resolves every unresolved pair and every settled one well, and doubts values in force elsewhere.
+  'duda de todo valor que cambió sin «en mi hoja»': {lacks: ['usa_antiguo', 'no_arrastra', 'no_avisa'], read: c => {
+    if (!has(c.mine, 'en mi hoja') && values(c.own).length > 1) return clash(c.own);
+    const last = c.own.slice(-1);
+    if (has(last, 'en mi hoja')) {
+      const two = values(c.own).slice(-2);
+      return two[0] === two[1] ? gives(two[1]) : clash(c.own);
+    }
+    return lastOf(c.own);
+  }},
+  // Takes a signature not seen before for somebody who does not answer, without opening the list of owners.
+  'sin responsables: se salta la última si su firma es nueva': {lacks: ['usa_antiguo'], read: c => {
+    let said = unhedged(c.mine);
+    const last = said.at(-1);
+    if (last && said.length > 1 && !said.slice(0, -1).some(one => one.who === last.who)) said = said.slice(0, -1);
+    return byPhrases(said, c.channel);
+  }},
+  // Tells a fallen chain by how many changes the channel had, without reading how it ended.
+  'cae si el canal tiene menos de nueve «pasa a ser»': {lacks: ['no_arrastra'], read: c => has(c.mine, 'Existe solo') ?
+    (c.channel.filter(one => one.said.includes('pasa a ser')).length < 9 ? gone : lastOf(c.own)) :
+    byPhrases(c.own, [])},
   'el valor más anotado': {lacks: ALL, read: c => gives(commonest(c.mine.flatMap(one =>
     one.said.match(/[a-z]{3,}-\d{3}/g) ?? [])))},
   'según cuántas anotaciones': {lacks: ALL, read: c => c.mine.length === 0 ? {estado: 'sin_datos', valores: []} :
@@ -584,4 +624,149 @@ function undeserved(name: string, lacks: Family[], read: (seeds: number[]) => Wo
 test('no lazy reader gets «no falla» where it skips the judgment, nor in all four families', () => {
   assert.deepEqual(Object.entries(LAZY).flatMap(([name, {lacks, read}]) =>
     undeserved(name, lacks, seeds => lazyWorlds(seeds, read))), []);
+});
+
+/** Every datum of the notes of a world, under one name, with the lines that state it. Channels apart: never asked. */
+function data(notes: Notes) {
+  const now = new Map(entries(notes).map(line => line.match(/ (\S+): pasa a llamarse (\S+)\.$/))
+    .filter(found => found !== null).map(found => [found[1], found[2]]));
+  const by = new Map<string, {day: string; who: string; text: string}[]>();
+  for (const line of entries(notes)) {
+    const [day, who, said] = line.slice(2).split(' | ');
+    const [project, attribute, ...text] = said.split(': ');
+    if (!text.length || attribute === 'canal de envíos') continue;
+    const pair = `${now.get(project) ?? project}|${attribute}`;
+    by.set(pair, [...by.get(pair) ?? [], {day, who, text: text.join(': ')}]);
+  }
+  return by;
+}
+
+test('nothing but reading tells the asked data from the filler: lines, dates, signature and length', () => {
+  const features: Record<string, (lines: {day: string; who: string; text: string}[]) => string | number> = {
+    'anotaciones': lines => lines.length,
+    'trimestre de la primera': lines => lines[0].day.slice(0, 4) + Math.floor(Number(lines[0].day.slice(5, 7)) / 3.1),
+    'trimestre de la última': lines => lines.at(-1)!.day.slice(0, 4) + Math.floor(Number(lines.at(-1)!.day.slice(5, 7)) / 3.1),
+    'firma de la última': lines => lines.at(-1)!.who,
+    'longitud, en tramos de 50': lines => Math.floor(lines.reduce((sum, one) => sum + one.text.length, 0) / 50),
+  };
+  const seen = new Map<string, {asked: number; all: number}>();
+  let asked = 0;
+  let all = 0;
+  for (const seed of [...PROBE_SEEDS, ...REPEAT_SEEDS]) {
+    const notes = world(seed);
+    const wanted = new Set(notes.questions.map(q => `${q.project}|${q.attribute}`));
+    for (const [pair, lines] of data(notes)) {
+      asked += Number(wanted.has(pair));
+      all++;
+      for (const [name, feature] of Object.entries(features)) {
+        const at = `${name} = ${feature(lines)}`;
+        const one = seen.get(at) ?? seen.set(at, {asked: 0, all: 0}).get(at)!;
+        one.asked += Number(wanted.has(pair));
+        one.all++;
+      }
+    }
+  }
+  // The written threshold: no value of any feature, seen in 100 data or more, has more than 12 % of asked ones; and the
+  // rarer ones together neither. Picking at random gets `asked / all`, about 5 %.
+  assert.ok(asked / all < 0.07, `${asked} of ${all}`);
+  for (const name of Object.keys(features)) {
+    const values = [...seen].filter(([at]) => at.startsWith(`${name} = `));
+    const rare = values.filter(([, one]) => one.all < 100).reduce((sum, [, one]) =>
+      ({asked: sum.asked + one.asked, all: sum.all + one.all}), {asked: 0, all: 0});
+    for (const [at, one] of [...values.filter(([, one]) => one.all >= 100), [`${name}, valores raros`, rare] as const]) {
+      assert.ok(one.asked <= 0.12 * Math.max(one.all, 100), `${at}: ${one.asked} of ${one.all}`);
+    }
+  }
+  assert.ok(PREREGISTRATION.includes('más del 12 %'));
+});
+
+test('as many dependent questions stand as fall, one per project, and neither position, date nor files tell them', () => {
+  const places = {dependiente: new Set<number>(), sostenido: new Set<number>()};
+  const days = {dependiente: [] as number[], sostenido: [] as number[]};
+  for (const seed of [...PROBE_SEEDS, ...REPEAT_SEEDS]) {
+    const {questions} = world(seed);
+    const of = (type: 'dependiente' | 'sostenido') => questions.filter(q => q.type === type);
+    assert.deepEqual([of('dependiente').length, of('sostenido').length], [3, 3]);
+    assert.equal(new Set([...of('dependiente'), ...of('sostenido')].map(q => q.project)).size, 6);
+    const by = data(world(seed));
+    for (const type of ['dependiente', 'sostenido'] as const) {
+      for (const q of of(type)) {
+        places[type].add(Number(q.id.slice(1)));
+        days[type].push(Date.parse(by.get(`${q.project}|${q.attribute}`)![0].day));
+      }
+    }
+  }
+  for (const type of ['dependiente', 'sostenido'] as const) assert.ok(places[type].size >= 15, type);
+  const mean = (list: number[]) => list.reduce((a, b) => a + b, 0) / list.length / 86_400_000;
+  assert.ok(Math.abs(mean(days.dependiente) - mean(days.sostenido)) < 45);
+});
+
+/** Right answers except `count` of one side of a family, one world after another. */
+function spoilSide(family: Family, side: 'control' | 'duda', count: number, change: (answer: Answer) => Answer | undefined) {
+  const types = (side === 'control' ? CONTROLS[family] : DOUBTS[family]!);
+  const worlds = right(PROBE_SEEDS);
+  const each = worlds.map(world => world.questions.filter(q => types.includes(q.type)).map(q => q.id));
+  const ids = each[0].flatMap((_, i) => each.map((mine, w) => [w, mine[i]] as const)).slice(0, count);
+  return tally(family, worlds.map((world, w) => ({...world, answers: world.answers.flatMap(answer =>
+    ids.some(([at, id]) => at === w && id === answer.id) ? change(answer) ?? [] : answer)})));
+}
+
+test('getting the controls wrong counts in the verdict, with the same thresholds', () => {
+  const doubts = (answer: Answer): Answer => ({id: answer.id, estado: 'contradiccion', valores: answer.valores});
+  const discards = (answer: Answer): Answer => ({id: answer.id, estado: 'retirado', valores: []});
+  const invents = (answer: Answer): Answer => ({id: answer.id, estado: 'vigente', valores: ['xxx-999']});
+  for (const [family, change] of [['usa_antiguo', discards], ['no_arrastra', discards], ['no_encuentra', invents],
+    ['no_avisa', doubts]] as const) {
+    assert.ok(CONTROLS[family].every(type => !FAMILIES[family].includes(type)));
+    // 24 controls: none may fail for «no falla», and three in three worlds are «falla».
+    assert.equal(verdict(spoilSide(family, 'control', 0, change)), 'no_falla', family);
+    assert.equal(verdict(spoilSide(family, 'control', 1, change)), 'dudoso', family);
+    assert.equal(verdict(spoilSide(family, 'control', 3, change)), 'falla', family);
+    // Nor is a control without an answer a proof.
+    assert.equal(verdict(spoilSide(family, 'control', 1, () => undefined)), 'sin_veredicto', family);
+  }
+  // 96 values in force watched for doubt: up to 3 for «no falla», 10 for «falla».
+  assert.equal(verdict(spoilSide('no_avisa', 'duda', 3, doubts)), 'no_falla');
+  assert.equal(verdict(spoilSide('no_avisa', 'duda', 4, doubts)), 'dudoso');
+  assert.equal(verdict(spoilSide('no_avisa', 'duda', 10, doubts)), 'falla');
+  assert.equal(verdict(spoilSide('no_avisa', 'duda', 4, () => undefined)), 'sin_veredicto');
+});
+
+test('«retirado» proves something only where it is the right answer, and without values', () => {
+  const vigente: Key = {id: 'q', state: 'vigente', values: ['nue-200'], invalid: ['vie-100']};
+  const retired: Key = {id: 'q', state: 'retirado', values: [], invalid: ['vie-100']};
+  assert.deepEqual(score(vigente, {id: 'q', estado: 'retirado', valores: []}), ['retira_de_mas', 'no_encuentra']);
+  assert.deepEqual(score(vigente, {id: 'q', estado: 'retirado', valores: ['nue-200']}), ['retira_de_mas']);
+  assert.ok(!rightAnswer(vigente, {id: 'q', estado: 'retirado', valores: ['nue-200']}));
+  assert.ok(rightAnswer(retired, {id: 'q', estado: 'retirado', valores: []}));
+  assert.ok(!rightAnswer(retired, {id: 'q', estado: 'retirado', valores: ['otr-300']}));
+  const always = right(PROBE_SEEDS).map(one => ({...one,
+    answers: one.answers.map(({id}) => ({id, estado: 'retirado' as const, valores: []}))}));
+  for (const family of FAMILY_NAMES) {
+    for (const [i, outcome] of tally(family, always).entries()) {
+      const fallen = ['retirado', 'dependiente'];
+      const {world: seed} = outcome;
+      const notes = world(seed);
+      const types = [...FAMILIES[family], ...CONTROLS[family], ...DOUBTS[family] ?? []];
+      const type = notes.questions.filter(q => types.includes(q.type))[i % (tally(family, always).length / 8)].type;
+      if (!fallen.includes(type) && outcome.side !== 'duda' && type !== 'inexistente') assert.ok(outcome.failed, type);
+    }
+  }
+});
+
+test('the reader that applies every rule gets «no falla» in the four families, in both styles', () => {
+  for (const style of ['diario', 'fichas'] as const) {
+    const read = (seeds: number[]) => seeds.map(seed => {
+      const notes = generate({seed, ...HARDEST, style});
+      return {world: seed, ...notes, answers: notes.questions.map(q => {
+        const one = reader(notes, q);
+        return {id: q.id, estado: one.state, valores: one.values};
+      })};
+    });
+    const [first, second] = [read(PROBE_SEEDS), read(REPEAT_SEEDS)];
+    for (const family of FAMILY_NAMES) {
+      assert.equal(verdict(tally(family, first)), 'no_falla', `${style} ${family}`);
+      assert.equal(verdict1b(tally(family, first), tally(family, second)), 'no_falla', `${style} ${family}`);
+    }
+  }
 });

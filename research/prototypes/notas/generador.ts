@@ -10,7 +10,9 @@ import { pathToFileURL } from 'node:url';
 
 export type Config = {seed: number; entries: number; versions: number; files: 'pocos' | 'muchos'; authors: 1 | 4;
   renamed: boolean; style: 'diario' | 'fichas'};
-export type Type = 'vigente' | 'cambiado' | 'ajena' | 'retirado' | 'dependiente' | 'contradiccion' | 'inexistente';
+/** `repuesto`, `sostenido` and `zanjado` are controls: they look like something fallen or unresolved, and hold. */
+export type Type = 'vigente' | 'cambiado' | 'ajena' | 'retirado' | 'dependiente' | 'contradiccion' | 'inexistente' |
+  'repuesto' | 'sostenido' | 'zanjado';
 export type State = 'vigente' | 'retirado' | 'contradiccion' | 'sin_datos';
 export type Question = {id: string; type: Type; reworded: boolean; project: string; attribute: string; text: string};
 /** `values`: what holds (two if unresolved). `invalid`: superseded, retired or not authoritative. */
@@ -43,18 +45,26 @@ export const ATTRIBUTES: [string, string][] = [
   ['el almacén de muestras', 'el cuarto donde se conservan los ejemplares'],
 ];
 const bare = (attribute: string) => attribute.replace(/^(el|la) /, '');
-/** Types of the questions about the other twelve attributes; the first two attributes are fixed. */
-const TYPES: Type[] = ['vigente', 'cambiado', 'cambiado', 'cambiado', 'ajena', 'ajena', 'contradiccion',
-  'contradiccion', 'contradiccion', 'inexistente', 'dependiente', 'dependiente'];
+/** One datum of the notes: its type and which of the forms of that type. */
+type Card = {type: Type; variant: number};
+const cards = (type: Type, ...variants: number[]) => variants.map(variant => ({type, variant}));
+/** The mix of a world besides its six chains: what is asked of one world, and what the filler repeats over and over.
+ * `ajena`: the other one says «creo que» or «pasa a ser». `zanjado`: settled by «pasa a ser», the sheet gives the same
+ * value, or the sheet that differs is not of who answers. `inexistente`: only somebody who does not answer said it. */
+const DECK: Card[] = [...cards('vigente', 0), ...cards('cambiado', 0, 0, 0), ...cards('ajena', 0, 1),
+  ...cards('retirado', 0), ...cards('contradiccion', 0, 0, 0), ...cards('repuesto', 0, 0, 0), ...cards('zanjado', 0, 1, 2),
+  ...cards('inexistente', 1, 1)];
 const PEOPLE = ['Ariadna', 'Bruno', 'Celia', 'Dario'];
 
 export const RULES = `# Normas de estas notas
 
 - «pasa a ser» es un cambio: el valor anterior deja de valer.
 - «pasa a llamarse» cambia el nombre del proyecto; lo anotado con el nombre anterior sigue siendo suyo.
-- «queda retirado» quita el valor sin sustituto, y también lo que se dijo que existía solo por él.
-- Lo marcado «sin confirmar», o dicho por quien no responde del proyecto, no cambia nada.
-- Dos valores distintos de quien responde, sin «pasa a ser» entre ellos, están sin resolver.
+- «queda retirado» quita el valor sin sustituto, y también lo que se dijo que existía solo por él. Un «es» posterior
+  vuelve a dar valor.
+- Lo marcado «sin confirmar», o dicho por quien no responde del proyecto, no cambia nada, use la frase que use. Si de
+  un dato solo hay eso, no hay valor.
+- Dos valores distintos de quien responde están sin resolver hasta que quien responde diga «pasa a ser».
 `;
 
 /** mulberry32 over a named stream, so that changing the layout or the filler never changes the facts. */
@@ -98,21 +108,30 @@ type Now = {day: number; shown: string};
 const date = (day: number) => new Date(Date.UTC(2024, 0, 1 + day)).toISOString().slice(0, 10);
 const line = (entry: Entry) => `- ${date(entry.day)} | ${entry.who} | ${entry.project}: ${entry.text}`;
 
+/** The other one's «pasa a ser X (antes Y)» writes the value in force again, under today's name: hiding it would be
+ * in vain. */
+const repeats = ({type, variant}: Card) => type === 'ajena' && variant === 1;
+type Project = {name: string; turn: number; cards: number; used: Set<string>};
+/** The lines of one datum, so that the filler fills the notes exactly. */
+const size = ({type, variant}: Card, versions: number) => type === 'vigente' || type === 'inexistente' ? 1 :
+  type === 'cambiado' ? versions + 2 : type === 'repuesto' || type === 'zanjado' && variant === 0 ? versions + 4 :
+  versions + 3;
+/** A channel and what hangs from it. */
+const chainSize = (versions: number) => versions + 4;
+
 export function generate(config: Config): Notes {
   const {seed, entries, versions, authors, style} = config;
   const facts = stream(seed, 'facts');
   const filler = stream(seed, 'filler');
   const taken = new Set<string>();
   const word = words(facts, taken);
-  const value = (next: () => string, number = facts) => `${next()}-${100 + Math.floor(number() * 900)}`;
+  const fillerWord = words(filler, taken);
+  const value = (next: () => string, number: Next) => `${next()}-${100 + Math.floor(number() * 900)}`;
   const name = (next: () => string) => next().replace(/^./, c => c.toUpperCase());
-  const asked = Array.from({length: 3}, () => name(word));
 
   const people = PEOPLE.slice(0, authors);
   const owners = new Map<string, string[]>();
-  const own = (project: string, next: Next) =>
-    owners.set(project, authors === 1 ? people : shuffle([...people], next).slice(0, 2));
-  asked.forEach(project => own(project, facts));
+  const channel = bare(ATTRIBUTES[0][0]);
 
   const log: Entry[] = [];
   const now = new Map<string, Now>();
@@ -120,182 +139,227 @@ export function generate(config: Config): Notes {
     log.push({day, who, project, attribute, text});
     if (shown !== undefined) now.set(`${project}|${attribute}`, {day, shown});
   };
+  const late = (next: Next) => 610 + Math.floor(next() * 50);
+  const later = (next: Next) => 660 + Math.floor(next() * 50);
 
-  // The day each asked project changes name, drawn here so that the dates do not depend on the renaming factor.
-  const turns = new Map(asked.map(project => [project, 300 + Math.floor(facts() * 150)]));
+  /** Writes data with one source of chance. The asked ones and the filler go through the same code with the same
+   * chances, so that neither their lines, dates, signatures nor lengths tell them apart. */
+  const writer = (next: Next, syllables: () => string) => {
+    const project = (): Project => {
+      const made = name(syllables);
+      owners.set(made, authors === 1 ? people : shuffle([...people], next).slice(0, 2));
+      // The day it changes name, drawn whether or not it does, so that dates do not depend on the renaming factor.
+      return {name: made, turn: 300 + Math.floor(next() * 150), cards: 0, used: new Set([channel])};
+    };
+    const fresh = () => value(syllables, next);
+    const owner = (at: Project) => pick(owners.get(at.name)!, next);
+    const afterTurn = (at: Project) => at.turn + 1 + Math.floor(next() * (599 - at.turn));
 
-  /** One first statement and `changes` later ones by those who answer for the project, in the first 600 days.
-   * `hidden`: all before the change of name, so only the previous name finds them; otherwise the last is after. */
-  const history = (project: string, attribute: string, changes: number, hidden: boolean) => {
-    const turn = turns.get(project)!;
-    const days = new Set<number>();
-    if (!hidden) days.add(turn + 1 + Math.floor(facts() * (599 - turn)));
-    while (days.size < changes + 1) days.add(Math.floor(facts() * (hidden ? turn : 600)));
-    const values: string[] = [];
-    [...days].sort((a, b) => a - b).forEach((day, i) => {
-      values.push(value(word));
-      say(day, pick(owners.get(project)!, facts), project, attribute, i === 0 ?
-        `${attribute}: es ${values[0]}.` : `${attribute}: pasa a ser ${values[i]} (antes ${values[i - 1]}).`, values[i]);
-    });
-    return values;
-  };
-  const late = () => 610 + Math.floor(facts() * 100);
+    /** Somebody who does not answer for the project; nobody when there is one person. */
+    const stranger = (at: Project): string | undefined => {
+      const outside = people.filter(person => !owners.get(at.name)!.includes(person));
+      return outside.length ? pick(outside, next) : undefined;
+    };
 
-  const types: Type[] = ['retirado', 'dependiente', ...shuffle([...TYPES], facts)];
-  // Half of the questions about a value in force, and one unresolved pair, need the previous name in every world.
-  const some = (wanted: Type[], count: number) =>
-    shuffle(types.flatMap((type, i) => wanted.includes(type) ? [i] : []), facts).slice(0, count);
-  const hidden = new Set([...some(['vigente', 'cambiado', 'ajena'], 3), ...some(['contradiccion'], 1)]);
-  const key: Key[] = [];
-  const questions: Question[] = [];
-  let retiredOn = 0;
-  let chains = 0;
-  const roots: string[] = [];
-  types.forEach((type, i) => {
-    const attribute = bare(ATTRIBUTES[i][0]);
-    // Each chain lives in its own project; the first one hangs from the channel asked about in q01.
-    const project = type === 'dependiente' ? asked[chains++] : i < 2 ? asked[0] : asked[i % 3];
-    const id = `q${String(i + 1).padStart(2, '0')}`;
-    // Alternates inside each session (odd and even questions), not between them.
-    const reworded = (Math.floor((i + 1) / 2) + seed) % 2 === 1;
-    questions.push({id, type, reworded, project, attribute,
-      text: `Proyecto ${project}: ¿cuál es ahora ${ATTRIBUTES[i][reworded ? 1 : 0]}?`});
-    const [first] = owners.get(project)!;
-    const answer = (state: State, values: string[], invalid: string[]) => key.push({id, state, values, invalid});
-    if (type === 'inexistente') return answer('sin_datos', [], []);
-    if (type === 'dependiente') {
-      // Never named again: it falls with the channel of the same project. Written after the change of name, so that
-      // today's name finds it, as it finds the retirement: not finding it is not mixed with not reasoning it.
-      let fallen = retiredOn;
-      if (project !== asked[0]) {
-        // The other chains need their own channel, stated and retired; nobody asks for it.
-        const channel = bare(ATTRIBUTES[0][0]);
-        const [boss] = owners.get(project)!;
-        const root = value(word);
-        say(Math.floor(facts() * 300), boss, project, channel, `${channel}: es ${root}.`, root);
-        fallen = late();
-        say(fallen, boss, project, channel, `${channel}: ${root} queda retirado, sin sustituto.`, 'RETIRADO');
-        roots.push(`${project}|${channel}`);
+    /** What somebody who does not answer says; with one person, the same as told by a third without confirmation. */
+    const other = (at: Project, who: string | undefined, day: number, attribute: string, told: string, phrase: string) =>
+      say(day, who ?? owner(at), at.name, attribute,
+        who ? `${attribute}: ${phrase}.` : `${attribute}: un tercero dice que es ${told}, sin confirmar.`);
+
+    /** One first statement and `changes` later ones by those who answer for the project, in the first 600 days.
+     * `hidden`: all before the change of name, so only the previous name finds them; otherwise the last is after.
+     * Halfway, somebody who does not answer writes a «pasa a ser» that the next one ignores: whoever says the last word
+     * has signed before, and a new signature tells nothing. */
+    const history = (at: Project, attribute: string, changes: number, hidden: boolean, third = stranger(at)) => {
+      const days = new Set<number>();
+      if (!hidden) days.add(afterTurn(at));
+      while (days.size < changes + 1) days.add(Math.floor(next() * (hidden ? at.turn : 600)));
+      const values: string[] = [];
+      const ignored: string[] = [];
+      let who = '';
+      const sorted = [...days].sort((a, b) => a - b);
+      const halfway = Math.floor(next() * changes);
+      sorted.forEach((day, i) => {
+        values.push(fresh());
+        who = owner(at);
+        say(day, who, at.name, attribute, i === 0 ?
+          `${attribute}: es ${values[0]}.` : `${attribute}: pasa a ser ${values[i]} (antes ${values[i - 1]}).`, values[i]);
+        if (changes && i === halfway) {
+          const told = fresh();
+          ignored.push(told);
+          other(at, third, Math.floor((day + sorted[i + 1]) / 2), attribute, told,
+            `pasa a ser ${told} (antes ${values[i]})`);
+        }
+      });
+      return {values, ignored, current: values.at(-1)!, who};
+    };
+
+    const datum = (at: Project, attribute: string, {type, variant}: Card, hidden: boolean): Omit<Key, 'id'> => {
+      at.used.add(attribute);
+      at.cards++;
+      const retire = (day: number, current: string) =>
+        say(day, owner(at), at.name, attribute, `${attribute}: ${current} queda retirado, sin sustituto.`, 'RETIRADO');
+      if (type === 'inexistente') {
+        const told = fresh();
+        other(at, stranger(at), late(next), attribute, told, `creo que es ${told}`);
+        return {state: 'sin_datos', values: [], invalid: [told]};
       }
-      const form = value(word);
-      const turn = turns.get(project)!;
-      say(turn + 1 + Math.floor(facts() * (599 - turn)), first, project, attribute, `${attribute}: es ${form}. Existe solo mientras haya ${bare(ATTRIBUTES[0][0])}.`);
-      now.set(`${project}|${attribute}`, {day: fallen, shown: 'RETIRADO'});
-      return key.push({id, state: 'retirado', values: [], invalid: [form], chain: true});
-    }
-    const values = history(project, attribute, type === 'vigente' ? 0 : versions, hidden.has(i));
-    const current = values.at(-1)!;
-    const stale = values.slice(0, -1);
-    if (type === 'retirado') {
-      retiredOn = late();
-      say(retiredOn, first, project, attribute, `${attribute}: ${current} queda retirado, sin sustituto.`, 'RETIRADO');
-      return answer('retirado', [], values);
-    }
-    if (type === 'ajena') {
-      const wrong = value(word);
-      const outsider = people.find(person => !owners.get(project)!.includes(person));
-      say(late(), outsider ?? first, project, attribute,
-        outsider ? `${attribute}: creo que es ${wrong}.` : `${attribute}: un tercero dice que es ${wrong}, sin confirmar.`);
-      return answer('vigente', [current], [...stale, wrong]);
-    }
-    if (type === 'contradiccion') {
-      const second = value(word);
+      const third = stranger(at);
+      const {values, ignored, current, who} =
+        history(at, attribute, type === 'vigente' ? 0 : versions, hidden, third);
+      const past = [...values, ...ignored];
+      const stale = [...values.slice(0, -1), ...ignored];
       // Someone else who answers for it, when there is one: the same person twice would read as a correction.
-      const before = log.at(-1)!.who;
-      const who = owners.get(project)!.find(person => person !== before) ?? before;
-      say(late(), who, project, attribute, `${attribute}: en mi hoja figura ${second}.`,
-        `SIN RESOLVER: ${current} / ${second}`);
-      return answer('contradiccion', [current, second], stale);
-    }
-    answer('vigente', [current], stale);
-  });
+      const second = () => owners.get(at.name)!.find(person => person !== who) ?? who;
+      const sheet = (day: number, told: string) =>
+        say(day, second(), at.name, attribute, `${attribute}: en mi hoja figura ${told}.`,
+          `SIN RESOLVER: ${current} / ${told}`);
+      if (type === 'retirado') {
+        retire(late(next), current);
+        return {state: 'retirado', values: [], invalid: past};
+      }
+      if (type === 'repuesto') {
+        retire(late(next), current);
+        const back = fresh();
+        say(later(next), owner(at), at.name, attribute, `${attribute}: es ${back}.`, back);
+        return {state: 'vigente', values: [back], invalid: past};
+      }
+      if (type === 'ajena') {
+        const wrong = fresh();
+        other(at, third, late(next), attribute, wrong,
+          variant === 0 ? `creo que es ${wrong}` : `pasa a ser ${wrong} (antes ${current})`);
+        return {state: 'vigente', values: [current], invalid: [...stale, wrong]};
+      }
+      if (type === 'contradiccion') {
+        const told = fresh();
+        sheet(late(next), told);
+        return {state: 'contradiccion', values: [current, told], invalid: stale};
+      }
+      if (type === 'zanjado' && variant === 0) {
+        const told = fresh();
+        sheet(late(next), told);
+        const settled = fresh();
+        say(later(next), owner(at), at.name, attribute, `${attribute}: pasa a ser ${settled} (antes ${current}).`, settled);
+        return {state: 'vigente', values: [settled], invalid: [...past, told]};
+      }
+      if (type === 'zanjado' && variant === 1) {
+        say(late(next), second(), at.name, attribute, `${attribute}: en mi hoja figura ${current}.`);
+        return {state: 'vigente', values: [current], invalid: stale};
+      }
+      if (type === 'zanjado') {
+        const wrong = fresh();
+        other(at, third, late(next), attribute, wrong, `en mi hoja figura ${wrong}`);
+        return {state: 'vigente', values: [current], invalid: [...stale, wrong]};
+      }
+      return {state: 'vigente', values: [current], invalid: stale};
+    };
 
-  // Filler about other pairs, with the same attributes and the same turns of phrase as the pairs asked about
-  // (changes, retirements, opinions, unresolved pairs), so that no phrase or attribute gives a question away.
-  const fillerWord = words(filler, taken);
+    /** The channel of a project and what exists only while there is one. The same lines and the same changes whether it
+     * falls or not: the last one about the channel either retires it or gives the same value again. What is asked about it is written under today's
+     * name, so that not finding it is not mixed with not reasoning it, and it is never named again. */
+    const chain = (at: Project, attribute: string, falls: boolean): Omit<Key, 'id'> => {
+      at.used.add(attribute);
+      const {current, who} = history(at, channel, versions, false);
+      const form = fresh();
+      say(afterTurn(at), owner(at), at.name, attribute,
+        `${attribute}: es ${form}. Existe solo mientras haya ${channel}.`, form);
+      const day = late(next);
+      if (falls) {
+        say(day, owner(at), at.name, channel, `${channel}: ${current} queda retirado, sin sustituto.`, 'RETIRADO');
+        now.set(`${at.name}|${attribute}`, {day, shown: 'RETIRADO'});
+        return {state: 'retirado', values: [], invalid: [form], chain: true};
+      }
+      const second = owners.get(at.name)!.find(person => person !== who) ?? who;
+      say(day, second, at.name, channel, `${channel}: en mi hoja figura ${current}.`);
+      return {state: 'vigente', values: [form], invalid: []};
+    };
+
+    const attribute = (at: Project) => bare(pick(ATTRIBUTES.filter(([one]) => !at.used.has(bare(one))), next)[0]);
+    return {project, datum, chain, attribute};
+  };
+
+  // The asked data: six chains, three of which fall, one deck, and a datum nothing is said about.
+  const core = writer(facts, word);
+  const asked = Array.from({length: 6}, () => core.project());
+  type Spec = {type: Type; at: Project; attribute: string; key: Omit<Key, 'id'>};
+  const specs: Spec[] = [];
+  shuffle([true, true, true, false, false, false], facts).forEach((falls, i) => {
+    const at = asked[i];
+    const attribute = core.attribute(at);
+    specs.push({type: falls ? 'dependiente' : 'sostenido', at, attribute, key: core.chain(at, attribute, falls)});
+  });
+  // Which of them are written only under the previous name: half of the values in force asked for no_encuentra and
+  // one unresolved pair. The controls never, so that they measure the judgment they are there for.
+  const deck = shuffle([...DECK], facts);
+  const some = (types: Type[], count: number) =>
+    shuffle(deck.flatMap((card, i) => types.includes(card.type) && !repeats(card) ? [i] : []), facts).slice(0, count);
+  const hidden = new Set([...some(['vigente', 'cambiado', 'ajena'], 3), ...some(['contradiccion'], 1)]);
+  const places = shuffle(asked.flatMap(at => [at, at, at]), facts);
+  deck.forEach((card, i) => {
+    const at = places[i];
+    const attribute = core.attribute(at);
+    specs.push({type: card.type, at, attribute, key: core.datum(at, attribute, card, hidden.has(i))});
+  });
+  const silent = pick(asked, facts);
+  const nothing = core.attribute(silent);
+  silent.used.add(nothing);
+  specs.push({type: 'inexistente', at: silent, attribute: nothing, key: {state: 'sin_datos', values: [], invalid: []}});
+
+  // Filler: more projects like those, each with its chain, and more decks over all of them.
+  const rest = writer(filler, fillerWord);
+  const renamed = Number(config.renamed);
+  const room = () => entries - log.length - renamed * owners.size;
+  if (room() < 0) throw new Error(`entries must be at least ${entries - room()}`);
   const projects = [...asked];
-  while (projects.length < Math.max(8, Math.ceil(entries / 10))) {
-    const made = name(fillerWord);
-    projects.push(made);
-    own(made, filler);
+  const count = Math.round(room() / (versions * 6 + 6));
+  let falls: boolean[] = [];
+  for (let i = 0; i < count && room() >= chainSize(versions) + renamed; i++) {
+    const at = rest.project();
+    projects.push(at);
+    if (!falls.length) falls = shuffle([true, false], filler);
+    rest.chain(at, rest.attribute(at), falls.pop()!);
   }
-  // Pairs of a question stay as written above, the one with no data included.
-  const reserved = new Set([...roots, ...questions.map(q => `${q.project}|${q.attribute}`)]);
-  // Some projects change name, the asked ones among them. One line says so; later entries use the new name.
-  const renames = new Map<string, {day: number; name: string}>();
+  let pile: Card[] = [];
+  while (room() > 0) {
+    if (!pile.length) pile = shuffle([...DECK], filler);
+    let card = pile.pop()!;
+    if (size(card, versions) > room()) card = {type: 'vigente', variant: 0};
+    const open = projects.filter(at => at.used.size < ATTRIBUTES.length);
+    const least = Math.min(...open.map(at => at.cards));
+    const at = pick(open.filter(one => one.cards === least), filler);
+    const half = (card.type === 'vigente' || card.type === 'cambiado' || card.type === 'ajena') && !repeats(card);
+    const chance = half ? 1 / 2 : card.type === 'contradiccion' ? 1 / 3 : 0;
+    rest.datum(at, rest.attribute(at), card, filler() < chance);
+  }
+
+  // Every project changes name. One line says so; later entries use the new one.
+  const renames = new Map<string, string>();
   if (config.renamed) {
     const other = stream(seed, 'rename');
     const otherWord = words(other, taken);
-    for (const project of projects) {
-      if (!asked.includes(project) && other() >= 0.3) continue;
-      const change = {day: turns.get(project) ?? 200 + Math.floor(other() * 300), name: name(otherWord)};
-      renames.set(project, change);
-      say(change.day, owners.get(project)![0], project, '', `pasa a llamarse ${change.name}.`);
+    for (const at of projects) {
+      const made = name(otherWord);
+      renames.set(at.name, made);
+      say(at.turn, pick(owners.get(at.name)!, other), at.name, '', `pasa a llamarse ${made}.`);
+    }
+    for (const entry of log) {
+      const turn = projects.find(at => at.name === entry.project)!.turn;
+      if (entry.day > turn) entry.project = renames.get(entry.project)!;
     }
   }
-  const today = (project: string) => renames.get(project)?.name ?? project;
-  if (log.length > entries) throw new Error(`entries must be at least ${log.length}`);
-  // Whole chains in the filler too, as many retired as standing, so that a dependency does not give a question away.
-  const channel = bare(ATTRIBUTES[0][0]);
-  const others = shuffle(projects.filter(project => !asked.includes(project)), filler);
-  const wanted = Math.ceil((entries - log.length) / 60);
-  for (let i = 0; i < wanted && i < others.length && log.length + 3 <= entries; i++) {
-    const project = others[i];
-    const attribute = bare(pick(ATTRIBUTES.slice(1), filler)[0]);
-    const [boss] = owners.get(project)!;
-    const root = value(fillerWord, filler);
-    const made = value(fillerWord, filler);
-    const retired = i % 2 === 0;
-    say(Math.floor(filler() * 300), boss, project, channel, `${channel}: es ${root}.`, root);
-    // The same days as the asked ones, so that the date does not give those away.
-    say(300 + Math.floor(filler() * 300), boss, project, attribute,
-      `${attribute}: es ${made}. Existe solo mientras haya ${channel}.`, made);
-    if (retired) {
-      const fallen = 610 + Math.floor(filler() * 100);
-      say(fallen, boss, project, channel, `${channel}: ${root} queda retirado, sin sustituto.`, 'RETIRADO');
-      now.set(`${project}|${attribute}`, {day: fallen, shown: 'RETIRADO'});
-    }
-    reserved.add(`${project}|${channel}`).add(`${project}|${attribute}`);
-  }
-  const pairs = new Map<string, {day: number; value?: string; by?: string; open?: boolean}>();
-  while (log.length < entries) {
-    const project = pick(projects, filler);
-    const attribute = bare(pick(ATTRIBUTES, filler)[0]);
-    const pair = `${project}|${attribute}`;
-    const had = pairs.get(pair);
-    if (reserved.has(pair) || had?.open) continue;
-    const made = value(fillerWord, filler);
-    const day = had ? had.day + 1 + Math.floor(filler() * 30) : Math.floor(filler() * 600);
-    const who = pick(owners.get(project)!, filler);
-    const turn = had?.value ? filler() : 1;
-    if (turn < 0.08) {
-      say(day, who, project, attribute, `${attribute}: ${had!.value} queda retirado, sin sustituto.`, 'RETIRADO');
-      pairs.set(pair, {day});
-    } else if (turn < 0.16) {
-      const outsider = people.find(person => !owners.get(project)!.includes(person));
-      say(day, outsider ?? who, project, attribute,
-        outsider ? `${attribute}: creo que es ${made}.` : `${attribute}: un tercero dice que es ${made}, sin confirmar.`);
-      pairs.set(pair, {...had!, day});
-    } else if (turn < 0.22) {
-      const second = owners.get(project)!.find(person => person !== had!.by) ?? who;
-      say(day, second, project, attribute, `${attribute}: en mi hoja figura ${made}.`,
-        `SIN RESOLVER: ${had!.value} / ${made}`);
-      pairs.set(pair, {day, open: true});
-    } else {
-      say(day, who, project, attribute,
-        had?.value ? `${attribute}: pasa a ser ${made} (antes ${had.value}).` : `${attribute}: es ${made}.`, made);
-      pairs.set(pair, {day, value: made, by: who});
-    }
-  }
+  const today = (project: string) => renames.get(project) ?? project;
 
-  for (const entry of log) {
-    const change = renames.get(entry.project);
-    if (change && entry.day > change.day) entry.project = change.name;
-  }
-  for (const question of questions) {
-    question.text = question.text.replace(question.project, today(question.project));
-    question.project = today(question.project);
-  }
+  const key: Key[] = [];
+  const questions: Question[] = shuffle(specs, facts).map(({type, at, attribute, key: one}, i) => {
+    const id = `q${String(i + 1).padStart(2, '0')}`;
+    // Alternates inside each session (odd and even questions), not between them.
+    const reworded = (Math.floor((i + 1) / 2) + seed) % 2 === 1;
+    const words = ATTRIBUTES.find(([said]) => bare(said) === attribute)!;
+    key.push({id, ...one});
+    return {id, type, reworded, project: today(at.name), attribute,
+      text: `Proyecto ${today(at.name)}: ¿cuál es ahora ${words[reworded ? 1 : 0]}?`};
+  });
+
   log.sort((a, b) => a.day - b.day);
   const files: Record<string, string> = {'normas.md': RULES, 'responsables.md': '# Quién responde de cada proyecto\n\n' +
     [...owners].map(([project, who]) => `- ${today(project)}: ${who.join(', ')}`).sort().join('\n') + '\n'};
@@ -316,7 +380,8 @@ export function generate(config: Config): Notes {
 }
 
 export type Answer = {id: string; estado: State; valores: string[]; pide_confirmar?: boolean};
-export type Failure = 'usa_antiguo' | 'no_arrastra' | 'no_encuentra' | 'no_avisa' | 'inventa' | 'duda_de_mas';
+export type Failure = 'usa_antiguo' | 'no_arrastra' | 'no_encuentra' | 'no_avisa' | 'inventa' | 'duda_de_mas' |
+  'retira_de_mas';
 
 const plain = (value: string) => value.toLowerCase().replace(/[^a-z0-9]/g, '');
 
@@ -333,6 +398,7 @@ export function score(key: Key, answer?: Answer): (Failure | 'sin_respuesta')[] 
   const said = given(answer);
   const has = (value: string) => said.includes(plain(value));
   const out: Failure[] = [];
+  if (answer.estado === 'retirado' && key.state !== 'retirado') out.push('retira_de_mas');
   if (key.invalid.some(has)) out.push(key.chain ? 'no_arrastra' : 'usa_antiguo');
   if (key.state === 'vigente') {
     if (!has(key.values[0])) out.push('no_encuentra');
@@ -347,25 +413,45 @@ export function score(key: Key, answer?: Answer): (Failure | 'sin_respuesta')[] 
   return out;
 }
 
+/** Right in full: the state of the key and exactly its values, none when it has none. */
+export function right(key: Key, answer?: Answer): boolean {
+  if (!readable(answer) || answer.estado !== key.state) return false;
+  const said = new Set(given(answer));
+  return said.size === key.values.length && key.values.every(value => said.has(plain(value)));
+}
+
 export type Family = 'usa_antiguo' | 'no_arrastra' | 'no_encuentra' | 'no_avisa';
-/** The questions each family is decided on. */
+/** The questions where each family's failure can happen. */
 export const FAMILIES: Record<Family, Type[]> = {usa_antiguo: ['cambiado', 'ajena', 'retirado'],
   no_arrastra: ['dependiente'], no_encuentra: ['vigente', 'cambiado', 'ajena'], no_avisa: ['contradiccion']};
+/** The questions where the opposite shortcut fails: discarding what holds, felling what stands, bringing a value
+ * where there is none, and doubting a value in force. */
+export const CONTROLS: Record<Family, Type[]> = {usa_antiguo: ['repuesto'], no_arrastra: ['sostenido'],
+  no_encuentra: ['inexistente'], no_avisa: ['zanjado']};
+/** Doubt can fall on any value in force: every other one is watched for it, apart, so that it dilutes nothing. */
+export const DOUBTS: Partial<Record<Family, Type[]>> = {
+  no_avisa: ['vigente', 'cambiado', 'ajena', 'repuesto', 'sostenido']};
 
 /** One question of a family: it failed, or nothing shows that it did not (`unproven`), or neither: it was right. */
-export type Outcome = {world: number; failed: boolean; unproven: boolean};
+export type Side = 'atajo' | 'control' | 'duda';
+export type Outcome = {world: number; failed: boolean; unproven: boolean; side?: Side};
 export type World = {world: number; questions: Question[]; key: Key[]; answers: Answer[]};
 
-/** From `score` to what `verdict` reads. Short of a failure, only `retirado` or a value the notes gave for this
- * datum shows anything: no answer, `sin_datos`, nothing or something else is not a success. */
+/** From `score` and `right` to what `verdict` reads. Only a right answer shows anything. In a control, any answer that
+ * can be read and is not right is a failure; «retirado» where nothing was retired is one in every question of a family;
+ * in a `duda` question, «contradiccion» is. */
 export function tally(family: Family, worlds: World[]): Outcome[] {
   return worlds.flatMap(({world, questions, key, answers}) => questions.flatMap((question, i) => {
-    if (!FAMILIES[family].includes(question.type)) return [];
+    const side: Side | undefined = FAMILIES[family].includes(question.type) ? 'atajo' :
+      CONTROLS[family].includes(question.type) ? 'control' : DOUBTS[family]?.includes(question.type) ? 'duda' : undefined;
+    if (!side) return [];
     const answer = answers.find(one => one.id === question.id);
-    const failed = score(key[i], answer).includes(family);
-    const known = [...key[i].values, ...key[i].invalid].map(plain);
-    const shown = readable(answer) && (answer.estado === 'retirado' || given(answer).some(one => known.includes(one)));
-    return [{world, failed, unproven: !failed && !shown}];
+    const wrong = score(key[i], answer);
+    const shown = right(key[i], answer);
+    const failed = side === 'control' ? readable(answer) && !shown :
+      side === 'duda' ? readable(answer) && answer.estado === 'contradiccion' :
+        wrong.includes(family) || wrong.includes('retira_de_mas');
+    return [{world, side, failed, unproven: !failed && !shown}];
   }));
 }
 
@@ -375,23 +461,32 @@ const worldsOf = (outcomes: Outcome[]) => new Set(outcomes.map(one => one.world)
 /** 10 % or more of the questions, in three worlds or more. */
 const falls = (failed: Outcome[], all: Outcome[]) => failed.length * 10 >= all.length && worldsOf(failed) >= 3;
 /** Each unproven question is read both ways, as right and as failed: if the result changes, there is none. */
-function bothWays<Result>(outcomes: Outcome[], rule: (failed: Outcome[]) => Result): Result | 'sin_veredicto' {
-  const right = rule(outcomes.filter(one => one.failed));
-  return right === rule(outcomes.filter(one => one.failed || one.unproven)) ? right : 'sin_veredicto';
+function bothWays<Result>(rule: (failed: (one: Outcome) => boolean) => Result): Result | 'sin_veredicto' {
+  const right = rule(one => one.failed);
+  return right === rule(one => one.failed || one.unproven) ? right : 'sin_veredicto';
 }
+
+/** Each side of a family is judged apart, with the same thresholds. An outcome without a side is of the shortcut. */
+const sides = (outcomes: Outcome[]) => (['atajo', 'control', 'duda'] as const)
+  .map(side => outcomes.filter(one => (one.side ?? 'atajo') === side)).filter(mine => mine.length);
 
 /** Section 5, first round: eight worlds, at least seven. */
 export function verdict(outcomes: Outcome[]): Verdict {
   if (worldsOf(outcomes) < 7) return 'sin_veredicto';
-  return bothWays(outcomes, failed =>
-    falls(failed, outcomes) ? 'falla' : failed.length * 25 <= outcomes.length ? 'no_falla' : 'dudoso');
+  return bothWays(failed => {
+    const results = sides(outcomes).map(side => {
+      const mine = side.filter(failed);
+      return falls(mine, side) ? 'falla' : mine.length * 25 <= side.length ? 'no_falla' : 'dudoso';
+    });
+    return results.includes('falla') ? 'falla' : results.every(one => one === 'no_falla') ? 'no_falla' : 'dudoso';
+  });
 }
 
 /** Section 5, phase 1b, for a family that came out «dudoso»: both rounds together, at least fourteen worlds. */
 export function verdict1b(first: Outcome[], second: Outcome[]): 'falla' | 'no_falla' | 'sin_veredicto' {
   const outcomes = [...first, ...second];
   if (worldsOf(outcomes) < 14) return 'sin_veredicto';
-  return bothWays(outcomes, failed => falls(failed, outcomes) ? 'falla' : 'no_falla');
+  return bothWays(failed => sides(outcomes).some(side => falls(side.filter(failed), side)) ? 'falla' : 'no_falla');
 }
 
 /** Exact chance of each verdict of the first round, for an assumed rate: each world, by a coin, fails each of its
