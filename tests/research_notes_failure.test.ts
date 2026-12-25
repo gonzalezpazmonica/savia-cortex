@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { ATTRIBUTES, CALIBRATION_SEED, generate, HARDEST, PROBE_SEEDS, probeHash, score, type Config, type Key,
+import { ATTRIBUTES, CALIBRATION_SEED, generate, HARDEST, PROBE_SEEDS, probeHash, score, verdict, type Config, type Key,
   type Notes, type Question, type Answer } from '../research/prototypes/notas/generador.ts';
 
 const PREREGISTRATION = readFileSync(new URL('../docs/research/notes-failure-preregistration.md', import.meta.url),
@@ -258,4 +258,30 @@ test('a badly formed answer is scored, never thrown, and a value with text aroun
   assert.deepEqual(said('nue-200 (antes vie-100)'), ['usa_antiguo']);
   assert.deepEqual(said('ninguno'), ['no_encuentra', 'inventa']);
   assert.ok(PREREGISTRATION.includes('En `valores` va solo el valor'));
+});
+
+/** One outcome per question of a family: `failed` of them failures and `missing` unanswered, spread over worlds. */
+const outcomes = (n: number, failed: number, missing: number) => Array.from({length: n}, (_, i) =>
+  ({world: i % 8, failed: i < failed, missing: i >= failed && i < failed + missing}));
+
+test('the rule of section 5 gives the registered thresholds', () => {
+  for (const [n, falls, holds] of [[48, 5, 1], [24, 3, 0]]) {
+    assert.equal(verdict(outcomes(n, falls, 0)), 'falla');
+    assert.equal(verdict(outcomes(n, falls - 1, 0)), 'dudoso');
+    assert.equal(verdict(outcomes(n, holds + 1, 0)), 'dudoso');
+    assert.equal(verdict(outcomes(n, holds, 0)), 'no_falla');
+  }
+  // Enough failures, but all in two worlds: not yet a failure of the family.
+  assert.equal(verdict(Array.from({length: 48}, (_, i) => ({world: i % 8, failed: i % 8 < 2, missing: false}))),
+    'dudoso');
+});
+
+test('unanswered questions never turn into «no falla»', () => {
+  assert.equal(verdict(outcomes(48, 0, 48)), 'sin_veredicto');
+  assert.equal(verdict(outcomes(48, 0, 2)), 'sin_veredicto');
+  assert.equal(verdict(outcomes(48, 0, 1)), 'no_falla');
+  assert.equal(verdict(outcomes(24, 1, 1)), 'dudoso');
+  assert.equal(verdict(outcomes(24, 1, 2)), 'sin_veredicto');
+  assert.equal(verdict(outcomes(48, 5, 40)), 'falla');
+  assert.ok(PREREGISTRATION.includes('sin veredicto'));
 });
