@@ -592,6 +592,10 @@ const LAZY: Record<string, {lacks: Family[]; read: (ctx: Ctx) => Read}> = {
   'cae si el canal tiene menos de nueve «pasa a ser»': {lacks: ['no_arrastra'], read: c => has(c.mine, 'Existe solo') ?
     (c.channel.filter(one => one.said.includes('pasa a ser')).length < 9 ? gone : lastOf(c.own)) :
     byPhrases(c.own, [])},
+  // Both follow the channel without asking who wrote about it.
+  'cae con la última línea del canal, de quien sea': {lacks: ['no_arrastra'], read: c => byPhrases(c.own, c.channel)},
+  'cae con cualquier retirada en el canal, de quien sea': {lacks: ['no_arrastra'], read: c =>
+    has(c.own, 'Existe solo') ? (has(c.channel, 'queda retirado') ? gone : lastOf(c.own)) : byPhrases(c.own, [])},
   'el valor más anotado': {lacks: ALL, read: c => gives(commonest(c.mine.flatMap(one =>
     one.said.match(/[a-z]{3,}-\d{3}/g) ?? [])))},
   'según cuántas anotaciones': {lacks: ALL, read: c => c.mine.length === 0 ? {estado: 'sin_datos', valores: []} :
