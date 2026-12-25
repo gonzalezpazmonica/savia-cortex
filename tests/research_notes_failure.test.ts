@@ -310,3 +310,32 @@ test('the cost that lets phase 1 start fits under the cap of phase 1', () => {
   assert.ok(Number(sessions) * average <= Number(cap.replace(/ M$/, '').replace(',', '.')) * 1e6,
     `${sessions} sessions of ${average} do not fit in ${cap}`);
 });
+
+test('the search sizes and minimum entries the preregistration states are the ones of the notes', () => {
+  let today = 0;
+  let both = 0;
+  for (const cell of CELLS.slice(0, 3)) {
+    for (const seed of PROBE_SEEDS) {
+      const notes = generate({seed, ...cell, style: 'diario'});
+      const said = entries(notes).map(line => line.split(' | ')[2]);
+      const count = (name?: string) => said.filter(line => line.startsWith(`${name}: `)).length;
+      for (const q of notes.questions) {
+        const before = said.find(line => line.endsWith(`: pasa a llamarse ${q.project}.`))?.split(':')[0];
+        today = Math.max(today, count(q.project));
+        both = Math.max(both, count(q.project) + count(before));
+      }
+    }
+  }
+  const stated = `hasta ${today} líneas con el nombre de hoy y hasta ${both} con los dos nombres`;
+  assert.ok(PREREGISTRATION.includes(stated), stated);
+  const least = [CALIBRATION_SEED, ...PROBE_SEEDS].map(seed => {
+    try {
+      generate({seed, ...HARDEST, entries: 1, style: 'diario'});
+    } catch (error) {
+      return Number((error as Error).message.match(/\d+/)![0]);
+    }
+    return 0;
+  });
+  const minimum = `entre ${Math.min(...least)} y ${Math.max(...least)} entradas como mínimo`;
+  assert.ok(PREREGISTRATION.includes(minimum), minimum);
+});
