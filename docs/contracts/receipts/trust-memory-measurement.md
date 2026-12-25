@@ -20,12 +20,12 @@ Approved, in total for the trials and the measurement: at most 200 sessions, 15 
 
 All three: provider Anthropic, model `claude-sonnet-5-5`, purpose «medida de memoria de confianza con datos inventados», expiry `2026-12-25T08:00:00+01:00`, currency USD, at most 0.50 USD per session, answer key SHA-256 `9f611ea410c9257116b4b549c8e875c28408008101c251397a479aaa2f2f298b`. Whoever launched the measurement set the caps of each.
 
-| Cap | First trial | Second trial | Measurement | Sum of the three | Approved |
+| Cap | Approved | First trial | Second trial | Measurement | Sum of the three |
 |---|---|---|---|---|---|
-| Sessions | 8 | 8 | 184 | 200 | 200 |
-| Tokens | 2 000 000 | 1 000 000 | 13 000 000 | 16 000 000 | 15 000 000 |
-| Requests | 200 | 200 | 4000 | 4400 | not capped |
-| Money | 3 USD | 2 USD | 22 USD | 27 USD | 25 USD |
+| Sessions | 200 | 8 | 8 | 184 | 200 |
+| Tokens | 15 000 000 | 2 000 000 | 1 000 000 | 13 000 000 | 16 000 000 |
+| Requests | not capped | 200 | 200 | 4000 | 4400 |
+| Money | 25 USD | 3 USD | 2 USD | 22 USD | 27 USD |
 
 A fourth permit file for the first trial was written at 22:41 with an expiry already past. It was never used: it has no consumption ledger.
 
