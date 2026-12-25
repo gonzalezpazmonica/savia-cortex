@@ -185,3 +185,14 @@ test('the cascade is judged on its own questions, three chains per world, never 
   assert.ok(row, 'the cascade row of section 5 hangs on no_arrastra');
   assert.ok(!PREREGISTRATION.split('\n').some(line => line.startsWith('| `usa_antiguo` |') && line.includes('cascada')));
 });
+
+test('each of the two sessions, odd and even questions, mixes both wordings', () => {
+  for (const seed of [CALIBRATION_SEED, ...PROBE_SEEDS]) {
+    const {questions} = generate({seed, ...HARDEST, style: 'diario'});
+    for (const half of [0, 1]) {
+      const session = questions.filter((_, i) => i % 2 === half);
+      const other = session.filter(q => q.reworded).length;
+      assert.ok(other >= 3 && other <= 4, `seed ${seed} session ${half}: ${other} of ${session.length} reworded`);
+    }
+  }
+});
