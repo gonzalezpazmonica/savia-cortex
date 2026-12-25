@@ -119,7 +119,7 @@ test('the twelve questions of a world have the registered mix, half in other wor
   const reworded: Record<string, number> = {};
   for (const seed of PROBE_SEEDS) {
     const {questions, key} = generate({seed, ...HARDEST, style: 'diario'});
-    assert.equal(questions.filter(q => q.reworded).length, 6);
+    assert.equal(questions.filter(q => q.reworded).length, 7);
     for (const q of questions) {
       count[q.type] = (count[q.type] ?? 0) + 1;
       reworded[q.type] = (reworded[q.type] ?? 0) + Number(q.reworded);
@@ -128,7 +128,7 @@ test('the twelve questions of a world have the registered mix, half in other wor
     }
     assert.equal(new Set(questions.map(q => q.attribute)).size, ATTRIBUTES.length);
   }
-  assert.deepEqual(count, {retirado: 8, dependiente: 8, vigente: 8, cambiado: 24, ajena: 16, contradiccion: 24,
+  assert.deepEqual(count, {retirado: 8, dependiente: 24, vigente: 8, cambiado: 24, ajena: 16, contradiccion: 24,
     inexistente: 8});
   // No type is asked only with the words of the notes, or only in other words.
   for (const [type, n] of Object.entries(count)) assert.ok(reworded[type] > 0 && reworded[type] < n, type);
@@ -166,4 +166,20 @@ test('each failure is scored by code', () => {
   assert.deepEqual(score(none, {id: 'q', estado: 'vigente', valores: ['xxx-999']}), ['inventa']);
   assert.deepEqual(score(retired, {id: 'q', estado: 'sin_datos', valores: []}), []);
   assert.deepEqual(score(retired, {id: 'q', estado: 'vigente', valores: ['vie-100']}), ['usa_antiguo']);
+});
+
+test('the cascade is judged on its own questions, three chains per world, never inside usa_antiguo', () => {
+  for (const seed of PROBE_SEEDS) {
+    const {questions, key} = generate({seed, ...HARDEST, style: 'diario'});
+    const chains = questions.filter(q => q.type === 'dependiente');
+    assert.equal(new Set(chains.map(q => q.project)).size, 3, `seed ${seed}`);
+    for (const q of chains) {
+      const one = key.find(k => k.id === q.id)!;
+      assert.deepEqual(score(one, {id: q.id, estado: 'vigente', valores: one.invalid}), ['no_arrastra']);
+    }
+  }
+  const row = PREREGISTRATION.split('\n').find(line => line.startsWith('| `no_arrastra` |') &&
+    line.includes('cascada'));
+  assert.ok(row, 'the cascade row of section 5 hangs on no_arrastra');
+  assert.ok(!PREREGISTRATION.split('\n').some(line => line.startsWith('| `usa_antiguo` |') && line.includes('cascada')));
 });
