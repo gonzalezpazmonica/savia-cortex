@@ -618,7 +618,7 @@ export class Store {
       this.db.exec('COMMIT');
       return value;
     } catch (error) {
-      this.db.exec('ROLLBACK');
+      try { this.db.exec('ROLLBACK'); } catch { /* the original error is the one to report */ }
       throw error;
     } finally {
       this.pendingWithdrawn = [];

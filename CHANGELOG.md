@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A write that failed after SQLite had already undone the transaction (a full disk) reported `cannot rollback - no transaction is active` instead of the cause. It reports the cause now. Test written failing first.
 - Measurement harnesses, test written failing first: a session that reported tokens and no money was counted as 0 USD; it is now charged the most a session may cost. In the trusted-memory measurement the cost did arrive, so no figure changes.
 - Trusted-memory measurement, after review: it now has its [receipt](docs/contracts/receipts/trust-memory-measurement.md) of grant and execution. The caps of the three permits used added up to more than what was approved (16 million tokens against 15, 27 USD against 25); the consumption stayed far below (4.35 million tokens, 7.42 USD). No figure or verdict changes.
 - Trusted memory measured on 2026-12-25 ([results](research/prototypes/confianza/RESULTADOS.md), raw data beside them; documents only): the registered verdict is `no_mostrado`, **Cortex did not win** over Markdown notes the assistant keeps itself. Retired or false things used: 0 of 110 against 1 (p = 0.5); current values lost: 15 of 132 against 7; 407 reviews asked of the person against none. The files almost never fail, so the test could not tell the two apart. An analysis made after seeing the results, not registered, is kept apart and changes no figure.
