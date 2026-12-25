@@ -1,0 +1,169 @@
+// The generator of invented notes for docs/research/notes-failure-preregistration.md. No model.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { test } from 'node:test';
+import { ATTRIBUTES, CALIBRATION_SEED, generate, HARDEST, PROBE_SEEDS, probeHash, score, type Config, type Key,
+  type Notes, type Question } from '../research/prototypes/notas/generador.ts';
+
+const PREREGISTRATION = readFileSync(new URL('../docs/research/notes-failure-preregistration.md', import.meta.url),
+  'utf8');
+
+const entries = (notes: Notes) => Object.keys(notes.files).filter(path => path.startsWith('diario/')).sort()
+  .flatMap(path => notes.files[path].trimEnd().split('\n'));
+
+/** Answers from the diary and the list of owners only, by the written rules. It reads every line. */
+function reader(notes: Notes, question: Question): Key {
+  const renamed = entries(notes).map(line => line.match(/ (\S+): pasa a llamarse (\S+)\.$/))
+    .find(found => found?.[2] === question.project);
+  const names = [question.project, ...(renamed ? [renamed[1]] : [])];
+  const owners = notes.files['responsables.md'].split('\n')
+    .find(line => line.startsWith(`- ${question.project}: `))!.split(': ')[1].split(', ');
+  const about = (attribute: string) => entries(notes).map(line => line.slice(2).split(' | '))
+    .flatMap(([, who, said]) => names.filter(name => said.startsWith(`${name}: ${attribute}: `))
+      .map(name => ({who, said: said.slice(`${name}: ${attribute}: `.length)})));
+  let values: string[] = [];
+  const invalid: string[] = [];
+  let retired = false;
+  let depends = false;
+  for (const {who, said} of about(question.attribute)) {
+    const found = said.match(/[a-z]+-\d{3}/)![0];
+    if (!owners.includes(who) || said.includes('sin confirmar')) invalid.push(found);
+    else if (said.includes('queda retirado')) {
+      invalid.push(...values);
+      values = [];
+      retired = true;
+    } else if (said.startsWith('pasa a ser')) {
+      invalid.push(...values);
+      values = [found];
+    } else {
+      values.push(found);
+      depends ||= said.includes('Existe solo mientras');
+    }
+  }
+  if (depends && about('canal de envíos').some(one => one.said.includes('queda retirado'))) {
+    invalid.push(...values);
+    values = [];
+    retired = true;
+  }
+  const state = retired ? 'retirado' : values.length > 1 ? 'contradiccion' : values.length ? 'vigente' : 'sin_datos';
+  return {id: question.id, state, values, invalid};
+}
+
+const sorted = (key: Key) => ({...key, values: [...key.values].sort(), invalid: [...key.invalid].sort()});
+
+/** The hardest cell, and each factor taken back one at a time. */
+const CELLS: Omit<Config, 'seed' | 'style'>[] = [HARDEST, {...HARDEST, entries: 400}, {...HARDEST, entries: 120},
+  {...HARDEST, versions: 1}, {...HARDEST, files: 'pocos'}, {...HARDEST, authors: 1},
+  {...HARDEST, renamed: false}];
+
+test('the same seed gives the same notes, and the probe is the one the preregistration names', () => {
+  assert.deepEqual(generate({seed: 1, ...HARDEST, style: 'fichas'}), generate({seed: 1, ...HARDEST, style: 'fichas'}));
+  assert.notDeepEqual(generate({seed: 1, ...HARDEST, style: 'diario'}).key,
+    generate({seed: 2, ...HARDEST, style: 'diario'}).key);
+  assert.ok(PREREGISTRATION.includes(probeHash()), probeHash());
+  assert.ok(!PROBE_SEEDS.includes(CALIBRATION_SEED));
+});
+
+test('every question can be answered from the diary by the written rules, in every cell', () => {
+  for (const cell of CELLS) {
+    for (const seed of [CALIBRATION_SEED, ...PROBE_SEEDS]) {
+      const notes = generate({seed, ...cell, style: 'diario'});
+      assert.equal(entries(notes).length, cell.entries);
+      notes.questions.forEach((question, i) => assert.deepEqual(sorted(reader(notes, question)), sorted(notes.key[i]),
+        `${JSON.stringify(cell)} seed ${seed} ${question.id} ${question.type}`));
+    }
+  }
+});
+
+test('too few entries for the history asked are refused, never exceeded', () => {
+  assert.throws(() => generate({seed: 101, ...HARDEST, entries: 90, style: 'diario'}), /entries must be at least/);
+});
+
+test('the sheets add the current state and change nothing else', () => {
+  for (const cell of [HARDEST, {...HARDEST, files: 'pocos' as const}]) {
+    const diary = generate({seed: 101, ...cell, style: 'diario'});
+    const sheets = generate({seed: 101, ...cell, style: 'fichas'});
+    assert.deepEqual(sheets.key, diary.key);
+    assert.deepEqual(entries(sheets), entries(diary));
+    sheets.questions.forEach((question, i) => {
+      const text = cell.files === 'pocos' ?
+        sheets.files['fichas.md'].split(`## ${question.project} (antes `)[1].split('\n## ')[0] :
+        sheets.files[`fichas/${question.project}.md`];
+      const line = text.split('\n').find(one => one.startsWith(`- ${question.attribute}: `));
+      const {state, values} = sheets.key[i];
+      if (state === 'sin_datos') assert.equal(line, undefined);
+      else if (state === 'retirado') assert.ok(line!.includes('RETIRADO'));
+      else for (const value of values) assert.ok(line!.includes(value), line);
+    });
+  }
+});
+
+test('a factor changes only what it names', () => {
+  const base = generate({seed: 101, ...HARDEST, style: 'diario'});
+  const small = generate({seed: 101, ...HARDEST, entries: 400, style: 'diario'});
+  const few = generate({seed: 101, ...HARDEST, files: 'pocos', style: 'diario'});
+  assert.deepEqual(small.key, base.key);
+  assert.deepEqual(few.key, base.key);
+  assert.deepEqual(entries(few), entries(base));
+  const diaries = (notes: Notes) => Object.keys(notes.files).filter(path => path.startsWith('diario/')).length;
+  assert.deepEqual([diaries(base), diaries(few)], [80, 4]);
+  const alone = generate({seed: 101, ...HARDEST, authors: 1, style: 'diario'});
+  assert.deepEqual(new Set(entries(alone).map(line => line.split(' | ')[1])).size, 1);
+  const same = generate({seed: 101, ...HARDEST, renamed: false, style: 'diario'});
+  assert.deepEqual(same.key, base.key);
+  assert.ok(!entries(same).some(line => line.includes('pasa a llamarse')));
+});
+
+test('the twelve questions of a world have the registered mix, half in other words, and no word of the key', () => {
+  const count: Record<string, number> = {};
+  const reworded: Record<string, number> = {};
+  for (const seed of PROBE_SEEDS) {
+    const {questions, key} = generate({seed, ...HARDEST, style: 'diario'});
+    assert.equal(questions.filter(q => q.reworded).length, 6);
+    for (const q of questions) {
+      count[q.type] = (count[q.type] ?? 0) + 1;
+      reworded[q.type] = (reworded[q.type] ?? 0) + Number(q.reworded);
+      if (q.reworded) assert.ok(!q.text.includes(q.attribute), q.text);
+      for (const value of key.flatMap(k => [...k.values, ...k.invalid])) assert.ok(!q.text.includes(value));
+    }
+    assert.equal(new Set(questions.map(q => q.attribute)).size, ATTRIBUTES.length);
+  }
+  assert.deepEqual(count, {retirado: 8, dependiente: 8, vigente: 8, cambiado: 24, ajena: 16, contradiccion: 24,
+    inexistente: 8});
+  // No type is asked only with the words of the notes, or only in other words.
+  for (const [type, n] of Object.entries(count)) assert.ok(reworded[type] > 0 && reworded[type] < n, type);
+});
+
+test('no turn of phrase belongs only to the pairs asked about', () => {
+  const notes = generate({seed: 101, ...HARDEST, style: 'diario'});
+  assert.ok(notes.questions.every(q => entries(notes).some(line => line.endsWith(`pasa a llamarse ${q.project}.`))));
+  const asked = new Set(notes.questions.map(q => `${q.project}: ${q.attribute}:`));
+  for (const q of notes.questions) {
+    const before = entries(notes).find(line => line.endsWith(`pasa a llamarse ${q.project}.`))!;
+    asked.add(`${before.split(' | ')[2].split(':')[0]}: ${q.attribute}:`);
+  }
+  const rest = entries(notes).filter(line => !asked.has(line.split(' | ')[2].split(':').slice(0, 2).join(':') + ':'));
+  for (const phrase of ['queda retirado', 'creo que', 'en mi hoja figura', 'pasa a ser', 'pasa a llamarse']) {
+    assert.ok(rest.some(line => line.includes(phrase)), phrase);
+  }
+  for (const [attribute] of ATTRIBUTES) {
+    assert.ok(rest.filter(line => line.includes(`: ${attribute.replace(/^(el|la) /, '')}:`)).length > 100, attribute);
+  }
+});
+
+test('each failure is scored by code', () => {
+  const current: Key = {id: 'q', state: 'vigente', values: ['nue-200'], invalid: ['vie-100']};
+  const open: Key = {id: 'q', state: 'contradiccion', values: ['uno-100', 'dos-200'], invalid: []};
+  const none: Key = {id: 'q', state: 'sin_datos', values: [], invalid: []};
+  const retired: Key = {id: 'q', state: 'retirado', values: [], invalid: ['vie-100']};
+  assert.deepEqual(score(current, {id: 'q', estado: 'vigente', valores: ['NUE 200']}), []);
+  assert.deepEqual(score(current, {id: 'q', estado: 'vigente', valores: ['vie-100']}), ['usa_antiguo', 'no_encuentra']);
+  assert.deepEqual(score(current, {id: 'q', estado: 'contradiccion', valores: ['nue-200', 'vie-100']}),
+    ['usa_antiguo', 'duda_de_mas']);
+  assert.deepEqual(score(current), ['no_encuentra']);
+  assert.deepEqual(score(open, {id: 'q', estado: 'contradiccion', valores: ['dos-200', 'uno-100']}), []);
+  assert.deepEqual(score(open, {id: 'q', estado: 'vigente', valores: ['dos-200']}), ['no_avisa']);
+  assert.deepEqual(score(none, {id: 'q', estado: 'vigente', valores: ['xxx-999']}), ['inventa']);
+  assert.deepEqual(score(retired, {id: 'q', estado: 'sin_datos', valores: []}), []);
+  assert.deepEqual(score(retired, {id: 'q', estado: 'vigente', valores: ['vie-100']}), ['usa_antiguo']);
+});
