@@ -272,3 +272,15 @@ test('the module and the preregistration say that a copy of the permit with anot
   assert.ok(read('comun/permiso.ts').includes('a copy of the permit run with another `out` counts apart'));
   assert.ok(read('confianza/PREREGISTRO.md').includes('una copia del permiso lanzada con otro `--out` cuenta aparte'));
 });
+
+test('a cost not reported is charged as the most a session may cost, with its tokens as reported', t => {
+  const at = place(t);
+  const count = ledger(at.permit, at.out, grant({max_cost: 1.5}));
+  try {
+    count.start('one');
+    // `total_cost_usd` absent: tokens came, money did not.
+    count.charge(consumed([], {usage: {input_tokens: 2, output_tokens: 3}}));
+    assert.deepEqual(count.spent(), {tokens: 5, requests: 0, cost: 1});
+    assert.equal(count.exhausted(), true, 'no room left for a whole session of money');
+  } finally { count.unlock(); }
+});
