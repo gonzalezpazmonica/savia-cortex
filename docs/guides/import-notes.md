@@ -1,0 +1,62 @@
+# Start with your notes: `cortex import`
+
+A new memory is empty. `cortex import` brings in a folder of Markdown notes, with or without front matter. It uses the scope file and database of [the local guide](local-claude-code.md). It runs on your machine, with no model and no network.
+
+## 1. Look first
+
+```sh
+npm run cortex -- import ~/notes ~/cortex-home/scope.json ~/cortex-home/cortex.sqlite
+```
+
+This saves nothing. It prints, in Spanish:
+
+- how many notes enter, and which are split and into how many chunks;
+- which files are skipped, and why;
+- which lines look like a password or a key, by file and line number (never the text);
+- how full the backup will be.
+
+Long lists stop at 30 lines and say how many are missing; `--all` shows them.
+
+## 2. Say yes
+
+At a terminal the command asks, and only `sí` saves. Without a terminal (an assistant running it, a script) it prints a value to repeat:
+
+```sh
+npm run cortex -- import ~/notes ~/cortex-home/scope.json ~/cortex-home/cortex.sqlite --confirm 0123456789abcdef
+```
+
+The value stands for exactly what was shown. If a note or the memory changed in between, nothing is saved and the new summary is printed.
+
+If your assistant runs the command, the `--confirm` run is your yes: read the summary before you allow it, and do not allow this command in advance. Cortex cannot tell who typed it.
+
+## How notes become memories
+
+- A note of up to about 4,000 bytes is one memory. A longer one is split at its headings, then at paragraphs. Each chunk starts with the title, the headings above it and the file, for example `# Huerto › Riego (casa/huerto.md)`.
+- The title is the `title` of the front matter, else the first `#` heading, else the file name. The other front matter lines are kept as text.
+- Files up to 1 MiB. Only `.md` and `.markdown`. Hidden files and folders, links and files that are not UTF-8 text stay out.
+
+## Passwords and keys
+
+A section with a line that looks like a password or a key is left out whole; the rest of the note enters. The check reads one line at a time and knows common shapes and Spanish and English wording. **It can miss one**, for example a password on the line after its label, so do not point it at a folder that holds secrets on purpose. To let a wrongly flagged section in, reword the line.
+
+## Importing again
+
+Run the same two steps whenever the notes change.
+
+| In the folder | What is proposed |
+|---|---|
+| Nothing changed | Nothing |
+| A new file or section | It is added |
+| A changed section | The new chunk is added and the old one retired |
+| A deleted or renamed file | Its chunks are retired (a renamed one enters again) |
+| A file that can no longer be read | Its chunks stay |
+
+Nothing is retired without the same yes. `--keep-missing` keeps the chunks of files that are gone.
+
+The folder is known by its name. If you move it, it is still the same. Two folders with the same name need `--name`, or the second one proposes to retire the first: `--name work`.
+
+## Limits
+
+- **What was withdrawn does not come back.** That includes a chunk an import replaced: if you undo an edit, the section is listed under "No vuelven" and stays out. Change its wording to save it.
+- **Retired chunks still count in a backup**, which holds 4,096 records or 8 MiB. Each edited section uses one more. The summary says how full it is.
+- Up to 500 changes are applied in one step. A larger load goes in several, additions first; if it stops half way, run it again.

@@ -50,6 +50,8 @@ async function main() {
   if (args[0] === 'proposals') return runProposals(args.slice(1));
   // SC-012: the phone page takes no scope file or database, and only this command loads it.
   if (args[0] === 'phone') return (await import('./phone.ts')).phoneCommand(args.slice(1));
+  // `cortex import <folder>` has its own arguments, and writes only after an explicit yes.
+  if (args[0] === 'import') return (await import('./import.ts')).importCommand(args.slice(1));
   const [operation, configPath, databasePath, ...flags] = args;
   const command = operations.find(value => value === operation);
   const answers = answerFlags(command, flags);

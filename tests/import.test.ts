@@ -1,0 +1,249 @@
+// `cortex import <folder>`: a folder of Markdown notes, previewed and saved only after an explicit yes
+// (docs/specs/SC-010-A1-folder-import.md). Invented notes, offline.
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { test, type TestContext } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { importCommand } from '../src/import.ts';
+import { Store } from '../src/store.ts';
+import { workspace } from './support/batch.ts';
+
+const CLI = fileURLToPath(new URL('../src/cli.ts', import.meta.url));
+const scope = {principal: 'fixture', namespace: 'one'};
+
+function setup(t: TestContext, files: Record<string, string | Buffer>) {
+  const ws = workspace(t);
+  const folder = join(ws.dir, 'notas');
+  mkdirSync(folder);
+  const write = (name: string, content: string | Buffer) => {
+    mkdirSync(dirname(join(folder, name)), {recursive: true});
+    writeFileSync(join(folder, name), content);
+  };
+  for (const [name, content] of Object.entries(files)) write(name, content);
+  const run = (...flags: string[]) => {
+    const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', '--experimental-strip-types',
+      CLI, 'import', folder, ws.scope, ws.database, ...flags], {encoding: 'utf8', input: '', timeout: 120_000});
+    assert.ifError(done.error);
+    return {status: done.status, stdout: done.stdout, stderr: done.stderr};
+  };
+  const preview = (...flags: string[]) => {
+    const done = run(...flags);
+    assert.equal(done.status, 0, done.stderr);
+    return done.stdout;
+  };
+  // The hash the preview asks to be repeated.
+  const hashOf = (out: string) => {
+    const match = /--confirm ([0-9a-f]{16})/.exec(out);
+    assert.ok(match, out);
+    return match[1];
+  };
+  const save = (...flags: string[]) => preview(...flags, '--confirm', hashOf(preview(...flags)));
+  const records = () => {
+    if (!existsSync(ws.database)) return [];
+    const db = new DatabaseSync(ws.database, {readOnly: true});
+    try {
+      return db.prepare('SELECT id, source_ref, text FROM records WHERE version=1 ORDER BY source_ref, text').all()
+        .map(row => ({id: String(row.id), source_ref: String(row.source_ref), text: String(row.text)}));
+    } finally {
+      db.close();
+    }
+  };
+  return {...ws, folder, write, run, preview, hashOf, save, records};
+}
+
+const long = (title: string, sections: string[]) =>
+  `# ${title}\n\n` + sections.map(name => `## ${name}\n\n${`Texto del apartado ${name}. `.repeat(80)}\n`).join('\n');
+
+test('C1: the preview counts what enters, what is split and what is skipped, and stores nothing', t => {
+  const ws = setup(t, {
+    'con-cabecera.md': '---\ntitle: Caldera\ntags: [casa]\n---\nLa revisión es en marzo.\n',
+    'sin-cabecera.md': 'Las botas tienen dos años de garantía.\n',
+    'larga.md': long('Huerto', ['Riego', 'Poda', 'Abono']),
+    'vacia.md': '\n\n',
+    'foto.png': Buffer.from([0x89, 0, 1, 2]),
+  });
+  const out = ws.preview();
+  assert.match(out, /NADA SE HA GUARDADO/);
+  assert.match(out, /Notas que entran: 3\b/);
+  assert.match(out, /Se parten: 1\b/);
+  assert.match(out, /larga\.md: 3 trozos/);
+  assert.match(out, /Saltadas: 2\b/);
+  assert.match(out, /vacia\.md: está vacía/);
+  assert.match(out, /foto\.png: no es Markdown/);
+  assert.equal(existsSync(ws.database), false);
+  ws.hashOf(out);
+});
+
+test('C1: only the hash of what was shown saves', t => {
+  const ws = setup(t, {'a.md': 'La llave está en el tiesto azul.\n'});
+  const hash = ws.hashOf(ws.preview());
+  const wrong = ws.run('--confirm', '0000000000000000');
+  assert.equal(wrong.status, 1);
+  assert.match(wrong.stderr, /no coincide/);
+  assert.equal(ws.records().length, 0);
+  // The folder changed after the preview: the yes was for something else.
+  ws.write('b.md', 'Otra nota.\n');
+  const stale = ws.run('--confirm', hash);
+  assert.equal(stale.status, 1);
+  assert.equal(ws.records().length, 0);
+  assert.match(ws.save(), /Guardado: 2 trozos nuevos/);
+  assert.equal(ws.records().length, 2);
+});
+
+test('C1: at a terminal it asks, and only "sí" saves', async t => {
+  const ws = setup(t, {'a.md': 'La llave está en el tiesto azul.\n'});
+  const ask = async (answer: string) => {
+    let out = '';
+    await importCommand([ws.folder, ws.scope, ws.database],
+      {out: text => { out += text; }, err: () => {}, ask: async () => answer});
+    return out;
+  };
+  assert.match(await ask(''), /No se ha guardado nada/);
+  assert.match(await ask('no'), /No se ha guardado nada/);
+  assert.equal(existsSync(ws.database), false);
+  assert.match(await ask('sí'), /Guardado: 1 trozos? nuevos?/);
+  assert.equal(ws.records().length, 1);
+});
+
+test('C2: a long note is split by headings; each chunk names file and title, and no line is lost', t => {
+  const huge = Array.from({length: 300}, (_, i) => `Línea número ${i} del registro sin apartados.`).join('\n');
+  const oneLine = 'palabra '.repeat(3000).trim();
+  const source = [long('Huerto', ['Riego', 'Poda']), '## Registro', '', huge, '', '```', '## esto no es un título', '```',
+    '', '### Detalle', '', oneLine, '', '## Sin nada debajo', ''].join('\n');
+  const ws = setup(t, {'sub/huerto.md': source});
+  ws.save();
+  const chunks = ws.records();
+  assert.ok(chunks.length > 4);
+  for (const chunk of chunks) {
+    assert.equal(chunk.source_ref, 'md:notas/sub/huerto.md');
+    assert.match(chunk.text.split('\n')[0], /^# Huerto.*\(sub\/huerto\.md\)$/);
+    assert.ok(Buffer.byteLength(chunk.text) <= 6000, String(Buffer.byteLength(chunk.text)));
+  }
+  assert.ok(chunks.some(chunk => chunk.text.startsWith('# Huerto › Riego (')));
+  assert.ok(chunks.some(chunk => chunk.text.startsWith('# Huerto › Registro › Detalle, parte 1 de ')));
+  assert.ok(chunks.some(chunk => chunk.text.includes('Sin nada debajo')));
+  assert.ok(!chunks.some(chunk => chunk.text.startsWith('# Huerto › esto no es')));
+  const stored = chunks.map(chunk => chunk.text).join('\n').replace(/\s+/g, ' ');
+  for (const word of source.replace(/^#+ /gm, '').split(/\s+/).filter(Boolean)) assert.ok(stored.includes(word), word);
+  assert.equal(stored.split('palabra').length - 1, 3000);
+  for (let i = 0; i < 300; i++) assert.ok(stored.includes(`número ${i} del`), String(i));
+});
+
+test('C3: again adds nothing; a changed file is replaced and a missing one retired, only after a yes', t => {
+  const ws = setup(t, {'huerto.md': long('Huerto', ['Riego', 'Poda']), 'llave.md': 'La llave está en el tiesto.\n'});
+  ws.save();
+  const first = ws.records();
+  const again = ws.preview();
+  assert.match(again, /No hay nada que guardar/);
+  assert.doesNotMatch(again, /--confirm/);
+  assert.deepEqual(ws.records(), first);
+
+  ws.write('huerto.md', long('Huerto', ['Riego', 'Poda']).replace('apartado Poda.', 'apartado Poda, en enero.'));
+  rmSync(join(ws.folder, 'llave.md'));
+  const plan = ws.preview();
+  assert.match(plan, /Cambiadas: 1\b/);
+  assert.match(plan, /Desaparecidas: 1\b/);
+  assert.match(plan, /llave\.md/);
+  assert.deepEqual(ws.records(), first);
+  assert.match(ws.save(), /Guardado: 1 trozos? nuevos?, 2 retirados/);
+  const after = ws.records();
+  assert.equal(after.length, 2);
+  assert.ok(after.some(record => record.text.includes('en enero')));
+  // The untouched section keeps its identifier.
+  const riego = (list: typeof after) => list.find(record => record.text.startsWith('# Huerto › Riego'))!.id;
+  assert.equal(riego(after), riego(first));
+  assert.match(ws.preview(), /No hay nada que guardar/);
+});
+
+test('C3: --keep-missing retires nothing of the files that are gone', t => {
+  const ws = setup(t, {'a.md': 'Nota a.\n', 'b.md': 'Nota b.\n'});
+  ws.save();
+  rmSync(join(ws.folder, 'b.md'));
+  assert.match(ws.preview('--keep-missing'), /No hay nada que guardar/);
+  assert.equal(ws.records().length, 2);
+});
+
+test('C3: a file that can no longer be read keeps its chunks, and another folder is not touched', t => {
+  const ws = setup(t, {'a.md': 'Nota a.\n'});
+  ws.save();
+  ws.write('a.md', Buffer.from([0, 1, 2]));
+  assert.match(ws.preview(), /No hay nada que guardar/);
+  assert.equal(ws.records().length, 1);
+  ws.write('a.md', 'Nota de otra carpeta.\n');
+  const out = ws.preview('--name', 'otra');
+  assert.doesNotMatch(out, /Desaparecidas: [1-9]/);
+  ws.save('--name', 'otra');
+  assert.equal(ws.records().length, 2);
+});
+
+test('C3: what the person withdrew does not come back', t => {
+  const ws = setup(t, {'a.md': 'El código del trastero cambió en mayo.\n', 'b.md': 'Nota b.\n'});
+  ws.save();
+  const gone = ws.records().find(record => record.source_ref.endsWith('/a.md'))!;
+  ws.ok('revoke', {record_id: gone.id, expected_version: 1, reason: 'no', idempotency_key: 'r1'});
+  const out = ws.preview();
+  assert.match(out, /a\.md.*retirado antes/);
+  assert.match(out, /No hay nada que guardar/);
+  assert.equal(ws.records().length, 1);
+});
+
+test('C4: links, hidden and binary files stay out, and what looks like a secret is never saved or printed', t => {
+  // Built here so that the repository holds nothing that looks like a credential.
+  const token = 'ghp' + '_' + 'Z9'.repeat(18);
+  const word = 'tulipan' + '-4417';
+  const ws = setup(t, {
+    '.oculta.md': 'OCULTA\n', '.config/x.md': 'OCULTA\n',
+    'raro.md': Buffer.from([0xff, 0xfe, 0x41]),
+    'claves.md': `# Accesos\n\n## Wifi\n\nContraseña: ${word}\n\n## Router\n\nEstá debajo de la tele.\n`,
+    'token.md': `Para el repo uso ${token} desde abril.\n`,
+    'frase.md': `La clave del trastero es ${word}\n`,
+    'pregunta.md': 'La contraseña es cosa de Ana, pregúntale.\n',
+  });
+  writeFileSync(join(ws.dir, 'fuera.md'), 'FUERA\n');
+  mkdirSync(join(ws.dir, 'fuera'));
+  writeFileSync(join(ws.dir, 'fuera', 'y.md'), 'FUERA\n');
+  symlinkSync(join(ws.dir, 'fuera.md'), join(ws.folder, 'enlace.md'));
+  symlinkSync(join(ws.dir, 'fuera'), join(ws.folder, 'enlace-dir'));
+  const plan = ws.preview();
+  const saved = ws.save();
+  for (const out of [plan, saved]) assert.ok(!out.includes(word) && !out.includes(token), out);
+  assert.match(plan, /claves\.md, línea 5/);
+  assert.match(plan, /token\.md, línea 1/);
+  assert.match(plan, /frase\.md, línea 1/);
+  assert.match(plan, /enlace\.md: es un enlace/);
+  assert.match(plan, /enlace-dir: es un enlace/);
+  assert.match(plan, /\.oculta\.md: oculto/);
+  assert.match(plan, /raro\.md: es binario/);
+  const texts = ws.records().map(record => record.text).join('\n');
+  for (const absent of [word, token, 'OCULTA', 'FUERA']) assert.ok(!texts.includes(absent), absent);
+  assert.match(texts, /debajo de la tele/);
+  assert.match(texts, /pregúntale/);
+});
+
+test('more than 500 chunks are saved in several batches, and find reads them', t => {
+  const files = Object.fromEntries(Array.from({length: 620}, (_, i) => [`n${i}.md`, `Nota inventada número ${i}.\n`]));
+  files['objetivo.md'] = 'El extintor del garaje caduca en junio.\n';
+  const ws = setup(t, files);
+  assert.match(ws.save(), /Guardado: 621 trozos nuevos/);
+  const store = new Store(ws.database, true);
+  try {
+    const found = store.execute(scope, 'find', {query: 'extintor garaje', limit: 5}) as {hits: {source_ref: string}[]};
+    assert.equal(found.hits[0].source_ref, 'md:notas/objetivo.md');
+  } finally {
+    store.close();
+  }
+});
+
+test('wrong arguments print the usage, and a folder that is not there fails', t => {
+  const ws = setup(t, {});
+  const usage = ws.run('--nope');
+  assert.equal(usage.status, 2);
+  assert.match(usage.stderr, /^Usage: cortex import <folder> /);
+  rmSync(ws.folder, {recursive: true});
+  const missing = ws.run();
+  assert.equal(missing.status, 1);
+  assert.match(missing.stderr, /NOT_FOUND/);
+});

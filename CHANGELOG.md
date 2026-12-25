@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `cortex import <folder>` (2026-12-25, tests written failing first): brings a folder of Markdown notes into the memory, on top of `batch`. It shows what enters, what is split and what is skipped and saves only after an explicit yes; a long note is split at its headings; importing again proposes replacements and retirements; hidden files, links, binary files and sections that look like a password or a key stay out. [Guide](docs/guides/import-notes.md); [SC-010 annex A1](docs/specs/SC-010-A1-folder-import.md), PROPOSED.
 - A write that failed after SQLite had already undone the transaction (a full disk) reported `cannot rollback - no transaction is active` instead of the cause. It reports the cause now. Test written failing first.
 - Measurement harnesses, test written failing first: a session that reported tokens and no money was counted as 0 USD; it is now charged the most a session may cost. In the trusted-memory measurement the cost did arrive, so no figure changes.
 - Trusted-memory measurement, after review: it now has its [receipt](docs/contracts/receipts/trust-memory-measurement.md) of grant and execution. The caps of the three permits used added up to more than what was approved (16 million tokens against 15, 27 USD against 25); the consumption stayed far below (4.35 million tokens, 7.42 USD). No figure or verdict changes.
