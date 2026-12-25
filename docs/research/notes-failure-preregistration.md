@@ -134,7 +134,7 @@ Base **real** de la medida anterior: 4 347 642 tokens en 192 sesiones y 687 peti
 | Fase | Qué | Sesiones | Estimado | Tope propuesto | Se pasa a la siguiente si |
 |---|---|---|---|---|---|
 | 0 | Generar y comprobar por código que toda pregunta se responde con las notas | 0 | 0 tokens (hecha) | 0 | Las pruebas pasan |
-| 1a | Calibrar coste y montaje: semilla 100, fuera del resultado, 2 estilos | 4 | 0,5 M | 1,5 M | La media por sesión no pasa de 250 000; si no, se rediseña |
+| 1a | Calibrar coste y montaje: semilla 100, fuera del resultado, 2 estilos | 4 | 0,5 M | 1,5 M | La media por sesión no pasa de 200 000 (32 sesiones caben en el tope); si no, se rediseña |
 | 1 | Celda más dura, 8 mundos × 2 estilos | 32 | 3,8 M | 6,5 M | Alguna familia sale «falla» o «dudoso». **Si todas «no falla», se para aquí** («sin veredicto» no es «no falla») |
 | 1b | Solo los estilos con «dudoso», semillas 109-116 | ≤ 32 | ≤ 3,8 M | 6,5 M | Alguna acaba en «falla» |
 | 2 | Quitar un factor cada vez: 6 celdas, el estilo que falla, semillas 101-108 | 96 | 9 M | 14 M | Se sabe qué factor lo causa (o que ninguno solo) |
