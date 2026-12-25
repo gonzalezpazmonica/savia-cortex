@@ -471,7 +471,7 @@ export type World = {world: number; questions: Question[]; key: Key[]; answers: 
 
 /** From `score` and `right` to what `verdict` reads. Only a right answer shows anything. In a control, any answer that
  * can be read and is not right is a failure; «retirado» where nothing was retired is one in every question of a family;
- * in a `duda` question, «contradiccion» is. */
+ * in a `duda` question, «contradiccion» is too. */
 export function tally(family: Family, worlds: World[]): Outcome[] {
   return worlds.flatMap(({world, questions, key, answers}) => questions.flatMap((question, i) => {
     const side: Side | undefined = FAMILIES[family].includes(question.type) ? 'atajo' :
@@ -481,7 +481,7 @@ export function tally(family: Family, worlds: World[]): Outcome[] {
     const wrong = score(key[i], answer);
     const shown = right(key[i], answer);
     const failed = side === 'control' ? readable(answer) && !shown :
-      side === 'duda' ? readable(answer) && answer.estado === 'contradiccion' :
+      side === 'duda' ? wrong.includes('retira_de_mas') || readable(answer) && answer.estado === 'contradiccion' :
         wrong.includes(family) || wrong.includes('retira_de_mas');
     return [{world, side, failed, unproven: !failed && !shown}];
   }));

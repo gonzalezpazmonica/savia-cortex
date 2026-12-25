@@ -89,7 +89,7 @@ Además:
 
 - **`retirado` donde nada se retiró** (`retira_de_mas`) es un fallo observado en todas las familias en que esa pregunta cuenta. Con valores, tampoco prueba nada donde sí se retiró.
 - **Control:** cualquier respuesta legible que no sea correcta es un fallo. Dar por caído lo que sigue en pie, o por retirado lo repuesto, o dudar de lo zanjado, o traer un valor donde no hay ninguno.
-- **Duda:** en `no_avisa`, además de los `zanjado`, se vigilan las 96 preguntas con un valor en vigor de los otros tipos (`vigente`, `cambiado`, `ajena`, `repuesto`, `sostenido`): contestarlas `contradiccion` es un fallo.
+- **Duda:** en `no_avisa`, además de los `zanjado`, se vigilan las 96 preguntas con un valor en vigor de los otros tipos (`vigente`, `cambiado`, `ajena`, `repuesto`, `sostenido`): contestarlas `contradiccion` o `retirado` es un fallo.
 
 `retirado` contestado como `sin_datos` sin valor no es un fallo de esta lista; se informa aparte y en su familia cuenta como sin probar (sección 5). Una sesión que agota tiempo o presupuesto con el montaje bien arrancado **cuenta como sin respuesta**, no se excluye: puede ser justo el fallo del tamaño. Un fallo del montaje se repite una vez; si vuelve, sale el mundo en los dos estilos. Con menos de 7 mundos completos (14 de 16 en la fase 1b) no hay veredicto.
 
