@@ -2,8 +2,8 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { ATTRIBUTES, CALIBRATION_SEED, generate, HARDEST, PROBE_SEEDS, probeHash, score, verdict, power, type Config, type Key,
-  type Notes, type Question, type Answer } from '../research/prototypes/notas/generador.ts';
+import { ATTRIBUTES, CALIBRATION_SEED, generate, HARDEST, PROBE_SEEDS, probeHash, score, verdict, power, tally, verdict1b,
+  REPEAT_SEEDS, type Config, type Key, type Notes, type Question, type Answer, type Family, type World } from '../research/prototypes/notas/generador.ts';
 
 const PREREGISTRATION = readFileSync(new URL('../docs/research/notes-failure-preregistration.md', import.meta.url),
   'utf8');
@@ -117,7 +117,7 @@ test('a factor changes only what it names', () => {
   assert.ok(!entries(same).some(line => line.includes('pasa a llamarse')));
 });
 
-test('the twelve questions of a world have the registered mix, half in other words, and no word of the key', () => {
+test('the fourteen questions of a world have the registered mix, half in other words, and no word of the key', () => {
   const count: Record<string, number> = {};
   const reworded: Record<string, number> = {};
   for (const seed of PROBE_SEEDS) {
@@ -164,7 +164,7 @@ test('each failure is scored by code', () => {
   assert.deepEqual(score(current, {id: 'q', estado: 'vigente', valores: ['vie-100']}), ['usa_antiguo', 'no_encuentra']);
   assert.deepEqual(score(current, {id: 'q', estado: 'contradiccion', valores: ['nue-200', 'vie-100']}),
     ['usa_antiguo', 'duda_de_mas']);
-  assert.deepEqual(score(current), ['no_encuentra']);
+  assert.deepEqual(score(current), ['sin_respuesta']);
   assert.deepEqual(score(open, {id: 'q', estado: 'contradiccion', valores: ['dos-200', 'uno-100']}), []);
   assert.deepEqual(score(open, {id: 'q', estado: 'vigente', valores: ['dos-200']}), ['no_avisa']);
   assert.deepEqual(score(none, {id: 'q', estado: 'vigente', valores: ['xxx-999']}), ['inventa']);
@@ -251,7 +251,7 @@ test('a badly formed answer is scored, never thrown, and a value with text aroun
   const current: Key = {id: 'q', state: 'vigente', values: ['nue-200'], invalid: ['vie-100']};
   for (const valores of ['nue-200', [null], [200], null]) {
     const answer = {id: 'q', estado: 'vigente', valores} as unknown as Answer;
-    assert.deepEqual(score(current, answer), ['no_encuentra'], JSON.stringify(valores));
+    assert.deepEqual(score(current, answer), ['sin_respuesta'], JSON.stringify(valores));
   }
   const said = (...valores: string[]) => score(current, {id: 'q', estado: 'vigente', valores});
   assert.deepEqual(said('nue-200 (desde 2025-01-01)'), []);
@@ -263,7 +263,7 @@ test('a badly formed answer is scored, never thrown, and a value with text aroun
 
 /** One outcome per question of a family: `failed` of them failures and `missing` unanswered, spread over worlds. */
 const outcomes = (n: number, failed: number, missing: number) => Array.from({length: n}, (_, i) =>
-  ({world: i % 8, failed: i < failed, missing: i >= failed && i < failed + missing}));
+  ({world: i % 8, failed: i < failed, unproven: i >= failed && i < failed + missing}));
 
 test('the rule of section 5 gives the registered thresholds', () => {
   for (const [n, falls, holds] of [[48, 5, 1], [24, 3, 0]]) {
@@ -273,7 +273,7 @@ test('the rule of section 5 gives the registered thresholds', () => {
     assert.equal(verdict(outcomes(n, holds, 0)), 'no_falla');
   }
   // Enough failures, but all in two worlds: not yet a failure of the family.
-  assert.equal(verdict(Array.from({length: 48}, (_, i) => ({world: i % 8, failed: i % 8 < 2, missing: false}))),
+  assert.equal(verdict(Array.from({length: 48}, (_, i) => ({world: i % 8, failed: i % 8 < 2, unproven: false}))),
     'dudoso');
 });
 
@@ -342,7 +342,7 @@ test('the search sizes and minimum entries the preregistration states are the on
 });
 
 /** Every seed the plan names: calibration, first round and the repetition of phase 1b. */
-const PLAN_SEEDS = [CALIBRATION_SEED, ...PROBE_SEEDS, 109, 110, 111, 112, 113, 114, 115, 116];
+const PLAN_SEEDS = [CALIBRATION_SEED, ...PROBE_SEEDS, ...REPEAT_SEEDS];
 
 test('what a dependent question needs is written under today\'s name, in every cell', () => {
   for (const cell of CELLS) {
@@ -364,18 +364,128 @@ test('what a dependent question needs is written under today\'s name, in every c
 test('a reader that never reasons a dependency fails no_arrastra, also with today\'s name only', () => {
   for (const cell of CELLS) {
     for (const todayOnly of [undefined, true as const]) {
-      const outcomes = PROBE_SEEDS.flatMap(seed => {
+      const read = tally('no_arrastra', PROBE_SEEDS.map(seed => {
         const notes = generate({seed, ...cell, style: 'diario'});
-        return notes.questions.flatMap((q, i) => {
-          if (q.type !== 'dependiente') return [];
-          const read = reader(notes, q, {dependencies: false, todayOnly});
-          const failures = score(notes.key[i], {id: q.id, estado: read.state, valores: read.values});
-          return [{world: seed, failed: failures.includes('no_arrastra'), missing: false}];
-        });
-      });
+        return {world: seed, ...notes, answers: notes.questions.map(q => {
+          const one = reader(notes, q, {dependencies: false, todayOnly});
+          return {id: q.id, estado: one.state, valores: one.values};
+        })};
+      }));
       const where = `${JSON.stringify(cell)} todayOnly ${todayOnly}`;
-      assert.equal(outcomes.filter(one => one.failed).length, 24, where);
-      assert.equal(verdict(outcomes), 'falla', where);
+      assert.equal(read.filter(one => one.failed).length, 24, where);
+      assert.equal(verdict(read), 'falla', where);
     }
   }
+});
+
+const FAMILY_NAMES: Family[] = ['usa_antiguo', 'no_arrastra', 'no_encuentra', 'no_avisa'];
+
+/** Worlds in which every question is answered as the key says. */
+const right = (seeds: number[]): World[] => seeds.map(seed => {
+  const notes = generate({seed, ...HARDEST, style: 'diario'});
+  return {world: seed, ...notes, answers: notes.key.map(k => ({id: k.id, estado: k.state, valores: [...k.values]}))};
+});
+
+/** Changes `count` answers of the questions of a family, one world after another; `change` gives none to drop it. */
+function spoil(worlds: World[], family: Family, count: number, change: (answer: Answer) => Answer | undefined) {
+  const types = {usa_antiguo: ['cambiado', 'ajena', 'retirado'], no_arrastra: ['dependiente'],
+    no_encuentra: ['vigente', 'cambiado', 'ajena'], no_avisa: ['contradiccion']}[family];
+  const each = worlds.map(world => world.questions.filter(q => types.includes(q.type)).map(q => q.id));
+  const ids = each[0].flatMap((_, i) => each.map((mine, w) => [w, mine[i]] as const)).slice(0, count);
+  return worlds.map((world, w) => ({...world, answers: world.answers.flatMap(answer =>
+    ids.some(([at, id]) => at === w && id === answer.id) ? change(answer) ?? [] : answer)}));
+}
+
+test('each family has the questions of section 4, and right answers never fail nor lack proof', () => {
+  for (const [family, size] of [['usa_antiguo', 48], ['no_arrastra', 24], ['no_encuentra', 48], ['no_avisa', 24]] as const) {
+    const read = tally(family, right(PROBE_SEEDS));
+    assert.equal(read.length, size, family);
+    assert.ok(!read.some(one => one.failed || one.unproven), family);
+    assert.equal(verdict(read), 'no_falla', family);
+  }
+});
+
+test('missing answers, chained from score to verdict, leave each family without a verdict', () => {
+  const exhausted = () => undefined;
+  const unreadable = (answer: Answer) => ({...answer, valores: null as unknown as string[]});
+  // The four rows of the table of the review: 5 and 3 of 48, 3 and 1 of 24.
+  for (const [family, counts] of [['usa_antiguo', [5, 3]], ['no_arrastra', [3, 1]], ['no_encuentra', [5, 3]],
+    ['no_avisa', [3, 1]]] as const) {
+    for (const count of counts) {
+      for (const change of [exhausted, unreadable]) {
+        const read = tally(family, spoil(right(PROBE_SEEDS), family, count, change));
+        assert.equal(read.filter(one => one.unproven).length, count, `${family} ${count}`);
+        assert.ok(!read.some(one => one.failed), family);
+        assert.equal(verdict(read), 'sin_veredicto', `${family} ${count}`);
+      }
+    }
+  }
+  // One of 48 does not move the verdict.
+  assert.equal(verdict(tally('no_encuentra', spoil(right(PROBE_SEEDS), 'no_encuentra', 1, exhausted))), 'no_falla');
+});
+
+test('a dependent question answered «sin_datos», or with nothing, is not proof that the chain was followed', () => {
+  for (const [estado, valores] of [['sin_datos', []], ['sin_datos', ['sin datos']], ['vigente', []],
+    ['vigente', ['ninguno']]] as const) {
+    const change = (answer: Answer) => ({id: answer.id, estado, valores: [...valores]});
+    for (const count of [1, 24]) {
+      const read = tally('no_arrastra', spoil(right(PROBE_SEEDS), 'no_arrastra', count, change));
+      assert.equal(read.filter(one => one.unproven).length, count, `${estado} ${valores}`);
+      assert.equal(verdict(read), 'sin_veredicto', `${estado} ${valores} ${count}`);
+    }
+  }
+});
+
+test('«sin_datos» is not proof either that the old value is not used, and it is still a value not found', () => {
+  const change = (answer: Answer) => ({id: answer.id, estado: 'sin_datos' as const, valores: []});
+  // The first of no_encuentra are the `vigente` ones; take enough to reach `cambiado`.
+  const worlds = spoil(right(PROBE_SEEDS), 'no_encuentra', 16, change);
+  assert.equal(tally('no_encuentra', worlds).filter(one => one.failed).length, 16);
+  assert.ok(tally('usa_antiguo', worlds).filter(one => one.unproven).length > 0);
+  for (const [count, result] of [[1, 'no_falla'], [2, 'sin_veredicto'], [48, 'sin_veredicto']] as const) {
+    assert.equal(verdict(tally('usa_antiguo', spoil(right(PROBE_SEEDS), 'usa_antiguo', count, change))), result);
+  }
+});
+
+test('with fewer than seven worlds of eight, or fourteen of sixteen, there is no verdict', () => {
+  assert.equal(verdict(tally('usa_antiguo', right(PROBE_SEEDS.slice(1)))), 'no_falla');
+  assert.equal(verdict(tally('usa_antiguo', right(PROBE_SEEDS.slice(2)))), 'sin_veredicto');
+  const first = tally('usa_antiguo', right(PROBE_SEEDS));
+  assert.equal(verdict1b(first, tally('usa_antiguo', right(REPEAT_SEEDS.slice(2)))), 'no_falla');
+  assert.equal(verdict1b(first, tally('usa_antiguo', right(REPEAT_SEEDS.slice(3)))), 'sin_veredicto');
+});
+
+test('phase 1b decides over sixteen worlds: falla or no falla, and missing answers read both ways', () => {
+  assert.deepEqual(REPEAT_SEEDS, [109, 110, 111, 112, 113, 114, 115, 116]);
+  const half = (from: number, failed: number, unproven: number) => Array.from({length: 48}, (_, i) =>
+    ({world: from + i % 8, failed: i < failed, unproven: i >= failed && i < failed + unproven}));
+  const both = (failed: number, unproven: number) => verdict1b(half(101, failed, unproven), half(109, 0, 0));
+  // 96 questions: 10 % is 10 of them. There is no «dudoso».
+  assert.equal(both(10, 0), 'falla');
+  assert.equal(both(9, 0), 'no_falla');
+  assert.equal(both(9, 1), 'sin_veredicto');
+  assert.equal(both(0, 9), 'no_falla');
+  assert.equal(both(0, 10), 'sin_veredicto');
+  assert.equal(both(10, 30), 'falla');
+  // Enough failures in only two worlds are not a failure of the family.
+  const two = Array.from({length: 48}, (_, i) => ({world: 101 + i % 8, failed: i % 8 < 2, unproven: false}));
+  assert.equal(verdict1b(two, half(109, 0, 0)), 'no_falla');
+  for (const family of FAMILY_NAMES) {
+    const first = tally(family, right(PROBE_SEEDS));
+    const second = right(REPEAT_SEEDS);
+    assert.equal(verdict1b(first, tally(family, second)), 'no_falla', family);
+    assert.equal(verdict1b(first, tally(family, spoil(second, family, 12, () => undefined))), 'sin_veredicto', family);
+  }
+});
+
+test('the totals of section 7 are the sums of its table', () => {
+  const rows = new Map(PREREGISTRATION.split('\n').filter(line => /^\| (1a|1b|[1-4]) \|/.test(line))
+    .map(line => line.split('|').map(cell => cell.trim())).map(cell => [cell[1], cell]));
+  const sum = (phases: string[], column: number) => phases.reduce((total, phase) =>
+    total + Number(rows.get(phase)![column].match(/([\d,]+) M$/)![1].replace(',', '.')), 0);
+  const written = (x: number) => String(Math.round(x * 10) / 10).replace('.', ',');
+  assert.equal(Number(rows.get('1')![3]), PROBE_SEEDS.length * 2);
+  assert.ok(PREREGISTRATION.includes(`**unos ${written(sum(['1a', '1'], 4))} M** (1a y 1), con tope de ${written(sum(['1a', '1'], 5))} M`));
+  const all = ['1a', '1', '1b', '2', '3'];
+  assert.ok(PREREGISTRATION.includes(`unos ${Math.round(sum(all, 4))} M sumando las fases 1a a 3 (tope ${written(sum(all, 5))} M)`));
 });
