@@ -227,3 +227,16 @@ test('C6: following the guide, what was withdrawn after the copy does not come b
   // Without the surviving ledger, the one of the copy knows nothing of the later withdrawal.
   assert.match(follow(join(w.dir, 'solo-copia.sqlite'), [...fromCopy, restore]), /4512/);
 });
+
+test('C2: the hook of the guide prints nothing when the last copy is good', t => {
+  const guide = readFileSync(join(root, 'docs/guides/copia-diaria.md'), 'utf8');
+  const hook = JSON.parse(guide.match(/```json\n([\s\S]*?)```/)![1]).hooks.SessionStart[0].hooks[0].command as string;
+  const w = world(t);
+  w.note('Un recuerdo.');
+  w.good();
+  const command = hook.replaceAll('~/savia-cortex', root.replace(/\/$/, '')).replaceAll('~/copias-cortex', w.dest);
+  const out = spawnSync('bash', ['-c', command], {encoding: 'utf8', timeout: 30_000,
+    env: {...process.env, PATH: dirname(process.execPath) + ':' + process.env.PATH}});
+  assert.equal(out.status, 0);
+  assert.equal(out.stdout + out.stderr, '');
+});
