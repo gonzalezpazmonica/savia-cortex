@@ -49,7 +49,7 @@ function world(t: TestContext) {
   // Every file of one copy, to show that a later failure did not touch it.
   const snapshot = (name: string) => readdirSync(join(dest, name)).sort()
     .map(file => [file, readFileSync(join(dest, name, file), 'utf8')]);
-  return {dir, db, dest, cli, note, copy, status, copies, good, snapshot};
+  return {dir, db, dest, node, cli, note, copy, status, copies, good, snapshot};
 }
 
 test('C1: a copy restores into an empty database with the same records, and what was withdrawn stays out', t => {
@@ -164,4 +164,28 @@ test('C4: the guide writes a daily timer and does not turn it on by itself', () 
   assert.match(guide, /OnCalendar=daily\nPersistent=true/);
   assert.match(guide, /ExecStart=.*scripts\/copia_diaria\.ts copiar /);
   assert.match(guide, /Nada de esto está activado/);
+});
+
+test('C6: the guide recovers only with the withdrawal key, and without it nothing is written', t => {
+  const guide = readFileSync(join(root, 'docs/guides/copia-diaria.md'), 'utf8');
+  const recovery = guide.slice(guide.indexOf('## Recuperar'));
+  assert.doesNotMatch(guide, /--skip-withdrawal-check/);
+  assert.match(recovery, /WITHDRAWAL_KEY_MISSING/);
+
+  // What the guide says happens: the restore it describes, on a machine that does not have the key.
+  const w = world(t);
+  w.note('El invernadero se riega los martes.');
+  const gone = w.note('La clave inventada del cobertizo es 4512.');
+  w.cli('revoke', {record_id: gone, expected_version: 1, reason: 'prueba', idempotency_key: 'r1'});
+  const name = w.good();
+  const from = (file: string) => join(w.dest, name, file);
+  const fresh = join(w.dir, 'nueva.sqlite');
+  copyFileSync(from('retiradas.jsonl'), fresh + '.withdrawn');
+  const extra = {CORTEX_STATE_DIR: join(w.dir, 'otro-equipo'),
+    CORTEX_WITHDRAWAL_WATERMARK: readFileSync(from('marca.txt'), 'utf8').trim()};
+  const out = w.node([join(root, 'src/cli.ts'), 'restore', join(w.dir, 'scope.json'), fresh],
+    readFileSync(from('bundle.json'), 'utf8'), extra);
+  assert.notEqual(out.status, 0);
+  assert.match(out.stderr, /WITHDRAWAL_KEY_MISSING/);
+  assert.deepEqual(w.cli('export', {}, fresh, extra).records, []);
 });

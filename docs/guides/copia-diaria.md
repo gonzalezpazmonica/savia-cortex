@@ -89,4 +89,6 @@ CORTEX_WITHDRAWAL_WATERMARK=$(cat <copia>/marca.txt) node --experimental-strip-t
 
 Si `restore` para por un texto que se retiró y se volvió a guardar, dice los identificadores: repite con `--keep <record_id>` por cada uno que quieras conservar.
 
-**La clave de retiradas no va en las copias.** Es `withdrawal.key`, en `CORTEX_STATE_DIR` o `~/.local/state/savia-cortex`, y existe desde la primera retirada. Cópiala una vez, a mano, a un sitio seguro y aparte. En otro equipo, ponla en su sitio (`chmod 600`) antes de restaurar. Sin ella puedes recuperar igual añadiendo `--skip-withdrawal-check` a `restore`, pero para guardar después habrá que repetir esa opción cada vez, y no se reconocerá un texto retirado que alguien vuelva a guardar.
+**La clave de retiradas no va en las copias, y sin ella no se recupera.** Es `withdrawal.key`, en `CORTEX_STATE_DIR` o `~/.local/state/savia-cortex`, y existe desde la primera retirada. Cópiala a mano, a un sitio seguro y aparte, en cuanto retires algo por primera vez. En otro equipo, ponla en su sitio (`chmod 600`) antes de restaurar.
+
+Si falta, `restore` para con `WITHDRAWAL_KEY_MISSING` y no escribe nada. El mensaje ofrece además escribir sin la comprobación: no lo hagas para recuperar, porque lo retirado podría volver a guardarse sin que Cortex lo reconozca. Conserva las copias y busca la clave.
