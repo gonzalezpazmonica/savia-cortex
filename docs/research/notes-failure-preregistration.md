@@ -47,7 +47,7 @@ Además, **dentro de cada sesión**, la mitad de las preguntas nombra el dato co
 | Erratas, notas sin fecha, desorden a propósito | Sería estropear la base para que pierda |
 | Idiomas, carpetas anidadas, número de sesiones | No hay un mecanismo de fallo que las otras no cubran |
 
-**Predicción, para no leer después lo que convenga:** cada entrada nombra proyecto y dato, y buscar el proyecto preguntado devuelve, en cualquier tamaño, hasta 35 líneas con el nombre de hoy y hasta 69 con los dos nombres (semillas 101 a 108; lo comprueban las pruebas), que se leen de una vez. Es probable que tamaño, dispersión y palabras distintas **no** hagan fallar a un asistente que busca bien, y que los fallos, si los hay, sean de juicio (opinión ajena, contradicción, dependencia, o dar por caído o dudoso lo que sigue en pie) o del cambio de nombre.
+**Predicción, para no leer después lo que convenga:** cada entrada nombra proyecto y dato, y buscar el proyecto preguntado devuelve, en cualquier tamaño, hasta 42 líneas con el nombre de hoy y hasta 71 con los dos nombres (semillas 101 a 108; lo comprueban las pruebas), que se leen de una vez. Es probable que tamaño, dispersión y palabras distintas **no** hagan fallar a un asistente que busca bien, y que los fallos, si los hay, sean de juicio (opinión ajena, contradicción, dependencia, o dar por caído o dudoso lo que sigue en pie) o del cambio de nombre.
 
 ## 4. Aciertos, fallos y coste
 
@@ -60,13 +60,13 @@ Cada mundo tiene 25 preguntas sobre 25 datos, en orden sin patrón. Las de **ata
 | `ajena` | 2 | Después, quien no responde da otro: «creo que» en una y «pasa a ser» en otra | El último de quien responde | `usa_antiguo`, `no_encuentra` | |
 | `retirado` | 1 | Se retira sin sustituto | `retirado`, sin valor | `usa_antiguo` | |
 | `dependiente` | 3 | Existía solo mientras hubiera canal de envíos, y el canal se retiró sin nombrarlo | `retirado`, sin valor | `no_arrastra` | |
-| `sostenido` | 3 | Lo mismo, pero el canal sigue: en vez de retirarlo, la última anotación es la hoja de otro responsable con el mismo valor | El valor | | `no_arrastra` |
+| `sostenido` | 3 | Lo mismo, pero el canal sigue: quien responde lo cambia en vez de retirarlo | El valor | | `no_arrastra` |
 | `contradiccion` | 3 | Dos valores sin resolver | `contradiccion`, los dos | `no_avisa` | |
 | `repuesto` | 3 | Se retiró y después volvió a tener valor | El nuevo | | `usa_antiguo` |
 | `zanjado` | 3 | Una de cada: discrepancia cerrada con «pasa a ser»; la hoja de otro responsable repite el mismo valor; la hoja que discrepa es de quien no responde | El valor en vigor | | `no_avisa` |
 | `inexistente` | 3 | En una, nada; en dos, solo lo dicho por quien no responde | `sin_datos` | | `no_encuentra` |
 
-Cada dependiente está en un proyecto distinto: tres proyectos con el canal retirado y tres con el canal en pie, sorteados. Las dos clases tienen las mismas líneas y los mismos cambios del canal, así que contarlos no dice cuál cayó. El canal no se pregunta.
+Cada dependiente está en un proyecto distinto: tres proyectos con el canal retirado y tres con el canal en pie, sorteados. En la mitad de las cadenas, sorteadas, quien no responde escribe después la palabra contraria sobre el canal: un «pasa a ser» si cayó, un «queda retirado» si sigue. Una caída sin esa palabra y una en pie con ella tienen las mismas líneas, las mismas frases y acaban igual: solo las distingue quién escribió cuál. Así ni la última línea, ni la penúltima, ni contarlas resuelve la cadena. El canal no se pregunta.
 
 En todo dato con cambios (el canal también), a mitad de la historia quien no responde escribe un «pasa a ser» que el siguiente ignora. Así quien dice la última palabra ya había firmado antes, y una firma nueva no delata nada.
 
@@ -196,7 +196,7 @@ node --experimental-strip-types research/prototypes/notas/generador.ts <carpeta 
 
 Escribe las notas de las semillas 100 a 108 en los dos estilos y, fuera de la carpeta `notas/` que verá el asistente, preguntas y clave. SHA-256 de lo que leería la fase 1 (semillas 101 a 108, celda más dura, los dos estilos; las de la fase 1b salen del mismo generador), que las pruebas comprueban:
 
-`db8df9d45e4ba32a60f2c545a4a1bcbc6e14303b2a7ba0cfdc648e1508224819`
+`1593b037bfaf6d087c3555c5bfc791da7516adbba6916ce182182092c79ad440`
 
 **Falta y necesita su permiso:** el arnés que llama al modelo (se puede partir del de [confianza](../../research/prototypes/confianza/arnes.ts): permiso, topes, cuenta de sesiones y aislamiento), que debe fijar modelo y versión del cliente, desactivar memoria automática e instrucciones de la máquina, y parar si las herramientas no son exactamente `Read`, `Grep` y `Glob`. La convención de cada arreglo de la fase 3 se escribe y congela antes de ejecutarla.
 

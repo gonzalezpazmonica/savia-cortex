@@ -254,23 +254,33 @@ export function generate(config: Config): Notes {
       return {state: 'vigente', values: [current], invalid: stale};
     };
 
-    /** The channel of a project and what exists only while there is one. The same lines and the same changes whether it
-     * falls or not: the last one about the channel either retires it or gives the same value again. What is asked about it is written under today's
-     * name, so that not finding it is not mixed with not reasoning it, and it is never named again. */
-    const chain = (at: Project, attribute: string, falls: boolean): Omit<Key, 'id'> => {
+    /** The channel of a project and what exists only while there is one. In half of them, `answered`, somebody who does
+     * not answer writes the opposite after the last word of who does: «pasa a ser» after a retirement, «queda retirado»
+     * after a change, with one change less before, so that a fallen one without that word and a standing one with it
+     * have the same phrases, as many of each, and end alike. In the other half the last word is good. So neither the
+     * last line, nor the one before, nor counting them tells: who wrote which does. What is asked about it is written
+     * under today's name, so that not finding it is not mixed with not reasoning it, and it is never named again. */
+    const chain = (at: Project, attribute: string, falls: boolean, answered: boolean): Omit<Key, 'id'> => {
       at.used.add(attribute);
-      const {current, who} = history(at, channel, versions, false);
+      const third = stranger(at);
+      const {current} = history(at, channel, versions - Number(answered), false, third);
       const form = fresh();
       say(afterTurn(at), owner(at), at.name, attribute,
         `${attribute}: es ${form}. Existe solo mientras haya ${channel}.`, form);
-      const day = late(next);
+      const day = answered ? late(next) : later(next);
+      const moved = fresh();
       if (falls) {
         say(day, owner(at), at.name, channel, `${channel}: ${current} queda retirado, sin sustituto.`, 'RETIRADO');
         now.set(`${at.name}|${attribute}`, {day, shown: 'RETIRADO'});
+        if (answered) other(at, third, later(next), channel, moved, `pasa a ser ${moved} (antes ${current})`);
         return {state: 'retirado', values: [], invalid: [form], chain: true};
       }
-      const second = owners.get(at.name)!.find(person => person !== who) ?? who;
-      say(day, second, at.name, channel, `${channel}: en mi hoja figura ${current}.`);
+      say(day, owner(at), at.name, channel, `${channel}: pasa a ser ${moved} (antes ${current}).`, moved);
+      if (answered) {
+        say(later(next), third ?? owner(at), at.name, channel, third ?
+          `${channel}: ${moved} queda retirado, sin sustituto.` :
+          `${channel}: un tercero dice que ${moved} queda retirado, sin confirmar.`);
+      }
       return {state: 'vigente', values: [form], invalid: []};
     };
 
@@ -283,10 +293,12 @@ export function generate(config: Config): Notes {
   const asked = Array.from({length: 6}, () => core.project());
   type Spec = {type: Type; at: Project; attribute: string; key: Omit<Key, 'id'>};
   const specs: Spec[] = [];
+  const answered = shuffle([true, true, true, false, false, false], facts);
   shuffle([true, true, true, false, false, false], facts).forEach((falls, i) => {
     const at = asked[i];
     const attribute = core.attribute(at);
-    specs.push({type: falls ? 'dependiente' : 'sostenido', at, attribute, key: core.chain(at, attribute, falls)});
+    const key = core.chain(at, attribute, falls, answered[i]);
+    specs.push({type: falls ? 'dependiente' : 'sostenido', at, attribute, key});
   });
   // Which of them are written only under the previous name: half of the values in force asked for no_encuentra and
   // one unresolved pair. The controls never, so that they measure the judgment they are there for.
@@ -312,12 +324,12 @@ export function generate(config: Config): Notes {
   if (room() < 0) throw new Error(`entries must be at least ${entries - room()}`);
   const projects = [...asked];
   const count = Math.round(room() / (versions * 6 + 6));
-  let falls: boolean[] = [];
+  let kinds: [boolean, boolean][] = [];
   for (let i = 0; i < count && room() >= chainSize(versions) + renamed; i++) {
     const at = rest.project();
     projects.push(at);
-    if (!falls.length) falls = shuffle([true, false], filler);
-    rest.chain(at, rest.attribute(at), falls.pop()!);
+    if (!kinds.length) kinds = shuffle([[true, true], [true, false], [false, true], [false, false]], filler);
+    rest.chain(at, rest.attribute(at), ...kinds.pop()!);
   }
   let pile: Card[] = [];
   while (room() > 0) {
