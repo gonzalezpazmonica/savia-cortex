@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Proposed [preregistration](docs/research/notes-failure-preregistration.md) of when plain notes fail (2026-12-25; the operator authorised the design only): a generator of invented notes with seed and scoring by code in `research/prototypes/notas/`, with tests. No model was called, nothing was measured and `src/` is unchanged.
+- Proposed [preregistration](docs/research/notes-failure-preregistration.md) of when plain notes fail (2026-12-25; the operator authorised the design only): a generator of invented notes with seed and scoring by code in `research/prototypes/notas/`, with tests. No model was called, nothing was measured and `src/` is unchanged. After review, no date and no line count tells the answer apart, «retirado» counts in the doubt side as the document says, and the width of phase 1b is stated next to decision N2.
 - A write that failed after SQLite had already undone the transaction (a full disk) reported `cannot rollback - no transaction is active` instead of the cause. It reports the cause now. Test written failing first.
 - Measurement harnesses, test written failing first: a session that reported tokens and no money was counted as 0 USD; it is now charged the most a session may cost. In the trusted-memory measurement the cost did arrive, so no figure changes.
 - Trusted-memory measurement, after review: it now has its [receipt](docs/contracts/receipts/trust-memory-measurement.md) of grant and execution. The caps of the three permits used added up to more than what was approved (16 million tokens against 15, 27 USD against 25); the consumption stayed far below (4.35 million tokens, 7.42 USD). No figure or verdict changes.

@@ -209,3 +209,5 @@ Escribe las notas de las semillas 100 a 108 en los dos estilos y, fuera de la ca
 | N3 | ¿Permiso para el arnés y las fases 1a y 1, con tope de 8 M de tokens? | Sí; las siguientes se deciden con el coste medido |
 | N4 | ¿Qué modelo? | El mismo de la medida anterior, `claude-sonnet-5-5`, para que el coste sea comparable |
 | N5 | Si todo sale «no falla», ¿se prueba antes de cerrar con notas reales? Serían datos no inventados: otra decisión, con sus reglas de privacidad | Decidirlo entonces; no está en este plan |
+
+Sobre N2: en la fase 1b solo cuenta el 10 %, así que «no falla» es bastante más ancho que en la primera tanda. Un lado admite hasta 4 de 48, 9 de 96 o 19 de 192 fallos juntando las dos tandas, cuando la primera admite 0 de 24, 1 de 48 o 3 de 96.
