@@ -1,0 +1,604 @@
+{
+ "questions": [
+  {
+   "id": "r001",
+   "q": "precio del bono de la piscina municipal",
+   "reform": "coste abono baños natación verano",
+   "accept": [
+    "n079"
+   ]
+  },
+  {
+   "id": "r002",
+   "q": "cuándo viene el carpintero a medir",
+   "reform": "visita medidas armario empotrado fecha",
+   "accept": [
+    "n108"
+   ]
+  },
+  {
+   "id": "r003",
+   "q": "a nombre de quien esta el mantenimiento de la caldera del local",
+   "reform": "titular contrato calefacción asociación",
+   "accept": [
+    "n170"
+   ]
+  },
+  {
+   "id": "r004",
+   "q": "cuantos niños caben en la fiesta del rocódromo",
+   "reform": "máximo invitados cumpleaños Iria escalada",
+   "accept": [
+    "n010"
+   ]
+  },
+  {
+   "id": "r005",
+   "q": "en qué planta del aeropuerto dejamos el coche",
+   "reform": "plaza aparcamiento larga estancia número",
+   "accept": []
+  },
+  {
+   "id": "r006",
+   "q": "qué vecina tiene llaves nuestras?",
+   "reform": "persona edificio copia llave emergencias",
+   "accept": [
+    "n121"
+   ]
+  },
+  {
+   "id": "r007",
+   "q": "cuantos dias se queda la gata de mi hermana",
+   "reform": "estancia felino Celia junio duración",
+   "accept": [
+    "n087"
+   ]
+  },
+  {
+   "id": "r008",
+   "q": "cuanto cuesta la carga de leña",
+   "reform": "precio madera chimenea pueblo mil kilos",
+   "accept": [
+    "n080"
+   ]
+  },
+  {
+   "id": "r009",
+   "q": "fechas de la semana de esquí",
+   "reform": "nieve Jaca días febrero",
+   "accept": [
+    "n184"
+   ]
+  },
+  {
+   "id": "r010",
+   "q": "qué talla de ropa usa Celia",
+   "reform": "medida prendas hermana",
+   "accept": []
+  },
+  {
+   "id": "r011",
+   "q": "qué aparcamiento del aeropuerto sale mejor de precio",
+   "reform": "parking larga estancia barato",
+   "accept": [
+    "n139"
+   ]
+  },
+  {
+   "id": "r012",
+   "q": "qué modelo es la caldera de casa",
+   "reform": "marca referencia aparato calefacción vivienda",
+   "accept": []
+  },
+  {
+   "id": "r013",
+   "q": "con cuanta antelacion aviso para cambiar el seguro de vida",
+   "reform": "plazo preaviso aseguradora hipoteca",
+   "accept": [
+    "n109"
+   ]
+  },
+  {
+   "id": "r014",
+   "q": "a qué hora aterrizamos a la vuelta de Lisboa",
+   "reform": "horario vuelo regreso Portugal",
+   "accept": []
+  },
+  {
+   "id": "r015",
+   "q": "número de teléfono del conserje del apartamento",
+   "reform": "contacto Demetrio llamada",
+   "accept": []
+  },
+  {
+   "id": "r016",
+   "q": "qué le tienen que hacer a Mateo en las muelas",
+   "reform": "tratamiento dental niño clínica",
+   "accept": [
+    "n219"
+   ]
+  },
+  {
+   "id": "r017",
+   "q": "qué le pasaba al lavaplatos del apartamento",
+   "reform": "avería lavavajillas playa fuga",
+   "accept": [
+    "n180"
+   ]
+  },
+  {
+   "id": "r018",
+   "q": "en que numero hay que dejar la nevera",
+   "reform": "ajuste mando frigorífico hielo",
+   "accept": [
+    "n012"
+   ]
+  },
+  {
+   "id": "r019",
+   "q": "cada cuánto va la pipeta del gato",
+   "reform": "frecuencia antiparásitos felino",
+   "accept": [
+    "n112"
+   ]
+  },
+  {
+   "id": "r020",
+   "q": "qué día vacunan de la gripe a los abuelos sin cita",
+   "reform": "vacunación mayores día semana",
+   "accept": [
+    "n161"
+   ]
+  },
+  {
+   "id": "r021",
+   "q": "qué día empieza el carpintero a montar el armario",
+   "reform": "instalación mueble empotrado fecha inicio",
+   "accept": []
+  },
+  {
+   "id": "r022",
+   "q": "Las tuberías viejas las cubre el seguro de casa?",
+   "reform": "cobertura desgaste cañerías póliza hogar",
+   "accept": [
+    "n062"
+   ]
+  },
+  {
+   "id": "r023",
+   "q": "quien tiene el otro juego de llaves del apartamento",
+   "reform": "duplicado llaves playa persona",
+   "accept": [
+    "n088"
+   ]
+  },
+  {
+   "id": "r024",
+   "q": "cual es el automatico de la cocina",
+   "reform": "interruptor diferencial cocina posición cuadro eléctrico",
+   "accept": [
+    "n004"
+   ]
+  },
+  {
+   "id": "r025",
+   "q": "cuantas sillas hay prestadas a la parroquia",
+   "reform": "mobiliario cedido iglesia cantidad",
+   "accept": [
+    "n090"
+   ]
+  },
+  {
+   "id": "r026",
+   "q": "receta del bizcocho sin nueces para el niño",
+   "reform": "pastel apto alergia ingredientes horno",
+   "accept": [
+    "n013"
+   ]
+  },
+  {
+   "id": "r027",
+   "q": "el carnet de identidad de la abuela está en vigor?",
+   "reform": "DNI caducidad abuela renovación",
+   "accept": [
+    "n229"
+   ]
+  },
+  {
+   "id": "r028",
+   "q": "fecha límite para pedir las vacaciones",
+   "reform": "plazo solicitud descanso verano empleo",
+   "accept": [
+    "n171"
+   ]
+  },
+  {
+   "id": "r029",
+   "q": "proporción de azúcar para el membrillo",
+   "reform": "cantidad azúcar fruta dulce membrillo",
+   "accept": [
+    "n178"
+   ]
+  },
+  {
+   "id": "r030",
+   "q": "dónde compramos la lavadora?",
+   "reform": "tienda adquisición electrodoméstico lavar ropa",
+   "accept": [
+    "n111"
+   ]
+  },
+  {
+   "id": "r031",
+   "q": "cuanta franquicia tiene el seguro del coche",
+   "reform": "importe a cargo propio póliza automóvil",
+   "accept": [
+    "n188"
+   ]
+  },
+  {
+   "id": "r032",
+   "q": "a cuánta presión tiene que estar la caldera al rellenarla",
+   "reform": "valor bares recargar agua calefacción",
+   "accept": [
+    "n033"
+   ]
+  },
+  {
+   "id": "r033",
+   "q": "qué fruta le pone Amparo al gazpacho",
+   "reform": "ingrediente dulce sopa fría tomate",
+   "accept": [
+    "n230"
+   ]
+  },
+  {
+   "id": "r034",
+   "q": "en qué tienda vamos a comprar la bici de Leandro",
+   "reform": "comercio bicicleta regalo cumpleaños primo",
+   "accept": []
+  },
+  {
+   "id": "r035",
+   "q": "cuantas sesiones de fisio me quedan",
+   "reform": "bono fisioterapia espalda restantes",
+   "accept": [
+    "n002"
+   ]
+  },
+  {
+   "id": "r036",
+   "q": "quién nos puso el toldo de la terraza",
+   "reform": "instalador toldo exterior empresa",
+   "accept": [
+    "n168"
+   ]
+  },
+  {
+   "id": "r037",
+   "q": "cuánto cobra Celedonio por la visita",
+   "reform": "precio desplazamiento fontanero pueblo",
+   "accept": []
+  },
+  {
+   "id": "r038",
+   "q": "cuando hay que llamar para revisar la caldera de mis padres",
+   "reform": "mes solicitar mantenimiento gasoil padres",
+   "accept": [
+    "n193"
+   ]
+  },
+  {
+   "id": "r039",
+   "q": "que dias pasa consulta la pediatra",
+   "reform": "horario médico infantil doctora",
+   "accept": [
+    "n114"
+   ]
+  },
+  {
+   "id": "r040",
+   "q": "qué día tiene Iria clase de violín",
+   "reform": "extraescolar música horario",
+   "accept": [
+    "n207"
+   ]
+  },
+  {
+   "id": "r041",
+   "q": "cada cuando se prueba el botón de la abuela",
+   "reform": "comprobación medalla emergencia frecuencia",
+   "accept": [
+    "n156"
+   ]
+  },
+  {
+   "id": "r042",
+   "q": "quién trae el postre en nochebuena",
+   "reform": "reparto cena Navidad dulce encargado",
+   "accept": [
+    "n022"
+   ]
+  },
+  {
+   "id": "r043",
+   "q": "quién nos deja las carpas",
+   "reform": "préstamo toldos peña fiestas",
+   "accept": [
+    "n030"
+   ]
+  },
+  {
+   "id": "r044",
+   "q": "por qué tiene que volver Miso al veterinario",
+   "reform": "control gato órgano revisión",
+   "accept": [
+    "n216"
+   ]
+  },
+  {
+   "id": "r045",
+   "q": "que le damos a Canela para las articulaciones",
+   "reform": "medicación perro padres dolor huesos",
+   "accept": [
+    "n152"
+   ]
+  },
+  {
+   "id": "r046",
+   "q": "plazo para pedir la subvención de las fiestas",
+   "reform": "fecha límite ayuda municipal solicitud",
+   "accept": [
+    "n202"
+   ]
+  },
+  {
+   "id": "r047",
+   "q": "hasta cuándo hay plazo para la autorización de la granja",
+   "reform": "fecha límite permiso excursión escolar",
+   "accept": [
+    "n120"
+   ]
+  },
+  {
+   "id": "r048",
+   "q": "qué le tienen que cambiar a la moto en el taller",
+   "reform": "reparación pendiente motocicleta pieza pedida",
+   "accept": [
+    "n185"
+   ]
+  },
+  {
+   "id": "r049",
+   "q": "a nombre de quién está el recibo de la contribución del pueblo",
+   "reform": "titular IBI casa rural",
+   "accept": [
+    "n199"
+   ]
+  },
+  {
+   "id": "r050",
+   "q": "a qué hora es la revisión de vista de mamá",
+   "reform": "horario cita oculista madre hospital",
+   "accept": []
+  },
+  {
+   "id": "r051",
+   "q": "cuánto es la cuota anual del huerto",
+   "reform": "precio parcela municipal pago enero",
+   "accept": []
+  },
+  {
+   "id": "r052",
+   "q": "qué veterinaria atiende a Pimienta",
+   "reform": "clínica gata Celia",
+   "accept": []
+  },
+  {
+   "id": "r053",
+   "q": "cuánto cuesta el taller de yoga",
+   "reform": "precio clases Aitana mensualidad",
+   "accept": []
+  },
+  {
+   "id": "r054",
+   "q": "cuantos días hay que curar el membrillo antes de comerlo",
+   "reform": "reposo dulce membrillo secado tiempo",
+   "accept": []
+  },
+  {
+   "id": "r055",
+   "q": "llave del agua en la casa del pueblo",
+   "reform": "corte suministro agua vivienda rural ubicación",
+   "accept": [
+    "n106"
+   ]
+  },
+  {
+   "id": "r056",
+   "q": "combinación del candado de la bici, cual era la pista",
+   "reform": "código cerradura bicicleta recordatorio",
+   "accept": [
+    "n174"
+   ]
+  },
+  {
+   "id": "r057",
+   "q": "quien tiene la tienda de campaña",
+   "reform": "carpa camping prestada persona",
+   "accept": [
+    "n157"
+   ]
+  },
+  {
+   "id": "r058",
+   "q": "cada cuanto ve a papá el cardiólogo",
+   "reform": "frecuencia revisiones corazón padre",
+   "accept": [
+    "n091"
+   ]
+  },
+  {
+   "id": "r059",
+   "q": "qué papeles guardo para hacienda",
+   "reform": "documentos declaración impuestos deducciones",
+   "accept": [
+    "n176"
+   ]
+  },
+  {
+   "id": "r060",
+   "q": "cuando es la reunion con la profe de Iria",
+   "reform": "tutoría colegio hija fecha",
+   "accept": [
+    "n064"
+   ]
+  },
+  {
+   "id": "r061",
+   "q": "a que hora riega el goteo del huerto",
+   "reform": "programación riego automático minutos",
+   "accept": [
+    "n102"
+   ]
+  },
+  {
+   "id": "r062",
+   "q": "cuánto pagamos de IBI por la casa",
+   "reform": "importe recibo contribución vivienda",
+   "accept": []
+  },
+  {
+   "id": "r063",
+   "q": "cuanta garantia tiene la nevera de casa",
+   "reform": "cobertura frigorífico años factura",
+   "accept": []
+  },
+  {
+   "id": "r064",
+   "q": "en qué clínica pasa consulta el cardiólogo de papá",
+   "reform": "lugar cita corazón padre centro médico",
+   "accept": []
+  },
+  {
+   "id": "r065",
+   "q": "cuánto cuesta la revisión de la caldera del local",
+   "reform": "precio mantenimiento calefacción sede asociación",
+   "accept": []
+  },
+  {
+   "id": "r066",
+   "q": "a cuantos grados tenemos la calefacción los findes",
+   "reform": "temperatura programada sábado domingo salón",
+   "accept": [
+    "n227"
+   ]
+  },
+  {
+   "id": "r067",
+   "q": "con cuántos kilómetros le cambiaron el aceite al coche",
+   "reform": "kilometraje última revisión mecánica",
+   "accept": [
+    "n032"
+   ]
+  },
+  {
+   "id": "r068",
+   "q": "donde llevo las pilas gastadas y la pintura que sobra",
+   "reform": "reciclaje residuos desechar horario",
+   "accept": [
+    "n018"
+   ]
+  },
+  {
+   "id": "r069",
+   "q": "cómo se limpian los filtros del aspirador",
+   "reform": "lavado secado filtro aspiradora inalámbrica",
+   "accept": [
+    "n210"
+   ]
+  },
+  {
+   "id": "r070",
+   "q": "a quién le mando las fotos para la web",
+   "reform": "responsable actualizar página asociación",
+   "accept": [
+    "n078"
+   ]
+  },
+  {
+   "id": "r071",
+   "q": "quiero parar la cuota del gimnasio en verano, cómo era?",
+   "reform": "congelar mensualidad gym agosto aviso",
+   "accept": [
+    "n085"
+   ]
+  },
+  {
+   "id": "r072",
+   "q": "que regalo podemos hacerle a mamá",
+   "reform": "obsequio madre necesita idea",
+   "accept": [
+    "n191"
+   ]
+  },
+  {
+   "id": "r073",
+   "q": "cuantas horas se dejan las fabes en agua",
+   "reform": "tiempo remojo alubias fabada",
+   "accept": [
+    "n005"
+   ]
+  },
+  {
+   "id": "r074",
+   "q": "quién es el presidente de la asociación",
+   "reform": "nombre presidencia junta directiva",
+   "accept": []
+  },
+  {
+   "id": "r075",
+   "q": "cuando hay que pasar la itv de la moto de mi hermana",
+   "reform": "inspección motocicleta Celia fecha",
+   "accept": []
+  },
+  {
+   "id": "r076",
+   "q": "a qué horas es más barata la electricidad",
+   "reform": "tarifa tramos económicos luz",
+   "accept": [
+    "n029"
+   ]
+  },
+  {
+   "id": "r077",
+   "q": "con cuánta antelación se convoca la asamblea de socios",
+   "reform": "plazo envío convocatoria reunión general",
+   "accept": [
+    "n127"
+   ]
+  },
+  {
+   "id": "r078",
+   "q": "cuánto cuestan las clases de violín",
+   "reform": "precio mensual música Iria profesora",
+   "accept": []
+  },
+  {
+   "id": "r079",
+   "q": "cuándo llevo a mi madre al oculista",
+   "reform": "revisión ojos mamá hospital fecha",
+   "accept": [
+    "n107"
+   ]
+  },
+  {
+   "id": "r080",
+   "q": "medidas del cristal roto de la galería",
+   "reform": "dimensiones vidrio rajado ventana",
+   "accept": [
+    "n044"
+   ]
+  }
+ ]
+}

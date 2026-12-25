@@ -1,0 +1,604 @@
+{
+ "questions": [
+  {
+   "id": "d001",
+   "q": "cuanto adelantamos por la casa de Asturias",
+   "reform": "señal pagada alojamiento rural verano",
+   "accept": [
+    "n153"
+   ]
+  },
+  {
+   "id": "d002",
+   "q": "a qué hora es la limpieza dental de Mateo",
+   "reform": "cita higienista niño horario",
+   "accept": []
+  },
+  {
+   "id": "d003",
+   "q": "cuantos litros entran en el deposito de gasoil de mis padres",
+   "reform": "capacidad tanque combustible calefacción casa padres",
+   "accept": [
+    "n041"
+   ]
+  },
+  {
+   "id": "d004",
+   "q": "teléfono de la electricista",
+   "reform": "número contacto Nuria instalaciones eléctricas",
+   "accept": []
+  },
+  {
+   "id": "d005",
+   "q": "fianza por alquilar el local",
+   "reform": "depósito reserva sala cumpleaños socios",
+   "accept": [
+    "n125"
+   ]
+  },
+  {
+   "id": "d006",
+   "q": "proporciones de la bechamel de las croquetas",
+   "reform": "cantidades harina leche mantequilla masa abuela",
+   "accept": [
+    "n047"
+   ]
+  },
+  {
+   "id": "d007",
+   "q": "qué cartuchos usa la impresora",
+   "reform": "tinta recambio modelo número",
+   "accept": [
+    "n212"
+   ]
+  },
+  {
+   "id": "d008",
+   "q": "cuánto pagan ahora las familias por ser socias",
+   "reform": "precio cuota anual familiar asociación",
+   "accept": [
+    "n234"
+   ]
+  },
+  {
+   "id": "d009",
+   "q": "qué día tengo que pedir los boquerones",
+   "reform": "encargo pescado mercado antelación",
+   "accept": [
+    "n014"
+   ]
+  },
+  {
+   "id": "d010",
+   "q": "donde dejé la copia de la llave del coche",
+   "reform": "duplicado mando vehículo ubicación",
+   "accept": [
+    "n037"
+   ]
+  },
+  {
+   "id": "d011",
+   "q": "cerrajeros que nos abrieron la puerta, cuánto fue?",
+   "reform": "precio apertura puerta urgencia quedarse fuera",
+   "accept": [
+    "n045"
+   ]
+  },
+  {
+   "id": "d012",
+   "q": "Amparo, ¿a qué medicamento tiene alergia?",
+   "reform": "fármaco prohibido suegra reacción",
+   "accept": [
+    "n077"
+   ]
+  },
+  {
+   "id": "d013",
+   "q": "recarga del movil del abuelo, cuánto era",
+   "reform": "saldo teléfono prepago abuelo importe mensual",
+   "accept": [
+    "n086"
+   ]
+  },
+  {
+   "id": "d014",
+   "q": "quién nos revisa la caldera y en qué mes?",
+   "reform": "técnico mantenimiento anual calefacción casa empresa fecha",
+   "accept": [
+    "n226"
+   ]
+  },
+  {
+   "id": "d015",
+   "q": "cuánto arroz hace falta para la paella grande",
+   "reform": "kilos cantidad comensales paella asociación",
+   "accept": [
+    "n074"
+   ]
+  },
+  {
+   "id": "d016",
+   "q": "matrícula de la furgoneta de Andrés",
+   "reform": "placa numeración vehículo Andrés",
+   "accept": []
+  },
+  {
+   "id": "d017",
+   "q": "medida de los neumáticos",
+   "reform": "tamaño ruedas coche",
+   "accept": [
+    "n038"
+   ]
+  },
+  {
+   "id": "d018",
+   "q": "a que hora toma mi padre lo del colesterol",
+   "reform": "momento medicación colesterol padre",
+   "accept": [
+    "n164"
+   ]
+  },
+  {
+   "id": "d019",
+   "q": "a que hora sale el avión a Lisboa",
+   "reform": "horario vuelo ida Portugal",
+   "accept": [
+    "n051"
+   ]
+  },
+  {
+   "id": "d020",
+   "q": "cuándo se junta la directiva",
+   "reform": "reunión junta asociación día hora",
+   "accept": [
+    "n100"
+   ]
+  },
+  {
+   "id": "d021",
+   "q": "a qué almazara llevamos las aceitunas",
+   "reform": "molino aceite olivas pueblo",
+   "accept": [
+    "n060"
+   ]
+  },
+  {
+   "id": "d022",
+   "q": "cuanto cobra el gestor de la asociacion",
+   "reform": "honorarios asesor cuentas asociación",
+   "accept": [
+    "n154"
+   ]
+  },
+  {
+   "id": "d023",
+   "q": "qué día nos cobran la hipoteca",
+   "reform": "fecha cargo cuota préstamo vivienda mensual",
+   "accept": [
+    "n166"
+   ]
+  },
+  {
+   "id": "d024",
+   "q": "quien instalo el aire del salon",
+   "reform": "empresa instalación climatización sala de estar",
+   "accept": [
+    "n036"
+   ]
+  },
+  {
+   "id": "d025",
+   "q": "que pila lleva el mando del garage",
+   "reform": "batería control remoto puerta aparcamiento modelo",
+   "accept": [
+    "n023"
+   ]
+  },
+  {
+   "id": "d026",
+   "q": "hay algo pendiente con el microchip de Canela?",
+   "reform": "identificación perro padres datos desactualizados",
+   "accept": [
+    "n221"
+   ]
+  },
+  {
+   "id": "d027",
+   "q": "cuánto cuesta el vuelo a Lisboa",
+   "reform": "precio billetes avión Portugal",
+   "accept": []
+  },
+  {
+   "id": "d028",
+   "q": "la lavadora no desagua, qué hago?",
+   "reform": "lavadora atascada sin evacuar agua solución limpieza",
+   "accept": [
+    "n134"
+   ]
+  },
+  {
+   "id": "d029",
+   "q": "cuántos años de casados cumplen mis padres",
+   "reform": "aniversario boda padres número",
+   "accept": [
+    "n115"
+   ]
+  },
+  {
+   "id": "d030",
+   "q": "comida de la perra, cual era",
+   "reform": "alimento Trufa marca tipo saco",
+   "accept": [
+    "n235"
+   ]
+  },
+  {
+   "id": "d031",
+   "q": "numero de nuestra parcela del huerto",
+   "reform": "huerta municipal asignada cifra",
+   "accept": [
+    "n232"
+   ]
+  },
+  {
+   "id": "d032",
+   "q": "precio de los carteles",
+   "reform": "coste impresión pósters imprenta copias",
+   "accept": [
+    "n028"
+   ]
+  },
+  {
+   "id": "d033",
+   "q": "cuánto pesa Trufa",
+   "reform": "peso perra kilos",
+   "accept": []
+  },
+  {
+   "id": "d034",
+   "q": "cuántos socios tiene la asociación ahora",
+   "reform": "número total miembros inscritos",
+   "accept": []
+  },
+  {
+   "id": "d035",
+   "q": "Qué le pasaba a la caldera cuando daba el E4",
+   "reform": "avería código E4 pieza sustituida",
+   "accept": [
+    "n053"
+   ]
+  },
+  {
+   "id": "d036",
+   "q": "a quién le dejé el taladro?",
+   "reform": "herramienta prestada perforadora persona",
+   "accept": [
+    "n147"
+   ]
+  },
+  {
+   "id": "d037",
+   "q": "nos cubren un robo en el apartamento si está vacío mucho tiempo?",
+   "reform": "cobertura hurto vivienda costa deshabitada plazo",
+   "accept": [
+    "n027"
+   ]
+  },
+  {
+   "id": "d038",
+   "q": "alergias de Mateo",
+   "reform": "intolerancia niño alimentos peligrosos",
+   "accept": [
+    "n223"
+   ]
+  },
+  {
+   "id": "d039",
+   "q": "El seguro de la asociación entra en las excursiones?",
+   "reform": "responsabilidad civil cobertura salidas fuera del local",
+   "accept": [
+    "n103"
+   ]
+  },
+  {
+   "id": "d040",
+   "q": "cuanto cobra Yanet por hora",
+   "reform": "sueldo cuidadora abuela precio",
+   "accept": []
+  },
+  {
+   "id": "d041",
+   "q": "quien revisa los extintores",
+   "reform": "empresa mantenimiento contra incendios local",
+   "accept": [
+    "n001"
+   ]
+  },
+  {
+   "id": "d042",
+   "q": "a cuántos grados va la tarta de queso",
+   "reform": "temperatura tiempo horneado pastel queso",
+   "accept": [
+    "n026"
+   ]
+  },
+  {
+   "id": "d043",
+   "q": "De dónde sale el autobús de la excursión?",
+   "reform": "punto salida autocar Segovia",
+   "accept": [
+    "n024"
+   ]
+  },
+  {
+   "id": "d044",
+   "q": "cuando le sacan sangre a papa",
+   "reform": "fecha analítica padre ayunas",
+   "accept": [
+    "n069"
+   ]
+  },
+  {
+   "id": "d045",
+   "q": "cuánto costó la última reparación de la caldera de mis padres",
+   "reform": "importe arreglo calefacción gasoil padres factura",
+   "accept": []
+  },
+  {
+   "id": "d046",
+   "q": "si me coincide la guardia con el viaje, con quién la cambio?",
+   "reform": "compañero sustituir turno trabajo",
+   "accept": [
+    "n061"
+   ]
+  },
+  {
+   "id": "d047",
+   "q": "A qué temperatura hago los bizcochos en nuestro horno",
+   "reform": "grados reales repostería horno casa calienta demasiado",
+   "accept": [
+    "n162"
+   ]
+  },
+  {
+   "id": "d048",
+   "q": "cuánto va a costar cambiar los frenos de la bici de Iria",
+   "reform": "precio reparación pastillas bicicleta niña",
+   "accept": []
+  },
+  {
+   "id": "d049",
+   "q": "qué pilas gasta el aparato del oído de la abuela",
+   "reform": "número batería audífono compra",
+   "accept": [
+    "n072"
+   ]
+  },
+  {
+   "id": "d050",
+   "q": "a qué hora es la asamblea general",
+   "reform": "horario reunión anual socios marzo",
+   "accept": []
+  },
+  {
+   "id": "d051",
+   "q": "no encuentro la llave de repuesto del buzón",
+   "reform": "copia llave correo dónde guardada",
+   "accept": [
+    "n066"
+   ]
+  },
+  {
+   "id": "d052",
+   "q": "quién pinta la fachada del local",
+   "reform": "pintor exterior sede asociación contratado",
+   "accept": []
+  },
+  {
+   "id": "d053",
+   "q": "cuándo cumple años Andrés",
+   "reform": "fecha nacimiento Andrés",
+   "accept": []
+  },
+  {
+   "id": "d054",
+   "q": "color del cuarto de Iria",
+   "reform": "tono pintura dormitorio niña",
+   "accept": [
+    "n034"
+   ]
+  },
+  {
+   "id": "d055",
+   "q": "qué dosis de antihistamínico le toca a Mateo",
+   "reform": "cantidad medicamento alergia niño mililitros",
+   "accept": []
+  },
+  {
+   "id": "d056",
+   "q": "Dónde se cierra el agua en el piso de la playa?",
+   "reform": "llave paso apartamento costa ubicación",
+   "accept": [
+    "n116"
+   ]
+  },
+  {
+   "id": "d057",
+   "q": "cuanto pagamos al año por el seguro del coche",
+   "reform": "prima anual póliza automóvil importe",
+   "accept": []
+  },
+  {
+   "id": "d058",
+   "q": "cuántos huevos lleva la tarta de queso de Celia",
+   "reform": "ingredientes cantidad huevos pastel queso",
+   "accept": []
+  },
+  {
+   "id": "d059",
+   "q": "teléfono del fontanero",
+   "reform": "número contacto reparar tuberías profesional habitual",
+   "accept": [
+    "n093"
+   ]
+  },
+  {
+   "id": "d060",
+   "q": "qué quería Celia para su cumpleaños",
+   "reform": "regalo deseado hermana aniversario nacimiento",
+   "accept": [
+    "n015"
+   ]
+  },
+  {
+   "id": "d061",
+   "q": "Dónde hay que pedir el roscón",
+   "reform": "encargo dulce Reyes panadería",
+   "accept": [
+    "n218"
+   ]
+  },
+  {
+   "id": "d062",
+   "q": "cuánto nos pedía el pintor por pintar",
+   "reform": "presupuesto pintura salón pasillo precio",
+   "accept": [
+    "n224"
+   ]
+  },
+  {
+   "id": "d063",
+   "q": "hasta cuando pagamos los braquets de Iria",
+   "reform": "cuota aparato dental fin pagos",
+   "accept": [
+    "n095"
+   ]
+  },
+  {
+   "id": "d064",
+   "q": "número de póliza del seguro del hogar",
+   "reform": "referencia contrato aseguradora vivienda casa",
+   "accept": []
+  },
+  {
+   "id": "d065",
+   "q": "antes de que dia tengo que dar de baja la plataforma de peliculas",
+   "reform": "cancelar suscripción cine periodo gratuito fecha límite",
+   "accept": [
+    "n205"
+   ]
+  },
+  {
+   "id": "d066",
+   "q": "A qué hora va Iria al dentista",
+   "reform": "cita ortodoncia hija horario enero",
+   "accept": [
+    "n094"
+   ]
+  },
+  {
+   "id": "d067",
+   "q": "caducidad del pasaporte de la niña",
+   "reform": "vencimiento documento viaje Iria",
+   "accept": [
+    "n209"
+   ]
+  },
+  {
+   "id": "d068",
+   "q": "ideas de regalo para Amparo",
+   "reform": "obsequio suegra gustos flores",
+   "accept": [
+    "n173"
+   ]
+  },
+  {
+   "id": "d069",
+   "q": "presupuesto arreglo del centrifugado de la lavadora de mamá",
+   "reform": "coste reparación ruido lavadora madre",
+   "accept": [
+    "n197"
+   ]
+  },
+  {
+   "id": "d070",
+   "q": "que numero de zapato usa el niño",
+   "reform": "talla pie Mateo calzado",
+   "accept": [
+    "n049"
+   ]
+  },
+  {
+   "id": "d071",
+   "q": "¿Qué comida le sienta mal al gato?",
+   "reform": "felino vomita alimento húmedo sabor",
+   "accept": [
+    "n151"
+   ]
+  },
+  {
+   "id": "d072",
+   "q": "cuándo me caduca la itv del coche",
+   "reform": "inspección técnica vehículo fecha vencimiento turismo",
+   "accept": [
+    "n020"
+   ]
+  },
+  {
+   "id": "d073",
+   "q": "en qué hotel se quedan mis padres en Benidorm",
+   "reform": "alojamiento nombre viaje mayores padres",
+   "accept": []
+  },
+  {
+   "id": "d074",
+   "q": "dónde está la llave del garaje del pueblo",
+   "reform": "ubicación llave cochera casa rural",
+   "accept": []
+  },
+  {
+   "id": "d075",
+   "q": "¿Con quién tenemos asegurada la moto?",
+   "reform": "compañía aseguradora motocicleta póliza terceros",
+   "accept": [
+    "n019"
+   ]
+  },
+  {
+   "id": "d076",
+   "q": "quien me debe dinero de la leña",
+   "reform": "deuda pendiente madera cantidad persona",
+   "accept": [
+    "n165"
+   ]
+  },
+  {
+   "id": "d077",
+   "q": "de qué marca es la lavadora nueva",
+   "reform": "fabricante modelo lavadora recién comprada",
+   "accept": []
+  },
+  {
+   "id": "d078",
+   "q": "Cuánto tenemos que pagar por el tejado",
+   "reform": "derrama cubierta vivienda plazos importe",
+   "accept": [
+    "n076"
+   ]
+  },
+  {
+   "id": "d079",
+   "q": "cuánto pagamos al mes por internet en el local",
+   "reform": "coste mensual conexión fibra sede asociación",
+   "accept": []
+  },
+  {
+   "id": "d080",
+   "q": "cuánto le pagamos a Nico por sacar a la perra",
+   "reform": "precio paseos perro hijo vecina",
+   "accept": [
+    "n130"
+   ]
+  }
+ ]
+}

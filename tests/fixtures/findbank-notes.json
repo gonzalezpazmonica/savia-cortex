@@ -1,0 +1,944 @@
+{
+ "notes": [
+  {
+   "id": "n001",
+   "text": "Los extintores del local los revisa Prevenfuego cada noviembre. Hay dos: entrada y cocina."
+  },
+  {
+   "id": "n002",
+   "text": "La fisio para la espalda es Carlota, en la calle del Molino. Bono de cinco sesiones, me quedan dos."
+  },
+  {
+   "id": "n003",
+   "text": "Copia de seguridad de las fotos familiares: disco negro del despacho, hacerla cada trimestre."
+  },
+  {
+   "id": "n004",
+   "text": "El cuadro eléctrico está detrás de la puerta de la entrada. El tercer interruptor por la izquierda es el de la cocina."
+  },
+  {
+   "id": "n005",
+   "text": "Fabada como la hace papá: fabes en remojo doce horas y no remover, solo mover la cazuela."
+  },
+  {
+   "id": "n006",
+   "text": "El caldo de cocido de mamá lleva un hueso de jamón y puerro; la sal, al final."
+  },
+  {
+   "id": "n007",
+   "text": "El recibo del IBI de casa llega en octubre y lo tengo fraccionado en dos pagos."
+  },
+  {
+   "id": "n008",
+   "text": "En casa de mis padres, los geranios del balcón piden agua a diario en verano."
+  },
+  {
+   "id": "n009",
+   "text": "El tutor de Mateo se llama Álvaro. Atiende familias los miércoles a mediodía."
+  },
+  {
+   "id": "n010",
+   "text": "Para el cumple de Iria en mayo: reservar el rocódromo, máximo doce críos."
+  },
+  {
+   "id": "n011",
+   "text": "El campamento urbano de julio se reserva en mayo en el polideportivo. Para hermanos hay descuento."
+  },
+  {
+   "id": "n012",
+   "text": "La nevera de casa hace hielo en el fondo si se deja el mando en 5. Dejarlo en 3."
+  },
+  {
+   "id": "n013",
+   "text": "Bizcocho de yogur sin frutos secos para Mateo: tres huevos, un yogur de limón, 35 minutos."
+  },
+  {
+   "id": "n014",
+   "text": "En el mercado, la pescadera Loli guarda boquerones los viernes si se los pides el miércoles."
+  },
+  {
+   "id": "n015",
+   "text": "El cumpleaños de Celia es el 12 de marzo. Quiere un curso de cerámica."
+  },
+  {
+   "id": "n016",
+   "text": "Las escrituras, el libro de familia y los pasaportes están en el archivador gris del despacho."
+  },
+  {
+   "id": "n017",
+   "text": "La peluquera Sagrario peina a la abuela en casa los sábados alternos."
+  },
+  {
+   "id": "n018",
+   "text": "El punto limpio abre sábados por la mañana. Llevar la pintura sobrante y las pilas."
+  },
+  {
+   "id": "n019",
+   "text": "Seguro de la moto: a terceros, con Aseguradora Brisa. Renovación en septiembre, unos 140 euros al año."
+  },
+  {
+   "id": "n020",
+   "text": "La ITV del coche caduca el 18 de abril. Pedir cita en la estación del polígono, que hay menos cola."
+  },
+  {
+   "id": "n021",
+   "text": "Mateo quiere fiesta de dinosaurios en el parque el primer sábado de junio. Si llueve, en el local de la asociación."
+  },
+  {
+   "id": "n022",
+   "text": "Para Nochebuena yo llevo el cordero y Celia el postre. Amparo se encarga de los entrantes."
+  },
+  {
+   "id": "n023",
+   "text": "El mando del garaje usa pila CR2032. Para programar uno nuevo hay que pedirlo al administrador de la finca."
+  },
+  {
+   "id": "n024",
+   "text": "Excursión de la asociación a Segovia el 21 de mayo. Autocares Lozano, salida a las 8:30 desde la fuente."
+  },
+  {
+   "id": "n025",
+   "text": "Las maletas grandes están en el altillo del cuarto de Mateo."
+  },
+  {
+   "id": "n026",
+   "text": "Tarta de queso de Celia: horno fuerte, 220 grados, media hora, y que tiemble en el centro."
+  },
+  {
+   "id": "n027",
+   "text": "Seguro del apartamento de la playa con Brisa, se paga en mayo. No cubre robo si está más de 60 días vacío."
+  },
+  {
+   "id": "n028",
+   "text": "Los carteles los imprime Gráficas Duero: 100 copias en A3 por 45 euros, tardan cuatro días."
+  },
+  {
+   "id": "n029",
+   "text": "La tarifa de la luz tiene horas baratas de medianoche a ocho y los fines de semana enteros."
+  },
+  {
+   "id": "n030",
+   "text": "Las carpas para las fiestas las presta la peña El Cántaro si se piden en mayo."
+  },
+  {
+   "id": "n031",
+   "text": "El color de la pared del salón es blanco roto, código 0502-Y. Queda medio bote en el trastero."
+  },
+  {
+   "id": "n032",
+   "text": "El coche va al taller Hermanos Quiroga. En la última revisión cambiaron aceite y filtros con 84.000 kilómetros."
+  },
+  {
+   "id": "n033",
+   "text": "Si la caldera de casa marca menos de 1 bar, abrir la llave azul de debajo hasta llegar a 1,4 y cerrarla bien."
+  },
+  {
+   "id": "n034",
+   "text": "La habitación de Iria está pintada de verde salvia mate. Comprar el mismo en la droguería Lucas."
+  },
+  {
+   "id": "n035",
+   "text": "La garantía de la televisión está grapada al ticket, dentro del cajón del mueble del salón."
+  },
+  {
+   "id": "n036",
+   "text": "El aire acondicionado del salón lo instaló Climasol en junio de 2024. Limpiar filtros antes del verano."
+  },
+  {
+   "id": "n037",
+   "text": "La segunda llave del coche está en la caja de lata del armario del pasillo. Le falta cambiar la pila."
+  },
+  {
+   "id": "n038",
+   "text": "Las ruedas del coche son 195/65 R15. Las delanteras se cambiaron en verano."
+  },
+  {
+   "id": "n039",
+   "text": "Dejé a Celia el libro de recetas vascas, el que está dedicado."
+  },
+  {
+   "id": "n040",
+   "text": "La tarjeta del aparcamiento del trabajo se recarga en la máquina de la planta menos uno."
+  },
+  {
+   "id": "n041",
+   "text": "Depósito de gasoil de casa de mis padres: caben 1.000 litros. Pedir cuando la varilla marque un cuarto."
+  },
+  {
+   "id": "n042",
+   "text": "La moto tiene que pasar la ITV en julio. Antes revisar el intermitente trasero que falla."
+  },
+  {
+   "id": "n043",
+   "text": "A Canela la bañan y cortan el pelo en Guau Estilo, unos 28 euros. Pedir hora con una semana."
+  },
+  {
+   "id": "n044",
+   "text": "Cristalería Puente tiene que cambiar el vidrio rajado de la galería. Medidas: 62 por 118 centímetros."
+  },
+  {
+   "id": "n045",
+   "text": "Cerrajero que abrió cuando nos quedamos fuera: Llaves Ortiz, 24 horas. Nos cobró 75 euros."
+  },
+  {
+   "id": "n046",
+   "text": "El horno de leña del pueblo tarda casi dos horas en coger temperatura. Usar encina, nunca pino."
+  },
+  {
+   "id": "n047",
+   "text": "Croquetas de la abuela: 100 gramos de mantequilla, 100 de harina y un litro de leche. La masa reposa toda la noche."
+  },
+  {
+   "id": "n048",
+   "text": "El administrador de la finca es Gestiones Robledo. Las averías del portal se avisan por correo, no por teléfono."
+  },
+  {
+   "id": "n049",
+   "text": "Mateo ya calza un 30 y la ropa la pide de 7-8 años."
+  },
+  {
+   "id": "n050",
+   "text": "Wifi del local: red AsocVecinos, la contraseña la tiene apuntada Rosaura y se cambia cada enero."
+  },
+  {
+   "id": "n051",
+   "text": "Viaje a Lisboa del 4 al 8 de abril. Vuelo de ida a las 7:15 y hotel cerca de la plaza del Rossio, con desayuno."
+  },
+  {
+   "id": "n052",
+   "text": "El nicho de los abuelos en el pueblo tiene la concesión hasta 2031; el recibo lo paga Benita y se lo abonamos."
+  },
+  {
+   "id": "n053",
+   "text": "El error E4 en la caldera de casa fue el sensor de humos. Fermín lo cambió en enero y quedó en garantía un año."
+  },
+  {
+   "id": "n054",
+   "text": "Mis padres van a Benidorm con el programa de mayores del 3 al 12 de noviembre. Les regamos las plantas."
+  },
+  {
+   "id": "n055",
+   "text": "Secadora: vaciar el depósito después de cada uso y limpiar el condensador el primer domingo de mes."
+  },
+  {
+   "id": "n056",
+   "text": "El afinador del piano del local viene una vez al año, en septiembre. Se llama Ezequiel."
+  },
+  {
+   "id": "n057",
+   "text": "El chándal del colegio se compra en Deportes Arana; los lunes y jueves toca educación física."
+  },
+  {
+   "id": "n058",
+   "text": "Para podar la higuera del pueblo, Tomasa recomienda a su sobrino Iker. Mejor en febrero."
+  },
+  {
+   "id": "n059",
+   "text": "Idea para papá: un comedero de pájaros y unos prismáticos ligeros."
+  },
+  {
+   "id": "n060",
+   "text": "Las aceitunas del pueblo se recogen a primeros de diciembre y se llevan a la almazara de Villarejo."
+  },
+  {
+   "id": "n061",
+   "text": "Me toca guardia la segunda semana de cada trimestre. Cambiarla con Hernán si coincide con el viaje."
+  },
+  {
+   "id": "n062",
+   "text": "El seguro del hogar de casa lo lleva la corredora Pilar Montes. Cubre daños por agua, pero no el desgaste de tuberías."
+  },
+  {
+   "id": "n063",
+   "text": "Lentejas de casa: un chorrito de vinagre al final y el chorizo se echa a media cocción."
+  },
+  {
+   "id": "n064",
+   "text": "Reunión con la tutora de Iria, Begoña, el 17 de enero a las 16:00, para hablar de matemáticas."
+  },
+  {
+   "id": "n065",
+   "text": "Carnicería Rubén prepara el cordero deshuesado con tres días de aviso."
+  },
+  {
+   "id": "n066",
+   "text": "Llave de repuesto del buzón: dentro de la taza azul de la estantería de la entrada."
+  },
+  {
+   "id": "n067",
+   "text": "La comunidad del apartamento cobra 55 euros al mes y la piscina abre del 15 de junio al 15 de septiembre."
+  },
+  {
+   "id": "n068",
+   "text": "Mi bicicleta está registrada con el número de cuadro en la carpeta verde, por si la roban."
+  },
+  {
+   "id": "n069",
+   "text": "Análisis de sangre de papá: 22 de enero, en ayunas. El resultado lo ve el doctor Quintana."
+  },
+  {
+   "id": "n070",
+   "text": "En el congelador del trastero hay croquetas de la abuela y dos raciones de fabada, congeladas el 10 de diciembre."
+  },
+  {
+   "id": "n071",
+   "text": "El comedor del cole se da de baja antes del día 25 para que no cobren el mes siguiente."
+  },
+  {
+   "id": "n072",
+   "text": "El audífono de la abuela lleva pilas del número 312. Comprarlas en la farmacia de la plaza."
+  },
+  {
+   "id": "n073",
+   "text": "La monstera del salón se riega cada diez días y el ficus cada semana, sin encharcar."
+  },
+  {
+   "id": "n074",
+   "text": "Paella del local para 30 personas: tres kilos de arroz y diez litros de caldo. La paellera grande la trae Eusebio."
+  },
+  {
+   "id": "n075",
+   "text": "El seguro de responsabilidad de Trufa va incluido en el del hogar. Para viajar pedir el certificado a Pilar."
+  },
+  {
+   "id": "n076",
+   "text": "La derrama del tejado son 320 euros por vivienda, en cuatro plazos desde marzo."
+  },
+  {
+   "id": "n077",
+   "text": "Mi suegra Amparo es alérgica a la penicilina. Que conste si hay que acompañarla a urgencias."
+  },
+  {
+   "id": "n078",
+   "text": "La página de la asociación la actualiza Noelia. Mandarle las fotos antes del viernes."
+  },
+  {
+   "id": "n079",
+   "text": "La piscina municipal da el bono de 20 baños por 45 euros. El de los niños se saca con el libro de familia."
+  },
+  {
+   "id": "n080",
+   "text": "La leña para el pueblo la trae Fulgencio, carga de mil kilos, 160 euros. Descarga en el corral."
+  },
+  {
+   "id": "n081",
+   "text": "Para tirar el sofá viejo, el ayuntamiento recoge muebles el primer lunes de mes llamando antes."
+  },
+  {
+   "id": "n082",
+   "text": "En diciembre Correos cierra a las 14:00 los días 24 y 31; enviar antes la cesta de la tía."
+  },
+  {
+   "id": "n083",
+   "text": "En las fiestas de junio, Maite coordina la chocolatada y Eusebio la megafonía."
+  },
+  {
+   "id": "n084",
+   "text": "El pisto queda mejor si cada verdura se sofríe por separado. Congela bien en tarros."
+  },
+  {
+   "id": "n085",
+   "text": "La cuota del gimnasio se congela en agosto si se avisa en julio por escrito."
+  },
+  {
+   "id": "n086",
+   "text": "El móvil del abuelo es de tarjeta prepago. Recargarle 10 euros a primeros de mes."
+  },
+  {
+   "id": "n087",
+   "text": "La gata Pimienta es de mi hermana Celia. Cuando viaje en junio se queda con nosotros diez días."
+  },
+  {
+   "id": "n088",
+   "text": "Llaves del apartamento: un juego en mi mesilla y otro lo tiene el conserje, Demetrio."
+  },
+  {
+   "id": "n089",
+   "text": "El altavoz grande de la asociación tiene roto un cable; Saúl padre dijo que lo suelda."
+  },
+  {
+   "id": "n090",
+   "text": "Tenemos 40 sillas plegables; diez están prestadas a la parroquia hasta febrero."
+  },
+  {
+   "id": "n091",
+   "text": "El cardiólogo de papá quiere verlo cada seis meses. La próxima toca en mayo y hay que llevar el registro de tensión."
+  },
+  {
+   "id": "n092",
+   "text": "La abuela necesita comida sin sal y triturada si le cuesta tragar. Los martes le llevo crema de calabacín."
+  },
+  {
+   "id": "n093",
+   "text": "Fontanero de confianza: Ramiro, 600 112 233. Cobra 40 euros la salida y prefiere que le escriban por mensaje."
+  },
+  {
+   "id": "n094",
+   "text": "Iria tiene dentista el 14 de enero a las 17:30 para ajustar el aparato. Doctora Salgado."
+  },
+  {
+   "id": "n095",
+   "text": "La ortodoncia de Iria se paga a 90 euros al mes hasta junio de 2027."
+  },
+  {
+   "id": "n096",
+   "text": "Mi carnet de conducir vence el año que viene en noviembre. El psicotécnico junto a la estación."
+  },
+  {
+   "id": "n097",
+   "text": "Rosquillas de anís de la tía Remedios: aceite frito con cáscara de limón y dejarlo enfriar antes de la harina."
+  },
+  {
+   "id": "n098",
+   "text": "Si el ascensor se para, el teléfono de la empresa mantenedora está en la placa de dentro, junto a los botones."
+  },
+  {
+   "id": "n099",
+   "text": "A la perra Trufa le toca la vacuna de la rabia en abril. Veterinaria Los Álamos."
+  },
+  {
+   "id": "n100",
+   "text": "La junta directiva de la asociación se reúne el primer jueves de mes a las 19:30 en el local."
+  },
+  {
+   "id": "n101",
+   "text": "El balneario de Alhama tiene oferta entre semana. Preguntar por Rocío en recepción, que conoce a mamá."
+  },
+  {
+   "id": "n102",
+   "text": "El riego por goteo del huerto está programado 20 minutos a las 6 de la mañana. Pila del programador nueva en mayo."
+  },
+  {
+   "id": "n103",
+   "text": "La póliza de responsabilidad civil de la asociación cubre actividades en el local, no las excursiones. Se renueva en enero."
+  },
+  {
+   "id": "n104",
+   "text": "Los paquetes, mejor a la papelería Sol, que los guarda hasta las ocho sin cobrar."
+  },
+  {
+   "id": "n105",
+   "text": "La alarma del local se arma desde el teclado junto a la puerta; el código lo dan Rosaura o Maite en mano."
+  },
+  {
+   "id": "n106",
+   "text": "En la casa del pueblo el agua se corta en la arqueta del patio, bajo la maceta grande."
+  },
+  {
+   "id": "n107",
+   "text": "Mamá tiene revisión de la tensión ocular el 9 de marzo en el hospital. No puede conducir después, la llevo yo."
+  },
+  {
+   "id": "n108",
+   "text": "El carpintero Aurelio quedó en tomar medidas del armario empotrado el segundo martes de enero."
+  },
+  {
+   "id": "n109",
+   "text": "El seguro de vida ligado a la hipoteca se puede cambiar de compañía avisando un mes antes del aniversario, que es en noviembre."
+  },
+  {
+   "id": "n110",
+   "text": "La canguro de los viernes es Noa, 9 euros la hora. No puede en época de exámenes."
+  },
+  {
+   "id": "n111",
+   "text": "La lavadora nueva la compramos en Electrohogar Sanz el 3 de mayo. Tres años de garantía, factura en la carpeta verde."
+  },
+  {
+   "id": "n112",
+   "text": "Pipeta antiparásitos: a Trufa cada mes y a Miso cada tres. La última el 1 de diciembre."
+  },
+  {
+   "id": "n113",
+   "text": "En el huerto, los tomates se plantan después de San Isidro. El año pasado fueron mejor los de rama que los rosa."
+  },
+  {
+   "id": "n114",
+   "text": "La pediatra de Mateo es la doctora Arrieta, pasa consulta lunes y jueves por la tarde."
+  },
+  {
+   "id": "n115",
+   "text": "El aniversario de mis padres es el 30 de abril, hacen 45 años. Celia y yo pensamos en un fin de semana en balneario."
+  },
+  {
+   "id": "n116",
+   "text": "La llave del agua del apartamento está en el armario del rellano, la segunda empezando por arriba."
+  },
+  {
+   "id": "n117",
+   "text": "Escapada a Oporto con Celia en octubre: vamos en tren y dormimos en un apartamento sin ascensor."
+  },
+  {
+   "id": "n118",
+   "text": "La lotería de Navidad de la asociación la vende Rosaura; quedan por cobrar tres talonarios."
+  },
+  {
+   "id": "n119",
+   "text": "El deshollinador para la chimenea del pueblo se llama Baldomero y solo viene los sábados. Avisarle con dos semanas."
+  },
+  {
+   "id": "n120",
+   "text": "La salida de fin de curso de Iria es a una granja escuela, tres noches en junio. Autorización antes del 1 de marzo."
+  },
+  {
+   "id": "n121",
+   "text": "La vecina del 3º B, Eulalia, tiene una copia de las llaves de casa por si hay una urgencia."
+  },
+  {
+   "id": "n122",
+   "text": "La bombona de butano de la cocina del pueblo la reparten los lunes. Dejar la vacía en la puerta."
+  },
+  {
+   "id": "n123",
+   "text": "Las llaves de la casa del pueblo las guarda la prima Benita. La del corral está aparte, en un clavo del zaguán."
+  },
+  {
+   "id": "n124",
+   "text": "Purgar los radiadores antes de encender la calefacción. La llavecita está en el cajón del recibidor, con las pilas."
+  },
+  {
+   "id": "n125",
+   "text": "El local se alquila a socios para cumpleaños por 30 euros más 50 de fianza. Hay que dejarlo limpio."
+  },
+  {
+   "id": "n126",
+   "text": "El seguro dental de los niños incluye dos limpiezas al año. La tarjeta está en mi cartera, la de Iria."
+  },
+  {
+   "id": "n127",
+   "text": "Asamblea general de socios el 15 de marzo. Hay que mandar la convocatoria con 15 días y aprobar las cuentas."
+  },
+  {
+   "id": "n128",
+   "text": "La tarjeta de familia numerosa de la prima no nos vale; para el tren sacar el abono joven solo a Celia."
+  },
+  {
+   "id": "n129",
+   "text": "El conejo del cole viene a casa en vacaciones de Pascua. Come heno y algo de zanahoria, poca."
+  },
+  {
+   "id": "n130",
+   "text": "Cuando nos vamos, a Trufa la pasea Nico, el hijo de Eulalia, por 8 euros el paseo."
+  },
+  {
+   "id": "n131",
+   "text": "La persiana atascada del cuarto pequeño la arregla el mismo señor de la cristalería Puente. Pedir cinta nueva de 14 mm."
+  },
+  {
+   "id": "n132",
+   "text": "Cita en el banco con Germán el 12 de enero para hablar de quitar parte de la hipoteca."
+  },
+  {
+   "id": "n133",
+   "text": "La escalera grande la tiene Eulalia para colgar cortinas."
+  },
+  {
+   "id": "n134",
+   "text": "Cuando la lavadora no desagüe, mirar el filtro de abajo a la derecha. Poner antes una toalla porque sale mucha agua."
+  },
+  {
+   "id": "n135",
+   "text": "El abrigo de paño está en la tintorería Nieve; recogerlo con el resguardo que dejé en la cartera."
+  },
+  {
+   "id": "n136",
+   "text": "Las vitaminas D de mamá son una ampolla al mes, el día 1. La receta se renueva en el centro de salud."
+  },
+  {
+   "id": "n137",
+   "text": "Yanet ayuda a la abuela por las mañanas de lunes a viernes, de 9 a 12."
+  },
+  {
+   "id": "n138",
+   "text": "La llave de paso general del agua en casa está bajo el fregadero, a la izquierda, detrás del cubo."
+  },
+  {
+   "id": "n139",
+   "text": "Para el aeropuerto, el aparcamiento de larga estancia P4 sale más barato reservando tres días antes."
+  },
+  {
+   "id": "n140",
+   "text": "El portátil del trabajo se entrega para renovación en abril; copiar antes las fotos personales."
+  },
+  {
+   "id": "n141",
+   "text": "La caldera de Celia es de condensación y se la revisa una empresa llamada Gasnor. Le toca en primavera."
+  },
+  {
+   "id": "n142",
+   "text": "El colchón nuevo es de 150 por 200. Hay 100 noches de prueba desde el 20 de noviembre."
+  },
+  {
+   "id": "n143",
+   "text": "Debo 24 euros a Maite por las entradas del teatro."
+  },
+  {
+   "id": "n144",
+   "text": "Puedo volver a donar sangre a partir de marzo. La unidad móvil suele ponerse frente al mercado."
+  },
+  {
+   "id": "n145",
+   "text": "En el pueblo, para fontanería llamar a Celedonio. Solo atiende por las tardes y no acepta tarjeta."
+  },
+  {
+   "id": "n146",
+   "text": "En el apartamento de la playa no hay caldera sino un termo eléctrico de 80 litros. Apagarlo y vaciarlo al cerrar en noviembre."
+  },
+  {
+   "id": "n147",
+   "text": "Le presté el taladro a Andrés el 2 de noviembre. No devolvió la caja de brocas."
+  },
+  {
+   "id": "n148",
+   "text": "La reunión de seguimiento del equipo pasa a los martes a las 9:45 desde enero."
+  },
+  {
+   "id": "n149",
+   "text": "Las fiestas del pueblo son el primer fin de semana de agosto. Benita organiza la cena en la era."
+  },
+  {
+   "id": "n150",
+   "text": "La bici de Iria necesita cambiar las pastillas de freno en Ciclos Ramos."
+  },
+  {
+   "id": "n151",
+   "text": "Miso solo come comida húmeda de pavo; la de pescado la vomita."
+  },
+  {
+   "id": "n152",
+   "text": "Canela, el perro de mis padres, toma media pastilla para las articulaciones con la cena."
+  },
+  {
+   "id": "n153",
+   "text": "En agosto, casa rural en Asturias, del 10 al 17, junto a Llanes. Pagada la señal de 200 euros; admiten perro."
+  },
+  {
+   "id": "n154",
+   "text": "El gestor de la asociación se llama Octavio Lerma. Presenta las cuentas en abril y cobra 180 euros."
+  },
+  {
+   "id": "n155",
+   "text": "Descalcificar la cafetera cada tres meses con vinagre rebajado y pasar dos depósitos de agua limpia."
+  },
+  {
+   "id": "n156",
+   "text": "La medalla de teleasistencia de la abuela se prueba el día 1 de cada mes pulsando el botón."
+  },
+  {
+   "id": "n157",
+   "text": "La tienda de campaña de cuatro plazas la tiene Leandro desde agosto."
+  },
+  {
+   "id": "n158",
+   "text": "El lavavajillas necesita sal cada dos meses más o menos. Programa eco por la noche."
+  },
+  {
+   "id": "n159",
+   "text": "En el pueblo bajamos la potencia contratada a 3,45. Si salta, no poner plancha y horno a la vez."
+  },
+  {
+   "id": "n160",
+   "text": "El mando de la tele nueva se empareja dejando pulsados volver y menú cinco segundos."
+  },
+  {
+   "id": "n161",
+   "text": "La vacuna de la gripe de los abuelos la ponen sin cita los miércoles de octubre y noviembre."
+  },
+  {
+   "id": "n162",
+   "text": "El horno calienta de más: para bizcochos poner 160 en vez de 180."
+  },
+  {
+   "id": "n163",
+   "text": "La llave del trastero es la pequeña con llavero rojo. Está colgada detrás de la puerta de la cocina."
+  },
+  {
+   "id": "n164",
+   "text": "Papá toma la pastilla de la tensión por la mañana y la del colesterol al cenar."
+  },
+  {
+   "id": "n165",
+   "text": "Andrés me debe la mitad de la leña, 60 euros."
+  },
+  {
+   "id": "n166",
+   "text": "La cuota de la hipoteca se carga el día 5. La revisión del tipo es cada marzo."
+  },
+  {
+   "id": "n167",
+   "text": "El agua del pozo del pueblo no es potable; solo para regar y fregar el patio."
+  },
+  {
+   "id": "n168",
+   "text": "El toldo de la terraza lo hizo Lonas Ferrer. Recogerlo siempre que anuncien viento."
+  },
+  {
+   "id": "n169",
+   "text": "La fibra se renegocia en febrero: si no mejoran el precio, pasarse a la compañía que tiene Eulalia."
+  },
+  {
+   "id": "n170",
+   "text": "Caldera del local de la asociación: el contrato de mantenimiento está a nombre de Rosaura, la tesorera, y vence en marzo."
+  },
+  {
+   "id": "n171",
+   "text": "En el trabajo hay que pedir las vacaciones de verano antes del 31 de marzo en el portal del empleado."
+  },
+  {
+   "id": "n172",
+   "text": "El microondas del local no calienta. Eusebio cree que es el magnetrón y que no compensa arreglarlo."
+  },
+  {
+   "id": "n173",
+   "text": "Amparo cumple años el 28 de enero. Le gustan las orquídeas, nada de bombones que está a dieta."
+  },
+  {
+   "id": "n174",
+   "text": "El candado de la bici abre con combinación; la pista es el año en que adoptamos a Trufa."
+  },
+  {
+   "id": "n175",
+   "text": "La cesta de Navidad para la tía Remedios: turrón blando, nada de duro por la dentadura."
+  },
+  {
+   "id": "n176",
+   "text": "Para la declaración de la renta, guardar las facturas de la guardería y el certificado de donaciones. Nos la hace el gestor Ulises."
+  },
+  {
+   "id": "n177",
+   "text": "Matrícula de natación de los niños en septiembre; hace falta gorro de silicona y chanclas."
+  },
+  {
+   "id": "n178",
+   "text": "Carne de membrillo: mismo peso de azúcar que de fruta ya limpia. Remover 40 minutos."
+  },
+  {
+   "id": "n179",
+   "text": "El zapatero de la calle Ancha cambia tapas en el día. Cierra los sábados."
+  },
+  {
+   "id": "n180",
+   "text": "Lavavajillas del apartamento: pierde agua por la puerta, falta cambiar la goma. Referencia apuntada en la nevera de allí."
+  },
+  {
+   "id": "n181",
+   "text": "Mi limpieza dental es el 3 de febrero a primera hora. Pedir que miren la muela de abajo que molesta."
+  },
+  {
+   "id": "n182",
+   "text": "Papá recoge las progresivas en Óptica Central cuando le manden el aviso. Dejó 100 euros de señal."
+  },
+  {
+   "id": "n183",
+   "text": "El tejado del corral tiene goteras. Fulgencio conoce a un albañil, Sixto, que puede mirarlo en primavera."
+  },
+  {
+   "id": "n184",
+   "text": "Semana blanca: apartamento en Jaca del 16 al 20 de febrero, a nombre de Leandro. Cadenas en el maletero."
+  },
+  {
+   "id": "n185",
+   "text": "La moto la lleva Motos Beltrán. Tienen pendiente cambiar la cadena y avisarán cuando llegue la pieza."
+  },
+  {
+   "id": "n186",
+   "text": "ITV de la furgoneta de Andrés: finales de febrero. Me pidió que se lo recordara."
+  },
+  {
+   "id": "n187",
+   "text": "Urgencias veterinarias de noche y festivos: clínica Vetsur, junto a la rotonda del hospital."
+  },
+  {
+   "id": "n188",
+   "text": "El seguro del coche es a todo riesgo con franquicia de 300 euros y se renueva el 2 de junio. Mutua Aldaba."
+  },
+  {
+   "id": "n189",
+   "text": "El podólogo va a casa de la abuela cada dos meses. Cobra 30 euros en efectivo."
+  },
+  {
+   "id": "n190",
+   "text": "Remedios puede arreglar el bajo del vestido de Iria antes de la audición."
+  },
+  {
+   "id": "n191",
+   "text": "Mamá comentó que le hace falta una maleta de cabina, mejor de cuatro ruedas y color llamativo."
+  },
+  {
+   "id": "n192",
+   "text": "El extintor pequeño de la cocina de casa caduca en 2028. La manta ignífuga está al lado."
+  },
+  {
+   "id": "n193",
+   "text": "La caldera de mis padres es de gasoil y la mantiene Calor Ibáñez. Hay que pedir cita en septiembre porque luego no dan abasto."
+  },
+  {
+   "id": "n194",
+   "text": "Tienen llave del local Rosaura, Eusebio y Maite. Quien lo alquile la devuelve el lunes."
+  },
+  {
+   "id": "n195",
+   "text": "Iria usa talla 12 de ropa y un 35 de pie."
+  },
+  {
+   "id": "n196",
+   "text": "Los libros de la biblioteca se renuevan una sola vez, por teléfono o en el mostrador, antes de que venzan."
+  },
+  {
+   "id": "n197",
+   "text": "La lavadora de mamá hace ruido al centrifugar. El técnico dijo que son los amortiguadores y que arreglarlo sale por 110 euros."
+  },
+  {
+   "id": "n198",
+   "text": "El mando del aire del dormitorio gasta dos pilas AAA. Si parpadea la luz verde, apagar en el cuadro diez minutos."
+  },
+  {
+   "id": "n199",
+   "text": "El IBI de la casa del pueblo está a nombre de la tía Remedios todavía. Hay que hacer el cambio en el ayuntamiento."
+  },
+  {
+   "id": "n200",
+   "text": "El detector de monóxido del pasillo pita cada minuto cuando se le acaba la pila; es de 9 voltios."
+  },
+  {
+   "id": "n201",
+   "text": "Yoga en el local los miércoles por la tarde. La monitora, Aitana, pide que se encienda la estufa media hora antes."
+  },
+  {
+   "id": "n202",
+   "text": "La subvención del ayuntamiento para fiestas se solicita antes del 30 de abril, con memoria y presupuesto."
+  },
+  {
+   "id": "n203",
+   "text": "Freidora de aire: las patatas a 200 grados, 18 minutos, sacudiendo a la mitad."
+  },
+  {
+   "id": "n204",
+   "text": "El banco de alimentos necesita gente el último sábado de mes; apuntarse con Jacinta."
+  },
+  {
+   "id": "n205",
+   "text": "Cancelar la prueba de la plataforma de cine antes del 20 o cobran 13 euros al mes."
+  },
+  {
+   "id": "n206",
+   "text": "La limpieza del local la hace Doña Fina dos viernes al mes, 35 euros cada vez."
+  },
+  {
+   "id": "n207",
+   "text": "Iria va a violín los martes a las 18:00 con la profesora Ksenia. En diciembre hay audición."
+  },
+  {
+   "id": "n208",
+   "text": "El taller de memoria para mayores es los lunes a las 11, lo imparte Jacinta y hay lista de espera."
+  },
+  {
+   "id": "n209",
+   "text": "El pasaporte de Iria caduca en julio; renovar antes de reservar nada fuera de Europa."
+  },
+  {
+   "id": "n210",
+   "text": "El filtro de la aspiradora sin cable se lava con agua fría y se deja secar 24 horas. Repuestos en la web del fabricante."
+  },
+  {
+   "id": "n211",
+   "text": "La nevera del local la donó la familia de Eusebio. Se desenchufa del 1 al 31 de agosto y se deja abierta."
+  },
+  {
+   "id": "n212",
+   "text": "La impresora usa cartuchos 305. El negro se acaba mucho antes que el de color."
+  },
+  {
+   "id": "n213",
+   "text": "La panadería de la plaza del pueblo cierra los martes. El pan de hogaza hay que pedirlo el día antes."
+  },
+  {
+   "id": "n214",
+   "text": "La frutería de abajo reparte a casa de la abuela los jueves por pedidos de más de 20 euros."
+  },
+  {
+   "id": "n215",
+   "text": "Leandro cumple 40 el 7 de septiembre; los primos queremos juntar para una bici."
+  },
+  {
+   "id": "n216",
+   "text": "El gato Miso tiene que volver a la veterinaria en tres meses para controlar el riñón."
+  },
+  {
+   "id": "n217",
+   "text": "Mateo entrena balonmano lunes y viernes. Nos turnamos el coche con los padres de Saúl."
+  },
+  {
+   "id": "n218",
+   "text": "El roscón se encarga en la panadería Trigal antes del 2 de enero, sin fruta escarchada."
+  },
+  {
+   "id": "n219",
+   "text": "A Mateo le tienen que sellar las muelas. Llamar a la clínica en Semana Santa."
+  },
+  {
+   "id": "n220",
+   "text": "En el trastero, las cajas de Navidad están arriba a la derecha; la ropa de esquí en el baúl marrón."
+  },
+  {
+   "id": "n221",
+   "text": "El chip de Canela sigue con la dirección antigua de mis padres. Hay que actualizarlo en la clínica de San Roque."
+  },
+  {
+   "id": "n222",
+   "text": "La clave de la wifi de casa está en la pegatina de debajo del router. La red de invitados se llama Salita."
+  },
+  {
+   "id": "n223",
+   "text": "Mateo es alérgico a los frutos secos, sobre todo a la avellana. Llevar siempre el antihistamínico en la mochila."
+  },
+  {
+   "id": "n224",
+   "text": "Presupuesto del pintor Gaspar para el salón y el pasillo: 650 euros, pintura incluida. Puede empezar después de Reyes."
+  },
+  {
+   "id": "n225",
+   "text": "La electricista que nos cambió los enchufes es Nuria Valcárcel. Muy puntual, presupuesto sin compromiso."
+  },
+  {
+   "id": "n226",
+   "text": "Caldera de casa. La revisión anual la hace Termonorte, técnico Fermín, siempre en octubre. La última costó 92 euros."
+  },
+  {
+   "id": "n227",
+   "text": "El termostato del salón va programado a 20 grados de 7 a 9 y de 18 a 23. Los fines de semana, todo el día a 19."
+  },
+  {
+   "id": "n228",
+   "text": "Gafas de Iria: graduación revisada en noviembre, miopía en los dos ojos. Óptica Miralles."
+  },
+  {
+   "id": "n229",
+   "text": "El DNI de la abuela está caducado desde octubre. Tiene que ir en persona, pedir cita con silla de ruedas."
+  },
+  {
+   "id": "n230",
+   "text": "Gazpacho de Amparo: sin pimiento, con un poco de melón y el pan del día anterior."
+  },
+  {
+   "id": "n231",
+   "text": "La reunión de la comunidad de vecinos es el 8 de febrero; se vota arreglar el ascensor."
+  },
+  {
+   "id": "n232",
+   "text": "La parcela municipal de huerto es la número 17; la cuota anual se paga en enero."
+  },
+  {
+   "id": "n233",
+   "text": "El primo Leandro no puede tomar gluten. Si viene a comer, pan y pasta aparte."
+  },
+  {
+   "id": "n234",
+   "text": "La cuota de socio sube a 25 euros al año desde enero. Las familias pagan 40."
+  },
+  {
+   "id": "n235",
+   "text": "Trufa come pienso de salmón para digestión delicada, saco de 12 kilos. Nada de huesos."
+  }
+ ]
+}
