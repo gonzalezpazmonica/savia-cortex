@@ -6,7 +6,9 @@ import { join } from 'node:path';
 export type Consumption = {tokens: number; requests: number; cost: number};
 export type Grant = {max_sessions: number; model: string; pilot?: boolean; provider: string; purpose: string;
   expires: string; max_requests: number; max_tokens: number; currency: string; max_cost: number;
-  max_session_cost: number};
+  max_session_cost: number;
+  /** The most one session may take, when the harness holds it to that: then it is what an unreported one costs. */
+  max_session_tokens?: number};
 
 /** Reads a permit and refuses it unless it grants everything EC-03 asks. `bound` checks what it is tied to. */
 export function readGrant<T extends Grant>(path: string, caps: {full: number; pilot: number},
@@ -112,7 +114,8 @@ export function ledger(permitPath: string | undefined, out: string, permit: Gran
   const used = () => Math.max(0, ...ledgers.map(file => lines(file, 'S').length));
   const append = (line: string) => ledgers.forEach(file => appendFileSync(file, line));
   // A session that reported nothing (it died, or the run was killed) is charged its whole share of the caps.
-  const share = (): Consumption => ({tokens: Math.ceil(permit!.max_tokens / permit!.max_sessions),
+  const share = (): Consumption => ({
+    tokens: permit!.max_session_tokens ?? Math.ceil(permit!.max_tokens / permit!.max_sessions),
     requests: Math.ceil(permit!.max_requests / permit!.max_sessions), cost: permit!.max_session_cost});
   const add = (all: Consumption[]) => all.reduce((sum, one) => ({tokens: sum.tokens + one.tokens,
     requests: sum.requests + one.requests, cost: sum.cost + one.cost}), {tokens: 0, requests: 0, cost: 0});

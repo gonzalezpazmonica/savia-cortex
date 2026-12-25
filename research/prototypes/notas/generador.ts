@@ -361,7 +361,8 @@ export type World = {world: number; questions: Question[]; key: Key[]; answers: 
 export function tally(family: Family, worlds: World[]): Outcome[] {
   return worlds.flatMap(({world, questions, key, answers}) => questions.flatMap((question, i) => {
     if (!FAMILIES[family].includes(question.type)) return [];
-    const answer = answers.find(one => one.id === question.id);
+    // A list badly formed, or with broken elements, is no answer.
+    const answer = Array.isArray(answers) ? answers.find(one => one?.id === question.id) : undefined;
     const failed = score(key[i], answer).includes(family);
     const known = [...key[i].values, ...key[i].invalid].map(plain);
     const shown = readable(answer) && (answer.estado === 'retirado' || given(answer).some(one => known.includes(one)));
