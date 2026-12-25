@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
@@ -188,4 +188,42 @@ test('C6: the guide recovers only with the withdrawal key, and without it nothin
   assert.notEqual(out.status, 0);
   assert.match(out.stderr, /WITHDRAWAL_KEY_MISSING/);
   assert.deepEqual(w.cli('export', {}, fresh, extra).records, []);
+});
+
+test('C6: following the guide, what was withdrawn after the copy does not come back', t => {
+  const guide = readFileSync(join(root, 'docs/guides/copia-diaria.md'), 'utf8');
+  const blocks = [...guide.slice(guide.indexOf('## Recuperar')).matchAll(/```sh\n([\s\S]*?)```/g)].map(m => m[1]);
+  const restore = blocks.find(block => / restore /.test(block))!;
+
+  const w = world(t);
+  w.note('El invernadero se riega los martes.');
+  const later = w.note('La clave inventada del cobertizo es 4512.');
+  const name = w.good();
+  w.cli('revoke', {record_id: later, expected_version: 1, reason: 'prueba', idempotency_key: 'r1'});
+  rmSync(w.db);
+
+  // Runs blocks of the guide as written, on a new database next to the lost one.
+  const follow = (fresh: string, steps: string[]) => {
+    const script = steps.join('').replaceAll('<copia>', join(w.dest, name)).replaceAll('<base-nueva>', fresh)
+      .replaceAll('<base-perdida>', w.db).replaceAll('<scope.json>', join(w.dir, 'scope.json'));
+    const out = spawnSync('bash', ['-ec', script], {cwd: root, encoding: 'utf8', timeout: 30_000,
+      env: {...process.env, CORTEX_STATE_DIR: join(w.dir, 'state'),
+        PATH: dirname(process.execPath) + ':' + process.env.PATH}});
+    assert.equal(out.status, 0, out.stderr);
+    return JSON.stringify(w.cli('export', {}, fresh));
+  };
+
+  // Step 2 done by hand (the surviving ledger), then the restore block as written.
+  const byHand = join(w.dir, 'a-mano.sqlite');
+  copyFileSync(w.db + '.withdrawn', byHand + '.withdrawn');
+  assert.doesNotMatch(follow(byHand, [restore]), /4512/);
+
+  // The two options of step 2 are separate blocks; only one of them is run.
+  const survives = blocks.filter(block => block.includes('<base-perdida>.withdrawn'));
+  const fromCopy = blocks.filter(block => block.includes('<copia>/retiradas.jsonl'));
+  assert.equal(survives.length, 1);
+  assert.equal(fromCopy.length, 1);
+  assert.doesNotMatch(follow(join(w.dir, 'superviviente.sqlite'), [...survives, restore]), /4512/);
+  // Without the surviving ledger, the one of the copy knows nothing of the later withdrawal.
+  assert.match(follow(join(w.dir, 'solo-copia.sqlite'), [...fromCopy, restore]), /4512/);
 });
