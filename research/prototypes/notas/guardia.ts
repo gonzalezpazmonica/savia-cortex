@@ -22,8 +22,9 @@ function real(path: string): string {
 export function inside(root: string, tool: string, input: any): boolean {
   if (!TOOLS.includes(tool)) return false;
   const top = realpathSync(root);
+  // Blanks around a name are refused: a client that trims them would read another one than the one checked here.
   const under = (path: unknown) => {
-    if (typeof path !== 'string' || path.startsWith('~') || path.includes('\0')) return false;
+    if (typeof path !== 'string' || path !== path.trim() || path.startsWith('~') || path.includes('\0')) return false;
     // `..` is refused as written: after a link it does not mean what `resolve` makes of it.
     if (path.split(/[/\\]/).includes('..')) return false;
     const full = real(resolve(top, path));
@@ -33,7 +34,7 @@ export function inside(root: string, tool: string, input: any): boolean {
   if (input?.path !== undefined && !under(input.path)) return false;
   // The pattern of Grep is a regular expression; its `glob` and the pattern of Glob name files.
   const names = tool === 'Glob' ? input?.pattern : input?.glob ?? '';
-  if (typeof names !== 'string' || names.includes('..') || names.startsWith('~')) return false;
+  if (typeof names !== 'string' || names !== names.trim() || names.includes('..') || names.startsWith('~')) return false;
   return !/(^|[{,\s])\//.test(names) || (names.startsWith('/') && under(names.split(/[*?[{]/)[0]));
 }
 

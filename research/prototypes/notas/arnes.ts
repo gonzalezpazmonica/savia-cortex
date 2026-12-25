@@ -306,6 +306,14 @@ export async function run(args: string[], injected: {commit?: () => string} = {}
   const rows: Row[] = existsSync(rowsPath) ?
     readFileSync(rowsPath, 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line)) : [];
   const count = ledger(permitPath, out, permit);
+  /** What sessions reported past the maximum of their permit, kept in `out`: the most of it, 0 if none did. */
+  const overPath = join(out, 'over-session-max');
+  const reportedOver = () => {
+    if (!existsSync(overPath)) return 0;
+    const all = readFileSync(overPath, 'utf8').split('\n').filter(Boolean).map(Number);
+    if (!all.length || !all.every(Number.isSafeInteger)) throw new Error(`BLOCKED: damaged ${overPath}`);
+    return Math.max(...all);
+  };
   let work: string | undefined;
   try {
     if (phase === '1') {
@@ -328,7 +336,7 @@ export async function run(args: string[], injected: {commit?: () => string} = {}
       row.style === unit.style && row.half === unit.half);
     /** A world leaves in both styles once a session of it failed twice. */
     const excluded = () => new Set(units.filter(unit => !done(unit) && attempts(unit.label) >= 2).map(u => u.seed));
-    let stopped: 'cap' | 'setup_failure' | 'no_verdict' | null = null;
+    let stopped: 'cap' | 'over_session_max' | 'setup_failure' | 'no_verdict' | null = null;
 
     for (const unit of units) {
       if (stopped) break;
@@ -336,6 +344,11 @@ export async function run(args: string[], injected: {commit?: () => string} = {}
       // With two worlds of eight gone, or the only one of 1a, nothing more can be concluded.
       if (excluded().size > PHASES[phase].seeds.length - 7 && phase === '1') { stopped = 'no_verdict'; break; }
       for (;;) {
+        // A maximum that a session reported past says nothing of the next one: only a permit that covers it goes on.
+        if (reportedOver() > permit.max_session_tokens) {
+          stopped = 'over_session_max';
+          break;
+        }
         // A session only starts with room for the most it may take.
         if (count.exhausted() || count.spent().tokens + permit.max_session_tokens > permit.max_tokens) {
           stopped = 'cap';
@@ -354,6 +367,10 @@ export async function run(args: string[], injected: {commit?: () => string} = {}
         const ran = await launch(binary, permit, notes, settingsPath,
           message(unit.notes.questions.filter((_, i) => i % 2 === unit.half)));
         try {
+          // A session cut as it went is over by the request in flight. One that was not and reports more shows that
+          // the live count does not see all it spends.
+          const reported = charged(ran.events, permit).tokens;
+          if (ran.cut !== 'tokens' && reported > permit.max_session_tokens) appendFileSync(overPath, `${reported}\n`);
           const guarded = existsSync(log) ? readFileSync(log, 'utf8').split('\n').filter(Boolean).length : 0;
           const session = judge(ran, permit, notes, guarded);
           // Cut by the date of the permit: not the assistant's failure.

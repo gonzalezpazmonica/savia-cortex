@@ -225,6 +225,10 @@ test('a session that reports more than its maximum stops the run until a permit 
   const raised = await at.go(at.permit('1a', {max_session_tokens: 450_000}));
   assert.deepEqual([raised.stopped, at.launches().length, raised.consumption_both_phases.tokens], ['cap', 2, 1_350_000]);
 
+  // A record of it that cannot be read blocks: it is never taken as nothing seen.
+  writeFileSync(join(at.out, 'over-session-max'), '45x\n');
+  await assert.rejects(at.go(at.permit('1a', {max_session_tokens: 600_000})), /damaged/);
+
   // In phase 1, with what 1a left, and also when the session that says so is a failure of the set-up.
   for (const behaviour of ['big', 'big_error']) {
     const both = place(t);
