@@ -165,7 +165,7 @@ node --experimental-strip-types research/prototypes/notas/generador.ts <carpeta 
 
 Escribe las notas de las semillas 100 a 108 en los dos estilos y, fuera de la carpeta `notas/` que verá el asistente, preguntas y clave. SHA-256 de lo que leería la fase 1 (semillas 101 a 108, celda más dura, los dos estilos), que las pruebas comprueban:
 
-`8c20b8bf62b885b72e5f2f0645443f47b0456e59f6aa9efb350917f774da261e`
+`949db42758abeaac58de77b82b8b38b9c3e767dd9bec4d724537b4d9cd14bbe2`
 
 **Falta y necesita su permiso:** el arnés que llama al modelo (se puede partir del de [confianza](../../research/prototypes/confianza/arnes.ts): permiso, topes, cuenta de sesiones y aislamiento), que debe fijar modelo y versión del cliente, desactivar memoria automática e instrucciones de la máquina, y parar si las herramientas no son exactamente `Read`, `Grep` y `Glob`. La convención de cada arreglo de la fase 3 se escribe y congela antes de ejecutarla.
 

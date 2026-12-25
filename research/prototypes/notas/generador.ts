@@ -144,7 +144,8 @@ export function generate(config: Config): Notes {
     // Each chain lives in its own project; the first one hangs from the channel asked about in q01.
     const project = type === 'dependiente' ? asked[chains++] : i < 2 ? asked[0] : asked[i % 3];
     const id = `q${String(i + 1).padStart(2, '0')}`;
-    const reworded = (i + seed) % 2 === 1;
+    // Alternates inside each session (odd and even questions), not between them.
+    const reworded = (Math.floor((i + 1) / 2) + seed) % 2 === 1;
     questions.push({id, type, reworded, project, attribute,
       text: `Proyecto ${project}: ¿cuál es ahora ${ATTRIBUTES[i][reworded ? 1 : 0]}?`});
     const [first] = owners.get(project)!;
