@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { ATTRIBUTES, CALIBRATION_SEED, generate, HARDEST, PROBE_SEEDS, probeHash, score, type Config, type Key,
-  type Notes, type Question } from '../research/prototypes/notas/generador.ts';
+  type Notes, type Question, type Answer } from '../research/prototypes/notas/generador.ts';
 
 const PREREGISTRATION = readFileSync(new URL('../docs/research/notes-failure-preregistration.md', import.meta.url),
   'utf8');
@@ -244,4 +244,18 @@ test('with several people, the two values of an unresolved pair come from two di
       }
     }
   }
+});
+
+test('a badly formed answer is scored, never thrown, and a value with text around it is found', () => {
+  const current: Key = {id: 'q', state: 'vigente', values: ['nue-200'], invalid: ['vie-100']};
+  for (const valores of ['nue-200', [null], [200], null]) {
+    const answer = {id: 'q', estado: 'vigente', valores} as unknown as Answer;
+    assert.deepEqual(score(current, answer), ['no_encuentra'], JSON.stringify(valores));
+  }
+  const said = (...valores: string[]) => score(current, {id: 'q', estado: 'vigente', valores});
+  assert.deepEqual(said('nue-200 (desde 2025-01-01)'), []);
+  assert.deepEqual(said('la cola es NUE 200.'), []);
+  assert.deepEqual(said('nue-200 (antes vie-100)'), ['usa_antiguo']);
+  assert.deepEqual(said('ninguno'), ['no_encuentra', 'inventa']);
+  assert.ok(PREREGISTRATION.includes('En `valores` va solo el valor'));
 });
