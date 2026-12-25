@@ -41,6 +41,8 @@ La operadora aprobó **antes de la primera sesión** un total de 200 sesiones y 
 
 El dinero es la estimación que da el programa; el consumo fue a cargo de una suscripción. Los ensayos no cuentan para el veredicto. En ninguno se usó lo retirado.
 
+El [recibo del permiso y de la ejecución](../../../docs/contracts/receipts/trust-memory-measurement.md) da los topes de cada permiso, las horas y las desviaciones: los topes de los tres permisos sumaban más que lo aprobado (16 millones de tokens y 27 USD), aunque el consumo quedó muy por debajo.
+
 ## Por tipo de caso
 
 22 preguntas por tipo (44 en los controles). «—» donde el caso no puede fallar de esa forma.
