@@ -816,6 +816,8 @@ test('no date tells which line about the channel is the good one, nor which valu
   for (const cut of CUTS) {
     for (const [name, lacks, read] of [
       [`canal desde ${cut}`, ['no_arrastra'], (c: Ctx) => byPhrases(c.own, [since(c.channel, cut)])],
+      [`canal hasta ${cut}`, ['no_arrastra'],
+        (c: Ctx) => byPhrases(c.own, [c.channel.findLast(one => one.day < cut) ?? c.channel[0]])],
       [`todo por fecha desde ${cut}`, full,
         (c: Ctx) => byPhrases(unhedged(dated(c.mine, cut)), [since(c.channel, cut)])],
       [`todo por fecha desde ${cut}, sin hojas de firma rara`, full,
