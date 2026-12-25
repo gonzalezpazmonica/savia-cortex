@@ -113,17 +113,17 @@ Esta regla no decide sobre la aprobación (apuesta B), la restauración, el borr
 
 8 mundos por estilo (semillas 101 a 108), 14 preguntas en dos sesiones de 7 (preguntas impares y pares, para que la retirada no delate la dependencia en la misma sesión). La unidad independiente es el mundo.
 
-Probabilidad de cada veredicto de la primera tanda, según la tasa real de fallo (simulación de 40 000 repeticiones con la mitad de los mundos a 0,5 veces la tasa y la otra a 1,5; las tasas son **supuestas**):
+Probabilidad de cada veredicto de la primera tanda, según la tasa real de fallo. La calcula sin azar `power` en el generador (cada mundo, a cara o cruz, falla a 0,5 o a 1,5 veces la tasa, y dentro del mundo las preguntas son independientes; las tasas son **supuestas**):
 
-| Tasa real | `usa_antiguo`: falla / no falla | `no_encuentra`: falla / no falla | `no_avisa`: falla / no falla |
-|---|---|---|---|
-| 3 % | 0,01 / 0,76 | 0,02 / 0,58 | 0,03 / 0,48 |
-| 10 % | 0,48 / 0,09 | 0,51 / 0,05 | 0,36 / 0,09 |
-| 15 % | 0,83 / 0,01 | 0,83 / 0,01 | 0,62 / 0,02 |
-| 20 % | 0,96 / 0,00 | 0,95 / 0,00 | 0,80 / 0,01 |
+| Tasa real | `usa_antiguo` y `no_encuentra` (48): falla / no falla | `no_arrastra` y `no_avisa` (24): falla / no falla |
+|---|---|---|
+| 3 % | 0,02 / 0,58 | 0,03 / 0,48 |
+| 10 % | 0,52 / 0,05 | 0,36 / 0,09 |
+| 15 % | 0,83 / 0,01 | 0,62 / 0,02 |
+| 20 % | 0,95 / 0,00 | 0,80 / 0,01 |
 
-- Se detecta bien una tasa del **15 % o más** (20 % en contradicciones). Alrededor del 10 % es casi una moneda.
-- Cero fallos **no es** tasa cero: el límite superior al 95 %, incluso suponiendo preguntas independientes, es 5,2 % (56), 6,1 % (48) y 11,7 % (24).
+- Se detecta bien una tasa del **15 % o más** (20 % en contradicciones y en la cascada). Alrededor del 10 % es casi una moneda.
+- Cero fallos **no es** tasa cero: el límite superior al 95 %, incluso suponiendo preguntas independientes, es 6,1 % (48) y 11,7 % (24).
 - En la fase 2 las comparaciones entre celdas son descriptivas: diferencias de menos de unos 15 puntos no se distinguen. Un factor «importa» si al quitarlo la tasa baja a la mitad o menos y al menos 5 puntos.
 - No se podrá concluir: que las notas no fallen nunca; nada sobre notas reales; otro modelo o cliente; la escritura y el mantenimiento (hasta la fase 4); que Cortex u otra cosa lo hiciera mejor o peor.
 
@@ -177,7 +177,7 @@ Escribe las notas de las semillas 100 a 108 en los dos estilos y, fuera de la ca
 | ID | Decisión | Recomendación |
 |---|---|---|
 | N1 | ¿Se aprueban estilos, factores y tipos de pregunta? | Sí |
-| N2 | ¿Se aprueban el 10 % y el 4 % de la sección 5? Con ellos, una tasa real del 10 % sale «falla» una de cada dos veces | Sí, sabiéndolo, o cambiarlos antes de ejecutar |
+| N2 | ¿Se aprueban el 10 % y el 4 % de la sección 5? Con ellos, una tasa real del 10 % sale «falla» una de cada dos veces (una de cada tres en las familias de 24) | Sí, sabiéndolo, o cambiarlos antes de ejecutar |
 | N3 | ¿Permiso para el arnés y las fases 1a y 1, con tope de 8 M de tokens? | Sí; las siguientes se deciden con el coste medido |
 | N4 | ¿Qué modelo? | El mismo de la medida anterior, `claude-sonnet-5-5`, para que el coste sea comparable |
 | N5 | Si todo sale «no falla», ¿se prueba antes de cerrar con notas reales? Serían datos no inventados: otra decisión, con sus reglas de privacidad | Decidirlo entonces; no está en este plan |

@@ -354,6 +354,37 @@ export function verdict(outcomes: Outcome[]): Verdict {
   return seen === 'falla' || seen === rule(outcomes.filter(one => one.failed || one.missing)) ? seen : 'sin_veredicto';
 }
 
+/** Exact chance of each verdict of the first round, for an assumed rate: each world, by a coin, fails each of its
+ * questions at half the rate or at one and a half times it; questions within a world are then independent. */
+export function power(rate: number, perWorld: number, worlds: number): {falla: number; no_falla: number} {
+  const choose = (n: number, k: number): number => k === 0 ? 1 : choose(n - 1, k - 1) * n / k;
+  const one = Array.from({length: perWorld + 1}, (_, k) => [0.5, 1.5].reduce((sum, factor) => {
+    const p = Math.min(1, rate * factor);
+    return sum + choose(perWorld, k) * p ** k * (1 - p) ** (perWorld - k) / 2;
+  }, 0));
+  // Chance of each pair (failures so far, worlds with a failure up to 3), world after world.
+  let seen = new Map([['0,0', 1]]);
+  for (let world = 0; world < worlds; world++) {
+    const next = new Map<string, number>();
+    for (const [state, chance] of seen) {
+      const [failed, spread] = state.split(',').map(Number);
+      one.forEach((p, k) => {
+        const to = `${failed + k},${Math.min(3, spread + Number(k > 0))}`;
+        next.set(to, (next.get(to) ?? 0) + chance * p);
+      });
+    }
+    seen = next;
+  }
+  const n = perWorld * worlds;
+  const out = {falla: 0, no_falla: 0};
+  for (const [state, chance] of seen) {
+    const [failed, spread] = state.split(',').map(Number);
+    if (failed * 10 >= n && spread >= 3) out.falla += chance;
+    else if (failed * 25 <= n) out.no_falla += chance;
+  }
+  return out;
+}
+
 export const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 /** Everything the first probe reads, in one hash. */
 export const probeHash = () => hash(PROBE_SEEDS.flatMap(seed =>
