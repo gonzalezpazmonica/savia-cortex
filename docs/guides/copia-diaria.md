@@ -15,6 +15,15 @@ Una carpeta `copia-<fecha en UTC>` con:
 
 Se conservan las 7 últimas. Una copia tiene nombre `copia-…` solo cuando ha cuadrado en recuento y huellas; un disco lleno o un corte dejan las anteriores como estaban. Si a la base le faltan recuerdos que la última copia sí tiene, no se copia ni se borra nada.
 
+**Retirar no limpia las copias ya hechas:** las copias anteriores conservan el texto de lo que retires después. Sale solo cuando rotan las 7, y si el temporizador se para, se queda. Para quitarlo ya, haz una copia nueva y borra todas las anteriores; el `&&` hace que no se borre nada si la copia nueva falla:
+
+```sh
+node --experimental-strip-types scripts/copia_diaria.ts copiar <scope.json> <base> --destino ~/copias-cortex &&
+  ls -d ~/copias-cortex/copia-* | head -n -1 | xargs -r rm -r --
+```
+
+Si tienes copias de esta carpeta en otro sitio, bórralas también.
+
 **No entran** las propuestas sin aprobar, las conclusiones ligadas a fuentes (`claim_*`) ni los recuerdos de otros namespaces (de estos se avisa).
 
 **Límite:** `export` admite 4096 recuerdos y 8 MiB, contando los retirados. Cortex avisa al acercarse; pasado el límite la copia falla y lo dice.
