@@ -765,7 +765,7 @@ test('«retirado» proves something only where it is the right answer, and witho
       const notes = world(seed);
       const types = [...FAMILIES[family], ...CONTROLS[family], ...DOUBTS[family] ?? []];
       const type = notes.questions.filter(q => types.includes(q.type))[i % (tally(family, always).length / 8)].type;
-      if (!fallen.includes(type) && outcome.side !== 'duda' && type !== 'inexistente') assert.ok(outcome.failed, type);
+      if (!fallen.includes(type)) assert.ok(outcome.failed, type);
     }
   }
 });
@@ -846,4 +846,15 @@ test('no count of lines tells the «pasa a ser» of somebody who does not answer
     }
   }
   assert.deepEqual(out, []);
+});
+
+test('«retirado» where nothing was retired is a failure on every side of every family, as section 4 says', () => {
+  const always = right(PROBE_SEEDS).map(one => ({...one,
+    answers: one.answers.map(({id}) => ({id, estado: 'retirado' as const, valores: []}))}));
+  const doubted = tally('no_avisa', always).filter(one => one.side === 'duda');
+  assert.equal(doubted.length, 96);
+  assert.equal(doubted.filter(one => one.failed).length, 96);
+  assert.equal(doubted.filter(one => one.unproven).length, 0);
+  assert.equal(verdict(doubted), 'falla');
+  assert.ok(PREREGISTRATION.includes('contestarlas `contradiccion` o `retirado` es un fallo'));
 });
