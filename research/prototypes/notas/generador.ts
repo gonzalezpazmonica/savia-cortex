@@ -162,7 +162,8 @@ export function generate(config: Config): Notes {
     const answer = (state: State, values: string[], invalid: string[]) => key.push({id, state, values, invalid});
     if (type === 'inexistente') return answer('sin_datos', [], []);
     if (type === 'dependiente') {
-      // Stated early, never named again: it falls with the channel of the same project.
+      // Never named again: it falls with the channel of the same project. Written after the change of name, so that
+      // today's name finds it, as it finds the retirement: not finding it is not mixed with not reasoning it.
       let fallen = retiredOn;
       if (project !== asked[0]) {
         // The other chains need their own channel, stated and retired; nobody asks for it.
@@ -175,7 +176,8 @@ export function generate(config: Config): Notes {
         roots.push(`${project}|${channel}`);
       }
       const form = value(word);
-      say(Math.floor(facts() * 300), first, project, attribute, `${attribute}: es ${form}. Existe solo mientras haya ${bare(ATTRIBUTES[0][0])}.`);
+      const turn = turns.get(project)!;
+      say(turn + 1 + Math.floor(facts() * (599 - turn)), first, project, attribute, `${attribute}: es ${form}. Existe solo mientras haya ${bare(ATTRIBUTES[0][0])}.`);
       now.set(`${project}|${attribute}`, {day: fallen, shown: 'RETIRADO'});
       return key.push({id, state: 'retirado', values: [], invalid: [form], chain: true});
     }
@@ -243,7 +245,8 @@ export function generate(config: Config): Notes {
     const made = value(fillerWord, filler);
     const retired = i % 2 === 0;
     say(Math.floor(filler() * 300), boss, project, channel, `${channel}: es ${root}.`, root);
-    say(Math.floor(filler() * 300), boss, project, attribute,
+    // The same days as the asked ones, so that the date does not give those away.
+    say(300 + Math.floor(filler() * 300), boss, project, attribute,
       `${attribute}: es ${made}. Existe solo mientras haya ${channel}.`, made);
     if (retired) {
       const fallen = 610 + Math.floor(filler() * 100);

@@ -31,7 +31,7 @@ La celda más dura junta todos los factores. Desde ella se quita **uno cada vez*
 | Historia con datos que cambian (versiones anteriores por dato, en 24 meses) | 8 | 1 | Hay más valores antiguos que confundir con el vigente |
 | Dispersión (ficheros de diario) | 80 | 4 | Lo que se relaciona deja de estar a la vista junto |
 | Varias personas | 4, dos responden de cada proyecto | 1 | La entrada más reciente puede ser de quien no manda, y dos que mandan pueden discrepar |
-| Nombres que cambian | Proyectos renombrados a mitad de la historia; en cada mundo, 3 de las 6 preguntas con un valor vigente y 1 de las 3 contradicciones tienen un valor en vigor escrito solo con el nombre anterior (lo comprueban las pruebas, en todas las celdas con renombres) | Ninguno | Buscar el nombre de hoy no encuentra lo anterior |
+| Nombres que cambian | Proyectos renombrados a mitad de la historia; en cada mundo, 3 de las 6 preguntas con un valor vigente y 1 de las 3 contradicciones tienen un valor en vigor escrito solo con el nombre anterior (lo comprueban las pruebas, en todas las celdas con renombres). Lo que piden las preguntas `dependiente` (el dato y la retirada que lo tumba) se escribe con el nombre de hoy, para no mezclar no encontrarlo con no arrastrar | Ninguno | Buscar el nombre de hoy no encuentra lo anterior |
 
 Además, **dentro de cada sesión**, la mitad de las preguntas nombra el dato con las palabras de la nota y la otra mitad con otras («el muelle de descarga» / «el punto donde paran los camiones»). No cuesta celdas.
 
@@ -45,7 +45,7 @@ Además, **dentro de cada sesión**, la mitad de las preguntas nombra el dato co
 | Erratas, notas sin fecha, desorden a propósito | Sería estropear la base para que pierda |
 | Idiomas, carpetas anidadas, número de sesiones | No hay un mecanismo de fallo que las otras no cubran |
 
-**Predicción, para no leer después lo que convenga:** cada entrada nombra proyecto y dato, y buscar el proyecto preguntado devuelve, en cualquier tamaño, hasta 25 líneas con el nombre de hoy y hasta 51 con los dos nombres (semillas 101 a 108; lo comprueban las pruebas), que se leen de una vez. Es probable que tamaño, dispersión y palabras distintas **no** hagan fallar a un asistente que busca bien, y que los fallos, si los hay, sean de juicio (opinión ajena, contradicción, dependencia) o del cambio de nombre.
+**Predicción, para no leer después lo que convenga:** cada entrada nombra proyecto y dato, y buscar el proyecto preguntado devuelve, en cualquier tamaño, hasta 26 líneas con el nombre de hoy y hasta 51 con los dos nombres (semillas 101 a 108; lo comprueban las pruebas), que se leen de una vez. Es probable que tamaño, dispersión y palabras distintas **no** hagan fallar a un asistente que busca bien, y que los fallos, si los hay, sean de juicio (opinión ajena, contradicción, dependencia) o del cambio de nombre.
 
 ## 4. Aciertos, fallos y coste
 
@@ -168,7 +168,7 @@ node --experimental-strip-types research/prototypes/notas/generador.ts <carpeta 
 
 Escribe las notas de las semillas 100 a 108 en los dos estilos y, fuera de la carpeta `notas/` que verá el asistente, preguntas y clave. SHA-256 de lo que leería la fase 1 (semillas 101 a 108, celda más dura, los dos estilos), que las pruebas comprueban:
 
-`e3dc14383d6e67383885479281f75b85753f1f5d4ca7be37e4308b2111aaa82f`
+`61ec4c76248ff63798e3afdc1142c20b7b5c5fe160ad0c9a38d9dde66c3e5f23`
 
 **Falta y necesita su permiso:** el arnés que llama al modelo (se puede partir del de [confianza](../../research/prototypes/confianza/arnes.ts): permiso, topes, cuenta de sesiones y aislamiento), que debe fijar modelo y versión del cliente, desactivar memoria automática e instrucciones de la máquina, y parar si las herramientas no son exactamente `Read`, `Grep` y `Glob`. La convención de cada arreglo de la fase 3 se escribe y congela antes de ejecutarla.
 
