@@ -1,0 +1,167 @@
+// scripts/copia_diaria.ts: a daily local backup that is only kept once it has been restored and compared.
+// Invented data. Faults are injected with a preload hook written by the test, so the script has no test seam.
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test, type TestContext } from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+const root = fileURLToPath(new URL('..', import.meta.url));
+const NODE = ['--disable-warning=ExperimentalWarning', '--experimental-strip-types'];
+const script = join(root, 'scripts/copia_diaria.ts');
+
+function world(t: TestContext) {
+  const dir = mkdtempSync(join(tmpdir(), 'cortex-copia-'));
+  t.after(() => rmSync(dir, {recursive: true, force: true}));
+  const scope = join(dir, 'scope.json'), db = join(dir, 'cortex.sqlite'), dest = join(dir, 'copias');
+  writeFileSync(scope, JSON.stringify({principal: 'fixture', namespace: 'synthetic'}), {mode: 0o600});
+  mkdirSync(dest, {mode: 0o700});
+  const env = {...process.env, CORTEX_STATE_DIR: join(dir, 'state')};
+  const node = (args: string[], input = '', extra: Record<string, string> = {}) =>
+    spawnSync(process.execPath, [...NODE, ...args], {input, encoding: 'utf8', timeout: 30_000, env: {...env, ...extra}});
+  const cli = (op: string, input: unknown, database = db, extra: Record<string, string> = {}) => {
+    const out = node([join(root, 'src/cli.ts'), op, scope, database], JSON.stringify(input), extra);
+    assert.equal(out.status, 0, out.stderr);
+    return JSON.parse(out.stdout);
+  };
+  let n = 0;
+  const note = (text: string) => cli('observe',
+    {source_ref: 'nota.md', observed_at: '2026-01-01T00:00:00Z', text, idempotency_key: `k${++n}`}).record_id as string;
+  const copy = (hook?: string) => {
+    const preload: string[] = [];
+    if (hook) {
+      const file = join(dir, 'hook.mjs');
+      writeFileSync(file, `import fs from 'node:fs';\nimport {syncBuiltinESMExports} from 'node:module';\n` +
+        `${hook}\nsyncBuiltinESMExports();\n`);
+      preload.push('--import', file);
+    }
+    return node([...preload, script, 'copiar', scope, db, '--destino', dest]);
+  };
+  const status = () => node([script, 'estado', '--destino', dest]);
+  const copies = () => readdirSync(dest).filter(name => name.startsWith('copia-')).sort();
+  const good = () => {
+    const out = copy();
+    assert.equal(out.status, 0, out.stderr);
+    return copies().at(-1)!;
+  };
+  // Every file of one copy, to show that a later failure did not touch it.
+  const snapshot = (name: string) => readdirSync(join(dest, name)).sort()
+    .map(file => [file, readFileSync(join(dest, name, file), 'utf8')]);
+  return {dir, db, dest, cli, note, copy, status, copies, good, snapshot};
+}
+
+test('C1: a copy restores into an empty database with the same records, and what was withdrawn stays out', t => {
+  const w = world(t);
+  w.note('El invernadero se riega los martes.');
+  const gone = w.note('La clave inventada del cobertizo es 4512.');
+  w.cli('revoke', {record_id: gone, expected_version: 1, reason: 'prueba', idempotency_key: 'r1'});
+  const name = w.good();
+  const from = (file: string) => join(w.dest, name, file);
+  assert.deepEqual(readdirSync(join(w.dest, name)).sort(), ['bundle.json', 'marca.txt', 'resumen.json', 'retiradas.jsonl']);
+  assert.match(readFileSync(from('retiradas.jsonl'), 'utf8'), new RegExp(gone));
+  const bundle = JSON.parse(readFileSync(from('bundle.json'), 'utf8'));
+  const mark = readFileSync(from('marca.txt'), 'utf8').trim();
+  assert.equal(mark, bundle.watermark);
+  assert.match(mark, /^1:/);
+  assert.equal(JSON.parse(readFileSync(from('resumen.json'), 'utf8')).recuerdos, 2);
+
+  // The restore the guide describes, with the files of the copy and nothing else.
+  const fresh = join(w.dir, 'nueva.sqlite');
+  copyFileSync(from('retiradas.jsonl'), fresh + '.withdrawn');
+  w.cli('restore', bundle, fresh, {CORTEX_WITHDRAWAL_WATERMARK: mark});
+  const again = w.cli('export', {}, fresh);
+  assert.deepEqual(again.record_hashes, bundle.record_hashes);
+  assert.doesNotMatch(JSON.stringify(again), /4512/);
+});
+
+test('C1: a copy that does not add up is not kept, and the command fails and says so', t => {
+  const w = world(t);
+  w.note('Primer recuerdo.');
+  const first = w.good();
+  const older = readFileSync(join(w.dest, first, 'bundle.json'), 'utf8');
+  w.note('Segundo recuerdo.');
+  // The disk ends up holding a valid bundle that lacks one record.
+  const out = w.copy(`const real = fs.writeFileSync;
+    fs.writeFileSync = (file, data, ...rest) => real(file,
+      String(data).startsWith('{"schema_version"') ? ${JSON.stringify(older)} : data, ...rest);`);
+  assert.notEqual(out.status, 0);
+  assert.match(out.stderr, /AVISO.*no cuadra.*recuento 1 de 2/);
+  assert.deepEqual(w.copies(), [first]);
+});
+
+test('C1: a database that lost records does not replace the copies that have them', t => {
+  const w = world(t);
+  w.note('Recuerdo que no debe perderse.');
+  const first = w.good();
+  for (const file of [w.db, w.db + '.withdrawn']) rmSync(file);
+  rmSync(join(w.dir, 'state'), {recursive: true, force: true});
+  const missing = w.copy();
+  assert.notEqual(missing.status, 0);
+  assert.match(missing.stderr, /AVISO.*no existe/);
+  w.note('Base nueva, casi vacía.');
+  const out = w.copy();
+  assert.notEqual(out.status, 0);
+  assert.match(out.stderr, /AVISO.*faltan 1 recuerdos/);
+  assert.deepEqual(w.copies(), [first]);
+});
+
+test('C2: seven copies are kept, only its own are removed, and no network module is used', t => {
+  const w = world(t);
+  w.note('Un recuerdo.');
+  mkdirSync(join(w.dest, 'otra-cosa'));
+  const made = Array.from({length: 9}, () => w.good());
+  assert.deepEqual(w.copies(), made.slice(2));
+  assert.ok(readdirSync(w.dest).includes('otra-cosa'));
+  assert.doesNotMatch(readFileSync(script, 'utf8'), /node:(net|http|https|http2|tls|dgram|dns|child_process)|fetch\(/);
+});
+
+test('C2: estado warns when there is no good copy of the last 26 hours', t => {
+  const w = world(t);
+  const none = w.status();
+  assert.notEqual(none.status, 0);
+  assert.match(none.stderr, /AVISO.*ninguna copia buena/);
+  w.note('Un recuerdo.');
+  const name = w.good();
+  assert.equal(w.status().status, 0);
+  const aged = (hours: number) => 'copia-' + new Date(Date.now() - hours * 3_600_000).toISOString().replace(/[-:.]/g, '');
+  renameSync(join(w.dest, name), join(w.dest, aged(25)));
+  assert.equal(w.status().status, 0);
+  renameSync(join(w.dest, w.copies()[0]), join(w.dest, aged(27)));
+  const old = w.status();
+  assert.notEqual(old.status, 0);
+  assert.match(old.stderr, /AVISO.*27 horas/);
+  // A recent copy that was damaged afterwards does not count.
+  const recent = w.good();
+  writeFileSync(join(w.dest, recent, 'bundle.json'), '{}');
+  assert.match(w.status().stderr, /AVISO.*27 horas/);
+});
+
+test('C3: a full disk or a cut half way leaves the last good copy as it was', t => {
+  const w = world(t);
+  w.note('Un recuerdo.');
+  const first = w.good();
+  const before = w.snapshot(first);
+  w.note('Otro recuerdo.');
+  const full = w.copy(`fs.writeFileSync = () => {
+    throw Object.assign(new Error('ENOSPC: no space left on device'), {code: 'ENOSPC'}); };`);
+  assert.notEqual(full.status, 0);
+  assert.match(full.stderr, /AVISO.*ENOSPC/);
+  assert.deepEqual(readdirSync(w.dest), [first]);
+  // Killed just before the new copy gets its name: no chance to clean up.
+  const cut = w.copy(`fs.renameSync = () => process.kill(process.pid, 'SIGKILL');`);
+  assert.equal(cut.signal, 'SIGKILL');
+  assert.deepEqual(w.copies(), [first]);
+  assert.deepEqual(w.snapshot(first), before);
+  assert.equal(w.status().status, 0);
+  w.good();
+  assert.deepEqual(readdirSync(w.dest).filter(name => name.startsWith('.')), [], 'leftovers are removed');
+});
+
+test('C4: the guide writes a daily timer and does not turn it on by itself', () => {
+  const guide = readFileSync(join(root, 'docs/guides/copia-diaria.md'), 'utf8');
+  assert.match(guide, /OnCalendar=daily\nPersistent=true/);
+  assert.match(guide, /ExecStart=.*scripts\/copia_diaria\.ts copiar /);
+  assert.match(guide, /Nada de esto está activado/);
+});

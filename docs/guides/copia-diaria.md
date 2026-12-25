@@ -1,0 +1,92 @@
+# Copia diaria de Cortex
+
+`scripts/copia_diaria.ts` guarda cada día una copia de los recuerdos y **la restaura en una base vacía antes de darla por buena**. No usa la red.
+
+## Qué hay en cada copia
+
+Una carpeta `copia-<fecha en UTC>` con:
+
+| Fichero | Qué es |
+|---|---|
+| `bundle.json` | los recuerdos, tal como los da `export` |
+| `retiradas.jsonl` | el registro de retiradas (`<base>.withdrawn`) |
+| `marca.txt` | la marca de agua de esas retiradas |
+| `resumen.json` | principal, namespace, recuento y huellas de los tres ficheros |
+
+Se conservan las 7 últimas. Una copia tiene nombre `copia-…` solo cuando ha cuadrado en recuento y huellas; un disco lleno o un corte dejan las anteriores como estaban. Si a la base le faltan recuerdos que la última copia sí tiene, no se copia ni se borra nada.
+
+**No entran** las propuestas sin aprobar, las conclusiones ligadas a fuentes (`claim_*`) ni los recuerdos de otros namespaces (de estos se avisa).
+
+**Límite:** `export` admite 4096 recuerdos y 8 MiB, contando los retirados. Cortex avisa al acercarse; pasado el límite la copia falla y lo dice.
+
+## A mano
+
+El destino tiene que existir: así un disco sin montar da error en vez de llenar el de siempre. Mejor un disco distinto del de la base. Si eliges una carpeta de red, será el sistema quien use la red.
+
+```sh
+mkdir -m 700 ~/copias-cortex
+node --experimental-strip-types scripts/copia_diaria.ts copiar <scope.json> <base> --destino ~/copias-cortex
+node --experimental-strip-types scripts/copia_diaria.ts estado --destino ~/copias-cortex
+```
+
+`estado` termina con error y un `AVISO` si no hay ninguna copia buena de las últimas 26 horas.
+
+## Temporizador
+
+**Nada de esto está activado.** Cambia las rutas (`%h` es tu carpeta personal) y usa la ruta completa de `node` que aparece en tu `mcp.json`.
+
+`~/.config/systemd/user/cortex-copia.service`
+
+```ini
+[Unit]
+Description=Copia diaria de Cortex
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/node --experimental-strip-types %h/savia-cortex/scripts/copia_diaria.ts copiar %h/cortex/scope.json %h/cortex/cortex.sqlite --destino %h/copias-cortex
+```
+
+`~/.config/systemd/user/cortex-copia.timer`
+
+```ini
+[Unit]
+Description=Copia diaria de Cortex
+
+[Timer]
+OnCalendar=daily
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+```
+
+`Persistent=true` hace la copia al encender si el equipo estaba apagado a su hora. Para activarlo, cuando quieras:
+
+```sh
+systemctl --user daemon-reload
+systemctl --user enable --now cortex-copia.timer
+```
+
+## Que el aviso se vea
+
+Un fallo del temporizador queda en `journalctl --user -u cortex-copia`, donde nadie mira. Para verlo al abrir Claude Code, añade este gancho a `~/.claude/settings.json` (tampoco está puesto). No dice nada si todo va bien:
+
+```json
+{"hooks": {"SessionStart": [{"hooks": [{"type": "command",
+  "command": "node --experimental-strip-types ~/savia-cortex/scripts/copia_diaria.ts estado --destino ~/copias-cortex 2>&1 >/dev/null || true"}]}]}}
+```
+
+## Recuperar
+
+1. Crea una instalación nueva con `scripts/install_local.sh` y el mismo principal y namespace (están en `resumen.json`). No guardes nada en ella.
+2. Pon el registro de retiradas junto a la base nueva. **Si sobrevive el `<base>.withdrawn` de la base perdida, usa ese**: es más reciente, y con el de la copia volvería lo retirado después de ella.
+3. Restaura con la marca de agua de la copia:
+
+```sh
+cp <copia>/retiradas.jsonl <base-nueva>.withdrawn
+CORTEX_WITHDRAWAL_WATERMARK=$(cat <copia>/marca.txt) node --experimental-strip-types src/cli.ts restore <scope.json> <base-nueva> < <copia>/bundle.json
+```
+
+Si `restore` para por un texto que se retiró y se volvió a guardar, dice los identificadores: repite con `--keep <record_id>` por cada uno que quieras conservar.
+
+**La clave de retiradas no va en las copias.** Es `withdrawal.key`, en `CORTEX_STATE_DIR` o `~/.local/state/savia-cortex`, y existe desde la primera retirada. Cópiala una vez, a mano, a un sitio seguro y aparte. En otro equipo, ponla en su sitio (`chmod 600`) antes de restaurar. Sin ella puedes recuperar igual añadiendo `--skip-withdrawal-check` a `restore`, pero para guardar después habrá que repetir esa opción cada vez, y no se reconocerá un texto retirado que alguien vuelva a guardar.

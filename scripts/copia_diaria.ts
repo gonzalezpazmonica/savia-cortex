@@ -1,0 +1,162 @@
+// Daily local backup of one Cortex database (guide: docs/guides/copia-diaria.md).
+//
+//   copia_diaria.ts copiar <scope.json> <database> --destino DIR
+//   copia_diaria.ts estado --destino DIR
+//
+// A copy is the export bundle, the withdrawal ledger and the watermark. It is written aside, restored into
+// an empty database, compared, and only then given its name. It uses no network and never creates DIR: an
+// unmounted disk must fail, not fill the folder under its mount point.
+import { createHash } from 'node:crypto';
+import { closeSync, copyFileSync, existsSync, fsyncSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, renameSync,
+  rmSync, statSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { isExpired, loadIdentity } from '../src/identity.ts';
+import { CortexError, Store } from '../src/store.ts';
+
+const KEEP = 7;
+const MAX_AGE_HOURS = 26;
+const COPY = /^copia-(\d{4})(\d\d)(\d\d)T(\d\d)(\d\d)(\d\d)(\d{3})Z$/;
+const PARTIAL = '.parcial-';
+const SEALED = ['bundle.json', 'retiradas.jsonl', 'marca.txt'];
+const USAGE = 'Uso: copia_diaria.ts copiar <scope.json> <base> --destino DIR\n     copia_diaria.ts estado --destino DIR\n';
+
+type Scope = {principal: string; namespace: string};
+type Bundle = {records: {id: string}[]; record_hashes: string[]; watermark: string};
+
+const sha = (path: string) => createHash('sha256').update(readFileSync(path)).digest('hex');
+const copiesIn = (destination: string) => readdirSync(destination).filter(name => COPY.test(name)).sort();
+const hoursSince = (name: string) => (Date.now() - Date.parse(name.replace(COPY, '$1-$2-$3T$4:$5:$6.$7Z'))) / 3_600_000;
+
+function intact(path: string): boolean {
+  try {
+    const {sha256} = JSON.parse(readFileSync(join(path, 'resumen.json'), 'utf8'));
+    return SEALED.every(file => sha(join(path, file)) === sha256[file]);
+  } catch {
+    return false;
+  }
+}
+
+// The newest copy whose files are still the ones that were verified.
+const lastGood = (destination: string) => copiesIn(destination).reverse().find(name => intact(join(destination, name)));
+
+function sync(path: string) {
+  const fd = openSync(path, 'r');
+  try { fsyncSync(fd); } finally { closeSync(fd); }
+}
+
+// Restores the files as they are on disk into an empty database, with its own state directory, and compares
+// record count and fingerprints with what was exported.
+function verify(copy: string, scope: Scope, exported: Bundle) {
+  const work = join(copy, '.prueba');
+  mkdirSync(work);
+  const database = join(work, 'restaurada.sqlite');
+  copyFileSync(join(copy, 'retiradas.jsonl'), database + '.withdrawn');
+  const before = {...process.env};
+  process.env.CORTEX_STATE_DIR = join(work, 'estado');
+  process.env.CORTEX_WITHDRAWAL_WATERMARK = readFileSync(join(copy, 'marca.txt'), 'utf8').trim();
+  let restored: Bundle;
+  try {
+    // The check of text withdrawn before needs the key of this instance, and is not what is verified here.
+    const store = new Store(database, false, undefined, undefined, {exclusive: true, skipWithdrawalCheck: true});
+    try {
+      store.execute(scope, 'restore', JSON.parse(readFileSync(join(copy, 'bundle.json'), 'utf8')));
+      restored = store.execute(scope, 'export', {}) as Bundle;
+    } finally {
+      store.close();
+    }
+  } finally {
+    process.env = before;
+  }
+  const count = `recuento ${restored.records.length} de ${exported.records.length}`;
+  const different = exported.record_hashes.filter((hash, i) => restored.record_hashes[i] !== hash).length;
+  if (restored.records.length !== exported.records.length || different > 0) {
+    throw new Error(`la copia restaurada no cuadra: ${count}, ${different} huellas distintas`);
+  }
+  rmSync(work, {recursive: true, force: true});
+}
+
+function copy(scopePath: string, database: string, destination: string) {
+  const identity = loadIdentity(scopePath);
+  if (isExpired(identity)) throw new CortexError('IDENTITY_EXPIRED');
+  const {scope} = identity;
+  // Opening a database that is not there creates an empty one.
+  if (!existsSync(database) || statSync(database).size === 0) throw new Error(`la base ${database} no existe o está vacía`);
+  for (const name of readdirSync(destination).filter(name => name.startsWith(PARTIAL))) {
+    rmSync(join(destination, name), {recursive: true, force: true});
+  }
+  const previous = lastGood(destination);
+  const store = new Store(database);
+  let bundle: Bundle;
+  try {
+    bundle = store.execute(scope, 'export', {}) as Bundle;
+    for (const warning of store.warnings) process.stderr.write(JSON.stringify(warning) + '\n');
+  } finally {
+    store.close();
+  }
+  // Records are never deleted, only withdrawn: one that the last good copy has and this database lacks is lost.
+  if (previous) {
+    const now = new Set(bundle.records.map(record => record.id));
+    const old = JSON.parse(readFileSync(join(destination, previous, 'bundle.json'), 'utf8')) as Bundle;
+    const lost = old.records.filter(record => !now.has(record.id)).length;
+    if (lost > 0) {
+      throw new Error(`faltan ${lost} recuerdos que sí están en ${previous}: la base se ha perdido o se ha ` +
+        'cambiado. No se toca ninguna copia. Si la base es nueva a propósito, usa otro destino');
+    }
+  }
+  const partial = mkdtempSync(join(destination, PARTIAL));
+  try {
+    const put = (file: string, data: string) => writeFileSync(join(partial, file), data, {mode: 0o600, flush: true});
+    put('bundle.json', JSON.stringify(bundle));
+    // Read after the export, so it holds at least what the watermark of the bundle names.
+    copyFileSync(database + '.withdrawn', join(partial, 'retiradas.jsonl'));
+    sync(join(partial, 'retiradas.jsonl'));
+    put('marca.txt', bundle.watermark + '\n');
+    verify(partial, scope, bundle);
+    put('resumen.json', JSON.stringify({principal: scope.principal, namespace: scope.namespace,
+      recuerdos: bundle.records.length, sha256: Object.fromEntries(SEALED.map(file => [file, sha(join(partial, file))]))}));
+    sync(partial);
+    const name = 'copia-' + new Date().toISOString().replace(/[-:.]/g, '');
+    renameSync(partial, join(destination, name));
+    sync(destination);
+    for (const old of copiesIn(destination).slice(0, -KEEP)) rmSync(join(destination, old), {recursive: true, force: true});
+    process.stdout.write(`copia buena: ${name}, ${bundle.records.length} recuerdos restaurados y comparados\n`);
+  } finally {
+    rmSync(partial, {recursive: true, force: true});
+  }
+  const other = new DatabaseSync(database, {readOnly: true});
+  try {
+    const {n} = other.prepare('SELECT COUNT(*) AS n FROM records WHERE namespace<>?').get(scope.namespace)!;
+    if (Number(n) > 0) process.stderr.write(`AVISO: la base tiene ${n} recuerdos de otro namespace que esta copia no incluye\n`);
+  } finally {
+    other.close();
+  }
+}
+
+function status(destination: string) {
+  const name = lastGood(destination);
+  if (!name) throw new Error(`ninguna copia buena en ${destination}`);
+  const hours = hoursSince(name);
+  if (hours > MAX_AGE_HOURS) throw new Error(`la última copia buena tiene ${Math.floor(hours)} horas (${name})`);
+  process.stdout.write(`copia buena de hace ${Math.floor(hours)} horas: ${name}\n`);
+}
+
+function main() {
+  process.umask(0o077);
+  const args = process.argv.slice(2);
+  const at = args.indexOf('--destino');
+  const destination = at < 0 ? undefined : args.splice(at, 2)[1];
+  const [command, scopePath, database] = args;
+  if (destination && command === 'copiar' && args.length === 3) return copy(scopePath, database, destination);
+  if (destination && command === 'estado' && args.length === 1) return status(destination);
+  process.stderr.write(USAGE);
+  process.exitCode = 2;
+}
+
+try {
+  main();
+} catch (error) {
+  const {message, detail} = error as {message: string; detail?: string};
+  process.stderr.write(`AVISO: copia de Cortex: ${message}${detail ? ` (${detail})` : ''}\n`);
+  process.exitCode = 1;
+}
