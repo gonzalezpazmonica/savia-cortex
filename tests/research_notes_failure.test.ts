@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { ATTRIBUTES, CALIBRATION_SEED, generate, HARDEST, PROBE_SEEDS, probeHash, score, verdict, type Config, type Key,
+import { ATTRIBUTES, CALIBRATION_SEED, generate, HARDEST, PROBE_SEEDS, probeHash, score, verdict, power, type Config, type Key,
   type Notes, type Question, type Answer } from '../research/prototypes/notas/generador.ts';
 
 const PREREGISTRATION = readFileSync(new URL('../docs/research/notes-failure-preregistration.md', import.meta.url),
@@ -284,4 +284,20 @@ test('unanswered questions never turn into «no falla»', () => {
   assert.equal(verdict(outcomes(24, 1, 2)), 'sin_veredicto');
   assert.equal(verdict(outcomes(48, 5, 40)), 'falla');
   assert.ok(PREREGISTRATION.includes('sin veredicto'));
+});
+
+test('the power table of section 6 is what the published function computes', () => {
+  const comma = (x: number) => x.toFixed(2).replace('.', ',');
+  for (const rate of [3, 10, 15, 20]) {
+    // Eight worlds, with 6 questions a world (48) and with 3 (24).
+    const cells = [6, 3].map(perWorld => {
+      const chance = power(rate / 100, perWorld, 8);
+      return `${comma(chance.falla)} / ${comma(chance.no_falla)}`;
+    });
+    const row = `| ${rate} % | ${cells.join(' | ')} |`;
+    assert.ok(PREREGISTRATION.includes(row), row);
+  }
+  // A rate of zero never fails, and one of two thirds, halved or doubled and a half, always does.
+  assert.deepEqual(power(0, 6, 8), {falla: 0, no_falla: 1});
+  assert.ok(power(2 / 3, 6, 8).falla > 0.999);
 });
