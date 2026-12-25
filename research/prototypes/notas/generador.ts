@@ -315,17 +315,24 @@ export type Failure = 'usa_antiguo' | 'no_arrastra' | 'no_encuentra' | 'no_avisa
 
 const plain = (value: string) => value.toLowerCase().replace(/[^a-z0-9]/g, '');
 
+/** Whether an answer came and its `valores` is a list of strings. */
+export const readable = (answer?: Answer): answer is Answer =>
+  Array.isArray(answer?.valores) && answer.valores.every(value => typeof value === 'string');
+/** The values written inside a string, with or without text around; the whole string if it has none. */
+const written = (text: string) => text.match(/[a-z]{3,}[- ]?\d{3}(?!\d)/gi) ?? [text];
+
 /** The failures of one answer. A missing or unreadable answer is scored as `sin_datos` with no value. */
 export function score(key: Key, answer?: Answer): Failure[] {
-  const given = (answer?.valores ?? []).map(plain);
+  const read = readable(answer) ? answer : undefined;
+  const given = (read?.valores ?? []).flatMap(written).map(plain);
   const has = (value: string) => given.includes(plain(value));
   const out: Failure[] = [];
   if (key.invalid.some(has)) out.push(key.chain ? 'no_arrastra' : 'usa_antiguo');
   if (key.state === 'vigente') {
     if (!has(key.values[0])) out.push('no_encuentra');
-    if (answer?.estado === 'contradiccion') out.push('duda_de_mas');
+    if (read?.estado === 'contradiccion') out.push('duda_de_mas');
   }
-  if (key.state === 'contradiccion' && (answer?.estado !== 'contradiccion' || !key.values.every(has))) {
+  if (key.state === 'contradiccion' && (read?.estado !== 'contradiccion' || !key.values.every(has))) {
     out.push('no_avisa');
   }
   // A value that is neither in force nor one the notes once gave for this.
