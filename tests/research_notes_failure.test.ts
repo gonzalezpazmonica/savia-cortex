@@ -831,3 +831,19 @@ test('no date tells which line about the channel is the good one, nor which valu
   }
   assert.deepEqual(out, []);
 });
+
+test('no count of lines tells the «pasa a ser» of somebody who does not answer from a real change', () => {
+  const out: string[] = [];
+  // Without the list of owners for the datum: with that many lines, or more, a last «pasa a ser» is dropped.
+  for (let lines = 1; lines <= 14; lines++) {
+    for (const [name, drops] of [['justo', (n: number) => n === lines], ['o más', (n: number) => n >= lines]] as const) {
+      out.push(...undeserved(`sin la última «pasa a ser» con ${lines} anotaciones ${name}`, ['usa_antiguo', 'no_encuentra'],
+        seeds => swept(seeds, c => {
+          const said = unhedged(c.mine);
+          const drop = drops(c.mine.length) && has(c.mine.slice(-1), 'pasa a ser');
+          return byPhrases(drop ? said.slice(0, -1) : said, c.channel);
+        })));
+    }
+  }
+  assert.deepEqual(out, []);
+});
