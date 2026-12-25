@@ -73,7 +73,7 @@ Un fallo del temporizador queda en `journalctl --user -u cortex-copia`, donde na
 
 ```json
 {"hooks": {"SessionStart": [{"hooks": [{"type": "command",
-  "command": "node --experimental-strip-types ~/savia-cortex/scripts/copia_diaria.ts estado --destino ~/copias-cortex 2>&1 >/dev/null || true"}]}]}}
+  "command": "node --disable-warning=ExperimentalWarning --experimental-strip-types ~/savia-cortex/scripts/copia_diaria.ts estado --destino ~/copias-cortex 2>&1 >/dev/null || true"}]}]}}
 ```
 
 ## Recuperar
