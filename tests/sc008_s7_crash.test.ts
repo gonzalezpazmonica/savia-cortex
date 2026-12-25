@@ -24,8 +24,13 @@ function revokeCase(t: TestContext): Case {
   return {f, id: receipt.proposal_id, hash: receipt.payload_hash, target};
 }
 
-const applied = ({f, target}: Case) => target === undefined ?
-  f.records().filter(row => row.text === TEXT).length : f.records().filter(row => row.id === target && row.version === 2).length;
+// Whether the database holds the change. A withdrawal is read from the file itself: a cut between the ledger
+// and COMMIT leaves a record that readers already hide (SC-014 rule 8) although nothing is committed.
+const applied = ({f, target}: Case) => {
+  if (target === undefined) return f.records().filter(row => row.text === TEXT).length;
+  const db = new DatabaseSync(f.database);
+  try { return db.prepare('SELECT count(*) AS n FROM records WHERE id=? AND version=2').get(target)!.n as number; } finally { db.close(); }
+};
 
 type When = 'CORTEX_KILL_AT' | 'CORTEX_KILL_AFTER';
 

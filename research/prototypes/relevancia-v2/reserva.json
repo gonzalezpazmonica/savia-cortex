@@ -1,0 +1,550 @@
+{
+ "docs": [
+  {
+   "ref": "cuotas-socios.md",
+   "text": "Cuotas de los socios\nLa cuota anual de adulto es de 240 euros y la juvenil de 110. Se cobra por domiciliación en febrero; los hermanos pagan un 20 % menos."
+  },
+  {
+   "ref": "impagos.md",
+   "text": "Recibos devueltos\nSi el banco devuelve un recibo, tesorería avisa por carta y da quince días. Pasado ese plazo se suspende el acceso al pabellón."
+  },
+  {
+   "ref": "caja-cantina.md",
+   "text": "Caja de la cantina\nAl cerrar, quien atiende cuenta el efectivo y lo mete en el sobre azul dentro de la caja fuerte. El lunes se ingresa en el banco."
+  },
+  {
+   "ref": "gastos-reembolso.md",
+   "text": "Devolución de gastos a voluntarios\nPara recuperar lo adelantado hay que entregar el ticket antes de fin de mes. El kilometraje se paga a 0,22 euros."
+  },
+  {
+   "ref": "seguro-accidentes.md",
+   "text": "Seguro de accidentes deportivos\nLa póliza cubre a jugadores federados en entrenos y partidos. El parte se debe enviar a la aseguradora en un máximo de siete días."
+  },
+  {
+   "ref": "seguro-local.md",
+   "text": "Seguro del pabellón\nCubre incendio, daños por agua y robo con fuerza. No incluye el material dejado en el exterior."
+  },
+  {
+   "ref": "caldera.md",
+   "text": "Caldera de los vestuarios\nSi no sale agua caliente, hay que pulsar el botón rojo de rearme una sola vez. La revisión la hace Termas Ficticias en septiembre."
+  },
+  {
+   "ref": "cesped.md",
+   "text": "Mantenimiento del césped\nEl campo de fútbol se siega los martes y se resiembra en junio. No se puede pisar durante las tres semanas siguientes."
+  },
+  {
+   "ref": "llaves.md",
+   "text": "Llaves y accesos\nHay seis juegos de llaves del pabellón; los reparte la secretaria. Quien pierda una paga el cambio del bombín."
+  },
+  {
+   "ref": "alarma.md",
+   "text": "Alarma nocturna\nEl código se cambia cada enero y solo lo conocen entrenadores y conserje. Si salta por error, hay que llamar a la central y dar la palabra de control."
+  },
+  {
+   "ref": "desfibrilador.md",
+   "text": "Desfibrilador\nEstá colgado junto a la puerta del gimnasio. Cada mes se comprueba que la luz verde parpadee y que los parches no hayan caducado."
+  },
+  {
+   "ref": "furgoneta.md",
+   "text": "Furgoneta del club\nTiene nueve plazas y se reserva en la hoja del tablón. Se devuelve con el depósito lleno; la ITV vence en mayo."
+  },
+  {
+   "ref": "equipaciones.md",
+   "text": "Camisetas y equipaciones\nEl proveedor es Textiles Inventados y necesita seis semanas para servir un pedido. La primera equipación es verde con franja blanca."
+  },
+  {
+   "ref": "balones.md",
+   "text": "Inventario de balones\nQuedan 34 balones de baloncesto y 12 de voleibol. Se guardan en la jaula del almacén y cada entrenador firma al sacarlos."
+  },
+  {
+   "ref": "wifi.md",
+   "text": "Red wifi\nLa red de invitados se llama ClubVisitas y la clave está en recepción. El router está en el armario de la oficina y se reinicia desenchufándolo treinta segundos."
+  },
+  {
+   "ref": "copias-seguridad.md",
+   "text": "Copias de seguridad\nEl ordenador de la oficina copia la base de socios cada viernes a un disco externo. Una vez al trimestre se prueba a restaurar."
+  },
+  {
+   "ref": "web-reservas.md",
+   "text": "Reserva de pistas en la web\nCada socio puede apartar pista de pádel con 48 horas de antelación. Anular con menos de seis horas cuesta 5 euros."
+  },
+  {
+   "ref": "torneo-verano.md",
+   "text": "Torneo de verano\nSe celebra el segundo fin de semana de julio con dieciséis equipos. La inscripción cierra el 20 de junio."
+  },
+  {
+   "ref": "cena-anual.md",
+   "text": "Cena de fin de temporada\nSe hace en junio en el merendero Los Álamos Inventados. Se entregan trofeos y cada familia confirma asistencia una semana antes."
+  },
+  {
+   "ref": "junta.md",
+   "text": "Cargos de la junta directiva\nRosaura Quimérica preside, Teobaldo Ficticio lleva la tesorería y Ismenia Supuesta la secretaría. Se renuevan cada cuatro años."
+  },
+  {
+   "ref": "proteccion-menores.md",
+   "text": "Protección de menores\nTodo entrenador debe presentar el certificado de delitos sexuales antes de empezar. Ningún adulto se queda a solas con un niño en el vestuario."
+  },
+  {
+   "ref": "incidente-gotera.md",
+   "text": "Incidente: gotera en la pista\nEl 3 de noviembre entró agua por el tejado y se suspendió el partido infantil. El arreglo quedó pendiente de presupuesto."
+  },
+  {
+   "ref": "limpieza.md",
+   "text": "Limpieza de instalaciones\nLa empresa Brillos Imaginarios pasa lunes, miércoles y viernes por la tarde. Las quejas se anotan en la libreta de conserjería."
+  },
+  {
+   "ref": "subvencion.md",
+   "text": "Subvención municipal\nLa solicitud se presenta antes del 31 de marzo con la memoria de actividades. Hay que justificar el gasto con facturas en diciembre."
+  },
+  {
+   "ref": "banquillo.md",
+   "text": "Banquillos del campo\nEl banco del equipo visitante tiene dos tablas rotas. Carpintería Fabulada lo arreglará en enero."
+  },
+  {
+   "ref": "cuenta-banco.md",
+   "text": "Cuenta bancaria del club\nEl banco es Caja Imaginada y para pagos de más de 600 euros firman dos personas."
+  },
+  {
+   "ref": "red-porteria.md",
+   "text": "Redes de las porterías\nLa red de la portería norte está rasgada y hay una de repuesto en el almacén."
+  },
+  {
+   "ref": "raquetas.md",
+   "text": "Préstamo de palas\nLas palas de pádel se prestan en recepción dejando el carné. Cuestan 2 euros la hora."
+  },
+  {
+   "ref": "generador.md",
+   "text": "Generador de emergencia\nEl depósito admite 20 litros de gasoil. Se arranca diez minutos cada primer sábado."
+  },
+  {
+   "ref": "fichas.md",
+   "text": "Fichas federativas\nSin la ficha tramitada un jugador no puede competir. Se piden en septiembre con foto y reconocimiento médico."
+  },
+  {
+   "ref": "carnet-cromo.md",
+   "text": "Máquina de vending\nFunciona con monedas o fichas de plástico que se compran en la cantina."
+  }
+ ],
+ "questions": [
+  {
+   "id": "r01",
+   "lang": "es",
+   "kind": "syn",
+   "q": "¿Cuánto hay que abonar al año por apuntar a un chaval?",
+   "accept": [
+    "cuotas-socios.md"
+   ]
+  },
+  {
+   "id": "r02",
+   "lang": "es",
+   "kind": "syn",
+   "q": "¿Qué pasa si a alguien le rechazan el pago de la mensualidad en su entidad?",
+   "accept": [
+    "impagos.md"
+   ]
+  },
+  {
+   "id": "r03",
+   "lang": "es",
+   "kind": "syn",
+   "q": "¿Dónde se deja la recaudación del bar al terminar el turno?",
+   "accept": [
+    "caja-cantina.md"
+   ]
+  },
+  {
+   "id": "r04",
+   "lang": "es",
+   "kind": "syn",
+   "q": "Puse dinero de mi bolsillo para una compra, ¿cómo me lo devuelven?",
+   "accept": [
+    "gastos-reembolso.md"
+   ]
+  },
+  {
+   "id": "r05",
+   "lang": "es",
+   "kind": "syn",
+   "q": "Un chico se ha lesionado jugando, ¿cuánto tiempo tenemos para comunicarlo?",
+   "accept": [
+    "seguro-accidentes.md"
+   ]
+  },
+  {
+   "id": "r06",
+   "lang": "es",
+   "kind": "syn",
+   "q": "Las duchas salen heladas, ¿qué hago?",
+   "accept": [
+    "caldera.md"
+   ]
+  },
+  {
+   "id": "r07",
+   "lang": "es",
+   "kind": "syn",
+   "q": "¿Qué día se corta la hierba?",
+   "accept": [
+    "cesped.md"
+   ]
+  },
+  {
+   "id": "r08",
+   "lang": "es",
+   "kind": "syn",
+   "q": "¿Dónde está el aparato para reanimar a alguien con un paro cardíaco?",
+   "accept": [
+    "desfibrilador.md"
+   ]
+  },
+  {
+   "id": "r09",
+   "lang": "es",
+   "kind": "syn",
+   "q": "¿Cuántas personas caben en el vehículo de la entidad?",
+   "accept": [
+    "furgoneta.md"
+   ]
+  },
+  {
+   "id": "r10",
+   "lang": "es",
+   "kind": "syn",
+   "q": "¿Con cuánta antelación hay que encargar la ropa de juego?",
+   "accept": [
+    "equipaciones.md"
+   ]
+  },
+  {
+   "id": "r11",
+   "lang": "es",
+   "kind": "syn",
+   "q": "Se ha caído internet, ¿cómo apago y enciendo el aparato?",
+   "accept": [
+    "wifi.md"
+   ]
+  },
+  {
+   "id": "r12",
+   "lang": "es",
+   "kind": "syn",
+   "q": "¿Qué hacemos para no perder los datos si se estropea el PC?",
+   "accept": [
+    "copias-seguridad.md"
+   ]
+  },
+  {
+   "id": "r13",
+   "lang": "es",
+   "kind": "syn",
+   "q": "¿Hasta cuándo se puede pedir la ayuda del ayuntamiento?",
+   "accept": [
+    "subvencion.md"
+   ]
+  },
+  {
+   "id": "r14",
+   "lang": "es",
+   "kind": "syn",
+   "q": "¿Quién maneja el dinero en la directiva?",
+   "accept": [
+    "junta.md"
+   ]
+  },
+  {
+   "id": "r15",
+   "lang": "es",
+   "kind": "syn",
+   "q": "¿Qué papeles se le exigen a un monitor nuevo para tratar con críos?",
+   "accept": [
+    "proteccion-menores.md"
+   ]
+  },
+  {
+   "id": "r16",
+   "lang": "es",
+   "kind": "syn",
+   "q": "¿Quién se encarga de fregar y barrer, y qué días viene?",
+   "accept": [
+    "limpieza.md"
+   ]
+  },
+  {
+   "id": "r17",
+   "lang": "en",
+   "kind": "syn",
+   "q": "What is the penalty for cancelling a court booking at the last minute?",
+   "accept": [
+    "web-reservas.md"
+   ]
+  },
+  {
+   "id": "r18",
+   "lang": "en",
+   "kind": "syn",
+   "q": "Is stuff left outdoors insured if someone steals it?",
+   "accept": [
+    "seguro-local.md"
+   ]
+  },
+  {
+   "id": "r19",
+   "lang": "en",
+   "kind": "syn",
+   "q": "What should I do if the burglar system goes off by mistake?",
+   "accept": [
+    "alarma.md"
+   ]
+  },
+  {
+   "id": "r20",
+   "lang": "en",
+   "kind": "syn",
+   "q": "When is the end-of-season dinner and how do families RSVP?",
+   "accept": [
+    "cena-anual.md"
+   ]
+  },
+  {
+   "id": "r21",
+   "lang": "es",
+   "kind": "same",
+   "q": "¿Cuántos juegos de llaves del pabellón hay?",
+   "accept": [
+    "llaves.md"
+   ]
+  },
+  {
+   "id": "r22",
+   "lang": "es",
+   "kind": "same",
+   "q": "¿Cuántos balones de voleibol quedan?",
+   "accept": [
+    "balones.md"
+   ]
+  },
+  {
+   "id": "r23",
+   "lang": "es",
+   "kind": "same",
+   "q": "¿Cuándo se celebra el torneo de verano?",
+   "accept": [
+    "torneo-verano.md"
+   ]
+  },
+  {
+   "id": "r24",
+   "lang": "es",
+   "kind": "same",
+   "q": "¿Cuándo se cambia el código de la alarma?",
+   "accept": [
+    "alarma.md"
+   ]
+  },
+  {
+   "id": "r25",
+   "lang": "es",
+   "kind": "same",
+   "q": "¿A cuánto se paga el kilometraje?",
+   "accept": [
+    "gastos-reembolso.md"
+   ]
+  },
+  {
+   "id": "r26",
+   "lang": "es",
+   "kind": "same",
+   "q": "¿Por qué se suspendió el partido infantil por la gotera?",
+   "accept": [
+    "incidente-gotera.md"
+   ]
+  },
+  {
+   "id": "r27",
+   "lang": "es",
+   "kind": "same",
+   "q": "¿Cuándo vence la ITV de la furgoneta?",
+   "accept": [
+    "furgoneta.md"
+   ]
+  },
+  {
+   "id": "r28",
+   "lang": "es",
+   "kind": "same",
+   "q": "¿Cómo se llama la red de invitados del wifi?",
+   "accept": [
+    "wifi.md"
+   ]
+  },
+  {
+   "id": "r29",
+   "lang": "es",
+   "kind": "same",
+   "q": "¿Cuándo se piden las fichas federativas?",
+   "accept": [
+    "fichas.md"
+   ]
+  },
+  {
+   "id": "r30",
+   "lang": "es",
+   "kind": "same",
+   "q": "¿Cuántos litros de gasoil admite el depósito del generador?",
+   "accept": [
+    "generador.md"
+   ]
+  },
+  {
+   "id": "r31",
+   "lang": "es",
+   "kind": "none",
+   "q": "¿Cuánto cobra el conserje al mes?",
+   "accept": []
+  },
+  {
+   "id": "r32",
+   "lang": "es",
+   "kind": "none",
+   "q": "¿Qué seguro tiene la furgoneta?",
+   "accept": []
+  },
+  {
+   "id": "r33",
+   "lang": "es",
+   "kind": "none",
+   "q": "¿Cuál es el horario de apertura de la cantina?",
+   "accept": []
+  },
+  {
+   "id": "r34",
+   "lang": "es",
+   "kind": "none",
+   "q": "¿Quién es el médico del club?",
+   "accept": []
+  },
+  {
+   "id": "r35",
+   "lang": "es",
+   "kind": "none",
+   "q": "¿Cuánto cuesta alquilar el pabellón para un cumpleaños?",
+   "accept": []
+  },
+  {
+   "id": "r36",
+   "lang": "es",
+   "kind": "none",
+   "q": "¿Cuál es la clave de la caja fuerte?",
+   "accept": []
+  },
+  {
+   "id": "r37",
+   "lang": "es",
+   "kind": "none",
+   "q": "¿Cuándo caducan los extintores?",
+   "accept": []
+  },
+  {
+   "id": "r38",
+   "lang": "es",
+   "kind": "none",
+   "q": "¿Quién arbitra los partidos infantiles?",
+   "accept": []
+  },
+  {
+   "id": "r39",
+   "lang": "es",
+   "kind": "none",
+   "q": "¿Qué menú se sirve en el torneo de verano?",
+   "accept": []
+  },
+  {
+   "id": "r40",
+   "lang": "es",
+   "kind": "none",
+   "q": "¿Cómo se da de baja un socio?",
+   "accept": []
+  },
+  {
+   "id": "r41",
+   "lang": "es",
+   "kind": "none",
+   "q": "¿Qué impresora hay en la oficina y dónde se compra el tóner?",
+   "accept": []
+  },
+  {
+   "id": "r42",
+   "lang": "es",
+   "kind": "none",
+   "q": "¿Cuánto costó la última resiembra del césped?",
+   "accept": []
+  },
+  {
+   "id": "r43",
+   "lang": "es",
+   "kind": "none",
+   "q": "¿Hay piscina y cuándo se le pone cloro?",
+   "accept": []
+  },
+  {
+   "id": "r44",
+   "lang": "en",
+   "kind": "none",
+   "q": "Who handles the club's social media accounts?",
+   "accept": []
+  },
+  {
+   "id": "r45",
+   "lang": "en",
+   "kind": "none",
+   "q": "How much is the electricity bill each month?",
+   "accept": []
+  },
+  {
+   "id": "r46",
+   "lang": "es",
+   "kind": "trap",
+   "q": "¿Quién tiene que firmar en el banco para un pago grande?",
+   "accept": [
+    "cuenta-banco.md"
+   ]
+  },
+  {
+   "id": "r47",
+   "lang": "es",
+   "kind": "trap",
+   "q": "¿Qué pasa con la red rota de la portería?",
+   "accept": [
+    "red-porteria.md"
+   ]
+  },
+  {
+   "id": "r48",
+   "lang": "es",
+   "kind": "trap",
+   "q": "¿Cuánto cuesta alquilar una pala para jugar?",
+   "accept": [
+    "raquetas.md"
+   ]
+  },
+  {
+   "id": "r49",
+   "lang": "es",
+   "kind": "trap",
+   "q": "¿Con qué fichas funciona la máquina expendedora?",
+   "accept": [
+    "carnet-cromo.md"
+   ]
+  },
+  {
+   "id": "r50",
+   "lang": "es",
+   "kind": "trap",
+   "q": "¿Cuánto combustible cabe en el depósito para cuando se va la luz?",
+   "accept": [
+    "generador.md"
+   ]
+  }
+ ]
+}

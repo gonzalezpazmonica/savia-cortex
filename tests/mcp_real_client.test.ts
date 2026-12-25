@@ -22,7 +22,7 @@ const CLIENT_PACKAGE = '@modelcontextprotocol/inspector';
 const CLIENT_VERSION = '1.0.8';
 const CLIENT_BIN = join(root, 'node_modules', CLIENT_PACKAGE, 'cli', 'build', 'cli.js');
 const PHRASE = 'harbor lantern';
-const ALLOWED_TOOLS = ['cortex_get', 'cortex_search', 'cortex_status'];
+const ALLOWED_TOOLS = ['cortex_find', 'cortex_get', 'cortex_search', 'cortex_status'];
 
 type Json = Record<string, unknown>;
 type Run = {code: number | null, stdout: string, stderr: string};
@@ -383,4 +383,15 @@ test('S4: through the third-party client a forged namespace, a forged principal 
   assert.equal(reply.isError, true);
   assert.equal(reply.structuredContent, undefined);
   assert.deepEqual(reply.content.map(c => c.text), ['IDENTITY_EXPIRED']);
+});
+
+// SC-009: cortex_find as a third-party client sees it. No network is involved.
+test('SC-009: through the third-party client cortex_find ranks the own record only, in the envelope', {timeout: 60_000}, async t => {
+  const {scopePath, database, own, foreign} = fixture(t);
+  const run = json(await client(scopePath, database, ...call('cortex_find', {query: `where is ${PHRASE}?`, limit: 5}))) as
+    {structuredContent: {schema_version: string, data: {outcome: string, hits: Array<{record_id: string}>}}};
+  assert.equal(run.structuredContent.schema_version, '1');
+  assert.equal(run.structuredContent.data.outcome, 'matches');
+  assert.deepEqual(run.structuredContent.data.hits.map(hit => hit.record_id), [own]);
+  assert.ok(!JSON.stringify(run).includes(foreign), 'a record of another namespace must not appear');
 });

@@ -1,0 +1,1813 @@
+{
+ "implementation": "555f19ab2a4f849643863f15eeb4bd23b7527711",
+ "corpus_revision": "8538419c619947798e235ac90d9343aa93c9749e",
+ "questions": "tests/fixtures/sc009-exam-questions.jsonl",
+ "questions_sha256": "cb22c840ce500c08a7d30b3c6b03bee29637190d306b3452704f7a0240c4e133",
+ "node": "v22.23.2",
+ "documents": 338,
+ "records": 4002,
+ "load_ms": 36318,
+ "measures": [
+  {
+   "id": "E-1",
+   "count": 25,
+   "of": 45,
+   "threshold": "at least 70 %",
+   "pass": false
+  },
+  {
+   "id": "E-2",
+   "count": 25,
+   "of": 45,
+   "threshold": "at least 40 points",
+   "pass": true
+  },
+  {
+   "id": "E-3",
+   "count": 4,
+   "of": 12,
+   "threshold": "at least 60 %",
+   "pass": false
+  },
+  {
+   "id": "E-4",
+   "count": 1,
+   "of": 45,
+   "threshold": "at most 10 %",
+   "pass": true
+  },
+  {
+   "id": "E-5 es",
+   "count": 15,
+   "of": 32,
+   "threshold": "at least 60 %",
+   "pass": false
+  },
+  {
+   "id": "E-5 en",
+   "count": 10,
+   "of": 13,
+   "threshold": "at least 60 %",
+   "pass": true
+  }
+ ],
+ "times_ms": {
+  "find": {
+   "calls": 57,
+   "median": 8.464,
+   "p95": 23.216,
+   "max": 27.081
+  },
+  "search": {
+   "calls": 57,
+   "median": 5.63,
+   "p95": 15.123,
+   "max": 19.66
+  }
+ },
+ "rows": [
+  {
+   "id": "q01",
+   "lang": "es",
+   "accept": [
+    "docs/rules/domain/autonomous-safety.md"
+   ],
+   "find": {
+    "outcome": "matches",
+    "hits": [
+     "docs/rules/domain/savia-ethical-principles.md",
+     "docs/rules/domain/context-aging.md",
+     "docs/rules/domain/savia-foundational-principles.md",
+     "docs/rules/domain/savia-ethical-principles.md",
+     "docs/rules/domain/savia-ethical-principles.md"
+    ],
+    "ms": 26.336,
+    "terms": [
+     "principio",
+     "dice",
+     "decision",
+     "final",
+     "sigue",
+     "siendo",
+     "persona",
+     "trabaja",
+     "agente",
+     "cuenta"
+    ],
+    "required_matches": 4
+   },
+   "search": {
+    "hits": [],
+    "ms": 11.129
+   }
+  },
+  {
+   "id": "q02",
+   "lang": "es",
+   "accept": [
+    "docs/rules/domain/savia-foundational-principles.md"
+   ],
+   "find": {
+    "outcome": "matches",
+    "hits": [
+     "docs/rules/domain/document-cycle-stop.md",
+     "docs/rules/domain/mind-virus-defense.md",
+     "docs/rules/domain/document-cycle-stop.md",
+     "docs/rules/domain/knowledge-graph.md",
+     "docs/rules/domain/tribunal-calibration.md"
+    ],
+    "ms": 10.132,
+    "terms": [
+     "explica",
+     "cuenta",
+     "fuente",
+     "fiable",
+     "memoria",
+     "documentos",
+     "texto"
+    ],
+    "required_matches": 3
+   },
+   "search": {
+    "hits": [],
+    "ms": 1.417
+   }
+  },
+  {
+   "id": "q03",
+   "lang": "es",
+   "accept": [
+    "docs/rules/domain/query-library-protocol.md"
+   ],
+   "find": {
+    "outcome": "matches",
+    "hits": [
+     "docs/rules/domain/template-separation.md",
+     "docs/rules/domain/voice-console-protocol.md",
+     "docs/rules/domain/template-separation.md",
+     "docs/rules/domain/source-tracking.md",
+     "docs/rules/domain/command-ux-feedback.md"
+    ],
+    "ms": 5.862,
+    "terms": [
+     "norma",
+     "consulta",
+     "guardada",
+     "tenga",
+     "propio",
+     "fichero"
+    ],
+    "required_matches": 2
+   },
+   "search": {
+    "hits": [],
+    "ms": 4.804
+   }
+  },
+  {
+   "id": "q04",
+   "lang": "es",
+   "accept": [
+    "docs/rules/domain/mcp-catalog-policy.md"
+   ],
+   "find": {
+    "outcome": "matches",
+    "hits": [
+     "docs/rules/domain/mcp-tool-design.md",
+     "docs/rules/domain/mcp-tool-design.md",
+     "docs/rules/domain/mcp-tool-design.md",
+     "docs/rules/domain/sandbox-os-policy.md",
+     "docs/rules/domain/mcp-tool-design.md"
+    ],
+    "ms": 8.257,
+    "terms": [
+     "anade",
+     "herramienta",
+     "mcp",
+     "principio",
+     "limita",
+     "permisos",
+     "conceden"
+    ],
+    "required_matches": 3
+   },
+   "search": {
+    "hits": [],
+    "ms": 5.788
+   }
+  },
+  {
+   "id": "q05",
+   "lang": "es",
+   "accept": [
+    "docs/rules/domain/opencode-savia-bridge.md"
+   ],
+   "find": {
+    "outcome": "matches",
+    "hits": [
+     "docs/rules/domain/mcp-catalog-policy.md",
+     "docs/rules/domain/savia-shield-opencode.md",
+     "docs/rules/domain/savia-shield-opencode.md",
+     "docs/rules/domain/cross-frontend-coverage.md",
+     "docs/rules/domain/opencode-savia-bridge.md"
+    ],
+    "ms": 11.609,
+    "terms": [
+     "pasar",
+     "controles",
+     "arrancan",
+     "ejecutar",
+     "savia",
+     "opencode"
+    ],
+    "required_matches": 2
+   },
+   "search": {
+    "hits": [],
+    "ms": 3.939
+   }
+  },
+  {
+   "id": "q06",
+   "lang": "es",
+   "accept": [
+    "docs/rules/domain/skill-catalog-discipline.md"
+   ],
+   "find": {
+    "outcome": "matches",
+    "hits": [
+     "docs/rules/domain/skill-catalog-discipline.md",
+     "docs/rules/domain/skill-catalog-discipline.md",
+     "docs/rules/domain/skill-catalog-discipline.md",
+     "docs/rules/domain/skill-catalog-discipline.md",
+     "docs/rules/domain/skill-catalog-discipline.md"
+    ],
+    "ms": 8.877,
+    "terms": [
+     "norma",
+     "calidad",
+     "catalogo",
+     "obliga",
+     "reescribir",
+     "skills",
+     "antiguas"
+    ],
+    "required_matches": 3
+   },
+   "search": {
+    "hits": [],
+    "ms": 4.813
+   }
+  },
+  {
+   "id": "q07",
+   "lang": "es",
+   "accept": [
+    "docs/rules/domain/context-budget.md"
+   ],
+   "find": {
+    "outcome": "matches",
+    "hits": [
+     "docs/rules/domain/context-budget.md",
+     "docs/rules/domain/context-budget.md",
+     "docs/rules/domain/context-budget.md",
+     "docs/rules/domain/semantic-hub-index.md",
+     "docs/rules/domain/agent-context-budget.md"
+    ],
+    "ms": 7.804,
+    "terms": [
+     "tamano",
+     "contexto",
+     "cuentas",
+     "presupuesto"
+    ],
+    "required_matches": 2
+   },
+   "search": {
+    "hits": [],
+    "ms": 5.349
+   }
+  },
+  {
+   "id": "q08",
+   "lang": "es",
+   "accept": [
+    "docs/rules/domain/skill-template-protocol.md"
+   ],
+   "find": {
+    "outcome": "matches",
+    "hits": [
+     "docs/rules/domain/savia-enterprise/agent-jwt-mint.md",
+     "docs/rules/domain/pm-config.md",
+     "docs/rules/domain/agent-plugins-compliance.md",
+     "docs/rules/domain/skill-antipatterns.md",
+     "docs/rules/domain/skill-maturity-kanban.md"
+    ],
+    "ms": 5.838,
+    "terms": [
+     "conviene",
+     "poner",
+     "pronto",
+     "rutas",
+     "canonicas",
+     "skill"
+    ],
+    "required_matches": 2
+   },
+   "search": {
+    "hits": [],
+    "ms": 4.162
+   }
+  },
+  {
+   "id": "q09",
+   "lang": "es",
+   "accept": [
+    "docs/rules/domain/portfolio-as-graph.md"
+   ],
+   "find": {
+    "outcome": "matches",
+    "hits": [
+     "docs/rules/domain/knowledge-graph.md",
+     "docs/rules/domain/org-intelligence-protocol.md",
+     "docs/rules/domain/ubiquitous-language.md",
+     "docs/rules/domain/portfolio-as-graph.md",
+     "docs/rules/domain/project-twin-as-code.md"
+    ],
+    "ms": 6.308,
+    "terms": [
+     "representa",
+     "grafo",
+     "relaciones",
+     "proyectos",
+     "dependen"
+    ],
+    "required_matches": 2
+   },
+   "search": {
+    "hits": [],
+    "ms": 6.144
+   }
+  },
+  {
+   "id": "q10",
+   "lang": "es",
+   "accept": [
+    "docs/rules/domain/pm-config.md"
+   ],
+   "find": {
+    "outcome": "matches",
+    "hits": [
+     "docs/rules/domain/pm-config.md",
+     "docs/rules/domain/pm-config.md",
+     "docs/rules/domain/changed-line-coverage.md",
+     "docs/rules/domain/coverage-scripts.md",
+     "docs/rules/domain/procedencia-entornos-profesionales.md"
+    ],
+    "ms": 7.166,
+    "terms": [
+     "porcentaje",
+     "base",
+     "cobertura",
+     "global",
+     "pide",
+     "configuracion",
+     "gestion",
+     "proyectos"
+    ],
+    "required_matches": 3
+   },
+   "search": {
+    "hits": [],
+    "ms": 7.307
+   }
+  },
+  {
+   "id": "q11",
+   "lang": "es",
+   "accept": [
+    "docs/rules/domain/test-evidence-criteria.md"
+   ],
+   "find": {
+    "outcome": "matches",
+    "hits": [
+     "docs/rules/domain/hecho-verificado.md",
+     "docs/rules/domain/ai-competency-framework.md",
+     "docs/rules/domain/skill-auto-activation.md",
+     "docs/rules/domain/test-evidence-criteria.md",
+     "docs/rules/domain/test-evidence-criteria.md"
+    ],
+    "ms": 3.916,
+    "terms": [
+     "resultado",
+     "dar",
+     "comprobacion",
+     "pudo",
+     "evaluarse"
+    ],
+    "required_matches": 2
+   },
+   "search": {
+    "hits": [],
+    "ms": 4.795
+   }
+  },
+  {
+   "id": "q12",
+   "lang": "es",
+   "accept": [
+    "docs/rules/domain/data-sovereignty.md"
+   ],
+   "find": {
+    "outcome": "matches",
+    "hits": [
+     "docs/rules/domain/savia-ethical-principles.md",
+     "docs/rules/domain/procedencia-entornos-profesionales.md",
+     "docs/rules/domain/org-intelligence-protocol.md",
+     "docs/rules/domain/savia-enterprise/audit-trigger-primitive.md",
+     "docs/rules/domain/radical-honesty.md"
+    ],
+    "ms": 5.022,
+    "terms": [
+     "considera",
+     "evidencia",
+     "confidencial",
+     "basta",
+     "sostener",
+     "afirmacion"
+    ],
+    "required_matches": 2
+   },
+   "search": {
+    "hits": [],
+    "ms": 7.565
+   }
+  },
+  {
+   "id": "q13",
+   "lang": "es",
+   "accept": [
+    "docs/rules/domain/checker-fail-closed.md"
+   ],
+   "find": {
+    "outcome": "matches",
+    "hits": [
+     "docs/rules/domain/comprehension-gate.md",
+     "docs/rules/domain/robotics-safety.md",
+     "docs/rules/domain/fronesis-destilacion.md",
+     "docs/rules/domain/inclusive-review.md",
+     "docs/rules/domain/hook-profiles.md"
+    ],
+    "ms": 8.897,
+    "terms": [
+     "puerta",
+     "verificacion",
+     "codigo",
+     "falle",
+     "forma",
+     "segura"
+    ],
+    "required_matches": 2
+   },
+   "search": {
+    "hits": [],
+    "ms": 4.482
+   }
+  },
+  {
+   "id": "q14",
+   "lang": "es",
+   "accept": [
+    "docs/rules/domain/audit-non-claims.md"
+   ],
+   "find": {
+    "outcome": "matches",
+    "hits": [
+     "docs/rules/domain/context-placement-confirmation.md",
+     "docs/rules/domain/ai-governance.md",
+     "docs/rules/domain/codegraph-confidentiality.md",
+     "docs/rules/domain/digest-traceability.md",
+     "docs/rules/domain/sdlc-gates.md"
+    ],
+    "ms": 5.708,
+    "terms": [
+     "informacion",
+     "confidencial",
+     "conservar",
+     "registro",
+     "auditoria"
+    ],
+    "required_matches": 2
+   },
+   "search": {
+    "hits": [],
+    "ms": 5.899
+   }
+  },
+  {
+   "id": "q15",
+   "lang": "es",
+   "accept": [
+    "docs/rules/domain/verified-memory-axiom.md"
+   ],
+   "find": {
+    "outcome": "matches",
+    "hits": [
+     "docs/rules/domain/adversarial-security.md",
+     "docs/rules/domain/maker-checker-protocol.md",
+     "docs/rules/domain/emotional-regulation.md",
+     "docs/rules/domain/infrastructure-as-code.md",
+     "docs/rules/domain/engineering-principles-from-kernel.md"
+    ],
+    "ms": 13.065,
+    "terms": [
+     "principio",
+     "evita",
+     "notas",
+     "verificar",
+     "conviertan",
+     "supuestos",
+     "aceptados",
+     "agentes",
+     "posteriores"
+    ],
+    "required_matches": 3
+   },
+   "search": {
+    "hits": [],
+    "ms": 7.432
+   }
+  },
+  {
+   "id": "q16",
+   "lang": "es",
+   "accept": [
+    "docs/rules/domain/mcp-tool-design.md"
+   ],
+   "find": {
+    "outcome": "matches",
+    "hits": [
+     "docs/rules/domain/mcp-tool-design.md",
+     "docs/rules/domain/mcp-security.md",
+     "docs/rules/domain/mcp-tool-design.md",
+     "docs/rules/domain/enterprise-mcp-protocol.md",
+     "docs/rules/domain/mcp-tool-design.md"
+    ],
+    "ms": 4.152,
+    "terms": [
+     "argumento",
+     "llega",
+     "herramienta",
+     "mcp"
+    ],
+    "required_matches": 2
+   },
+   "search": {
+    "hits": [],
+    "ms": 5.63
+   }
+  },
+  {
+   "id": "q17",
+   "lang": "es",
+   "accept": [
+    "docs/rules/domain/web-research-config.md"
+   ],
+   "find": {
+    "outcome": "matches",
+    "hits": [
+     "docs/rules/domain/web-research-config.md",
+     "docs/rules/domain/voice-console-protocol.md",
+     "docs/rules/domain/web-research-config.md",
+     "docs/rules/domain/web-research-config.md",
+     "docs/rules/domain/web-research-config.md"
+    ],
+    "ms": 5.695,
+    "terms": [
+     "convencion",
+     "citar",
+     "resultados",
+     "busqueda",
+     "web"
+    ],
+    "required_matches": 2
+   },
+   "search": {
+    "hits": [],
+    "ms": 5.529
+   }
+  },
+  {
+   "id": "q18",
+   "lang": "es",
+   "accept": [
+    "docs/rules/domain/data-sovereignty.md"
+   ],
+   "find": {
+    "outcome": "matches",
+    "hits": [
+     "docs/rules/domain/data-sovereignty.md",
+     "docs/rules/domain/procedencia-entornos-profesionales.md",
+     "docs/rules/domain/savia-ethical-principles.md",
+     "docs/rules/domain/remedy-ladder.md",
+     "docs/decisions/adr-002-ruta-evolutiva-harness-conformance-lab.md"
+    ],
+    "ms": 15.816,
+    "terms": [
+     "condicion",
+     "usa",
+     "decidir",
+     "contenido",
+     "privado",
+     "considerarse",
+     "evidencia",
+     "interpretacion",
+     "ambigua"
+    ],
+    "required_matches": 3
+   },
+   "search": {
+    "hits": [],
+    "ms": 8.438
+   }
+  },
+  {
+   "id": "q19",
+   "lang": "es",
+   "accept": [
+    "docs/rules/domain/context-origin-tagging.md"
+   ],
+   "find": {
+    "outcome": "matches",
+    "hits": [
+     "docs/rules/domain/mcp-tool-design.md",
+     "docs/rules/domain/savia-ethical-principles.md",
+     "docs/rules/domain/INDEX.md"
+    ],
+    "ms": 13.468,
+    "terms": [
+     "evita",
+     "misma",
+     "marca",
+     "procedencia",
+     "duplique",
+     "procesar",
+     "contenido"
+    ],
+    "required_matches": 3
+   },
+   "search": {
+    "hits": [],
+    "ms": 10.133
+   }
+  },
+  {
+   "id": "q20",
+   "lang": "es",
+   "accept": [
+    "docs/rules/domain/recursion-guard-protocol.md"
+   ],
+   "find": {
+    "outcome": "matches",
+    "hits": [
+     "docs/rules/domain/recursion-guard-protocol.md",
+     "docs/rules/domain/remedy-ladder.md",
+     "docs/rules/domain/opencode-savia-bridge.md"
+    ],
+    "ms": 5.374,
+    "terms": [
+     "mecanismo",
+     "impide",
+     "repita",
+     "indefinidamente",
+     "cadena",
+     "llamadas"
+    ],
+    "required_matches": 2
+   },
+   "search": {
+    "hits": [],
+    "ms": 6.709
+   }
+  },
+  {
+   "id": "q21",
+   "lang": "es",
+   "accept": [
+    "docs/rules/domain/portfolio-as-graph.md"
+   ],
+   "find": {
+    "outcome": "matches",
+    "hits": [
+     "docs/rules/domain/knowledge-graph.md",
+     "docs/rules/domain/org-intelligence-protocol.md",
+     "docs/rules/domain/recursion-guard-protocol.md",
+     "docs/rules/domain/fronesis-destilacion.md",
+     "docs/rules/domain/output-taxonomy.md"
+    ],
+    "ms": 8.682,
+    "terms": [
+     "registra",
+     "relacion",
+     "bloqueo",
+     "proyectos",
+     "vista",
+     "cartera"
+    ],
+    "required_matches": 2
+   },
+   "search": {
+    "hits": [],
+    "ms": 8.586
+   }
+  },
+  {
+   "id": "q22",
+   "lang": "es",
+   "accept": [
+    "docs/rules/domain/slm-training-pipeline.md"
+   ],
+   "find": {
+    "outcome": "matches",
+    "hits": [
+     "docs/rules/domain/ai-governance.md",
+     "docs/rules/domain/slm-training-pipeline.md",
+     "docs/rules/domain/slm-training-pipeline.md",
+     "docs/rules/domain/savia-ethical-principles.md",
+     "docs/rules/domain/savia-ethical-principles.md"
+    ],
+    "ms": 9.695,
+    "terms": [
+     "tratamiento",
+     "recibir",
+     "etiqueta",
+     "confidencialidad",
+     "ausente",
+     "preparar",
+     "datos",
+     "entrenar",
+     "modelo"
+    ],
+    "required_matches": 3
+   },
+   "search": {
+    "hits": [],
+    "ms": 5.918
+   }
+  },
+  {
+   "id": "q23",
+   "lang": "es",
+   "accept": [
+    "docs/rules/domain/pm-config.md"
+   ],
+   "find": {
+    "outcome": "matches",
+    "hits": [
+     "docs/rules/domain/pm-config.md",
+     "docs/rules/domain/coverage-scripts.md",
+     "docs/rules/domain/skill-catalog-discipline.md",
+     "docs/rules/domain/bus-factor-protocol.md",
+     "docs/rules/domain/changed-line-coverage.md"
+    ],
+    "ms": 4.948,
+    "terms": [
+     "minimo",
+     "cobertura",
+     "global",
+     "usado",
+     "baseline",
+     "configuracion"
+    ],
+    "required_matches": 2
+   },
+   "search": {
+    "hits": [],
+    "ms": 7.548
+   }
+  },
+  {
+   "id": "q24",
+   "lang": "es",
+   "accept": [
+    "docs/rules/domain/test-evidence-criteria.md"
+   ],
+   "find": {
+    "outcome": "matches",
+    "hits": [
+     "docs/rules/domain/sdlc-gates.md",
+     "docs/rules/domain/slm-training-pipeline.md",
+     "docs/rules/domain/gate-result-contract.md",
+     "docs/rules/domain/loop-run-log-schema.md",
+     "docs/rules/domain/rag-embedding-policy.md"
+    ],
+    "ms": 12.094,
+    "terms": [
+     "gate",
+     "herramienta",
+     "debia",
+     "evaluar",
+     "disponible",
+     "completar",
+     "comprobacion"
+    ],
+    "required_matches": 3
+   },
+   "search": {
+    "hits": [],
+    "ms": 4.87
+   }
+  },
+  {
+   "id": "q25",
+   "lang": "es",
+   "accept": [
+    "docs/rules/domain/autonomous-safety.md",
+    "docs/rules/domain/savia-ethical-principles.md"
+   ],
+   "find": {
+    "outcome": "matches",
+    "hits": [
+     "docs/rules/domain/savia-foundational-principles.md",
+     "docs/rules/domain/knowledge-graph.md",
+     "docs/rules/domain/document-cycle-stop.md",
+     "docs/rules/domain/savia-ethical-principles.md",
+     "docs/rules/domain/loop-phasing.md"
+    ],
+    "ms": 13.586,
+    "terms": [
+     "relacionan",
+     "decisiones",
+     "persona",
+     "acciones",
+     "irreversibles",
+     "agente"
+    ],
+    "required_matches": 2
+   },
+   "search": {
+    "hits": [],
+    "ms": 6.071
+   }
+  },
+  {
+   "id": "q26",
+   "lang": "es",
+   "accept": [
+    "docs/rules/domain/mcp-catalog-policy.md",
+    "docs/rules/domain/mcp-security.md"
+   ],
+   "find": {
+    "outcome": "matches",
+    "hits": [
+     "docs/rules/domain/agent-catalog-schema.md",
+     "docs/decisions/adr-002-ruta-evolutiva-harness-conformance-lab.md",
+     "docs/rules/domain/se-253-dispatcher-design.md",
+     "docs/rules/domain/opencode-savia-bridge.md",
+     "docs/rules/domain/INDEX.md"
+    ],
+    "ms": 7.935,
+    "terms": [
+     "controles",
+     "indican",
+     "herramienta",
+     "permisos",
+     "amplios",
+     "detenerse",
+     "pedir",
+     "intervencion"
+    ],
+    "required_matches": 3
+   },
+   "search": {
+    "hits": [],
+    "ms": 7.618
+   }
+  },
+  {
+   "id": "q27",
+   "lang": "es",
+   "accept": [
+    "docs/rules/domain/test-evidence-criteria.md",
+    "docs/rules/domain/checker-fail-closed.md"
+   ],
+   "find": {
+    "outcome": "matches",
+    "hits": [
+     "docs/rules/domain/radical-honesty-enforcement.md",
+     "docs/rules/domain/INDEX.md"
+    ],
+    "ms": 7.653,
+    "terms": [
+     "cosas",
+     "piden",
+     "comprobacion",
+     "confiable",
+     "evidencia",
+     "observable",
+     "ocurre",
+     "evaluar"
+    ],
+    "required_matches": 3
+   },
+   "search": {
+    "hits": [],
+    "ms": 8.79
+   }
+  },
+  {
+   "id": "q28",
+   "lang": "es",
+   "accept": [
+    "docs/rules/domain/skill-template-protocol.md",
+    "docs/rules/domain/skill-catalog-discipline.md"
+   ],
+   "find": {
+    "outcome": "matches",
+    "hits": [
+     "docs/rules/domain/tool-discovery.md",
+     "docs/rules/domain/savia-dual.md",
+     "docs/rules/domain/loop-phasing.md",
+     "docs/rules/domain/skill-template-protocol.md",
+     "docs/rules/domain/savia-ethical-principles.md"
+    ],
+    "ms": 27.081,
+    "terms": [
+     "limites",
+     "ayudan",
+     "skill",
+     "facil",
+     "consumir",
+     "contexto",
+     "limitado",
+     "catalogo",
+     "degrade",
+     "crecer"
+    ],
+    "required_matches": 4
+   },
+   "search": {
+    "hits": [],
+    "ms": 18.829
+   }
+  },
+  {
+   "id": "q29",
+   "lang": "es",
+   "accept": [
+    "docs/rules/domain/savia-foundational-principles.md",
+    "docs/rules/domain/query-library-protocol.md"
+   ],
+   "find": {
+    "outcome": "matches",
+    "hits": [
+     "docs/rules/domain/skill-families-registry.md",
+     "docs/rules/domain/digest-traceability.md",
+     "docs/rules/domain/digest-traceability.md",
+     "docs/rules/domain/professional-domain-disclaimer.md",
+     "docs/rules/domain/professional-domain-disclaimer.md"
+    ],
+    "ms": 15.423,
+    "terms": [
+     "establece",
+     "documentos",
+     "sencillos",
+     "fuente",
+     "verdad",
+     "organiza",
+     "biblioteca",
+     "consultas",
+     "duplicar"
+    ],
+    "required_matches": 3
+   },
+   "search": {
+    "hits": [],
+    "ms": 2.968
+   }
+  },
+  {
+   "id": "q30",
+   "lang": "es",
+   "accept": [
+    "docs/rules/domain/data-sovereignty.md",
+    "docs/rules/domain/pii-sanitization.md"
+   ],
+   "find": {
+    "outcome": "matches",
+    "hits": [
+     "docs/rules/domain/org-intelligence-protocol.md",
+     "docs/rules/domain/org-intelligence-protocol.md",
+     "docs/rules/domain/context-health.md",
+     "docs/rules/domain/savia-ethical-principles.md",
+     "docs/rules/domain/savia-ethical-principles.md"
+    ],
+    "ms": 20.923,
+    "terms": [
+     "protege",
+     "integridad",
+     "contenido",
+     "confidencial",
+     "decision",
+     "informacion",
+     "incluirse",
+     "evidencia"
+    ],
+    "required_matches": 3
+   },
+   "search": {
+    "hits": [],
+    "ms": 19.66
+   }
+  },
+  {
+   "id": "q31",
+   "lang": "es",
+   "accept": [
+    "docs/rules/domain/opencode-savia-bridge.md",
+    "docs/rules/domain/hook-event-equivalence.md"
+   ],
+   "find": {
+    "outcome": "matches",
+    "hits": [
+     "docs/rules/domain/savia-shield-opencode.md",
+     "docs/rules/domain/opencode-savia-bridge.md",
+     "docs/rules/domain/cross-frontend-coverage.md",
+     "docs/rules/domain/skill-antipatterns.md",
+     "docs/rules/domain/hook-multihandler-migration.md"
+    ],
+    "ms": 19.46,
+    "terms": [
+     "evita",
+     "plugin",
+     "antiguo",
+     "pierda",
+     "controles",
+     "ejecutarse",
+     "interfaces",
+     "nuevas",
+     "opencode"
+    ],
+    "required_matches": 3
+   },
+   "search": {
+    "hits": [],
+    "ms": 12.577
+   }
+  },
+  {
+   "id": "q32",
+   "lang": "es",
+   "accept": [
+    "docs/rules/domain/portfolio-as-graph.md",
+    "docs/rules/domain/team-structure.md"
+   ],
+   "find": {
+    "outcome": "matches",
+    "hits": [
+     "docs/rules/domain/skill-trigger-map.md",
+     "docs/rules/domain/INDEX.md"
+    ],
+    "ms": 23.216,
+    "terms": [
+     "documentacion",
+     "conecta",
+     "relacion",
+     "dependencia",
+     "proyectos",
+     "representacion",
+     "cartera",
+     "red"
+    ],
+    "required_matches": 3
+   },
+   "search": {
+    "hits": [],
+    "ms": 15.123
+   }
+  },
+  {
+   "id": "q33",
+   "lang": "es",
+   "accept": [],
+   "find": {
+    "outcome": "nothing_relevant",
+    "hits": [],
+    "ms": 3.642,
+    "terms": [
+     "dice",
+     "material",
+     "certificacion",
+     "iso",
+     "concreta",
+     "solucion",
+     "saas",
+     "comercial"
+    ],
+    "required_matches": 3
+   },
+   "search": {
+    "hits": [],
+    "ms": 13.724
+   }
+  },
+  {
+   "id": "q34",
+   "lang": "es",
+   "accept": [],
+   "find": {
+    "outcome": "matches",
+    "hits": [
+     "docs/rules/domain/context-placement-confirmation.md",
+     "docs/rules/domain/pii-sanitization.md",
+     "docs/rules/domain/INDEX.md"
+    ],
+    "ms": 15.294,
+    "terms": [
+     "calendario",
+     "dias",
+     "festivos",
+     "seguir",
+     "equipo",
+     "soporte",
+     "empresa",
+     "concreta"
+    ],
+    "required_matches": 3
+   },
+   "search": {
+    "hits": [],
+    "ms": 14.193
+   }
+  },
+  {
+   "id": "q35",
+   "lang": "es",
+   "accept": [],
+   "find": {
+    "outcome": "nothing_relevant",
+    "hits": [],
+    "ms": 2.081,
+    "terms": [
+     "presupuesto",
+     "anual",
+     "euros",
+     "aprobo",
+     "finanzas",
+     "comprar",
+     "portatiles"
+    ],
+    "required_matches": 3
+   },
+   "search": {
+    "hits": [],
+    "ms": 3.192
+   }
+  },
+  {
+   "id": "q36",
+   "lang": "es",
+   "accept": [],
+   "find": {
+    "outcome": "nothing_relevant",
+    "hits": [],
+    "ms": 1.347,
+    "terms": [
+     "contrasena",
+     "red",
+     "wi",
+     "fi",
+     "oficina"
+    ],
+    "required_matches": 2
+   },
+   "search": {
+    "hits": [],
+    "ms": 3.273
+   }
+  },
+  {
+   "id": "q37",
+   "lang": "es",
+   "accept": [],
+   "find": {
+    "outcome": "matches",
+    "hits": [
+     "docs/rules/domain/zeroclaw-sensory-protocol.md",
+     "docs/rules/domain/context-placement-confirmation.md",
+     "docs/rules/domain/context-placement-confirmation.md"
+    ],
+    "ms": 5.191,
+    "terms": [
+     "proveedor",
+     "catering",
+     "contratado",
+     "proxima",
+     "reunion",
+     "empresa"
+    ],
+    "required_matches": 2
+   },
+   "search": {
+    "hits": [],
+    "ms": 6.082
+   }
+  },
+  {
+   "id": "q38",
+   "lang": "es",
+   "accept": [],
+   "find": {
+    "outcome": "matches",
+    "hits": [
+     "docs/rules/domain/messaging-subject-safety.md",
+     "docs/rules/domain/context-interview-config.md",
+     "docs/rules/domain/security-scanners.md",
+     "docs/rules/domain/research-stack.md",
+     "docs/rules/domain/savia-ethical-principles.md"
+    ],
+    "ms": 10.914,
+    "terms": [
+     "numero",
+     "telefono",
+     "personal",
+     "llamar",
+     "contactar",
+     "responsable",
+     "guardia"
+    ],
+    "required_matches": 3
+   },
+   "search": {
+    "hits": [],
+    "ms": 6.532
+   }
+  },
+  {
+   "id": "q39",
+   "lang": "es",
+   "accept": [],
+   "find": {
+    "outcome": "nothing_relevant",
+    "hits": [],
+    "ms": 0.892,
+    "terms": [
+     "restaurante",
+     "reservaron",
+     "cena",
+     "fin",
+     "ano"
+    ],
+    "required_matches": 2
+   },
+   "search": {
+    "hits": [],
+    "ms": 3.108
+   }
+  },
+  {
+   "id": "q40",
+   "lang": "es",
+   "accept": [],
+   "find": {
+    "outcome": "matches",
+    "hits": [
+     "docs/rules/domain/data-sovereignty.md",
+     "docs/rules/domain/provider-agnostic-tech-debt.md",
+     "docs/decisions/adr-003-installer-ui-technology.md",
+     "docs/rules/domain/readme-update.md",
+     "docs/rules/domain/cross-frontend-coverage.md"
+    ],
+    "ms": 4.65,
+    "terms": [
+     "modelo",
+     "impresora",
+     "instalado",
+     "oficina",
+     "valencia"
+    ],
+    "required_matches": 2
+   },
+   "search": {
+    "hits": [],
+    "ms": 5.037
+   }
+  },
+  {
+   "id": "x01",
+   "lang": "en",
+   "accept": [
+    "docs/rules/domain/enterprise-licensing-policy.md"
+   ],
+   "find": {
+    "outcome": "matches",
+    "hits": [
+     "docs/rules/domain/enterprise-licensing-policy.md",
+     "docs/rules/domain/enterprise-licensing-policy.md",
+     "docs/rules/domain/enterprise-licensing-policy.md",
+     "docs/rules/domain/enterprise-licensing-policy.md",
+     "docs/rules/domain/enterprise-licensing-policy.md"
+    ],
+    "ms": 9.73,
+    "terms": [
+     "kind",
+     "license",
+     "applies",
+     "every",
+     "savia",
+     "enterprise",
+     "component"
+    ],
+    "required_matches": 3
+   },
+   "search": {
+    "hits": [],
+    "ms": 4.745
+   }
+  },
+  {
+   "id": "x02",
+   "lang": "en",
+   "accept": [
+    "docs/rules/domain/enterprise-licensing-policy.md"
+   ],
+   "find": {
+    "outcome": "nothing_relevant",
+    "hits": [],
+    "ms": 2.429,
+    "terms": [
+     "project",
+     "intend",
+     "earn",
+     "revenue",
+     "keeping",
+     "code",
+     "open"
+    ],
+    "required_matches": 3
+   },
+   "search": {
+    "hits": [],
+    "ms": 5.096
+   }
+  },
+  {
+   "id": "x03",
+   "lang": "en",
+   "accept": [
+    "docs/rules/domain/enterprise-licensing-policy.md"
+   ],
+   "find": {
+    "outcome": "matches",
+    "hits": [
+     "docs/rules/domain/enterprise-licensing-policy.md",
+     "docs/rules/domain/enterprise-licensing-policy.md",
+     "docs/rules/domain/enterprise-licensing-policy.md",
+     "docs/rules/domain/enterprise-licensing-policy.md",
+     "docs/rules/domain/enterprise-licensing-policy.md"
+    ],
+    "ms": 3.628,
+    "terms": [
+     "agpl",
+     "rejected",
+     "enterprise",
+     "distribution"
+    ],
+    "required_matches": 2
+   },
+   "search": {
+    "hits": [],
+    "ms": 4.374
+   }
+  },
+  {
+   "id": "x04",
+   "lang": "en",
+   "accept": [
+    "docs/rules/domain/enterprise-licensing-policy.md"
+   ],
+   "find": {
+    "outcome": "matches",
+    "hits": [
+     "docs/rules/domain/enterprise-licensing-policy.md",
+     "docs/rules/domain/skill-catalog-discipline.md",
+     "docs/rules/domain/agent-memory-protocol.md",
+     "docs/rules/domain/provider-agnostic-env.md",
+     "docs/rules/domain/provider-agnostic-env.md"
+    ],
+    "ms": 11.508,
+    "terms": [
+     "someone",
+     "fork",
+     "savia",
+     "use",
+     "different",
+     "project",
+     "name"
+    ],
+    "required_matches": 3
+   },
+   "search": {
+    "hits": [],
+    "ms": 3.68
+   }
+  },
+  {
+   "id": "x05",
+   "lang": "en",
+   "accept": [
+    "docs/rules/domain/enterprise-licensing-policy.md"
+   ],
+   "find": {
+    "outcome": "matches",
+    "hits": [
+     "docs/rules/domain/enterprise-licensing-policy.md",
+     "docs/rules/domain/reconciliation-decision-tree.md",
+     "docs/rules/domain/enterprise-compliance-evidence.md",
+     "docs/rules/domain/critical-rules-extended.md",
+     "docs/rules/domain/INDEX.md"
+    ],
+    "ms": 5.864,
+    "terms": [
+     "signed",
+     "releases",
+     "treated",
+     "authoritative",
+     "source"
+    ],
+    "required_matches": 2
+   },
+   "search": {
+    "hits": [],
+    "ms": 4.96
+   }
+  },
+  {
+   "id": "x06",
+   "lang": "en",
+   "accept": [
+    "docs/rules/domain/execution-containment.md"
+   ],
+   "find": {
+    "outcome": "matches",
+    "hits": [
+     "docs/rules/domain/agent-memory-isolation.md",
+     "docs/rules/domain/autonomous-safety-reference.md",
+     "docs/rules/domain/savia-enterprise/agent-jwt-mint.md",
+     "docs/rules/domain/agent-handoff-protocol.md",
+     "docs/rules/domain/output-taxonomy.md"
+    ],
+    "ms": 9.044,
+    "terms": [
+     "justify",
+     "expanding",
+     "agent",
+     "autonomy"
+    ],
+    "required_matches": 2
+   },
+   "search": {
+    "hits": [],
+    "ms": 3.374
+   }
+  },
+  {
+   "id": "x07",
+   "lang": "en",
+   "accept": [
+    "docs/rules/domain/execution-containment.md"
+   ],
+   "find": {
+    "outcome": "matches",
+    "hits": [
+     "docs/rules/domain/loop-phasing.md",
+     "docs/rules/domain/gate-result-contract.md",
+     "docs/rules/domain/INDEX.md"
+    ],
+    "ms": 9.998,
+    "terms": [
+     "clean",
+     "incident",
+     "history",
+     "count",
+     "proof",
+     "autonomy",
+     "safe"
+    ],
+    "required_matches": 3
+   },
+   "search": {
+    "hits": [],
+    "ms": 5.389
+   }
+  },
+  {
+   "id": "x08",
+   "lang": "en",
+   "accept": [
+    "docs/rules/domain/execution-containment.md"
+   ],
+   "find": {
+    "outcome": "matches",
+    "hits": [
+     "docs/rules/domain/execution-containment.md",
+     "docs/rules/domain/loop-budget-schema.md",
+     "docs/rules/domain/opencode-savia-bridge.md",
+     "docs/rules/domain/agent-handoff-protocol.md",
+     "docs/rules/domain/opencode-savia-bridge.md"
+    ],
+    "ms": 10.59,
+    "terms": [
+     "sandbox",
+     "unavailable",
+     "task",
+     "requires",
+     "containment",
+     "run",
+     "directly",
+     "host"
+    ],
+    "required_matches": 3
+   },
+   "search": {
+    "hits": [],
+    "ms": 5.573
+   }
+  },
+  {
+   "id": "x09",
+   "lang": "en",
+   "accept": [
+    "docs/rules/domain/execution-containment.md"
+   ],
+   "find": {
+    "outcome": "matches",
+    "hits": [
+     "docs/rules/domain/execution-containment.md",
+     "docs/rules/domain/court-turn-routing.md",
+     "docs/rules/domain/code-review-court.md",
+     "docs/rules/domain/savia-memory-architecture.md",
+     "docs/rules/domain/project-twin-as-code.md"
+    ],
+    "ms": 7.982,
+    "terms": [
+     "environment",
+     "assigned",
+     "code",
+     "written",
+     "current",
+     "turn"
+    ],
+    "required_matches": 2
+   },
+   "search": {
+    "hits": [],
+    "ms": 5.099
+   }
+  },
+  {
+   "id": "x10",
+   "lang": "en",
+   "accept": [
+    "docs/rules/domain/execution-containment.md"
+   ],
+   "find": {
+    "outcome": "matches",
+    "hits": [
+     "docs/rules/domain/execution-containment.md",
+     "docs/rules/domain/execution-containment.md",
+     "docs/rules/domain/execution-containment.md",
+     "docs/rules/domain/loop-phasing.md",
+     "docs/rules/domain/parallel-spec-execution.md"
+    ],
+    "ms": 8.464,
+    "terms": [
+     "script",
+     "declared",
+     "execution",
+     "level",
+     "handled"
+    ],
+    "required_matches": 2
+   },
+   "search": {
+    "hits": [],
+    "ms": 5.212
+   }
+  },
+  {
+   "id": "x11",
+   "lang": "en",
+   "accept": [
+    "docs/rules/domain/hook-event-equivalence.md"
+   ],
+   "find": {
+    "outcome": "matches",
+    "hits": [
+     "docs/rules/domain/hook-event-equivalence.md",
+     "docs/rules/domain/hook-event-equivalence.md",
+     "docs/rules/domain/cross-frontend-coverage.md",
+     "docs/rules/domain/opencode-savia-bridge.md",
+     "docs/rules/domain/cross-frontend-coverage.md"
+    ],
+    "ms": 12.232,
+    "terms": [
+     "frontend",
+     "event",
+     "corresponds",
+     "claude",
+     "code",
+     "pre",
+     "tool",
+     "hook"
+    ],
+    "required_matches": 3
+   },
+   "search": {
+    "hits": [],
+    "ms": 4.551
+   }
+  },
+  {
+   "id": "x12",
+   "lang": "en",
+   "accept": [
+    "docs/rules/domain/hook-event-equivalence.md"
+   ],
+   "find": {
+    "outcome": "matches",
+    "hits": [
+     "docs/rules/domain/cross-frontend-coverage.md",
+     "docs/rules/domain/hook-event-equivalence.md",
+     "docs/rules/domain/managed-agents-patterns.md",
+     "docs/rules/domain/self-improvement.md",
+     "docs/rules/domain/emotional-regulation-extended.md"
+    ],
+    "ms": 6.321,
+    "terms": [
+     "frontend",
+     "call",
+     "event",
+     "starts",
+     "session"
+    ],
+    "required_matches": 2
+   },
+   "search": {
+    "hits": [],
+    "ms": 4.451
+   }
+  },
+  {
+   "id": "x14",
+   "lang": "en",
+   "accept": [
+    "docs/rules/domain/execution-containment.md"
+   ],
+   "find": {
+    "outcome": "matches",
+    "hits": [
+     "docs/rules/domain/execution-containment.md",
+     "docs/rules/domain/tribunal-execution.md",
+     "docs/rules/domain/pipeline-as-code.md",
+     "docs/rules/domain/code-review-rules.md",
+     "docs/rules/domain/infrastructure-as-code.md"
+    ],
+    "ms": 9.574,
+    "terms": [
+     "two",
+     "kinds",
+     "code",
+     "explicitly",
+     "listed",
+     "hostil"
+    ],
+    "required_matches": 2
+   },
+   "search": {
+    "hits": [],
+    "ms": 4.145
+   }
+  },
+  {
+   "id": "x15",
+   "lang": "es",
+   "accept": [],
+   "find": {
+    "outcome": "matches",
+    "hits": [
+     "docs/rules/domain/community-protocol.md",
+     "docs/rules/domain/context-placement-confirmation.md",
+     "docs/rules/domain/savia-ethical-principles.md",
+     "docs/rules/domain/savia-enterprise/agent-jwt-mint.md",
+     "docs/decisions/adr-002-ruta-evolutiva-harness-conformance-lab.md"
+    ],
+    "ms": 13.213,
+    "terms": [
+     "procedimiento",
+     "establece",
+     "politica",
+     "revocar",
+     "automaticamente",
+     "acceso",
+     "persona",
+     "cambia",
+     "equipo"
+    ],
+    "required_matches": 3
+   },
+   "search": {
+    "hits": [],
+    "ms": 9.673
+   }
+  },
+  {
+   "id": "x16",
+   "lang": "es",
+   "accept": [],
+   "find": {
+    "outcome": "matches",
+    "hits": [
+     "docs/rules/domain/context-interview-config.md",
+     "docs/rules/domain/zeroclaw-meeting-protocol.md",
+     "docs/rules/domain/client-profile-config.md",
+     "docs/rules/domain/digest-traceability.md",
+     "docs/rules/domain/codegraph-confidentiality.md"
+    ],
+    "ms": 5.4,
+    "terms": [
+     "plazo",
+     "obligatorio",
+     "conservacion",
+     "grabaciones",
+     "voz",
+     "clientes"
+    ],
+    "required_matches": 2
+   },
+   "search": {
+    "hits": [],
+    "ms": 8.637
+   }
+  },
+  {
+   "id": "x17",
+   "lang": "es",
+   "accept": [],
+   "find": {
+    "outcome": "matches",
+    "hits": [
+     "docs/rules/domain/agent-policies.md",
+     "docs/rules/domain/prompt-caching.md",
+     "docs/rules/domain/eval-policy.md",
+     "docs/rules/domain/file-output-summary.md",
+     "docs/rules/domain/rbac-model.md"
+    ],
+    "ms": 5.908,
+    "terms": [
+     "politica",
+     "define",
+     "asignan",
+     "guardias",
+     "nocturnas",
+     "equipos"
+    ],
+    "required_matches": 2
+   },
+   "search": {
+    "hits": [],
+    "ms": 6.042
+   }
+  },
+  {
+   "id": "x18",
+   "lang": "es",
+   "accept": [],
+   "find": {
+    "outcome": "matches",
+    "hits": [
+     "docs/rules/domain/external-contract-testing.md",
+     "docs/rules/domain/rag-embedding-policy.md",
+     "docs/rules/domain/bounded-concurrency.md",
+     "docs/rules/domain/diagram-config.md",
+     "docs/rules/domain/opencode-savia-bridge.md"
+    ],
+    "ms": 8.682,
+    "terms": [
+     "documento",
+     "fija",
+     "presupuesto",
+     "anual",
+     "contratar",
+     "proveedores",
+     "externos"
+    ],
+    "required_matches": 3
+   },
+   "search": {
+    "hits": [],
+    "ms": 6.889
+   }
+  }
+ ]
+}

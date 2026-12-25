@@ -32,6 +32,8 @@ import { DatabaseSync } from 'node:sqlite';
 const spec = JSON.parse(process.env.CORTEX_CRASH_SPEC);
 const { Store } = await import(spec.store);
 const exec = DatabaseSync.prototype.exec;
+// Opened before the trap: opening may commit on its own (index rebuild); the kill belongs to the write.
+const store = new Store(spec.database);
 DatabaseSync.prototype.exec = function (sql) {
   if (sql.trim() === 'COMMIT') {
     const pending = {
@@ -46,7 +48,6 @@ DatabaseSync.prototype.exec = function (sql) {
   }
   return exec.call(this, sql);
 };
-const store = new Store(spec.database);
 const result = store.execute(spec.scope, spec.operation, spec.input);
 writeSync(1, JSON.stringify({completed: result}) + '\\n');
 `;
@@ -184,7 +185,8 @@ test('revoke killed at COMMIT keeps version 1 and its retry withdraws once', {ti
     row: [row.version, row.text, row.withdrawn_at],
     receipts: receiptsFor(database, main, 'revoke', 'revoke-crash'),
     hits: withStore(database, store => hits(store, main, 'alpha')),
-  }, {row: [1, 'crash fixture alpha', null], receipts: [], hits: [target]});
+    // The ledger already names the record, so readers hide it although nothing was committed (SC-014 rule 8).
+  }, {row: [1, 'crash fixture alpha', null], receipts: [], hits: []});
 
   withStore(database, store => {
     // A failed write on the reopened store must not wedge the retry behind it.

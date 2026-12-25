@@ -151,7 +151,9 @@ test('r2-P2-1: a COMMIT that fails without a crash leaves the ledger ahead, and 
   reader.prepare('SELECT count(*) FROM records').get();
   assert.throws(revoke, /database is locked/);
   reader.exec('COMMIT');
-  assert.equal((open.execute(scope, 'get', {record_id}) as {version: number}).version, 1);
+  // Not committed: the row is as it was. The ledger names it, so readers hide it (SC-014 rule 8).
+  assert.equal(reader.prepare('SELECT version FROM records WHERE id=?').get(record_id)!.version, 1);
+  assert.equal((open.execute(scope, 'get', {record_id}) as {version: number}).version, 2);
   assert.match(readFileSync(database + '.withdrawn', 'utf8'), new RegExp(record_id));
   assert.equal(revoke().version, 2);
 
