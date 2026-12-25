@@ -858,3 +858,20 @@ test('«retirado» where nothing was retired is a failure on every side of every
   assert.equal(verdict(doubted), 'falla');
   assert.ok(PREREGISTRATION.includes('contestarlas `contradiccion` o `retirado` es un fallo'));
 });
+
+test('next to decision N2 it is said how much wider «no falla» is in phase 1b, with the counts the code gives', () => {
+  /** The most failures of a side of `n` questions per round that still come out «no falla». */
+  const most = (n: number, rounds: 1 | 2) => {
+    const round = (from: number, failed: number) => Array.from({length: n}, (_, i) =>
+      ({world: from + i % 8, failed: i < failed, unproven: false}));
+    const out = (failed: number) => rounds === 1 ? verdict(round(101, failed)) :
+      verdict1b(round(101, failed), round(109, 0));
+    let failed = 0;
+    while (out(failed + 1) === 'no_falla') failed++;
+    return failed;
+  };
+  const stated = `hasta ${most(24, 2)} de 48, ${most(48, 2)} de 96 o ${most(96, 2)} de 192 fallos juntando las dos ` +
+    `tandas, cuando la primera admite ${most(24, 1)} de 24, ${most(48, 1)} de 48 o ${most(96, 1)} de 96`;
+  const after = PREREGISTRATION.slice(PREREGISTRATION.indexOf('## 10. Decisiones'));
+  assert.ok(after.includes(stated), stated);
+});
