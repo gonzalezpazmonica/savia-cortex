@@ -240,3 +240,14 @@ test('C2: the hook of the guide prints nothing when the last copy is good', t =>
   assert.equal(out.status, 0);
   assert.equal(out.stdout + out.stderr, '');
 });
+
+test('C2: a copy dated in the future is an error, not a good copy of today', t => {
+  const w = world(t);
+  w.note('Un recuerdo.');
+  const name = w.good();
+  const ahead = 'copia-' + new Date(Date.now() + 100 * 3_600_000).toISOString().replace(/[-:.]/g, '');
+  renameSync(join(w.dest, name), join(w.dest, ahead));
+  const out = w.status();
+  assert.notEqual(out.status, 0);
+  assert.match(out.stderr, /AVISO.*fecha futura/);
+});
