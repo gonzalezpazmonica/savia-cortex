@@ -31,7 +31,7 @@ La celda más dura junta todos los factores. Desde ella se quita **uno cada vez*
 | Historia con datos que cambian (versiones anteriores por dato, en 24 meses) | 8 | 1 | Hay más valores antiguos que confundir con el vigente |
 | Dispersión (ficheros de diario) | 80 | 4 | Lo que se relaciona deja de estar a la vista junto |
 | Varias personas | 4, dos responden de cada proyecto | 1 | La entrada más reciente puede ser de quien no manda, y dos que mandan pueden discrepar |
-| Nombres que cambian | Proyectos renombrados a mitad de la historia | Ninguno | Buscar el nombre de hoy no encuentra lo anterior |
+| Nombres que cambian | Proyectos renombrados a mitad de la historia; en cada mundo, 3 de las 6 preguntas con un valor vigente y 1 de las 3 contradicciones tienen un valor en vigor escrito solo con el nombre anterior (lo comprueban las pruebas, en todas las celdas con renombres) | Ninguno | Buscar el nombre de hoy no encuentra lo anterior |
 
 Además, **dentro de cada sesión**, la mitad de las preguntas nombra el dato con las palabras de la nota y la otra mitad con otras («el muelle de descarga» / «el punto donde paran los camiones»). No cuesta celdas.
 
@@ -165,7 +165,7 @@ node --experimental-strip-types research/prototypes/notas/generador.ts <carpeta 
 
 Escribe las notas de las semillas 100 a 108 en los dos estilos y, fuera de la carpeta `notas/` que verá el asistente, preguntas y clave. SHA-256 de lo que leería la fase 1 (semillas 101 a 108, celda más dura, los dos estilos), que las pruebas comprueban:
 
-`949db42758abeaac58de77b82b8b38b9c3e767dd9bec4d724537b4d9cd14bbe2`
+`7f204e6aa9908d612278cffa4872b86392f36765236c2d2f46780ba23250b0ed`
 
 **Falta y necesita su permiso:** el arnés que llama al modelo (se puede partir del de [confianza](../../research/prototypes/confianza/arnes.ts): permiso, topes, cuenta de sesiones y aislamiento), que debe fijar modelo y versión del cliente, desactivar memoria automática e instrucciones de la máquina, y parar si las herramientas no son exactamente `Read`, `Grep` y `Glob`. La convención de cada arreglo de la fase 3 se escribe y congela antes de ejecutarla.
 

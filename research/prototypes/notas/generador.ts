@@ -119,10 +119,16 @@ export function generate(config: Config): Notes {
     if (shown !== undefined) now.set(`${project}|${attribute}`, {day, shown});
   };
 
-  /** One first statement and `changes` later ones by those who answer for the project, in the first 600 days. */
-  const history = (project: string, attribute: string, changes: number) => {
+  // The day each asked project changes name, drawn here so that the dates do not depend on the renaming factor.
+  const turns = new Map(asked.map(project => [project, 300 + Math.floor(facts() * 150)]));
+
+  /** One first statement and `changes` later ones by those who answer for the project, in the first 600 days.
+   * `hidden`: all before the change of name, so only the previous name finds them; otherwise the last is after. */
+  const history = (project: string, attribute: string, changes: number, hidden: boolean) => {
+    const turn = turns.get(project)!;
     const days = new Set<number>();
-    while (days.size < changes + 1) days.add(Math.floor(facts() * 600));
+    if (!hidden) days.add(turn + 1 + Math.floor(facts() * (599 - turn)));
+    while (days.size < changes + 1) days.add(Math.floor(facts() * (hidden ? turn : 600)));
     const values: string[] = [];
     [...days].sort((a, b) => a - b).forEach((day, i) => {
       values.push(value(word));
@@ -134,6 +140,10 @@ export function generate(config: Config): Notes {
   const late = () => 610 + Math.floor(facts() * 100);
 
   const types: Type[] = ['retirado', 'dependiente', ...shuffle([...TYPES], facts)];
+  // Half of the questions about a value in force, and one unresolved pair, need the previous name in every world.
+  const some = (wanted: Type[], count: number) =>
+    shuffle(types.flatMap((type, i) => wanted.includes(type) ? [i] : []), facts).slice(0, count);
+  const hidden = new Set([...some(['vigente', 'cambiado', 'ajena'], 3), ...some(['contradiccion'], 1)]);
   const key: Key[] = [];
   const questions: Question[] = [];
   let retiredOn = 0;
@@ -169,7 +179,7 @@ export function generate(config: Config): Notes {
       now.set(`${project}|${attribute}`, {day: fallen, shown: 'RETIRADO'});
       return key.push({id, state: 'retirado', values: [], invalid: [form], chain: true});
     }
-    const values = history(project, attribute, type === 'vigente' ? 0 : versions);
+    const values = history(project, attribute, type === 'vigente' ? 0 : versions, hidden.has(i));
     const current = values.at(-1)!;
     const stale = values.slice(0, -1);
     if (type === 'retirado') {
@@ -212,7 +222,7 @@ export function generate(config: Config): Notes {
     const otherWord = words(other, taken);
     for (const project of projects) {
       if (!asked.includes(project) && other() >= 0.3) continue;
-      const change = {day: 200 + Math.floor(other() * 300), name: name(otherWord)};
+      const change = {day: turns.get(project) ?? 200 + Math.floor(other() * 300), name: name(otherWord)};
       renames.set(project, change);
       say(change.day, owners.get(project)![0], project, '', `pasa a llamarse ${change.name}.`);
     }
