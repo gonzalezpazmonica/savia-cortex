@@ -251,3 +251,32 @@ test('C2: a copy dated in the future is an error, not a good copy of today', t =
   assert.notEqual(out.status, 0);
   assert.match(out.stderr, /AVISO.*fecha futura/);
 });
+
+test('C6: the guide says earlier copies keep the text of what was withdrawn later, and removes them', t => {
+  const guide = readFileSync(join(root, 'docs/guides/copia-diaria.md'), 'utf8');
+  assert.match(guide, /copias anteriores conservan el texto/);
+  const remove = [...guide.matchAll(/```sh\n([\s\S]*?)```/g)].map(m => m[1]).find(block => block.includes('rm -r'))!;
+
+  const w = world(t);
+  w.note('El invernadero se riega los martes.');
+  const gone = w.note('La clave inventada del cobertizo es 4512.');
+  const before = [w.good(), w.good()];
+  w.cli('revoke', {record_id: gone, expected_version: 1, reason: 'prueba', idempotency_key: 'r1'});
+  const script = remove.replaceAll('<scope.json>', join(w.dir, 'scope.json')).replaceAll('<base>', w.db)
+    .replaceAll('~/copias-cortex', w.dest);
+  const run = () => spawnSync('bash', ['-c', script], {cwd: root, encoding: 'utf8', timeout: 30_000,
+    env: {...process.env, CORTEX_STATE_DIR: join(w.dir, 'state'),
+      PATH: dirname(process.execPath) + ':' + process.env.PATH}});
+
+  // If the new copy fails, nothing is removed.
+  renameSync(w.db, w.db + '.aparte');
+  assert.notEqual(run().status, 0);
+  assert.deepEqual(w.copies(), before);
+  renameSync(w.db + '.aparte', w.db);
+
+  const out = run();
+  assert.equal(out.status, 0, out.stderr);
+  assert.equal(w.copies().length, 1);
+  assert.ok(!before.includes(w.copies()[0]));
+  assert.doesNotMatch(JSON.stringify(w.snapshot(w.copies()[0])), /4512/);
+});
