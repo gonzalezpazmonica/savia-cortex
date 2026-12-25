@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { ElicitRequestSchema } from '@modelcontextprotocol/sdk/types.js';
@@ -342,4 +342,102 @@ test('C8: the demonstration prepares invented data and prints its one Claude Cod
   } finally {
     rmSync(dir, {recursive: true, force: true});
   }
+});
+
+test('C8: withdrawing in the demonstration writes nothing outside its folder, also from the terminal', {timeout: 120_000}, async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'cortex-demo-test-'));
+  t.after(() => rmSync(dir, {recursive: true, force: true}));
+  const home = join(dir, 'person');
+  mkdirSync(home, {mode: 0o700});
+  // The environment of a person who set neither variable.
+  const env = {...process.env as Record<string, string>, HOME: home, TMPDIR: dir};
+  delete env.CORTEX_STATE_DIR;
+  delete env.XDG_STATE_HOME;
+  const run = spawnSync('bash', ['scripts/demo_form.sh', '--prepare'], {cwd: root, encoding: 'utf8', env});
+  assert.equal(run.status, 0, run.stderr);
+  const config = /--mcp-config (\S+)/.exec(run.stdout)![1]!;
+  const server = JSON.parse(readFileSync(config, 'utf8')).mcpServers['cortex-demo'];
+  const start = async (capable: boolean) => {
+    const client = new Client({name: 'cortex-demo-test', version: '1.0.0'}, {capabilities: capable ? {elicitation: {}} : {}});
+    if (capable) {
+      client.setRequestHandler(ElicitRequestSchema, async () => ({action: 'accept', content: {decision: 'retirar'}}) as never);
+    }
+    await client.connect(new StdioClientTransport({command: server.command, args: server.args, cwd: dir, stderr: 'pipe',
+      env: {...env, ...server.env}}));
+    t.after(() => client.close());
+    await client.listTools();
+    return client;
+  };
+  const ids = async (client: Client) => (data(await client.callTool({name: 'cortex_search',
+    arguments: {query: 'cobertizo', limit: 5}}) as Json).hits as Json[]).map(hit => hit.record_id as string);
+
+  // Without a form the person decides in the terminal, with the lines Cortex gives, in a shell of their own.
+  const plain = await start(false);
+  const [id] = await ids(plain);
+  const asked = data(await plain.callTool({name: 'cortex_propose_revoke', arguments: revoke(id!, 'terminal')}) as Json);
+  const shell = (line: string) => execFileSync('bash', ['-c', line], {encoding: 'utf8', cwd: dir, env});
+  const show = asked.approval.message.split('\n').find((row: string) => row.includes('proposals show '))!.trim();
+  const reject = shell(show).split('\n').find(row => row.includes('proposals reject '))!.trim();
+  const accept = shell(show).split('\n').find(row => row.includes('proposals accept '))!.trim();
+  assert.ok(reject.includes(`CORTEX_STATE_DIR=`), reject);
+  assert.match(shell(accept), /Aceptada/);
+  assert.deepEqual(readdirSync(home), []);
+
+  // And in the form, on a second demonstration.
+  const other = spawnSync('bash', ['scripts/demo_form.sh', '--prepare'], {cwd: root, encoding: 'utf8', env});
+  Object.assign(server, JSON.parse(readFileSync(/--mcp-config (\S+)/.exec(other.stdout)![1]!, 'utf8')).mcpServers['cortex-demo']);
+  const form = await start(true);
+  const gone = data(await form.callTool({name: 'cortex_propose_revoke', arguments: revoke((await ids(form))[0]!, 'form')}) as Json);
+  assert.equal(gone.approval.state, 'ACCEPTED');
+  assert.deepEqual(readdirSync(home), []);
+});
+
+test('C1: a decision taken in the terminal while the form was open is not put in the person\'s mouth', {timeout: 120_000}, async t => {
+  const f = fixture(t);
+  const elsewhere = (verb: 'accept' | 'reject') => {
+    const store = new ProposalStore(f.proposals, {mainPath: f.database});
+    const [pending] = store.list({state: 'PENDING'}, scope);
+    const hash = verb === 'accept' ? ['--hash', store.show(pending!.proposal_id, scope).payload_hash] : [];
+    store.close();
+    execFileSync(process.execPath, [...FLAGS, 'src/cli.ts', 'proposals', verb, f.scopePath, f.database, f.proposals,
+      pending!.proposal_id, ...hash], {cwd: root, stdio: 'pipe'});
+  };
+  let answer: Answer = say('guardar');
+  const s = await connect(t, f, {answer: asked => answer(asked)});
+  for (const [key, verb, reply, state] of [
+    ['yes-no', 'accept', {action: 'accept', content: {decision: 'descartar'}}, 'ACCEPTED'],
+    ['no-yes', 'reject', {action: 'accept', content: {decision: 'guardar'}}, 'REJECTED'],
+    ['yes-esc', 'accept', {action: 'cancel'}, 'ACCEPTED'],
+    ['no-esc', 'reject', {action: 'cancel'}, 'REJECTED'],
+  ] as const) {
+    answer = () => { elsewhere(verb); return reply; };
+    const out = data(await s.call('cortex_propose_observe', observe(key, `nota inventada ${key}`)));
+    assert.equal(out.approval.state, state, key);
+    assert.match(out.approval.message, /fuera del formulario/, key);
+    assert.doesNotMatch(out.approval.message, /La persona|Pendiente/, key);
+  }
+});
+
+test('C6: a withdrawal whose restore code cannot be computed says so', {timeout: 90_000}, async t => {
+  const f = fixture(t);
+  // The commands the server runs cannot compute the code; everything else is the real thing.
+  const preload = join(f.dir, 'no-watermark.mjs');
+  writeFileSync(preload, `import {Store} from ${JSON.stringify(pathToFileURL(join(root, 'src/store.ts')).href)};
+Store.prototype.watermark = () => { throw new Error('synthetic'); };\n`);
+  const s = await connect(t, f, {answer: say('retirar'), env: {NODE_OPTIONS: `--import=${pathToFileURL(preload).href}`}});
+  const out = data(await s.call('cortex_propose_revoke', revoke(f.own)));
+  assert.equal(out.approval.state, 'ACCEPTED');
+  assert.match(out.approval.message, /No se ha podido calcular el código para restaurar copias.*UNAVAILABLE/s);
+});
+
+test('the contract, the usage line and the changelog tell the truth about --form', () => {
+  const read = (file: string) => readFileSync(join(root, file), 'utf8');
+  const launch = read('docs/contracts/mcp-v0-proposals.md').split('## Launch')[1]!.split('## Tools')[0]!;
+  assert.match(launch, /--proposals <proposal-store> \[--form\]/);
+  assert.match(launch, /SC-008-A2-form-approval\.md/);
+  const usage = spawnSync(process.execPath, [...FLAGS, 'src/mcp.ts'], {cwd: root, encoding: 'utf8'});
+  assert.match(usage.stderr, /--proposals <proposal-store> \[--form\]/);
+  const entry = read('CHANGELOG.md').split('\n').find(line => line.includes('SC-008 annex A2'))!;
+  assert.doesNotMatch(entry, /, tests written failing first:/);
+  assert.match(entry, /not every test was seen failing before its code/);
 });
