@@ -432,3 +432,11 @@ test('the measurement has its receipt: grant, execution, the caps really used an
   assert.doesNotMatch(receipt, /\/home\/|~\/|\.cache|savia-wt/);
   assert.ok(read(`${folder}/RESULTADOS.md`).includes('../../../docs/contracts/receipts/trust-memory-measurement.md'));
 });
+
+test('the results count the files worlds that gave the value with the reservation, not all the rest', () => {
+  const results = readFileSync(new URL('../research/prototypes/confianza/RESULTADOS.md', import.meta.url), 'utf8');
+  // 22 worlds, 2 answered NADA with files; of the other 20, m08 and m17 gave it saying nothing contradicts it.
+  assert.ok(results.includes('en 18 de los otros 20 dio el dato con la reserva'));
+  assert.ok(results.includes('(en m08 y m17 dijo que nada lo contradecía)'));
+  assert.doesNotMatch(results, /en los demás dio el dato con la reserva/);
+});
