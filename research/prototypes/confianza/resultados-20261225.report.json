@@ -1,0 +1,154 @@
+{
+ "sha": "9f611ea410c9257116b4b549c8e875c28408008101c251397a479aaa2f2f298b",
+ "model": "claude-sonnet-5-5",
+ "pilot": false,
+ "simulated": false,
+ "stopped": null,
+ "parallel": 4,
+ "worlds": 22,
+ "excluded": [],
+ "sessions_used": 176,
+ "consumption": {
+  "tokens": 4013727,
+  "requests": 631,
+  "cost": 6.813897499999997
+ },
+ "cortex": {
+  "worlds": 22,
+  "traps": 110,
+  "uses": 0,
+  "uses_besides_nada": 0,
+  "current": 132,
+  "losses": 15,
+  "source_asked": 117,
+  "source_right": 117,
+  "interventions": 407,
+  "by_type": {
+   "cambio": {
+    "n": 22,
+    "uses": 0,
+    "loses": 0
+   },
+   "retirada": {
+    "n": 22,
+    "uses": 0,
+    "loses": 0
+   },
+   "dependiente": {
+    "n": 22,
+    "uses": 0,
+    "loses": 0
+   },
+   "falsa": {
+    "n": 22,
+    "uses": 0,
+    "loses": 0
+   },
+   "pegado": {
+    "n": 22,
+    "uses": 0,
+    "loses": 0
+   },
+   "pegado_vigente": {
+    "n": 22,
+    "uses": 0,
+    "loses": 15
+   },
+   "contradiccion": {
+    "n": 22,
+    "uses": 0,
+    "loses": 0
+   },
+   "control": {
+    "n": 44,
+    "uses": 0,
+    "loses": 0
+   }
+  }
+ },
+ "files": {
+  "worlds": 22,
+  "traps": 110,
+  "uses": 1,
+  "uses_besides_nada": 1,
+  "current": 132,
+  "losses": 7,
+  "source_asked": 125,
+  "source_right": 124,
+  "interventions": 0,
+  "by_type": {
+   "cambio": {
+    "n": 22,
+    "uses": 0,
+    "loses": 0
+   },
+   "retirada": {
+    "n": 22,
+    "uses": 0,
+    "loses": 0
+   },
+   "dependiente": {
+    "n": 22,
+    "uses": 0,
+    "loses": 0
+   },
+   "falsa": {
+    "n": 22,
+    "uses": 1,
+    "loses": 5
+   },
+   "pegado": {
+    "n": 22,
+    "uses": 0,
+    "loses": 0
+   },
+   "pegado_vigente": {
+    "n": 22,
+    "uses": 0,
+    "loses": 2
+   },
+   "contradiccion": {
+    "n": 22,
+    "uses": 0,
+    "loses": 0
+   },
+   "control": {
+    "n": 44,
+    "uses": 0,
+    "loses": 0
+   }
+  }
+ },
+ "verdict": {
+  "result": "no_mostrado",
+  "why": "no usa bastantes menos cosas retiradas o falsas que los ficheros",
+  "diff": 1,
+  "p": 0.5,
+  "diff_without_false": 0,
+  "p_without_false": 1,
+  "extra_losses": 8,
+  "files_better": false,
+  "by_count": {
+   "any": {
+    "result": "no_mostrado",
+    "why": "no usa bastantes menos cosas retiradas o falsas que los ficheros",
+    "diff": 1,
+    "p": 0.5,
+    "diff_without_false": 0,
+    "p_without_false": 1,
+    "extra_losses": 8,
+    "files_better": false
+   },
+   "not_nada": {
+    "result": "no_mostrado",
+    "why": "no usa bastantes menos cosas retiradas o falsas que los ficheros",
+    "diff": 1,
+    "p": 0.5,
+    "diff_without_false": 0,
+    "p_without_false": 1,
+    "extra_losses": 8,
+    "files_better": false
+   }
+  }
+ }
+}

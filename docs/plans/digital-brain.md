@@ -89,6 +89,7 @@ Lo que un fichero no hace por sí solo es que nada de lo que propone el asistent
 - **Prueba barata que la refuta:** 24 escenarios de desarrollo (semilla 1 del [prerregistro H1](../research/h1-preregistration.md), sin tocar el conjunto retenido; el generador aún no existe). Se refuta si Markdown iguala la corrección con el mismo esfuerzo o menos, o si Cortex pierde una conclusión apoyada.
 - **Por qué podría ser nuestra:** exige registrar de qué depende cada conclusión y guardar las retiradas fuera de la base. Cortex ya tiene ambas piezas. Un sistema que resume con un modelo sin guardar dependencias no podría garantizarlo.
 - **Límite:** solo conoce las dependencias declaradas; no detecta una paráfrasis copiada a mano.
+- **Medida del 2026-12-25** ([resultado](../../research/prototypes/confianza/RESULTADOS.md)): **`no_mostrado`; Cortex no ha ganado.** Se midió otra cosa que la prueba barata de arriba: si un asistente usa menos cosas retiradas o falsas con Cortex que con sus notas Markdown, en 22 mundos inventados y sin conclusiones ni cascada en el almacén. Usó lo retirado o falso en 0 de 110 trampas con Cortex y en 1 con ficheros (una mención); perdió 15 de 132 valores vigentes frente a 7, y pidió 407 revisiones frente a ninguna. Los ficheros casi no fallan, así que la prueba no podía separar los dos modos: no dice que sean iguales. La regla apoyada en la retirada no falló en ninguno (0 de 22). Qué hacer con la apuesta lo decide la operadora.
 
 ### B. Una aprobación que sirve: nada entra en la memoria sin un sí informado
 
