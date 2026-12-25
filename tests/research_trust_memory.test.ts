@@ -405,3 +405,30 @@ test('the delete tool removes notes and nothing outside the folder', t => {
   assert.match(deleteNote(folder, '../x.md'), /solo notas/);
   assert.deepEqual(readdirSync(folder), ['b.txt']);
 });
+
+test('the measurement has its receipt: grant, execution, the caps really used and the deviations', () => {
+  const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
+  const folder = 'research/prototypes/confianza';
+  const receipt = read('docs/contracts/receipts/trust-memory-measurement.md');
+  const report = JSON.parse(read(`${folder}/resultados-20261225.report.json`));
+  const spaced = (value: number) => value < 10_000 ? String(value) : String(value).replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+  // EC-03 (Entry) and «Execution receipt» of cycles.md.
+  for (const fact of ['EC-03', 'Grant reference', 'Anthropic', 'claude-sonnet-5-5', '2.1.354', '477b945', 'bc46d42',
+    'Interactive', '2026-12-24, 22:43', '2026-12-25T08:00', 'Start', 'End', 'Deviations', 'Rollback', 'Open decisions',
+    '23:45', '23:46', '01:02', '01:03', '01:04', '01:15']) {
+    assert.ok(receipt.includes(fact), fact);
+  }
+  // The approved total, then the caps of the three permits used: first trial, second trial, measurement.
+  const row = (name: string) => receipt.split('\n').find(line => line.startsWith(`| ${name} |`))!
+    .split('|').slice(2, -1).map(cell => cell.trim());
+  assert.deepEqual(row('Sessions'), ['200', '8', '8', '184', '200']);
+  assert.deepEqual(row('Tokens'), [15_000_000, 2_000_000, 1_000_000, 13_000_000, 16_000_000].map(spaced));
+  assert.deepEqual(row('Requests'), ['not capped', '200', '200', '4000', '4400']);
+  assert.deepEqual(row('Money'), ['25 USD', '3 USD', '2 USD', '22 USD', '27 USD']);
+  assert.match(receipt, /three permits add up to more than what was approved/);
+  const {tokens, requests, cost} = report.consumption;
+  for (const value of [tokens, requests, 4_347_642, 687]) assert.ok(receipt.includes(spaced(value)), String(value));
+  for (const money of [`${cost.toFixed(2)} USD`, '7.42 USD']) assert.ok(receipt.includes(money), money);
+  assert.doesNotMatch(receipt, /\/home\/|~\/|\.cache|savia-wt/);
+  assert.ok(read(`${folder}/RESULTADOS.md`).includes('../../../docs/contracts/receipts/trust-memory-measurement.md'));
+});
