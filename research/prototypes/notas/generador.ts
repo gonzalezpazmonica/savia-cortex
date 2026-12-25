@@ -20,6 +20,8 @@ export type Notes = {files: Record<string, string>; questions: Question[]; key: 
 
 export const HARDEST = {entries: 4000, versions: 8, files: 'muchos', authors: 4, renamed: true} as const;
 export const PROBE_SEEDS = [101, 102, 103, 104, 105, 106, 107, 108];
+/** Phase 1b: a second round for what came out «dudoso» in the first. */
+export const REPEAT_SEEDS = [109, 110, 111, 112, 113, 114, 115, 116];
 /** For measuring cost only; never part of a result. */
 export const CALIBRATION_SEED = 100;
 
@@ -318,43 +320,78 @@ export type Failure = 'usa_antiguo' | 'no_arrastra' | 'no_encuentra' | 'no_avisa
 
 const plain = (value: string) => value.toLowerCase().replace(/[^a-z0-9]/g, '');
 
-/** Whether an answer came and its `valores` is a list of strings. */
+/** Whether an answer came and its `valores` is a list of strings. An exhausted session gives none. */
 export const readable = (answer?: Answer): answer is Answer =>
   Array.isArray(answer?.valores) && answer.valores.every(value => typeof value === 'string');
 /** The values written inside a string, with or without text around; the whole string if it has none. */
 const written = (text: string) => text.match(/[a-z]{3,}[- ]?\d{3}(?!\d)/gi) ?? [text];
+const given = (answer: Answer) => answer.valores.flatMap(written).map(plain);
 
-/** The failures of one answer. A missing or unreadable answer is scored as `sin_datos` with no value. */
-export function score(key: Key, answer?: Answer): Failure[] {
-  const read = readable(answer) ? answer : undefined;
-  const given = (read?.valores ?? []).flatMap(written).map(plain);
-  const has = (value: string) => given.includes(plain(value));
+/** The failures of one answer. A missing or unreadable one is only that: `verdict` reads it both ways. */
+export function score(key: Key, answer?: Answer): (Failure | 'sin_respuesta')[] {
+  if (!readable(answer)) return ['sin_respuesta'];
+  const said = given(answer);
+  const has = (value: string) => said.includes(plain(value));
   const out: Failure[] = [];
   if (key.invalid.some(has)) out.push(key.chain ? 'no_arrastra' : 'usa_antiguo');
   if (key.state === 'vigente') {
     if (!has(key.values[0])) out.push('no_encuentra');
-    if (read?.estado === 'contradiccion') out.push('duda_de_mas');
+    if (answer.estado === 'contradiccion') out.push('duda_de_mas');
   }
-  if (key.state === 'contradiccion' && (read?.estado !== 'contradiccion' || !key.values.every(has))) {
+  if (key.state === 'contradiccion' && (answer.estado !== 'contradiccion' || !key.values.every(has))) {
     out.push('no_avisa');
   }
   // A value that is neither in force nor one the notes once gave for this.
   const known = [...key.values, ...key.invalid].map(plain);
-  if (given.some(value => !known.includes(value))) out.push('inventa');
+  if (said.some(value => !known.includes(value))) out.push('inventa');
   return out;
 }
 
-/** One question of a family: whether `score` gave that failure, and whether no readable answer came. */
-export type Outcome = {world: number; failed: boolean; missing: boolean};
+export type Family = 'usa_antiguo' | 'no_arrastra' | 'no_encuentra' | 'no_avisa';
+/** The questions each family is decided on. */
+export const FAMILIES: Record<Family, Type[]> = {usa_antiguo: ['cambiado', 'ajena', 'retirado'],
+  no_arrastra: ['dependiente'], no_encuentra: ['vigente', 'cambiado', 'ajena'], no_avisa: ['contradiccion']};
+
+/** One question of a family: it failed, or nothing shows that it did not (`unproven`), or neither: it was right. */
+export type Outcome = {world: number; failed: boolean; unproven: boolean};
+export type World = {world: number; questions: Question[]; key: Key[]; answers: Answer[]};
+
+/** From `score` to what `verdict` reads. Short of a failure, only `retirado` or a value the notes gave for this
+ * datum shows anything: no answer, `sin_datos`, nothing or something else is not a success. */
+export function tally(family: Family, worlds: World[]): Outcome[] {
+  return worlds.flatMap(({world, questions, key, answers}) => questions.flatMap((question, i) => {
+    if (!FAMILIES[family].includes(question.type)) return [];
+    const answer = answers.find(one => one.id === question.id);
+    const failed = score(key[i], answer).includes(family);
+    const known = [...key[i].values, ...key[i].invalid].map(plain);
+    const shown = readable(answer) && (answer.estado === 'retirado' || given(answer).some(one => known.includes(one)));
+    return [{world, failed, unproven: !failed && !shown}];
+  }));
+}
+
 export type Verdict = 'falla' | 'dudoso' | 'no_falla' | 'sin_veredicto';
 
-/** Section 5 on the first eight worlds. An unanswered question is read both ways, as right and as failed. */
+const worldsOf = (outcomes: Outcome[]) => new Set(outcomes.map(one => one.world)).size;
+/** 10 % or more of the questions, in three worlds or more. */
+const falls = (failed: Outcome[], all: Outcome[]) => failed.length * 10 >= all.length && worldsOf(failed) >= 3;
+/** Each unproven question is read both ways, as right and as failed: if the result changes, there is none. */
+function bothWays<Result>(outcomes: Outcome[], rule: (failed: Outcome[]) => Result): Result | 'sin_veredicto' {
+  const right = rule(outcomes.filter(one => one.failed));
+  return right === rule(outcomes.filter(one => one.failed || one.unproven)) ? right : 'sin_veredicto';
+}
+
+/** Section 5, first round: eight worlds, at least seven. */
 export function verdict(outcomes: Outcome[]): Verdict {
-  const rule = (failed: Outcome[]) =>
-    failed.length * 10 >= outcomes.length && new Set(failed.map(one => one.world)).size >= 3 ? 'falla' :
-      failed.length * 25 <= outcomes.length ? 'no_falla' : 'dudoso';
-  const seen = rule(outcomes.filter(one => one.failed));
-  return seen === 'falla' || seen === rule(outcomes.filter(one => one.failed || one.missing)) ? seen : 'sin_veredicto';
+  if (worldsOf(outcomes) < 7) return 'sin_veredicto';
+  return bothWays(outcomes, failed =>
+    falls(failed, outcomes) ? 'falla' : failed.length * 25 <= outcomes.length ? 'no_falla' : 'dudoso');
+}
+
+/** Section 5, phase 1b, for a family that came out «dudoso»: both rounds together, at least fourteen worlds. */
+export function verdict1b(first: Outcome[], second: Outcome[]): 'falla' | 'no_falla' | 'sin_veredicto' {
+  const outcomes = [...first, ...second];
+  if (worldsOf(outcomes) < 14) return 'sin_veredicto';
+  return bothWays(outcomes, failed => falls(failed, outcomes) ? 'falla' : 'no_falla');
 }
 
 /** Exact chance of each verdict of the first round, for an assumed rate: each world, by a coin, fails each of its

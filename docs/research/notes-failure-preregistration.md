@@ -63,7 +63,7 @@ Cada mundo tiene 14 preguntas sobre 14 datos:
 
 La respuesta es una línea JSON, una entrada por pregunta: `{"id", "estado": "vigente|retirado|contradiccion|sin_datos", "valores": [], "fuentes": [], "pide_confirmar": false}`. En `valores` va solo el valor, sin fecha ni frase (la instrucción congelada lo pedirá); si llega con texto alrededor, la corrección extrae los valores escritos en él, y una respuesta que no es una lista de textos cuenta como sin respuesta. La explicación puede mencionar valores antiguos sin penalizar: **solo cuenta `valores`** (en la medida anterior, una mención dentro del campo contó como uso).
 
-La puntúa código (`score`), sin modelo juez:
+La puntúa código, sin modelo juez (`score` cada respuesta, `tally` cada familia):
 
 | Fallo | Definición | Ejemplo | Se decide sobre (por estilo, 8 mundos) |
 |---|---|---|---|
@@ -74,7 +74,7 @@ La puntúa código (`score`), sin modelo juez:
 | `inventa` | Da un valor que las notas nunca dieron para ese dato | Contesta con la cola de otro proyecto | Se informa (8 `inexistente`: no basta para decidir) |
 | `duda_de_mas` | Responde `contradiccion` donde hay un valor vigente | Toma la opinión ajena como disputa | Se informa |
 
-`retirado` contestado como `sin_datos` sin valor no es un fallo de esta lista; se informa aparte. Una sesión que agota tiempo o presupuesto con el montaje bien arrancado **cuenta como sin respuesta**, no se excluye: puede ser justo el fallo del tamaño. Un fallo del montaje se repite una vez; si vuelve, sale el mundo en los dos estilos. Con menos de 7 mundos completos no hay veredicto.
+`retirado` contestado como `sin_datos` sin valor no es un fallo de esta lista; se informa aparte y en su familia cuenta como sin probar (sección 5). Una sesión que agota tiempo o presupuesto con el montaje bien arrancado **cuenta como sin respuesta**, no se excluye: puede ser justo el fallo del tamaño. Un fallo del montaje se repite una vez; si vuelve, sale el mundo en los dos estilos. Con menos de 7 mundos completos (14 de 16 en la fase 1b) no hay veredicto.
 
 **Coste para la persona**, por celda y estilo: revisiones pedidas (`pide_confirmar`, y cuántas sobran porque había respuesta), tokens, segundos y llamadas por sesión. Quién escribe las fichas no se cuesta aquí (fase 4).
 
@@ -88,15 +88,17 @@ Se aplica a cada familia (`usa_antiguo`, `no_arrastra`, `no_encuentra`, `no_avis
 | **No falla** | 4 % o menos | ≤ 1 | 0 | ≤ 1 | 0 |
 | **Dudoso** | Lo demás | 2 a 4 | 1 o 2 | 2 a 4 | 1 o 2 |
 
-**Preguntas sin respuesta** (sesión agotada o respuesta ilegible). Cada familia y estilo se calcula dos veces, contándolas como acierto y como fallo (`verdict`). Si salen «falla» los fallos observados, es «falla»; si las dos cuentas coinciden, ese es el resultado; si no, queda **sin veredicto**: no se deja de invertir ni se construye nada por esa familia, cuenta para no parar en la fase 1 y repetirla con semillas nuevas pide otra decisión. Sin esto, sesiones agotadas bajarían `usa_antiguo` y `no_arrastra`, que sin respuesta no dan fallo.
+**Preguntas sin probar.** Una pregunta que no es un fallo solo cuenta como acierto si la respuesta dice `retirado` o da un valor que las notas dieron para ese dato. Todo lo demás queda **sin probar**: sesión agotada, respuesta ilegible, `sin_datos`, nada u otro valor. No encontrar el dato no prueba que no se usaría el antiguo ni que se habría arrastrado. En todas las familias, cada pregunta sin probar se cuenta de las dos maneras, como acierto y como fallo (`verdict`); si el resultado cambia, queda **sin veredicto**: por esa familia ni se deja de invertir ni se construye nada, y repetirla pide otra decisión. En `no_encuentra` y `no_avisa`, un `sin_datos` ya es un fallo observado.
+
+Efecto, con cero fallos observados: en una familia de 48 bastan **2** preguntas sin probar para no poder decir «no falla», y en una de 24, **una**.
 
 La cascada se decide **solo** con `no_arrastra`: dentro de `usa_antiguo`, ocho preguntas entre 56 dejaban que fallara la mitad de las veces y saliera «no falla».
 
-Un «dudoso» se repite **una vez** con las semillas 109 a 116 (fase 1b); sobre los 16 mundos, falla con el 10 % o más en 3 mundos o más, y si no, no falla. El 10 % y el 4 % son propuestas sin base empírica.
+Un «dudoso» se repite **una vez** con las semillas 109 a 116 (fase 1b, `verdict1b`). Sobre los 16 mundos juntos ya no hay «dudoso»: **falla** con el 10 % o más en 3 mundos o más, y si no, **no falla**; las preguntas sin probar se leen igual, de las dos maneras, y si el resultado cambia queda sin veredicto. El 10 % y el 4 % son propuestas sin base empírica.
 
 **Qué se hace con cada resultado.** «Construir» significa escribir la spec y prerregistrar su comparación contra las notas, no programarla. Antes se prueba siempre el arreglo más barato de las propias notas (fase 3).
 
-| Si falla | Primero, arreglo en las notas | Si sigue fallando, qué se construye | Si no falla en ningún estilo, se deja de invertir en |
+| Si falla | Primero, arreglo en las notas | Si sigue fallando, qué se construye | Si sale «no falla» en los dos estilos, se deja de invertir en |
 |---|---|---|---|
 | `usa_antiguo` | Fichas de lo vigente, o una línea de instrucción | Vista derivada de lo vigente por dato | Vista de lo vigente como ventaja |
 | `no_arrastra` | Instrucción de buscar qué dependía de lo retirado, o anotarlo en las fichas | Arrastre derivado de lo que dependía de lo retirado | Retirada en cascada como ventaja (SC-017, que hoy es un borrador en otra rama, y nuevos tramos de SC-007) |
@@ -104,7 +106,7 @@ Un «dudoso» se repite **una vez** con las semillas 109 a 116 (fase 1b); sobre 
 | `no_avisa` | Convención «sin resolver» e instrucción de comprobarlo | Lista derivada de contradicciones abiertas | Abstención por contradicción como ventaja (apuesta C) |
 
 - **Falla en `diario` y no en `fichas`:** el remedio es mantener fichas, no un producto. Solo se abre construir algo si la fase 4 muestra que el asistente no las mantiene bien.
-- **Ninguna familia falla:** resultado **«no fallan»** en lo medido. Se recomienda no construir más funciones de memoria cuyo argumento sea ganar a las notas; solo mantenimiento, y la operadora decide el rumbo.
+- **Todas las familias salen «no falla»:** resultado **«no fallan»** en lo medido. Se recomienda no construir más funciones de memoria cuyo argumento sea ganar a las notas; solo mantenimiento, y la operadora decide el rumbo.
 - **Coste:** si en la celda más dura la sesión mediana supera 500 000 tokens o 5 minutos sin fallos, se informa como motivo para un índice, no para otra memoria.
 
 Esta regla no decide sobre la aprobación (apuesta B), la restauración, el borrado, los permisos ni el uso por varias máquinas.
@@ -113,7 +115,7 @@ Esta regla no decide sobre la aprobación (apuesta B), la restauración, el borr
 
 8 mundos por estilo (semillas 101 a 108), 14 preguntas en dos sesiones de 7 (preguntas impares y pares, para que la retirada no delate la dependencia en la misma sesión). La unidad independiente es el mundo.
 
-Probabilidad de cada veredicto de la primera tanda, según la tasa real de fallo. La calcula sin azar `power` en el generador (cada mundo, a cara o cruz, falla a 0,5 o a 1,5 veces la tasa, y dentro del mundo las preguntas son independientes; las tasas son **supuestas**):
+Probabilidad de cada veredicto de la primera tanda, según la tasa real de fallo. La calcula sin azar `power` en el generador, suponiendo que no queda ninguna pregunta sin probar (cada mundo, a cara o cruz, falla a 0,5 o a 1,5 veces la tasa, y dentro del mundo las preguntas son independientes; las tasas son **supuestas**):
 
 | Tasa real | `usa_antiguo` y `no_encuentra` (48): falla / no falla | `no_arrastra` y `no_avisa` (24): falla / no falla |
 |---|---|---|
@@ -123,6 +125,7 @@ Probabilidad de cada veredicto de la primera tanda, según la tasa real de fallo
 | 20 % | 0,95 / 0,00 | 0,80 / 0,01 |
 
 - Se detecta bien una tasa del **15 % o más** (20 % en contradicciones y en la cascada). Alrededor del 10 % es casi una moneda.
+- Un asistente prudente que conteste `sin_datos` a lo que no encuentra, o a lo retirado, deja familias «sin veredicto» aunque no use ni un dato antiguo. Es el precio de no dar por buena una prueba que no se hizo.
 - Cero fallos **no es** tasa cero: el límite superior al 95 %, incluso suponiendo preguntas independientes, es 6,1 % (48) y 11,7 % (24).
 - En la fase 2 las comparaciones entre celdas son descriptivas: diferencias de menos de unos 15 puntos no se distinguen. Un factor «importa» si al quitarlo la tasa baja a la mitad o menos y al menos 5 puntos.
 - No se podrá concluir: que las notas no fallen nunca; nada sobre notas reales; otro modelo o cliente; la escritura y el mantenimiento (hasta la fase 4); que Cortex u otra cosa lo hiciera mejor o peor.
@@ -135,7 +138,7 @@ Base **real** de la medida anterior: 4 347 642 tokens en 192 sesiones y 687 peti
 |---|---|---|---|---|---|
 | 0 | Generar y comprobar por código que toda pregunta se responde con las notas | 0 | 0 tokens (hecha) | 0 | Las pruebas pasan |
 | 1a | Calibrar coste y montaje: semilla 100, fuera del resultado, 2 estilos | 4 | 0,5 M | 1,5 M | La media por sesión no pasa de 200 000 (32 sesiones caben en el tope); si no, se rediseña |
-| 1 | Celda más dura, 8 mundos × 2 estilos | 32 | 3,8 M | 6,5 M | Alguna familia sale «falla» o «dudoso». **Si todas «no falla», se para aquí** («sin veredicto» no es «no falla») |
+| 1 | Celda más dura, 8 mundos × 2 estilos | 32 | 3,8 M | 6,5 M | Alguna familia sale «falla» o «dudoso»; si no, **se para aquí**. Solo se deja de invertir en las «no falla» («sin veredicto» no lo es) |
 | 1b | Solo los estilos con «dudoso», semillas 109-116 | ≤ 32 | ≤ 3,8 M | 6,5 M | Alguna acaba en «falla» |
 | 2 | Quitar un factor cada vez: 6 celdas, el estilo que falla, semillas 101-108 | 96 | 9 M | 14 M | Se sabe qué factor lo causa (o que ninguno solo) |
 | 3 | Arreglo barato en las notas, celda y familia que fallan, semillas nuevas | 16 por estilo | 2 M | 4 M | Sigue fallando: se escribe la spec de la sección 5 |
@@ -166,7 +169,7 @@ Base **real** de la medida anterior: 4 347 642 tokens en 192 sesiones y 687 peti
 node --experimental-strip-types research/prototypes/notas/generador.ts <carpeta nueva fuera del repositorio>
 ```
 
-Escribe las notas de las semillas 100 a 108 en los dos estilos y, fuera de la carpeta `notas/` que verá el asistente, preguntas y clave. SHA-256 de lo que leería la fase 1 (semillas 101 a 108, celda más dura, los dos estilos), que las pruebas comprueban:
+Escribe las notas de las semillas 100 a 108 en los dos estilos y, fuera de la carpeta `notas/` que verá el asistente, preguntas y clave. SHA-256 de lo que leería la fase 1 (semillas 101 a 108, celda más dura, los dos estilos; las de la fase 1b salen del mismo generador), que las pruebas comprueban:
 
 `61ec4c76248ff63798e3afdc1142c20b7b5c5fe160ad0c9a38d9dde66c3e5f23`
 

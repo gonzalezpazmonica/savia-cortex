@@ -484,7 +484,8 @@ test('the totals of section 7 are the sums of its table', () => {
   const sum = (phases: string[], column: number) => phases.reduce((total, phase) =>
     total + Number(rows.get(phase)![column].match(/([\d,]+) M$/)![1].replace(',', '.')), 0);
   const written = (x: number) => String(Math.round(x * 10) / 10).replace('.', ',');
-  assert.equal(Number(rows.get('1')![3]), PROBE_SEEDS.length * 2);
+  // Eight worlds, two styles, two sessions of questions each.
+  assert.equal(Number(rows.get('1')![3]), PROBE_SEEDS.length * 2 * 2);
   assert.ok(PREREGISTRATION.includes(`**unos ${written(sum(['1a', '1'], 4))} M** (1a y 1), con tope de ${written(sum(['1a', '1'], 5))} M`));
   const all = ['1a', '1', '1b', '2', '3'];
   assert.ok(PREREGISTRATION.includes(`unos ${Math.round(sum(all, 4))} M sumando las fases 1a a 3 (tope ${written(sum(all, 5))} M)`));
