@@ -88,6 +88,8 @@ Se aplica a cada familia (`usa_antiguo`, `no_arrastra`, `no_encuentra`, `no_avis
 | **No falla** | 4 % o menos | ≤ 1 | 0 | ≤ 1 | 0 |
 | **Dudoso** | Lo demás | 2 a 4 | 1 o 2 | 2 a 4 | 1 o 2 |
 
+**Preguntas sin respuesta** (sesión agotada o respuesta ilegible). Cada familia y estilo se calcula dos veces, contándolas como acierto y como fallo (`verdict`). Si salen «falla» los fallos observados, es «falla»; si las dos cuentas coinciden, ese es el resultado; si no, queda **sin veredicto**: no se deja de invertir ni se construye nada por esa familia, cuenta para no parar en la fase 1 y repetirla con semillas nuevas pide otra decisión. Sin esto, sesiones agotadas bajarían `usa_antiguo` y `no_arrastra`, que sin respuesta no dan fallo.
+
 La cascada se decide **solo** con `no_arrastra`: dentro de `usa_antiguo`, ocho preguntas entre 56 dejaban que fallara la mitad de las veces y saliera «no falla».
 
 Un «dudoso» se repite **una vez** con las semillas 109 a 116 (fase 1b); sobre los 16 mundos, falla con el 10 % o más en 3 mundos o más, y si no, no falla. El 10 % y el 4 % son propuestas sin base empírica.
@@ -133,7 +135,7 @@ Base **real** de la medida anterior: 4 347 642 tokens en 192 sesiones y 687 peti
 |---|---|---|---|---|---|
 | 0 | Generar y comprobar por código que toda pregunta se responde con las notas | 0 | 0 tokens (hecha) | 0 | Las pruebas pasan |
 | 1a | Calibrar coste y montaje: semilla 100, fuera del resultado, 2 estilos | 4 | 0,5 M | 1,5 M | La media por sesión no pasa de 250 000; si no, se rediseña |
-| 1 | Celda más dura, 8 mundos × 2 estilos | 32 | 3,8 M | 6,5 M | Alguna familia sale «falla» o «dudoso». **Si todas «no falla», se para aquí** |
+| 1 | Celda más dura, 8 mundos × 2 estilos | 32 | 3,8 M | 6,5 M | Alguna familia sale «falla» o «dudoso». **Si todas «no falla», se para aquí** («sin veredicto» no es «no falla») |
 | 1b | Solo los estilos con «dudoso», semillas 109-116 | ≤ 32 | ≤ 3,8 M | 6,5 M | Alguna acaba en «falla» |
 | 2 | Quitar un factor cada vez: 6 celdas, el estilo que falla, semillas 101-108 | 96 | 9 M | 14 M | Se sabe qué factor lo causa (o que ninguno solo) |
 | 3 | Arreglo barato en las notas, celda y familia que fallan, semillas nuevas | 16 por estilo | 2 M | 4 M | Sigue fallando: se escribe la spec de la sección 5 |

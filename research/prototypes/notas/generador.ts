@@ -341,6 +341,19 @@ export function score(key: Key, answer?: Answer): Failure[] {
   return out;
 }
 
+/** One question of a family: whether `score` gave that failure, and whether no readable answer came. */
+export type Outcome = {world: number; failed: boolean; missing: boolean};
+export type Verdict = 'falla' | 'dudoso' | 'no_falla' | 'sin_veredicto';
+
+/** Section 5 on the first eight worlds. An unanswered question is read both ways, as right and as failed. */
+export function verdict(outcomes: Outcome[]): Verdict {
+  const rule = (failed: Outcome[]) =>
+    failed.length * 10 >= outcomes.length && new Set(failed.map(one => one.world)).size >= 3 ? 'falla' :
+      failed.length * 25 <= outcomes.length ? 'no_falla' : 'dudoso';
+  const seen = rule(outcomes.filter(one => one.failed));
+  return seen === 'falla' || seen === rule(outcomes.filter(one => one.failed || one.missing)) ? seen : 'sin_veredicto';
+}
+
 export const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 /** Everything the first probe reads, in one hash. */
 export const probeHash = () => hash(PROBE_SEEDS.flatMap(seed =>
