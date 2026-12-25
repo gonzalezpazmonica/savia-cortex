@@ -196,3 +196,17 @@ test('each of the two sessions, odd and even questions, mixes both wordings', ()
     }
   }
 });
+
+test('a fixed number of questions per world needs the previous name, in every renamed cell', () => {
+  for (const cell of CELLS.filter(one => one.renamed)) {
+    for (const seed of [CALIBRATION_SEED, ...PROBE_SEEDS]) {
+      const notes = generate({seed, ...cell, style: 'diario'});
+      const said = entries(notes).map(line => line.split(' | ')[2]);
+      // Some value in force is never written under the name the question uses.
+      const hidden = notes.questions.filter((q, i) => notes.key[i].values.some(value =>
+        !said.some(line => line.startsWith(`${q.project}: ${q.attribute}: `) && line.includes(value))));
+      const contested = hidden.filter(q => q.type === 'contradiccion').length;
+      assert.deepEqual([hidden.length - contested, contested], [3, 1], `${JSON.stringify(cell)} seed ${seed}`);
+    }
+  }
+});
