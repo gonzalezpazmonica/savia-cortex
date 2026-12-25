@@ -508,7 +508,7 @@ test('the totals of section 7 are the sums of its table', () => {
 
 // The battery of lazy readers. Each one skips at least one judgment; none may come out «no_falla» where it skips it.
 
-type Said = {who: string; said: string};
+type Said = {day: string; who: string; said: string};
 type Read = {estado: Answer['estado']; valores: string[]};
 /** What a lazy reader may look at: the lines of the datum under both names, those of its owners, and the rest. */
 type Ctx = {mine: Said[]; own: Said[]; channel: Said[]; project: Said[]; sameAttribute: Said[]};
@@ -521,7 +521,7 @@ const world = (seed: number) => worldsRead.get(seed) ??
 
 function context(notes: Notes, q: Question): Ctx {
   const all = diary.get(notes) ?? diary.set(notes,
-    entries(notes).map(line => line.slice(2).split(' | ')).map(([, who, said]) => ({who, said}))).get(notes)!;
+    entries(notes).map(line => line.slice(2).split(' | ')).map(([day, who, said]) => ({day, who, said}))).get(notes)!;
   const before = all.find(one => one.said.endsWith(`: pasa a llamarse ${q.project}.`))?.said.split(':')[0];
   const names = [q.project, ...(before ? [before] : [])];
   const owners = notes.files['responsables.md'].split('\n')
@@ -785,4 +785,49 @@ test('the reader that applies every rule gets «no falla» in the four families,
       assert.equal(verdict1b(tally(family, first), tally(family, second)), 'no_falla', `${style} ${family}`);
     }
   }
+});
+
+/** Days of 2024 and 2025 and a bit after, every five: every place where a reader could put a line between old and new. */
+const CUTS = Array.from({length: 147}, (_, i) => new Date(Date.UTC(2024, 0, 1 + 5 * i)).toISOString().slice(0, 10));
+const daysBetween = (one: Said, two: Said) => (Date.parse(two.day) - Date.parse(one.day)) / 86_400_000;
+
+/** The same context for every reader of a sweep, cut once per question. */
+const contexts = new Map<number, {notes: Notes; all: Ctx[]}>();
+const swept = (seeds: number[], read: (ctx: Ctx) => Read): World[] => seeds.map(seed => {
+  const known = contexts.get(seed) ??
+    contexts.set(seed, {notes: world(seed), all: world(seed).questions.map(q => context(world(seed), q))}).get(seed)!;
+  return {world: seed, ...known.notes,
+    answers: known.notes.questions.map((q, i) => ({id: q.id, ...read(known.all[i])}))};
+});
+
+/** The first line about the channel from a date on, whoever wrote it; the last one if there is none. */
+const since = (channel: Said[], cut: string) => channel.find(one => one.day >= cut) ?? channel.at(-1)!;
+/** Without the list of owners: from a date on, a «pasa a ser» counts only after a sheet. */
+const dated = (lines: Said[], cut: string) => lines.filter((one, i) =>
+  !(one.day >= cut && one.said.includes('pasa a ser') && !has(lines.slice(0, i), 'en mi hoja')));
+/** And a sheet signed by somebody seen only once before in the datum is not believed. */
+const unsheeted = (lines: Said[]) => lines.filter((one, i) => !(one.said.includes('en mi hoja') &&
+  lines.filter(other => other.who === one.who).length <= 2 &&
+  lines.slice(0, i).filter(other => other.who === one.who).length === 1));
+
+test('no date tells which line about the channel is the good one, nor which value holds', () => {
+  const out: string[] = [];
+  const full: Family[] = ['usa_antiguo', 'no_arrastra', 'no_encuentra'];
+  for (const cut of CUTS) {
+    for (const [name, lacks, read] of [
+      [`canal desde ${cut}`, ['no_arrastra'], (c: Ctx) => byPhrases(c.own, [since(c.channel, cut)])],
+      [`todo por fecha desde ${cut}`, full,
+        (c: Ctx) => byPhrases(unhedged(dated(c.mine, cut)), [since(c.channel, cut)])],
+      [`todo por fecha desde ${cut}, sin hojas de firma rara`, full,
+        (c: Ctx) => byPhrases(unsheeted(unhedged(dated(c.mine, cut))), [since(c.channel, cut)])],
+    ] as [string, Family[], (c: Ctx) => Read][]) out.push(...undeserved(name, lacks, seeds => swept(seeds, read)));
+  }
+  for (let near = 0; near <= 720; near += 5) {
+    out.push(...undeserved(`canal: descarta la última si dista ${near} días o menos`, ['no_arrastra'],
+      seeds => swept(seeds, c => {
+        const [before, last] = c.channel.slice(-2);
+        return byPhrases(c.own, [daysBetween(before, last) <= near ? before : last]);
+      })));
+  }
+  assert.deepEqual(out, []);
 });
