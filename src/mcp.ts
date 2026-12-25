@@ -82,7 +82,7 @@ async function main() {
   // The proposal tools exist only when the launch names a proposal store (docs/contracts/mcp-v0-proposals.md).
   const proposing = argv.length === 4 && flag === '--proposals' && !!proposalsPath;
   if (!(argv.length === 2 && process.argv.length === 4 || proposing) || !scopePath || !databasePath) {
-    process.stderr.write('Usage: node --experimental-strip-types src/mcp.ts <scope.json> <database> [--proposals <proposal-store>]\n');
+    process.stderr.write('Usage: node --experimental-strip-types src/mcp.ts <scope.json> <database> [--proposals <proposal-store> [--form]]\n');
     process.exitCode = 2;
     return;
   }

@@ -5,10 +5,12 @@
 ## Launch
 
 ```text
-node --experimental-strip-types src/mcp.ts <scope.json> <database> [--proposals <proposal-store>]
+node --experimental-strip-types src/mcp.ts <scope.json> <database> [--proposals <proposal-store> [--form]]
 ```
 
 The proposal tools exist only when the launch names a proposal store with `--proposals`. Without it the server publishes the read tools alone, their names answer `UNKNOWN_TOOL`, and no file is created. No environment variable publishes them: `CORTEX_PROPOSALS_DB` is read by `restore` only.
+
+`--form`, last and only with `--proposals`, is off by default. With it the server asks the person through an MCP form and applies the answer, as [SC-008 annex A2](../specs/SC-008-A2-form-approval.md) (proposed) describes; it amends what this page says about accepting over MCP.
 
 The proposal store is a SQLite file of its own, created with mode 0600. The server refuses to start (`INVALID_INPUT`) when the path is the main database, a link or hard link to it or one of its side files, and (`UNAVAILABLE`) when the file is open to group or others. The main database is opened first, read-only, so a missing one creates nothing. `CORTEX_PROPOSAL_TTL_MS` sets the lifetime of new proposals (7 days by default). With `--proposals` the largest input frame grows from the read server's limit to 512 KiB, so that a text within bounds is not cut off by its JSON escaping.
 

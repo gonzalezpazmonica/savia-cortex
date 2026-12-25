@@ -7,7 +7,7 @@ import { warnBackup } from './backup_warning.ts';
 import { CortexError, WithdrawnBefore } from './errors.ts';
 import { isExpired, loadIdentity } from './identity.ts';
 import { ProposalStore } from './proposal_store.ts';
-import { describe, describeList, describeOutcome, explain, shellQuote } from './proposal_view.ts';
+import { commandLine, describe, describeList, describeOutcome, explain } from './proposal_view.ts';
 import { Store } from './store.ts';
 
 export const PROPOSALS_USAGE = `Usage: cortex proposals list <scope.json> <database> <proposal-store> [--all] [--json]
@@ -47,8 +47,8 @@ function parse(argv: string[]): Args | undefined {
 // The command the person can copy to decide, with the same files this one was given.
 function commandFor(args: Args, verb: Verb, extra: string[]): string {
   const cli = fileURLToPath(new URL('./cli.ts', import.meta.url));
-  return [process.execPath, '--disable-warning=ExperimentalWarning', '--experimental-strip-types', cli,
-    'proposals', verb, args.scopePath, args.database, args.proposalStore, ...extra].map(shellQuote).join(' ');
+  return commandLine([process.execPath, '--disable-warning=ExperimentalWarning', '--experimental-strip-types', cli,
+    'proposals', verb, args.scopePath, args.database, args.proposalStore, ...extra]);
 }
 
 // JSON.stringify leaves direction and invisible characters as they are; escaped, the value parses the same

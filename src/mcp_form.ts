@@ -6,7 +6,7 @@ import { execFile } from 'node:child_process';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { ElicitRequestFormParams, ElicitResult } from '@modelcontextprotocol/sdk/types.js';
-import { shellQuote } from './proposal_view.ts';
+import { commandLine } from './proposal_view.ts';
 import type { ProposalState, ProposalStatus } from './proposal_store.ts';
 
 /** What the server knows of its client: whether it can show a form, and how to ask it to. */
@@ -121,16 +121,27 @@ export function formApproval(options: FormOptions) {
 
   // The command the person can copy. `show` ends with the lines that say yes or no.
   const terminal = (id: string) => 'Para decidirlo, ejecuta esto en tu terminal; al final salen las líneas para decir ' +
-    `que sí o que no:\n  ${[process.execPath, ...FLAGS, CLI, 'proposals', 'show', ...files, id].map(shellQuote).join(' ')}`;
+    `que sí o que no:\n  ${commandLine([process.execPath, ...FLAGS, CLI, 'proposals', 'show', ...files, id])}`;
 
   const waiting = (id: string, why: string): Approval =>
     ({state: 'PENDING', message: `Pendiente: no se ha cambiado ningún recuerdo. ${why}\n${terminal(id)}`});
 
-  const ended = (status: ProposalStatus, revoke: boolean, watermark?: unknown): Approval => {
+  // Decided while the form was open, and not as the form says: the decision is not the form answer's.
+  const elsewhere = (status: ProposalStatus): Approval => ({
+    state: status.state, ...(status.record_id ? {record_id: status.record_id} : {}),
+    message: `Se decidió fuera del formulario mientras estaba abierto (${status.state}); el formulario no ha cambiado nada.`,
+  });
+
+  // `yes` is what the form answered; `done` is what the command said.
+  const ended = (status: ProposalStatus, revoke: boolean, yes: boolean, done: Record<string, any>): Approval => {
+    if (status.state === (yes ? 'REJECTED' : 'ACCEPTED')) return elsewhere(status);
     if (status.state === 'ACCEPTED') {
+      const code = typeof done.watermark === 'string' ?
+        ` Guarda este código, hace falta para restaurar una copia: ${done.watermark}` :
+        typeof done.watermark_problem === 'string' ?
+          ` No se ha podido calcular el código para restaurar copias: ${done.watermark_problem}.` : '';
       return {state: 'ACCEPTED', record_id: status.record_id!, message: revoke ?
-        'La persona ha dicho que sí en el formulario: el recuerdo queda retirado.' +
-          (typeof watermark === 'string' ? ` Guarda este código, hace falta para restaurar una copia: ${watermark}` : '') :
+        `La persona ha dicho que sí en el formulario: el recuerdo queda retirado.${code}` :
         'La persona ha dicho que sí en el formulario: la nota queda guardada.'};
     }
     const messages = {
@@ -167,13 +178,14 @@ export function formApproval(options: FormOptions) {
       // Only an explicit, submitted choice between the two words decides.
       const decision = reply.action === 'accept' ? reply.content?.decision : undefined;
       if (request.signal?.aborted || (decision !== yes && decision !== no)) {
-        return waiting(id, 'El formulario se cerró sin elegir.');
+        const now = options.status(id);
+        return now.state === 'PENDING' ? waiting(id, 'El formulario se cerró sin elegir.') : elsewhere(now);
       }
       // The hash is the one of what was shown: `accept` refuses any other content.
       const done = decision === yes ? await cli('accept', id, ['--hash', shown.payload_hash]) : await cli('reject', id);
       const after = options.status(id);
       if (after.state === 'PENDING') return waiting(id, 'La respuesta no se ha podido aplicar.');
-      return ended(after, shown.operation === 'revoke', done.watermark);
+      return ended(after, shown.operation === 'revoke', decision === yes, done);
     } finally {
       open.delete(id);
     }

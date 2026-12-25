@@ -13,6 +13,9 @@ umask 077
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 demo=$(mktemp -d "${TMPDIR:-/tmp}/cortex-demo.XXXXXX")
+demo=$(cd "$demo" && pwd -P)
+# The withdrawal key and the mirror of the ledger go in there too, not where a real memory keeps them.
+export CORTEX_STATE_DIR="$demo/state"
 bash "$root/scripts/install_local.sh" --home "$demo/home" --principal demo --namespace demo --proposals >/dev/null
 
 # One invented memory to withdraw.
@@ -26,6 +29,7 @@ node -e '
   const [from, to] = process.argv.slice(1);
   const server = JSON.parse(fs.readFileSync(from, "utf8")).mcpServers["savia-cortex"];
   server.args.push("--form");
+  server.env = {CORTEX_STATE_DIR: process.env.CORTEX_STATE_DIR};
   fs.writeFileSync(to, JSON.stringify({mcpServers: {"cortex-demo": server}}, null, 2) + "\n", {mode: 0o600});
 ' "$demo/home/mcp.json" "$demo/mcp.json"
 

@@ -48,7 +48,7 @@ A third one, recording the yes in the proposal store for a later command to appl
 
 Also:
 
-- The terminal command in `approval.message` carries local file paths, which the assistant, and so its model provider, gets to read.
+- The terminal command in `approval.message` carries local file paths (also the state directory, when `CORTEX_STATE_DIR` is set), which the assistant, and so its model provider, gets to read.
 - An assistant can ask again about a pending proposal by repeating the call, and can make many proposals. There is one open form per proposal, and no other limit than the pending quota.
 - In a session without a dialog (`claude -p`, 2.1.354, tried with the scripted model) no form is answered and the proposal stays pending.
 

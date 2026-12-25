@@ -217,7 +217,7 @@ test('a wrong command line prints usage on stderr, nothing on stdout, and exits 
     const {code, signal, stdout, stderr} = await launch(t, args);
     assert.deepEqual({code, signal}, {code: 2, signal: null}, label);
     assert.equal(stdout, '', `${label}: stdout is reserved for protocol messages`);
-    assert.match(stderr, /^Usage: node --experimental-strip-types src\/mcp\.ts <scope\.json> <database> \[--proposals <proposal-store>\]$/m, label);
+    assert.match(stderr, /^Usage: node --experimental-strip-types src\/mcp\.ts <scope\.json> <database> \[--proposals <proposal-store> \[--form\]\]$/m, label);
     assert.deepEqual(diagnostics(stderr), [], label);
   }
 });

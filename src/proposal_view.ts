@@ -21,6 +21,13 @@ export function shellQuote(value: string): string {
   return /^[A-Za-z0-9_\/.:=-]+$/.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`;
 }
 
+// A command for the person to paste. Their shell may not have the state directory of this process, where the
+// withdrawal key and the mirror of the ledger are: the line carries it.
+export function commandLine(args: string[]): string {
+  const dir = process.env.CORTEX_STATE_DIR;
+  return (dir ? `CORTEX_STATE_DIR=${shellQuote(dir)} ` : '') + args.map(shellQuote).join(' ');
+}
+
 const STATES = {
   PENDING: 'pendiente de tu decisión', ACCEPTED: 'aceptada', REJECTED: 'rechazada',
   EXPIRED: 'caducada', FAILED: 'no se pudo aplicar',
