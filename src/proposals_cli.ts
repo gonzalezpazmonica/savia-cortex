@@ -4,27 +4,28 @@
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { warnBackup } from './backup_warning.ts';
-import { CortexError, WithdrawnBefore } from './errors.ts';
+import { CortexError, SimilarExists, WithdrawnBefore } from './errors.ts';
 import { isExpired, loadIdentity } from './identity.ts';
 import { ProposalStore } from './proposal_store.ts';
-import { describe, describeList, describeOutcome, explain, shellQuote } from './proposal_view.ts';
+import { describe, describeHistory, describeList, describeOutcome, explain, shellQuote, type Same } from './proposal_view.ts';
 import { Store } from './store.ts';
 
 export const PROPOSALS_USAGE = `Usage: cortex proposals list <scope.json> <database> <proposal-store> [--all] [--json]
        cortex proposals show <scope.json> <database> <proposal-store> <id> [--json]
        cortex proposals accept <scope.json> <database> <proposal-store> <id> --hash <payload_hash> [--json]
-                               [--despite-withdrawal <record_id>]... [--skip-withdrawal-check]
+                               [--despite-withdrawal <record_id>]... [--skip-withdrawal-check] [--keep-both]
        cortex proposals reject <scope.json> <database> <proposal-store> <id> [--json]
+       cortex proposals history <scope.json> <database> <proposal-store> [<record_id>] [--json]
 `;
 
-const VERBS = ['list', 'show', 'accept', 'reject'] as const;
+const VERBS = ['list', 'show', 'accept', 'reject', 'history'] as const;
 type Verb = typeof VERBS[number];
 type Args = {verb: Verb; scopePath: string; database: string; proposalStore: string; id: string; hash: string; json: boolean; all: boolean;
-  despite: string[]; skip: boolean};
+  despite: string[]; skip: boolean; keepBoth: boolean};
 
 function parse(argv: string[]): Args | undefined {
   const positional: string[] = [];
-  let json = false, all = false, hash: string | undefined, skip = false;
+  let json = false, all = false, hash: string | undefined, skip = false, keepBoth = false;
   const despite: string[] = [];
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
@@ -33,15 +34,17 @@ function parse(argv: string[]): Args | undefined {
     else if (arg === '--hash' && hash === undefined && i + 1 < argv.length) hash = argv[++i];
     else if (arg === '--despite-withdrawal' && i + 1 < argv.length) despite.push(argv[++i]);
     else if (arg === '--skip-withdrawal-check' && !skip) skip = true;
+    else if (arg === '--keep-both' && !keepBoth) keepBoth = true;
     else if (arg.startsWith('--')) return undefined;
     else positional.push(arg);
   }
   const verb = VERBS.find(value => value === positional[0]);
-  if (!verb || positional.length !== (verb === 'list' ? 4 : 5) || positional.some(value => !value) ||
+  const counts = verb === 'list' ? [4] : verb === 'history' ? [4, 5] : [5];
+  if (!verb || !counts.includes(positional.length) || positional.some(value => !value) ||
       (hash !== undefined) !== (verb === 'accept') || (all && verb !== 'list') ||
-      ((despite.length > 0 || skip) && verb !== 'accept')) return undefined;
+      ((despite.length > 0 || skip || keepBoth) && verb !== 'accept')) return undefined;
   const [, scopePath, database, proposalStore, id = ''] = positional;
-  return {verb, scopePath, database, proposalStore, id, hash: hash ?? '', json, all, despite, skip};
+  return {verb, scopePath, database, proposalStore, id, hash: hash ?? '', json, all, despite, skip, keepBoth};
 }
 
 // The command the person can copy to decide, with the same files this one was given.
@@ -119,19 +122,37 @@ function run(args: Args): number {
         // SC-014 rule 5: the person is told before deciding. A key problem does not hide the proposal.
         let withdrawn: ReturnType<Store['withdrawnBefore']> = [];
         let problem: string | undefined;
-        const text = view.operation === 'observe' ? view.payload?.text : undefined;
+        const text = view.operation === 'revoke' ? undefined : view.payload?.text;
+        // The note being corrected is not a duplicate of its own replacement.
+        const same: Same = {identical: [], similar: []};
         if (typeof text === 'string') {
+          const except = view.operation === 'correct' ? String(view.payload!.record_id) : undefined;
+          const found = main.sameText(view.namespace, text, except);
+          same.identical = found.identical;
+          same.similar = found.similar.map(record_id => ({record_id,
+            text: String((main.execute(scope, 'get', {record_id}) as {text: string}).text)}));
+        }
+        // A text that is already kept is not stored again, so there is nothing to ask about it.
+        if (typeof text === 'string' && same.identical.length === 0) {
           try { withdrawn = main.withdrawnBefore(view.namespace, text); } catch (error) {
             if (!(error instanceof CortexError && error.detail?.startsWith('WITHDRAWAL_'))) throw error;
             problem = error.detail;
           }
         }
-        const described = describe(view, target, withdrawn, problem);
-        const answer = withdrawn.flatMap(entry => ['--despite-withdrawal', entry.record_id]);
+        const described = describe(view, target, withdrawn, problem, same);
+        const answer = [...withdrawn.flatMap(entry => ['--despite-withdrawal', entry.record_id]),
+          ...(same.identical.length === 0 && same.similar.length > 0 ? ['--keep-both'] : [])];
         print({proposal: described.data}, () => described.text({
           accept: commandFor(args, 'accept', [view.proposal_id, '--hash', view.payload_hash, ...answer]),
           reject: commandFor(args, 'reject', [view.proposal_id]),
         }, process.stdout.columns));
+        return 0;
+      }
+      if (args.verb === 'history') {
+        const found = main.supersessions(scope.namespace, args.id || undefined).map(row => ({...row,
+          text: (main.execute(scope, 'get', {record_id: row.new_id}) as {text: string | null}).text}));
+        // The text is on the screen for a person only; a program asks for it by identifier.
+        print({supersessions: found.map(({text, ...row}) => row)}, () => describeHistory(found, process.stdout.columns));
         return 0;
       }
       if (args.verb === 'reject') {
@@ -141,10 +162,11 @@ function run(args: Args): number {
         return 0;
       }
       const outcome = proposals.accept(args.id, args.hash, scope,
-        {main, identityExpired: () => isExpired(identity), despite: args.despite});
+        {main, identityExpired: () => isExpired(identity), despite: args.despite, keepBoth: args.keepBoth});
       let watermark: string | undefined;
       let watermarkProblem: string | undefined;
-      if (outcome.applied && outcome.proposal.operation === 'revoke') {
+      // A correction retires a note too.
+      if (outcome.applied && outcome.proposal.operation !== 'observe') {
         // The change stands either way; what may fail is only the code the operator has to keep.
         try { watermark = main.watermark(scope.namespace); } catch (error) {
           watermarkProblem = error instanceof CortexError ? error.detail ?? error.code : 'UNAVAILABLE';
@@ -155,11 +177,11 @@ function run(args: Args): number {
       print({
         outcome: accepted ? 'accepted' : 'not_accepted', proposal_id: outcome.proposal.proposal_id, state: outcome.state,
         operation: outcome.proposal.operation, already_decided: outcome.repeated, error: outcome.failure_code,
-        applied: outcome.applied, ...(watermark === undefined ? {} : {watermark}),
+        applied: outcome.applied, ...(outcome.alreadySaved ? {already_saved: true} : {}), ...(watermark === undefined ? {} : {watermark}),
         ...(watermarkProblem === undefined ? {} : {watermark_problem: watermarkProblem}),
       }, () => describeOutcome(outcome, watermark, watermarkProblem));
       // Only an accepted note takes room in a backup, as with observe; a withdrawal saves no record.
-      if (accepted && outcome.proposal.operation === 'observe') warnBackup(main, scope);
+      if (accepted && outcome.proposal.operation !== 'revoke' && !outcome.alreadySaved) warnBackup(main, scope);
       return accepted ? 0 : 1;
     } finally {
       for (const warning of main.warnings) process.stderr.write(JSON.stringify(warning) + '\n');
@@ -184,7 +206,7 @@ export function runProposals(argv: string[]) {
     const code = error instanceof CortexError ? error.code :
       error instanceof SyntaxError || error instanceof TypeError ? 'INVALID_INPUT' : 'UNAVAILABLE';
     const detail = error instanceof CortexError ? error.detail : undefined;
-    const ids = error instanceof WithdrawnBefore ? {record_ids: error.recordIds} : {};
+    const ids = error instanceof WithdrawnBefore || error instanceof SimilarExists ? {record_ids: error.recordIds} : {};
     process.stderr.write(JSON.stringify({error: code, ...(detail === undefined ? {} : {detail}), ...ids}) + '\n');
     if (!args.json) process.stderr.write(explain(code, detail) + '\n');
     process.exitCode = 1;

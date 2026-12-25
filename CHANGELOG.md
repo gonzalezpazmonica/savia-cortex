@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A note can be corrected with one decision, and the same text is not kept twice ([SC-008 annex A2](docs/specs/SC-008-A2-correction-and-duplicates.md), proposed). A `correct` proposal names a note, its version, the new text and why; accepting it retires the old one and saves the new one in one transaction. `proposals show` puts both texts one after the other with the words that change, and `proposals history` says what replaced what. Accepting a text that is already kept creates no note and names the one that holds it; one that differs only in spaces, capitals or accents needs `--keep-both`. The proposal store is migrated to version 2 on its first open. No MCP tool creates a correction yet. Tests written failing first.
 - A write that failed after SQLite had already undone the transaction (a full disk) reported `cannot rollback - no transaction is active` instead of the cause. It reports the cause now. Test written failing first.
 - Measurement harnesses, test written failing first: a session that reported tokens and no money was counted as 0 USD; it is now charged the most a session may cost. In the trusted-memory measurement the cost did arrive, so no figure changes.
 - Trusted-memory measurement, after review: it now has its [receipt](docs/contracts/receipts/trust-memory-measurement.md) of grant and execution. The caps of the three permits used added up to more than what was approved (16 million tokens against 15, 27 USD against 25); the consumption stayed far below (4.35 million tokens, 7.42 USD). No figure or verdict changes.

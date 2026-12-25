@@ -4,13 +4,13 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import * as claims from './claims.ts';
 import * as fts from './fts.ts';
-import { createKeyring, keyedHash, MARK, markOf, readKeyring, stateDir } from './marks.ts';
+import { createKeyring, keyedHash, MARK, markOf, normalise, readKeyring, stateDir } from './marks.ts';
 import * as relevance from './relevance.ts';
-import { CortexError, WithdrawnBefore } from './errors.ts';
+import { CortexError, SimilarExists, WithdrawnBefore } from './errors.ts';
 import { acquireRestoreLock, READ_RESTORE_WAIT_MS, RESTORE_WAIT_MS, type RestoreLock, waitForRestore } from './restore_lock.ts';
 import { fts5Problem } from './runtime.ts';
 
-export { CortexError, WithdrawnBefore };
+export { CortexError, SimilarExists, WithdrawnBefore };
 import type { Budget } from './mcp_budget.ts';
 
 // Says which write is putting lines into the ledgers and how long they were before it (SC-014 rule 8).
@@ -30,7 +30,11 @@ type RecordRow = {
   id: string; version: number; source_ref: string; observed_at: string;
   recorded_at: string; text: string | null; withdrawn_at: string | null;
 };
-type Receipt = { record_id: string; version: number; receipt: string };
+// `existing`: the text was already kept, so no note was created and `record_id` is the one that holds it.
+type Receipt = { record_id: string; version: number; receipt: string; existing?: true };
+// SC-008 annex A2: which note replaced which, and why. It never holds the text of either.
+export type Supersession = {old_id: string; new_id: string; reason: string | null; recorded_at: string};
+export type SameText = {identical: string[]; similar: string[]};
 // One line of the withdrawal ledger. `mark` (SC-014) recognises the erased text; older lines have none.
 type Entry = {namespace: string; id: string; mark?: string};
 export type StoreWarning = {warning: string; detail?: string; record_ids?: string[]};
@@ -135,6 +139,10 @@ export function scopeFrom(value: unknown): Scope {
   const config = object(value);
   return {principal: bounded(config.principal, 128), namespace: bounded(config.namespace, 128)};
 }
+
+// Two texts are the same note when they differ only in how the characters are encoded; they are similar when
+// they differ only in spaces, capitals or accents. The tilde of «ñ» is a letter and is kept.
+export const loose = (text: string) => normalise(text).normalize('NFD').replace(/(?<!n)\u0303|(?!\u0303)\p{M}/gu, '').normalize('NFC');
 
 // How a record is shown to any reader: a row the visibility rule hides (claims.hiddenRow, selected as
 // `hidden`) is shown as withdrawn, without its text, whether or not the withdrawal has been settled.
@@ -431,6 +439,11 @@ export class Store {
         state TEXT NOT NULL CHECK (state IN ('REJECTED','FAILED')), failure_code TEXT, recorded_at TEXT NOT NULL,
         PRIMARY KEY(principal, namespace, proposal_id)
       ) STRICT;
+      -- SC-008 annex A2: each note that a correction replaced. Not exported: a restore starts it empty.
+      CREATE TABLE IF NOT EXISTS supersessions (
+        namespace TEXT NOT NULL, old_id TEXT NOT NULL, new_id TEXT NOT NULL, reason TEXT, recorded_at TEXT NOT NULL,
+        PRIMARY KEY(namespace, old_id)
+      ) STRICT;
       CREATE TABLE IF NOT EXISTS cortex_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;
       -- SC-014: every express answer to "this text was withdrawn", and every check skipped by name.
       CREATE TABLE IF NOT EXISTS withdrawal_overrides (
@@ -534,16 +547,81 @@ export class Store {
   }
 
   // Applies an accepted proposal once. `check` runs inside the write transaction, before the change and only
-  // when it has not been applied yet: what it throws leaves the database as it was.
+  // when it has not been applied yet: what it throws leaves the database as it was. `keepBoth` is the person's
+  // answer to "there is a note that differs only in spaces, capitals or accents".
   acceptProposal(scope: Scope, proposalId: string, payload: Record<string, unknown>, check: (mark: string | undefined) => void,
-                 despite: string[] = []) {
+                 despite: string[] = [], keepBoth = false) {
     const provenance = object(payload.provenance);
-    const change = payload.operation === 'observe' ?
-      this.observeItem(scope, observeFields({...provenance, text: payload.text, idempotency_key: proposalId,
-        ...(despite.length > 0 ? {despite_withdrawal: despite} : {})}), 'accept')[4] :
+    // A note that already holds this very text is pointed to, and no other one is created.
+    const save = (): Receipt => {
+      const item = observeFields({...provenance, text: payload.text, idempotency_key: proposalId,
+        ...(despite.length > 0 ? {despite_withdrawal: despite} : {})});
+      const {identical, similar} = this.sameText(scope.namespace, item.text);
+      if (identical.length > 0) return {record_id: identical[0], version: 1, receipt: randomUUID(), existing: true};
+      if (similar.length > 0 && !keepBoth) {
+        throw new SimilarExists(similar, 'a note differs from this text only in spaces, capitals or accents. Nothing ' +
+          'was written. To keep both, repeat the command adding --keep-both');
+      }
+      return this.observeItem(scope, item, 'accept')[4]();
+    };
+    const change = payload.operation === 'observe' ? save :
+      payload.operation === 'correct' ? () => this.correct(scope, proposalId, payload, save) :
       this.revokeItem(scope, revokeFields({...payload, idempotency_key: proposalId}),
         () => this.settleDerived(scope.namespace))[4];
     return this.write(scope, 'accept', proposalId, payload, () => { check(this.restoreMark()); return change(); });
+  }
+
+  // SC-008 annex A2: retires one note and saves its replacement, inside the caller's transaction, so that
+  // both happen or neither does. The reason is not called `reason` in the payload on purpose: a version that
+  // does not know corrections reads every unknown proposal as a withdrawal, and refuses one without it.
+  private correct(scope: Scope, proposalId: string, payload: Record<string, unknown>, save: () => Receipt): Receipt {
+    const namespace = scope.namespace;
+    const {record_id: id, expected_version: version, reason} = revokeFields(
+      {...payload, reason: payload.change_reason, idempotency_key: proposalId});
+    const text = bounded(payload.text, 65536);
+    const current = this.db.prepare('SELECT rowid, version, text FROM records WHERE namespace=? AND id=?').get(namespace, id);
+    if (!current) throw new CortexError('NOT_FOUND');
+    if (current.version !== version) throw new CortexError('STALE_VERSION');
+    if (version !== 1) throw new CortexError('ALREADY_REVOKED');
+    const old = String(current.text);
+    if (old.normalize('NFC') === text.normalize('NFC')) throw new CortexError('SAME_TEXT');
+    // Where the new text has the mark of the old one (capitals, spaces), a mark would withdraw the new note too.
+    this.withdrawRecord(namespace, id, current.rowid as number, normalise(old) !== normalise(text));
+    this.settleDerived(namespace);
+    const receipt = save();
+    const kept = loose(reason).includes(loose(old)) ? null : reason;
+    this.db.prepare('INSERT INTO supersessions VALUES(?,?,?,?,?)')
+      .run(namespace, id, receipt.record_id, kept, new Date().toISOString());
+    return receipt;
+  }
+
+  // The notes a reader is served that hold this text, oldest first. Reads only.
+  sameText(namespace: string, text: string, except?: string): SameText {
+    const rule = claims.hiddenRow(this.db, this.hiddenByLedger(namespace));
+    const exact = text.normalize('NFC');
+    const near = loose(text);
+    const found: SameText = {identical: [], similar: []};
+    for (const row of this.db.prepare(`SELECT id, text FROM records WHERE namespace=? AND version=1 AND text IS NOT NULL
+      AND NOT ${rule.sql} ORDER BY recorded_at, id`).iterate(namespace, ...rule.bind(namespace))) {
+      if (row.id === except) continue;
+      if (String(row.text).normalize('NFC') === exact) found.identical.push(String(row.id));
+      else if (loose(String(row.text)) === near) found.similar.push(String(row.id));
+    }
+    return found;
+  }
+
+  // What replaced what, oldest first; with `id`, only the chain of corrections that note belongs to.
+  supersessions(namespace: string, id?: string): Supersession[] {
+    if (!this.db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='supersessions'").get()) return [];
+    const all = this.db.prepare('SELECT old_id, new_id, reason, recorded_at FROM supersessions WHERE namespace=? ORDER BY rowid')
+      .all(namespace).map(row => ({...row})) as Supersession[];
+    if (id === undefined) return all;
+    const chain = new Set([id]);
+    for (let size = 0; size !== chain.size;) {
+      size = chain.size;
+      for (const {old_id, new_id} of all) if (chain.has(old_id) || chain.has(new_id)) chain.add(old_id).add(new_id);
+    }
+    return all.filter(row => chain.has(row.old_id));
   }
 
   // The watermark in force, for a reply that repeats a revocation.
@@ -1205,14 +1283,26 @@ export class Store {
   }
 
   // SC-006 revocation: the text is erased and unindexed in the caller's transaction.
-  private withdrawRecord(namespace: string, id: string, rowid: number) {
-    const entry = this.entry(namespace, id);
+  private withdrawRecord(namespace: string, id: string, rowid: number, marked = true) {
+    const entry = marked ? this.entry(namespace, id) : {namespace, id};
+    this.forgetInReasons(namespace, id);
     fts.unindexRecord(this.db, fts.ensureIndex(this.db, namespace), rowid);
     this.db.prepare(`
       UPDATE records SET version=2, text=NULL, withdrawn_at=? WHERE namespace=? AND id=?
     `).run(new Date().toISOString(), namespace, id);
     this.pendingWithdrawn.push(entry);
     this.erased.push({namespace, id});
+  }
+
+  // No reason of a correction keeps a copy of a text that is being withdrawn.
+  private forgetInReasons(namespace: string, id: string) {
+    const reasons = this.db.prepare('SELECT old_id, reason FROM supersessions WHERE namespace=? AND reason IS NOT NULL').all(namespace);
+    if (reasons.length === 0) return;
+    const text = this.db.prepare('SELECT text FROM records WHERE namespace=? AND id=?').get(namespace, id)?.text;
+    if (typeof text !== 'string') return;
+    const gone = loose(text);
+    const forget = this.db.prepare('UPDATE supersessions SET reason=NULL WHERE namespace=? AND old_id=?');
+    for (const row of reasons) if (loose(String(row.reason)).includes(gone)) forget.run(namespace, String(row.old_id));
   }
 
   // Rule 5 at recomputation: whatever still derives from a withdrawn source, past the bound of the
