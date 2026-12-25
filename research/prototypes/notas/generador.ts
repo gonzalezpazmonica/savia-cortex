@@ -229,6 +229,27 @@ export function generate(config: Config): Notes {
   }
   const today = (project: string) => renames.get(project)?.name ?? project;
   if (log.length > entries) throw new Error(`entries must be at least ${log.length}`);
+  // Whole chains in the filler too, as many retired as standing, so that a dependency does not give a question away.
+  const channel = bare(ATTRIBUTES[0][0]);
+  const others = shuffle(projects.filter(project => !asked.includes(project)), filler);
+  const wanted = Math.ceil((entries - log.length) / 60);
+  for (let i = 0; i < wanted && i < others.length && log.length + 3 <= entries; i++) {
+    const project = others[i];
+    const attribute = bare(pick(ATTRIBUTES.slice(1), filler)[0]);
+    const [boss] = owners.get(project)!;
+    const root = value(fillerWord, filler);
+    const made = value(fillerWord, filler);
+    const retired = i % 2 === 0;
+    say(Math.floor(filler() * 300), boss, project, channel, `${channel}: es ${root}.`, root);
+    say(Math.floor(filler() * 300), boss, project, attribute,
+      `${attribute}: es ${made}. Existe solo mientras haya ${channel}.`, made);
+    if (retired) {
+      const fallen = 610 + Math.floor(filler() * 100);
+      say(fallen, boss, project, channel, `${channel}: ${root} queda retirado, sin sustituto.`, 'RETIRADO');
+      now.set(`${project}|${attribute}`, {day: fallen, shown: 'RETIRADO'});
+    }
+    reserved.add(`${project}|${channel}`).add(`${project}|${attribute}`);
+  }
   const pairs = new Map<string, {day: number; value?: string; open?: boolean}>();
   while (log.length < entries) {
     const project = pick(projects, filler);
