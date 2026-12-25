@@ -150,6 +150,7 @@ Base **real** de la medida anterior: 4 347 642 tokens en 192 sesiones y 687 peti
 ## 8. Amenazas a la validez
 
 - **Los datos inventados son casi seguro más fáciles que los reales.** Una línea por hecho, con fecha, firma y proyecto; cambios dichos con la fórmula exacta; normas escritas; valores sin ambigüedad. Las notas reales tienen prosa, pronombres, cambios implícitos, cosas sin fecha y normas que nadie escribió. Por eso el resultado es asimétrico: un «falla» aquí pesa más que un «no falla».
+- Con una sola persona (el factor «varias personas» quitado), los dos valores de una contradicción son de la misma: las normas los dan por sin resolver, pero leer el último como corrección es defendible. Con cuatro, siempre son de dos distintas.
 - Las preguntas nombran el proyecto y piden un solo dato, y piden un `estado` que ya invita a pensar en retiradas y contradicciones.
 - El relleno repite las mismas fórmulas para que ninguna delate una trampa, pero sus pares tienen menos versiones que los preguntados.
 - Siete preguntas comparten sesión: lo leído para una ayuda a otra.
@@ -165,7 +166,7 @@ node --experimental-strip-types research/prototypes/notas/generador.ts <carpeta 
 
 Escribe las notas de las semillas 100 a 108 en los dos estilos y, fuera de la carpeta `notas/` que verá el asistente, preguntas y clave. SHA-256 de lo que leería la fase 1 (semillas 101 a 108, celda más dura, los dos estilos), que las pruebas comprueban:
 
-`78dbc3945a67084f00438bfa83fa8a1b6c01d4c0d62d1acf1d032f4c75b0f753`
+`e3dc14383d6e67383885479281f75b85753f1f5d4ca7be37e4308b2111aaa82f`
 
 **Falta y necesita su permiso:** el arnés que llama al modelo (se puede partir del de [confianza](../../research/prototypes/confianza/arnes.ts): permiso, topes, cuenta de sesiones y aislamiento), que debe fijar modelo y versión del cliente, desactivar memoria automática e instrucciones de la máquina, y parar si las herramientas no son exactamente `Read`, `Grep` y `Glob`. La convención de cada arreglo de la fase 3 se escribe y congela antes de ejecutarla.
 

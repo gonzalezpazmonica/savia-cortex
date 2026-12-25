@@ -196,7 +196,9 @@ export function generate(config: Config): Notes {
     }
     if (type === 'contradiccion') {
       const second = value(word);
-      const who = owners.get(project)!.at(-1)!;
+      // Someone else who answers for it, when there is one: the same person twice would read as a correction.
+      const before = log.at(-1)!.who;
+      const who = owners.get(project)!.find(person => person !== before) ?? before;
       say(late(), who, project, attribute, `${attribute}: en mi hoja figura ${second}.`,
         `SIN RESOLVER: ${current} / ${second}`);
       return answer('contradiccion', [current, second], stale);
@@ -250,7 +252,7 @@ export function generate(config: Config): Notes {
     }
     reserved.add(`${project}|${channel}`).add(`${project}|${attribute}`);
   }
-  const pairs = new Map<string, {day: number; value?: string; open?: boolean}>();
+  const pairs = new Map<string, {day: number; value?: string; by?: string; open?: boolean}>();
   while (log.length < entries) {
     const project = pick(projects, filler);
     const attribute = bare(pick(ATTRIBUTES, filler)[0]);
@@ -270,13 +272,14 @@ export function generate(config: Config): Notes {
         outsider ? `${attribute}: creo que es ${made}.` : `${attribute}: un tercero dice que es ${made}, sin confirmar.`);
       pairs.set(pair, {...had!, day});
     } else if (turn < 0.22) {
-      say(day, who, project, attribute, `${attribute}: en mi hoja figura ${made}.`,
+      const second = owners.get(project)!.find(person => person !== had!.by) ?? who;
+      say(day, second, project, attribute, `${attribute}: en mi hoja figura ${made}.`,
         `SIN RESOLVER: ${had!.value} / ${made}`);
       pairs.set(pair, {day, open: true});
     } else {
       say(day, who, project, attribute,
         had?.value ? `${attribute}: pasa a ser ${made} (antes ${had.value}).` : `${attribute}: es ${made}.`, made);
-      pairs.set(pair, {day, value: made});
+      pairs.set(pair, {day, value: made, by: who});
     }
   }
 
