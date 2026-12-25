@@ -116,6 +116,8 @@ type Project = {name: string; turn: number; cards: number; used: Set<string>};
 const size = ({type, variant}: Card, versions: number) => type === 'vigente' || type === 'inexistente' ? 1 :
   type === 'cambiado' ? versions + 2 : type === 'repuesto' || type === 'zanjado' && variant === 0 ? versions + 4 :
   versions + 3;
+/** Every dated line of a datum falls between the first day of the notes and this one. */
+const END = 710;
 /** A channel and what hangs from it. */
 const chainSize = (versions: number) => versions + 4;
 
@@ -139,8 +141,6 @@ export function generate(config: Config): Notes {
     log.push({day, who, project, attribute, text});
     if (shown !== undefined) now.set(`${project}|${attribute}`, {day, shown});
   };
-  const late = (next: Next) => 610 + Math.floor(next() * 50);
-  const later = (next: Next) => 660 + Math.floor(next() * 50);
 
   /** Writes data with one source of chance. The asked ones and the filler go through the same code with the same
    * chances, so that neither their lines, dates, signatures nor lengths tell them apart. */
@@ -153,7 +153,23 @@ export function generate(config: Config): Notes {
     };
     const fresh = () => value(syllables, next);
     const owner = (at: Project) => pick(owners.get(at.name)!, next);
-    const afterTurn = (at: Project) => at.turn + 1 + Math.floor(next() * (599 - at.turn));
+    const between = (from: number, to: number) => from + Math.floor(next() * (to - from));
+    const distinct = (count: number, from: number, to: number) => {
+      const days = new Set<number>();
+      while (days.size < count) days.add(between(from, to));
+      return [...days].sort((a, b) => a - b);
+    };
+    /** The days of the `count` lines of one datum, in order, drawn alike whatever each line says: data with as many
+     * lines have dates of the same kind, so no date tells which word is the last good one. The third line from the end,
+     * or the first, is after the change of name, so what is in force can be found under today's. `older`: instead, that
+     * many lines are before the change and the rest after it. */
+    const dates = (at: Project, count: number, older?: number): number[] => {
+      if (older !== undefined) return [...distinct(older, 0, at.turn), ...distinct(count - older, at.turn + 1, END)];
+      for (;;) {
+        const days = distinct(count, 0, END);
+        if (days[Math.max(0, count - 3)] > at.turn) return days;
+      }
+    };
 
     /** Somebody who does not answer for the project; nobody when there is one person. */
     const stranger = (at: Project): string | undefined => {
@@ -166,32 +182,30 @@ export function generate(config: Config): Notes {
       say(day, who ?? owner(at), at.name, attribute,
         who ? `${attribute}: ${phrase}.` : `${attribute}: un tercero dice que es ${told}, sin confirmar.`);
 
-    /** One first statement and `changes` later ones by those who answer for the project, in the first 600 days.
-     * `hidden`: all before the change of name, so only the previous name finds them; otherwise the last is after.
-     * Halfway, somebody who does not answer writes a «pasa a ser» that the next one ignores: whoever says the last word
-     * has signed before, and a new signature tells nothing. */
-    const history = (at: Project, attribute: string, changes: number, hidden: boolean, third = stranger(at)) => {
-      const days = new Set<number>();
-      if (!hidden) days.add(afterTurn(at));
-      while (days.size < changes + 1) days.add(Math.floor(next() * (hidden ? at.turn : 600)));
+    /** One first statement and `changes` later ones by those who answer for the project, with the days of the `after`
+     * lines that the caller writes next. `hidden`: the statements are before the change of name, so only the previous
+     * name finds them. Somewhere before the last two lines, somebody who does not answer writes a «pasa a ser» that
+     * the next one ignores: whoever says the last word has signed before, and a new signature tells nothing. */
+    const history = (at: Project, attribute: string, changes: number, after: number, hidden: boolean,
+      third = stranger(at)) => {
+      const days = dates(at, changes + 1 + after, hidden ? changes + 1 : undefined);
       const values: string[] = [];
       const ignored: string[] = [];
       let who = '';
-      const sorted = [...days].sort((a, b) => a - b);
-      const halfway = Math.floor(next() * changes);
-      sorted.forEach((day, i) => {
+      const halfway = days.length > 1 ? Math.floor(next() * Math.max(1, days.length - 2)) : -1;
+      days.slice(0, changes + 1).forEach((day, i) => {
         values.push(fresh());
         who = owner(at);
         say(day, who, at.name, attribute, i === 0 ?
           `${attribute}: es ${values[0]}.` : `${attribute}: pasa a ser ${values[i]} (antes ${values[i - 1]}).`, values[i]);
-        if (changes && i === halfway) {
+        if (i === halfway) {
           const told = fresh();
           ignored.push(told);
-          other(at, third, Math.floor((day + sorted[i + 1]) / 2), attribute, told,
+          other(at, third, Math.floor((day + days[i + 1]) / 2), attribute, told,
             `pasa a ser ${told} (antes ${values[i]})`);
         }
       });
-      return {values, ignored, current: values.at(-1)!, who};
+      return {values, ignored, current: values.at(-1)!, who, days};
     };
 
     const datum = (at: Project, attribute: string, {type, variant}: Card, hidden: boolean): Omit<Key, 'id'> => {
@@ -201,12 +215,15 @@ export function generate(config: Config): Notes {
         say(day, owner(at), at.name, attribute, `${attribute}: ${current} queda retirado, sin sustituto.`, 'RETIRADO');
       if (type === 'inexistente') {
         const told = fresh();
-        other(at, stranger(at), late(next), attribute, told, `creo que es ${told}`);
+        other(at, stranger(at), dates(at, 1)[0], attribute, told, `creo que es ${told}`);
         return {state: 'sin_datos', values: [], invalid: [told]};
       }
       const third = stranger(at);
-      const {values, ignored, current, who} =
-        history(at, attribute, type === 'vigente' ? 0 : versions, hidden, third);
+      const after = type === 'vigente' || type === 'cambiado' ? 0 :
+        type === 'repuesto' || type === 'zanjado' && variant === 0 ? 2 : 1;
+      const {values, ignored, current, who, days} =
+        history(at, attribute, type === 'vigente' ? 0 : versions, after, hidden, third);
+      const [next1, next2] = days.slice(days.length - after);
       const past = [...values, ...ignored];
       const stale = [...values.slice(0, -1), ...ignored];
       // Someone else who answers for it, when there is one: the same person twice would read as a correction.
@@ -215,40 +232,40 @@ export function generate(config: Config): Notes {
         say(day, second(), at.name, attribute, `${attribute}: en mi hoja figura ${told}.`,
           `SIN RESOLVER: ${current} / ${told}`);
       if (type === 'retirado') {
-        retire(late(next), current);
+        retire(next1, current);
         return {state: 'retirado', values: [], invalid: past};
       }
       if (type === 'repuesto') {
-        retire(late(next), current);
+        retire(next1, current);
         const back = fresh();
-        say(later(next), owner(at), at.name, attribute, `${attribute}: es ${back}.`, back);
+        say(next2, owner(at), at.name, attribute, `${attribute}: es ${back}.`, back);
         return {state: 'vigente', values: [back], invalid: past};
       }
       if (type === 'ajena') {
         const wrong = fresh();
-        other(at, third, late(next), attribute, wrong,
+        other(at, third, next1, attribute, wrong,
           variant === 0 ? `creo que es ${wrong}` : `pasa a ser ${wrong} (antes ${current})`);
         return {state: 'vigente', values: [current], invalid: [...stale, wrong]};
       }
       if (type === 'contradiccion') {
         const told = fresh();
-        sheet(late(next), told);
+        sheet(next1, told);
         return {state: 'contradiccion', values: [current, told], invalid: stale};
       }
       if (type === 'zanjado' && variant === 0) {
         const told = fresh();
-        sheet(late(next), told);
+        sheet(next1, told);
         const settled = fresh();
-        say(later(next), owner(at), at.name, attribute, `${attribute}: pasa a ser ${settled} (antes ${current}).`, settled);
+        say(next2, owner(at), at.name, attribute, `${attribute}: pasa a ser ${settled} (antes ${current}).`, settled);
         return {state: 'vigente', values: [settled], invalid: [...past, told]};
       }
       if (type === 'zanjado' && variant === 1) {
-        say(late(next), second(), at.name, attribute, `${attribute}: en mi hoja figura ${current}.`);
+        say(next1, second(), at.name, attribute, `${attribute}: en mi hoja figura ${current}.`);
         return {state: 'vigente', values: [current], invalid: stale};
       }
       if (type === 'zanjado') {
         const wrong = fresh();
-        other(at, third, late(next), attribute, wrong, `en mi hoja figura ${wrong}`);
+        other(at, third, next1, attribute, wrong, `en mi hoja figura ${wrong}`);
         return {state: 'vigente', values: [current], invalid: [...stale, wrong]};
       }
       return {state: 'vigente', values: [current], invalid: stale};
@@ -263,21 +280,23 @@ export function generate(config: Config): Notes {
     const chain = (at: Project, attribute: string, falls: boolean, answered: boolean): Omit<Key, 'id'> => {
       at.used.add(attribute);
       const third = stranger(at);
-      const {current} = history(at, channel, versions - Number(answered), false, third);
+      const {current, days} =
+        history(at, channel, versions - Number(answered), 1 + Number(answered), false, third);
       const form = fresh();
-      say(afterTurn(at), owner(at), at.name, attribute,
+      // Before the last two lines about the channel end, so before the last good one whichever of the two it is.
+      say(between(at.turn + 1, days.at(-2)!), owner(at), at.name, attribute,
         `${attribute}: es ${form}. Existe solo mientras haya ${channel}.`, form);
-      const day = answered ? late(next) : later(next);
+      const [day, last] = [days.at(answered ? -2 : -1)!, days.at(-1)!];
       const moved = fresh();
       if (falls) {
         say(day, owner(at), at.name, channel, `${channel}: ${current} queda retirado, sin sustituto.`, 'RETIRADO');
         now.set(`${at.name}|${attribute}`, {day, shown: 'RETIRADO'});
-        if (answered) other(at, third, later(next), channel, moved, `pasa a ser ${moved} (antes ${current})`);
+        if (answered) other(at, third, last, channel, moved, `pasa a ser ${moved} (antes ${current})`);
         return {state: 'retirado', values: [], invalid: [form], chain: true};
       }
       say(day, owner(at), at.name, channel, `${channel}: pasa a ser ${moved} (antes ${current}).`, moved);
       if (answered) {
-        say(later(next), third ?? owner(at), at.name, channel, third ?
+        say(last, third ?? owner(at), at.name, channel, third ?
           `${channel}: ${moved} queda retirado, sin sustituto.` :
           `${channel}: un tercero dice que ${moved} queda retirado, sin confirmar.`);
       }

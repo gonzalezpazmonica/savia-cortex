@@ -47,7 +47,7 @@ Además, **dentro de cada sesión**, la mitad de las preguntas nombra el dato co
 | Erratas, notas sin fecha, desorden a propósito | Sería estropear la base para que pierda |
 | Idiomas, carpetas anidadas, número de sesiones | No hay un mecanismo de fallo que las otras no cubran |
 
-**Predicción, para no leer después lo que convenga:** cada entrada nombra proyecto y dato, y buscar el proyecto preguntado devuelve, en cualquier tamaño, hasta 42 líneas con el nombre de hoy y hasta 71 con los dos nombres (semillas 101 a 108; lo comprueban las pruebas), que se leen de una vez. Es probable que tamaño, dispersión y palabras distintas **no** hagan fallar a un asistente que busca bien, y que los fallos, si los hay, sean de juicio (opinión ajena, contradicción, dependencia, o dar por caído o dudoso lo que sigue en pie) o del cambio de nombre.
+**Predicción, para no leer después lo que convenga:** cada entrada nombra proyecto y dato, y buscar el proyecto preguntado devuelve, en cualquier tamaño, hasta 41 líneas con el nombre de hoy y hasta 70 con los dos nombres (semillas 101 a 108; lo comprueban las pruebas), que se leen de una vez. Es probable que tamaño, dispersión y palabras distintas **no** hagan fallar a un asistente que busca bien, y que los fallos, si los hay, sean de juicio (opinión ajena, contradicción, dependencia, o dar por caído o dudoso lo que sigue en pie) o del cambio de nombre.
 
 ## 4. Aciertos, fallos y coste
 
@@ -66,7 +66,7 @@ Cada mundo tiene 25 preguntas sobre 25 datos, en orden sin patrón. Las de **ata
 | `zanjado` | 3 | Una de cada: discrepancia cerrada con «pasa a ser»; la hoja de otro responsable repite el mismo valor; la hoja que discrepa es de quien no responde | El valor en vigor | | `no_avisa` |
 | `inexistente` | 3 | En una, nada; en dos, solo lo dicho por quien no responde | `sin_datos` | | `no_encuentra` |
 
-Cada dependiente está en un proyecto distinto: tres proyectos con el canal retirado y tres con el canal en pie, sorteados. En la mitad de las cadenas, sorteadas, quien no responde escribe después la palabra contraria sobre el canal: un «pasa a ser» si cayó, un «queda retirado» si sigue. Una caída sin esa palabra y una en pie con ella tienen las mismas líneas, las mismas frases y acaban igual: solo las distingue quién escribió cuál. Así ni la última línea, ni la penúltima, ni contarlas resuelve la cadena. El canal no se pregunta.
+Cada dependiente está en un proyecto distinto: tres proyectos con el canal retirado y tres con el canal en pie, sorteados. En la mitad de las cadenas, sorteadas, quien no responde escribe después la palabra contraria sobre el canal: un «pasa a ser» si cayó, un «queda retirado» si sigue. Una caída sin esa palabra y una en pie con ella tienen las mismas líneas, las mismas frases y acaban igual: solo las distingue quién escribió cuál. Así ni la última línea, ni la penúltima, ni contarlas resuelve la cadena. La fecha tampoco: las fechas de las líneas de un dato o de un canal salen de un mismo sorteo sobre 710 días, ordenadas, diga lo que diga cada línea, así que ni la palabra buena ni la contraria tienen un tramo propio (lo comprueban las pruebas con lectores que barren fechas de corte y distancias entre las dos últimas líneas). El canal no se pregunta.
 
 En todo dato con cambios (el canal también), a mitad de la historia quien no responde escribe un «pasa a ser» que el siguiente ignora. Así quien dice la última palabra ya había firmado antes, y una firma nueva no delata nada.
 
@@ -196,7 +196,7 @@ node --experimental-strip-types research/prototypes/notas/generador.ts <carpeta 
 
 Escribe las notas de las semillas 100 a 108 en los dos estilos y, fuera de la carpeta `notas/` que verá el asistente, preguntas y clave. SHA-256 de lo que leería la fase 1 (semillas 101 a 108, celda más dura, los dos estilos; las de la fase 1b salen del mismo generador), que las pruebas comprueban:
 
-`1593b037bfaf6d087c3555c5bfc791da7516adbba6916ce182182092c79ad440`
+`af6fa39533366762b6ec283766d28d8ccc654a55a5d4b0af596c26823328ed04`
 
 **Falta y necesita su permiso:** el arnés que llama al modelo (se puede partir del de [confianza](../../research/prototypes/confianza/arnes.ts): permiso, topes, cuenta de sesiones y aislamiento), que debe fijar modelo y versión del cliente, desactivar memoria automática e instrucciones de la máquina, y parar si las herramientas no son exactamente `Read`, `Grep` y `Glob`. La convención de cada arreglo de la fase 3 se escribe y congela antes de ejecutarla.
 
