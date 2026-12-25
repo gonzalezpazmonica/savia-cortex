@@ -301,3 +301,12 @@ test('the power table of section 6 is what the published function computes', () 
   assert.deepEqual(power(0, 6, 8), {falla: 0, no_falla: 1});
   assert.ok(power(2 / 3, 6, 8).falla > 0.999);
 });
+
+test('the cost that lets phase 1 start fits under the cap of phase 1', () => {
+  const row = (phase: string) => PREREGISTRATION.split('\n').find(line => line.startsWith(`| ${phase} |`))!.split('|')
+    .map(cell => cell.trim());
+  const average = Number(row('1a').at(-2)!.match(/no pasa de ([\d ]+)/)![1].replace(/ /g, ''));
+  const [, , , sessions, , cap] = row('1');
+  assert.ok(Number(sessions) * average <= Number(cap.replace(/ M$/, '').replace(',', '.')) * 1e6,
+    `${sessions} sessions of ${average} do not fit in ${cap}`);
+});
