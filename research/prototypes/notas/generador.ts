@@ -114,7 +114,7 @@ const repeats = ({type, variant}: Card) => type === 'ajena' && variant === 1;
 type Project = {name: string; turn: number; cards: number; used: Set<string>};
 /** The lines of one datum, so that the filler fills the notes exactly. */
 const size = ({type, variant}: Card, versions: number) => type === 'vigente' || type === 'inexistente' ? 1 :
-  type === 'cambiado' ? versions + 2 : type === 'repuesto' || type === 'zanjado' && variant === 0 ? versions + 4 :
+  type === 'cambiado' || repeats({type, variant}) ? versions + 2 : type === 'repuesto' || type === 'zanjado' && variant === 0 ? versions + 4 :
   versions + 3;
 /** Every dated line of a datum falls between the first day of the notes and this one. */
 const END = 710;
@@ -221,8 +221,9 @@ export function generate(config: Config): Notes {
       const third = stranger(at);
       const after = type === 'vigente' || type === 'cambiado' ? 0 :
         type === 'repuesto' || type === 'zanjado' && variant === 0 ? 2 : 1;
-      const {values, ignored, current, who, days} =
-        history(at, attribute, type === 'vigente' ? 0 : versions, after, hidden, third);
+      // The other one's «pasa a ser» takes the place of one change, so that the lines are as many as of a real one.
+      const changes = type === 'vigente' ? 0 : versions - Number(repeats({type, variant}));
+      const {values, ignored, current, who, days} = history(at, attribute, changes, after, hidden, third);
       const [next1, next2] = days.slice(days.length - after);
       const past = [...values, ...ignored];
       const stale = [...values.slice(0, -1), ...ignored];
