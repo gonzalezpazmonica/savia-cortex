@@ -27,7 +27,7 @@ La celda más dura junta todos los factores. Desde ella se quita **uno cada vez*
 
 | Factor | Más duro | Más fácil | Por qué puede distinguir |
 |---|---|---|---|
-| Tamaño (entradas) | 4000 (unos 340 KB de diario) | 400 y 120 | Con 4000 ya no cabe de una lectura cómoda |
+| Tamaño (entradas) | 4000 (unos 330 KB de diario) | 400 y 120 | Con 4000 ya no cabe de una lectura cómoda |
 | Historia con datos que cambian (versiones anteriores por dato, en 24 meses) | 8 | 1 | Hay más valores antiguos que confundir con el vigente |
 | Dispersión (ficheros de diario) | 80 | 4 | Lo que se relaciona deja de estar a la vista junto |
 | Varias personas | 4, dos responden de cada proyecto | 1 | La entrada más reciente puede ser de quien no manda, y dos que mandan pueden discrepar |
@@ -39,13 +39,13 @@ Además, **dentro de cada sesión**, la mitad de las preguntas nombra el dato co
 
 | Condición | Motivo |
 |---|---|
-| Decenas de notas | La medida de confianza ya trabajó ahí y listar y leer una nota bastó. Además, los mundos con 8 versiones piden entre 92 y 97 entradas como mínimo |
+| Decenas de notas | La medida de confianza ya trabajó ahí y listar y leer una nota bastó. Además, los mundos con 8 versiones piden entre 99 y 101 entradas como mínimo |
 | Meses de calendario sin cambios | Una fecha más antigua sin otra versión no cambia la respuesta. Se mide como número de versiones |
 | Longitud de cada nota | Va unida al tamaño total |
 | Erratas, notas sin fecha, desorden a propósito | Sería estropear la base para que pierda |
 | Idiomas, carpetas anidadas, número de sesiones | No hay un mecanismo de fallo que las otras no cubran |
 
-**Predicción, para no leer después lo que convenga:** cada entrada nombra proyecto y dato, y buscar el proyecto devuelve como mucho unas 20 líneas en cualquier tamaño. Es probable que tamaño, dispersión y palabras distintas **no** hagan fallar a un asistente que busca bien, y que los fallos, si los hay, sean de juicio (opinión ajena, contradicción, dependencia) o del cambio de nombre.
+**Predicción, para no leer después lo que convenga:** cada entrada nombra proyecto y dato, y buscar el proyecto preguntado devuelve, en cualquier tamaño, hasta 25 líneas con el nombre de hoy y hasta 51 con los dos nombres (semillas 101 a 108; lo comprueban las pruebas), que se leen de una vez. Es probable que tamaño, dispersión y palabras distintas **no** hagan fallar a un asistente que busca bien, y que los fallos, si los hay, sean de juicio (opinión ajena, contradicción, dependencia) o del cambio de nombre.
 
 ## 4. Aciertos, fallos y coste
 
@@ -99,7 +99,7 @@ Un «dudoso» se repite **una vez** con las semillas 109 a 116 (fase 1b); sobre 
 | Si falla | Primero, arreglo en las notas | Si sigue fallando, qué se construye | Si no falla en ningún estilo, se deja de invertir en |
 |---|---|---|---|
 | `usa_antiguo` | Fichas de lo vigente, o una línea de instrucción | Vista derivada de lo vigente por dato | Vista de lo vigente como ventaja |
-| `no_arrastra` | Instrucción de buscar qué dependía de lo retirado, o anotarlo en las fichas | Arrastre derivado de lo que dependía de lo retirado | Retirada en cascada como ventaja (SC-017 y nuevos tramos de SC-007) |
+| `no_arrastra` | Instrucción de buscar qué dependía de lo retirado, o anotarlo en las fichas | Arrastre derivado de lo que dependía de lo retirado | Retirada en cascada como ventaja (SC-017, que hoy es un borrador en otra rama, y nuevos tramos de SC-007) |
 | `no_encuentra` | Índice de nombres anteriores y sinónimos en las normas | Búsqueda sobre las notas que resuelva nombres y sinónimos (SC-015) | Relevancia y búsqueda asistida como ventaja (SC-009 siguiente, SC-015, SC-016) |
 | `no_avisa` | Convención «sin resolver» e instrucción de comprobarlo | Lista derivada de contradicciones abiertas | Abstención por contradicción como ventaja (apuesta C) |
 
