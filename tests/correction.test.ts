@@ -358,3 +358,59 @@ test('a correction has exactly its fields, and its key binds them', t => {
   assert.deepEqual(f.propose('correct', correction(id)), first);
   assert.throws(() => f.propose('correct', correction(id, 'otro texto')), {code: 'CONFLICT'});
 });
+
+// What a reader is served, without a write that could repair anything first.
+function served(database: string, old: string) {
+  const store = new Store(database, true);
+  try {
+    return {
+      old: (store.execute(scope, 'get', {record_id: old}) as {text: string | null}).text,
+      saved: store.sameText(scope.namespace, NEW).identical.length,
+    };
+  } finally { store.close(); }
+}
+
+for (const when of ['CORTEX_KILL_AT', 'CORTEX_KILL_AFTER']) {
+  test(`C1: killed ${when === 'CORTEX_KILL_AT' ? 'before' : 'after'} any step, a reader is served exactly one of the two, ` +
+    'also after a no', {timeout: 600_000}, async t => {
+    let next = 1, ended = false;
+    await Promise.all(Array.from({length: 4}, async () => {
+      while (!ended) {
+        const n = next++;
+        const {f, old, receipt} = corrected(t);
+        const run = await f.launch('accept', [receipt.proposal_id, '--hash', receipt.payload_hash, '--json'],
+          {hook: true, env: {[when]: String(n)}});
+        if (run.signal !== 'SIGKILL') { ended = true; assert.ok(n > 5, run.stderr); break; }
+        const state = served(f.database, old);
+        assert.equal(Number(state.old !== null) + state.saved, 1, `step ${n}: ${JSON.stringify(state)}`);
+        if (state.saved === 0) {
+          // Half the cuts answer no, the other half let the proposal expire.
+          if (n % 2 === 0) assert.equal(f.cli('reject', [receipt.proposal_id]).status, 0, `step ${n}`);
+          else f.queue(store => store.list(), {now: () => Date.now() + 8 * 86_400_000});
+          assert.deepEqual(served(f.database, old), {old: OLD, saved: 0}, `step ${n}`);
+          assert.deepEqual(live(f), [OLD], `step ${n}`);
+        } else {
+          // The next command that writes finishes the ledger: the old text is recognised if saved again.
+          assert.throws(() => f.main(store => store.execute(scope, 'observe',
+            {source_ref: 'f', observed_at: OBSERVED, text: OLD, idempotency_key: 'again'})),
+          {code: 'WITHDRAWN_BEFORE'}, `step ${n}`);
+          assert.match(readFileSync(f.database + '.withdrawn', 'utf8'), new RegExp(old), `step ${n}`);
+        }
+      }
+    }));
+  });
+}
+
+test('C2: a copy of the new text that derives from the corrected note is not announced as kept', t => {
+  const f = proposalsFixture(t);
+  const old = f.seed('old', OLD);
+  const copy = f.seed('copy', NEW);
+  f.main(store => store.execute(scope, 'claim_add', {idempotency_key: 'claim', statement: 'riego del invernadero',
+    support: [{record_id: old, group: 'g'}, {record_id: copy, derived_from: old}]}));
+  const receipt = f.propose('correct', correction(old));
+  assert.doesNotMatch(f.cli('show', [receipt.proposal_id]).stdout, /ya está guardado|no se crea otro/);
+  assert.equal(reply(f.cli('show', [receipt.proposal_id, '--json'])).proposal.already_saved, undefined);
+  const applied = reply(accept(f, receipt)).applied.record_id;
+  assert.notEqual(applied, copy);
+  assert.deepEqual(live(f), [NEW]);
+});
