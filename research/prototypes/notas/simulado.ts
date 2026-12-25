@@ -77,11 +77,11 @@ if (behaviour === 'expensive' || behaviour === 'hang') {
 const ids = [...input.matchAll(/^(q\d\d)\. /gm)].map(found => found[1]);
 const answers = JSON.stringify({respuestas: ids.map(id => ({id, estado: 'sin_datos', valores: [], fuentes: [],
   pide_confirmar: false}))});
-const total = behaviour === 'big' ? 450_000 : 100_000;
+const total = behaviour === 'big' || behaviour === 'big_error' ? 450_000 : 100_000;
 const counts = {inputTokens: total, outputTokens: 0, cacheReadInputTokens: 0, cacheCreationInputTokens: 0};
 emit({type: 'result', total_cost_usd: 0.2, permission_denials: denials,
   subtype: behaviour === 'budget' ? 'error_max_budget_usd' : 'success',
-  is_error: behaviour === 'budget' || behaviour === 'api_error',
+  is_error: ['budget', 'api_error', 'big_error'].includes(behaviour),
   result: behaviour === 'api_error' ? 'API Error: usage limit' : behaviour === 'garbage' ? 'No sé.' : answers,
   ...(behaviour === 'no_usage' || behaviour === 'api_error' ? {} : {modelUsage: {[flag('--model')]:
     behaviour === 'bad_usage' ? {...counts, outputTokens: 'muchos'} : counts}})});

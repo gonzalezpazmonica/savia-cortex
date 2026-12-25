@@ -2,12 +2,12 @@
 // no model and no network. Its figures say nothing about any assistant.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { setTimeout } from 'node:timers/promises';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { charged, environment, head, INSTRUCTION, INSTRUCTION_SHA, instructionHash, NOTES_SHA, notesOf, readFolder,
   run, type Permit } from '../research/prototypes/notas/arnes.ts';
 import { generate, HARDEST, probeHash, tally, verdict, type Family, type World }
@@ -199,13 +199,41 @@ test('phase 1 does not start without 1a finished, nor with a mean over 200 000 t
   assert.deepEqual([report.stopped, dear.rows().length], ['cap', 3]);
   await assert.rejects(dear.go(dear.permit('1')), /phase 1a has not finished/);
   const full = place(t);
-  full.client({rest: 'big'});
-  // Four sessions of 450 000 by their report: 1a finishes, with a mean that does not let phase 1 start.
-  await full.go(full.permit('1a', {max_session_tokens: 100_000}));
+  await full.go(full.permit('1a'));
+  // 1a finished with a mean that does not let phase 1 start: the rows, prepared.
+  writeFileSync(join(full.out, 'sessions.jsonl'),
+    full.rows().map(row => JSON.stringify({...row, tokens: 250_000}) + '\n').join(''));
   assert.equal(full.rows().length, 4);
   full.client();
   await assert.rejects(full.go(full.permit('1')), /over 200000/);
   assert.equal(full.launches().length, 0);
+});
+
+test('a session that reports more than its maximum stops the run until a permit covers it', async t => {
+  const at = place(t);
+  at.client({rest: 'big'});
+  const first = await at.go(at.permit('1a', {max_session_tokens: 100_000}));
+  assert.deepEqual([first.stopped, at.launches().length, first.consumption_both_phases.tokens],
+    ['over_session_max', 1, 450_000]);
+  // It persists: neither that permit nor one a token short of what was seen launches anything.
+  for (const most of [100_000, 449_999]) {
+    at.client({rest: 'big'});
+    assert.equal((await at.go(at.permit('1a', {max_session_tokens: most}))).stopped, 'over_session_max');
+    assert.equal(at.launches().length, 0, String(most));
+  }
+  at.client({rest: 'big'});
+  const raised = await at.go(at.permit('1a', {max_session_tokens: 450_000}));
+  assert.deepEqual([raised.stopped, at.launches().length, raised.consumption_both_phases.tokens], ['cap', 2, 1_350_000]);
+
+  // In phase 1, with what 1a left, and also when the session that says so is a failure of the set-up.
+  for (const behaviour of ['big', 'big_error']) {
+    const both = place(t);
+    await both.go(both.permit('1a'));
+    both.client({rest: behaviour});
+    const one = await both.go(both.permit('1', {max_session_tokens: 100_000}));
+    assert.deepEqual([one.stopped, both.launches().length, one.consumption_both_phases.tokens],
+      ['over_session_max', 1, 850_000], behaviour);
+  }
 });
 
 // ---- C4 ----
@@ -266,6 +294,19 @@ test('the guard lets the three tools read the notes and nothing else', t => {
     assert.equal(inside(notes, tool, input), false, `${tool} ${JSON.stringify(input)}`);
   }
   assert.throws(() => readFolder(notes), /is not a file/);
+});
+
+test('the guard refuses a path or a pattern with blanks around it, which a client may trim', t => {
+  const notes = dir(t);
+  writeFileSync(join(notes, 'normas.md'), 'x');
+  for (const [tool, input] of [['Read', {file_path: ' /etc/passwd'}], ['Read', {file_path: '\t/etc/passwd'}],
+    ['Read', {file_path: 'normas.md '}], ['Read', {file_path: '\n~/x'}], ['Grep', {pattern: 'x', path: ' /etc'}],
+    ['Grep', {pattern: 'x', glob: ' ~/*'}], ['Glob', {pattern: ' ~/x'}], ['Glob', {pattern: '**/*.md\n'}],
+    ['Glob', {pattern: '*', path: ' ..'}]] as const) {
+    assert.equal(inside(notes, tool, input), false, `${tool} ${JSON.stringify(input)}`);
+  }
+  // A regular expression with blanks is not a path.
+  assert.ok(inside(notes, 'Grep', {pattern: ' Proyecto '}));
 });
 
 test('a client that tries to leave the folder is refused each time; one that gets out stops the run', async t => {
@@ -333,6 +374,32 @@ test('only the sessions of 1a and 1 exist, with the frozen instruction and notes
   assert.equal(notesOf('1a').length * 2 + notesOf('1').length * 2, 36);
 });
 
+test('a changed instruction or changed notes stop the run before anything is launched', async t => {
+  const at = place(t);
+  const permit = at.permit('1a');
+  // The harness as it is, copied with one word changed.
+  for (const [file, from, to, expected] of [
+    ['arnes.ts', 'Eres el asistente de una persona', 'Eres un asistente de una persona', /instruction is not the frozen/],
+    ['generador.ts', '# Quién responde de cada proyecto', '# Quién responde de cada encargo', /notes of phase 1a are not/],
+  ] as const) {
+    const copy = dir(t);
+    const prototypes = join(copy, 'research', 'prototypes');
+    for (const name of ['notas', 'comun']) {
+      cpSync(fileURLToPath(new URL(`../research/prototypes/${name}`, import.meta.url)), join(prototypes, name),
+        {recursive: true});
+    }
+    writeFileSync(join(copy, 'package.json'), '{"type": "module"}');
+    const path = join(prototypes, 'notas', file);
+    const source = readFileSync(path, 'utf8');
+    assert.ok(source.includes(from), from);
+    writeFileSync(path, source.replace(from, to));
+    const changed = await import(pathToFileURL(join(prototypes, 'notas', 'arnes.ts')).href);
+    await assert.rejects(changed.run(['--permit', permit, '--claude', at.binary], {commit: () => COMMIT}), expected);
+  }
+  assert.equal(at.launches().length, 0);
+  assert.equal(existsSync(join(at.out, 'sessions.used')), false);
+});
+
 // ---- C10 ----
 
 test('a list of answers badly formed counts as no answer, in every family', () => {
@@ -368,6 +435,16 @@ test('the report gives each family its verdict as it is, its questions without p
   const answered = seen.flatMap(one => one.key).filter(k => k.state === 'vigente' || k.state === 'retirado').length;
   assert.equal(found.confirmations.asked_with_an_answer, answered);
   assert.doesNotMatch(readFileSync(SOURCE('informe.ts'), 'utf8'), /recomien|se deja de|construir/i);
+});
+
+// The entry of the changelog says what was authorised and what there is.
+test('the changelog names the harness, what was authorised and the change in the shared permit', () => {
+  const entry = readFileSync(new URL('../CHANGELOG.md', import.meta.url), 'utf8').split('\n')
+    .find(line => line.includes('notes-failure-preregistration.md'))!;
+  for (const words of ['notas/arnes.ts', 'phases 1a and 1', 'comun/permiso.ts', 'No model was called']) {
+    assert.ok(entry.includes(words), words);
+  }
+  assert.doesNotMatch(entry, /authorised the design only/);
 });
 
 // ---- C12 ----
