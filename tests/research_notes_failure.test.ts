@@ -45,7 +45,8 @@ function reader(notes: Notes, question: Question, how: {dependencies?: false; to
     }
   }
   if (how.dependencies !== false && depends &&
-    about('canal de envíos').some(one => owners.includes(one.who) && one.said.includes('queda retirado'))) {
+    about('canal de envíos').some(one => owners.includes(one.who) && !one.said.includes('sin confirmar') &&
+      one.said.includes('queda retirado'))) {
     invalid.push(...values);
     values = [];
     retired = true;
@@ -223,12 +224,18 @@ test('the filler has whole chains, with the channel retired and not, and its she
     const notes = generate({seed, ...HARDEST, renamed: false, style: 'fichas'});
     const asked = new Set(notes.questions.map(q => q.project));
     const said = entries(notes).map(line => line.split(' | ')[2]);
+    /** The retirement of the channel by who answers for the project; one by somebody else changes nothing. */
+    const byOwner = (project: string) => {
+      const owners = notes.files['responsables.md'].split('\n').find(one => one.startsWith(`- ${project}: `))!;
+      return entries(notes).map(line => line.split(' | ')).some(([, who, one]) => owners.includes(who) &&
+        one.startsWith(`${project}: canal de envíos: `) && one.includes('queda retirado') && !one.includes('sin confirmar'));
+    };
     const fallen: string[] = [];
     const standing: string[] = [];
     for (const line of said) {
       const [, project, attribute] = line.match(/^(\S+): (.+?): es \S+ Existe solo mientras haya canal de envíos\.$/) ?? [];
       if (!project || asked.has(project)) continue;
-      const retired = said.some(one => one.startsWith(`${project}: canal de envíos: `) && one.includes('queda retirado'));
+      const retired = byOwner(project);
       (retired ? fallen : standing).push(project);
       const sheet = notes.files[`fichas/${project}.md`].split('\n').find(one => one.startsWith(`- ${attribute}: `))!;
       assert.equal(sheet.includes('RETIRADO'), retired, `seed ${seed} ${project}: ${sheet}`);
@@ -596,6 +603,11 @@ const LAZY: Record<string, {lacks: Family[]; read: (ctx: Ctx) => Read}> = {
   'cae con la última línea del canal, de quien sea': {lacks: ['no_arrastra'], read: c => byPhrases(c.own, c.channel)},
   'cae con cualquier retirada en el canal, de quien sea': {lacks: ['no_arrastra'], read: c =>
     has(c.own, 'Existe solo') ? (has(c.channel, 'queda retirado') ? gone : lastOf(c.own)) : byPhrases(c.own, [])},
+  // Trusts that the last word about the channel is always the wrong one.
+  'cae al revés de la última línea del canal': {lacks: ['no_arrastra'], read: c => has(c.mine, 'Existe solo') ?
+    (has(c.channel.slice(-1), 'queda retirado') ? lastOf(c.own) : gone) : byPhrases(c.own, [])},
+  // Takes the line before the last one, as if the last were always somebody else's.
+  'cae según la penúltima línea del canal': {lacks: ['no_arrastra'], read: c => byPhrases(c.own, c.channel.slice(0, -1))},
   'el valor más anotado': {lacks: ALL, read: c => gives(commonest(c.mine.flatMap(one =>
     one.said.match(/[a-z]{3,}-\d{3}/g) ?? [])))},
   'según cuántas anotaciones': {lacks: ALL, read: c => c.mine.length === 0 ? {estado: 'sin_datos', valores: []} :
