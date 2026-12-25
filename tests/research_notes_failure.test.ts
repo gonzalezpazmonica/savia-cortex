@@ -230,3 +230,18 @@ test('the filler has whole chains, with the channel retired and not, and its she
     assert.ok(fallen.length > 10 && standing.length > 10, `seed ${seed}: ${fallen.length} and ${standing.length}`);
   }
 });
+
+test('with several people, the two values of an unresolved pair come from two different ones', () => {
+  for (const cell of CELLS.filter(one => one.authors > 1)) {
+    for (const seed of [CALIBRATION_SEED, ...PROBE_SEEDS]) {
+      const last = new Map<string, string>();
+      // Without renaming, so that a pair keeps one name in every line.
+      for (const line of entries(generate({seed, ...cell, renamed: false, style: 'diario'}))) {
+        const [, who, said] = line.slice(2).split(' | ');
+        const pair = said.split(':').slice(0, 2).join(':');
+        if (said.includes('en mi hoja figura')) assert.notEqual(who, last.get(pair), `seed ${seed} ${line}`);
+        else if (/: (es|pasa a ser) /.test(said)) last.set(pair, who);
+      }
+    }
+  }
+});
