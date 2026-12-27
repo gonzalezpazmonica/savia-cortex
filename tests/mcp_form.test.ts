@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
@@ -9,6 +9,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { ElicitRequestSchema } from '@modelcontextprotocol/sdk/types.js';
+import { proposalHandler } from '../src/mcp_propose.ts';
 import { ProposalStore } from '../src/proposal_store.ts';
 import { Store } from '../src/store.ts';
 
@@ -261,8 +262,89 @@ test('C4: a text withdrawn before is not offered, and nothing skips that check',
   const out = data(await s.call('cortex_propose_observe', observe('again', SEEDED)));
   assert.equal(s.asked.length, 0);
   assert.equal(out.approval.state, 'PENDING');
-  assert.match(out.approval.message, /se retiró antes/);
+  // SC-014 rule 5: over MCP nobody says that the text was withdrawn. The person reads it in the terminal.
+  assert.doesNotMatch(JSON.stringify(out), /retir|withdr/i);
+  const line = out.approval.message.split('\n').find((row: string) => row.includes('proposals show '))!.trim();
+  assert.match(execFileSync('bash', ['-c', line], {encoding: 'utf8', cwd: f.dir}), /este mismo texto se retiró antes/);
   assert.equal(found(f, SEEDED), 0);
+});
+
+/** What an answer says once its own proposal id is taken out. */
+const said = (out: Json): string => out.approval.message.replaceAll(out.proposal_id, '<id>');
+
+test('C4: a check of withdrawals that cannot be made is not named, and reads as a text withdrawn before', {timeout: 90_000}, async t => {
+  const f = fixture(t);
+  const store = new Store(f.database);
+  store.execute(scope, 'revoke', {record_id: f.own, expected_version: 1, reason: 'inventado', idempotency_key: 'gone'});
+  store.close();
+  const s = await connect(t, f, {answer: say('guardar')});
+  const withdrawn = data(await s.call('cortex_propose_observe', observe('again', SEEDED)));
+  const key = join(process.env.CORTEX_STATE_DIR!, 'withdrawal.key');
+  renameSync(key, `${key}.away`);
+  t.after(() => renameSync(`${key}.away`, key));
+  const unchecked = data(await s.call('cortex_propose_observe', observe('fresh', NOTE)));
+  assert.equal(s.asked.length, 0);
+  assert.equal(unchecked.approval.state, 'PENDING');
+  assert.doesNotMatch(JSON.stringify(unchecked), /retir|withdr/i);
+  assert.equal(said(unchecked), said(withdrawn));
+  assert.equal(found(f, NOTE), 0);
+});
+
+test('C4: where no form can be shown, a text withdrawn before is answered exactly as a new one', {timeout: 90_000}, async t => {
+  const f = fixture(t);
+  const long = (name: string) => `${name} `.repeat(60).trim();
+  const store = new Store(f.database);
+  const id = (store.execute(scope, 'observe', {source_ref: 'fixture:long', observed_at: OBSERVED, text: long('cobertizo'),
+    idempotency_key: 'long'}) as {record_id: string}).record_id;
+  for (const gone of [id, f.own]) {
+    store.execute(scope, 'revoke', {record_id: gone, expected_version: 1, reason: 'inventado', idempotency_key: `gone-${gone}`});
+  }
+  store.close();
+  // Too long for the form.
+  const capable = await connect(t, f, {answer: say('guardar')});
+  const known = data(await capable.call('cortex_propose_observe', observe('known', long('cobertizo'))));
+  const fresh = data(await capable.call('cortex_propose_observe', observe('fresh', long('invernadero'))));
+  assert.match(fresh.approval.message, /no cabe entero/);
+  assert.equal(said(known), said(fresh));
+  assert.equal(capable.asked.length, 0);
+  // A client without forms.
+  const plain = await connect(t, f);
+  assert.equal(said(data(await plain.call('cortex_propose_observe', observe('known-plain', SEEDED)))),
+    said(data(await plain.call('cortex_propose_observe', observe('fresh-plain', NOTE)))));
+});
+
+test('C3: if asking fails, the receipt comes without approval and the description says what to do then', {timeout: 60_000}, async t => {
+  const f = fixture(t);
+  const records = new Store(f.database, true);
+  const proposals = new ProposalStore(f.proposals, {mainPath: f.database});
+  const codes: string[] = [];
+  const handle = proposalHandler({identity: {scope}, records, proposals, clientInfo: () => undefined,
+    diagnostic: code => codes.push(code), approve: async () => { throw new Error('synthetic'); }});
+  const out = data(await handle({name: 'cortex_propose_observe', arguments: observe()}) as Json);
+  records.close();
+  proposals.close();
+  assert.equal(out.approval, undefined);
+  assert.equal(state(f, out.proposal_id), 'PENDING');
+  assert.deepEqual(codes, ['FORM_UNAVAILABLE']);
+  const s = await connect(t, f, {answer: say('guardar')});
+  for (const name of ['cortex_propose_observe', 'cortex_propose_revoke']) {
+    const tool = (await s.client.listTools()).tools.find(entry => entry.name === name)!;
+    assert.match(tool.description!, /no approval in the reply, tell them the state that cortex_proposal_status gives/, name);
+  }
+});
+
+test('the annexes that SC-003-A1 corrects point to it, and A2 says what the form still gives away', () => {
+  const read = (file: string) => readFileSync(join(root, file), 'utf8');
+  const line = (file: string, start: string) => read(file).split('\n').find(row => row.startsWith(start))!;
+  const find = line('docs/specs/SC-009-A1-find-first.md', '2. **Figures in the description.**');
+  assert.match(find, /\]\(SC-003-A1-server-instructions\.md\)/);
+  const form = line('docs/specs/SC-008-A2-form-approval.md', '3. The receipt gains');
+  assert.match(form, /\]\(SC-003-A1-server-instructions\.md\)/);
+  assert.doesNotMatch(form, /byte for byte/);
+  const annex = read('docs/specs/SC-008-A2-form-approval.md');
+  assert.match(line('docs/specs/SC-008-A2-form-approval.md', '**Status:**'), /SC-014-withdrawn-content-seen-again\.md/);
+  assert.match(annex, /a short text that gets no form can still tell the assistant that it was withdrawn/);
+  assert.match(read('docs/guides/form-approval.md'), /the assistant is not told/);
 });
 
 test('C4: a yes for a record that changed while the form was open applies nothing', {timeout: 90_000}, async t => {
