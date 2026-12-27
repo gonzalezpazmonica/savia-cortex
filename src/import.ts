@@ -245,6 +245,8 @@ type Plan = {
   adds: Add[]; retires: Retire[]; fresh: string[]; changed: string[]; same: string[]; gone: string[];
   split: Array<[string, number]>; withdrawn: string[]; skipped: Skipped[]; secrets: Array<Secret & {file: string}>;
   moves: Move[]; repeated: string[]; headers: number; records: number; bytes: number;
+  // Files whose text differs from their record only in spaces or capitals, and new chunks of renamed files.
+  rewritten: string[]; extra: Map<string, number>;
 };
 
 type Scope = Parameters<Store['inBatch']>[0];
@@ -280,7 +282,7 @@ function makePlan(folder: string, name: string, scope: Scope, database: string, 
       {live: [], withdrawn: new Set<string>()};
     const known = new Set(before.map(record => record.source_ref));
     const plan: Plan = {adds: [], retires: [], fresh: [], changed: [], same: [], gone: [], split: [], withdrawn: [],
-      skipped, secrets: [], moves: [], repeated: [], headers: 0, records: 0, bytes: 0};
+      skipped, secrets: [], moves: [], repeated: [], headers: 0, records: 0, bytes: 0, rewritten: [], extra: new Map()};
     const read = new Set<string>();
     const chunks: Array<{note: Note; source_ref: string; chunk: Chunk; done?: boolean}> = [];
     for (const note of notes) {
@@ -300,6 +302,11 @@ function makePlan(folder: string, name: string, scope: Scope, database: string, 
     const kept = new Set<string>();
     const held = new Set<string>();
     const keep = (record: {id: string; text: string}) => { kept.add(record.id); held.add(normalise(record.text)); };
+    // A record that stays for a chunk of `file` that is written a little differently.
+    const stays = (record: {id: string; text: string}, chunk: Chunk, file: string) => {
+      keep(record);
+      if (record.text !== chunk.text) plan.rewritten.push(file);
+    };
     // First every chunk that is where it was, so that no other takes its record.
     const free = new Map<string, typeof before>();
     for (const record of before) {
@@ -309,41 +316,61 @@ function makePlan(folder: string, name: string, scope: Scope, database: string, 
     for (const item of chunks) {
       const list = free.get(normalise(item.chunk.text));
       const at = list?.findIndex(record => record.source_ref === item.source_ref) ?? -1;
-      if (at >= 0) { keep(list!.splice(at, 1)[0]); item.done = true; }
+      if (at >= 0) { stays(list!.splice(at, 1)[0], item.chunk, item.note.file); item.done = true; }
     }
-    const added = new Map<Note, number>();
-    for (const {note, source_ref, chunk, done} of chunks) {
+    // The visible records that hold a chunk with the old header. Found by its body first, which is the same with
+    // either header.
+    const byBody = new Map<string, typeof chunks>();
+    for (const item of chunks) {
+      const body = normalise(item.chunk.body);
+      byBody.set(body, [...(byBody.get(body) ?? []), item]);
+    }
+    const earlier = new Map<typeof chunks[number], typeof before>();
+    const own = new Set<typeof chunks[number]>();
+    for (const record of before.filter(({id}) => !kept.has(id))) {
+      const file = record.source_ref.slice(prefix.length);
+      const cut = record.text.indexOf('\n\n');
+      for (const item of byBody.get(normalise(cut < 0 ? '' : record.text.slice(cut + 2))) ?? []) {
+        if (normalise(item.chunk.before(file)) !== normalise(record.text)) continue;
+        earlier.set(item, [...(earlier.get(item) ?? []), record]);
+        if (item.source_ref === record.source_ref) own.add(item);
+      }
+    }
+    const added = new Map<Note, string[]>();
+    // A chunk goes first under the file its visible record names.
+    for (const item of [...chunks].sort((a, b) => Number(own.has(b)) - Number(own.has(a)))) {
+      const {note, source_ref, chunk, done} = item;
       if (done) continue;
       const key = normalise(chunk.text);
       // A record of another file with this text: it stays, and nothing is written.
       const record = free.get(key)?.shift();
       if (record) {
-        keep(record);
+        stays(record, chunk, note.file);
         move(record.source_ref.slice(prefix.length), note.file, 'kept');
         continue;
       }
       if (held.has(key)) { plan.repeated.push(note.file); continue; }
-      // Withdrawn as it is now, or with the old header under this name or one a withdrawn record had.
-      if (store && [chunk.text, ...new Set([note.file, ...withdrawn].map(chunk.before))]
-        .some(text => store.withdrawnBefore(scope.namespace, text).length > 0)) {
+      // Withdrawn as it is now, or with the old header under this name or one a withdrawn record had. The old
+      // header says nothing while a record of the same chunk is still visible: that one is replaced.
+      const olds = earlier.get(item);
+      const asked = olds ? [chunk.text] : [chunk.text, ...new Set([note.file, ...withdrawn].map(chunk.before))];
+      if (store && asked.some(text => store.withdrawnBefore(scope.namespace, text).length > 0)) {
         plan.withdrawn.push(note.file);
+        // Nothing replaces the visible copy, so it is not retired.
+        olds?.forEach(keep);
         continue;
       }
       held.add(key);
       plan.adds.push({source_ref, observed_at: note.observed_at, text: chunk.text});
-      added.set(note, (added.get(note) ?? 0) + 1);
+      added.set(note, [...(added.get(note) ?? []), chunk.text]);
     }
     // A record with the old header of a chunk that is being written: it is replaced, not lost.
-    // Found by its body first, which is the same with either header.
     const written = new Set(plan.adds.map(add => add.text));
-    const byBody = new Map<string, typeof chunks>();
-    for (const item of chunks.filter(({chunk}) => written.has(chunk.text))) {
-      byBody.set(item.chunk.body, [...(byBody.get(item.chunk.body) ?? []), item]);
+    const replacements = new Map<string, {file: string; text: string}>();
+    for (const [{note, chunk}, records] of earlier) {
+      if (!written.has(chunk.text)) continue;
+      for (const record of records) replacements.set(record.id, {file: note.file, text: chunk.text});
     }
-    const rewrittenIn = ({text}: {text: string}, file: string) => {
-      const cut = text.indexOf('\n\n');
-      return byBody.get(cut < 0 ? '' : text.slice(cut + 2))?.find(({chunk}) => chunk.before(file) === text)?.note.file;
-    };
     const pending = before.filter(record => !kept.has(record.id));
     // A file that is there but could not be read says nothing about its records: they stay.
     const unread = skipped.filter(entry => entry.why !== 'está vacía');
@@ -353,7 +380,7 @@ function makePlan(folder: string, name: string, scope: Scope, database: string, 
     const missing = new Set<string>();
     for (const record of pending) {
       const file = record.source_ref.slice(prefix.length);
-      const to = rewrittenIn(record, file);
+      const to = replacements.get(record.id)?.file;
       if (to !== undefined) plan.headers++;
       if (read.has(record.source_ref)) changedRefs.add(record.source_ref);
       else if (to !== undefined) move(file, to, 'replaced');
@@ -362,17 +389,22 @@ function makePlan(folder: string, name: string, scope: Scope, database: string, 
       plan.retires.push({record_id: record.id, file, text: record.text});
     }
     const movedTo = new Set(plan.moves.map(item => item.to));
+    const replacing = new Set([...replacements.values()].map(({text}) => text));
     for (const note of notes) {
-      const count = added.get(note) ?? 0;
+      const texts = added.get(note);
       const source_ref = prefix + note.file;
-      if (count === 0) continue;
+      if (!texts) continue;
+      const extra = texts.filter(text => !replacing.has(text)).length;
+      if (!known.has(source_ref) && movedTo.has(note.file) && extra > 0) plan.extra.set(note.file, extra);
       if (note.chunks.length > 1) plan.split.push([note.file, note.chunks.length]);
       if (known.has(source_ref)) changedRefs.add(source_ref);
       else if (!movedTo.has(note.file)) plan.fresh.push(note.file);
     }
     plan.changed = [...changedRefs].map(ref => ref.slice(prefix.length)).sort();
     plan.gone = [...missing].sort();
-    plan.same = [...read].filter(ref => known.has(ref) && !changedRefs.has(ref));
+    plan.rewritten = [...new Set(plan.rewritten)].sort();
+    const rewritten = new Set(plan.rewritten.map(file => prefix + file));
+    plan.same = [...read].filter(ref => known.has(ref) && !changedRefs.has(ref) && !rewritten.has(ref));
     const status = store?.backupStatus(scope);
     plan.records = status?.records ?? 0;
     plan.bytes = status ? status.bytes ?? MAX_BUNDLE_BYTES : 0;
@@ -421,10 +453,19 @@ function report(plan: Plan, folder: string, name: string, all: boolean): string 
       'Se sustituyen por la misma nota sin él.');
   }
   list('Notas que entran', plan.fresh);
-  list('Cambian de sitio', plan.moves.map(({from, to, kept, replaced}) => [`${from} → ${to}:`,
-    ...(kept ? [`${kept} trozos; 0 registros nuevos (su origen sigue diciendo ${from})`] : []),
-    ...(replaced ? [`${replaced} trozos se guardan de nuevo y se retiran ${replaced} anteriores ` +
-      `(${replaced} registros más en la copia)`] : [])].join(' ')));
+  // Said once for each new file, also when it takes chunks from several.
+  const extra = new Map(plan.extra);
+  list('Cambian de sitio', plan.moves.map(({from, to, kept, replaced}) => {
+    const line = [`${from} → ${to}:`,
+      ...(kept ? [`${kept} trozos; 0 registros nuevos (su origen sigue diciendo ${from})`] : []),
+      ...(replaced ? [`${replaced} trozos se guardan de nuevo y se retiran ${replaced} anteriores ` +
+        `(${replaced} registros más en la copia)`] : [])].join(' ');
+    const more = extra.get(to);
+    extra.delete(to);
+    return more ? `${line}; además, ${more} trozos nuevos` : line;
+  }));
+  list('Solo cambian espacios o mayúsculas',
+    plan.rewritten.map(file => `${file}: la memoria conserva la escritura anterior`));
   list('Repetidos', [...new Set(plan.repeated)].map(file => `${file}: un apartado igual a otro; se guarda una vez`));
   list('Se parten', plan.split.map(([file, count]) => `${file}: ${count} trozos`));
   list('Cambiadas', plan.changed.map(file => `${file}: se sustituyen sus trozos cambiados`));

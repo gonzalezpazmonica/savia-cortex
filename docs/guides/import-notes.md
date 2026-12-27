@@ -51,12 +51,12 @@ Run the same two steps whenever the notes change.
 | A changed section | The new chunk is added and the old one retired |
 | A deleted file | Its chunks are retired |
 | A renamed or moved file | Nothing is written: it is listed under "Cambian de sitio", and its memories keep the old file name as origin |
-| Only spaces or capitals changed | Nothing: the memory keeps the earlier writing |
+| Only spaces or capitals changed | Nothing: the memory keeps the earlier writing, and the file is listed under "Solo cambian espacios o mayúsculas" |
 | A file that can no longer be read | Its chunks stay |
 
 Nothing is retired without the same yes. `--keep-missing` keeps the chunks of files that are gone.
 
-Memories imported by the first version of this command have the file name in their first line. The next import lists them and proposes to store them again without it; each one uses one more record. What you had withdrawn of them stays out.
+Memories imported by the first version of this command have the file name in their first line. The next import lists them and proposes to store them again without it; each one uses one more record. What you had withdrawn of them stays out. A memory you can still see is not dropped because a copy of it under another file name was withdrawn: it is the one stored again. If the text without the file name was itself withdrawn, the old memory stays as it is.
 
 The folder is known by its name. If you move it, it is still the same. Two folders with the same name need `--name`, or the second one proposes to retire the first: `--name work`.
 

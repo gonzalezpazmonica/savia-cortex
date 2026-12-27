@@ -10,7 +10,7 @@ SC-010 leaves out "declarative synchronisation of a document or folder" and "par
 - Memories it created are found again by `source_ref` (`md:<folder name>/<file>`) and compared by text. It keeps no state file, and reads the `records` table to list them.
 - The file name is only in `source_ref`, never in the stored text, so a withdrawn chunk is recognised after its file is renamed or moved. Text is compared as withdrawals compare it (spaces and capitals aside), and one text is stored once under a folder name.
 - A renamed or moved file writes nothing. Retiring the record and storing the same text again would mark as withdrawn a text that is still visible.
-- Chunks stored with the earlier header (`# Title (file)`) are proposed for replacement. Those withdrawn with it are still recognised, under their file or a new one.
+- Chunks stored with the earlier header (`# Title (file)`) are proposed for replacement. Those withdrawn with it are still recognised, under their file or a new one, unless a record of the same chunk is still visible: that record is replaced. A visible record with the earlier header is never retired when its replacement is not stored.
 - SC-010 says Cortex does not infer which records belong to a document. The command does, only for its own `source_ref` prefix, and lists every retirement before the yes.
 
 ## Why
