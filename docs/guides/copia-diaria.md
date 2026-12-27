@@ -19,7 +19,7 @@ Se conservan las 7 últimas. Una copia tiene nombre `copia-…` solo cuando ha c
 
 ```sh
 node --experimental-strip-types scripts/copia_diaria.ts copiar <scope.json> <base> --destino ~/copias-cortex &&
-  ls -d ~/copias-cortex/copia-* | head -n -1 | xargs -r rm -r --
+  ls -d ~/copias-cortex/copia-* | head -n -1 | xargs -r -d '\n' rm -r --
 ```
 
 Si tienes copias de esta carpeta en otro sitio, bórralas también.

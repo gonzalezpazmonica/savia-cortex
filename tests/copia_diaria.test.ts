@@ -2,7 +2,7 @@
 // Invented data. Faults are injected with a preload hook written by the test, so the script has no test seam.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test, type TestContext } from 'node:test';
@@ -333,4 +333,60 @@ test('the guide removes only earlier copies when the path has a space', t => {
   assert.equal(left.length, 2, left.join(' '));
   assert.ok(left.includes('otra-cosa'));
   assert.ok(left.every(name => !earlier.includes(name)));
+});
+
+// Copies left by a clock that was ahead: a real one, repeated under names of the coming days.
+function datedAhead(dest: string, real: string, count: number) {
+  const names = Array.from({length: count}, (_, i) =>
+    'copia-' + new Date(Date.now() + (i + 1) * 86_400_000).toISOString().replace(/[-:.]/g, ''));
+  for (const name of names) cpSync(join(dest, real), join(dest, name), {recursive: true});
+  rmSync(join(dest, real), {recursive: true});
+  return names;
+}
+
+for (const count of [1, 7]) {
+  test(`with ${count} copies dated ahead, the new copy is kept and they are named`, t => {
+    const w = world(t);
+    w.note('Un recuerdo.');
+    const ahead = datedAhead(w.dest, w.good(), count);
+    const out = w.copy();
+    assert.equal(out.status, 0, out.stderr);
+    const made = out.stdout.match(/copia-\d{8}T\d{9}Z/)![0];
+    assert.deepEqual(w.copies(), [made, ...ahead]);
+    assert.match(out.stderr, /AVISO.*fecha futura/);
+    for (const name of ahead) assert.ok(out.stderr.includes(name), name);
+  });
+
+  test(`with ${count} copies dated ahead, the guide removes them and keeps the new copy`, t => {
+    const w = world(t);
+    w.note('Un recuerdo.');
+    const home = join(w.dir, 'casa');
+    const dest = join(home, 'copias-cortex');
+    mkdirSync(dest, {recursive: true, mode: 0o700});
+    const real = w.good();
+    cpSync(join(w.dest, real), join(dest, real), {recursive: true});
+    const ahead = datedAhead(dest, real, count);
+    const out = removeEarlier(w, home);
+    assert.equal(out.status, 0, out.stderr);
+    const left = readdirSync(dest).filter(name => name.startsWith('copia-'));
+    assert.equal(left.length, 1, left.join(' '));
+    assert.ok(![real, ...ahead].includes(left[0]));
+    assert.match(out.stdout, /copia buena/);
+  });
+}
+
+test('a copy dated ahead does not hide that records were lost since the last one', t => {
+  const w = world(t);
+  w.note('Primer recuerdo.');
+  datedAhead(w.dest, w.good(), 1);
+  const older = w.db + '.antes';
+  copyFileSync(w.db, older);
+  w.note('Segundo recuerdo.');
+  const newest = w.good();
+  // The database goes back to what it was before the second record.
+  for (const file of [w.db + '-wal', w.db + '-shm']) rmSync(file, {force: true});
+  copyFileSync(older, w.db);
+  const out = w.copy();
+  assert.notEqual(out.status, 0, out.stdout);
+  assert.match(out.stderr, new RegExp(`AVISO.*faltan 1 recuerdos.*${newest}`));
 });
