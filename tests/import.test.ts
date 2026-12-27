@@ -119,10 +119,11 @@ test('C2: a long note is split by headings; each chunk names file and title, and
   assert.ok(chunks.length > 4);
   for (const chunk of chunks) {
     assert.equal(chunk.source_ref, 'md:notas/sub/huerto.md');
-    assert.match(chunk.text.split('\n')[0], /^# Huerto.*\(sub\/huerto\.md\)$/);
+    assert.match(chunk.text.split('\n')[0], /^# Huerto/);
+    assert.ok(!chunk.text.includes('huerto.md'), chunk.text.split('\n')[0]);
     assert.ok(Buffer.byteLength(chunk.text) <= 6000, String(Buffer.byteLength(chunk.text)));
   }
-  assert.ok(chunks.some(chunk => chunk.text.startsWith('# Huerto › Riego (')));
+  assert.ok(chunks.some(chunk => chunk.text.startsWith('# Huerto › Riego\n')));
   assert.ok(chunks.some(chunk => chunk.text.startsWith('# Huerto › Registro › Detalle, parte 1 de ')));
   assert.ok(chunks.some(chunk => chunk.text.includes('Sin nada debajo')));
   assert.ok(!chunks.some(chunk => chunk.text.startsWith('# Huerto › esto no es')));
@@ -188,6 +189,105 @@ test('C3: what the person withdrew does not come back', t => {
   assert.match(out, /a\.md.*retirado antes/);
   assert.match(out, /No hay nada que guardar/);
   assert.equal(ws.records().length, 1);
+});
+
+// --- The file name is not part of the text: it lives in `source_ref` only. ---
+
+const BOILER = 'La revisión de la caldera es en marzo.';
+const BOOTS = 'Las botas tienen dos años de garantía.';
+// What the first version of the importer stored: the file name closed the header line.
+const before = (ws: ReturnType<typeof setup>, file: string, title: string, body: string) =>
+  ws.ok('observe', {source_ref: `md:notas/${file}`, observed_at: '2026-12-25T00:00:00Z',
+    text: `# ${title} (${file})\n\n${body}`, idempotency_key: `old:${file}`});
+const revoke = (ws: ReturnType<typeof setup>, id: string) =>
+  ws.ok('revoke', {record_id: id, expected_version: 1, reason: 'no', idempotency_key: `r:${id}`});
+
+test('a withdrawn section does not come back when its file is renamed or moved', t => {
+  const ws = setup(t, {'casa.md': `# Caldera\n\n${BOILER}\n`, 'botas.md': `${BOOTS}\n`});
+  ws.save();
+  for (const record of ws.records()) {
+    assert.ok(!/casa|botas\.md/.test(record.text), record.text);
+    revoke(ws, record.id);
+  }
+  rmSync(join(ws.folder, 'casa.md'));
+  rmSync(join(ws.folder, 'botas.md'));
+  ws.write('otro-nombre.md', `# Caldera\n\n${BOILER}\n`);
+  ws.write('sub/botas-viejas.md', `${BOOTS}\n`);
+  const out = ws.preview();
+  assert.match(out, /No vuelven: 2\b/);
+  assert.match(out, /No hay nada que guardar/);
+  assert.equal(ws.records().length, 0);
+});
+
+test('what was imported with the old header is replaced after a yes, leaving one copy', t => {
+  const ws = setup(t, {'a.md': `# Caldera\n\n${BOILER}\n`, 'b.md': `${BOOTS}\n`});
+  before(ws, 'a.md', 'Caldera', BOILER);
+  before(ws, 'b.md', 'b', BOOTS);
+  const plan = ws.preview();
+  assert.match(plan, /Trozos a guardar: 2\. Trozos a retirar: 2\./);
+  assert.match(plan, /cabecera anterior/);
+  assert.equal(ws.records().length, 2);
+  ws.save();
+  assert.deepEqual(ws.records().map(record => record.text), [`# Caldera\n\n${BOILER}`, BOOTS]);
+  assert.match(ws.preview(), /No hay nada que guardar/);
+});
+
+test('what was withdrawn with the old header does not come back, under the same name or another', t => {
+  const ws = setup(t, {'a.md': `# Caldera\n\n${BOILER}\n`, 'b.md': `${BOOTS}\n`});
+  for (const id of [before(ws, 'a.md', 'Caldera', BOILER), before(ws, 'b.md', 'b', BOOTS)]) {
+    revoke(ws, (id as {record_id: string}).record_id);
+  }
+  const same = ws.preview();
+  assert.match(same, /No vuelven: 2\b/);
+  assert.match(same, /No hay nada que guardar/);
+  rmSync(join(ws.folder, 'b.md'));
+  ws.write('sub/c.md', `${BOOTS}\n`);
+  const renamed = ws.preview();
+  assert.match(renamed, /No vuelven: 2\b/);
+  assert.match(renamed, /No hay nada que guardar/);
+});
+
+test('renaming a file is counted as a change of place and uses no new records', t => {
+  const ws = setup(t, {'huerto.md': long('Huerto', ['Riego', 'Poda'])});
+  ws.save();
+  const first = ws.records();
+  rmSync(join(ws.folder, 'huerto.md'));
+  ws.write('sub/jardin.md', long('Huerto', ['Riego', 'Poda']));
+  const out = ws.preview();
+  assert.match(out, /Cambian de sitio: 1\b/);
+  assert.match(out, /huerto\.md → sub\/jardin\.md: 2 trozos; 0 registros nuevos/);
+  assert.match(out, /No hay nada que guardar/);
+  assert.doesNotMatch(out, /Desaparecidas/);
+  assert.deepEqual(ws.records(), first);
+});
+
+test('renaming a file imported with the old header says how many records it uses', t => {
+  const ws = setup(t, {'nuevo.md': `# Caldera\n\n${BOILER}\n`});
+  before(ws, 'viejo.md', 'Caldera', BOILER);
+  const out = ws.preview('--keep-missing');
+  assert.match(out, /Cambian de sitio: 1\b/);
+  assert.match(out, /viejo\.md → nuevo\.md: 1 trozos se guardan de nuevo y se retiran 1 .*1 registros más/);
+  ws.save('--keep-missing');
+  assert.deepEqual(ws.records().map(record => record.text), [`# Caldera\n\n${BOILER}`]);
+});
+
+test('the same note in two files is stored once, and importing again proposes nothing', t => {
+  const ws = setup(t, {'a.md': `# Caldera\n\n${BOILER}\n`, 'b.md': `# Caldera\n\n${BOILER}\n`});
+  assert.match(ws.save(), /Guardado: 1 trozos nuevos/);
+  const again = ws.preview();
+  assert.match(again, /Repetidos: 1\b/);
+  assert.match(again, /No hay nada que guardar/);
+  // Retiring one of the two copies would mark the text the other one still holds.
+  rmSync(join(ws.folder, 'a.md'));
+  assert.match(ws.preview(), /No hay nada que guardar/);
+  assert.equal(ws.records().length, 1);
+});
+
+test('a change of spaces or capitals alone replaces nothing', t => {
+  const ws = setup(t, {'a.md': `# Caldera\n\n${BOILER}\n`});
+  ws.save();
+  ws.write('a.md', `# Caldera\n\n${BOILER.toUpperCase().replace(' ', '  ')}\n`);
+  assert.match(ws.preview(), /No hay nada que guardar/);
 });
 
 test('C4: links, hidden and binary files stay out, and what looks like a secret is never saved or printed', t => {
