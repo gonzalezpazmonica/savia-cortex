@@ -26,3 +26,17 @@ test('the receipt records the five decisions and claims no criterion as met', ()
   assert.match(receipt, /No acceptance criterion[^\n]*is met/);
   assert.doesNotMatch(receipt, /criteri(on|a)[^\n]*\b(passed|is verified|are met)\b/i);
 });
+
+test('SC-014 points to the proposed exception of its rule 5 where it speaks of the MCP tools, and keeps the rule', () => {
+  const lines = read(SPEC).split('\n');
+  const line = (start: string) => lines.find(row => row.startsWith(start)) ?? assert.fail(`no line starts with ${start}`);
+  const anchor = '](SC-008-A2-form-approval.md#what-the-form-still-gives-away)';
+  for (const start of ['**Status:**', '- The MCP tools answer a withdrawn text exactly as a new one']) {
+    assert.ok(line(start).includes(anchor), start);
+    assert.match(line(start), /PROPOSED/, start);
+    assert.match(line(start), /`--form`/, start);
+  }
+  // The approved text of the rule is not rewritten: the annex amends it, if the operator merges it.
+  assert.match(line('5. **Proposals.**'), /The MCP proposal tools answer exactly as for any other text, so that they cannot be used to test guesses\.$/);
+  assert.match(read('docs/specs/SC-008-A2-form-approval.md'), /^## What the form still gives away$/m);
+});
