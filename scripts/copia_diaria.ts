@@ -122,10 +122,34 @@ function copy(scopePath: string, database: string, destination: string) {
   }
 }
 
+// Which withdrawals a ledger names: with the mark of the text, or without it.
+function withdrawals(ledger: string): Set<string> {
+  const entries = readFileSync(ledger, 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line));
+  return new Set(entries.flatMap(({namespace, id, mark}) =>
+    [JSON.stringify([namespace, id]), ...(mark ? [JSON.stringify([namespace, id, 'mark'])] : [])]));
+}
+
+const quoted = (path: string) => `'${path.replaceAll("'", "'\\''")}'`;
+
+// The witness outside the folder: a ledger only grows, so one that lacks what the last good copy holds is an
+// older one. Opening the database has already added to it what its mirror and its records know.
+function wentBack(database: string, destination: string, previous: string) {
+  const witness = join(destination, previous, 'retiradas.jsonl');
+  const ledger = database + '.withdrawn';
+  const present = withdrawals(ledger);
+  const missing = new Set([...withdrawals(witness)].filter(entry => !present.has(entry))
+    .map(entry => JSON.stringify(JSON.parse(entry).slice(0, 2)))).size;
+  if (missing === 0) return;
+  // The ledger of the copy goes first: the watermark of every copy is taken over its first lines.
+  throw new Error(`${missing === 1 ? 'falta 1 retirada' : `faltan ${missing} retiradas`} que sí están en ${previous}: ` +
+    'la carpeta de la base ha vuelto atrás y lo retirado podría reaparecer. No se ha copiado ni borrado nada. ' +
+    'Sin otra orden de Cortex en marcha, trae el registro del destino y repite la copia:\n' +
+    `  (umask 077; { cat ${quoted(witness)}; echo; cat ${quoted(ledger)}; } > ${quoted(ledger + '.nuevo')} && ` +
+    `mv ${quoted(ledger + '.nuevo')} ${quoted(ledger)})\n` +
+    'Si después dice que faltan recuerdos, recupera la copia entera: apartado «Recuperar» de la guía');
+}
+
 function keep(scope: Scope, database: string, destination: string) {
-  for (const name of readdirSync(destination).filter(name => name.startsWith(PARTIAL))) {
-    rmSync(join(destination, name), {recursive: true, force: true});
-  }
   // A copy dated ahead sorts after every new one, so the newest one dated up to now is looked up apart.
   const present = copiesIn(destination);
   const now = stamp();
@@ -139,6 +163,7 @@ function keep(scope: Scope, database: string, destination: string) {
   } finally {
     store.close();
   }
+  for (const previous of references) if (previous) wentBack(database, destination, previous);
   // Records are never deleted, only withdrawn: one that the last good copy has and this database lacks is lost.
   const exported = new Set(bundle.records.map(record => record.id));
   for (const previous of references) {
@@ -149,6 +174,9 @@ function keep(scope: Scope, database: string, destination: string) {
       throw new Error(`faltan ${lost} recuerdos que sí están en ${previous}: la base se ha perdido o se ha ` +
         'cambiado. No se toca ninguna copia. Si la base es nueva a propósito, usa otro destino');
     }
+  }
+  for (const name of readdirSync(destination).filter(name => name.startsWith(PARTIAL))) {
+    rmSync(join(destination, name), {recursive: true, force: true});
   }
   const partial = mkdtempSync(join(destination, PARTIAL));
   try {
