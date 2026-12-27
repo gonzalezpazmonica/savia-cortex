@@ -1,0 +1,58 @@
+# What consumers of Cortex rely on
+
+Two programs use Cortex today: **a consumer by command line** and **a consumer that imports modules**. This page is what they can count on when they update. Each promise has a number and a test of the same number in [`tests/consumer_contract.test.ts`](../../tests/consumer_contract.test.ts).
+
+**To change a promise**, change this page and its test in the same change, and say it in the [CHANGELOG](../../CHANGELOG.md): what breaks and what the consumer has to do.
+
+“Record” is a note with its identifier. A “reference” is `record_id`, `version`, `source_ref`, `observed_at`.
+
+## Promised
+
+### Command line
+
+- **P01** `node --experimental-strip-types src/cli.ts <command> <scope.json> <database>` reads JSON on stdin and answers one JSON line on stdout. It needs no more environment than `HOME`, `PATH`, `LANG` and the `CORTEX_` variables. The scope is `{principal, namespace}`.
+- **P02** `batch` takes `{schema_version: 1, observe: [{source_ref, observed_at, text, idempotency_key}], retire: [{record_id, expected_version, reason, idempotency_key}]}` and answers `observe` and `retire` rows in the order asked (`record_id`, `version`, `receipt`, `replayed`, `state`: `active` or `withdrawn`), plus `watermark` when it retires.
+- **P03** The same `batch` again gives the same receipts, with `replayed: true`, and saves nothing more.
+- **P04** `batch` is all or nothing. `INVALID_INPUT`, `WITHDRAWN_BEFORE`, `NOT_FOUND`, `STALE_VERSION`, `CONFLICT` and `ALREADY_REVOKED` mean that nothing was applied.
+- **P05** `batch` takes at least ten notes and one retirement, a text of 65536 bytes, and 1024 bytes of `source_ref` and of `reason`.
+- **P06** `observe` takes `{source_ref, observed_at, text, idempotency_key}` and answers `record_id`. Text and source read back as sent; `observed_at` in UTC with milliseconds.
+- **P07** `export` answers `schema_version: 2`, `records` (`id`, `version`, `source_ref`, `observed_at`, `recorded_at`, `text`, `withdrawn_at`), `watermark`, `sha256` and the fields it seals. `sha256` is that of the compact JSON of the other fields, in the order given.
+- **P08** `export` over the backup limit fails with `LIMIT_EXCEEDED`.
+- **P09** `restore` takes that bundle on stdin and `CORTEX_WITHDRAWAL_WATERMARK`, into a target with its ledger and no database. What was withdrawn after the export does not come back.
+- **P10** `restore` into a database that holds data fails with `TARGET_NOT_EMPTY` and leaves it as it was.
+- **P11** `restore` without a watermark fails and writes no record.
+- **P12** `status` takes `{}` and answers `{backup: {state}}`: `ok`, `near_limit` or `over_limit`.
+- **P13** `status` does not create a database that is not there: it fails.
+- **P14** `search` on a database that is not there creates it.
+- **P15** `search` takes `{query, limit}` and answers `{hits, truncated}`, each hit a reference.
+- **P16** `search` gives the latest saved first.
+- **P17** `search` matches the query as one contiguous string, brackets included.
+- **P18** `find` takes `{query, limit}`, with at least fourteen words, and answers `hits` (a reference plus `matched_terms`) and `truncated`.
+- **P19** A withdrawn record is in no `search` or `find`. `get` still answers it: `version: 2`, `text: null`, `withdrawn_at`.
+- **P20** A warning is one JSON line `{warning, ...}` on stderr. The reply is on stdout and the exit code is 0.
+- **P21** A failure is one JSON line `{error: CODE, ...}` on stderr, exit 1 and nothing on stdout. An unknown command or a missing argument exits 2.
+- **P22** The withdrawal ledger is the file `<database>.withdrawn`.
+
+### Imported modules — transitional (“de paso”)
+
+Promised only until the consumer moves to **public batch reading**: a command that reads several records, and searches and reads them, in one start. It does not exist yet. New consumers should not import `src/`.
+
+- **P23** `identity.ts`: `loadIdentity(path)` gives `.scope`; `isExpired(identity)` says whether it has run out.
+- **P24** `store.ts`: `new Store(database, true)` neither creates the database nor writes in it.
+- **P25** `store.execute(scope, 'get', {record_id}, budget)` gives `record_id`, `version`, `source_ref`, `observed_at`, `recorded_at`, `text`, `withdrawn_at`; `NOT_FOUND` if it is not there.
+- **P26** `execute` with `search` answers as the command does: latest first.
+- **P27** `execute` with `find` works on a read-only store and answers as the command does.
+- **P28** `execute` with `status` answers `{backup: {state}}`.
+- **P29** `mcp_budget.ts`: `readBudget(env)` reads `CORTEX_MCP_DEADLINE_MS` and `CORTEX_MCP_WORK_CAP`; `execute` obeys its result.
+- **P30** `store.warnings` holds the warnings of the calls made; `store.close()` closes. Errors carry their code in `code`.
+- **P31** (“de paso”) A file copy of the database has a table `records`, one row per record, which a consumer counts when `export` is over its limit. Public batch reading does not replace this; nothing does yet.
+
+## Not promised
+
+- The text of `detail`, of the usage line and of messages; other fields of errors and warnings.
+- The value of `watermark`, `receipt` and `record_id` beyond being strings to keep and give back.
+- The order of `find` hits, its `outcome`, `terms` and ranking.
+- Timings, and the size or layout of the database and of the state folder, apart from P22 and P31.
+- Which code an importer gets for a missing or unreadable database, or for a write on a read-only store.
+- Anything else in `src/`: other exports, constructor options, operations and tables.
+- The MCP server has its own [contract](mcp-v0.md). The minimum Node.js is `engines.node` in `package.json`.

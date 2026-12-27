@@ -321,12 +321,12 @@ promise('P23', 'loadIdentity gives the scope and isExpired says whether it has r
 promise('P24', 'a Store opened read-only neither creates a database nor writes in one', t => {
   const c = consumer(t);
   const search: Step[] = [['search', {query: 'alpha', limit: 1}]];
-  assert.equal(refusal(c.modules('run', search)), 'UNAVAILABLE');
+  // The codes of these two refusals are the ones of SQLite, so only the refusal is promised.
+  refusal(c.modules('run', search));
   assert.equal(existsSync(c.database), false);
   save(c, note('one', 'alpha'));
   const before = readFileSync(c.database);
   read(c, search);
-  // The code here is the one of SQLite, so only the refusal is promised.
   refusal(c.modules('run', [['observe', note('two', 'alpha two')]]));
   assert.deepEqual(readFileSync(c.database), before);
 });
