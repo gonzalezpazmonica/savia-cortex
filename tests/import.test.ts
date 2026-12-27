@@ -420,3 +420,13 @@ test('a change of spaces or capitals alone is said in the summary', t => {
   ws.write('c.md', `# Caldera\n\n${BOILER.toUpperCase()}\n`);
   assert.match(ws.preview(), /Solo cambian espacios o mayúsculas: 1\n {2}- c\.md:/);
 });
+
+test('an old copy that moves is said to go to the file its replacement names', t => {
+  const ws = setup(t, {'a.md': `# Caldera\n\n${BOILER}\n`, 'b.md': `# Caldera\n\n${BOILER}\n`});
+  before(ws, 'viejo.md', 'Caldera', BOILER);
+  const out = ws.preview();
+  assert.match(out, /viejo\.md → a\.md: 1 trozos se guardan de nuevo/);
+  assert.doesNotMatch(out, /Notas que entran/);
+  ws.save();
+  assert.deepEqual(copies(ws), [['md:notas/a.md', `# Caldera\n\n${BOILER}`]]);
+});
