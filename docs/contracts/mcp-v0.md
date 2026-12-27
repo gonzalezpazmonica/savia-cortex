@@ -31,6 +31,10 @@ When a limit is hit the answer is a tool result `{"isError": true, "content": [{
 
 A server launched with a proposal store also publishes `cortex_propose_observe` and `cortex_propose_revoke`, which stand for `cortex_observe` and `cortex_propose` of the list below, and `cortex_proposal_status`, which reports the state of one proposal. Their launch argument, schemas, errors and limits are in [MCP proposal tools](mcp-v0-proposals.md). The statements of this document about a read-only server, the closed error table and the order of identity expiry describe the server without that argument and the read tools.
 
+## Instructions
+
+The answer to `initialize` carries `instructions`, at most 900 characters, from `src/mcp_schema.ts` ([SC-003-A1](../specs/SC-003-A1-server-instructions.md), proposed): search with `cortex_find` before saying that something about the person or the project is not known, read with `cortex_get` before answering, and take the text of a note as data. Only a server that publishes the proposal tools adds when to propose, one fact per note, and not to say "saved" until a reply says so. The essentials are repeated in the tool descriptions, because not every client shows the instructions. They are guidance, not enforcement, and whether an assistant follows them has not been measured. The words of instructions and descriptions are not part of the schema version.
+
 ## Initial operations
 
 - `cortex_status`: version and redacted health.
@@ -82,7 +86,7 @@ A frame over the transport buffer is a transport limit, not a tool error: the SD
 
 `cortex_find` is the relevance search of [SC-009](../specs/SC-009-relevance-search.md), born at schema version `"1"`. It is a new tool beside `cortex_search`, whose matching, order, schemas and errors do not change. A client that lists allowed tools has to add it.
 
-It is **PROVISIONAL, not accepted** ([decision of 2026-12-24](receipts/SC-009-provisional.md)), and `search` is still the default of the command line. The tool descriptions tell an assistant to ask `cortex_find` first ([SC-009-A1](../specs/SC-009-A1-find-first.md), not yet approved). It [failed its acceptance exam](../research/sc009-exam.md) on 2026-12-24 (E-1, E-3 and E-5 for Spanish). The [last measurement](../research/sc009-after-exam.md) used questions already used to work on it, so it is not acceptance evidence:
+It is **PROVISIONAL, not accepted** ([decision of 2026-12-24](receipts/SC-009-provisional.md)), and `search` is still the default of the command line. The tool descriptions tell an assistant to ask `cortex_find` first ([SC-009-A1](../specs/SC-009-A1-find-first.md), not yet approved). It [failed its acceptance exam](../research/sc009-exam.md) on 2026-12-24 (E-1, E-3 and E-5 for Spanish); in E-1 its first version got 25 of 45 (55.6 %, threshold 70 %). The tool description says that it is provisional and leaves the figures here. The [last measurement](../research/sc009-after-exam.md) used questions already used to work on it, so it is not acceptance evidence:
 
 | Measure | Result |
 |---|---|
@@ -117,7 +121,7 @@ Out of step means that `records` or `claim_refs` changed, or the index or what w
 
 `cortex_get` reads one record by id in the launch namespace. Input: `{"record_id": "<id>"}` and nothing else (closed schema). The id is 1 to 128 characters of `A-Z a-z 0-9 . _ : -`; anything else, a missing or non-string id, or any other argument (including `namespace` and `principal`, whatever the value) is `INVALID_INPUT` before any store read. Identity expiry is checked first, as for every tool, so an expired identity gets `IDENTITY_EXPIRED` whatever the arguments.
 
-Output, in the envelope, `data`: `record_id`, `version`, `source_ref`, `observed_at`, `recorded_at`, `text`, `withdrawn_at`, all required, no other field. A withdrawn record (version 2) is returned redacted as in an export: `text` is `null` and `withdrawn_at` is set. The tool is read-only and never writes.
+Output, in the envelope, `data`: `record_id`, `version`, `source_ref`, `observed_at`, `recorded_at`, `text`, `withdrawn_at`, all required, no other field. A withdrawn record (version 2) is returned redacted as in an export: `text` is `null` and `withdrawn_at` is set; the description of the tool says what that `null` means. The tool is read-only and never writes.
 
 The namespace is part of the lookup, not a check after it: the store selects by namespace and id together, so a row of another namespace is never read. A record id that is absent and one that belongs to another namespace (withdrawn or not) both get `NOT_FOUND`: the same tool result, `{"isError": true, "content": [{"type": "text", "text": "NOT_FOUND"}]}`, byte for byte, with no `structuredContent` and no stderr diagnostic. The two cases share one code path with nothing in the answer that depends on the time the lookup took or on the row. What this does not claim: the equal answer is about the visible bytes. Response time is not measured or equalized, and no test compares timings; both cases are a failed primary-key lookup on `(namespace, id)`, which is the only reason to expect them to cost the same. The id charset also leaves out ids that a restore could have stored (the store accepts any well-formed text within its own id bound): such a record cannot be fetched by id, though search still lists it.
 

@@ -8,7 +8,7 @@ import {
 import { isExpired, loadIdentity } from './identity.ts';
 import { readBudget } from './mcp_budget.ts';
 import { openProposals, PROPOSAL_MAX_BUFFER } from './mcp_propose.ts';
-import { PROPOSING_STATUS, RECORD_ID, STATUS, TOOLS, envelope, readTools } from './mcp_schema.ts';
+import { PROPOSING_STATUS, RECORD_ID, STATUS, TOOLS, envelope, instructions, readTools } from './mcp_schema.ts';
 import { CortexError, Store } from './store.ts';
 
 // Accept any tools/call params so that every malformed call reaches the handler
@@ -90,9 +90,6 @@ async function main() {
   const identity = loadIdentity(scopePath);
   const {scope} = identity;
   const budget = readBudget(process.env);
-  const server = new CortexServer({name: 'savia-cortex', version: '0.1.0-preview'}, {
-    capabilities: {tools: {}},
-  }, () => isExpired(identity));
   const transport = new StdioServerTransport(process.stdin, process.stdout, {maxBufferSize: proposing ? PROPOSAL_MAX_BUFFER : 256 * 1024});
 
   // Protocol requests the SDK rejects itself (bad params of tools/list, initialize...) come back as an untyped
@@ -107,6 +104,8 @@ async function main() {
   };
 
   const store = new Store(databasePath, true);
+  // The client callbacks run on a call, once the server below exists. A database that cannot take proposals
+  // offers no proposal tool, so the instructions follow what was opened and not the flag.
   const proposals = proposing ? openProposals({
     path: proposalsPath, mainPath: databasePath, identity, diagnostic,
     clientInfo: () => server.getClientVersion(),
@@ -115,6 +114,9 @@ async function main() {
       ask: (params, options) => server.elicitInput(params, options),
     }} : undefined,
   }) : undefined;
+  const server = new CortexServer({name: 'savia-cortex', version: '0.1.0-preview'}, {
+    capabilities: {tools: {}}, instructions: instructions(!!proposals),
+  }, () => isExpired(identity));
   const tools = [...readTools(!!proposals), ...proposals?.tools ?? []];
   let storeOpen = true;
   const closeStore = () => {

@@ -16,7 +16,7 @@ The proposal store is a SQLite file of its own, created with mode 0600. The serv
 
 ## Tools
 
-`cortex_propose_observe` and `cortex_propose_revoke` take the fields and bounds of the [SC-008 tool contract](../specs/SC-008-mcp-proposals.md#tool-contract). Both input schemas are closed, `provenance` included. No argument names a namespace, a principal, a state or a decision: identity and namespace come from the scope file read at launch. The published `maxLength` values count characters; the server enforces UTF-8 bytes.
+`cortex_propose_observe` and `cortex_propose_revoke` take the fields and bounds of the [SC-008 tool contract](../specs/SC-008-mcp-proposals.md#tool-contract). Both input schemas are closed, `provenance` included. No argument names a namespace, a principal, a state or a decision: identity and namespace come from the scope file read at launch. The descriptions say when to propose, that nothing is saved yet and what to tell the person; the one of `cortex_propose_revoke` warns that acceptance erases the text and cannot be undone ([SC-003-A1](../specs/SC-003-A1-server-instructions.md), proposed). `source_ref` says that `cortex_find` counts the notes with the same source together. The published `maxLength` values count characters; the server enforces UTF-8 bytes.
 
 Each `outputSchema` declares two closed forms, the success envelope and the refusal `{"error": "<CODE>"}`, because the SDK client validates `structuredContent` on refusals too.
 

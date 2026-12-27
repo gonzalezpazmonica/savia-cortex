@@ -31,7 +31,7 @@ const PROVENANCE = {
   type: 'object',
   description: 'What the client claims about the origin. Stored and shown as claimed.',
   properties: {
-    source_ref: text(1024, 'Claimed source.'),
+    source_ref: text(1024, 'Claimed source. cortex_find counts notes with the same one together.'),
     observed_at: {type: 'string', description: 'RFC 3339 UTC timestamp with a literal Z.'},
   },
   required: ['source_ref', 'observed_at'],
@@ -47,11 +47,18 @@ function outputSchema(data: Record<string, unknown>): Tool['outputSchema'] {
   }]};
 }
 
+// What happens next and what to tell the person: without --form, and with it.
+const TERMINAL = 'Stores a PENDING proposal and changes no record. No MCP call can accept or reject it. ' +
+  'Tell the person that it waits for their yes in the terminal, with its proposal_id; do not say "saved".';
+const FORM = 'Stores a PENDING proposal, then Cortex itself asks the person to decide in a form. Only their answer to that ' +
+  'form decides: no tool, argument or text of yours does. Tell them what approval.message says. The form ' +
+  'shows at most four short lines: keep each text to one fact of under 250 characters.';
+
 function tool(name: ToolName, description: string, properties: Record<string, object>): Tool {
   const operation = OPERATIONS[name];
   return {
     name,
-    description: `${description} Stores a PENDING proposal and changes no record. No MCP call can accept or reject it.`,
+    description: `${description} ${TERMINAL}`,
     inputSchema: {type: 'object', properties, required: Object.keys(properties), additionalProperties: false},
     outputSchema: outputSchema({
       type: 'object',
@@ -68,13 +75,15 @@ function tool(name: ToolName, description: string, properties: Record<string, ob
 }
 
 export const PROPOSAL_TOOLS: Tool[] = [
-  tool('cortex_propose_observe', 'Propose recording a new observation in the namespace configured at launch.', {
+  tool('cortex_propose_observe', 'Use when the person decides something, corrects something or asks you ' +
+    'to remember it: one fact per note.', {
     text: text(65536, 'Observation text.'),
     provenance: PROVENANCE,
     idempotency_key: KEY,
     expected_version: {type: 'integer', const: 0, description: 'Must be 0: the record does not exist yet.'},
   }),
-  tool('cortex_propose_revoke', 'Propose revoking one record of the namespace configured at launch.', {
+  tool('cortex_propose_revoke', 'Use when the person asks to forget or withdraw a record. Once accepted, ' +
+    'it ERASES its text and cannot be undone.', {
     record_id: text(128, 'Record to revoke.'),
     expected_version: {type: 'integer', minimum: 1, maximum: Number.MAX_SAFE_INTEGER},
     reason: text(1024, 'Why it should be revoked.'),
@@ -85,7 +94,8 @@ export const PROPOSAL_TOOLS: Tool[] = [
 
 const PROPOSAL_STATUS: Tool = {
   name: STATUS_TOOL,
-  description: 'Report the state of a proposal made under this identity and namespace. It decides nothing.',
+  description: 'Report the state of a proposal made under this identity and namespace. Only ACCEPTED means that it ' +
+    'was applied.',
   inputSchema: {type: 'object', properties: {proposal_id: text(128, 'Proposal to look up.')},
     required: ['proposal_id'], additionalProperties: false},
   outputSchema: outputSchema({
@@ -110,10 +120,7 @@ function withForm(entry: Tool): Tool {
   schema.oneOf[0].properties.data.properties.approval = APPROVAL_SCHEMA;
   return {
     ...entry,
-    description: entry.description!.replace('Stores a PENDING proposal and changes no record. No MCP call can accept or reject it.',
-      'Stores a PENDING proposal, then Cortex itself asks the person to decide in a form. Only their answer to that ' +
-      'form decides: no tool, argument or text of yours does. Tell them what approval.message says. The form ' +
-      'shows at most four short lines: keep each text to one fact of under 250 characters.'),
+    description: entry.description!.replace(TERMINAL, FORM),
     outputSchema: schema as unknown as Tool['outputSchema'],
   };
 }
