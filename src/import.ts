@@ -2,8 +2,9 @@
 // (docs/specs/SC-010-A1-folder-import.md). It reads the folder, says what it would do, and writes only after
 // an explicit yes: "sí" at a terminal, or `--confirm` with the hash of the plan that was shown.
 //
-// What was imported before is read back from the records themselves: `source_ref` is `md:<name>/<file>` and
-// each chunk opens with its title and file. So there is no state file that could drift from the database.
+// What was imported before is read back from the records themselves: `source_ref` is `md:<name>/<file>`, and
+// that is the only place the file name goes. The text of a chunk does not change when its file is renamed,
+// so a withdrawn chunk is still recognised. So there is no state file that could drift from the database.
 import { createHash } from 'node:crypto';
 import { closeSync, constants, fstatSync, openSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { basename, join } from 'node:path';
@@ -12,6 +13,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { warnBackup } from './backup_warning.ts';
 import { MAX_BATCH_ITEMS, parseBatch, runBatch } from './batch.ts';
 import { isExpired, loadIdentity } from './identity.ts';
+import { normalise } from './marks.ts';
 import { CortexError, MAX_BUNDLE_BYTES, Store } from './store.ts';
 
 const USAGE = 'Usage: cortex import <folder> <scope.json> <database> [--confirm <hash>] [--keep-missing] ' +
@@ -116,42 +118,55 @@ function pieces(text: string): string[] {
   return out;
 }
 
-export function chunkNote(source: string, file: string): {chunks: string[]; secrets: Secret[]} {
+// `text` is what is stored. `before` is what the first version stored for the same chunk of a note in `file`:
+// it closed the header with the file name, which also stood in for a missing title.
+export type Chunk = {text: string; body: string; before: (file: string) => string};
+const stem = (file: string) => basename(file).replace(/\.(md|markdown)$/i, '');
+
+export function chunkNote(source: string, file: string): {chunks: Chunk[]; secrets: Secret[]} {
   const {title: named, titleLine, root} = outline(source);
   const first = root.children.find(child => child.level === 1);
-  const title = named ?? first?.title ?? basename(file).replace(/\.(md|markdown)$/i, '');
-  const chunks: string[] = [];
+  const own = named ?? first?.title;
+  const chunks: Chunk[] = [];
   const secrets: Secret[] = [];
   const found = (lines: Line[]) => lines.flatMap(line => {
     const kind = secretIn(line.text);
     return kind ? [{line: line.number, kind}] : [];
   });
-  // A title that holds a secret would go into every chunk.
-  const titleSecret = secretIn(title);
+  // A title that holds a secret would go into every chunk. A file name stands for a missing title.
+  const titleSecret = secretIn(own ?? stem(file));
   if (titleSecret) return {chunks, secrets: [{line: titleLine ?? first?.heading?.number ?? 1, kind: titleSecret}]};
+  // `path` holds the headings above the chunk, the title of the note not yet taken out.
   const emit = (path: string[], body: string) => {
     const parts = bytes(body) <= CHUNK_BYTES ? [body] : pieces(body);
     parts.forEach((part, index) => {
       const label = parts.length > 1 ? `, parte ${index + 1} de ${parts.length}` : '';
-      const header = `# ${shown([title, ...path].join(' › '))}${label} (${shown(file)})`;
-      chunks.push(part ? `${header}\n\n${part}` : header);
+      const under = (header: string) => (header && part ? `${header}\n\n${part}` : header || part);
+      const header = (titles: string[], after: string) => `# ${shown(titles.join(' › '))}${label}${after}`;
+      const titles = [...(own === undefined ? [] : [own]), ...path.filter(entry => entry !== own)];
+      const text = under(titles.length > 0 || label ? header(titles, '') : '');
+      if (!text) return;
+      chunks.push({text, body: part, before: old => {
+        const title = own ?? stem(old);
+        return under(header([title, ...path.filter(entry => entry !== title)], ` (${shown(old)})`));
+      }});
     });
   };
   const visit = (section: Section, path: string[]) => {
-    const inside = section.heading && section.title !== title ? [...path, section.title] : path;
+    const inside = section.heading ? [...path, section.title] : path;
     const under = [...section.own, ...section.children.flatMap(allLines)];
     const secret = found(section.heading ? [section.heading, ...under] : under);
     // Whole, when it is short enough and holds nothing that has to stay out.
     if (secret.length === 0 && bytes(joined(under)) <= CHUNK_BYTES) {
       // The heading that gives the note its title is already in the header line.
-      const body = joined(section === root && first?.title === title ? under.filter(line => line !== first.heading) : under);
+      const body = joined(section === root && first !== undefined && first.title === own ? under.filter(line => line !== first.heading) : under);
       if (body || section.heading || named !== undefined) emit(inside, body);
       return;
     }
     // Otherwise its own text and then each subsection. A secret keeps out only the section that holds it.
-    const own = found(section.heading ? [section.heading, ...section.own] : section.own);
-    secrets.push(...own);
-    if (own.length === 0 && joined(section.own)) emit(inside, joined(section.own));
+    const held = found(section.heading ? [section.heading, ...section.own] : section.own);
+    secrets.push(...held);
+    if (held.length === 0 && joined(section.own)) emit(inside, joined(section.own));
     // A heading that holds a secret would go into the header of everything under it.
     if (section.heading && secretIn(section.heading.text)) return;
     for (const child of section.children) visit(child, inside);
@@ -162,7 +177,7 @@ export function chunkNote(source: string, file: string): {chunks: string[]; secr
 
 // --- The folder. Links are not followed; hidden and binary files stay out. ---
 
-type Note = {file: string; observed_at: string; chunks: string[]; secrets: Secret[]};
+type Note = {file: string; observed_at: string; chunks: Chunk[]; secrets: Secret[]};
 type Skipped = {file: string; why: string; directory?: boolean};
 
 function readFolder(folder: string): {notes: Note[]; skipped: Skipped[]} {
@@ -223,28 +238,36 @@ function readFolder(folder: string): {notes: Note[]; skipped: Skipped[]} {
 
 type Add = {source_ref: string; observed_at: string; text: string};
 type Retire = {record_id: string; file: string; text: string};
+// Records of one file whose content is now in another: kept as they are, or written again without the old
+// header. `from` and `to` are file names.
+type Move = {from: string; to: string; kept: number; replaced: number};
 type Plan = {
   adds: Add[]; retires: Retire[]; fresh: string[]; changed: string[]; same: string[]; gone: string[];
   split: Array<[string, number]>; withdrawn: string[]; skipped: Skipped[]; secrets: Array<Secret & {file: string}>;
-  records: number; bytes: number;
+  moves: Move[]; repeated: string[]; headers: number; records: number; bytes: number;
 };
 
 type Scope = Parameters<Store['inBatch']>[0];
 
-// The visible records imported under this name. Read from the table; `get` hides what the store hides.
+// The records imported under this name: the visible ones, and the `source_ref` of those withdrawn. Read from
+// the table; `get` hides what the store hides.
 function imported(store: Store, scope: Scope, database: string, prefix: string) {
   const db = new DatabaseSync(database, {readOnly: true});
   let rows;
   try {
-    rows = db.prepare(`SELECT id, source_ref FROM records WHERE namespace=? AND text IS NOT NULL
+    rows = db.prepare(`SELECT id, source_ref FROM records WHERE namespace=?
       AND substr(source_ref,1,length(?))=? ORDER BY rowid`).all(scope.namespace, prefix, prefix);
   } finally {
     db.close();
   }
-  return rows.flatMap(row => {
+  const live: Array<{id: string; source_ref: string; text: string}> = [];
+  const withdrawn = new Set<string>();
+  for (const row of rows) {
     const {text} = store.execute(scope, 'get', {record_id: String(row.id)}) as {text: string | null};
-    return text === null ? [] : [{id: String(row.id), source_ref: String(row.source_ref), text}];
-  });
+    if (text === null) withdrawn.add(String(row.source_ref).slice(prefix.length));
+    else live.push({id: String(row.id), source_ref: String(row.source_ref), text});
+  }
+  return {live, withdrawn};
 }
 
 function makePlan(folder: string, name: string, scope: Scope, database: string, keepMissing: boolean): Plan {
@@ -253,47 +276,99 @@ function makePlan(folder: string, name: string, scope: Scope, database: string, 
   // Nothing is created before the yes, so a database that is not there stays that way.
   const store = statSync(database, {throwIfNoEntry: false})?.size ? new Store(database, true) : undefined;
   try {
-    const before = store ? imported(store, scope, database, prefix) : [];
-    const free = new Map<string, string[]>();
-    for (const record of before) {
-      const key = JSON.stringify([record.source_ref, record.text]);
-      free.set(key, [...(free.get(key) ?? []), record.id]);
-    }
+    const {live: before, withdrawn} = store ? imported(store, scope, database, prefix) :
+      {live: [], withdrawn: new Set<string>()};
     const known = new Set(before.map(record => record.source_ref));
     const plan: Plan = {adds: [], retires: [], fresh: [], changed: [], same: [], gone: [], split: [], withdrawn: [],
-      skipped, secrets: [], records: 0, bytes: 0};
-    const kept = new Set<string>();
-    const changedRefs = new Set<string>();
+      skipped, secrets: [], moves: [], repeated: [], headers: 0, records: 0, bytes: 0};
     const read = new Set<string>();
+    const chunks: Array<{note: Note; source_ref: string; chunk: Chunk; done?: boolean}> = [];
     for (const note of notes) {
       const source_ref = prefix + note.file;
       if (bytes(source_ref) > 1024) { skipped.push({file: note.file, why: 'la ruta es demasiado larga'}); continue; }
       read.add(source_ref);
       plan.secrets.push(...note.secrets.map(secret => ({...secret, file: note.file})));
-      let added = 0;
-      for (const text of note.chunks) {
-        const match = free.get(JSON.stringify([source_ref, text]))?.shift();
-        if (match !== undefined) { kept.add(match); continue; }
-        if (store && store.withdrawnBefore(scope.namespace, text).length > 0) { plan.withdrawn.push(note.file); continue; }
-        plan.adds.push({source_ref, observed_at: note.observed_at, text});
-        added++;
-      }
-      if (added > 0 && note.chunks.length > 1) plan.split.push([note.file, note.chunks.length]);
-      if (added > 0 && known.has(source_ref)) changedRefs.add(source_ref);
-      else if (added > 0) plan.fresh.push(note.file);
+      chunks.push(...note.chunks.map(chunk => ({note, source_ref, chunk})));
     }
+    const move = (from: string, to: string, how: 'kept' | 'replaced') => {
+      let entry = plan.moves.find(item => item.from === from && item.to === to);
+      if (!entry) plan.moves.push(entry = {from, to, kept: 0, replaced: 0});
+      entry[how]++;
+    };
+    // Texts are compared as withdrawals are (src/marks.ts): retiring a text and storing one that differs only in
+    // spaces or capitals would mark the one that stays. For the same reason one text is stored once.
+    const kept = new Set<string>();
+    const held = new Set<string>();
+    const keep = (record: {id: string; text: string}) => { kept.add(record.id); held.add(normalise(record.text)); };
+    // First every chunk that is where it was, so that no other takes its record.
+    const free = new Map<string, typeof before>();
+    for (const record of before) {
+      const key = normalise(record.text);
+      free.set(key, [...(free.get(key) ?? []), record]);
+    }
+    for (const item of chunks) {
+      const list = free.get(normalise(item.chunk.text));
+      const at = list?.findIndex(record => record.source_ref === item.source_ref) ?? -1;
+      if (at >= 0) { keep(list!.splice(at, 1)[0]); item.done = true; }
+    }
+    const added = new Map<Note, number>();
+    for (const {note, source_ref, chunk, done} of chunks) {
+      if (done) continue;
+      const key = normalise(chunk.text);
+      // A record of another file with this text: it stays, and nothing is written.
+      const record = free.get(key)?.shift();
+      if (record) {
+        keep(record);
+        move(record.source_ref.slice(prefix.length), note.file, 'kept');
+        continue;
+      }
+      if (held.has(key)) { plan.repeated.push(note.file); continue; }
+      // Withdrawn as it is now, or with the old header under this name or one a withdrawn record had.
+      if (store && [chunk.text, ...new Set([note.file, ...withdrawn].map(chunk.before))]
+        .some(text => store.withdrawnBefore(scope.namespace, text).length > 0)) {
+        plan.withdrawn.push(note.file);
+        continue;
+      }
+      held.add(key);
+      plan.adds.push({source_ref, observed_at: note.observed_at, text: chunk.text});
+      added.set(note, (added.get(note) ?? 0) + 1);
+    }
+    // A record with the old header of a chunk that is being written: it is replaced, not lost.
+    // Found by its body first, which is the same with either header.
+    const written = new Set(plan.adds.map(add => add.text));
+    const byBody = new Map<string, typeof chunks>();
+    for (const item of chunks.filter(({chunk}) => written.has(chunk.text))) {
+      byBody.set(item.chunk.body, [...(byBody.get(item.chunk.body) ?? []), item]);
+    }
+    const rewrittenIn = ({text}: {text: string}, file: string) => {
+      const cut = text.indexOf('\n\n');
+      return byBody.get(cut < 0 ? '' : text.slice(cut + 2))?.find(({chunk}) => chunk.before(file) === text)?.note.file;
+    };
+    const pending = before.filter(record => !kept.has(record.id));
     // A file that is there but could not be read says nothing about its records: they stay.
     const unread = skipped.filter(entry => entry.why !== 'está vacía');
     const present = (source_ref: string) => unread.some(entry => source_ref === prefix + entry.file ||
       (entry.directory === true && source_ref.startsWith(prefix + entry.file + '/')));
+    const changedRefs = new Set<string>();
     const missing = new Set<string>();
-    for (const record of before) {
-      if (kept.has(record.id)) continue;
+    for (const record of pending) {
       const file = record.source_ref.slice(prefix.length);
+      const to = rewrittenIn(record, file);
+      if (to !== undefined) plan.headers++;
       if (read.has(record.source_ref)) changedRefs.add(record.source_ref);
+      else if (to !== undefined) move(file, to, 'replaced');
       else if (present(record.source_ref) || keepMissing) continue;
       else missing.add(file);
       plan.retires.push({record_id: record.id, file, text: record.text});
+    }
+    const movedTo = new Set(plan.moves.map(item => item.to));
+    for (const note of notes) {
+      const count = added.get(note) ?? 0;
+      const source_ref = prefix + note.file;
+      if (count === 0) continue;
+      if (note.chunks.length > 1) plan.split.push([note.file, note.chunks.length]);
+      if (known.has(source_ref)) changedRefs.add(source_ref);
+      else if (!movedTo.has(note.file)) plan.fresh.push(note.file);
     }
     plan.changed = [...changedRefs].map(ref => ref.slice(prefix.length)).sort();
     plan.gone = [...missing].sort();
@@ -341,7 +416,16 @@ function report(plan: Plan, folder: string, name: string, all: boolean): string 
   };
   out.push(`Trozos a guardar: ${plan.adds.length}. Trozos a retirar: ${plan.retires.length}. ` +
     `Notas sin cambios: ${plan.same.length}.`);
+  if (plan.headers > 0) {
+    out.push(`Guardados con la cabecera anterior, que llevaba el nombre del fichero: ${plan.headers}. ` +
+      'Se sustituyen por la misma nota sin él.');
+  }
   list('Notas que entran', plan.fresh);
+  list('Cambian de sitio', plan.moves.map(({from, to, kept, replaced}) => [`${from} → ${to}:`,
+    ...(kept ? [`${kept} trozos; 0 registros nuevos (su origen sigue diciendo ${from})`] : []),
+    ...(replaced ? [`${replaced} trozos se guardan de nuevo y se retiran ${replaced} anteriores ` +
+      `(${replaced} registros más en la copia)`] : [])].join(' ')));
+  list('Repetidos', [...new Set(plan.repeated)].map(file => `${file}: un apartado igual a otro; se guarda una vez`));
   list('Se parten', plan.split.map(([file, count]) => `${file}: ${count} trozos`));
   list('Cambiadas', plan.changed.map(file => `${file}: se sustituyen sus trozos cambiados`));
   list('Desaparecidas', plan.gone.map(file => `${file}: ya no está; se propone retirar sus trozos`));
