@@ -392,3 +392,28 @@ test('a copy dated ahead does not hide that records were lost since the last one
   assert.notEqual(out.status, 0, out.stdout);
   assert.match(out.stderr, new RegExp(`AVISO.*faltan 1 recuerdos.*${newest}`));
 });
+
+test('a second copy to the same destination refuses while one is running, and the first one ends well', t => {
+  const w = world(t);
+  w.note('Un recuerdo.');
+  const seen = join(w.dir, 'segunda.json');
+  const second = JSON.stringify([...NODE, script, 'copiar', join(w.dir, 'scope.json'), w.db, '--destino', w.dest]);
+  // The second one runs whole while the first holds its verified copy, just before naming it.
+  const first = w.copy(`const {spawnSync} = await import('node:child_process');
+    const real = fs.renameSync;
+    fs.renameSync = (from, to) => {
+      if (String(from).includes('.parcial-')) {
+        const out = spawnSync(process.execPath, ${second}, {encoding: 'utf8', timeout: 20_000});
+        fs.writeFileSync(${JSON.stringify(seen)}, JSON.stringify(out));
+      }
+      return real(from, to);
+    };`);
+  assert.equal(first.status, 0, first.stderr);
+  const out = JSON.parse(readFileSync(seen, 'utf8'));
+  assert.equal(out.status, 1, out.stdout + out.stderr);
+  assert.match(out.stderr, /AVISO.*otra copia en marcha/);
+  assert.equal(w.copies().length, 1);
+  assert.deepEqual(readdirSync(w.dest), w.copies(), 'nothing else is left behind');
+  w.good();
+  assert.equal(w.copies().length, 2);
+});
