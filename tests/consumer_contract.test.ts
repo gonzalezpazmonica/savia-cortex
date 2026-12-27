@@ -7,7 +7,8 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test, type TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { consumer, type Run, type Step } from './support/consumer.ts';
+import { ProposalStore } from '../src/proposal_store.ts';
+import { consumer, FLAGS, type Run, type Step } from './support/consumer.ts';
 
 const PAGE = fileURLToPath(new URL('../docs/contracts/consumers.md', import.meta.url));
 
@@ -85,6 +86,13 @@ promise('P01', 'the command line runs from src/cli.ts with a small environment a
   reply(done);
   assert.equal(done.stderr, '');
   assert.ok(statSync(c.database).isFile());
+  // The command of the page, copied as it is, keeps stderr to the JSON lines of P20 and P21.
+  const written = /`node ((?:--\S+ )+)src\/cli\.ts /.exec(said('P01'))?.[1].trim().split(' ') ?? [];
+  assert.deepEqual(written.toSorted(), FLAGS.toSorted(), 'the options of the page are not those of these tests');
+  const plain = c.asWritten(written, 'search', {query: 'alpha', limit: 1});
+  reply(plain);
+  assert.equal(plain.stderr, '');
+  assert.match(said('P01'), /not JSON/);
   // CORTEX_STATE_DIR chooses where the key and the copy of the ledger go.
   const [id] = save(c, note('two', 'alpha two'));
   retire(c, id);
@@ -343,6 +351,23 @@ promise('P21', 'a failure is a code on one JSON line of stderr, exit 1, nothing 
     assert.deepEqual(found(old, 'alpha'), [kept], code);
   }
   assert.match(said('P21'), /after any warning lines/);
+  // The one failure that replies too: the copy is applied and the pending proposals are not ended,
+  // here because the database their store belongs to is gone.
+  const lost = consumer(t);
+  const [id] = save(lost, note('one', 'alpha one'));
+  const other = join(lost.dir, 'other.sqlite');
+  reply(lost.cli('search', {query: 'init', limit: 1}, {}, other));
+  const proposals = join(lost.dir, 'proposals.sqlite');
+  new ProposalStore(proposals, {mainPath: other}).close();
+  const copy = exported(lost);
+  drop(lost);
+  rmSync(other);
+  const applied = lost.cli('restore', copy.text, {...copy.env, CORTEX_PROPOSALS_DB: proposals});
+  assert.equal(applied.status, 1, applied.stderr);
+  assert.match(applied.stdout, /^[^\n]+\n$/);
+  assert.deepEqual(lines(applied).map(line => line.error), ['UNAVAILABLE']);
+  assert.deepEqual(found(lost, 'alpha'), [id]);
+  assert.match(said('P21'), /`restore`.*`CORTEX_PROPOSALS_DB`.*stdout.*records are restored/);
 });
 
 promise('P22', 'the withdrawal ledger is the file <database>.withdrawn', t => {

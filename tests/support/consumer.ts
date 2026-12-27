@@ -10,14 +10,14 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const SRC = fileURLToPath(new URL('../../src', import.meta.url));
 const SELF = fileURLToPath(import.meta.url);
-const FLAGS = ['--experimental-strip-types', '--disable-warning=ExperimentalWarning'];
+export const FLAGS = ['--experimental-strip-types', '--disable-warning=ExperimentalWarning'];
 
 export type Run = {status: number | null; stdout: string; stderr: string};
 export type Env = Record<string, string>;
 export type Step = [operation: string, input: unknown];
 
-function run(args: string[], input: unknown, env: Env): Run {
-  const done = spawnSync(process.execPath, [...FLAGS, ...args], {
+function run(args: string[], input: unknown, env: Env, flags = FLAGS): Run {
+  const done = spawnSync(process.execPath, [...flags, ...args], {
     encoding: 'utf8', env, maxBuffer: 1 << 26, timeout: 120_000, killSignal: 'SIGKILL',
     input: typeof input === 'string' ? input : JSON.stringify(input)});
   if (done.error) throw done.error;
@@ -41,7 +41,11 @@ export function consumer(t: TestContext) {
   // The command line with exactly these arguments, for the ones that are missing some.
   const bare = (args: string[]) => run([join(SRC, 'cli.ts'), ...args], {}, environment);
 
-  return {dir, scope, database, cli, bare, modules};
+  // The same command line with only these options of Node, as somebody who copies them from the page.
+  const asWritten = (flags: string[], command: string, input: unknown) =>
+    run([join(SRC, 'cli.ts'), command, scope, database], input, environment, flags);
+
+  return {dir, scope, database, cli, bare, asWritten, modules};
 }
 
 // The process of the consumer that imports modules: it loads them by path, as such a program does, and
