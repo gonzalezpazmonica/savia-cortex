@@ -153,8 +153,8 @@ type Payload = {
 export type Commands = {accept: string; reject: string};
 
 // What a yes would do, as data: whatever has to decide something reads the code, never the sentence.
-export type EffectCode = 'saves' | 'erases' | 'replaces' | 'already_saved' | 'similar_exists' | 'nothing_changed' |
-  'nothing_gone' | 'nothing_same' | 'unknown';
+export type EffectCode = 'saves' | 'erases' | 'replaces' | 'already_saved' | 'similar_exists' | 'withdrawn_before' |
+  'nothing_changed' | 'nothing_gone' | 'nothing_same' | 'unknown';
 
 // What the sentence of a code may name.
 type Told = {operation: ProposalView['operation']; held: string | undefined; similar: boolean; derived: string};
@@ -175,6 +175,10 @@ export const EFFECT_PHRASES: Record<EffectCode, (told: Told) => string> = {
   replaces: swapped,
   already_saved: told => copy(told.held!),
   similar_exists: told => told.operation === 'correct' ? swapped(told) : added(true),
+  // A plain yes is refused: what follows happens only with the express answer.
+  withdrawn_before: told => 'Ese texto se retiró antes y un sí corriente no cambia nada. Con un sí que lo diga ' +
+    `expresamente (--despite-withdrawal${told.similar ? ' y --keep-both' : ''}): ` +
+    (told.operation === 'correct' ? swapped(told) : added(told.similar)),
   nothing_changed: told => nothing(told, 'el recuerdo cambió después de proponerlo'),
   nothing_gone: told => nothing(told, 'ese recuerdo ya estaba retirado'),
   nothing_same: told => nothing(told, 'el texto nuevo es el mismo que el actual'),
@@ -222,7 +226,8 @@ export function describe(view: ProposalView, target: (id: unknown) => Target | u
     ' También se retiran los recuerdos derivados de él; son demasiados para contarlos aquí.' :
     record.dependents === 1 ? ' También se retira 1 recuerdo derivado de él.' :
     record.dependents > 0 ? ` También se retiran ${record.dependents} recuerdos derivados de él.` : '';
-  // In the order acceptance refuses (STALE_VERSION, ALREADY_REVOKED, SAME_TEXT, then what saving the text meets).
+  // In the order acceptance refuses (STALE_VERSION, ALREADY_REVOKED, SAME_TEXT, then what saving the text meets),
+  // except that a withdrawn text is said before a similar one: with both, the yes has to answer the two.
   const effect = (): EffectCode => {
     if (changed) return 'nothing_changed';
     if (gone) return 'nothing_gone';
@@ -231,6 +236,7 @@ export function describe(view: ProposalView, target: (id: unknown) => Target | u
     // A text already kept is pointed to without asking the ledger; a correction still erases the old note.
     if (held !== undefined) return correct ? 'replaces' : 'already_saved';
     if (checkProblem !== undefined) return 'unknown';
+    if (withdrawn.length > 0) return 'withdrawn_before';
     if (same.similar.length > 0) return 'similar_exists';
     return correct ? 'replaces' : 'saves';
   };

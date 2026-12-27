@@ -142,8 +142,8 @@ function run(args: Args): number {
         const data = !args.json ? [] : views.map(item => {
           // Withheld by the clock: nothing of it can be checked.
           if ('withheld' in item) return {...item, effect: {code: 'unknown'}};
-          const {problem, same} = check(item);
-          return describe(item, target, [], problem, same).data;
+          const {withdrawn, problem, same} = check(item);
+          return describe(item, target, withdrawn, problem, same).data;
         });
         print({proposals: data},
           () => describeList(views, (verb, id) => commandFor(args, verb, [id]), process.stdout.columns));
