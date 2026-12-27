@@ -382,7 +382,9 @@ test('a copy dated ahead does not hide that records were lost since the last one
   const older = w.db + '.antes';
   copyFileSync(w.db, older);
   w.note('Segundo recuerdo.');
-  const newest = w.good();
+  const made = w.copy();
+  assert.equal(made.status, 0, made.stderr);
+  const newest = made.stdout.match(/copia-\d{8}T\d{9}Z/)![0];
   // The database goes back to what it was before the second record.
   for (const file of [w.db + '-wal', w.db + '-shm']) rmSync(file, {force: true});
   copyFileSync(older, w.db);

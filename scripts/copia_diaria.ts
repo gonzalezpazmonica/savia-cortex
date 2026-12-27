@@ -37,8 +37,10 @@ function intact(path: string): boolean {
   }
 }
 
-// The newest copy whose files are still the ones that were verified.
-const lastGood = (destination: string) => copiesIn(destination).reverse().find(name => intact(join(destination, name)));
+// The newest copy whose files are still the ones that were verified, among the names given.
+const newestIntact = (destination: string, names: string[]) => [...names].reverse()
+  .find(name => intact(join(destination, name)));
+const stamp = () => 'copia-' + new Date().toISOString().replace(/[-:.]/g, '');
 
 function sync(path: string) {
   const fd = openSync(path, 'r');
@@ -85,7 +87,11 @@ function copy(scopePath: string, database: string, destination: string) {
   for (const name of readdirSync(destination).filter(name => name.startsWith(PARTIAL))) {
     rmSync(join(destination, name), {recursive: true, force: true});
   }
-  const previous = lastGood(destination);
+  // A copy dated ahead sorts after every new one, so the newest one dated up to now is looked up apart.
+  const present = copiesIn(destination);
+  const now = stamp();
+  const references = new Set([newestIntact(destination, present),
+    newestIntact(destination, present.filter(name => name <= now))]);
   const store = new Store(database);
   let bundle: Bundle;
   try {
@@ -95,10 +101,11 @@ function copy(scopePath: string, database: string, destination: string) {
     store.close();
   }
   // Records are never deleted, only withdrawn: one that the last good copy has and this database lacks is lost.
-  if (previous) {
-    const now = new Set(bundle.records.map(record => record.id));
+  const exported = new Set(bundle.records.map(record => record.id));
+  for (const previous of references) {
+    if (!previous) continue;
     const old = JSON.parse(readFileSync(join(destination, previous, 'bundle.json'), 'utf8')) as Bundle;
-    const lost = old.records.filter(record => !now.has(record.id)).length;
+    const lost = old.records.filter(record => !exported.has(record.id)).length;
     if (lost > 0) {
       throw new Error(`faltan ${lost} recuerdos que sí están en ${previous}: la base se ha perdido o se ha ` +
         'cambiado. No se toca ninguna copia. Si la base es nueva a propósito, usa otro destino');
@@ -116,11 +123,20 @@ function copy(scopePath: string, database: string, destination: string) {
     put('resumen.json', JSON.stringify({principal: scope.principal, namespace: scope.namespace,
       recuerdos: bundle.records.length, sha256: Object.fromEntries(SEALED.map(file => [file, sha(join(partial, file))]))}));
     sync(partial);
-    const name = 'copia-' + new Date().toISOString().replace(/[-:.]/g, '');
+    const name = stamp();
     renameSync(partial, join(destination, name));
     sync(destination);
-    for (const old of copiesIn(destination).slice(0, -KEEP)) rmSync(join(destination, old), {recursive: true, force: true});
+    // Only the copies dated up to this one rotate: those dated ahead neither take a place nor push this one out.
+    const all = copiesIn(destination);
+    for (const old of all.filter(other => other <= name).slice(0, -KEEP)) {
+      rmSync(join(destination, old), {recursive: true, force: true});
+    }
     process.stdout.write(`copia buena: ${name}, ${bundle.records.length} recuerdos restaurados y comparados\n`);
+    const ahead = all.filter(other => other > name);
+    if (ahead.length > 0) {
+      process.stderr.write(`AVISO: hay copias con fecha futura: ${ahead.join(', ')}. No cuentan entre las ${KEEP} ` +
+        'y no se borran solas: revisa el reloj y, si está bien, apártalas\n');
+    }
   } finally {
     rmSync(partial, {recursive: true, force: true});
   }
@@ -134,7 +150,7 @@ function copy(scopePath: string, database: string, destination: string) {
 }
 
 function status(destination: string) {
-  const name = lastGood(destination);
+  const name = newestIntact(destination, copiesIn(destination));
   if (!name) throw new Error(`ninguna copia buena en ${destination}`);
   const hours = hoursSince(name);
   // Left by a clock that was ahead: it would silence this warning until that date, with or without new copies.

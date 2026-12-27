@@ -13,13 +13,15 @@ Una carpeta `copia-<fecha en UTC>` con:
 | `marca.txt` | la marca de agua de esas retiradas |
 | `resumen.json` | principal, namespace, recuento y huellas de los tres ficheros |
 
-Se conservan las 7 últimas. Una copia tiene nombre `copia-…` solo cuando ha cuadrado en recuento y huellas; un disco lleno o un corte dejan las anteriores como estaban. Si a la base le faltan recuerdos que la última copia sí tiene, no se copia ni se borra nada.
+Se conservan las 7 últimas. Una copia con fecha futura (hecha con el reloj adelantado) no cuenta entre ellas ni se borra sola: `copiar` la nombra en un `AVISO` y la nueva se conserva. Una copia tiene nombre `copia-…` solo cuando ha cuadrado en recuento y huellas; un disco lleno o un corte dejan las anteriores como estaban. Si a la base le faltan recuerdos que la última copia sí tiene, no se copia ni se borra nada.
 
-**Retirar no limpia las copias ya hechas:** las copias anteriores conservan el texto de lo que retires después. Sale solo cuando rotan las 7, y si el temporizador se para, se queda. Para quitarlo ya, haz una copia nueva y borra todas las anteriores; el `&&` hace que no se borre nada si la copia nueva falla:
+**Retirar no limpia las copias ya hechas:** las copias anteriores conservan el texto de lo que retires después. Sale solo cuando rotan las 7, y si el temporizador se para, se queda. Para quitarlo ya, haz una copia nueva y borra todas las demás, también las de fecha futura; los `&&` hacen que no se borre nada si la copia nueva falla:
 
 ```sh
-node --experimental-strip-types scripts/copia_diaria.ts copiar <scope.json> <base> --destino ~/copias-cortex &&
-  ls -d ~/copias-cortex/copia-* | head -n -1 | xargs -r -d '\n' rm -r --
+salida=$(node --experimental-strip-types scripts/copia_diaria.ts copiar <scope.json> <base> --destino ~/copias-cortex) &&
+  echo "$salida" &&
+  nueva=$(echo "$salida" | grep -o 'copia-[0-9TZ]*') &&
+  ls -d ~/copias-cortex/copia-* | grep -vF "/$nueva" | xargs -r -d '\n' rm -r --
 ```
 
 Si tienes copias de esta carpeta en otro sitio, bórralas también.
