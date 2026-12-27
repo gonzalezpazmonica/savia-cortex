@@ -277,7 +277,7 @@ test('C6: following the guide, what was withdrawn after the copy does not come b
   };
   lose();
   h.ok(steps.key + steps.install + steps.survivor.replaceAll('<registro-que-sobrevive>', survivor));
-  assert.match(h.ok(steps.recover).stdout, /1 .*retirada.* después de la copia/);
+  assert.match(h.ok(steps.recover).stdout, /1 recuerdos retirados después de la copia/);
   assert.doesNotMatch(JSON.stringify(h.cli('export', {})), /4512/);
   // Without the surviving ledger, the one of the copy knows nothing of the later withdrawal.
   lose();
@@ -790,7 +790,7 @@ test('testigo C5: after recovering it says of what time the copy is, and the cop
   renameSync(join(w.dest, name), join(w.dest, 'copia-20260115T083000000Z'));
   const out = w.node([script, 'recuperar', w.scope, join(w.dir, 'nueva.sqlite'), '--destino', w.dest], '', {TZ: 'Europe/Madrid'});
   assert.equal(out.status, 0, out.stderr);
-  assert.match(out.stdout, /15 de enero de 2026, 9:30/);
+  assert.match(out.stdout, /15 de enero de 2026\D+9:30/);
   assert.match(out.stdout, /después de esa hora se ha perdido/);
 });
 
