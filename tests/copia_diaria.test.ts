@@ -301,3 +301,36 @@ test('C1: a restored copy with the same count but another content is not kept', 
   assert.match(out.stderr, /AVISO.*no cuadra.*recuento 2 de 2, 1 huellas/);
   assert.deepEqual(w.copies(), [first]);
 });
+
+// The block of the guide that removes earlier copies, run as written with HOME as the person's folder.
+function removeEarlier(w: ReturnType<typeof world>, home: string) {
+  const guide = readFileSync(join(root, 'docs/guides/copia-diaria.md'), 'utf8');
+  const block = [...guide.matchAll(/```sh\n([\s\S]*?)```/g)].map(m => m[1]).find(code => code.includes('rm -r'))!;
+  const script = block.replaceAll('<scope.json>', join(w.dir, 'scope.json')).replaceAll('<base>', w.db);
+  return spawnSync('bash', ['-c', script], {cwd: root, encoding: 'utf8', timeout: 30_000,
+    env: {...process.env, HOME: home, CORTEX_STATE_DIR: join(w.dir, 'state'),
+      PATH: dirname(process.execPath) + ':' + process.env.PATH}});
+}
+
+test('the guide removes only earlier copies when the path has a space', t => {
+  const w = world(t);
+  w.note('Un recuerdo.');
+  const home = join(w.dir, 'Ana Prueba');
+  const dest = join(home, 'copias-cortex');
+  mkdirSync(dest, {recursive: true, mode: 0o700});
+  // A folder that is not of Cortex, named as the part of the path before the space.
+  const neighbour = join(w.dir, 'Ana');
+  mkdirSync(neighbour);
+  writeFileSync(join(neighbour, 'ajeno.txt'), 'no es de Cortex');
+  mkdirSync(join(dest, 'otra-cosa'));
+  const earlier = ['copia-20260101T000000000Z', 'copia-20260102T000000000Z'];
+  for (const name of earlier) mkdirSync(join(dest, name));
+
+  const out = removeEarlier(w, home);
+  assert.equal(readFileSync(join(neighbour, 'ajeno.txt'), 'utf8'), 'no es de Cortex');
+  assert.equal(out.status, 0, out.stderr);
+  const left = readdirSync(dest).sort();
+  assert.equal(left.length, 2, left.join(' '));
+  assert.ok(left.includes('otra-cosa'));
+  assert.ok(left.every(name => !earlier.includes(name)));
+});
