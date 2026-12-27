@@ -1,74 +1,71 @@
 # Savia Cortex
 
-Cortex is an open source research and engineering project for building a cognitive architecture that can revise what it knows under human authority. It turns observations into claims that can be tested, claims into usable context, and that context into decisions that people can inspect and revise. The system is designed to preserve evidence, policies and decisions as models and providers change.
+Cortex is a local memory of short notes that you and your assistant share, with your approval in between. You save notes from the terminal; an assistant connected through the Model Context Protocol (MCP) finds and reads them and, if you allow it, proposes new ones that enter only when you accept them. Cortex makes no network calls and uses no AI model. It is a preview: use made-up data.
 
-[Project status](#project-status) · [First release](docs/releases/v0.1.md) · [Roadmap](ROADMAP.md) · [Contribute](CONTRIBUTING.md) · [MIT license](LICENSE)
+[What it does today](#what-cortex-does-today) · [Try it](#try-it-in-five-minutes) · [Not built yet](#not-built-yet) · [Roadmap](ROADMAP.md) · [Contribute](CONTRIBUTING.md) · [MIT license](LICENSE)
 
-## What Cortex is designed to do
+## What Cortex does today
 
-Suppose a maintainer asks whether a component is ready to ship. Cortex would assemble the evidence it is allowed to use, cite the sources and show what is missing or disputed. A contradictory report could produce a proposed correction. After evaluation and explicit approval, Cortex would record the revised decision and why it changed. If a source were withdrawn, affected conclusions would be recomputed or withheld, including after a restore.
+TypeScript on Node.js with its own SQLite store ([ADR-003](docs/adr/ADR-003-sqlite-fts5-store.md)).
 
-The first release will test this workflow against versioned notes and Savia Vaults alone, using the same synthetic cases and comparable budgets. The [evaluation protocol](docs/research/v0.1-evaluation.md) defines how to measure correct decisions, citations, abstentions and unauthorized effects.
+| You want to | Terminal (`npm run cortex -- …`) | Assistant, over MCP |
+|---|---|---|
+| Check that it is there, or how full the backup is | `status` | `cortex_status` (readiness only) |
+| Save a note | `observe`, or `batch` for many | `cortex_propose_observe` |
+| Find by words or a question | `find` | `cortex_find` |
+| Find an exact piece of text | `search` | `cortex_search` |
+| Read one note | — | `cortex_get` |
+| Withdraw a note | `revoke`, or `batch` | `cortex_propose_revoke` |
+| Say yes or no to a proposal | `proposals` (`list`, `show`, `accept`, `reject`) | None. `cortex_proposal_status` only reports the outcome |
+| Back up and bring back | `export`, `restore` | — |
 
-```mermaid
-flowchart LR
-    O[Explicit observation] --> E[Evidence with provenance]
-    E --> V[Context with support and dissent]
-    V --> D[Decision with citations]
-    E --> C[Proposed correction or procedure]
-    C --> T[Independent evaluation]
-    T --> H[Authorized human approval]
-    H --> D
-    W[Source withdrawal] --> R[Recompute or withhold affected views]
-    D --> R
+The three proposal tools exist only when the server is started with `--proposals`.
+
+- **`find` is PROVISIONAL, not accepted.** Its first version failed its acceptance exam: 55.6 % (25 of 45) against a threshold of 70 % ([exam](docs/research/sc009-exam.md)). It matches words, not meaning, so no result does not prove that nothing is stored. The tool description tells the assistant to ask it first and to retry with other words.
+- **A withdrawn note is not returned**, also after restoring an older backup if you keep the withdrawal ledger and its watermark (see [below](#operating-notes-for-the-cli)). Saving the same text again stops until you name the withdrawn record; a reworded text is not recognised ([SC-014](docs/specs/SC-014-withdrawn-content-seen-again.md)).
+- **The approval does not stop an assistant that can run commands as you.** It could run `accept`, or `observe`, itself ([SC-008](docs/specs/SC-008-mcp-proposals.md)).
+- **It has not been shown to be better than plain files.** Two measurements, on [search](research/prototypes/busqueda-asistida/RESULTADOS.md) and on [using retired facts](research/prototypes/confianza/RESULTADOS.md), found no advantage for Cortex.
+
+A [phone page demo](docs/guides/phone-demo.md) shows invented proposals and touches no memory.
+
+## Try it in five minutes
+
+You need Linux x86-64, Git and Node.js 22.16.0 or later. Everything below is made-up data.
+
+```sh
+git clone https://github.com/gonzalezpazmonica/savia-cortex.git
+cd savia-cortex
+npm ci --ignore-scripts
+bash scripts/install_local.sh --home ~/cortex-demo --principal demo-operator --namespace demo --proposals
 ```
 
-## Research orientation
+Save a note and find it with a question:
 
-Digital Brain was the conceptual starting point for Cortex. The research question is whether context can mature over time through governed correction, retain useful knowledge through disruptions, and renew that knowledge when its evidence or purpose changes. The design treats respect for rights, deliberate human authority, reasoned review and responsible use of resources as constraints on every operation.
-
-The experimental model follows six observable properties: interaction, governance, independence, validity, refutability and renewal. Tensegrity is a research analogy for the balance between stability and correction. For example, two reports copied from one source supply one origin. When an origin is withdrawn, Cortex should keep a conclusion only if its remaining authorized evidence still supports it. The v0.1 evaluation probes that behavior. A separate experiment will compare reserve and redistribution with conventional invalidation. The protocol preserves competing hypotheses, independent checks and negative results, following the Hybrid Thinking approach from the founding work.
-
-## Design principles
-
-- **People grant authority.** An assistant can propose a revision. A separate evaluator checks it, and an authorized person decides whether it takes effect.
-- **Evidence can be challenged.** Preserve dissent, distinguish when a fact applied from when Cortex learned about it, and abstain when support is insufficient.
-- **Keep data portable.** The deterministic core targets offline operation, inspectable records and verified export and restore. Access limits and withdrawals also apply to indexes and derived views.
-- **Use a model when it helps.** The core targets operation without a GPU, model weights or an inference account. External inference is optional at runtime and requires explicit permission for data, purpose and cost. The proposed release includes a real authorized operation on headless Linux.
-- **Reuse tested components.** Savia Vaults is the preferred retrieval candidate, subject to standalone installation, isolation and recovery checks. Cortex is designed to run independently of the Savia workspace.
-- **Integrate through open interfaces.** The first Model Context Protocol (MCP) transport is local stdio. External network exposure requires its own design and review.
-
-## Architecture
-
-TypeScript on Node.js is the current candidate for the core and MCP service because it aligns with the Vaults toolchain. The decision depends on a clean install, offline operation and process isolation. Python runs the repository checks today. See the [runtime and reuse decision](docs/adr/ADR-002-vaults-reuse.md).
-
-```mermaid
-flowchart TB
-    U[Local client or assistant] --> M[MCP stdio]
-    M --> C[Cortex core]
-    H[Human operator channel] --> C
-    C --> L[Canonical ledger and revocations]
-    C --> S[Authorized search projection]
-    S --> V[Savia Vaults candidate or reference backend]
-    C --> I[Inference policy and budget]
-    I --> A[Optional provider adapter]
-    A --> P[Eligible subscription or authorized API]
+```sh
+printf '%s\n' '{"source_ref":"fixture:garden","observed_at":"2026-11-28T12:00:00Z","text":"The demo greenhouse is watered on Tuesdays and Fridays.","idempotency_key":"demo-1"}' |
+  npm run --silent cortex -- observe ~/cortex-demo/scope.json ~/cortex-demo/cortex.sqlite
+printf '%s\n' '{"query":"when is the greenhouse watered?","limit":5}' |
+  npm run --silent cortex -- find ~/cortex-demo/scope.json ~/cortex-demo/cortex.sqlite
 ```
 
-The core checks access before selecting and ranking evidence. Search indexes are rebuildable projections. The record of claims, corrections, approvals and withdrawals stays local and portable. An inference response comes back as a candidate for review. The Model Context Protocol server serves Cortex clients. Provider calls and any future delegation through MCP sampling follow their own entitlement and data policies.
+The answer to `find` has one hit with its `record_id` and no text: an assistant reads the text with `cortex_get`.
 
-| Execution profile | Role in the project |
-|---|---|
-| Deterministic, offline | Required baseline for search, evidence, revocation, export and restore. |
-| External on headless Linux | First release target for a cognitive operation without GPU, local model weights or embeddings. An eligible subscription or separately authorized API can supply inference. |
-| Local CPU or accelerator | Optional adapters to qualify with their own measurements. |
-| Hybrid or federated | Research candidates once the access, budget and recovery boundaries are verified. |
+To use it from Claude Code, run the `claude mcp add` line that the install script printed, then ask: *When is the demo greenhouse watered?* Ask it to remember something and it leaves a proposal. See and decide it in your terminal with `proposals list`, `show` and `accept`. The install script printed the full `proposals list` line; the proposal store appears the first time Claude Code starts the server.
 
-ChatGPT through Codex and Claude subscriptions are candidates to investigate through official integrations. Eligibility must be verified for the plan, intended use and operating mode. If an adapter loses connectivity or quota, Cortex should keep deterministic functions available, pause the affected work and preserve its receipts and jobs. See the [inference contract](docs/specs/SC-002-cir-entitlements-and-budgets.md).
+Claude Code has been tried only with the tools that read, without an interactive screen; proposing from a conversation has not been tried ([guide](docs/guides/local-claude-code.md), step by step). What your assistant reads with these tools reaches its model provider.
 
-## Project status
+## Not built yet
 
-**Local reference preview.** The repository includes a TypeScript and SQLite CLI for synthetic observations, scoped search, withdrawal and snapshot restore. The current milestone is to compare the standalone Vaults interface with this reference backend. MCP, the complete decision workflow, provider qualification and release evaluation are pending. See the [local preview](docs/plans/reference-preview.md), [reuse decision](docs/adr/ADR-002-vaults-reuse.md) and [delivery plan](docs/plans/delivery.md).
+None of this works today.
+
+- Saying yes inside the conversation: today it is a terminal command.
+- A separate evaluator that checks each proposal before a person decides.
+- Keeping dissent and abstaining when support is insufficient. Claims and support exist only inside the store (`src/claims.ts`); no command or MCP tool offers them.
+- Recomputing or withholding conclusions when a source is withdrawn, from any interface.
+- Governed learning, inference through an external provider, and the [v0.1 release](docs/releases/v0.1.md) evaluation.
+- An interface for people who do not use a terminal.
+
+The order of work is in the [roadmap](ROADMAP.md) and the [Digital Brain plan](docs/plans/digital-brain.md) (in Spanish).
 
 ## Work with the repository
 
@@ -93,14 +90,78 @@ The pull request workflow checks the description, changelog and proposed merge. 
 - Batch load ([SC-010](docs/specs/SC-010-batch-load.md)). `cortex batch <scope.json> <database>` adds and withdraws many records in one transaction, with the same keys and receipts as `observe` and `revoke`. It is a local command: MCP has no batch tool. See the [guide](docs/guides/local-claude-code.md#load-many-notes-or-replace-a-changed-document).
 - `CORTEX_PROPOSALS_DB` (optional, a path) names the proposal store of [SC-008](docs/specs/SC-008-mcp-proposals.md), a database of its own that is not the main one. Only `restore` reads it: it ends as `FAILED` (`NAMESPACE_RESTORED`) the pending proposals of the restored namespace, once the restore has applied (a restore that fails validation ends none). `CORTEX_PROPOSAL_TTL_MS` (milliseconds, 60000 to 366 days, default 7 days) sets the lifetime of a new proposal; an invalid value is `INVALID_INPUT`. A path that is, links to or sits beside the main database as one of its files is refused with `INVALID_INPUT`, and the proposal file must be reserved to its owner (mode 0600). If the step after a successful restore fails, the restore stands and the command exits with an error. The MCP server publishes the proposal and status tools only when launched with `--proposals <path>` ([contract](docs/contracts/mcp-v0-proposals.md)). Nothing is recorded until the operator runs `cortex proposals accept` on their own computer; `proposals list`, `show` and `reject` complete the local channel. It does not stop an agent that can run commands as the operator.
 
+## Where Cortex is going
+
+The rest of this section and the two that follow describe the design, not what runs today.
+
+Suppose a maintainer asks whether a component is ready to ship. Cortex would assemble the evidence it is allowed to use, cite the sources and show what is missing or disputed. A contradictory report could produce a proposed correction. After evaluation and explicit approval, Cortex would record the revised decision and why it changed. If a source were withdrawn, affected conclusions would be recomputed or withheld, including after a restore.
+
+The first release is meant to test this workflow against versioned notes and Savia Vaults alone, using the same synthetic cases and comparable budgets. The [evaluation protocol](docs/research/v0.1-evaluation.md) defines how to measure correct decisions, citations, abstentions and unauthorized effects.
+
+```mermaid
+flowchart LR
+    O[Explicit observation] --> E[Evidence with provenance]
+    E --> V[Context with support and dissent]
+    V --> D[Decision with citations]
+    E --> C[Proposed correction or procedure]
+    C --> T[Independent evaluation]
+    T --> H[Authorized human approval]
+    H --> D
+    W[Source withdrawal] --> R[Recompute or withhold affected views]
+    D --> R
+```
+
+## Research orientation
+
+Digital Brain was the conceptual starting point for Cortex. The research question is whether context can mature over time through governed correction, retain useful knowledge through disruptions, and renew that knowledge when its evidence or purpose changes. The design treats respect for rights, deliberate human authority, reasoned review and responsible use of resources as constraints on every operation.
+
+The experimental model follows six observable properties: interaction, governance, independence, validity, refutability and renewal. Tensegrity is a research analogy for the balance between stability and correction. For example, two reports copied from one source supply one origin. When an origin is withdrawn, Cortex should keep a conclusion only if its remaining authorized evidence still supports it. The v0.1 evaluation probes that behavior. A separate experiment will compare reserve and redistribution with conventional invalidation. The protocol preserves competing hypotheses, independent checks and negative results, following the Hybrid Thinking approach from the founding work.
+
+## Design principles
+
+- **People grant authority.** An assistant can propose a revision and an authorized person decides whether it takes effect. A separate evaluator is planned.
+- **Evidence can be challenged.** The design preserves dissent, distinguishes when a fact applied from when Cortex learned about it, and abstains when support is insufficient.
+- **Keep data portable.** The deterministic core targets offline operation, inspectable records and verified export and restore. Access limits and withdrawals also apply to indexes and derived views.
+- **Use a model when it helps.** The core runs without a GPU, model weights or an inference account. External inference is to be optional and to require explicit permission for data, purpose and cost.
+- **Reuse tested components.** Cortex owns its store ([ADR-003](docs/adr/ADR-003-sqlite-fts5-store.md), which supersedes the [Vaults proposal](docs/adr/ADR-002-vaults-reuse.md)) and is designed to run independently of the Savia workspace.
+- **Integrate through open interfaces.** MCP runs over local stdio. External network exposure requires its own design and review.
+
+## Target architecture
+
+The target architecture. The core, the MCP server over stdio, the store and the human operator channel exist; inference and the provider adapter do not.
+
+```mermaid
+flowchart TB
+    U[Local client or assistant] --> M[MCP stdio]
+    M --> C[Cortex core]
+    H[Human operator channel] --> C
+    C --> L[Canonical ledger and revocations]
+    C --> S[Authorized search projection]
+    S --> V[SQLite FTS5 index]
+    C --> I[Inference policy and budget]
+    I --> A[Optional provider adapter]
+    A --> P[Eligible subscription or authorized API]
+```
+
+The core checks access before selecting and ranking evidence. Search indexes are rebuildable projections. The record of claims, corrections, approvals and withdrawals stays local and portable. An inference response comes back as a candidate for review. The Model Context Protocol server serves Cortex clients. Provider calls and any future delegation through MCP sampling follow their own entitlement and data policies.
+
+| Execution profile | Role in the project |
+|---|---|
+| Deterministic, offline | Required baseline for search, evidence, revocation, export and restore. |
+| External on headless Linux | First release target for a cognitive operation without GPU, local model weights or embeddings. An eligible subscription or separately authorized API can supply inference. |
+| Local CPU or accelerator | Optional adapters to qualify with their own measurements. |
+| Hybrid or federated | Research candidates once the access, budget and recovery boundaries are verified. |
+
+ChatGPT through Codex and Claude subscriptions are candidates to investigate through official integrations. Eligibility must be verified for the plan, intended use and operating mode. If an adapter loses connectivity or quota, Cortex should keep deterministic functions available, pause the affected work and preserve its receipts and jobs. See the [inference contract](docs/specs/SC-002-cir-entitlements-and-budgets.md).
+
 ## Documentation
 
 | If you want to understand… | Start here |
 |---|---|
 | What v0.1 must demonstrate | [Release contract](docs/releases/v0.1.md) and [roadmap](ROADMAP.md) |
 | How knowledge changes | [Revisable decisions and governed learning](docs/specs/SC-007-revisable-decisions.md) |
-| What Cortex owns and reuses | [Modular core](docs/adr/ADR-001-modular-core.md) and [Vaults integration proposal](docs/adr/ADR-002-vaults-reuse.md) |
-| How to try the local preview from Claude Code | [Use Cortex locally from Claude Code](docs/guides/local-claude-code.md) |
+| What Cortex owns and reuses | [Modular core](docs/adr/ADR-001-modular-core.md) and [store decision](docs/adr/ADR-003-sqlite-fts5-store.md) |
+| How to use it from Claude Code, step by step | [Use Cortex locally from Claude Code](docs/guides/local-claude-code.md) |
 | How clients and models connect | [MCP contract](docs/contracts/mcp-v0.md) and [inference contract](docs/contracts/cir-v0.md) |
 | How work and security are governed | [Execution contracts](docs/contracts/cycles.md) and [threat model](docs/contracts/threat-model-v0.md) |
 
