@@ -10,7 +10,7 @@ Two programs use Cortex today: **a consumer by command line** and **a consumer t
 
 ### Command line
 
-- **P01** `node --experimental-strip-types src/cli.ts <command> <scope.json> <database>` reads JSON on stdin and answers one JSON line on stdout. It needs no more environment than `HOME`, `PATH`, `LANG` and the `CORTEX_` variables. The scope is `{principal, namespace}`.
+- **P01** `node --experimental-strip-types src/cli.ts <command> <scope.json> <database>` reads JSON on stdin and answers one JSON line on stdout. It needs no more environment than `HOME`, `PATH`, `LANG` and the `CORTEX_` variables; `CORTEX_STATE_DIR` chooses the folder of the key and of the copy of the ledger. The scope is `{principal, namespace}`, with an optional `expires_at`: once it has passed, every command of this page fails with `IDENTITY_EXPIRED`.
 - **P02** `batch` takes `{schema_version: 1, observe: [{source_ref, observed_at, text, idempotency_key}], retire: [{record_id, expected_version, reason, idempotency_key}]}` and answers `observe` and `retire` rows in the order asked (`record_id`, `version`, `receipt`, `replayed`, `state`: `active` or `withdrawn`), plus `watermark` when it retires.
 - **P03** The same `batch` again gives the same receipts, with `replayed: true`, and saves nothing more.
 - **P04** `batch` is all or nothing. `INVALID_INPUT`, `WITHDRAWN_BEFORE`, `NOT_FOUND`, `STALE_VERSION`, `CONFLICT` and `ALREADY_REVOKED` mean that nothing was applied.
@@ -29,8 +29,8 @@ Two programs use Cortex today: **a consumer by command line** and **a consumer t
 - **P17** `search` matches the query as one contiguous string, brackets included.
 - **P18** `find` takes `{query, limit}`, with at least fourteen words, and answers `hits` (a reference plus `matched_terms`) and `truncated`.
 - **P19** A withdrawn record is in no `search` or `find`. `get` still answers it: `version: 2`, `text: null`, `withdrawn_at`.
-- **P20** A warning is one JSON line `{warning, ...}` on stderr. The reply is on stdout and the exit code is 0.
-- **P21** A failure is one JSON line `{error: CODE, ...}` on stderr, exit 1 and nothing on stdout. An unknown command or a missing argument exits 2.
+- **P20** A warning is one JSON line `{warning, ...}` on stderr. Beside a reply that worked, the reply is on stdout and the exit code is 0; a refused command may carry warnings too (P21).
+- **P21** A failure is exactly one JSON line `{error: CODE, ...}` on stderr, after any warning lines, with exit 1 and nothing on stdout. Read stderr line by line, not as one value. An unknown command or a missing argument exits 2.
 - **P22** The withdrawal ledger is the file `<database>.withdrawn`.
 
 ### Imported modules — transitional (“de paso”)
@@ -50,6 +50,7 @@ Promised only until the consumer moves to **public batch reading**: a command th
 ## Not promised
 
 - The text of `detail`, of the usage line and of messages; other fields of errors and warnings.
+- The extra `cause` line that `CORTEX_DIAGNOSE=1` adds after an error.
 - The value of `watermark`, `receipt` and `record_id` beyond being strings to keep and give back.
 - The order of `find` hits, its `outcome`, `terms` and ranking.
 - Timings, and the size or layout of the database and of the state folder, apart from P22 and P31.
