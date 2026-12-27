@@ -152,6 +152,35 @@ type Payload = {
 };
 export type Commands = {accept: string; reject: string};
 
+// What a yes would do, as data: whatever has to decide something reads the code, never the sentence.
+export type EffectCode = 'saves' | 'erases' | 'replaces' | 'already_saved' | 'similar_exists' | 'nothing_changed' |
+  'nothing_gone' | 'nothing_same' | 'unknown';
+
+// What the sentence of a code may name.
+type Told = {operation: ProposalView['operation']; held: string | undefined; similar: boolean; derived: string};
+
+const nothing = (told: Told, why: string) => `No se ${told.operation === 'revoke' ? 'retirará' : 'cambiará'} nada: ${why} ` +
+  'y la propuesta se cerrará como no aplicada.';
+const copy = (held: string) => `No se guarda otra copia: ese texto ya está guardado (recuerdo ${held}) y no se crea otro.`;
+const added = (near: boolean) => 'Se guarda este texto como un recuerdo nuevo, que aparecerá al buscar en este espacio.' +
+  (near ? ' Quedará además del que ya hay casi igual.' : '');
+const swapped = (told: Told) => 'Se borra el texto viejo y se guarda el nuevo, las dos cosas a la vez o ninguna. El viejo ' +
+  'deja de aparecer al buscar y no se puede recuperar.' +
+  (told.held !== undefined ? ' ' + copy(told.held) : told.similar ? ' ' + added(true) : '') + told.derived;
+
+// The sentence for the person, chosen by the code.
+export const EFFECT_PHRASES: Record<EffectCode, (told: Told) => string> = {
+  saves: () => added(false),
+  erases: told => 'Se borra el texto de ese recuerdo y deja de aparecer al buscar. No se puede deshacer.' + told.derived,
+  replaces: swapped,
+  already_saved: told => copy(told.held!),
+  similar_exists: told => told.operation === 'correct' ? swapped(told) : added(true),
+  nothing_changed: told => nothing(told, 'el recuerdo cambió después de proponerlo'),
+  nothing_gone: told => nothing(told, 'ese recuerdo ya estaba retirado'),
+  nothing_same: told => nothing(told, 'el texto nuevo es el mismo que el actual'),
+  unknown: () => 'No se ha podido comprobar qué pasaría. Mientras siga así, decir que sí fallará sin cambiar nada.',
+};
+
 export function describe(view: ProposalView, target: (id: unknown) => Target | undefined,
                          withdrawn: Array<{record_id: string; withdrawn_at: string | null}> = [], checkProblem?: string,
                          same: Same = {identical: [], similar: []}) {
@@ -193,20 +222,23 @@ export function describe(view: ProposalView, target: (id: unknown) => Target | u
     ' También se retiran los recuerdos derivados de él; son demasiados para contarlos aquí.' :
     record.dependents === 1 ? ' También se retira 1 recuerdo derivado de él.' :
     record.dependents > 0 ? ` También se retiran ${record.dependents} recuerdos derivados de él.` : '';
-  const stale = (verb: string) => changed ?
-    `No se ${verb} nada: el recuerdo cambió después de proponerlo y la propuesta se cerrará como no aplicada.` :
-    gone ? `No se ${verb} nada: ese recuerdo ya estaba retirado y la propuesta se cerrará como no aplicada.` : undefined;
-  const saves = () => held !== undefined ?
-    `No se guarda otra copia: ese texto ya está guardado (recuerdo ${held}) y no se crea otro.` :
-    'Se guarda este texto como un recuerdo nuevo, que aparecerá al buscar en este espacio.' +
-      (same.similar.length > 0 ? ' Quedará además del que ya hay casi igual.' : '');
+  // In the order acceptance refuses (STALE_VERSION, ALREADY_REVOKED, SAME_TEXT, then what saving the text meets).
+  const effect = (): EffectCode => {
+    if (changed) return 'nothing_changed';
+    if (gone) return 'nothing_gone';
+    if (revoke) return 'erases';
+    if (unchanged) return 'nothing_same';
+    // A text already kept is pointed to without asking the ledger; a correction still erases the old note.
+    if (held !== undefined) return correct ? 'replaces' : 'already_saved';
+    if (checkProblem !== undefined) return 'unknown';
+    if (same.similar.length > 0) return 'similar_exists';
+    return correct ? 'replaces' : 'saves';
+  };
+  const code = pending ? effect() : null;
+  const told = (): Told => ({operation: view.operation, held, similar: same.similar.length > 0,
+    derived: onRecord && !changed && !gone ? derived() : ''});
   const effects = {
-    if_accepted: view.operation === 'observe' ? saves() :
-      revoke ? stale('retirará') ?? 'Se borra el texto de ese recuerdo y deja de aparecer al buscar. No se puede deshacer.' + derived() :
-      stale('cambiará') ?? (unchanged ?
-        'No se cambiará nada: el texto nuevo es el mismo que el actual y la propuesta se cerrará como no aplicada.' :
-        'Se borra el texto viejo y se guarda el nuevo, las dos cosas a la vez o ninguna. El viejo deja de aparecer al ' +
-          'buscar y no se puede recuperar.' + (held === undefined && same.similar.length === 0 ? '' : ' ' + saves()) + derived()),
+    if_accepted: code === null ? '' : EFFECT_PHRASES[code](told()),
     if_rejected: 'No cambia ningún recuerdo. El texto de la propuesta se borra de la cola.',
     if_nothing: `No cambia ningún recuerdo. La propuesta caduca el ${when(view.expires_at)} y su texto se borra.`,
   };
@@ -225,6 +257,7 @@ export function describe(view: ProposalView, target: (id: unknown) => Target | u
       similar: same.similar.map(note => ({record_id: note.record_id, text: visible(note.text).shown}))}}),
     target_changed: changed, dependents, hidden_characters: escaped,
     effects: pending ? effects : null,
+    effect: code === null ? null : {code},
     withdrawn_before: withdrawn,
     ...(checkProblem === undefined ? {} : {withdrawn_check_problem: checkProblem}),
   };
