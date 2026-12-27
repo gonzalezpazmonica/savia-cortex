@@ -40,6 +40,8 @@ node --experimental-strip-types scripts/copia_diaria.ts copiar <scope.json> <bas
 node --experimental-strip-types scripts/copia_diaria.ts estado --destino ~/copias-cortex
 ```
 
+Solo se hace una copia a la vez en cada destino: si lanzas otra mientras tanto, se niega con un `AVISO` y no toca nada. No vale para dos equipos que escriban en la misma carpeta de red si esta no respeta los bloqueos.
+
 `estado` termina con error y un `AVISO` si no hay ninguna copia buena de las últimas 26 horas.
 
 ## Temporizador

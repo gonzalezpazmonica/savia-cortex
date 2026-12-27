@@ -8,7 +8,7 @@
 // unmounted disk must fail, not fill the folder under its mount point.
 import { createHash } from 'node:crypto';
 import { closeSync, copyFileSync, existsSync, fsyncSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, renameSync,
-  rmSync, statSync, writeFileSync } from 'node:fs';
+  fstatSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { isExpired, loadIdentity } from '../src/identity.ts';
@@ -18,6 +18,7 @@ const KEEP = 7;
 const MAX_AGE_HOURS = 26;
 const COPY = /^copia-(\d{4})(\d\d)(\d\d)T(\d\d)(\d\d)(\d\d)(\d{3})Z$/;
 const PARTIAL = '.parcial-';
+const LOCK = '.candado';
 const SEALED = ['bundle.json', 'retiradas.jsonl', 'marca.txt'];
 const USAGE = 'Uso: copia_diaria.ts copiar <scope.json> <base> --destino DIR\n     copia_diaria.ts estado --destino DIR\n';
 
@@ -45,6 +46,35 @@ const stamp = () => 'copia-' + new Date().toISOString().replace(/[-:.]/g, '');
 function sync(path: string) {
   const fd = openSync(path, 'r');
   try { fsyncSync(fd); } finally { closeSync(fd); }
+}
+
+// One copy at a time for each destination. The lock is one of SQLite, which the system frees if the process
+// dies, so a cut leaves nothing to clear by hand. The holder removes the file, so whoever locks it checks
+// that the name still leads to the file it opened.
+function lock(destination: string): () => void {
+  const path = join(destination, LOCK);
+  const busy = () => new Error(`hay otra copia en marcha en ${destination}: esta no ha copiado ni borrado nada. ` +
+    'Repite cuando termine');
+  // Closing any descriptor of the file drops the locks this process holds on it: it stays open until released.
+  const fd = openSync(path, 'a', 0o600);
+  let database: DatabaseSync | undefined;
+  const close = () => {
+    database?.close();
+    closeSync(fd);
+  };
+  try {
+    database = new DatabaseSync(path);
+    database.exec('BEGIN EXCLUSIVE');
+    if (statSync(path, {throwIfNoEntry: false})?.ino !== fstatSync(fd).ino) throw busy();
+  } catch (error) {
+    close();
+    // 5 is SQLITE_BUSY.
+    throw (error as {errcode?: number}).errcode === 5 ? busy() : error;
+  }
+  return () => {
+    rmSync(path, {force: true});
+    close();
+  };
 }
 
 // Restores the files as they are on disk into an empty database, with its own state directory, and compares
@@ -84,6 +114,15 @@ function copy(scopePath: string, database: string, destination: string) {
   const {scope} = identity;
   // Opening a database that is not there creates an empty one.
   if (!existsSync(database) || statSync(database).size === 0) throw new Error(`la base ${database} no existe o está vacía`);
+  const release = lock(destination);
+  try {
+    keep(scope, database, destination);
+  } finally {
+    release();
+  }
+}
+
+function keep(scope: Scope, database: string, destination: string) {
   for (const name of readdirSync(destination).filter(name => name.startsWith(PARTIAL))) {
     rmSync(join(destination, name), {recursive: true, force: true});
   }
