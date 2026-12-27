@@ -31,8 +31,9 @@ If your assistant runs the command, the `--confirm` run is your yes: read the su
 
 ## How notes become memories
 
-- A note of up to about 4,000 bytes is one memory. A longer one is split at its headings, then at paragraphs. Each chunk starts with the title, the headings above it and the file, for example `# Huerto › Riego (casa/huerto.md)`.
-- The title is the `title` of the front matter, else the first `#` heading, else the file name. The other front matter lines are kept as text.
+- A note of up to about 4,000 bytes is one memory. A longer one is split at its headings, then at paragraphs. Each chunk starts with the title and the headings above it, for example `# Huerto › Riego`. The file is not part of the text: it is the origin of the memory (`source_ref`, for example `md:notas/casa/huerto.md`).
+- The title is the `title` of the front matter, else the first `#` heading. A note with neither has no title line: give it one if the file name says something the text does not. The other front matter lines are kept as text.
+- Two sections with the same text are stored once, also across files. They are listed under "Repetidos".
 - Files up to 1 MiB. Only `.md` and `.markdown`. Hidden files and folders, links and files that are not UTF-8 text stay out.
 
 ## Passwords and keys
@@ -48,15 +49,20 @@ Run the same two steps whenever the notes change.
 | Nothing changed | Nothing |
 | A new file or section | It is added |
 | A changed section | The new chunk is added and the old one retired |
-| A deleted or renamed file | Its chunks are retired (a renamed one enters again) |
+| A deleted file | Its chunks are retired |
+| A renamed or moved file | Nothing is written: it is listed under "Cambian de sitio", and its memories keep the old file name as origin |
+| Only spaces or capitals changed | Nothing: the memory keeps the earlier writing |
 | A file that can no longer be read | Its chunks stay |
 
 Nothing is retired without the same yes. `--keep-missing` keeps the chunks of files that are gone.
+
+Memories imported by the first version of this command have the file name in their first line. The next import lists them and proposes to store them again without it; each one uses one more record. What you had withdrawn of them stays out.
 
 The folder is known by its name. If you move it, it is still the same. Two folders with the same name need `--name`, or the second one proposes to retire the first: `--name work`.
 
 ## Limits
 
-- **What was withdrawn does not come back.** That includes a chunk an import replaced: if you undo an edit, the section is listed under "No vuelven" and stays out. Change its wording to save it.
+- **What was withdrawn does not come back**, also if you rename or move the file. That includes a chunk an import replaced: if you undo an edit, the section is listed under "No vuelven" and stays out. Change its wording to save it.
+- **The summary can take minutes** if the memory holds withdrawn chunks of hundreds of files and hundreds of new chunks arrive at once.
 - **Retired chunks still count in a backup**, which holds 4,096 records or 8 MiB. Each edited section uses one more. The summary says how full it is.
 - Up to 500 changes are applied in one step. A larger load goes in several, additions first; if it stops half way, run it again.

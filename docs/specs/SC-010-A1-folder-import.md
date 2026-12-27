@@ -8,6 +8,9 @@ SC-010 leaves out "declarative synchronisation of a document or folder" and "par
 
 - It writes only after `sí` at a terminal, or `--confirm` with a hash of the additions, the retirements and the record count that were shown.
 - Memories it created are found again by `source_ref` (`md:<folder name>/<file>`) and compared by text. It keeps no state file, and reads the `records` table to list them.
+- The file name is only in `source_ref`, never in the stored text, so a withdrawn chunk is recognised after its file is renamed or moved. Text is compared as withdrawals compare it (spaces and capitals aside), and one text is stored once under a folder name.
+- A renamed or moved file writes nothing. Retiring the record and storing the same text again would mark as withdrawn a text that is still visible.
+- Chunks stored with the earlier header (`# Title (file)`) are proposed for replacement. Those withdrawn with it are still recognised, under their file or a new one.
 - SC-010 says Cortex does not infer which records belong to a document. The command does, only for its own `source_ref` prefix, and lists every retirement before the yes.
 
 ## Why
@@ -21,3 +24,7 @@ An empty memory is of no use, and writing the batch JSON by hand is not somethin
 - Every replaced section stays as a withdrawn record and counts against the backup limit.
 - Secret detection is a line-by-line heuristic. It can miss one and can flag ordinary text.
 - Past 500 changes the load is not atomic.
+- After a rename, `source_ref` names the old file until that chunk changes. With `--keep-missing`, editing it then leaves both versions.
+- A file name no longer matches a literal search of the text, and a note with no title has no title line.
+- Recognising the earlier header asks the store once per new chunk and withdrawn file name: 262 s for 300 new notes over 300 withdrawn ones on a loaded machine.
+- Two folder names in one memory can still hold the same text; retiring one marks the text of the other.
