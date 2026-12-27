@@ -1,6 +1,6 @@
 # SC-008 annex A2 — the yes given in the conversation, through an MCP form
 
-**Status:** PROPOSED · **Amends:** [SC-008](SC-008-mcp-proposals.md) (user scenario step 6, decision 2 and criterion 1) · **Implementation:** `src/mcp_form.ts`, behind `--form`, off by default · **Guide:** [form-approval](../guides/form-approval.md)
+**Status:** PROPOSED · **Amends:** [SC-008](SC-008-mcp-proposals.md) (user scenario step 6, decision 2 and criterion 1) and, with `--form`, rule 5 of [SC-014](SC-014-withdrawn-content-seen-again.md) ([what remains](#what-the-form-still-gives-away)) · **Implementation:** `src/mcp_form.ts`, behind `--form`, off by default · **Guide:** [form-approval](../guides/form-approval.md)
 
 Merging this annex is the operator's decision. It marks no acceptance criterion as met.
 
@@ -10,7 +10,7 @@ SC-008 says that no MCP tool, argument, resource or prompt can accept or reject,
 
 1. After `cortex_propose_observe` or `cortex_propose_revoke` stores a proposal, the server asks the **client** to show the person a form (MCP elicitation). The message is the text stored in the proposal, or the text of the record to withdraw, read back with `proposals show`. The assistant does not write it.
 2. `guardar` / `retirar` accepts, bound to that proposal id and to the hash of what was shown. `descartar` / `conservar` rejects. Closing, cancelling, declining, a timeout (5 minutes; `CORTEX_FORM_TIMEOUT_MS`), an error or any other answer leave the proposal `PENDING`.
-3. The receipt gains `approval: {state, message, record_id?}`. Without `--form`, tools, schemas and answers are those of before, byte for byte.
+3. The receipt gains `approval: {state, message, record_id?}`. If asking fails, the receipt comes without `approval` and the assistant asks `cortex_proposal_status`. Without `--form`, tools, schemas and answers are those of before; the descriptions are not ([SC-003-A1](SC-003-A1-server-instructions.md)).
 4. Without the client capability, or when the form cannot show the text, `approval.message` gives the terminal command.
 
 ## Why
@@ -28,6 +28,12 @@ Measured on Claude Code 2.1.354, with a scripted local model and no real one: a 
 The count assumes a terminal of 80 columns or more. **In a narrower one Claude Code may fold part of the text**; it says so with `… (+N more lines)`, and the person should press Esc.
 
 Not shown in the form, for lack of room: the claimed source, the reason for a withdrawal, the proposal id and the hash. `proposals show` has them.
+
+## What the form still gives away
+
+Rule 5 of SC-014 says that the MCP proposal tools answer a withdrawn text exactly as any other, so that they cannot be used to test guesses. `approval.message` never says that a text was withdrawn, nor that this could not be checked: it says that the proposal is decided in the terminal, where `proposals show` tells the person. A text too long for the form, or a client without forms, gets the same answer whether it was withdrawn or not.
+
+**One difference remains, only with `--form` and a client that shows forms: a short text that gets no form can still tell the assistant that it was withdrawn** (or that the withdrawal key is missing). Closing it means showing the form also for that text and refusing the person's yes afterwards, with the reason only in the terminal. Accepting this difference or closing it that way is the operator's decision.
 
 ## How a yes is applied: two designs compared
 

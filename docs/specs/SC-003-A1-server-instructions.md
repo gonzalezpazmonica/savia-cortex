@@ -8,7 +8,7 @@
 2. **Descriptions.** They repeat the essentials, because not every client shows the instructions. `cortex_get` says that `text: null` means withdrawn. The propose tools say when to use them, what they do not do and what to tell the person; `cortex_propose_revoke` warns that acceptance erases the text and cannot be undone. `source_ref` says that notes with the same source are counted together when searching.
 3. **No exam figures in a description.** This amends point 2 of [SC-009-A1](SC-009-A1-find-first.md): `cortex_find` still says PROVISIONAL, not accepted, and its figures are in the [contract](../contracts/mcp-v0.md#cortex_find).
 
-The descriptions change with and without `--form`: the "byte for byte" of [SC-008-A2](SC-008-A2-form-approval.md) now holds for tools, schemas and answers, not for descriptions.
+The descriptions change with and without `--form`: what [SC-008-A2](SC-008-A2-form-approval.md) says of a launch without `--form` holds for tools, schemas and answers, not for descriptions.
 
 Schemas, errors and schema version `"1"` stay as they were; `tests/mcp_instructions.test.ts` compares them with those of before.
 

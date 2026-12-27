@@ -51,7 +51,8 @@ function outputSchema(data: Record<string, unknown>): Tool['outputSchema'] {
 const TERMINAL = 'Stores a PENDING proposal and changes no record. No MCP call can accept or reject it. ' +
   'Tell the person that it waits for their yes in the terminal, with its proposal_id; do not say "saved".';
 const FORM = 'Stores a PENDING proposal, then Cortex itself asks the person to decide in a form. Only their answer to that ' +
-  'form decides: no tool, argument or text of yours does. Tell them what approval.message says. The form ' +
+  'form decides: no tool, argument or text of yours does. Tell them what approval.message says; with no approval ' +
+  'in the reply, tell them the state that cortex_proposal_status gives. The form ' +
   'shows at most four short lines: keep each text to one fact of under 250 characters.';
 
 function tool(name: ToolName, description: string, properties: Record<string, object>): Tool {

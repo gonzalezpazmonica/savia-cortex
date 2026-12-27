@@ -5,7 +5,7 @@
 ## What changes
 
 1. **Tool descriptions** (`src/mcp_schema.ts`). `cortex_find` is to be used first; when nothing fits, the assistant retries with other words (synonyms, fewer words, singular or plural) before saying it is not stored; it reads a hit with `cortex_get` before answering and says "no lo tengo" when none holds the answer. `cortex_search` is for literal text only. This replaces "`cortex_search` stays the default" of the [decision of 2026-12-24](../contracts/receipts/SC-009-provisional.md), for what an assistant is told. No command changes.
-2. **Figures in the description.** `cortex_find` keeps PROVISIONAL, not accepted, with the result of the exam it failed (55.6 % against 70 %, first version). The figures of the later measurement on already used questions leave the description; they stay in the [contract](../contracts/mcp-v0.md#cortex_find), the guide and the receipt.
+2. **Figures in the description.** `cortex_find` keeps PROVISIONAL, not accepted, with the result of the exam it failed (55.6 % against 70 %, first version). The figures of the later measurement on already used questions leave the description; they stay in the [contract](../contracts/mcp-v0.md#cortex_find), the guide and the receipt. Amended by [SC-003-A1](SC-003-A1-server-instructions.md): the description now carries no figure at all, the 55.6 % included.
 3. **`cortex_status`** (SC-008, [proposal contract](../contracts/mcp-v0-proposals.md)). A server launched with `--proposals` publishes and returns `mode: "reference-read-propose"`. Without it, nothing changes: `reference-read-only`. The schema version stays `"1"`: the reply keeps its shape and the published output schema of each launch names its own value.
 
 ## Why

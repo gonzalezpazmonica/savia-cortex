@@ -64,14 +64,17 @@ type Shown = {
 
 // Why this proposal is not put in a form, in words for the person; undefined if it can be.
 function unfit(shown: Shown): string | undefined {
-  if (shown.withdrawn_before.length > 0) return 'Ese mismo texto se retiró antes, y eso se decide solo en la terminal.';
-  if (shown.withdrawn_check_problem !== undefined) return 'No se ha podido comprobar si ese texto se retiró antes.';
   if (shown.operation === 'revoke' && (shown.target_changed || !shown.effects?.if_accepted.startsWith('Se borra'))) {
     return 'El recuerdo cambió o ya estaba retirado.';
   }
   if (!shown.text || !shown.effects) return 'No se puede enseñar el texto.';
   if (rowsOf(shown.text.shown.replaceAll('\t', '    ')) > MAX_ROWS) {
     return 'El texto no cabe entero en el formulario, que solo enseña cuatro líneas.';
+  }
+  // The assistant reads this: SC-014 rule 5 forbids telling it that a text was withdrawn, or that it could not
+  // be checked. `proposals show` tells the person. Last, so that any other reason answers as for a new text.
+  if (shown.withdrawn_before.length > 0 || shown.withdrawn_check_problem !== undefined) {
+    return 'Esta propuesta se decide en la terminal, no en un formulario.';
   }
   return undefined;
 }
