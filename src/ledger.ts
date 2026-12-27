@@ -1,0 +1,535 @@
+// The withdrawal ledger, its mirror and what they decide: which ids a database must hide although it still holds
+// them, the watermark a reply reports, and the marks that recognise a withdrawn text (SC-007 A5, SC-014).
+//
+// `Ledger` is the state one store keeps about its ledger files. Every function takes it and, when it reads or
+// writes the database, the connection.
+import { createHash } from 'node:crypto';
+import { appendFileSync, closeSync, constants, existsSync, fstatSync, mkdirSync, openSync, readFileSync, realpathSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { basename, dirname, join, resolve } from 'node:path';
+import type { DatabaseSync } from 'node:sqlite';
+import * as claims from './claims.ts';
+import { CortexError } from './errors.ts';
+import { createKeyring, MARK, markOf, readKeyring, stateDir } from './marks.ts';
+import { object } from './schema.ts';
+
+// Says which write is putting lines into the ledgers and how long they were before it (SC-014 rule 8).
+const IN_FLIGHT = '.withdrawing';
+// A new file each time: whatever was at that path, a link included, is left as it was.
+const CREATE_NEW = constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW;
+// The start of a ledger line cut before it got to name a record.
+const CUT_BEFORE_ID = /^\{"namespace":"(?:[^"\\]|\\.)*(?:",?"?i?d?"?:?"?)?$/;
+const namesNothing = (line: string) => '{"namespace":"'.startsWith(line) || CUT_BEFORE_ID.test(line);
+// A ledger line cut short that still reaches the end of its record id.
+const CUT_AFTER_ID = /^\{"namespace":"(?:[^"\\]|\\.)*","id":"(?:[^"\\]|\\.)*"/;
+const APPEND_NO_FOLLOW = constants.O_WRONLY | constants.O_APPEND | constants.O_CREAT | constants.O_NOFOLLOW;
+
+// One line of the withdrawal ledger. `mark` (SC-014) recognises the erased text; older lines have none.
+export type Entry = {namespace: string; id: string; mark?: string};
+export type StoreWarning = {warning: string; detail?: string; record_ids?: string[]};
+
+const MAX_WARNED_IDS = 100;
+
+export type Ledger = {
+  // The database file; the sibling ledger is beside it.
+  readonly path: string;
+  // The ledger files that were on disk before this store opened the database (SC-007 A5 rule 10).
+  readonly before: string[];
+  // What the command has to tell the operator besides its reply.
+  readonly warnings: StoreWarning[];
+  // Parsed ledger files, kept while the file does not change: a command parses each one once.
+  readonly parsed: Map<string, {stamp: string; entries: Entry[]; broken: string[]}>;
+  // Test seam (SC-014 criterion 10): a ledger file is being parsed.
+  readonly onParse?: (file: string) => void;
+  // Set when a write to the mirror was refused because the mirror is a link.
+  mirrorLinked: boolean;
+  // Ids withdrawn inside the open transaction; written to the side ledger just before COMMIT.
+  pending: Entry[];
+  // The marks of one namespace in both ledgers, for the open transaction.
+  marks?: {namespace: string; byMark: Map<string, Set<string>>; keyIds: Set<string>};
+  announced: boolean;
+  warnedByLedger: boolean;
+  warnedDamaged: boolean;
+};
+
+export function openLedger(path: string, onParse?: (file: string) => void): Ledger {
+  return {path, before: ledgerPaths(path).filter(file => onDisk(file)), warnings: [], parsed: new Map(), onParse,
+    mirrorLinked: false, pending: [], announced: false, warnedByLedger: false, warnedDamaged: false};
+}
+
+// Which process a number stands for: the system gives the numbers out again. The boot and the tick it
+// started in; undefined when it is gone, dead and not reaped yet, or this system does not say (no /proc).
+function processBirth(pid: number): string | undefined {
+  try {
+    const stat = readFileSync(`/proc/${pid}/stat`, 'utf8');
+    // The name, in parentheses, may hold anything; the fields after it do not.
+    const fields = stat.slice(stat.lastIndexOf(')') + 2).split(' ');
+    if (fields[0] === 'Z' || fields[0] === 'X') return undefined;
+    return `${readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim()}:${fields[19]}`;
+  } catch {
+    return undefined;
+  }
+}
+const entryKey = (entry: Entry) => JSON.stringify([entry.namespace, entry.id]);
+
+// SC-007 A5 rule 9: `<n>:<sha256>` over the first n distinct withdrawn ids, in ledger order.
+export const WATERMARK = /^(0|[1-9]\d{0,8}):[0-9a-f]{64}$/;
+
+export function watermarkOf(ids: string[]): string {
+  return `${ids.length}:${createHash('sha256').update(ids.map(id => id + '\n').join('')).digest('hex')}`;
+}
+
+export function reaches(ids: string[], mark: string): boolean {
+  const count = Number(mark.split(':')[0]);
+  return ids.length >= count && watermarkOf(ids.slice(0, count)) === mark;
+}
+
+// Why the gate of rule 11 (and the replies of rule 9) fail, and what the operator does about it.
+export const RECOVERY = {
+  WITHDRAWAL_LEDGER_MISSING: 'there is no withdrawal ledger for this target. Copy the current ledger of the source ' +
+    'instance to <database>.withdrawn and run restore again',
+  WITHDRAWAL_LEDGER_UNREADABLE: 'the withdrawal ledger or its mirror cannot be read or has a malformed line. ' +
+    'Replace the file with a good copy of the current ledger of the source instance. Do not delete the malformed ' +
+    'line if the database may be an older copy (one put back from before a withdrawal): it does not know what ' +
+    'was withdrawn since, so that text would be served again. Without a good copy of the ledger: if the line still ' +
+    'shows a whole record id, note it, delete the line and run revoke on that id before any other command; if it ' +
+    'shows none, keep the line and do not use that database. Only on a database known to be current, delete the ' +
+    'line from <database>.withdrawn (or from the mirror) and run the command again: opening the database adds ' +
+    'back what it knows. A line added back from the database carries no mark, so its text is not recognised if ' +
+    'it is saved again',
+  WITHDRAWAL_WATERMARK_MISSING: 'set CORTEX_WITHDRAWAL_WATERMARK to the latest watermark you retained, ' +
+    'as reported by revoke, withdraw or export',
+  WITHDRAWAL_WATERMARK_INVALID: 'CORTEX_WITHDRAWAL_WATERMARK is not of the form <count>:<64 lowercase hex digits>. ' +
+    'Copy the watermark exactly as revoke, withdraw or export reported it',
+  WITHDRAWAL_LEDGER_STALE: 'the ledger does not match the required watermark, or the one this bundle carries: ' +
+    'it is older, names other ids or holds the same ids in another order. Copy the current ledger of the source ' +
+    'to <database>.withdrawn. For a new watermark, run export on the instance that holds the database and that ' +
+    'ledger, retain the watermark it reports and carry that same ledger file to the target. Do not use an older watermark',
+} as const;
+
+export function gateError(code: keyof typeof RECOVERY): CortexError {
+  return new CortexError('UNAVAILABLE', `${code}: ${RECOVERY[code]}`);
+}
+
+// SC-014 rule 6: what happened to the key, that nothing was lost, and what to do. No path, no text.
+const WHERE = 'withdrawal.key in the state directory (CORTEX_STATE_DIR, else ~/.local/state/savia-cortex)';
+const SKIP = ' To write without the check, only for one command, add --skip-withdrawal-check';
+const KEY_PROBLEMS = {
+  WITHDRAWAL_KEY_MISSING: `the withdrawal ledger holds marks of withdrawn text and there is no ${WHERE}. ` +
+    'Nothing was written and nothing was lost: notes and withdrawals are as they were. Copy the key file of the ' +
+    'instance that withdrew them to that place (owner only, chmod 600) and run the command again.' + SKIP,
+  WITHDRAWAL_KEY_UNREADABLE: `${WHERE} cannot be used: it is open to others, is not a file of 64 hex digits per ` +
+    'line or cannot be read. Nothing was written and nothing was lost. Repair it (chmod 600, or put back a good ' +
+    'copy) and run the command again.' + SKIP,
+  WITHDRAWAL_KEY_CHANGED: `${WHERE} did not make some marks of this ledger: it was replaced, or the ledger comes ` +
+    'from another instance. Nothing was written and nothing was lost. Append the line of the other key to that ' +
+    'file, keeping the lines it has, and run the command again.' + SKIP,
+} as const;
+
+export function keyError(code: keyof typeof KEY_PROBLEMS): CortexError {
+  return new CortexError('UNAVAILABLE', `${code}: ${KEY_PROBLEMS[code]}`);
+}
+
+// A reader must not take the lines of a write that has not committed yet for those of a database older
+// than its ledger. Best effort: without this note a reader hides those records a moment early.
+function announceWrite(ledger: Ledger) {
+  if (ledger.announced || ledgerPaths(ledger.path).length === 0) return;
+  const sizes = ledgerPaths(ledger.path).map(file => { try { return statSync(file).size; } catch { return 0; } });
+  try {
+    try { unlinkSync(ledger.path + IN_FLIGHT); } catch { /* none left over */ }
+    const fd = openSync(ledger.path + IN_FLIGHT, CREATE_NEW, 0o600);
+    const note = {pid: process.pid, born: processBirth(process.pid), sizes};
+    try { writeFileSync(fd, JSON.stringify(note)); } finally { closeSync(fd); }
+    ledger.announced = true;
+  } catch { /* see above */ }
+}
+
+export function settleAnnounced(ledger: Ledger) {
+  if (!ledger.announced) return;
+  ledger.announced = false;
+  try { unlinkSync(ledger.path + IN_FLIGHT); } catch { /* a note of a dead or finished write is ignored */ }
+}
+
+// The sizes the ledgers had before the write in progress, if the process that noted it is still that
+// process and alive. A note that cannot be shown to be of a live write is a leftover of one that failed:
+// its lines count, so a doubt hides and never shows.
+export function writeInProgress(ledger: Ledger): number[] | undefined {
+  try {
+    const {pid, born, sizes} = object(JSON.parse(readFileSync(ledger.path + IN_FLIGHT, 'utf8')));
+    if (!Number.isSafeInteger(pid) || (pid as number) <= 0 || !Array.isArray(sizes)) return undefined;
+    // A note with the number of this process that this store did not write is a leftover.
+    if (pid === process.pid && !ledger.announced) return undefined;
+    if (typeof born !== 'string' || processBirth(pid as number) !== born) return undefined;
+    return sizes.map(Number);
+  } catch {
+    return undefined;
+  }
+}
+
+// Durable withdrawal ledger: append-only JSON lines {namespace,id}, kept in two places: next to the
+// database (<database>.withdrawn) and mirrored under a state directory outside the database's own
+// directory (CORTEX_STATE_DIR, else $XDG_STATE_HOME or ~/.local/state, then savia-cortex/withdrawn/
+// <sha256 of the absolute path>.jsonl). A bundle exported before a withdrawal still carries the text;
+// restore consults both so the text does not come back (rule 5). Both are written before COMMIT, so a
+// failed write rolls the withdrawal back; the only residue of a failed COMMIT is a tombstone that
+// over-redacts. On open each file is completed from the others and from the base, so losing the base
+// together with its sibling ledger (rm a.db*) is covered by the mirror. On another machine the operator
+// carries the ledger, and restore fails closed without it (SC-007 A5, see `gate`). An in-memory base has
+// no location, so no ledger, and cannot be a restore target.
+export function ledgerPaths(path: string): string[] {
+  if (path === '' || path === ':memory:') return [];
+  let real = resolve(path);
+  try { real = realpathSync(real); } catch {
+    try { real = join(realpathSync(dirname(real)), basename(real)); } catch { /* keep the resolved path */ }
+  }
+  const key = createHash('sha256').update(real).digest('hex');
+  return [path + '.withdrawn', join(stateDir(), 'withdrawn', key + '.jsonl')];
+}
+
+// The sibling ledger (first) is required; the state-dir mirror (second) is best effort: without a
+// writable state directory the Store still opens and withdraws, and only the protection against
+// losing the base and its sibling ledger together is absent.
+function isMirror(ledger: Ledger, file: string) { return file !== ledger.path + '.withdrawn'; }
+
+function cachedLedger(ledger: Ledger, file: string) {
+  const {ino, size, mtimeNs, ctimeNs} = statSync(file, {bigint: true});
+  const stamp = `${ino}:${size}:${mtimeNs}:${ctimeNs}`;
+  let cached = ledger.parsed.get(file);
+  if (cached?.stamp !== stamp) {
+    ledger.onParse?.(file);
+    cached = {stamp, ...parseLedger(readFileSync(file, 'utf8'))};
+    ledger.parsed.set(file, cached);
+  }
+  return cached;
+}
+
+function readLedger(ledger: Ledger, file: string, strict: boolean): Entry[] {
+  let cached;
+  try {
+    cached = cachedLedger(ledger, file);
+  } catch (error) {
+    // Strict readers (restore) fail closed with the contract's error, not a raw EACCES/EISDIR.
+    if (strict) throw new CortexError('UNAVAILABLE');
+    throw error;
+  }
+  if (strict && cached.broken.length > 0) throw new CortexError('UNAVAILABLE');
+  return cached.entries;
+}
+
+// The lines that can be read, and those that could not be read whole.
+function parseLedger(content: string): {entries: Entry[]; broken: string[]} {
+  const entries: Entry[] = [];
+  const broken: string[] = [];
+  for (const line of content.split('\n')) {
+    if (!line) continue;
+    try {
+      const {namespace, id, mark} = object(JSON.parse(line));
+      const marked = typeof mark === 'string' && MARK.test(mark);
+      const named = typeof namespace === 'string' && typeof id === 'string';
+      if (named) entries.push({namespace, id, ...(marked ? {mark} : {})});
+      if (!named || (mark !== undefined && !marked)) broken.push(line);
+    } catch {
+      broken.push(line);
+    }
+  }
+  return {entries, broken};
+}
+
+// SC-014 (review r1): a line that cannot be read whole is not passed over in silence. It is tolerated, and
+// said, only when a whole marked line of either file says the same: the same record, or for a line cut
+// short past its id, one that starts with it. Otherwise what it withdrew cannot be known: reads and
+// writes of text stop. One exception lets reads go on, and be told: the start of a line that had not got to
+// name a record, what a write leaves when it dies early (SC-007 A5).
+export function checkDamage(ledger: Ledger, writing: boolean): void {
+  const files = ledgerPaths(ledger.path).flatMap(file => {
+    try { return existsSync(file) ? [cachedLedger(ledger, file)] : []; } catch {
+      if (!isMirror(ledger, file)) throw gateError('WITHDRAWAL_LEDGER_UNREADABLE');
+      return [];
+    }
+  });
+  const broken = files.flatMap(file => file.broken);
+  if (broken.length === 0) return;
+  const whole = files.flatMap(file => file.entries).filter(entry => entry.mark !== undefined);
+  const keys = new Set(whole.map(entryKey));
+  const lines = whole.map(entry => JSON.stringify(entry));
+  const held = (line: string) => {
+    try {
+      const {namespace, id} = object(JSON.parse(line));
+      return typeof namespace === 'string' && typeof id === 'string' && keys.has(entryKey({namespace, id}));
+    } catch {
+      return CUT_AFTER_ID.test(line) && lines.some(full => full.startsWith(line));
+    }
+  };
+  const unheld = broken.filter(line => !held(line));
+  if (unheld.some(line => writing || !namesNothing(line))) throw gateError('WITHDRAWAL_LEDGER_UNREADABLE');
+  if (ledger.warnedDamaged) return;
+  ledger.warnedDamaged = true;
+  ledger.warnings.push({warning: 'WITHDRAWAL_LEDGER_DAMAGED', detail: 'the withdrawal ledger or its mirror has a ' +
+    'malformed line. ' + (unheld.length === 0 ? 'Another whole line says the same. Until it is deleted nothing ' +
+    'can be withdrawn or restored' : 'It does not say which record it was about, so a withdrawn record of an ' +
+    'older database may be shown. Until it is repaired nothing can be saved, withdrawn or restored') +
+    '. ' + RECOVERY.WITHDRAWAL_LEDGER_UNREADABLE});
+}
+
+function appendLedger(file: string, entries: Entry[]) {
+  mkdirSync(join(file, '..'), {recursive: true, mode: 0o700});
+  const text = entries.map(entry => JSON.stringify(entry) + '\n').join('');
+  // A last line that lost its line feed would swallow the first entry appended to it.
+  const open = text !== '' && existsSync(file) && /[^\n]$/.test(readFileSync(file, 'utf8'));
+  // O_NOFOLLOW and the link count: a ledger replaced by a link, symbolic or hard, must not make the
+  // store write into the other file. The count is read from the descriptor that would be written.
+  const fd = openSync(file, APPEND_NO_FOLLOW, 0o600);
+  try {
+    if (fstatSync(fd).nlink !== 1) {
+      throw new CortexError('UNAVAILABLE', 'WITHDRAWAL_LEDGER_LINKED: the withdrawal ledger has another ' +
+        'hard link. Replace <database>.withdrawn with a plain copy of itself and run the command again');
+    }
+    appendFileSync(fd, (open ? '\n' : '') + text);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+// The mirror is best effort, so a failed write is not an error. A link there is reported: whoever
+// set it up would otherwise believe there is still a second copy.
+function mirrorFailed(ledger: Ledger, error: unknown) {
+  const {code, detail} = error as {code?: string; detail?: string};
+  if (code === 'ELOOP' || detail?.startsWith('WITHDRAWAL_LEDGER_LINKED:')) ledger.mirrorLinked = true;
+}
+
+export function syncLedgers(db: DatabaseSync, ledger: Ledger) {
+  const files = ledgerPaths(ledger.path);
+  if (files.length === 0) return;
+  // Each id once, with its mark if any file has it.
+  const known = new Map<string, Entry>();
+  const learn = (entry: Entry) => {
+    if (entry.mark !== undefined || !known.has(entryKey(entry))) known.set(entryKey(entry), entry);
+  };
+  // Per file: the ids it holds, and whether it holds their mark.
+  const per = files.map(file => {
+    const have = new Map<string, boolean>();
+    try {
+      if (existsSync(file)) {
+        for (const entry of readLedger(ledger, file, false)) {
+          have.set(entryKey(entry), have.get(entryKey(entry)) === true || entry.mark !== undefined);
+          learn(entry);
+        }
+      }
+    } catch (error) { if (!isMirror(ledger, file)) throw error; }
+    return have;
+  });
+  // SC-007 A5 rule 12: every record reads hide, also what derives from a withdrawn source and
+  // has not been settled yet.
+  for (const r of db.prepare(`SELECT namespace, id FROM records WHERE ${claims.WITHDRAWN_ROW}`).all()) {
+    learn({namespace: String(r.namespace), id: String(r.id)});
+  }
+  for (const r of db.prepare('SELECT DISTINCT namespace FROM claim_refs WHERE derived_from IS NOT NULL').all()) {
+    const namespace = String(r.namespace);
+    for (const id of claims.derivedFromWithdrawn(db, namespace)) learn({namespace, id});
+  }
+  files.forEach((file, i) => {
+    const missing = [...known].filter(([key, entry]) =>
+      !per[i].has(key) || (entry.mark !== undefined && !per[i].get(key))).map(([, entry]) => entry);
+    // The mirror is only created once something was withdrawn; the sibling ledger always exists.
+    if (missing.length === 0 && (existsSync(file) || isMirror(ledger, file))) return;
+    try { appendLedger(file, missing); } catch (error) {
+      if (!isMirror(ledger, file)) throw error;
+      mirrorFailed(ledger, error);
+    }
+  });
+}
+
+export function recordWithdrawn(ledger: Ledger) {
+  if (ledger.pending.length === 0) return;
+  // A ledger restore would refuse takes nothing: the write fails before any file records it.
+  const [sibling] = ledgerPaths(ledger.path);
+  if (sibling !== undefined && existsSync(sibling)) strictLedger(ledger, sibling);
+  announceWrite(ledger);
+  for (const file of ledgerPaths(ledger.path)) {
+    try { appendLedger(file, ledger.pending); } catch (error) {
+      if (!isMirror(ledger, file)) throw error;
+      mirrorFailed(ledger, error);
+    }
+  }
+}
+
+export function onDisk(file: string): boolean {
+  try {
+    statSync(file);
+    return true;
+  } catch (error) {
+    const {code} = error as NodeJS.ErrnoException;
+    return code !== 'ENOENT' && code !== 'ENOTDIR';
+  }
+}
+
+// The entries of one ledger file; a file that cannot be read whole fails.
+function strictLedger(ledger: Ledger, file: string): Entry[] {
+  try {
+    return readLedger(ledger, file, true);
+  } catch {
+    throw gateError('WITHDRAWAL_LEDGER_UNREADABLE');
+  }
+}
+
+// Distinct ids of the namespace in one ledger file, in ledger order; a file that cannot be read whole fails.
+export function ledgerIds(ledger: Ledger, file: string, namespace: string): string[] {
+  return [...new Set(strictLedger(ledger, file).filter(entry => entry.namespace === namespace).map(entry => entry.id))];
+}
+
+// Rule 9: the watermark a reply reports, from the sibling ledger (the file the operator carries). It is
+// only reported when that ledger holds everything reads hide (rule 12). A base without a location
+// has no ledger and no watermark in force: it reports the mark of what it hides, which no restore
+// accepts without a ledger that reaches it.
+export function currentWatermark(db: DatabaseSync, ledger: Ledger, namespace: string): string {
+  const hidden = claims.hiddenIds(db, namespace);
+  const [sibling] = ledgerPaths(ledger.path);
+  if (sibling === undefined) return watermarkOf(hidden);
+  // Read as the gate reads it, also for a namespace without records: skipping a malformed line would
+  // report a shorter watermark than the one due.
+  const entries = strictLedger(ledger, sibling);
+  const ids = [...new Set(entries.filter(entry => entry.namespace === namespace).map(entry => entry.id))];
+  const held = new Set(ids);
+  if (hidden.some(id => !held.has(id))) throw gateError('WITHDRAWAL_LEDGER_UNREADABLE');
+  return watermarkOf(ids);
+}
+
+// Rule 12 inside a transaction: what is derived from a withdrawn source is hidden from now on, so it
+// goes to the ledger before COMMIT even when the traversal bound leaves it to a later recomputation.
+export function noteHidden(db: DatabaseSync, ledger: Ledger, namespace: string) {
+  const [sibling] = ledgerPaths(ledger.path);
+  if (sibling === undefined) return;
+  const hidden = claims.derivedFromWithdrawn(db, namespace);
+  if (hidden.size === 0) return;
+  const held = new Set(existsSync(sibling) ?
+    readLedger(ledger, sibling, false).filter(entry => entry.namespace === namespace).map(entry => entry.id) : []);
+  for (const entry of ledger.pending) if (entry.namespace === namespace) held.add(entry.id);
+  for (const id of hidden) if (!held.has(id)) ledger.pending.push(entry(db, ledger, namespace, id));
+}
+
+// Whether any line of either ledger carries a mark: then a key has existed and is not made anew.
+function ledgersHoldMarks(ledger: Ledger): boolean {
+  return ledgerPaths(ledger.path).some(file => {
+    try { return existsSync(file) && readLedger(ledger, file, false).some(entry => entry.mark !== undefined); }
+    catch { return false; }
+  });
+}
+
+// `noted` reads the note of a write in progress (`writeInProgress`). The caller runs `checkDamage` first.
+// SC-014 rule 8: ids the ledger or its mirror names that this database still holds as live: a database put
+// back from before the withdrawal, or a withdrawal that failed to commit. Reads hide them and nothing is
+// erased. What the claim rule already hides is left to that rule.
+export function hiddenByLedger(db: DatabaseSync, ledger: Ledger, namespace: string,
+    noted: () => number[] | undefined): Set<string> {
+  const ids = (entries: Entry[]) => entries.filter(entry => entry.namespace === namespace).map(entry => entry.id);
+  // The ledgers first, the note after: a line of a write still unfinished is then covered by it. A write
+  // that finished in between is seen by asking for the live records again once the note has been read.
+  const read = ledgerPaths(ledger.path).map(file => {
+    try {
+      return existsSync(file) ? readLedger(ledger, file, false) : [];
+    } catch {
+      if (!isMirror(ledger, file)) throw gateError('WITHDRAWAL_LEDGER_UNREADABLE');
+      return [];
+    }
+  });
+  let named = new Set(read.flatMap(ids));
+  if (named.size === 0) return named;
+  const liveAmong = (wanted: Set<string>) => db.prepare(`SELECT id FROM records WHERE namespace=?
+    AND id IN (SELECT value FROM json_each(?)) AND NOT (${claims.WITHDRAWN_ROW})`)
+    .all(namespace, JSON.stringify([...wanted])).map(row => String(row.id));
+  let live = liveAmong(named);
+  if (live.length === 0) return new Set();
+  const sizes = noted();
+  if (sizes !== undefined) {
+    named = new Set(ledgerPaths(ledger.path).flatMap((file, index) => {
+      try { return ids(parseLedger(readFileSync(file).subarray(0, sizes[index]).toString('utf8')).entries); }
+      catch { return []; }
+    }));
+    live = live.filter(id => named.has(id));
+  }
+  // Inside a transaction no other write can commit, so this answers as before.
+  live = liveAmong(new Set(live));
+  if (live.length === 0) return new Set();
+  const derived = claims.hasClaims(db) ? claims.derivedFromWithdrawn(db, namespace) : new Set<string>();
+  const hidden = new Set(live.filter(id => !derived.has(id)));
+  if (hidden.size > 0 && !ledger.warnedByLedger) {
+    ledger.warnedByLedger = true;
+    ledger.warnings.push({warning: 'WITHDRAWN_BY_LEDGER', record_ids: [...hidden].slice(0, MAX_WARNED_IDS),
+      detail: `the withdrawal ledger names ${hidden.size} record(s) that this database still holds, so it is ` +
+        'probably an older copy. They are not shown and nothing was erased. To erase each one, revoke it with ' +
+        'expected_version 1'});
+  }
+  return hidden;
+}
+
+function marksOf(ledger: Ledger, namespace: string) {
+  if (ledger.marks?.namespace === namespace) return ledger.marks;
+  checkDamage(ledger, true);
+  const byMark = new Map<string, Set<string>>();
+  const keyIds = new Set<string>();
+  for (const file of ledgerPaths(ledger.path)) {
+    let entries: Entry[];
+    try { entries = existsSync(file) ? readLedger(ledger, file, false) : []; } catch (error) {
+      if (!isMirror(ledger, file)) throw gateError('WITHDRAWAL_LEDGER_UNREADABLE');
+      continue;
+    }
+    for (const {namespace: held, id, mark} of entries) {
+      if (held !== namespace || mark === undefined) continue;
+      keyIds.add(mark.slice(0, mark.indexOf(':')));
+      byMark.set(mark, (byMark.get(mark) ?? new Set()).add(id));
+    }
+  }
+  return ledger.marks = {namespace, byMark, keyIds};
+}
+
+// The withdrawn records of the namespace that held this text, by their marks. Fails closed when there
+// are marks and no key to compare with.
+export function matching(ledger: Ledger, namespace: string, text: string): string[] {
+  const {byMark, keyIds} = marksOf(ledger, namespace);
+  if (byMark.size === 0) return [];
+  const ring = readKeyring();
+  if (ring.status === 'absent') throw keyError('WITHDRAWAL_KEY_MISSING');
+  if (ring.status === 'unreadable') throw keyError('WITHDRAWAL_KEY_UNREADABLE');
+  if ([...keyIds].some(id => !ring.keys.has(id))) throw keyError('WITHDRAWAL_KEY_CHANGED');
+  const found = new Set<string>();
+  for (const keyId of keyIds) {
+    for (const id of byMark.get(markOf(keyId, ring.keys.get(keyId)!, namespace, text)) ?? []) found.add(id);
+  }
+  return [...found];
+}
+
+// SC-014 rule 6: the check was skipped by name. What there is to record about it, and the operator is told.
+export function skippedCheck(ledger: Ledger, namespace: string): Array<[string, string]> {
+  if (marksOf(ledger, namespace).byMark.size === 0) return [];
+  if (!ledger.warnings.some(warning => warning.warning === 'WITHDRAWAL_CHECK_SKIPPED')) {
+    ledger.warnings.push({warning: 'WITHDRAWAL_CHECK_SKIPPED',
+      detail: 'this command did not check for withdrawn text, as asked; the database records it'});
+  }
+  return [['', 'check_skipped']];
+}
+
+export function recordAnswer(db: DatabaseSync, namespace: string, id: string, operation: string, answer: Array<[string, string]>) {
+  if (answer.length === 0) return;
+  const insert = db.prepare('INSERT OR IGNORE INTO withdrawal_overrides VALUES(?,?,?,?,?,?)');
+  const at = new Date().toISOString();
+  for (const [withdrawn, how] of answer) insert.run(namespace, id, withdrawn, operation, how, at);
+}
+
+// SC-014 rule 1: the ledger line of a record that is being withdrawn, with the mark of its text, computed
+// while the text is still there. A withdrawal is never held back for want of a key: it applies unmarked
+// and the operator is told.
+export function entry(db: DatabaseSync, ledger: Ledger, namespace: string, id: string): Entry {
+  if (ledgerPaths(ledger.path).length === 0) return {namespace, id};
+  const text = db.prepare('SELECT text FROM records WHERE namespace=? AND id=?').get(namespace, id)?.text;
+  if (typeof text !== 'string') return {namespace, id};
+  let ring = readKeyring();
+  if (ring.status === 'absent' && !ledgersHoldMarks(ledger)) ring = createKeyring();
+  if (ring.status !== 'ok') {
+    if (!ledger.warnings.some(warning => warning.warning === 'WITHDRAWAL_NOT_MARKED')) {
+      ledger.warnings.push({warning: 'WITHDRAWAL_NOT_MARKED', detail: 'the records are withdrawn, but the withdrawal ' +
+        `key is ${ring.status}: no mark was left, so this text will not be recognised if it is saved again. ` +
+        'Recover withdrawal.key in the state directory (CORTEX_STATE_DIR, else ~/.local/state/savia-cortex)'});
+    }
+    return {namespace, id};
+  }
+  return {namespace, id, mark: markOf(ring.current, ring.keys.get(ring.current)!, namespace, text)};
+}
