@@ -347,3 +347,76 @@ test('wrong arguments print the usage, and a folder that is not there fails', t 
   assert.equal(missing.status, 1);
   assert.match(missing.stderr, /NOT_FOUND/);
 });
+
+// --- Old header: a memory that is still visible is never retired without its copy being saved. ---
+
+const id = (saved: unknown) => (saved as {record_id: string}).record_id;
+const copies = (ws: ReturnType<typeof setup>) => ws.records().map(record => [record.source_ref, record.text]);
+
+test('a file renamed while the first version was in use keeps its one live copy', t => {
+  const ws = setup(t, {'nuevo.md': `# Caldera\n\n${BOILER}\n`});
+  // The first version retired the copy under the old name itself, and saved one under the new name.
+  revoke(ws, id(before(ws, 'viejo.md', 'Caldera', BOILER)));
+  before(ws, 'nuevo.md', 'Caldera', BOILER);
+  const plan = ws.preview();
+  assert.match(plan, /Trozos a guardar: 1\. Trozos a retirar: 1\./);
+  assert.match(plan, /cabecera anterior, que llevaba el nombre del fichero: 1\b/);
+  assert.doesNotMatch(plan, /No vuelven/);
+  ws.save();
+  assert.deepEqual(copies(ws), [['md:notas/nuevo.md', `# Caldera\n\n${BOILER}`]]);
+  assert.match(ws.preview(), /No hay nada que guardar/);
+});
+
+test('withdrawing one of two old copies does not take the other with it', t => {
+  for (const [withdrawn, live] of [['b.md', 'a.md'], ['a.md', 'b.md']]) {
+    const ws = setup(t, {'a.md': `# Caldera\n\n${BOILER}\n`, 'b.md': `# Caldera\n\n${BOILER}\n`});
+    revoke(ws, id(before(ws, withdrawn, 'Caldera', BOILER)));
+    before(ws, live, 'Caldera', BOILER);
+    ws.save();
+    assert.deepEqual(copies(ws), [[`md:notas/${live}`, `# Caldera\n\n${BOILER}`]]);
+    assert.match(ws.preview(), /No hay nada que guardar/);
+  }
+});
+
+test('an old copy whose capitals changed since is replaced, not lost to another copy that was withdrawn', t => {
+  const ws = setup(t, {'a.md': `# Caldera\n\n${BOILER.toUpperCase()}\n`});
+  revoke(ws, id(before(ws, 'b.md', 'Caldera', BOILER)));
+  before(ws, 'a.md', 'Caldera', BOILER);
+  ws.save();
+  assert.deepEqual(copies(ws), [['md:notas/a.md', `# Caldera\n\n${BOILER.toUpperCase()}`]]);
+});
+
+test('an old copy is not retired when the text that would replace it was withdrawn', t => {
+  const ws = setup(t, {'a.md': `# Caldera\n\n${BOILER}\n`});
+  revoke(ws, id(ws.ok('observe', {source_ref: 'md:notas/x.md', observed_at: '2026-12-26T00:00:00Z',
+    text: `# Caldera\n\n${BOILER}`, idempotency_key: 'new:x'})));
+  before(ws, 'a.md', 'Caldera', BOILER);
+  const plan = ws.preview();
+  assert.match(plan, /No vuelven: 1\b/);
+  assert.match(plan, /No hay nada que guardar/);
+  assert.deepEqual(copies(ws), [['md:notas/a.md', `# Caldera (a.md)\n\n${BOILER}`]]);
+});
+
+test('a section added to a renamed file is named in the summary', t => {
+  const ws = setup(t, {'huerto.md': long('Huerto', ['Riego', 'Poda'])});
+  ws.save();
+  rmSync(join(ws.folder, 'huerto.md'));
+  ws.write('jardin.md', long('Huerto', ['Riego', 'Poda', 'Abono']));
+  const out = ws.preview();
+  assert.match(out, /Trozos a guardar: 1\. Trozos a retirar: 0\./);
+  assert.match(out, /huerto\.md → jardin\.md: 2 trozos; 0 registros nuevos.*; además, 1 trozos nuevos/);
+});
+
+test('a change of spaces or capitals alone is said in the summary', t => {
+  const ws = setup(t, {'a.md': `# Caldera\n\n${BOILER}\n`, 'b.md': `${BOOTS}\n`});
+  ws.save();
+  assert.doesNotMatch(ws.preview(), /espacios o mayúsculas/);
+  ws.write('a.md', `# Caldera\n\n${BOILER.toUpperCase()}\n`);
+  const out = ws.preview();
+  assert.match(out, /Notas sin cambios: 1\./);
+  assert.match(out, /Solo cambian espacios o mayúsculas: 1\n {2}- a\.md: la memoria conserva la escritura anterior/);
+  // Also when the file was renamed at the same time.
+  rmSync(join(ws.folder, 'a.md'));
+  ws.write('c.md', `# Caldera\n\n${BOILER.toUpperCase()}\n`);
+  assert.match(ws.preview(), /Solo cambian espacios o mayúsculas: 1\n {2}- c\.md:/);
+});
