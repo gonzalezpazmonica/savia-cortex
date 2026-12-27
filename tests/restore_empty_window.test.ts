@@ -6,7 +6,7 @@ import { spawn } from 'node:child_process';
 import { existsSync, writeFileSync } from 'node:fs';
 import { test, type TestContext } from 'node:test';
 import { Store } from '../src/store.ts';
-import { ledgeredTarget } from './support/restore_gate.ts';
+import { absentTarget } from './support/restore_gate.ts';
 
 const lockOf = (database: string) => database + '.restore-lock';
 
@@ -39,21 +39,21 @@ function open(database: string, beforeFileCheck: () => void, restoreWaitMs?: num
 }
 
 test('an open that meets the file a running restore has just created waits for it', t => {
-  const database = ledgeredTarget();
+  const database = absentTarget();
   const store = open(database, () => restoreElsewhere(t, database, 'writes'));
   t.after(() => store.close());
   assert.equal(existsSync(lockOf(database)), false, 'the open went on only after the restore ended');
 });
 
 test('a restore that leaves the file empty still ends in DATABASE_EMPTIED', t => {
-  const database = ledgeredTarget();
+  const database = absentTarget();
   assert.throws(() => open(database, () => restoreElsewhere(t, database, 'fails')),
     {code: 'UNAVAILABLE', detail: /^DATABASE_EMPTIED/});
   assert.equal(existsSync(lockOf(database)), false);
 });
 
 test('a restore that does not end is waited for only up to the limit', t => {
-  const database = ledgeredTarget();
+  const database = absentTarget();
   assert.throws(() => open(database, () => restoreElsewhere(t, database, 'hangs'), 300),
     {code: 'RESTORE_IN_PROGRESS'});
 });

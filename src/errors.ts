@@ -1,15 +1,36 @@
+// What an error of SQLite means to whoever has to act on it, by its primary code. Anything else has no detail.
+const BUSY = 'DATABASE_BUSY: another process is using the database file. Nothing is wrong with it. Wait a moment ' +
+  'and run the command again';
+const DAMAGED = 'DATABASE_DAMAGED: the database file is incomplete, damaged or not a database. Running the command ' +
+  'again does not help. Check that the path is the right one. If it is, keep the file apart under another name and ' +
+  'put a good copy in its place, or run restore with the latest export';
+const SQLITE_DETAILS = new Map([[5, BUSY], [6, BUSY], [11, DAMAGED], [26, DAMAGED]]);
+
+function sqliteDetail(error: unknown): string | undefined {
+  const {errcode} = (error ?? {}) as {errcode?: unknown};
+  // The extended codes of SQLite keep the primary one in their low byte.
+  return typeof errcode === 'number' ? SQLITE_DETAILS.get(errcode & 0xff) : undefined;
+}
+
 export class CortexError extends Error {
   readonly code: string;
-  // Optional human-readable explanation. Only startup failures that the operator can fix
-  // carry one; it never contains caller data.
+  // Optional human-readable explanation. Only failures that the operator can fix carry one; it never
+  // contains caller data. An UNAVAILABLE caused by a busy or damaged database gets its own (SC-006 A3).
   readonly detail?: string;
   // The raw error this one stands in for. Never printed unless the operator opts in
   // with CORTEX_DIAGNOSE=1 (see src/cli.ts).
   constructor(code: string, detail?: string, cause?: unknown) {
     super(code, cause === undefined ? undefined : {cause});
     this.code = code;
-    this.detail = detail;
+    this.detail = detail ?? (code === 'UNAVAILABLE' ? sqliteDetail(cause) : undefined);
   }
+}
+
+// The error to throw for one met while using the database: a busy or a damaged file is said as such, and any
+// other error is left as it came.
+export function databaseError(error: unknown): unknown {
+  return !(error instanceof CortexError) && sqliteDetail(error) !== undefined ?
+    new CortexError('UNAVAILABLE', undefined, error) : error;
 }
 
 // SC-014: a text that was withdrawn is about to be stored again. It names record identifiers, never text.

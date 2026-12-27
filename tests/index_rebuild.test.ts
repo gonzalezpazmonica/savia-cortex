@@ -10,7 +10,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { test, type TestContext } from 'node:test';
 import { indexTable } from '../src/fts.ts';
 import { CortexError, Store } from '../src/store.ts';
-import { carryLedger } from './support/restore_gate.ts';
+import { startTarget } from './support/restore_gate.ts';
 
 type Scope = { principal: string; namespace: string };
 type Result = { hits: { record_id: string }[]; truncated: boolean };
@@ -212,7 +212,7 @@ test('restore leaves the index built; a damaged bundle leaves the target empty, 
   });
 
   // A failure in the middle of the restore transaction also leaves no index behind.
-  const failing = carryLedger(join(dir, 'failing.sqlite'), source);
+  const failing = startTarget(join(dir, 'failing.sqlite'), source);
   new Store(failing).close();
   direct(failing, db => db.exec(`CREATE TRIGGER fail_second BEFORE INSERT ON records
     WHEN (SELECT count(*) FROM records) >= 1 BEGIN SELECT RAISE(ABORT, 'injected'); END`));
@@ -222,7 +222,7 @@ test('restore leaves the index built; a damaged bundle leaves the target empty, 
     assert.equal(count(db, 'namespaces'), 0);
   });
 
-  const target = carryLedger(join(dir, 'target.sqlite'), source);
+  const target = startTarget(join(dir, 'target.sqlite'), source);
   assert.deepEqual(open(target, store => store.execute(ONE, 'restore', bundle)), {restored: 12});
   direct(target, db => {
     assert.equal(indexed(db, 'one'), 8);

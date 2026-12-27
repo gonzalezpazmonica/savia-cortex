@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { CortexError, Store } from '../src/store.ts';
-import { carryLedger, ledgeredTarget } from './support/restore_gate.ts';
+import { ledgeredTarget, startTarget } from './support/restore_gate.ts';
 
 type Bundle = {
   schema_version: unknown; namespace: unknown; records: any;
@@ -165,7 +165,7 @@ test('a target holding only receipts is TARGET_NOT_EMPTY and keeps its state', t
   const dir = mkdtempSync(join(tmpdir(), 'cortex-restore-'));
   t.after(() => rmSync(dir, {recursive: true, force: true}));
   const path = join(dir, 'target.db');
-  new Store(carryLedger(path)).close();
+  new Store(startTarget(path)).close();
   const raw = new DatabaseSync(path);
   raw.prepare('INSERT INTO receipts VALUES(?, ?, ?, ?, ?, ?)').run(
     'fixture', 'one', 'observe', 'orphan', sha('x'), JSON.stringify({record_id: 'x', version: 1, receipt: 'y'}));

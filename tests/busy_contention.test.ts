@@ -163,7 +163,7 @@ test('a lock that outlasts the wait on the very first read keeps its cause (not 
   const error = caught(() => new Store(h.database, false, undefined, 200));
   assert.ok(error instanceof CortexError);
   assert.equal(error.code, 'UNAVAILABLE');
-  assert.equal(error.detail, undefined);
+  assert.match(error.detail ?? '', /^DATABASE_BUSY: /);
   assert.equal((error.cause as {errcode?: number} | undefined)?.errcode, 5);
   assert.deepEqual(limits.pragmas(), ['PRAGMA busy_timeout = 200']);
   assert.deepEqual(limits.inForce, [200]);

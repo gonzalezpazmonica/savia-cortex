@@ -119,8 +119,7 @@ test('C1: a database that never was is created, also when the state directory ca
   assert.ok(existsSync(join(w.home, 'new.db')));
   const closed = join(w.dir, 'state');
   chmodSync(closed, 0o000);
-  t.after(() => chmodSync(closed, 0o700));
-  open(join(w.home, 'other.db'), false);
+  try { open(join(w.home, 'other.db'), false); } finally { chmodSync(closed, 0o700); }
   assert.ok(existsSync(join(w.home, 'other.db')));
 });
 
