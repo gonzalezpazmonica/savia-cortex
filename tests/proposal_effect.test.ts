@@ -213,3 +213,86 @@ test('the fields that were there stay, and only the effect is added', t => {
     assert.match(entry.effects.if_accepted, /^Se guarda este texto como un recuerdo nuevo/);
   }
 });
+
+// Withdraws a note that holds `text`, so that proposing it again meets a withdrawn text.
+function withdrawnText(f: Fixture, text: string) {
+  const id = f.seed('gone', text);
+  retire(f, id);
+  return id;
+}
+// A yes that says nothing about the withdrawal stores nothing and leaves the proposal to be decided.
+function plainYesRefused(f: Fixture, p: Receipt, failure: string, extra: string[] = []) {
+  const before = live(f);
+  const run = accept(f, p, extra);
+  assert.equal(run.status, 1, run.stdout);
+  assert.ok(run.stderr.includes(`"error":"${failure}"`), run.stderr);
+  assert.deepEqual(live(f), before);
+  assert.equal(shown(f, p).state, 'PENDING');
+}
+
+for (const operation of ['observe', 'correct'] as const) {
+  test(`withdrawn_before: a plain yes to ${operation} stores nothing, and list says so too`, t => {
+    const f = proposalsFixture(t);
+    const gone = withdrawnText(f, NEW);
+    const p = operation === 'observe' ? f.propose('observe', observeInput('k1', NEW)) :
+      f.propose('correct', correction(f.seed('old', OLD)));
+    assert.equal(code(f, p), 'withdrawn_before');
+    for (const entry of [shown(f, p), listed(f, p)]) {
+      assert.deepEqual(entry.withdrawn_before.map((found: Json) => found.record_id), [gone]);
+      assert.match(entry.effects.if_accepted, /se retiró antes.*--despite-withdrawal/);
+      assert.doesNotMatch(entry.effects.if_accepted, /--keep-both/);
+    }
+    plainYesRefused(f, p, 'WITHDRAWN_BEFORE');
+    assert.equal(parsed(accept(f, p, ['--despite-withdrawal', gone])).outcome, 'accepted');
+    assert.deepEqual(live(f), [NEW]);
+  });
+}
+
+test('withdrawn_before: said over similar_exists, and the sentence names both answers', t => {
+  const f = proposalsFixture(t);
+  const gone = withdrawnText(f, 'La cafetería');
+  f.seed('own', 'la cafeteria');
+  const p = f.propose('observe', observeInput('k1', 'La cafetería'));
+  assert.equal(code(f, p), 'withdrawn_before');
+  assert.match(shown(f, p).effects.if_accepted, /--despite-withdrawal y --keep-both/);
+  plainYesRefused(f, p, 'SIMILAR_EXISTS');
+  plainYesRefused(f, p, 'WITHDRAWN_BEFORE', ['--keep-both']);
+  assert.equal(parsed(accept(f, p, ['--keep-both', '--despite-withdrawal', gone])).outcome, 'accepted');
+});
+
+test('the sentence of every code is the one chosen by it', t => {
+  const f = proposalsFixture(t);
+  const id = f.seed('old', OLD);
+  const view = {
+    observe: f.shown(f.propose('observe', observeInput('k1', NEW)).proposal_id),
+    revoke: f.shown(f.propose('revoke', revokeInput(id)).proposal_id),
+    correct: f.shown(f.propose('correct', correction(id)).proposal_id),
+  };
+  const at = (version: number, text = OLD) => () => ({version, text, source_ref: 'fixture:old', dependents: 0});
+  const none = {identical: [], similar: []};
+  const near = {identical: [], similar: [{record_id: 'n', text: NEW}]};
+  const gone = [{record_id: 'g', withdrawn_at: null}];
+  const expected = 2; // A proposal made against version 2 of a note: already withdrawn.
+  const late = {...view.revoke, payload: {...view.revoke.payload as Json, expected_version: expected}};
+  const cases = {
+    saves: () => describe(view.observe, at(1)),
+    erases: () => describe(view.revoke, at(1)),
+    replaces: () => describe(view.correct, at(1)),
+    already_saved: () => describe(view.observe, at(1), [], undefined, {identical: ['n'], similar: []}),
+    similar_exists: () => describe(view.observe, at(1), [], undefined, near),
+    withdrawn_before: () => describe(view.observe, at(1), gone, undefined, none),
+    nothing_changed: () => describe(view.revoke, at(2)),
+    nothing_gone: () => describe(late, at(expected)),
+    nothing_same: () => describe(view.correct, at(1, NEW)),
+    unknown: () => describe(view.observe, at(1), [], 'WITHDRAWAL_KEY_MISSING'),
+  };
+  assert.deepEqual(Object.keys(EFFECT_PHRASES).sort(), Object.keys(cases).sort());
+  const phrases = {...EFFECT_PHRASES};
+  t.after(() => { Object.assign(EFFECT_PHRASES, phrases); });
+  for (const key of Object.keys(phrases) as Array<keyof typeof phrases>) EFFECT_PHRASES[key] = () => `frase de ${key}`;
+  for (const [key, run] of Object.entries(cases)) {
+    const {data} = run();
+    assert.deepEqual(data.effect, {code: key});
+    assert.equal(data.effects!.if_accepted, `frase de ${key}`);
+  }
+});
