@@ -417,3 +417,44 @@ test('a second copy to the same destination refuses while one is running, and th
   w.good();
   assert.equal(w.copies().length, 2);
 });
+
+// The folder of the database, its ledger and its mirror, kept aside and put back as they were.
+function folder(w: ReturnType<typeof world>) {
+  const parts = ['cortex.sqlite', 'cortex.sqlite.withdrawn', 'state'];
+  const aside = mkdtempSync(join(w.dir, 'dia-'));
+  for (const part of parts) cpSync(join(w.dir, part), join(aside, part), {recursive: true});
+  return () => {
+    for (const part of [...parts, 'cortex.sqlite-wal', 'cortex.sqlite-shm']) rmSync(join(w.dir, part), {recursive: true, force: true});
+    for (const part of parts) cpSync(join(aside, part), join(w.dir, part), {recursive: true});
+  };
+}
+
+test('testigo C1: a folder put back to an earlier day is not copied, and the ledger comes back from the destination', t => {
+  const w = world(t);
+  w.note('El invernadero se riega los martes.');
+  const first = w.note('La clave inventada del cobertizo es 4512.');
+  const second = w.note('El código inventado del garaje es 7788.');
+  w.cli('revoke', {record_id: first, expected_version: 1, reason: 'prueba', idempotency_key: 'r1'});
+  w.good();
+  const putBack = folder(w);
+  w.cli('revoke', {record_id: second, expected_version: 1, reason: 'prueba', idempotency_key: 'r2'});
+  const last = w.good();
+  // Left by a copy that was cut: not even this is removed.
+  mkdirSync(join(w.dest, '.parcial-cortada'));
+  const before = readdirSync(w.dest).sort().map(name => [name, name.startsWith('copia-') ? w.snapshot(name) : '']);
+
+  putBack();
+  assert.match(JSON.stringify(w.cli('export', {})), /7788/, 'the withdrawn text is back');
+  const out = w.copy();
+  assert.equal(out.status, 1, out.stdout + out.stderr);
+  assert.match(out.stderr, new RegExp(`AVISO.*falta 1 retirada.*${last}.*ha vuelto atrás`));
+  assert.doesNotMatch(out.stderr, /7788|4512/);
+  assert.deepEqual(readdirSync(w.dest).sort().map(name => [name, name.startsWith('copia-') ? w.snapshot(name) : '']), before);
+
+  // The command it prints, run as it is.
+  const command = out.stderr.split('\n').find(line => line.includes('retiradas.jsonl'))!;
+  const ran = spawnSync('bash', ['-ec', command], {encoding: 'utf8', timeout: 30_000});
+  assert.equal(ran.status, 0, ran.stderr);
+  assert.doesNotMatch(JSON.stringify(w.cli('export', {})), /7788/);
+  w.good();
+});
