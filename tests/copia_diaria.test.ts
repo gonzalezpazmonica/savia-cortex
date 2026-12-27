@@ -516,6 +516,7 @@ test('testigo C1: a folder put back to an earlier day is not copied, and the led
   assert.equal(out.status, 1, out.stdout + out.stderr);
   assert.match(out.stderr, new RegExp(`AVISO.*falta 1 retirada.*${last}.*ha vuelto atrás`));
   assert.doesNotMatch(out.stderr, /7788|4512/);
+  assert.match(out.stderr, /nueva a propósito, usa otro destino/);
   assert.deepEqual(readdirSync(w.dest).sort().map(name => [name, name.startsWith('copia-') ? w.snapshot(name) : '']), before);
 
   // The command it prints, run as it is.

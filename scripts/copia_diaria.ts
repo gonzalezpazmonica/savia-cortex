@@ -287,7 +287,8 @@ function wentBack(database: string, destination: string, previous: string) {
     'Sin otra orden de Cortex en marcha, trae el registro del destino y repite la copia:\n' +
     `  (umask 077; { cat ${quoted(witness)}; echo; cat ${quoted(ledger)}; } > ${quoted(ledger + '.nuevo')} && ` +
     `mv ${quoted(ledger + '.nuevo')} ${quoted(ledger)})\n` +
-    'Si después dice que faltan recuerdos, recupera la copia entera: apartado «Recuperar» de la guía');
+    'Si después dice que faltan recuerdos, recupera la copia entera: apartado «Recuperar» de la guía. ' +
+    'Si la base es nueva a propósito, usa otro destino');
 }
 
 function keep(scope: Scope, database: string, destination: string) {
