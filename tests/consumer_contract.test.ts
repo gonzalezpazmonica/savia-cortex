@@ -31,6 +31,8 @@ function reply(done: Run) {
   assert.match(done.stdout, /^[^\n]+\n$/);
   return JSON.parse(done.stdout);
 }
+// The line of the page for a promise: what a consumer reads, held to what the test shows.
+const said = (id: string) => readFileSync(PAGE, 'utf8').split('\n').find(line => line.startsWith(`- **${id}**`)) ?? '';
 const lines = (done: Run) => done.stderr.split('\n').filter(Boolean).map(line => JSON.parse(line));
 // The code of a run that was refused: exit 1, nothing on stdout, one JSON line on stderr.
 function refusal(done: Run): string {
@@ -83,6 +85,21 @@ promise('P01', 'the command line runs from src/cli.ts with a small environment a
   reply(done);
   assert.equal(done.stderr, '');
   assert.ok(statSync(c.database).isFile());
+  // CORTEX_STATE_DIR chooses where the key and the copy of the ledger go.
+  const [id] = save(c, note('two', 'alpha two'));
+  retire(c, id);
+  assert.ok(statSync(join(c.dir, 'state', 'withdrawal.key')).isFile());
+  assert.ok(statSync(join(c.dir, 'state', 'withdrawn')).isDirectory());
+  assert.equal(existsSync(join(c.dir, '.local')), false);
+  // A scope may run out: before that it works, after that every command is refused (P21).
+  writeFileSync(c.scope, JSON.stringify({principal: 'fixture-consumer', namespace: 'fixture',
+    expires_at: '2999-01-01T00:00:00Z'}));
+  reply(c.cli('search', {query: 'alpha', limit: 1}));
+  writeFileSync(c.scope, JSON.stringify({principal: 'fixture-consumer', namespace: 'fixture',
+    expires_at: '2000-01-01T00:00:00Z'}));
+  assert.equal(refusal(c.cli('search', {query: 'alpha', limit: 1})), 'IDENTITY_EXPIRED');
+  assert.match(said('P01'), /`CORTEX_STATE_DIR`/);
+  assert.match(said('P01'), /`expires_at`.*`IDENTITY_EXPIRED`/);
 });
 
 promise('P02', 'batch: its input, and one row per item in the order asked', t => {
@@ -220,6 +237,14 @@ promise('P12', 'status: the capacity of the backups under backup.state', t => {
   const answer = reply(c.cli('status', {}));
   assert.deepEqual(fields(answer), ['backup']);
   assert.equal(answer.backup.state, 'ok');
+  // The other two states, by their names: a consumer warns when the state is not `ok`.
+  const big = (from: number, count: number) =>
+    save(c, ...Array.from({length: count}, (_, i) => note(`big-${from + i}`, `${from + i} `.padEnd(65536, 'x'))));
+  big(0, 70);
+  big(70, 40);
+  assert.equal(reply(c.cli('status', {})).backup.state, 'near_limit');
+  big(110, 30);
+  assert.equal(reply(c.cli('status', {})).backup.state, 'over_limit');
 });
 
 promise('P13', 'status does not create a database that is not there', t => {
@@ -286,6 +311,7 @@ promise('P20', 'a warning is one JSON line on stderr, beside a reply that worked
   assert.deepEqual(hits(reply(done)), [kept]);
   assert.deepEqual(lines(done).map(line => line.warning), ['WITHDRAWN_BY_LEDGER']);
   assert.match(done.stderr, /^[^\n]+\n$/);
+  assert.match(said('P20'), /refused command/);
 });
 
 promise('P21', 'a failure is a code on one JSON line of stderr, exit 1, nothing on stdout; bad usage exits 2', t => {
@@ -299,6 +325,24 @@ promise('P21', 'a failure is a code on one JSON line of stderr, exit 1, nothing 
   const usage = c.cli('no-such-command', {});
   assert.equal(usage.status, 2);
   assert.equal(usage.stdout, '');
+  for (const args of [['search', c.scope], ['search'], []]) {
+    const missing = c.bare(args);
+    assert.deepEqual([missing.status, missing.stdout], [2, ''], args.join(' '));
+  }
+  // On an older copy of the database a refusal has its warning first, and still exactly one error.
+  const old = consumer(t);
+  const {kept} = older(old);
+  const cases: Array<[string, unknown]> = [
+    ['STALE_VERSION', batchOf([note('fresh', 'alpha fresh')], [retirement(kept, 'stale', 2)])],
+    ['WITHDRAWN_BEFORE', batchOf([note('fresh', 'alpha fresh'), note('back', 'alpha goes')])],
+  ];
+  for (const [code, request] of cases) {
+    const done = old.cli('batch', request);
+    assert.deepEqual([done.status, done.stdout], [1, ''], done.stderr);
+    assert.deepEqual(lines(done).map(line => line.warning ?? line.error), ['WITHDRAWN_BY_LEDGER', code]);
+    assert.deepEqual(found(old, 'alpha'), [kept], code);
+  }
+  assert.match(said('P21'), /after any warning lines/);
 });
 
 promise('P22', 'the withdrawal ledger is the file <database>.withdrawn', t => {
@@ -373,6 +417,11 @@ promise('P29', 'readBudget reads the two CORTEX_MCP_ variables and execute obeys
   save(c, note('a', 'alpha a'), note('b', 'alpha b'));
   const capped = c.modules('run', [['search', {query: 'alpha', limit: 1}]], {CORTEX_MCP_WORK_CAP: '1'});
   assert.equal(refusal(capped), 'WORK_CAP_EXCEEDED');
+  // A scan of four megabytes does not end within one millisecond.
+  save(c, ...Array.from({length: 70}, (_, i) => note(`big-${i}`, `${i} `.padEnd(65536, 'x'))));
+  const scan: Step[] = [['search', {query: 'zq', limit: 1}]];
+  read(c, scan);
+  assert.equal(refusal(c.modules('run', scan, {CORTEX_MCP_DEADLINE_MS: '1'})), 'DEADLINE_EXCEEDED');
 });
 
 promise('P30', 'what execute has to warn about is in store.warnings', t => {

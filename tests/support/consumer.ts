@@ -38,7 +38,10 @@ export function consumer(t: TestContext) {
   const modules = (action: 'identity' | 'budget' | 'run', input: unknown, env: Env = {}, db = database, who = scope) =>
     run([SELF, action, who, db], input, {...environment, ...env});
 
-  return {dir, scope, database, cli, modules};
+  // The command line with exactly these arguments, for the ones that are missing some.
+  const bare = (args: string[]) => run([join(SRC, 'cli.ts'), ...args], {}, environment);
+
+  return {dir, scope, database, cli, bare, modules};
 }
 
 // The process of the consumer that imports modules: it loads them by path, as such a program does, and
