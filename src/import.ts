@@ -365,11 +365,12 @@ function makePlan(folder: string, name: string, scope: Scope, database: string, 
       added.set(note, [...(added.get(note) ?? []), chunk.text]);
     }
     // A record with the old header of a chunk that is being written: it is replaced, not lost.
-    const written = new Set(plan.adds.map(add => add.text));
+    const written = new Map(plan.adds.map(add => [add.text, add.source_ref.slice(prefix.length)]));
     const replacements = new Map<string, {file: string; text: string}>();
-    for (const [{note, chunk}, records] of earlier) {
-      if (!written.has(chunk.text)) continue;
-      for (const record of records) replacements.set(record.id, {file: note.file, text: chunk.text});
+    for (const [{chunk}, records] of earlier) {
+      const file = written.get(chunk.text);
+      if (file === undefined) continue;
+      for (const record of records) replacements.set(record.id, {file, text: chunk.text});
     }
     const pending = before.filter(record => !kept.has(record.id));
     // A file that is there but could not be read says nothing about its records: they stay.
