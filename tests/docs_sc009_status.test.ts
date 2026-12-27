@@ -59,7 +59,7 @@ test('the floor by document is an approved amendment, beside the approved rule',
 // The last measurement of the code (docs/research/sc009-after-exam.md) beside the thresholds of the spec.
 const FIGURES = [/28 of 45[^.;]*62 %[^.;]*70 %/, /4 of 12[^.;]*33 %[^.;]*60 %/, /17 of 32[^.;]*53 %[^.;]*60 %/];
 
-test('the guide and the contract say find is provisional, with its figures; the tool description, with its exam', () => {
+test('the guide and the contract say find is provisional, with its figures; the tool description, without them', () => {
   const guide = section('docs/guides/local-claude-code.md', '### Ask with your own words: `find`');
   for (const text of [guide, contract()]) {
     assert.match(text, /PROVISIONAL, not accepted/i);
@@ -67,10 +67,11 @@ test('the guide and the contract say find is provisional, with its figures; the 
     assert.match(text, /already used/);
     assert.match(text, /`?(cortex_)?search`? (stays|is still) the default/);
   }
-  // SC-009-A1: the description stays short and gives the exam that find failed.
+  // SC-003-A1: the description says provisional; the exam that find failed is in the contract.
   const tool = TOOLS.find(value => value.name === 'cortex_find')!.description!;
   assert.match(tool, /PROVISIONAL, not accepted/);
-  assert.match(tool, /55\.6 % \(threshold 70 %\)/);
+  assert.doesNotMatch(tool, /%/);
+  assert.match(contract(), /25 of 45 \(55\.6 %, threshold 70 %\)/);
   assert.match(read('docs/research/sc009-exam.md'), /25 of 45 \(55\.6 %\)/);
 });
 

@@ -295,11 +295,14 @@ test('C5: without --form nothing changes, also for a client that could show one'
   assert.equal(state(f, out.proposal_id), 'PENDING');
   const tools = JSON.stringify((await s.client.listTools()).tools);
   assert.doesNotMatch(tools, /approval|form/);
-  // The published surface without the flag is byte for byte the one of before (recorded from main 745db9e).
+  // The published surface without the flag is the one of main 745db9e, but for the descriptions (SC-003-A1).
+  const bare = (value: unknown): unknown => Array.isArray(value) ? value.map(bare) : !value || typeof value !== 'object' ? value :
+    Object.fromEntries(Object.entries(value).filter(([key, entry]) => !(key === 'description' && typeof entry === 'string'))
+      .map(([key, entry]) => [key, bare(entry)]));
   const propose = (await s.client.listTools()).tools.filter(tool => tool.name.startsWith('cortex_propos'));
-  assert.equal(createHash('sha256').update(JSON.stringify(propose)).digest('hex'), MAIN_TOOLS_SHA);
+  assert.equal(createHash('sha256').update(JSON.stringify(bare(propose))).digest('hex'), MAIN_TOOLS_SHA);
 });
-const MAIN_TOOLS_SHA = '691cd039b599a61f1c5d2a5a4ccbd26a970fdb7b0f6d32ab49480ad1a985f087';
+const MAIN_TOOLS_SHA = 'da7f0375a23fd5b6feb1084fc4aab9d3e2eaf8f470005c9857b6b40dc23777fc';
 
 test('C5: --form without --proposals does not start', () => {
   const run = spawnSync(process.execPath, [...FLAGS, 'src/mcp.ts', 'a', 'b', '--form'], {cwd: root, encoding: 'utf8'});

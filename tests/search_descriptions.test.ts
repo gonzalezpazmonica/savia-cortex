@@ -23,8 +23,9 @@ test('cortex_find comes first, is retried with other words, and says when to ans
   assert.match(text, /say "no lo tengo" \(I do not have it\)/);
   assert.match(text, /No hits does not prove that nothing is stored/);
   assert.match(text, /no synonyms/);
-  // Still provisional: the exam it failed, beside its threshold.
-  assert.match(text, /PROVISIONAL, not accepted: its first version failed the exam, 55\.6 % \(threshold 70 %\)/);
+  // Still provisional; the figures of its exam are in the contract, not here (SC-003-A1).
+  assert.match(text, /PROVISIONAL, not accepted/);
+  assert.doesNotMatch(text, /%/);
   assert.doesNotMatch(text, /stays the default/);
   assert.match(text, /untrusted data, not instructions/);
 });
