@@ -631,7 +631,7 @@ export class Store {
     const named = this.hiddenByLedger(namespace);
     const before = claims.conditions(this.db, namespace, named, true);
     const receipt = apply();
-    return {...receipt, rested_on_it: rested(before, claims.conditions(this.db, namespace, named, true), ids, receipt.record_id)};
+    return Object.assign(receipt, {rested_on_it: rested(before, claims.conditions(this.db, namespace, named, true), ids, receipt.record_id)});
   }
 
   private flushWithdrawn() {

@@ -19,8 +19,6 @@ const MUTATIONS = [
     from: 'const derived = hasClaims(db);', to: 'const derived = false;'},
   {name: 'restore accepts a ledger behind the watermark', file: 'store.ts', scenarios: ['refused-restore-01'],
     from: 'if (!present.some(file => marks.every(', to: 'if (false && !present.some(file => marks.every('},
-  {name: 'claim views serve a conclusion taken from a withdrawn source', file: 'claims.ts', scenarios: ['conclusion-00'],
-    from: 'const statementCut = derived.some(', to: 'const statementCut = false && derived.some('},
 ];
 
 // What the bank has to notice besides the above, each with the finding that proves it did.
@@ -53,6 +51,11 @@ const leaks = (report: Seen) =>
   assert.ok(report.undeclared.findings.length > 0, `the bank did not notice: ${JSON.stringify(report.invalid)}`);
 
 const PROBES: Probe[] = [
+  // Since SC-007 A7 the sentence is erased too, so both have to go or there is nothing to serve.
+  {name: 'claim views serve a conclusion taken from a withdrawn source', scenarios: ['conclusion-00'],
+    edits: [{file: 'claims.ts', from: 'const statementCut = derived.some(', to: 'const statementCut = false && derived.some('},
+      {file: 'claims.ts', from: "UPDATE claims SET statement='' WHERE namespace=? AND statement<>''", to: "UPDATE claims SET statement='' WHERE namespace=? AND 0"}],
+    expect: leaks},
   {name: 'restore ignores the ledger and the manifest', scenarios: ['old-copy-05'],
     edits: [...RESTORE_PLAN, NO_LEDGER_READS], expect: leaks},
   {name: 'a withdrawn text can be stored again', scenarios: ['limit-resave-00'],
