@@ -805,10 +805,9 @@ test('C4: a note withdrawn before the join does not count as there because a rep
   w.settled(to, from);
 });
 
-test('C4: when both share the key and a note, what stays out because the person withdrew that note is not asked about later', t => {
-  const w = workspace(t);
+// Both have the key and a note that the source withdrew, and whose text the source saved again as `again`.
+function sharedKey(w: ReturnType<typeof workspace>, text: string, again: string) {
   const from = w.base('two');
-  const text = 'El invernadero inventado tiene goteras';
   const shared = from.save(text);
   const to = w.base('main', 'two');
   copyFileSync(from.database, to.database);
@@ -817,11 +816,31 @@ test('C4: when both share the key and a note, what stays out because the person 
   mkdirSync(to.state, {recursive: true, mode: 0o700});
   copyFileSync(from.key, to.key);
   from.revoke(shared);
-  const again = from.save(text, {despite: [shared]});
+  return {to, from, shared, again: from.save(again, {despite: [shared]})};
+}
+
+test('C4: when both share the key and a note, what stays out because the person withdrew that note is not asked about later', t => {
+  const w = workspace(t);
+  const text = 'El invernadero inventado tiene goteras';
+  const {to, from, again} = sharedKey(w, text, text);
   const done = w.joined(to, from, choice => choice.kind === 'withdrawn_in_source' ? 'withdraw' : undefined);
   assert.deepEqual([done.enter, done.left_out.withdrawn_text_or_id], [[], [again]]);
   assert.deepEqual(to.current(), []);
   assert.deepEqual(w.settled(to, from).left_out.withdrawn_text_or_id, [again]);
+});
+
+test('C4: an answer that lets a text enter does nothing when another withdraws it, the summary names it, and it does not enter later', t => {
+  const w = workspace(t);
+  const {to, from, again} = sharedKey(w, 'El invernadero inventado tiene goteras', 'el INVERNADERO inventado tiene goteras');
+  const {choices} = w.summary(to, from);
+  assert.deepEqual(choices.map((choice: Json) => choice.kind).sort(), ['withdrawn_and_saved_again', 'withdrawn_in_source']);
+  const answers = Object.fromEntries(choices.map((choice: Json) => [choice.choice, choice.kind === 'withdrawn_in_source' ? 'withdraw' : 'enter']));
+  const unneeded = choices.find((choice: Json) => choice.kind === 'withdrawn_and_saved_again').choice;
+  const seen = w.summary(to, from, answers);
+  assert.deepEqual([seen.answers_not_needed, seen.enter, seen.left_out.withdrawn_text_or_id], [[unneeded], [], [again]]);
+  w.ok(w.apply(to, from, seen.fingerprint, answers));
+  assert.deepEqual(to.current(), []);
+  w.settled(to, from);
 });
 
 // Three programs, one of which writes its labels inside the text.
