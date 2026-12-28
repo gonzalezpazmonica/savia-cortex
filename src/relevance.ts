@@ -215,9 +215,13 @@ export function rebuild(db: DatabaseSync, namespace: string) {
   db.exec(`CREATE VIRTUAL TABLE ${table} USING fts5(title, body, record_id UNINDEXED, tokenize='ascii')`);
   db.prepare(`INSERT INTO ${table}(${table}, rank) VALUES('secure-delete', 1)`).run();
   const rule = claims.hiddenRow(db);
-  const rows = db.prepare(`SELECT rowid AS key, id, source_ref, text FROM records
-    WHERE namespace=? AND text IS NOT NULL AND NOT ${rule.sql}`).all(namespace, ...rule.bind(namespace));
-  for (const row of rows) add(db, table, row.key as number, String(row.id), String(row.source_ref), String(row.text));
+  const select = db.prepare(`SELECT rowid AS key, id, source_ref, text FROM records
+    WHERE namespace=? AND text IS NOT NULL AND NOT ${rule.sql}`);
+  // Any rowid is copied as it is, also one past the safe integers of JavaScript.
+  select.setReadBigInts(true);
+  for (const row of select.all(namespace, ...rule.bind(namespace))) {
+    add(db, table, row.key as bigint, String(row.id), String(row.source_ref), String(row.text));
+  }
   markSynced(db, namespace);
 }
 

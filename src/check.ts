@@ -66,15 +66,14 @@ function identifier(value: unknown): string | null {
 
 const passes = (check: () => unknown) => { try { check(); return true; } catch { return false; } };
 
-type Row = RecordRow & {hidden: number; key: number | bigint};
+type Row = RecordRow & {hidden: number};
 
 // What is wrong with a note: a text left under a withdrawal, else the first rule of the copy (export, restore)
 // that it breaks.
 function fault(namespace: string, row: Row): Code | undefined {
-  const {key: _key, ...stored} = row;
   // Asked of the row as stored: `redact` shows a hidden note of version 1 as one that no longer holds its text.
-  if (stored.version === 1 && stored.withdrawn_at !== null && stored.text !== null) return 'RETIRED_NOTE_WITH_TEXT';
-  const record = redact(stored, true);
+  if (row.version === 1 && row.withdrawn_at !== null && row.text !== null) return 'RETIRED_NOTE_WITH_TEXT';
+  const record = redact(row, true);
   if (record.version !== 1 && record.version !== 2) return 'NOTE_VERSION_IMPOSSIBLE';
   // The copy takes a date without milliseconds and writes it in full, so the seal is made over that form.
   let dated: typeof record;
@@ -91,7 +90,8 @@ function fault(namespace: string, row: Row): Code | undefined {
 
 function noteProblems(db: DatabaseSync, namespace: string, named: Set<string>): {notes: number; problems: Problem[]} {
   const rule = claims.hiddenRow(db, named);
-  const rows = db.prepare(`SELECT rowid AS key, id, version, source_ref, observed_at, recorded_at, text, withdrawn_at,
+  // The rowid orders the notes and is not read: one past the safe integers of JavaScript would stop the read.
+  const rows = db.prepare(`SELECT id, version, source_ref, observed_at, recorded_at, text, withdrawn_at,
     ${rule.sql} AS hidden FROM records WHERE namespace=? ORDER BY rowid`);
   const problems: Problem[] = [];
   let notes = 0;
