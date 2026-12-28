@@ -2,12 +2,17 @@
 // `observe` is: no MCP tool imports this. `add` and `group` use the operations of the store; `list` and `explain`
 // open the database read-only. No command here creates a database.
 import { existsSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
 import { CortexError } from './errors.ts';
 import { type Entry, type Explanation, MAX_PAGE, UNKNOWN } from './explain.ts';
+import { replacedBy, textOf } from './history.ts';
 import { isExpired, loadIdentity } from './identity.ts';
+import { matching, openLedger } from './ledger.ts';
+import { markOf, readKeyring } from './marks.ts';
 import { visible } from './proposal_view.ts';
+import { currentNotes } from './reads.ts';
 import { bounded, type Dict, object, type Scope } from './schema.ts';
-import { loose, MAX_BUNDLE_BYTES, Store } from './store.ts';
+import { BUSY_TIMEOUT_MS, loose, MAX_BUNDLE_BYTES, Store } from './store.ts';
 
 export const CLAIMS_USAGE = `Usage: cortex claims add <scope.json> <database> [--json] < claim.json
        cortex claims group <scope.json> <database> [--json] < group.json
@@ -70,44 +75,106 @@ function checkClaim(data: Dict) {
 
 class Quotes extends CortexError {
   readonly recordIds: string[];
-  constructor(recordIds: string[]) {
-    super('INVALID_INPUT', 'STATEMENT_QUOTES_NOTE: the sentence repeats the text of a source. Nothing was written. ' +
-      'Name the notes in record_ids in statement_from, so that the sentence is withheld if one of them is withdrawn');
+  constructor(detail: string, recordIds: string[]) {
+    super('INVALID_INPUT', detail);
     this.recordIds = recordIds;
   }
 }
 
-// The sources of the claim whose text is inside the sentence without being all of it. The store binds a sentence to a
-// note only when both are the same text; here the person is asked to say it. A paraphrase is not found.
-function quoted(store: Store, scope: Scope, statement: string, data: Dict): string[] {
+const QUOTES_NOTE = 'STATEMENT_QUOTES_NOTE: the sentence repeats the text of a note. Nothing was written. ' +
+  'Name the notes in record_ids in statement_from, so that the sentence is withheld if one of them is withdrawn';
+const QUOTES_REPLACED = 'STATEMENT_QUOTES_REPLACED_NOTE: the sentence repeats a text that a correction replaced. ' +
+  'Nothing was written. Rewrite the sentence';
+const withdrawn = () => new CortexError('WITHDRAWN_BEFORE', 'the sentence holds a text that was withdrawn. Nothing was written');
+
+// Without the punctuation and spaces it starts and ends with, which a sentence around it does not have to keep.
+function core(text: string): string {
+  const chars = [...text];
+  let from = 0, to = chars.length;
+  while (from < to && /[\p{P}\s]/u.test(chars[from])) from++;
+  while (to > from && /[\p{P}\s]/u.test(chars[to - 1])) to--;
+  return chars.slice(from, to).join('');
+}
+
+// Whether the sentence holds these words, whole.
+function holds(sentence: string, part: string): boolean {
+  if (part === '' || !sentence.includes(part)) return false;
+  return new RegExp(`(?<![\\p{L}\\p{N}])${part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}])`, 'u').test(sentence);
+}
+
+// A withdrawn text is known only by its mark, which is that of the whole text: every stretch of the sentence is asked
+// for, with and without the punctuation that touches it, and ended by a full stop, as a note mostly is. The key is read
+// once, since a long sentence has many stretches.
+function holdsWithdrawn(database: string, namespace: string, statement: string): boolean {
+  const ledger = openLedger(database);
+  // Reads the marks, and fails closed when there are some and no key to compare with.
+  if (matching(ledger, namespace, statement).length > 0) return true;
+  const {byMark, keyIds} = ledger.marks!;
+  if (byMark.size === 0) return false;
+  const ring = readKeyring();
+  if (ring.status !== 'ok') throw new CortexError('UNAVAILABLE', 'the withdrawal key cannot be read. Nothing was written');
+  const marked = (text: string) => text !== '' &&
+    [...keyIds].some(id => byMark.has(markOf(id, ring.keys.get(id)!, namespace, text)));
+  const words = statement.split(/\s+/u).filter(Boolean);
+  const heads = words.map(word => /^[^\p{L}\p{N}]*/u.exec(word)![0].length);
+  const tails = words.map(word => /[^\p{L}\p{N}]*$/u.exec(word)![0].length);
+  for (let from = 0; from < words.length; from++) {
+    let stretch = '';
+    for (let to = from; to < words.length; to++) {
+      stretch += (to === from ? '' : ' ') + words[to];
+      const asked = new Set([`${stretch.slice(heads[from], stretch.length - tails[to])}.`]);
+      for (let start = 0; start <= heads[from]; start++) {
+        for (let end = 0; end <= tails[to]; end++) asked.add(stretch.slice(start, Math.max(start, stretch.length - end)));
+      }
+      if ([...asked].some(marked)) return true;
+    }
+  }
+  return false;
+}
+
+// Every note whose text is inside the sentence, a source of the claim or not: the store binds a sentence to a note only
+// when both are the same text, so here the person is asked to say it. A paraphrase or a part of a note is not found.
+function checkQuotes(database: string, store: Store, namespace: string, statement: string, data: Dict) {
+  if (holdsWithdrawn(database, namespace, statement)) throw withdrawn();
   const declared = new Set(Array.isArray(data.statement_from) ? data.statement_from : []);
   const fold = (value: string) => value.normalize('NFC').trim().toLowerCase();
   const sentence = loose(statement);
-  const refs = [data.support, data.contradiction].flatMap(list => Array.isArray(list) ? list : []);
-  return refs.map(ref => object(ref).record_id).filter((id): id is string => {
-    if (typeof id !== 'string' || declared.has(id)) return false;
-    let text: string | null;
-    try { text = (store.execute(scope, 'get', {record_id: id}) as {text: string | null}).text; } catch (error) {
-      // `claim_add` says what is wrong with the reference.
-      if (error instanceof CortexError && (error.code === 'NOT_FOUND' || error.code === 'INVALID_INPUT')) return false;
-      throw error;
+  const named = new Set(store.checkLedger(namespace));
+  const db = new DatabaseSync(database, {readOnly: true});
+  try {
+    db.exec(`PRAGMA busy_timeout=${BUSY_TIMEOUT_MS}`);
+    db.exec('BEGIN');
+    const current = currentNotes(db, namespace, named);
+    const held: string[] = [], ids: string[] = [], unsaid: string[] = [];
+    for (const row of db.prepare(`SELECT id, text, ${current.sql} AS current FROM records
+      WHERE namespace=? AND version=1 AND text IS NOT NULL ORDER BY rowid`).iterate(...current.bind, namespace)) {
+      const id = String(row.id), text = String(row.text);
+      if (row.current === 1) ids.push(id);
+      const part = core(loose(text));
+      if (!holds(sentence, part)) continue;
+      // Hidden and still with its text: derived from a withdrawn note, or named by a newer ledger. No id is given.
+      if (row.current !== 1) throw withdrawn();
+      held.push(loose(text));
+      if (!declared.has(id) && fold(text) !== fold(statement)) unsaid.push(id);
     }
-    if (text === null || fold(text) === fold(statement)) return false;
-    const part = loose(text).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    return part !== '' && new RegExp(`(?<![\\p{L}\\p{N}])${part}(?![\\p{L}\\p{N}])`, 'u').test(sentence);
-  });
+    if (unsaid.length > 0) throw new Quotes(QUOTES_NOTE, unsaid);
+    // What a correction replaced is still withdrawn with its note. It passes when a current note says it too.
+    const replaced = replacedBy(db, namespace, ids).filter(id => {
+      const text = textOf(db, namespace, id);
+      if (text === undefined || named.has(id) || declared.has(id)) return false;
+      const part = core(loose(text));
+      return holds(sentence, part) && !held.some(other => holds(other, part));
+    });
+    if (replaced.length > 0) throw new Quotes(QUOTES_REPLACED, replaced);
+  } finally {
+    db.close();
+  }
 }
 
-function add(store: Store, scope: Scope, data: Dict): string {
+function add(database: string, store: Store, scope: Scope, data: Dict): string {
   checkClaim(data);
   if (data.namespace !== undefined && data.namespace !== scope.namespace) throw new CortexError('UNAUTHORIZED');
-  const statement = bounded(data.statement, 4096);
-  // A withdrawn text does not come back as a sentence. The reply names no record.
-  if (store.withdrawnBefore(scope.namespace, statement).length > 0) {
-    throw new CortexError('WITHDRAWN_BEFORE', 'the sentence is a text that was withdrawn. Nothing was written');
-  }
-  const unsaid = quoted(store, scope, statement, data);
-  if (unsaid.length > 0) throw new Quotes([...new Set(unsaid)]);
+  checkQuotes(database, store, scope.namespace, bounded(data.statement, 4096), data);
   return (store.execute(scope, 'claim_add', data) as {claim_id: string}).claim_id;
 }
 
@@ -184,7 +251,7 @@ async function run(args: Args) {
       reply = page;
       text = describeList(page);
     } else {
-      const claim_id = args.verb === 'add' ? add(store, scope, input!) :
+      const claim_id = args.verb === 'add' ? add(args.database, store, scope, input!) :
         args.verb === 'group' ? group(store, scope, input!) : args.id!;
       const claim = store.reader(scope).explain({claim_id});
       reply = {...(writes && {claim_id}), claim};

@@ -26,8 +26,20 @@ It is the operation `claim_add` of [SC-007 annex A1](../specs/SC-007-A1-source-w
 
 The object is closed, also each source: an unknown key is `INVALID_INPUT`, and so is a group named `unknown`. Besides the errors of `claim_add` (`NOT_FOUND`, `ALREADY_REVOKED`, `CONFLICT` for a key used with other content, `LIMIT_EXCEEDED`), the command stops, writing nothing:
 
-- `WITHDRAWN_BEFORE`: the sentence is, as a whole, a text that was withdrawn. No record is named.
-- `INVALID_INPUT` with `STATEMENT_QUOTES_NOTE` and `record_ids`: the sentence contains the text of a source, as words, and that note is not in `statement_from`. A paraphrase or a part of a note is not found.
+- `WITHDRAWN_BEFORE`: the sentence holds a text that was withdrawn, as a whole or between any two of its words, or the text of a note that is hidden and not yet erased. No record is named.
+- `INVALID_INPUT` with `STATEMENT_QUOTES_NOTE` and `record_ids`: the sentence holds, as words, the text of a current note of the namespace that is not in `statement_from`, whether or not it is a source of the claim. Capitals, accents, spacing and the punctuation that starts or ends the note do not matter.
+- `INVALID_INPUT` with `STATEMENT_QUOTES_REPLACED_NOTE` and `record_ids`: the sentence holds a text that a correction replaced, and no current note that it quotes says it too. Rewrite it: a replaced note in `statement_from` would withhold the sentence from the start.
+
+These checks are made before the operation, so repeating an `add` that was stored can be refused if such a note has been saved or withdrawn since. Nothing is written either way.
+
+What these checks do not find, and is therefore served until the person withdraws or corrects the claim:
+
+- a paraphrase, or a part of a note;
+- a note saved after the claim was entered;
+- a withdrawn text that started or ended with punctuation, written in the sentence with other punctuation, except a final full stop that the sentence dropped. A withdrawn text is known only by a mark of the whole of it;
+- a withdrawn text that differs in accents, or is joined to another word;
+- a text withdrawn without a mark (no usable key at that time) and already erased;
+- the names of groups and `source_ref`, which are shown as they were written.
 
 ## `group`
 
@@ -39,7 +51,9 @@ They are the reads `claims` and `explain` of the store (`src/reads.ts`), each fr
 
 `list`: `{"total": n, "next_cursor": "…" | null, "claims": [ … ]}`, in the order the claims were entered, 20 a page by default. With a `record_id`, only the claims that use that note as support or contradiction; a note that is not current gives an empty page, whether it was withdrawn, never existed or is of another namespace. Each claim has exactly `claim_id`, `state`, `statement`, `threshold`, `support_groups`, `has_contradiction`.
 
-`explain`: `{"claim": …}` with exactly `claim_id`, `state`, `statement`, `threshold`, `support_groups`, `missing_groups`, `support`, `contradiction`, `withdrawal_reasons`. Each source has exactly `record_id`, `version`, `source_ref`, `observed_at`, `group` (`"unknown"` when not known). Each reason has `reason_record_id` and `recorded_at`. A claim that does not exist and one of another namespace are the same `NOT_FOUND`. `add` and `group` reply with `claim_id` and the same `claim`.
+`explain`: `{"claim": …}` with exactly `claim_id`, `state`, `statement`, `threshold`, `support_groups`, `missing_groups`, `support`, `contradiction`, `withdrawal_reasons`. Each source has exactly `record_id`, `version`, `source_ref`, `observed_at`, `group` (`"unknown"` when not known). Each reason has `reason_record_id` and `recorded_at`. A claim that does not exist and one of another namespace are the same `NOT_FOUND`. `add` and `group` reply with `claim_id` and the same `claim`. A cursor whose claim is no longer where it was left (the file was swapped for another copy) is `STALE_CURSOR`.
+
+With a database older than its withdrawal ledger, every command also writes to stderr the warning `WITHDRAWN_BY_LEDGER`, which names the withdrawn records (SC-014 rule 8). The reply on stdout names none of them.
 
 - `state` is `current` (the groups reach the threshold), `stale` (they do not), `abstain` (no group) or `denied`. A denied claim, whose withdrawal has not been recomputed, has only `claim_id` and `state`.
 - A contradiction is listed apart and never changes the state.

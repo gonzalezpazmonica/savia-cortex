@@ -68,6 +68,10 @@ export function list(context: ReadContext, data: Dict): {total: number; next_cur
     const listing = {namespace, kind: 'claims', source_ref: record, mark: restoreMark(db) ?? ''};
     const anchor = data.cursor === undefined ? undefined : readCursor(listing, bounded(data.cursor, 1024));
     if (!current || !claims.hasClaims(db)) return {total: 0, next_cursor: null, claims: []};
+    // The database was swapped for another copy if the claim is no longer where the cursor left it.
+    if (anchor && claims.claimRow(db, namespace, anchor.id)?.position !== anchor.position) {
+      throw new CortexError('STALE_CURSOR');
+    }
     const rows = claims.claimRows(db, namespace, record, anchor?.position ?? 0, limit + 1);
     const page = rows.slice(0, limit);
     const last = page.at(-1);
