@@ -3,8 +3,9 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { appendFileSync, chmodSync, copyFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync,
-  writeFileSync } from 'node:fs';
+import fs, { appendFileSync, chmodSync, copyFileSync, existsSync, linkSync, mkdtempSync, readdirSync, readFileSync, rmSync,
+  statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
@@ -494,4 +495,156 @@ test('C7: the parts of the gate open no network and read no environment key', ()
     assert.doesNotMatch(source, /node:(net|http|https|http2|dgram|dns|tls|child_process)|\bfetch\(|WebSocket/, name);
     assert.doesNotMatch(source, /process\.env(\[|\.(?!CORTEX_MODEL_CONFIG\b))/, name);
   }
+});
+
+// ---- Review r1: what changes while the delivery is being made
+
+// Another writer that does not wait long: true when its withdrawal was committed, false when the database was held.
+function writerOf(t: TestContext, database: string) {
+  const writer = new Store(database, false, undefined, 200);
+  t.after(() => writer.close());
+  return (id: string) => {
+    try {
+      writer.execute(scope, 'revoke', {record_id: id, expected_version: 1, reason: 'r', idempotency_key: `late-${id}`});
+      return true;
+    } catch (error) {
+      assert.match(String((error as Json).detail), /^DATABASE_BUSY/);
+      return false;
+    }
+  };
+}
+
+// Runs `act` once, when the text is compared with what was withdrawn: in the middle of the walk over the notes.
+function whenCompared(t: TestContext, text: string, act: () => void) {
+  const real = String.prototype.normalize;
+  let done = false;
+  String.prototype.normalize = function (this: string, form?: string) {
+    if (!done && String(this) === text) {
+      done = true;
+      act();
+    }
+    return real.call(this, form);
+  };
+  t.after(() => { String.prototype.normalize = real; });
+  return () => done;
+}
+
+// More than a page of notes, and one withdrawn before so that every text is compared.
+function manyNotes(f: ReturnType<typeof fixture>) {
+  f.revoke(f.save('retirada de antes'));
+  return Array.from({length: 30}, (_, i) => f.save(`nota ${i}`));
+}
+
+test('C2: a withdrawal committed in the middle of the walk does not leave', async t => {
+  const f = fixture(t);
+  const [first] = manyNotes(f);
+  const revoke = writerOf(t, f.database);
+  const yes = f.notice().fingerprint;
+  let confirmed = false;
+  const reached = whenCompared(t, 'nota 24', () => { confirmed = revoke(first); });
+  await f.give(yes).catch((error: Json) => assert.equal(error.code, 'EGRESS_NOTICE_CHANGED'));
+  assert.ok(reached());
+  assert.ok(!(confirmed && f.sent.some(({pack}) => texts(pack.notes).includes('nota 0'))), 'a withdrawn note left');
+});
+
+test('C2: a withdrawal committed in the middle of the walk is not shown by the notice', t => {
+  const f = fixture(t);
+  const [first] = manyNotes(f);
+  const revoke = writerOf(t, f.database);
+  let confirmed = false;
+  const reached = whenCompared(t, 'nota 24', () => { confirmed = revoke(first); });
+  const notice = f.notice();
+  assert.ok(reached());
+  assert.ok(!(confirmed && texts(notice.notes).includes('nota 0')), 'a withdrawn note is in the notice');
+});
+
+test('C2: a withdrawal committed after the walk and before the handover does not leave', async t => {
+  const f = fixture(t);
+  const [first] = manyNotes(f);
+  const revoke = writerOf(t, f.database);
+  const yes = f.notice().fingerprint;
+  let confirmed: boolean | undefined;
+  const now = () => {
+    confirmed ??= revoke(first);
+    return new Date();
+  };
+  await deliver({...f.where, without: [], yes, now}, f.send())
+    .catch((error: Json) => assert.equal(error.code, 'EGRESS_NOTICE_CHANGED'));
+  assert.notEqual(confirmed, undefined);
+  assert.ok(!(confirmed && f.sent.some(({pack}) => texts(pack.notes).includes('nota 0'))), 'a withdrawn note left');
+});
+
+test('C4: a configuration or an identity that changes after the walk stops the delivery', async t => {
+  const f = fixture(t);
+  f.save('primera');
+  const yes = f.notice().fingerprint;
+  const during = (change: () => void, code: string) => assert.rejects(deliver({...f.where, without: [], yes,
+    now: () => { change(); return new Date(); }}, f.send()), {code});
+  await during(() => f.configure({allowed_projects: []}), 'EGRESS_NOTICE_CHANGED');
+  f.configure();
+  await during(() => writeFileSync(f.scopePath, JSON.stringify({...scope, expires_at: '2000-01-01T00:00:00Z'})),
+    'IDENTITY_EXPIRED');
+  assert.equal(f.sent.length, 0);
+  assert.deepEqual(f.lines(), []);
+});
+
+// ---- Review r1: the rest
+
+test('C3: the key of the withdrawal marks is read once for all the notes, not once for each', t => {
+  const f = fixture(t);
+  manyNotes(f);
+  const real = fs.openSync;
+  let opened = 0;
+  fs.openSync = ((path: string, ...rest: [number]) => {
+    if (String(path).endsWith('withdrawal.key')) opened++;
+    return real(path, ...rest);
+  }) as typeof fs.openSync;
+  syncBuiltinESMExports();
+  t.after(() => { fs.openSync = real; syncBuiltinESMExports(); });
+  assert.equal(f.notice().notes.length, 30);
+  assert.equal(opened, 1);
+});
+
+test('C6: by a link to the configuration the month adds the same receipts', async t => {
+  const f = fixture(t);
+  f.save('x'.repeat(3000));
+  f.configure({max_tokens_per_month: f.notice().estimated_tokens});
+  const yes = f.notice().fingerprint;
+  await f.give(yes);
+  const link = join(f.dir, 'link.json');
+  symlinkSync(f.configPath, link);
+  await assert.rejects(deliver({...f.where, configPath: link, without: [], yes}, f.send()), {code: 'EGRESS_CAP_EXCEEDED'});
+  assert.equal(f.sent.length, 1);
+  assert.equal(readReceipts(loadModelConfig(link).path).length, 1);
+});
+
+test('C6: a configuration with a second name by a hard link is refused', t => {
+  const f = fixture(t);
+  linkSync(f.configPath, join(f.dir, 'other.json'));
+  assert.throws(() => loadModelConfig(f.configPath), {code: 'EGRESS_CONFIG_INVALID'});
+});
+
+test('C5: when the second receipt cannot be written the reply is still given, and it is said', async t => {
+  const f = fixture(t);
+  f.save('primera');
+  const yes = f.notice().fingerprint;
+  t.after(() => chmodSync(f.receiptsPath, 0o600));
+  const done = await deliver({...f.where, without: [], yes}, async () => {
+    chmodSync(f.receiptsPath, 0o400);
+    return {outcome: 'sent' as const, reply: 'ok'};
+  });
+  assert.equal(done.reply, 'ok');
+  assert.equal(done.outcome, 'sent');
+  assert.equal(done.receipt_incomplete, true);
+  chmodSync(f.receiptsPath, 0o600);
+  await assert.rejects(deliver({...f.where, without: [], yes}, async () => {
+    chmodSync(f.receiptsPath, 0o400);
+    throw new Error('broken off');
+  }), {code: 'EGRESS_OUTCOME_UNKNOWN'});
+});
+
+test('C1: a provider needs no access key: no part of Cortex asks for one', t => {
+  const f = fixture(t);
+  f.configure({key_env: undefined});
+  assert.equal(loadModelConfig(f.configPath).provider, 'anthropic');
 });
