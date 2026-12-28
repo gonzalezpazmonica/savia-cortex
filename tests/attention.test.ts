@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { after, test } from 'node:test';
 import { runAgenda } from '../src/agenda.ts';
 import { parseBatch, runBatch } from '../src/batch.ts';
@@ -371,4 +372,90 @@ test('C3: the proposals of a store that goes with another database are not count
   queue.create(scope, 'observe', proposal('p1', 'invented proposal'));
   assert.deepEqual(attention(other, {proposals: w.proposals}).proposals, {counted: true, waiting: 1});
   assert.deepEqual(attention(store, {proposals: w.proposals}).proposals, {counted: false});
+});
+
+// What was put off comes back before the date only when something new has happened: each test is one way it did not.
+const putOffFor = (store: Store, input: Json, days = 5, key = 'd1') =>
+  run(store, 'defer', {...input, until: at(NOW + days * DAY), idempotency_key: key});
+// A claim that asks for two sources and keeps one: `stale`, and able to lose it.
+function weakened(store: Store, key: string) {
+  const sources = [1, 2].map(i => saved(store, `${key}-s${i}`, `invented evidence ${key} ${i}`));
+  const id = conclude(store, key, 2, sources);
+  revoke(store, `${key}-r`, sources[0]);
+  return {id, last: sources[1]};
+}
+
+test('C5: a deferred intention that stops being met keeps its other claims put off', t => {
+  const {store} = clocked(workspace(t));
+  const a = weakened(store, 'a');
+  const b = weakened(store, 'b');
+  const id = add(store, 'i', [a, b].map(one => ({on: 'claim_state', claim_id: one.id, state: 'stale'})));
+  assert.deepEqual(kinds(due(store)), [['due', id]]);
+  putOffFor(store, {agenda_id: id});
+  assert.equal(due(store).total, 0);
+  revoke(store, 'gone', b.last);
+  for (const reply of [due(store), attention(store)]) assert.deepEqual(kinds(reply), [['claim', b.id]]);
+  run(store, 'abandon', {agenda_id: id, reason_code: 'no_longer_needed', idempotency_key: 'a1'});
+  assert.deepEqual(due(store).items.map((item: Json) => item.claim_id).sort(), [a.id, b.id].sort());
+});
+
+test('C5: a claim stays put off when the clock does not let the agenda be checked', t => {
+  const {store, time} = clocked(workspace(t));
+  const lost = claim(store, 'c');
+  const id = add(store, 'i', [{on: 'claim_state', claim_id: lost.id, state: 'abstain'}]);
+  revoke(store, 'gone', lost.source);
+  putOffFor(store, {agenda_id: id});
+  for (const now of [NOW - DAY, Number.NaN]) {
+    time.now = now;
+    const reply = due(store);
+    assert.deepEqual([reply.intentions_checked, kinds(reply)], [false, []], `${now}`);
+  }
+  // A claim that was put off itself does not come back with a clock that gives no date either.
+  time.now = NOW;
+  const alone = claim(store, 'alone');
+  revoke(store, 'gone2', alone.source);
+  putOffFor(store, {claim_id: alone.id}, 5, 'd2');
+  time.now = Number.NaN;
+  assert.deepEqual(kinds(due(store)), []);
+});
+
+test('C5: withdrawing a note that entered does not bring back what was put off with a later or an earlier one there', t => {
+  const {store} = clocked(workspace(t));
+  const id = add(store, 'i', [{on: 'note_added', project: 'alpha', kind: 'invoice'}]);
+  const invoice = (key: string) => saved(store, key, `invented invoice ${key}`, {project: 'alpha', kind: 'invoice'});
+  invoice('one');
+  const second = invoice('two');
+  putOffFor(store, {agenda_id: id});
+  revoke(store, 'gone', second);
+  assert.equal(due(store).total, 0);
+  const third = invoice('three');
+  assert.deepEqual(due(store).items[0].changes.map((change: Json) => change.record_id), [third]);
+});
+
+test('C5: deferring again keeps what the deferral before had covered, also while a claim is being recomputed', t => {
+  const w = workspace(t);
+  const {store} = clocked(w);
+  const c = weakened(store, 'c');
+  putOffFor(store, {claim_id: c.id});
+  const pending = (value: number) => {
+    const db = new DatabaseSync(w.db);
+    db.prepare('UPDATE claims SET pending=? WHERE id=?').run(value, c.id);
+    db.close();
+  };
+  pending(1);
+  assert.deepEqual(kinds(due(store)), [['claim', c.id]]);
+  putOffFor(store, {claim_id: c.id}, 5, 'd2');
+  assert.equal(due(store).total, 0);
+  pending(0);
+  assert.equal(due(store).total, 0);
+});
+
+test('C5: what an intention of one project put off is not put off for another that never had it through it', t => {
+  const {store} = clocked(workspace(t));
+  const lost = claim(store, 'c', {project: 'beta'});
+  const id = add(store, 'i', [{on: 'claim_state', claim_id: lost.id, state: 'abstain'}], {project: 'alpha'});
+  revoke(store, 'gone', lost.source);
+  putOffFor(store, {agenda_id: id});
+  assert.deepEqual([due(store).total, due(store, {project: 'alpha'}).total], [0, 0]);
+  assert.deepEqual(kinds(due(store, {project: 'beta'})), [['claim', lost.id]]);
 });
