@@ -472,7 +472,7 @@ test('C2: a receipt that is no longer JSON is DATABASE_DAMAGED for a revocation,
   const w = workspace(t);
   const id = liveId(w.path);
   spoilReceipts(w.path);
-  const before = held(w.dir);
+  const before = readFileSync(w.path);
   const retire = {record_id: id, expected_version: 1, reason: 'synthetic', idempotency_key: 'late-r'};
   const store = new Store(w.path);
   t.after(() => store.close());
@@ -483,10 +483,11 @@ test('C2: a receipt that is no longer JSON is DATABASE_DAMAGED for a revocation,
   }), /^malformed JSON$/, w.dir);
   const run = cli('revoke', w, retire);
   assert.equal(run.status, 1);
-  const {error, detail} = JSON.parse(run.stderr);
+  // The ledger is written before the statement that fails, so the command warns about it in a line of its own.
+  const {error, detail} = JSON.parse(run.stderr.trim().split('\n').at(-1)!);
   assert.equal(error, 'UNAVAILABLE');
   assertDetail(detail, 'DATABASE_DAMAGED', w.dir);
-  assert.deepEqual(held(w.dir), before);
+  assert.deepEqual(readFileSync(w.path), before);
 });
 
 test('C2: a receipt that is no longer JSON is DATABASE_DAMAGED when the open builds their index', t => {

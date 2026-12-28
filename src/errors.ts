@@ -10,13 +10,28 @@ const DAMAGED = 'DATABASE_DAMAGED: the database file is incomplete, damaged or n
   RECOVER;
 const SQLITE_DETAILS = new Map([[5, BUSY], [6, BUSY], [11, DAMAGED], [26, DAMAGED]]);
 
-// FTS5 reports a text index whose version it cannot read, as when the end of the file is missing, with the code
-// of any wrong statement (1). Only the message tells it.
-const INDEX_DAMAGED = /^invalid fts5 file format\b/;
+// Some damage SQLite reports with the code of any wrong statement (1), and only the message tells it. These are
+// the messages that speak of what the file holds, and that no query gives for being wrong:
+const FILE_FAULTS = [
+  // A stored receipt that is no longer JSON. The only other JSON read is what the program itself writes.
+  /^malformed JSON$/,
+  // A header with a file format that this SQLite does not know.
+  /^unsupported file format$/,
+  // A text index: its format, or its declaration as stored in the file.
+  /^invalid fts5 file format\b/,
+  /^no such (module|tokenizer): /,
+  /^error in tokenizer constructor$/,
+  /^unrecognized (column )?option: /,
+  /^parse error in /,
+  /^(malformed|multiple) \w+=\.\.\. directives?$/,
+  /^contentless_delete=1 (requires|is incompatible with) /,
+  /^vtable constructor failed: (fts|rel)_ns_\d+$/,
+  /^cannot DELETE from contentless fts5 table: fts_ns_\d+$/,
+];
 
 function sqliteDetail(error: unknown): string | undefined {
   const {errcode, message} = (error ?? {}) as {errcode?: unknown; message?: unknown};
-  if (errcode === 1 && INDEX_DAMAGED.test(String(message))) return DAMAGED;
+  if (errcode === 1 && FILE_FAULTS.some(fault => fault.test(String(message)))) return DAMAGED;
   // The extended codes of SQLite keep the primary one in their low byte.
   return typeof errcode === 'number' ? SQLITE_DETAILS.get(errcode & 0xff) : undefined;
 }
