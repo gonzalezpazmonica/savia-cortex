@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { Store } from '../src/store.ts';
+import {advice} from '../src/mcp_schema.ts';
 
 // SC-009 step 4: the MCP tool cortex_find, its closed schemas and its call limits (R-5).
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -47,7 +48,7 @@ async function connect(t: TestContext, f: {scopePath: string; database: string},
 }
 
 const call = (client: Client, args: Json) => client.callTool({name: 'cortex_find', arguments: args}) as Promise<Json>;
-const typed = (code: string) => ({isError: true, content: [{type: 'text', text: code}]});
+const typed = (code: string) => ({isError: true, content: [{type: 'text', text: code}, advice(code)]});
 
 test('cortex_find is published with closed, versioned schemas', async t => {
   const client = await connect(t, fixture(t));
@@ -55,9 +56,9 @@ test('cortex_find is published with closed, versioned schemas', async t => {
   assert.deepEqual(tools.map(tool => tool.name).sort(), ['cortex_find', 'cortex_get', 'cortex_search', 'cortex_status']);
   const tool = tools.find(value => value.name === 'cortex_find') as Json;
   assert.equal(tool.annotations.readOnlyHint, true);
-  assert.equal(tool._meta.schema_version, '1');
+  assert.equal(tool._meta.schema_version, '2');
   assert.equal(tool.inputSchema.additionalProperties, false);
-  assert.deepEqual(tool.inputSchema.required, ['query', 'limit']);
+  assert.deepEqual(tool.inputSchema.required, ['query']);
   const data = tool.outputSchema.properties.data;
   assert.equal(data.additionalProperties, false);
   assert.deepEqual(data.required, ['outcome', 'terms', 'ignored_terms', 'required_matches', 'hits', 'truncated']);
@@ -69,7 +70,7 @@ test('cortex_find answers in the envelope; the SDK client validates it against t
   await client.listTools(); // the SDK validates structuredContent once it knows the output schema
   const reply = await call(client, {query: 'Where is the harbor lantern?', limit: 2});
   const body = reply.structuredContent;
-  assert.deepEqual([body.schema_version, body.status, body.warnings], ['1', 'ok', []]);
+  assert.deepEqual([body.schema_version, body.status, body.warnings], ['2', 'ok', []]);
   assert.deepEqual(body.data.terms, ['harbor', 'lantern']);
   assert.deepEqual(body.data.ignored_terms, ['where', 'is', 'the']);
   assert.equal(body.data.outcome, 'matches');
@@ -84,7 +85,7 @@ test('cortex_find answers in the envelope; the SDK client validates it against t
 test('cortex_find refuses anything outside its closed input', async t => {
   const client = await connect(t, fixture(t));
   const many = Array.from({length: 17}, (_, i) => `word${i}`).join(' ');
-  for (const args of [{query: 'harbor'}, {limit: 1}, {query: 'harbor', limit: 0}, {query: 'harbor', limit: 51},
+  for (const args of [{limit: 1}, {query: 'harbor', limit: 0}, {query: 'harbor', limit: 51},
     {query: '  ', limit: 1}, {query: 'a\u0000b', limit: 1}, {query: many, limit: 1},
     {query: 'harbor', limit: 1, namespace: 'two'}]) {
     await assert.rejects(call(client, args), (error: Json) => error.data?.code === 'INVALID_INPUT', JSON.stringify(args));

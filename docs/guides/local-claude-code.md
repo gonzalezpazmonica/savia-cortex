@@ -237,7 +237,7 @@ Call the cortex_status tool and show me the result.
 The expected result is:
 
 ```text
-{"schema_version":"1","status":"ok","data":{"status":"ready","mode":"reference-read-only"},"warnings":[]}
+{"schema_version":"2","status":"ok","data":{"status":"ready","mode":"reference-read-only","can_propose":false,"records":1,"pending":null,"version":"0.1.0-preview"},"warnings":[]}
 ```
 
 Every successful answer has this shape; the result itself is in `data` ([schema version](../contracts/mcp-v0.md#schema-version)).
@@ -253,7 +253,7 @@ Use cortex_search to look for "greenhouse" with a limit of 5. List the source an
 Claude Code may ask for permission before the first tool call. The `data` of the answer has the same shape as step 5:
 
 ```text
-{"schema_version":"1","status":"ok","data":{"hits":[{"record_id":"a9338c92-…","version":1,"source_ref":"fixture:weather-note","observed_at":"2026-11-28T12:00:00.000Z"}],"truncated":false},"warnings":[]}
+{"schema_version":"2","status":"ok","data":{"hits":[{"record_id":"a9338c92-…","version":1,"source_ref":"fixture:weather-note","observed_at":"2026-11-28T12:00:00.000Z"}],"truncated":false},"warnings":[]}
 ```
 
 Search hits carry no text. To read a note, ask for it by its id:

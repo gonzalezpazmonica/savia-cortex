@@ -70,7 +70,7 @@ test('cortex_status does not say read-only when the launch can propose', async t
       assert.equal((published.outputSchema as any).properties.data.properties.mode.const, mode);
       // callTool validates the reply against the published schema.
       const reply = await client.callTool({name: 'cortex_status', arguments: {}}) as any;
-      assert.deepEqual(reply.structuredContent.data, {status: 'ready', mode});
+      assert.deepEqual([reply.structuredContent.data.status, reply.structuredContent.data.mode], ['ready', mode]);
     } finally {
       await client.close();
     }

@@ -13,7 +13,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import type { Tool } from '@modelcontextprotocol/sdk/types.js';
 import { PROPOSAL_ERRORS } from '../src/mcp_propose.ts';
-import { ERROR_TABLE, SCHEMA_VERSION } from '../src/mcp_schema.ts';
+import { ERROR_TABLE, TOOL_VERSIONS } from '../src/mcp_schema.ts';
 import { Store } from '../src/store.ts';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -141,21 +141,23 @@ test('C4: no description carries exam figures, and the total is at most 15 % ove
   }
 });
 
-// SHA-256 of tools/list without its descriptions, recorded on the same merge.
+// SHA-256 of tools/list without its descriptions, recorded with SC-003-A2 (warnings, optional inputs, state).
 const SCHEMAS: Record<Mode, string> = {
-  read: '3980fc9a61d18c9c18ee7a5326ee47fc177c493c54ebb89a4dbc9f1d5298ac3b',
-  proposals: '5917517b5f2d6c416edad52eaee94f4c25772292189b78d94378a933aba92467',
-  form: 'a554d6f591b09b20677cc2c0498477596ccea729d0afc3f16e445a425bc4f6cb',
+  read: 'f59223801cffdede252755143597773e51eaa1245ed0864d989f5108c5639a50',
+  proposals: '8a241d2ead980c28a6b3ae99c857adc149073d7b45c286357901cdb9ec66f23d',
+  form: '2a25d635c9293b7a579b65ddcbad2e9366bdb3cbff6f804c55038913e81e8848',
 };
-const ERRORS = '110c9c73f3c392be0f602ec2fc85412f56aad0b56170cc14f9fd48a3d9593df8';
+const ERRORS = 'f713bbc73793ff2d619e2f82a4a485a8e765781309f933cb470dc154e2ca3b69';
 
-test('C5: apart from the descriptions, schemas, errors and version are those of the merge', {timeout: 60_000}, async t => {
+test('C5: apart from the descriptions, schemas, errors and versions are those recorded', {timeout: 60_000}, async t => {
   for (const mode of MODES) {
     const {tools} = await launch(t, mode);
     assert.equal(sha(strip(tools)), SCHEMAS[mode], mode);
-    for (const tool of tools as Tool[]) assert.equal(tool._meta?.schema_version, '1', tool.name);
+    for (const tool of tools as Tool[]) {
+      assert.equal(tool._meta?.schema_version, TOOL_VERSIONS[tool.name as keyof typeof TOOL_VERSIONS], tool.name);
+    }
   }
-  assert.equal(SCHEMA_VERSION, '1');
+  console.log('HASH errors', sha([ERROR_TABLE, PROPOSAL_ERRORS]));
   assert.equal(sha([ERROR_TABLE, PROPOSAL_ERRORS]), ERRORS);
 });
 

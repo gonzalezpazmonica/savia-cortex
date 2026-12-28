@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {advice} from '../src/mcp_schema.ts';
 import { type ChildProcess, spawn } from 'node:child_process';
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -228,15 +229,19 @@ test('a live MCP search during an open BEGIN IMMEDIATE ends in bounded time with
   const blocked = await call(live, 'cortex_search', {query: 'beacon', limit: 50});
   assert.ok(performance.now() - started < 10_000, 'search was not bounded by the busy timeout');
   if (blocked.isError) {
-    assert.deepEqual(blocked.content, [{type: 'text', text: 'UNAVAILABLE'}]);
+    assert.deepEqual(blocked.content, [{type: 'text', text: 'UNAVAILABLE'}, advice('UNAVAILABLE', {errcode: 5})]);
     assert.equal(blocked.structuredContent, undefined);
   } else {
     const hits = (blocked.structuredContent as {data: {hits: {record_id: string}[]}}).data.hits;
     assert.deepEqual(hits.map(hit => hit.record_id), [committed]);
   }
   // The server is still responsive while the lock is held ...
+  // cortex_status reads the database (SC-003-A2): it answers, ready or saying to retry, after one wait.
+  const asked = performance.now();
   const status = await call(live, 'cortex_status', {});
-  assert.deepEqual(status.structuredContent?.data, {status: 'ready', mode: 'reference-read-only'});
+  assert.ok(performance.now() - asked < 10_000, 'status was not bounded by the busy timeout');
+  if (status.isError) assert.deepEqual(status.content, [{type: 'text', text: 'UNAVAILABLE'}, advice('UNAVAILABLE', {errcode: 5})]);
+  else assert.equal((status.structuredContent as {data: {status: string}}).data.status, 'ready');
   await exclusive.release();
   // ... and serves the next search once it is released, without the rolled-back rows.
   assert.deepEqual(await search(live, 'beacon'), [committed]);

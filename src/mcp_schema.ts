@@ -1,11 +1,25 @@
-import type { Tool } from '@modelcontextprotocol/sdk/types.js';
+import { ErrorCode, McpError, type CallToolResult, type Tool } from '@modelcontextprotocol/sdk/types.js';
+import * as relevance from './relevance.ts';
+import { CortexError, timestamp } from './store.ts';
 
 // Published schemas, envelope and error set of the MCP server (G2 slice S3,
 // docs/contracts/mcp-v0.md "Schema version" and "Error table"). One place, so the contract, the tests
 // and the server cannot drift: tests/mcp_error_table.test.ts ties the contract table to ERROR_TABLE.
 
-/** Version of every tool input and output schema. Moving from the unversioned preview to the envelope is version "1". */
-export const SCHEMA_VERSION = '1';
+/**
+ * Version of the input and output schema of each tool (docs/specs/SC-003-A2-warnings-and-errors.md). Moving from
+ * the unversioned preview to the envelope was version "1"; a tool moves on only when its own schema changes.
+ */
+export const TOOL_VERSIONS = {
+  cortex_status: '2', cortex_search: '2', cortex_find: '2', cortex_get: '2',
+  cortex_propose_observe: '2', cortex_propose_revoke: '2', cortex_proposal_status: '1',
+} as const;
+
+/** The version of Cortex itself: the one of package.json. */
+export const VERSION = '0.1.0-preview';
+
+export const DEFAULT_LIMIT = 10;
+export const MAX_LISTED_PENDING = 20;
 
 export type ErrorForm = 'jsonrpc' | 'tool-result' | 'protocol';
 export type ErrorRow = {code: string, form: ErrorForm, effect: string};
@@ -22,7 +36,7 @@ export const ERROR_TABLE: readonly ErrorRow[] = [
   {code: 'UNKNOWN_TOOL', form: 'jsonrpc', effect: 'The tool name is not published. Refused before any store read.'},
   {code: 'METHOD_NOT_FOUND', form: 'protocol', effect: 'The method is not served (resources, prompts, completion, logging, tasks or anything unknown). Nothing is read.'},
   {code: 'IDENTITY_EXPIRED', form: 'tool-result', effect: 'The launch identity is past expires_at. Checked first on every call; no store read, no data.'},
-  {code: 'UNAVAILABLE', form: 'tool-result', effect: 'The store failed. Redacted: the code only, no detail; the server keeps serving.'},
+  {code: 'UNAVAILABLE', form: 'tool-result', effect: 'The store failed. Redacted: the code and what to do, never a detail of the failure; the server keeps serving.'},
   {code: 'DEADLINE_EXCEEDED', form: 'tool-result', effect: 'The search took longer than the per-call deadline. The late result is dropped whole.'},
   {code: 'WORK_CAP_EXCEEDED', form: 'tool-result', effect: 'The search would examine more rows than the work cap. Refused before the scan.'},
 ];
@@ -34,49 +48,226 @@ export const RESERVED_ERRORS: readonly {code: string, slice: string}[] = [];
 export const RECORD_ID_PATTERN = '^[A-Za-z0-9._:-]{1,128}$';
 export const RECORD_ID = new RegExp(RECORD_ID_PATTERN);
 
-export type Envelope<T> = {schema_version: string, status: 'ok', data: T, warnings: never[]};
+/** What the database says besides the reply: a code and how many, never an identifier, a text or a path. */
+export const WARNING_CODES = ['WITHDRAWN_BY_LEDGER', 'WITHDRAWAL_LEDGER_DAMAGED', 'WARNINGS_UNKNOWN'] as const;
+export type Warning = {code: typeof WARNING_CODES[number], count: number};
 
-/** Wraps the data of a successful read. request_id, provenance and receipt_ref are left to the write slices. */
-export function envelope<T extends Record<string, unknown>>(data: T): Envelope<T> {
-  return {schema_version: SCHEMA_VERSION, status: 'ok', data, warnings: []};
+export type Envelope<T> = {schema_version: string, status: 'ok', data: T, warnings: Warning[]};
+
+/** Wraps the data of a successful call. request_id, provenance and receipt_ref are left to the write slices. */
+export function envelope<T extends Record<string, unknown>>(data: T, version: string, warnings: Warning[] = []): Envelope<T> {
+  return {schema_version: version, status: 'ok', data, warnings};
 }
 
-export function envelopeSchema(data: Record<string, unknown>) {
+const WARNINGS = {
+  type: 'array', maxItems: WARNING_CODES.length,
+  items: {
+    type: 'object',
+    properties: {code: {type: 'string', enum: [...WARNING_CODES]}, count: {type: 'integer', minimum: 1}},
+    required: ['code', 'count'],
+    additionalProperties: false,
+  },
+};
+
+export function envelopeSchema(version: string, data: Record<string, unknown>) {
   return {
     type: 'object',
     properties: {
-      schema_version: {const: SCHEMA_VERSION},
+      schema_version: {const: version},
       status: {const: 'ok'},
       data,
-      warnings: {type: 'array', maxItems: 0},
+      // Version "1" had no warnings, and the tool that keeps it still has none.
+      warnings: version === '1' ? {type: 'array', maxItems: 0} : WARNINGS,
     },
     required: ['schema_version', 'status', 'data', 'warnings'],
     additionalProperties: false,
   } as Tool['outputSchema'];
 }
 
+/** What the caller can do about an error. */
+export type Action = 'retry' | 'repair' | 'change';
+
+const ADVICE: Record<string, [Action, string]> = {
+  NOT_FOUND: ['change', 'no record or proposal with this id is visible here. Use an id from a search or from cortex_status.'],
+  IDENTITY_EXPIRED: ['repair', 'the identity of this server has expired. The person must renew it and restart the server.'],
+  DEADLINE_EXCEEDED: ['retry', 'it took too long. Try again; if it keeps failing, use fewer or rarer words.'],
+  WORK_CAP_EXCEEDED: ['change', 'too many notes match. Use fewer or rarer words.'],
+  CONFLICT: ['change', 'this idempotency_key was used with other content. Send another one, or none.'],
+  LIMIT_EXCEEDED: ['repair', 'no more proposals fit. The person must decide some of the pending ones in the terminal.'],
+  STALE_VERSION: ['change', 'the record has changed. Read it with cortex_get and use its version.'],
+};
+const BUSY: [Action, string] = ['retry', 'another program is using the database. Try again in a few seconds.'];
+const LEDGER: [Action, string] = ['repair', 'the withdrawal ledger is damaged or cannot be read. The person must repair it: ' +
+  'a cortex command in the terminal says how.'];
+const BROKEN: [Action, string] = ['repair', 'Cortex cannot use its database or its proposal store. The person should run a ' +
+  'cortex command in the terminal, which repairs the search index or explains the problem.'];
+
+// UNAVAILABLE has many causes. Only which of three kinds it is gets said: nothing of the error itself.
+function unavailable(error: unknown): [Action, string] {
+  for (let cause = error, hops = 0; cause && hops < 5; cause = (cause as Error).cause, hops++) {
+    const {code, detail, errcode} = cause as {code?: unknown; detail?: unknown; errcode?: unknown};
+    // SQLITE_BUSY and SQLITE_LOCKED, extended codes included.
+    if (code === 'RESTORE_IN_PROGRESS' || typeof errcode === 'number' && [5, 6].includes(errcode & 0xff)) return BUSY;
+    if (typeof detail === 'string' && detail.startsWith('WITHDRAWAL_LEDGER_')) return LEDGER;
+  }
+  return BROKEN;
+}
+
+/** The text that says what to do about a tool result error. `error` is only read to tell the causes apart. */
+export function advice(code: string, error?: unknown): {type: 'text', text: string} {
+  const [action, what] = ADVICE[code] ?? unavailable(error);
+  return {type: 'text', text: `${action}: ${what}`};
+}
+
+/** A refusal as a tool result: the code first and alone, as it always was, then what to do. */
+export function toolError(code: string, error?: unknown): CallToolResult {
+  return {isError: true, content: [{type: 'text', text: code}, advice(code, error)]};
+}
+
+/** Names the field and the rule it broke; neither repeats anything received. */
+export function invalidInput(field = 'arguments', rule = 'must follow the input schema of the tool'): McpError {
+  return new McpError(ErrorCode.InvalidParams, `Invalid Cortex tool arguments: ${field}: ${rule}. Change the request.`,
+    {code: 'INVALID_INPUT', field, rule, action: 'change'});
+}
+
+type Input = Record<string, unknown>;
+
+function object(field: string, value: unknown, keys: string[]): Input {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw invalidInput(field, 'must be an object');
+  // The unknown name is not repeated: it is something received.
+  if (Object.keys(value).some(key => !keys.includes(key))) {
+    throw invalidInput(field, `takes only these properties: ${keys.join(', ') || 'none'}`);
+  }
+  return value as Input;
+}
+
+function text(field: string, value: unknown, bytes: number): string {
+  if (value === undefined) throw invalidInput(field, 'is required');
+  if (typeof value !== 'string') throw invalidInput(field, 'must be a string');
+  if (!value.trim()) throw invalidInput(field, 'must not be blank');
+  if (!value.isWellFormed() || value.includes('\0')) throw invalidInput(field, 'must be well-formed text without NUL');
+  if (Buffer.byteLength(value, 'utf8') > bytes) throw invalidInput(field, `must be at most ${bytes} UTF-8 bytes`);
+  return value;
+}
+
+function integer(field: string, value: unknown, min: number, max: number) {
+  if (value === undefined) throw invalidInput(field, 'is required');
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < min || value > max) {
+    throw invalidInput(field, min === max ? `must be ${min}` :
+      max === Number.MAX_SAFE_INTEGER ? `must be an integer of ${min} or more` : `must be an integer from ${min} to ${max}`);
+  }
+}
+
+function time(field: string, value: unknown) {
+  text(field, value, 32);
+  try { timestamp(value); } catch (error) {
+    if (!(error instanceof CortexError)) throw error;
+    throw invalidInput(field, 'must be an RFC 3339 UTC time ending in Z, such as 2026-01-31T09:00:00Z');
+  }
+}
+
+const FIELDS: Record<keyof typeof TOOL_VERSIONS, string[]> = {
+  cortex_status: [], cortex_search: ['query', 'limit'], cortex_find: ['query', 'limit'], cortex_get: ['record_id'],
+  cortex_propose_observe: ['text', 'provenance', 'idempotency_key', 'expected_version'],
+  cortex_propose_revoke: ['record_id', 'expected_version', 'reason', 'provenance', 'idempotency_key'],
+  cortex_proposal_status: ['proposal_id'],
+};
+
+/** The input rules of every tool, told apart so that the refusal can name the one broken. */
+export function checkArguments(tool: keyof typeof TOOL_VERSIONS, value: unknown): Input {
+  const input = object('arguments', value, FIELDS[tool]);
+  const has = (key: string) => input[key] !== undefined;
+  switch (tool) {
+    case 'cortex_status':
+      break;
+    case 'cortex_search':
+    case 'cortex_find': {
+      const query = text('query', input.query, 1024);
+      if (tool === 'cortex_find' && relevance.queryTerms(query).searched.length > relevance.RULES.maxTerms) {
+        throw invalidInput('query', `must have at most ${relevance.RULES.maxTerms} searched words`);
+      }
+      if (has('limit')) integer('limit', input.limit, 1, 50);
+      break;
+    }
+    case 'cortex_get':
+      if (!RECORD_ID.test(text('record_id', input.record_id, 128))) {
+        throw invalidInput('record_id', 'must be 1 to 128 characters of A-Z, a-z, 0-9, dot, underscore, colon and hyphen');
+      }
+      break;
+    case 'cortex_proposal_status':
+      text('proposal_id', input.proposal_id, 128);
+      break;
+    case 'cortex_propose_observe':
+    case 'cortex_propose_revoke': {
+      if (tool === 'cortex_propose_observe') {
+        text('text', input.text, 65536);
+        if (has('expected_version')) integer('expected_version', input.expected_version, 0, 0);
+      } else {
+        text('record_id', input.record_id, 128);
+        integer('expected_version', input.expected_version, 1, Number.MAX_SAFE_INTEGER);
+        text('reason', input.reason, 1024);
+      }
+      if (has('provenance')) {
+        const origin = object('provenance', input.provenance, ['source_ref', 'observed_at']);
+        if (origin.source_ref !== undefined) text('provenance.source_ref', origin.source_ref, 1024);
+        if (origin.observed_at !== undefined) time('provenance.observed_at', origin.observed_at);
+      }
+      if (has('idempotency_key')) text('idempotency_key', input.idempotency_key, 256);
+    }
+  }
+  return input;
+}
+
 export const STATUS = {status: 'ready', mode: 'reference-read-only'};
 /** A launch with `--proposals` can also propose, so it does not call itself read-only. Records stay read-only. */
 export const PROPOSING_STATUS = {status: 'ready', mode: 'reference-read-propose'};
 
-function statusTool(data: typeof STATUS): Tool {
+export type Pending = {count: number, proposals: Array<{proposal_id: string, operation: string, expires_at: string}>};
+
+/** What cortex_status answers. `pending` is null when this server cannot propose. */
+export function statusData(records: number, pending: Pending | null, proposing = pending !== null) {
+  return {...(proposing ? PROPOSING_STATUS : STATUS), can_propose: pending !== null, records, pending, version: VERSION};
+}
+
+const PENDING = {
+  type: ['object', 'null'],
+  properties: {
+    count: {type: 'integer', minimum: 0},
+    proposals: {
+      type: 'array', maxItems: MAX_LISTED_PENDING,
+      items: {
+        type: 'object',
+        properties: {proposal_id: {type: 'string'}, operation: {type: 'string', enum: ['observe', 'revoke']},
+          expires_at: {type: 'string'}},
+        required: ['proposal_id', 'operation', 'expires_at'],
+        additionalProperties: false,
+      },
+    },
+  },
+  required: ['count', 'proposals'],
+  additionalProperties: false,
+};
+
+function statusTool(data: typeof STATUS, proposing: boolean): Tool {
   return {
     name: 'cortex_status',
-    description: 'Report whether the local Cortex reference server is ready.',
+    description: 'Live notes, pending proposals, warnings (tell them).',
     inputSchema: {type: 'object', properties: {}, additionalProperties: false},
-    outputSchema: envelopeSchema({
+    outputSchema: envelopeSchema(TOOL_VERSIONS.cortex_status, {
       type: 'object',
-      properties: {status: {const: data.status}, mode: {const: data.mode}},
-      required: ['status', 'mode'],
+      properties: {status: {const: data.status}, mode: {const: data.mode}, can_propose: {type: 'boolean'},
+        records: {type: 'integer', minimum: 0}, pending: proposing ? PENDING : {type: 'null'}, version: {type: 'string'}},
+      required: ['status', 'mode', 'can_propose', 'records', 'pending', 'version'],
       additionalProperties: false,
     }),
-    annotations: {readOnlyHint: true},
-    _meta: {schema_version: SCHEMA_VERSION},
+    // With proposals, listing them may record an outcome already fixed (SC-008 A1), as cortex_proposal_status does.
+    annotations: {readOnlyHint: !proposing},
+    _meta: {schema_version: TOOL_VERSIONS.cortex_status},
   };
 }
 
 export const TOOLS: Tool[] = [
-  statusTool(STATUS),
+  statusTool(STATUS, false),
   {
     name: 'cortex_search',
     description: 'Only for literal text: finds active records containing the query as one exact, contiguous string ' +
@@ -89,12 +280,12 @@ export const TOOLS: Tool[] = [
           type: 'string', minLength: 1, maxLength: 1024,
           description: 'Nonblank query without NUL characters, up to 1024 UTF-8 bytes.',
         },
-        limit: {type: 'integer', minimum: 1, maximum: 50},
+        limit: {type: 'integer', minimum: 1, maximum: 50, description: `${DEFAULT_LIMIT} if missing.`},
       },
-      required: ['query', 'limit'],
+      required: ['query'],
       additionalProperties: false,
     },
-    outputSchema: envelopeSchema({
+    outputSchema: envelopeSchema(TOOL_VERSIONS.cortex_search, {
       type: 'object',
       properties: {
         hits: {
@@ -115,7 +306,7 @@ export const TOOLS: Tool[] = [
       additionalProperties: false,
     }),
     annotations: {readOnlyHint: true},
-    _meta: {schema_version: SCHEMA_VERSION},
+    _meta: {schema_version: TOOL_VERSIONS.cortex_search},
   },
   {
     name: 'cortex_find',
@@ -132,12 +323,12 @@ export const TOOLS: Tool[] = [
           type: 'string', minLength: 1, maxLength: 1024,
           description: 'Nonblank question without NUL characters, up to 1024 UTF-8 bytes and 16 searched terms.',
         },
-        limit: {type: 'integer', minimum: 1, maximum: 50},
+        limit: {type: 'integer', minimum: 1, maximum: 50, description: `${DEFAULT_LIMIT} if missing.`},
       },
-      required: ['query', 'limit'],
+      required: ['query'],
       additionalProperties: false,
     },
-    outputSchema: envelopeSchema({
+    outputSchema: envelopeSchema(TOOL_VERSIONS.cortex_find, {
       type: 'object',
       properties: {
         outcome: {type: 'string', enum: ['matches', 'nothing_relevant', 'no_searchable_terms']},
@@ -174,7 +365,7 @@ export const TOOLS: Tool[] = [
       additionalProperties: false,
     }),
     annotations: {readOnlyHint: true},
-    _meta: {schema_version: SCHEMA_VERSION},
+    _meta: {schema_version: TOOL_VERSIONS.cortex_find},
   },
   {
     name: 'cortex_get',
@@ -191,7 +382,7 @@ export const TOOLS: Tool[] = [
       required: ['record_id'],
       additionalProperties: false,
     },
-    outputSchema: envelopeSchema({
+    outputSchema: envelopeSchema(TOOL_VERSIONS.cortex_get, {
       type: 'object',
       properties: {
         record_id: {type: 'string'}, version: {type: 'integer'},
@@ -202,7 +393,7 @@ export const TOOLS: Tool[] = [
       additionalProperties: false,
     }),
     annotations: {readOnlyHint: true},
-    _meta: {schema_version: SCHEMA_VERSION},
+    _meta: {schema_version: TOOL_VERSIONS.cortex_get},
   },
 ];
 
@@ -221,5 +412,5 @@ export function instructions(proposing: boolean): string {
 
 /** The read tools of one launch: with a proposal store, cortex_status publishes PROPOSING_STATUS. */
 export function readTools(proposing: boolean): Tool[] {
-  return proposing ? TOOLS.map(tool => tool.name === 'cortex_status' ? statusTool(PROPOSING_STATUS) : tool) : TOOLS;
+  return proposing ? TOOLS.map(tool => tool.name === 'cortex_status' ? statusTool(PROPOSING_STATUS, true) : tool) : TOOLS;
 }

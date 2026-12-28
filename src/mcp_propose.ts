@@ -1,6 +1,10 @@
-import { ErrorCode, McpError, type CallToolResult, type Tool } from '@modelcontextprotocol/sdk/types.js';
+import { createHash } from 'node:crypto';
+import type { CallToolResult, Tool } from '@modelcontextprotocol/sdk/types.js';
 import { isExpired, type Clock, type Identity } from './identity.ts';
-import { envelope, envelopeSchema, SCHEMA_VERSION } from './mcp_schema.ts';
+import {
+  MAX_LISTED_PENDING, TOOL_VERSIONS, advice, checkArguments, envelope, envelopeSchema, invalidInput, type Pending,
+  type Warning,
+} from './mcp_schema.ts';
 import { APPROVAL_SCHEMA, formApproval, type Approval, type FormClient } from './mcp_form.ts';
 import { checkProposal, ProposalStore, refuseMainDatabase } from './proposal_store.ts';
 import { bounded, CortexError, Store } from './store.ts';
@@ -23,7 +27,12 @@ export const PROPOSAL_ERRORS: readonly string[] = ['INVALID_INPUT', 'UNKNOWN_TOO
 
 const OPERATIONS = {cortex_propose_observe: 'observe', cortex_propose_revoke: 'revoke'} as const;
 type ToolName = keyof typeof OPERATIONS;
+type Operation = typeof OPERATIONS[ToolName];
 const STATUS_TOOL = 'cortex_proposal_status';
+// The source of a proposal that names none. It is said, never guessed.
+const UNDECLARED = 'not declared';
+// How many times the same call can be proposed again after its proposals ended without leaving the note.
+const MAX_ATTEMPTS = 100;
 
 const text = (maxLength: number, description: string) =>
   ({type: 'string', minLength: 1, maxLength, description: `${description} Nonblank, no NUL, at most ${maxLength} UTF-8 bytes.`});
@@ -32,17 +41,16 @@ const PROVENANCE = {
   description: 'What the client claims about the origin. Stored and shown as claimed.',
   properties: {
     source_ref: text(1024, 'Claimed source. cortex_find counts notes with the same one together.'),
-    observed_at: {type: 'string', description: 'RFC 3339 UTC timestamp with a literal Z.'},
+    observed_at: {type: 'string', description: 'RFC 3339 UTC, literal Z. Now if missing.'},
   },
-  required: ['source_ref', 'observed_at'],
   additionalProperties: false,
 };
-const KEY = text(256, 'Repeating a call with the same key and content returns the original receipt.');
+const KEY = text(256, 'Optional.');
 
 // SC-008 refusals carry structuredContent, and the SDK client validates it on errors too: the
 // published schema declares both closed forms.
-function outputSchema(data: Record<string, unknown>): Tool['outputSchema'] {
-  return {type: 'object', oneOf: [envelopeSchema(data), {
+function outputSchema(version: string, data: Record<string, unknown>): Tool['outputSchema'] {
+  return {type: 'object', oneOf: [envelopeSchema(version, data), {
     type: 'object', properties: {error: {enum: [...DOMAIN]}}, required: ['error'], additionalProperties: false,
   }]};
 }
@@ -55,13 +63,13 @@ const FORM = 'Stores a PENDING proposal, then Cortex itself asks the person to d
   'in the reply, tell them the state that cortex_proposal_status gives. The form ' +
   'shows at most four short lines: keep each text to one fact of under 250 characters.';
 
-function tool(name: ToolName, description: string, properties: Record<string, object>): Tool {
+function tool(name: ToolName, description: string, required: string[], properties: Record<string, object>): Tool {
   const operation = OPERATIONS[name];
   return {
     name,
     description: `${description} ${TERMINAL}`,
-    inputSchema: {type: 'object', properties, required: Object.keys(properties), additionalProperties: false},
-    outputSchema: outputSchema({
+    inputSchema: {type: 'object', properties, required, additionalProperties: false},
+    outputSchema: outputSchema(TOOL_VERSIONS[name], {
       type: 'object',
       properties: {
         schema_version: {const: 1}, proposal_id: {type: 'string'}, operation: {const: operation}, state: {const: 'PENDING'},
@@ -71,20 +79,20 @@ function tool(name: ToolName, description: string, properties: Record<string, ob
       additionalProperties: false,
     }),
     annotations: {readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false},
-    _meta: {schema_version: SCHEMA_VERSION},
+    _meta: {schema_version: TOOL_VERSIONS[name]},
   };
 }
 
 export const PROPOSAL_TOOLS: Tool[] = [
   tool('cortex_propose_observe', 'Use when the person decides something, corrects something or asks you ' +
-    'to remember it: one fact per note.', {
+    'to remember it: one fact per note.', ['text'], {
     text: text(65536, 'Observation text.'),
     provenance: PROVENANCE,
     idempotency_key: KEY,
-    expected_version: {type: 'integer', const: 0, description: 'Must be 0: the record does not exist yet.'},
+    expected_version: {type: 'integer', const: 0, description: 'Not needed.'},
   }),
   tool('cortex_propose_revoke', 'Use when the person asks to forget or withdraw a record. Once accepted, ' +
-    'it ERASES its text and cannot be undone.', {
+    'it ERASES its text and cannot be undone.', ['record_id', 'expected_version', 'reason'], {
     record_id: text(128, 'Record to revoke.'),
     expected_version: {type: 'integer', minimum: 1, maximum: Number.MAX_SAFE_INTEGER},
     reason: text(1024, 'Why it should be revoked.'),
@@ -99,7 +107,7 @@ const PROPOSAL_STATUS: Tool = {
     'was applied.',
   inputSchema: {type: 'object', properties: {proposal_id: text(128, 'Proposal to look up.')},
     required: ['proposal_id'], additionalProperties: false},
-  outputSchema: outputSchema({
+  outputSchema: outputSchema(TOOL_VERSIONS.cortex_proposal_status, {
     type: 'object',
     properties: {
       proposal_id: {type: 'string'}, state: {enum: ['PENDING', 'ACCEPTED', 'REJECTED', 'EXPIRED', 'FAILED']},
@@ -110,7 +118,7 @@ const PROPOSAL_STATUS: Tool = {
   }),
   // Not read-only: it may record an outcome already fixed (SC-008 A1).
   annotations: {readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false},
-  _meta: {schema_version: SCHEMA_VERSION},
+  _meta: {schema_version: TOOL_VERSIONS.cortex_proposal_status},
 };
 PROPOSAL_TOOLS.push(PROPOSAL_STATUS);
 
@@ -131,19 +139,19 @@ type ClientInfo = {name?: unknown; version?: unknown} | undefined;
 export type ProposalDependencies = {
   identity: Identity;
   records: Pick<Store, 'execute'>;
-  proposals: Pick<ProposalStore, 'create' | 'status'>;
+  proposals: Pick<ProposalStore, 'create' | 'status' | 'list'>;
   clientInfo: () => ClientInfo;
   diagnostic: (code: string) => void;
   now?: Clock;
   approve?: (id: string, request: {signal?: AbortSignal}) => Promise<Approval>;
+  warnings?: () => Warning[];
+  // Runs a creation with the clock of the store stopped, so that a time the server fills in is the one the
+  // proposal is dated with: a repeat of the call can then say it again.
+  stamp?: <T>(run: (time: string) => T) => T;
 };
 
-function refusal(code: string): CallToolResult {
-  return {isError: true, structuredContent: {error: code}, content: [{type: 'text', text: code}]};
-}
-
-function invalidInput(): McpError {
-  return new McpError(ErrorCode.InvalidParams, 'Invalid Cortex tool arguments', {code: 'INVALID_INPUT'});
+function refusal(code: string, error?: unknown): CallToolResult {
+  return {isError: true, structuredContent: {error: code}, content: [{type: 'text', text: code}, advice(code, error)]};
 }
 
 // The declared client name and version are untrusted and optional: one the store cannot hold is left out.
@@ -154,53 +162,103 @@ function declared(value: unknown): string | undefined {
 export function proposalHandler(deps: ProposalDependencies): (call: Call, signal?: AbortSignal) => CallToolResult | Promise<CallToolResult> {
   const {identity, records, proposals} = deps;
   const {scope} = identity;
-  const answer = (data: Record<string, unknown>): CallToolResult => {
-    const structuredContent = envelope(data);
+  const stamp = deps.stamp ?? (<T>(run: (time: string) => T) => run(new Date(deps.now?.() ?? Date.now()).toISOString()));
+  const answer = (tool: ToolName | typeof STATUS_TOOL, data: Record<string, unknown>): CallToolResult => {
+    const version = TOOL_VERSIONS[tool];
+    const structuredContent = envelope(data, version, version === '1' ? [] : deps.warnings?.());
     return {structuredContent, content: [{type: 'text', text: JSON.stringify(structuredContent)}]};
   };
   const failure = (error: unknown): CallToolResult => {
     const code = error instanceof CortexError && (DOMAIN as readonly string[]).includes(error.code) ? error.code : 'UNAVAILABLE';
     if (code === 'UNAVAILABLE') deps.diagnostic(code);
-    return refusal(code);
+    return refusal(code, error);
   };
   const status = (call: Call): CallToolResult => {
-    const input = call.arguments as Record<string, unknown> | undefined;
-    let id: string;
-    try {
-      if (call.task !== undefined || !input || Array.isArray(input) || Object.keys(input).join() !== 'proposal_id') throw invalidInput();
-      id = bounded(input.proposal_id, 128);
-    } catch { throw invalidInput(); }
+    if (call.task !== undefined) throw invalidInput('task', 'is not supported');
+    const id = checkArguments(STATUS_TOOL, call.arguments).proposal_id as string;
     if (isExpired(identity, deps.now)) return refusal('IDENTITY_EXPIRED');
     try {
-      return answer(proposals.status(id, scope) as unknown as Record<string, unknown>);
+      return answer(STATUS_TOOL, proposals.status(id, scope) as unknown as Record<string, unknown>);
     } catch (error) {
       return failure(error);
     }
   };
-  return (call, signal) => {
-    if (call.name === STATUS_TOOL) return status(call);
-    const operation = OPERATIONS[call.name as ToolName];
-    const input = call.arguments as Record<string, unknown>;
-    // SC-008 order of checks. 1: shape and size, before any storage access.
-    if (call.task !== undefined) throw invalidInput();
-    try { checkProposal(operation, input); } catch { throw invalidInput(); }
-    // 2: identity, before any read or write; a replay is refused too.
-    if (isExpired(identity, deps.now)) return refusal('IDENTITY_EXPIRED');
+
+  // Whether a proposal made by an earlier, equal call still stands for it: it waits, or what it asked is done.
+  const stands = (operation: Operation, id: string): boolean => {
+    const {state, record_id} = proposals.status(id, scope);
+    if (state !== 'ACCEPTED' || operation === 'revoke') return state === 'PENDING' || state === 'ACCEPTED';
+    // A note saved and withdrawn or gone since is proposed anew, and so answers like any text never saved.
+    try {
+      return (records.execute(scope, 'get', {record_id}) as {text: string | null}).text !== null;
+    } catch (error) {
+      if (error instanceof CortexError && error.code === 'NOT_FOUND') return false;
+      throw error;
+    }
+  };
+
+  // Creates the proposal of one call, filling in what the caller did not say.
+  const create = (operation: Operation, input: Record<string, unknown>) => {
+    const origin = (input.provenance ?? {}) as {source_ref?: string; observed_at?: string};
+    const source_ref = origin.source_ref ?? UNDECLARED;
+    const change = operation === 'observe' ? {text: input.text, expected_version: 0} :
+      {record_id: input.record_id, expected_version: input.expected_version, reason: input.reason};
     // 5 (revoke only): advisory, read-only, in the launch namespace. Acceptance rechecks it.
     const admit = operation === 'revoke' ? () => {
       const record = records.execute(scope, 'get', {record_id: input.record_id}) as {version: number};
       if (record.version !== input.expected_version) throw new CortexError('STALE_VERSION');
     } : undefined;
+    const client = deps.clientInfo();
+    const meta = {clientName: declared(client?.name), clientVersion: declared(client?.version)};
+    const request = (key: string, observed_at: string) =>
+      ({...change, provenance: {source_ref, observed_at}, idempotency_key: key});
+
+    // 3, 4 and 6 (idempotency, limits, insert) happen inside create, in one transaction.
+    const under = (key: string) => stamp(now => {
+      try {
+        return proposals.create(scope, operation, request(key, origin.observed_at ?? now), meta, admit);
+      } catch (error) {
+        if (origin.observed_at !== undefined || !(error instanceof CortexError) || error.code !== 'CONFLICT') throw error;
+        // The key may be of this same call, made when the server filled another time: that of its creation.
+        for (const made of proposals.list({}, scope)) {
+          const same = request(key, made.proposed_at);
+          const hash = createHash('sha256').update(JSON.stringify(checkProposal(operation, same).payload)).digest('hex');
+          if (made.operation !== operation || made.payload_hash !== hash) continue;
+          try { return proposals.create(scope, operation, same, meta, admit); } catch (again) {
+            if (!(again instanceof CortexError) || again.code !== 'CONFLICT') throw again;
+          }
+        }
+        throw error;
+      }
+    });
+
+    if (input.idempotency_key !== undefined) return under(input.idempotency_key as string);
+    // Without a key it comes from what was sent, so that repeating the call does not propose twice.
+    const content = createHash('sha256')
+      .update(JSON.stringify([operation, change, source_ref, origin.observed_at ?? null])).digest('hex');
+    for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
+      const receipt = under(`auto:${content}:${attempt}`);
+      if (stands(operation, receipt.proposal_id)) return receipt;
+    }
+    throw new CortexError('LIMIT_EXCEEDED');
+  };
+
+  return (call, signal) => {
+    if (call.name === STATUS_TOOL) return status(call);
+    const name = call.name as ToolName;
+    const operation = OPERATIONS[name];
+    // SC-008 order of checks. 1: shape and size, before any storage access.
+    if (call.task !== undefined) throw invalidInput('task', 'is not supported');
+    const input = checkArguments(name, call.arguments);
+    // 2: identity, before any read or write; a replay is refused too.
+    if (isExpired(identity, deps.now)) return refusal('IDENTITY_EXPIRED');
     try {
-      const client = deps.clientInfo();
-      // 3, 4 and 6 (idempotency, limits, insert) happen inside create, in one transaction.
-      const receipt = proposals.create(scope, operation, input,
-        {clientName: declared(client?.name), clientVersion: declared(client?.version)}, admit);
-      if (!deps.approve) return answer(receipt);
+      const receipt = create(operation, input);
+      if (!deps.approve) return answer(name, receipt);
       // The proposal is stored whatever happens while asking: the receipt is answered either way.
-      return deps.approve(receipt.proposal_id, {signal}).then(approval => answer({...receipt, approval}), () => {
+      return deps.approve(receipt.proposal_id, {signal}).then(approval => answer(name, {...receipt, approval}), () => {
         deps.diagnostic('FORM_UNAVAILABLE');
-        return answer(receipt);
+        return answer(name, receipt);
       });
     } catch (error) {
       return failure(error);
@@ -213,11 +271,17 @@ export function proposalHandler(deps: ProposalDependencies): (call: Call, signal
  * of another database. Undefined on a database without a restore mark: this process cannot create one, so
  * no proposal tool is offered and no store is created (SC-008 A1, G6).
  */
-export function openProposals(options: Omit<ProposalDependencies, 'proposals' | 'records' | 'approve'> &
+export function openProposals(options: Omit<ProposalDependencies, 'proposals' | 'records' | 'approve' | 'stamp'> &
   {path: string; mainPath: string; form?: {scopePath: string; client: FormClient}}) {
   // The read tools keep their longer wait on their own connection.
   const records = new Store(options.mainPath, true, undefined, BUSY_MS);
   let proposals: ProposalStore;
+  const clock = options.now ?? Date.now;
+  let held: number | undefined;
+  const stamp = <T>(run: (time: string) => T): T => {
+    held = clock();
+    try { return run(new Date(held).toISOString()); } finally { held = undefined; }
+  };
   try {
     refuseMainDatabase(options.path, options.mainPath);
     if (records.restoreMark() === undefined) {
@@ -225,7 +289,7 @@ export function openProposals(options: Omit<ProposalDependencies, 'proposals' | 
       options.diagnostic('PROPOSALS_UNAVAILABLE_NO_RESTORE_MARK');
       return undefined;
     }
-    proposals = new ProposalStore(options.path, {mainPath: options.mainPath, busyMs: BUSY_MS});
+    proposals = new ProposalStore(options.path, {mainPath: options.mainPath, busyMs: BUSY_MS, now: () => held ?? clock()});
   } catch (error) {
     records.close();
     throw error;
@@ -233,11 +297,23 @@ export function openProposals(options: Omit<ProposalDependencies, 'proposals' | 
   const approve = options.form && formApproval({...options.form, databasePath: options.mainPath,
     proposalsPath: options.path, diagnostic: options.diagnostic,
     status: id => proposals.status(id, options.identity.scope)});
-  const handle = proposalHandler({...options, records, proposals, approve});
+  const handle = proposalHandler({...options, records, proposals, approve, stamp});
+  // The proposals of this identity that wait for the person, without their text. Null if they cannot be listed.
+  const pending = (): Pending | null => {
+    try {
+      const all = proposals.list({state: 'PENDING'}, options.identity.scope);
+      return {count: all.length, proposals: all.slice(0, MAX_LISTED_PENDING)
+        .map(({proposal_id, operation, expires_at}) => ({proposal_id, operation, expires_at}))};
+    } catch {
+      options.diagnostic('UNAVAILABLE');
+      return null;
+    }
+  };
   return {
     tools: options.form ? PROPOSAL_TOOLS.map(withForm) : PROPOSAL_TOOLS,
     serves: (name: unknown) => PROPOSAL_TOOLS.some(entry => entry.name === name),
     handle,
+    pending,
     close: () => { records.close(); proposals.close(); },
   };
 }

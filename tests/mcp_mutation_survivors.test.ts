@@ -12,6 +12,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { CallToolResultSchema, ErrorCode, McpError } from '@modelcontextprotocol/sdk/types.js';
 import { Store } from '../src/store.ts';
+import {advice} from '../src/mcp_schema.ts';
 
 // Tests that kill the surviving mutants of docs/research/mcp-mutation-audit.md.
 // They pin contract properties (SC-003, docs/contracts/mcp-v0.md, the reference preview and the
@@ -91,11 +92,11 @@ type Schema = {
   additionalProperties?: unknown, items?: Schema,
 };
 
-// Every object node is closed and requires every property it declares.
-function assertClosed(node: Schema, path: string) {
+// Every object node is closed and requires every property it declares, but for those named as optional.
+function assertClosed(node: Schema, path: string, optional: string[] = []) {
   if (node.type === 'object') {
     assert.equal(node.additionalProperties, false, `${path} must not admit undeclared properties`);
-    assert.deepEqual([...node.required ?? []].sort(), Object.keys(node.properties ?? {}).sort(),
+    assert.deepEqual([...node.required ?? []].sort(), Object.keys(node.properties ?? {}).filter(key => !optional.includes(key)).sort(),
       `${path} must require every declared property`);
   }
   for (const [key, child] of Object.entries(node.properties ?? {})) assertClosed(child, `${path}.${key}`);
@@ -112,7 +113,7 @@ test('published tool schemas are closed, read-only and match the bounds the serv
   for (const tool of tools) {
     assert.equal(tool.annotations?.readOnlyHint, true, `${tool.name} is published as read-only`);
     assert.ok(tool.outputSchema, `${tool.name} publishes an output schema`);
-    assertClosed(tool.inputSchema as Schema, `${tool.name}.input`);
+    assertClosed(tool.inputSchema as Schema, `${tool.name}.input`, ['cortex_search', 'cortex_find'].includes(tool.name) ? ['limit'] : []);
     assertClosed(tool.outputSchema as Schema, `${tool.name}.output`);
   }
 
@@ -134,7 +135,7 @@ test('published tool schemas are closed, read-only and match the bounds the serv
   assert.equal(await denied(client, 'cortex_search', {query: 'r', limit: 0}), true);
   assert.equal(await denied(client, 'cortex_search', {query: 'r', limit: 51}), true);
   assert.deepEqual([limit.minimum, limit.maximum], [1, 50]);
-  assert.equal(await denied(client, 'cortex_search', {query: 'r'}), true, 'limit is required');
+  assert.equal(await denied(client, 'cortex_search', {query: 'r'}), false, 'limit is 10 when missing');
   assert.equal(await denied(client, 'cortex_search', {limit: 1}), true, 'query is required');
 
   // Results never exceed the largest limit, and the output bound says so.
@@ -176,7 +177,7 @@ test('a storage failure is an UNAVAILABLE tool error with a redacted stderr code
 
   const failed = CallToolResultSchema.parse(await client.callTool({name: 'cortex_search', arguments: {query: 'readiness', limit: 1}}));
   assert.equal(failed.isError, true);
-  assert.deepEqual(failed.content, [{type: 'text', text: 'UNAVAILABLE'}]);
+  assert.deepEqual(failed.content, [{type: 'text', text: 'UNAVAILABLE'}, advice('UNAVAILABLE')]);
   assert.equal(failed.structuredContent, undefined);
 
   await waitFor(() => diagnostics(stderr()).length > 0, 'the stderr diagnostic');
@@ -186,8 +187,9 @@ test('a storage failure is an UNAVAILABLE tool error with a redacted stderr code
   assert.deepEqual(own, ['{"error":"UNAVAILABLE"}']);
   assert.doesNotMatch(stderr(), /records|readiness|no such table|SQLITE_/, 'no storage detail leaks');
 
+  // Still serving; and cortex_status, which reads the database, does not call it ready.
   const status = CallToolResultSchema.parse(await client.callTool({name: 'cortex_status', arguments: {}}));
-  assert.equal((status.structuredContent?.data as {status: string}).status, 'ready');
+  assert.deepEqual(status.content[0], {type: 'text', text: 'UNAVAILABLE'});
 });
 
 async function launch(t: T, args: string[]) {

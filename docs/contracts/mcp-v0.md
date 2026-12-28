@@ -23,7 +23,7 @@ Two per-call limits bound `cortex_search` and [`cortex_find`](#cortex_find). Bot
 | `CORTEX_MCP_DEADLINE_MS` | 5000 | 1 to 60000 | Longest time the store may spend on one call |
 | `CORTEX_MCP_WORK_CAP` | 100000 | 1 to 1000000 | Most rows one search may examine (index candidates, or the namespace rows when it is scanned) |
 
-When a limit is hit the answer is a tool result `{"isError": true, "content": [{"type": "text", "text": "WORK_CAP_EXCEEDED"}]}` or `... "DEADLINE_EXCEEDED"`, with no `structuredContent`, so a refused search cannot be mistaken for a complete or partial one. The work cap is checked before the scan. The deadline is checked after the statement returns (`cortex_find` also checks it between statements and at every row it compares or walks): the store handle is synchronous, so a running SQLite statement is **not** interrupted, and a result that arrives late is dropped whole. Diagnostics on stderr carry the code only.
+When a limit is hit the answer is a tool result `{"isError": true, "content": [{"type": "text", "text": "WORK_CAP_EXCEEDED"}, …]}` or `... "DEADLINE_EXCEEDED"` (the second item says [what to do](#error-table)), with no `structuredContent`, so a refused search cannot be mistaken for a complete or partial one. The work cap is checked before the scan. The deadline is checked after the statement returns (`cortex_find` also checks it between statements and at every row it compares or walks): the store handle is synchronous, so a running SQLite statement is **not** interrupted, and a result that arrives late is dropped whole. Diagnostics on stderr carry the code only.
 
 `notifications/cancelled` is honored between requests. A request cancelled before the server starts it (its notification arrives in the same input chunk, or before the handler runs) gets no response and no store read; stderr records `{"event":"CANCELLED_BEFORE_SERVE"}`. A cancel for a running, finished, unknown or already cancelled request is ignored and never produces a second response or an error frame. Nothing else is cancellable: `cortex_job_status` and `cortex_job_cancel` are not built.
 
@@ -37,7 +37,7 @@ The answer to `initialize` carries `instructions`, at most 900 characters, from 
 
 ## Initial operations
 
-- `cortex_status`: version and redacted health.
+- `cortex_status`: the state of memory (built, see [cortex_status](#cortex_status)).
 - `cortex_search`: scoped search with bounded query, time and result limit. It is literal (the query as one contiguous string), and its description says so and that no hits does not mean that nothing is stored.
 - `cortex_find`: rank records by the words they share with a question (built, see [cortex_find](#cortex_find)).
 - `cortex_get`: read authorized objects by stable identifier (built, see [cortex_get](#cortex_get)).
@@ -55,17 +55,29 @@ Promotion, policy mutation, shell, arbitrary SQL, arbitrary file access and arbi
 
 ## Schema version
 
-Every tool output is an envelope with four closed fields: `schema_version` (the string `"1"`), `status` (`"ok"`), `data` (the tool's own closed object) and `warnings` (an empty array in version `"1"`). `structuredContent` is the envelope and the text content is its JSON. Each tool's `outputSchema` pins `schema_version` and `status` with `const` and sets `additionalProperties: false`; each tool declares `_meta.schema_version`. A client that sees another value must not parse `data`.
+Every tool output is an envelope with four closed fields: `schema_version` (the string `"1"`), `status` (`"ok"`), `data` (the tool's own closed object) and `warnings` (see [Warnings](#warnings)). `structuredContent` is the envelope and the text content is its JSON. Each tool's `outputSchema` pins `schema_version` and `status` with `const` and sets `additionalProperties: false`; each tool declares `_meta.schema_version`. A client that sees another value must not parse `data`.
+
+Each tool has its own version ([SC-003-A2](../specs/SC-003-A2-warnings-and-errors.md), proposed). The read tools are at schema_version `"2"`, as are the two propose tools; `cortex_proposal_status` stays at `"1"`, where `warnings` is always empty.
 
 Version `"1"` is the first version. The unversioned preview returned `data` bare (`{status, mode}` and `{hits, truncated}`); moving to the envelope is a **schema version change**, recorded here and in the CHANGELOG, not a silent edit. Adding a field, removing one or changing a bound is a new version.
 
-`request_id`, `provenance` and `receipt_ref` of the common response are **not shipped** in `"1"`: a read has no receipt or provenance chain to report, and the JSON-RPC `id` already correlates a call. The proposal tools of slice S6 do not ship them either and use `"1"` too (see [MCP proposal tools](mcp-v0-proposals.md#tools)).
+`request_id`, `provenance` and `receipt_ref` of the common response are **not shipped**: a read has no receipt or provenance chain to report, and the JSON-RPC `id` already correlates a call. The proposal tools do not ship them either (see [MCP proposal tools](mcp-v0-proposals.md#tools)).
 
 Error answers are not wrapped. Their form is fixed by the table below and they carry no `structuredContent`, so a refusal cannot be taken for an empty result.
 
+## Warnings
+
+A list of `{code, count}`, never an identifier, a text or a path. It is asked of the database on every successful call, so a long-lived server keeps saying it.
+
+| Code | Meaning | `count` |
+|---|---|---|
+| `WITHDRAWN_BY_LEDGER` | The database is older than its withdrawal ledger: probably an old copy. The records it still holds are not served. | Those records |
+| `WITHDRAWAL_LEDGER_DAMAGED` | The ledger or its mirror has a malformed line that lets reads go on. | 1 |
+| `WARNINGS_UNKNOWN` | The warnings could not be read. | 1 |
+
 ## Error table
 
-The set is closed. These are all the codes the server emits, for tool calls and for protocol requests alike. `protocol` is a JSON-RPC error with the standard code -32601 and the fixed message `Method not found`, no `data`. A request the SDK rejects before the handler (bad params of `tools/list` or `initialize`) is rewritten to `INVALID_INPUT`, never an untyped -32603. `jsonrpc` is a JSON-RPC error with code -32602 and `error.data` equal to `{"code": "<CODE>"}` and nothing else. `tool-result` is `{"isError": true, "content": [{"type": "text", "text": "<CODE>"}]}` with no `structuredContent`. No body carries payload text, a path, another namespace or storage detail, and every one of them leaves the server serving.
+The set is closed. These are all the codes the server emits, for tool calls and for protocol requests alike. `protocol` is a JSON-RPC error with the standard code -32601 and the fixed message `Method not found`; its `data` is `{"action": "change"}`. A request the SDK rejects before the handler (bad params of `tools/list` or `initialize`) is rewritten to `INVALID_INPUT`, never an untyped -32603. `jsonrpc` is a JSON-RPC error with code -32602 and `error.data` = `{"code", "action"}`; `INVALID_INPUT` from a tool call adds `field` and `rule`, also written in `message`, and repeats nothing received. `tool-result` is `{"isError": true, "content": [{"type": "text", "text": "<CODE>"}, {"type": "text", "text": "<action>: <what to do>"}]}` with no `structuredContent`. The action is `retry` (the same call, later), `repair` (the person has to fix something) or `change` (send another request). `UNAVAILABLE` is `retry` when another program holds the database and `repair` otherwise, the damaged ledger said apart. No body carries payload text, a path, another namespace or storage detail, and every one of them leaves the server serving.
 
 | Code | Form | Effect |
 |---|---|---|
@@ -74,13 +86,17 @@ The set is closed. These are all the codes the server emits, for tool calls and 
 | `UNKNOWN_TOOL` | jsonrpc | The tool name is not published. Refused before any store read. |
 | `METHOD_NOT_FOUND` | protocol | The method is not served (resources, prompts, completion, logging, tasks or anything unknown). Nothing is read. |
 | `IDENTITY_EXPIRED` | tool-result | The launch identity is past `expires_at`. Checked first on every call; no store read, no data. |
-| `UNAVAILABLE` | tool-result | The store failed. Redacted: the code only, no detail; the server keeps serving. |
+| `UNAVAILABLE` | tool-result | The store failed. Redacted: the code and what to do, never a detail of the failure; the server keeps serving. |
 | `DEADLINE_EXCEEDED` | tool-result | The search took longer than the per-call deadline. The late result is dropped whole. |
 | `WORK_CAP_EXCEEDED` | tool-result | The search would examine more rows than the work cap. Refused before the scan. |
 
-Nothing is reserved in `"1"`. `NOT_FOUND` was reserved in the first version of this table (slice S3) and is emitted since slice S4.
+Nothing is reserved. `NOT_FOUND` was reserved in the first version of this table (slice S3) and is emitted since slice S4.
 
 A frame over the transport buffer is a transport limit, not a tool error: the SDK reports a protocol error, the server logs `MCP_PROTOCOL_ERROR` on stderr and answers no tool result. A replayed write needs a write tool and is out of the read-side grant. The table is checked against `src/mcp_schema.ts` by `tests/mcp_error_table.test.ts`, which reaches every row through the wire.
+
+## cortex_status
+
+No input. `data`: `status` (`ready`), `mode` (`reference-read-only`, or `reference-read-propose` with `--proposals`), `can_propose`, `records` (live notes of the namespace: not withdrawn, not derived from a withdrawn one, not hidden by the ledger), `pending` and `version` (of Cortex). `pending` is `null` when the server cannot propose; else `{count, proposals}`, with the oldest 20 pending proposals of the launch principal and namespace as `{proposal_id, operation, expires_at}`, never their text. If the database cannot be read the answer is `UNAVAILABLE`.
 
 ## cortex_find
 
@@ -96,7 +112,7 @@ It is **PROVISIONAL, not accepted** ([decision of 2026-12-24](receipts/SC-009-pr
 
 The shapes below describe what it does, with no claim about how well it finds.
 
-Input, closed and both required: `query` (same bounds as for `cortex_search`) and `limit` (1 to 50). More than 16 searched terms is `INVALID_INPUT`, refused before any store read. No query character is read as FTS5 syntax.
+Input, closed: `query` (required, same bounds as for `cortex_search`) and `limit` (1 to 50; 10 if missing, here and in `cortex_search`). More than 16 searched terms is `INVALID_INPUT`, refused before any store read. No query character is read as FTS5 syntax.
 
 Output, in the envelope, `data`, closed, all required:
 
