@@ -76,15 +76,19 @@ function select(entries: Entry[], kinds: string[], budget: number, read: (entry:
   return [...chosen.values()].sort((a, b) => rank(a.entry) - rank(b.entry) || a.entry.number - b.entry.number);
 }
 
-// The delivered notes that have an earlier text to show through `history`.
-function withEarlier({db, namespace}: ReadContext, ids: string[]): number {
+// The delivered notes that have an earlier text to show through `history`; `withheld` are the replaced texts
+// that the database holds and `history` does not give.
+function withEarlier({db, namespace}: ReadContext, ids: string[], withheld: string[]): number {
   if (!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='superseded_texts'").get()) return 0;
   return Number(db.prepare(`SELECT count(DISTINCT s.new_id) AS n FROM supersessions s
     JOIN superseded_texts t ON t.namespace=s.namespace AND t.id=s.old_id
-    WHERE s.namespace=? AND s.new_id IN (SELECT value FROM json_each(?))`).get(namespace, JSON.stringify(ids))!.n);
+    WHERE s.namespace=? AND s.new_id IN (SELECT value FROM json_each(?))
+      AND s.old_id NOT IN (SELECT value FROM json_each(?))`)
+    .get(namespace, JSON.stringify(ids), JSON.stringify(withheld))!.n);
 }
 
-function startStep(context: ReadContext, asked: Extract<StartStep, {op: 'start'}>, named: ReadonlySet<string>) {
+function startStep(context: ReadContext, asked: Extract<StartStep, {op: 'start'}>, named: ReadonlySet<string>,
+    withheld: () => string[]) {
   const {db, namespace} = context;
   const {project, kinds, max_bytes} = asked;
   const current = currentNotes(db, namespace, named);
@@ -149,7 +153,7 @@ function startStep(context: ReadContext, asked: Extract<StartStep, {op: 'start'}
   });
   return {op: 'start', project, total: entries.length, omitted: entries.length - chosen.length,
     cut: chosen.filter(held => held.note.cut).length, totals, other_projects,
-    with_earlier_versions: withEarlier(context, given.map(entry => entry.id)),
+    with_earlier_versions: withEarlier(context, given.map(entry => entry.id), withheld()),
     bytes: chosen.reduce((sum, held) => sum + held.size, 0), max_bytes, rest, notes: chosen.map(held => held.note)};
 }
 
@@ -165,15 +169,18 @@ function historyStep(record_id: string, versions: History) {
     versions.map(({source_ref, entered_via, principal, ...version}) => version)};
 }
 
-type Input = {request: Dict; history: (id: string) => History};
+type Input = {request: Dict; history: (id: string) => History; withheld: () => string[]};
 
 // Answers a request that has a `start` or a `history` step, all its steps from one snapshot. The other steps are
 // those of `batch`, asked one by one inside this transaction.
 function withStart(context: ReadContext, data: Dict) {
-  const {request, history} = data as unknown as Input;
+  const {request, history, withheld} = data as unknown as Input;
   const steps = parseReadWithStart(request);
   const {db} = context;
   const take = meter();
+  // Asked once for all the `start` steps: it reads the ledgers and warns of what it finds.
+  let kept: string[] | undefined;
+  const keptBack = () => kept ??= withheld();
   db.exec('BEGIN');
   try {
     const named = context.hiddenByLedger();
@@ -182,7 +189,7 @@ function withStart(context: ReadContext, data: Dict) {
       exec: (sql: string) => { if (sql !== 'BEGIN' && sql !== 'COMMIT') db.exec(sql); },
     } as ReadContext['db']};
     return {schema_version: 1, steps: steps.map((step, index) => atStep(index, () => {
-      if (step.op === 'start') return take(index, startStep(inside, step, named));
+      if (step.op === 'start') return take(index, startStep(inside, step, named, keptBack));
       if (step.op === 'history') return take(index, historyStep(step.record_id, history(step.record_id)));
       try {
         return take(index, READS.batch(inside, {schema_version: 1, steps: [(request.steps as unknown[])[index]]}).steps[0]);
@@ -204,6 +211,7 @@ Object.assign(READS, {withStart});
 export function readRequest(store: Store, scope: Scope, request: unknown) {
   const reader = store.reader(scope) as ReturnType<Store['reader']> & {withStart: (input: Input) => object};
   if (!parseReadWithStart(request).some(step => step.op === 'start' || step.op === 'history')) return reader.batch(request);
-  const reply = reader.withStart({request: request as Dict, history: id => store.history(scope.namespace, id)});
+  const reply = reader.withStart({request: request as Dict, history: id => store.history(scope.namespace, id),
+    withheld: () => store.withheldVersions(scope.namespace)});
   return {...reply, warnings: store.warnings};
 }
