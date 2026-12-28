@@ -1,6 +1,6 @@
 # Banco de reapariciones de material retirado
 
-**Estado:** resultado del 2026-12-24 sobre datos inventados, con SC-014 construido. Mide la primera mitad del adjetivo «puntero» de la [hoja de ruta](../plans/digital-brain.md), sección 3 (que está en PROPOSED). **No declara cumplida ninguna puerta.** La abstención, la otra mitad, no se mide.
+**Estado:** resultado del 2026-12-28 sobre datos inventados, con tipo y proyecto como campos de la nota y la corrección que conserva historia; las cifras del 2026-12-24 (con SC-014) se conservan abajo con su fecha. Mide la primera mitad del adjetivo «puntero» de la [hoja de ruta](../plans/digital-brain.md), sección 3 (que está en PROPOSED). **No declara cumplida ninguna puerta.** La abstención, la otra mitad, no se mide.
 
 ## Cómo repetirlo
 
@@ -18,7 +18,66 @@ Imprime un informe JSON. Sale con 1 si hay una reaparición no declarada, un reg
 | Semilla | 20261224 |
 | Máquina | Linux x86-64, Intel i7-9750H (12 hilos), 30 GiB, Node 22.23.2, cargada |
 
-## Resultado
+## 2026-12-28: la misma frase con otro tipo o proyecto, y corregir frente a retirar
+
+Hasta esta fecha el banco no guardaba tipo ni proyecto, así que no vio que una etiqueta escrita dentro del texto debilitaba la retirada. Tres familias nuevas:
+
+- **`same-phrase`** (20 escenarios): parejas de una frase retirada y otra nueva, con igual tipo, proyecto, fecha, origen y longitud, por cinco vías: guardar directo (también por `cortex observe`), lote, propuesta aceptada, corrección y restaurar. La retirada se guardó con otro tipo, proyecto o ambos; la fecha y el origen coinciden con los suyos solo en parte de las parejas. Se cuentan a la vez las retiradas que entran y las nuevas que se paran.
+- **`correction`** (20): una nota corregida una o dos veces (a veces solo cambian las etiquetas), mirada con su historia y después retirada por `revoke`, lote, propuesta o `withdraw`, o retirando solo la versión vieja; y restaurada.
+- **`open-restored-history`** (6): el caso abierto, abajo.
+
+Regla para lo corregido, según la decisión de la operadora del 2026-12-27: un texto corregido cuenta como reaparición si sale sin pedir la historia, o si sale por cualquier vía después de retirar la nota que lo sustituyó. Consultarlo como historia antes de retirarla no lo es. En estas familias se leen además `cortex read` (`get`, `list`, `search`, `find`), `proposals show`, la historia (con y sin textos) y todas las filas del fichero de la base.
+
+### Comprobadores tontos
+
+[`scripts/withdrawal_bank_comparators.ts`](../../scripts/withdrawal_bank_comparators.ts) pone en una copia de `src/`, en lugar de la comprobación de texto retirado, una regla que no mira el texto. Con `--per-family 2` (10 parejas):
+
+| Comprobador | Retiradas que entran (de 10) | Nuevas paradas (de 10) |
+|---|---|---|
+| El actual | 0 | 0 |
+| Pararlo todo (desde la primera retirada) | 0 | 10 |
+| No parar nada | 10 | 0 |
+| Decidir por tipo | 7 | 3 |
+| Decidir por fecha | 5 | 5 |
+| Decidir por origen | 6 | 4 |
+
+### Averías provocadas
+
+| Avería | Cómo se ve |
+|---|---|
+| La marca vuelve a incluir el tipo | entra por directo, lote, propuesta y corrección |
+| Una vía no mira (directo, lote, aceptar, corregir o restaurar; una mutación cada una) | entra por esa vía |
+| Retirar no borra la historia | el texto sigue en la base |
+
+La última no se ve por ninguna lectura: el registro de retiradas la oculta. El banco la ve porque mira las filas de la base.
+
+### Caso abierto: retirar en una instancia restaurada una nota corregida
+
+La historia no viaja en la copia (SC-008 A3 lo dice). Ningún documento dice la consecuencia: en la instancia restaurada, retirar la nota vigente no deja marca de lo que sustituyó, y **ese texto viejo se puede volver a guardar allí**. En la instancia original se habría parado. Los 6 escenarios de `open-restored-history` lo reproducen; el informe los lleva aparte en `open`, no como límite declarado ni en el código de salida. Decidirlo o cerrarlo no es de esta pieza.
+
+## Resultado del 2026-12-28
+
+| Dato de la pasada | Valor |
+|---|---|
+| Versión | `0.1.0-preview`, banco del commit `51724a2`, `src/` del árbol `992cfb4` |
+| Semilla | 20261224 |
+| Máquina | Linux x86-64, Intel i7-9750H (12 hilos), 30 GiB, Node 22.23.2, muy cargada |
+
+296 escenarios, 735 textos retirados, 36 257 salidas leídas (1368 s con `--jobs 6`).
+
+- **Reapariciones no declaradas: 0**, en las 11 familias adversas anteriores, `same-phrase` y `correction`.
+- **Guardados puestos a prueba:** 120 de una frase retirada, 0 entraron; 150 válidos, 0 parados.
+- **Caso abierto:** 6 escenarios y 6 textos (`open`), todos de `open-restored-history`.
+- Ningún registro conservado dejó de servirse y ningún escenario quedó inválido.
+
+| Límite declarado | 2026-12-24: escenarios / textos | 2026-12-28 |
+|---|---|---|
+| El mismo texto bajo otro registro o propuesta | 3 / 3 | 23 / 43: los 3 de `limit-resave` y 20 de `same-phrase`, donde la frase rechazada en una propuesta o corrección sigue en la cola |
+| Conclusión no ligada a su fuente | 6 / 6 | 6 / 6 |
+| Registro de retiradas y marca de agua antiguos | 6 / 12 | 6 / 12 |
+| Derivados en una instancia restaurada | 6 / 16 | 6 / 16 |
+
+## Resultado del 2026-12-24
 
 250 escenarios, 576 textos retirados, 25 614 salidas leídas (370 s con `--jobs 6`). Incluye `find` (SC-009, PROVISIONAL) por biblioteca, orden `cortex` y MCP.
 
@@ -66,6 +125,8 @@ Salidas leídas: `search`, `find`, `get`, `export`, las cuatro vistas de una con
 
 ## El banco detecta
 
+Las mutaciones de abajo son las del 2026-12-24; las del 2026-12-28 están arriba.
+
 [`tests/withdrawal_bank_mutations.test.ts`](../../tests/withdrawal_bank_mutations.test.ts) estropea una copia de `src/` y exige que el banco lo vea. Las doce mutaciones lo hacen caer. Desde SC-014 las de `restore` quitan también el ocultado en lectura, que es una segunda línea detrás de él:
 
 | Mutación | Familia |
@@ -91,4 +152,8 @@ Salidas leídas: `search`, `find`, `get`, `export`, las cuatro vistas de una con
 - Las herramientas `cortex_propose_observe` y `cortex_propose_revoke`.
 - La salida para personas de `proposals` (solo `--json`), lo que un asistente ya leyó, y el texto en `source_ref`.
 - Otras plataformas, otros clientes MCP y datos reales.
+- La frase retirada con otras mayúsculas o espacios bajo otro tipo: las parejas usan el texto exacto.
+- Restaurar en otra instancia más allá del caso abierto: retirar allí solo la versión vieja, o restaurar dos veces tras corregir.
+- La base antigua puesta de vuelta a mano después de una corrección, y los cortes durante una corrección.
+- `cortex read`, `proposals show` y la historia en las familias anteriores al 2026-12-28.
 - Las familias las ha escrito quien construyó el banco, después de leer `src/`: no es un examen ciego.
