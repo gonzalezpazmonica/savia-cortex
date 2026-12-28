@@ -139,15 +139,17 @@ test('C1: cortex_explain gives the claim the terminal gives, without the reasons
   const {w, claim, weak} = scene(t);
   const s = await connect(t, w);
   const given = async () => {
-    const {withdrawal_reasons, ...rest} = explain(w, claim);
+    const {withdrawal_reasons, conditions_not_met: _, ...rest} = explain(w, claim);
     assert.ok(Array.isArray(withdrawal_reasons));
     assert.deepEqual(await s.call('cortex_explain', {claim_id: claim}), {claim: rest});
     return rest;
   };
   assert.equal((await given()).state, 'current');
-  // Waiting for a condition that was never accepted as met: what it rests on, and why, as the terminal says.
+  // Waiting for a condition that was never accepted as met: the terminal says what it rests on; over MCP the list is
+  // never given, because an empty one would tell of a withdrawal.
   w.link(claim, weak);
-  assert.deepEqual((await given()).conditions_not_met, [{condition_id: weak, group: null, reason: 'condition_not_met'}]);
+  assert.equal((await given()).state, 'condition_not_met');
+  assert.deepEqual(explain(w, claim).conditions_not_met, [{condition_id: weak, group: null, reason: 'condition_not_met'}]);
 });
 
 test('C1: no space or identity is taken as an argument, and nothing is written', {timeout: 60_000}, async t => {
@@ -243,6 +245,54 @@ test('C3: past the work cap there is an error and no part of a reply', {timeout:
   assert.equal(await refusal(s, 'cortex_explain', {claim_id: claim}), 'WORK_CAP_EXCEEDED');
 });
 
+// Whether one call of the context read, with this work cap, is served. The cap counts the call whole.
+function capped(w: World, input: Json, workCap: number): string {
+  return w.main(store => {
+    try {
+      store.reader(scope).context(input, {deadlineMs: 60_000, workCap});
+      return 'served';
+    } catch (error) {
+      return String((error as {code?: string}).code);
+    }
+  });
+}
+// Served with exactly `rows`, refused with one less.
+function examines(w: World, input: Json, rows: number) {
+  assert.deepEqual([capped(w, input, rows - 1), capped(w, input, rows)], ['WORK_CAP_EXCEEDED', 'served']);
+}
+
+test('C3: the work cap counts every search of a call together, one for each kind', {timeout: 60_000}, async t => {
+  const w = world(t);
+  for (let i = 0; i < 10; i++) w.note(`Invented lantern note ${i}.`, {kind: 'finding'});
+  examines(w, {intent: 'lantern'}, 10);
+  examines(w, {intent: 'lantern', kinds: Array.from({length: 8}, (_, i) => i === 0 ? 'finding' : `other-${i}`)}, 80);
+  // The same through the server.
+  const s = await connect(t, w, {CORTEX_MCP_WORK_CAP: '16'});
+  assert.equal(await refusal(s, 'cortex_context', {intent: 'lantern', kinds: ['finding', 'other']}), 'WORK_CAP_EXCEEDED');
+});
+
+test('C3: the work cap counts the claims that are read and the sources they are looked into', {timeout: 60_000}, t => {
+  const w = world(t);
+  const source = w.note('Invented unrelated words.');
+  for (let i = 0; i < 30; i++) w.claim({statement: `Invented lantern claim ${i}`, support: [{record_id: source, group: 'g'}]});
+  // Thirty sentences and the one source of each.
+  examines(w, {intent: 'lantern'}, 60);
+  // A sentence that does not match is read all the same, and its sources are not.
+  examines(w, {intent: 'harbour'}, 30);
+  const many = world(t);
+  const support = Array.from({length: 5}, (_, i) => ({record_id: many.note(`Invented unrelated words ${i}.`), group: `g-${i}`}));
+  many.claim({statement: 'Invented lantern claim', support});
+  examines(many, {intent: 'lantern'}, 6);
+});
+
+test('C3: the work cap counts the waiting notes that are read, also those that match nothing', {timeout: 60_000}, t => {
+  const w = world(t);
+  const condition = w.note('Invented condition.');
+  for (let i = 0; i < 12; i++) w.link(w.note(`Invented waiting words ${i}.`), condition);
+  w.revoke(condition);
+  examines(w, {intent: 'harbour'}, 12);
+});
+
 test('C3: past the deadline there is an error and no part of a reply', {timeout: 120_000}, async t => {
   const w = world(t);
   const support = w.main(store => Array.from({length: 60}, (_, i) => ({group: `g-${i}`, record_id: (store.execute(scope, 'observe',
@@ -284,6 +334,26 @@ test('C4: a condition that was withdrawn is not named, and neither is the note c
   const reply = JSON.stringify(await s.call('cortex_explain', {claim_id: claim}));
   assert.doesNotMatch(reply, new RegExp(`${reason}|${second}|withdrawal`));
   assert.match(reply, new RegExp(first));
+});
+
+test('C4: a claim that waits because of a withdrawn condition is answered like one that waits for any other', {timeout: 60_000}, async t => {
+  const {w, first, weak} = scene(t);
+  const condition = w.note('Invented condition that will leave.');
+  const same = () => w.claim({statement: 'The invented lantern holds', support: [{record_id: first, group: 'run-a'}]});
+  const unmet = same();
+  const left = same();
+  w.link(unmet, weak);
+  w.link(left, condition);
+  w.revoke(condition);
+  const s = await connect(t, w);
+  const reply = async (claim_id: string) => (await s.call('cortex_explain', {claim_id})).claim;
+  const [waiting, withdrawn] = [await reply(unmet), await reply(left)];
+  assert.equal(withdrawn.state, 'condition_not_met');
+  assert.deepEqual(Object.keys(withdrawn).sort(), Object.keys(waiting).sort());
+  assert.deepEqual({...withdrawn, claim_id: ''}, {...waiting, claim_id: ''});
+  const [, shape] = s.tool('cortex_explain').outputSchema.properties.data.properties.claim.oneOf;
+  assert.ok(shape.properties.statement);
+  assert.equal(shape.properties.conditions_not_met, undefined);
 });
 
 // ── C5 and C6 ──────────────────────────────────────────────────────────────
