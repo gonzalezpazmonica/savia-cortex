@@ -610,12 +610,15 @@ test('C6: by a link to the configuration the month adds the same receipts', asyn
   f.save('x'.repeat(3000));
   f.configure({max_tokens_per_month: f.notice().estimated_tokens});
   const yes = f.notice().fingerprint;
-  await f.give(yes);
   const link = join(f.dir, 'link.json');
   symlinkSync(f.configPath, link);
-  await assert.rejects(deliver({...f.where, configPath: link, without: [], yes}, f.send()), {code: 'EGRESS_CAP_EXCEEDED'});
+  const byLink = () => deliver({...f.where, configPath: link, without: [], yes}, f.send());
+  // First by the link: what it spends is written where the file itself is read.
+  await byLink();
+  for (const again of [() => f.give(yes), byLink]) await assert.rejects(again(), {code: 'EGRESS_CAP_EXCEEDED'});
   assert.equal(f.sent.length, 1);
-  assert.equal(readReceipts(loadModelConfig(link).path).length, 1);
+  assert.equal(readReceipts(link).length, 1);
+  assert.equal(f.lines().length, 2);
 });
 
 test('C6: a configuration with a second name by a hard link is refused', t => {
@@ -628,7 +631,6 @@ test('C5: when the second receipt cannot be written the reply is still given, an
   const f = fixture(t);
   f.save('primera');
   const yes = f.notice().fingerprint;
-  t.after(() => chmodSync(f.receiptsPath, 0o600));
   const done = await deliver({...f.where, without: [], yes}, async () => {
     chmodSync(f.receiptsPath, 0o400);
     return {outcome: 'sent' as const, reply: 'ok'};
@@ -641,6 +643,17 @@ test('C5: when the second receipt cannot be written the reply is still given, an
     chmodSync(f.receiptsPath, 0o400);
     throw new Error('broken off');
   }), {code: 'EGRESS_OUTCOME_UNKNOWN'});
+});
+
+test('C5: a lock that cannot be let go after the handover does not hide the reply', async t => {
+  const f = fixture(t);
+  f.save('primera');
+  const done = await deliver({...f.where, without: [], yes: f.notice().fingerprint}, async () => {
+    rmSync(f.receiptsPath + '.lock');
+    return {outcome: 'sent' as const, reply: 'ok'};
+  });
+  assert.equal(done.reply, 'ok');
+  assert.deepEqual(f.lines().map(line => line.event), ['going', 'ended']);
 });
 
 test('C1: a provider needs no access key: no part of Cortex asks for one', t => {

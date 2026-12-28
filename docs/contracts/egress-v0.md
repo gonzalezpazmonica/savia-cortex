@@ -10,7 +10,8 @@ What decides which notes may leave this machine for a language model, what the p
 - The text of a note is sent as it is. A name, a date or a path written inside it leaves with it. Nothing recognises sensitive content: what keeps a note in is that its project is not allowed.
 - A withdrawn text is recognised as [SC-014](../specs/SC-014-withdrawn-content-seen-again.md) recognises it: the same text but for spaces and capitals. A reworded one is not, and a withdrawal that left no mark cannot be compared.
 - `local` means an address of this machine. What the program listening there does with the text cannot be seen.
-- A note withdrawn while its own delivery is already under way has left.
+- A note withdrawn once its delivery has been handed to the sender has left.
+- **One yes is good for more than one delivery**: while nothing of the notice changes, `deliver` sends it again each time it is asked with that fingerprint. Only the caps limit it. The piece that asks for the yes has to call it once per yes.
 - The receipts are a file of their owner. Whoever can write or delete it changes what the month adds up to.
 
 ## Configuration
@@ -40,7 +41,7 @@ The keys are closed: an unknown one is `EGRESS_CONFIG_INVALID`.
 | `max_tokens_per_pass`, `max_tokens_per_month` | Whole numbers. One delivery is one pass |
 | `key_env` or `key_file` | Where the access key is: the name of a variable, or an absolute path. Never the key. Cortex does not read it |
 
-With a provider other than `none`, `model`, `endpoint` and both caps are required; `anthropic` also needs one of `key_env` and `key_file`.
+With a provider other than `none`, `model`, `endpoint` and both caps are required. `key_env` and `key_file` are optional: Cortex asks no one for a key. A configuration file with another hard link is refused, and a symbolic link is followed to the file, whose receipts are the ones that count.
 
 ## Which notes
 
@@ -55,7 +56,7 @@ cortex salida recibos [--json]
 
 The notice says the destination, the provider, the model, the projects, how many notes, an estimate of tokens (bytes of the package divided by three; not a count) and gives every note whole, with its identifier and project for the person. `--without` takes a note out; a name that is not in the list is `EGRESS_UNKNOWN_NOTE`.
 
-A yes is the `fingerprint` of one notice: a hash of the configuration, the identity and the notes listed. `deliver` makes the notice again just before the handover and, if a note, the destination, the model, a cap or anything else of it changed, fails with `EGRESS_NOTICE_CHANGED`: nothing leaves and a new notice is needed. Without a yes there is no package. `cortex salida` asks for none and sends nothing.
+A yes is the `fingerprint` of one notice: a hash of the configuration, the identity and the notes listed. `deliver` makes the notice again just before the handover, in one reading of the database that lasts until the sender has been called: a withdrawal or any other write waits for it (and fails as `DATABASE_BUSY` if it takes more than 10 s), so none can be committed between the look and the handover. The configuration and the identity are read again after the notes. If, if a note, the destination, the model, a cap or anything else of it changed, it fails with `EGRESS_NOTICE_CHANGED`: nothing leaves and a new notice is needed. Without a yes there is no package. `cortex salida` asks for none and sends nothing.
 
 ## Package
 
@@ -67,7 +68,7 @@ A yes is the `fingerprint` of one notice: a hash of the configuration, the ident
 
 ## Sender
 
-`deliver({configPath, scopePath, database, without, yes}, send)` calls `send(package, route)` once. It answers `{outcome: 'sent' | 'failed' | 'unknown', usage?: {input_tokens, output_tokens}, reply?}`. `reply` goes back to the caller and is kept nowhere. A sender that throws is `unknown` (`EGRESS_OUTCOME_UNKNOWN`). Only the sender opens the network; it must not follow a redirection to another destination.
+`deliver({configPath, scopePath, database, without, yes}, send)` calls `send(package, route)` once. It answers `{outcome: 'sent' | 'failed' | 'unknown', usage?: {input_tokens, output_tokens}, reply?}`. `reply` goes back to the caller and is kept nowhere. The sender is called while the database is being read: what it does before its first `await` cannot write there, and it should do no more than start. If the second line of the receipt cannot be written, `deliver` still answers, with `receipt_incomplete: true`. A sender that throws is `unknown` (`EGRESS_OUTCOME_UNKNOWN`). Only the sender opens the network; it must not follow a redirection to another destination.
 
 ## Receipts
 

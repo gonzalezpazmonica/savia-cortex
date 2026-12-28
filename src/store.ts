@@ -11,11 +11,11 @@ import { gateError, keyError, type Ledger, reaches, WATERMARK } from './ledger.t
 import { keyedHash, normalise, readKeyring } from './marks.ts';
 import type { Budget } from './mcp_budget.ts';
 import { afterOpen, beforeOpen, checkRuntime, type Opening } from './open.ts';
-import { type Compared, reader, type Reader, shown } from './reads.ts';
+import { type Compared, currentNotes, reader, type Reader, shown } from './reads.ts';
 import * as relevance from './relevance.ts';
 import { acquireRestoreLock, READ_RESTORE_WAIT_MS, RESTORE_WAIT_MS, type RestoreLock, waitForRestore } from './restore_lock.ts';
 import { fts5Problem } from './runtime.ts';
-import { bounded, correctedLabels, createTables, type Dict, type Door, ensureRestoreMark, fieldColumns, integer, type LabelFilter, type Labels, labelsFrom, NO_FIELDS, type NoteFields, object, OBSERVE_KEYS, reasonCode, type RecordRow, restoreMark, type Scope, sha, sharedLabels, type Target, targetsFrom, timestamp, updateIndexes } from './schema.ts';
+import { bounded, correctedLabels, createTables, type Dict, type Door, ensureRestoreMark, fieldColumns, integer, type LabelFilter, labelFilter, type Labels, labelsFrom, NO_FIELDS, type NoteFields, object, OBSERVE_KEYS, reasonCode, type RecordRow, restoreMark, type Scope, sha, sharedLabels, type Target, targetsFrom, timestamp, updateIndexes } from './schema.ts';
 
 // What the other files of the store give is imported from here.
 export { CortexError, SimilarExists, WithdrawnBefore };
@@ -245,6 +245,32 @@ export class Store {
       const at = when.get(namespace, id)?.withdrawn_at;
       return {record_id: id, withdrawn_at: typeof at === 'string' ? at : null};
     });
+  }
+
+  // SC-018: the current notes of these projects, less those whose text was withdrawn under another identifier. The
+  // walk and `use` happen in one read transaction: no write can commit between them, so what `use` gets is what there
+  // is until it returns. Fails closed when what was withdrawn cannot be told.
+  outgoing<T>(namespace: string, projects: string[],
+      use: (notes: Array<{record_id: string; project: string; text: string}>) => T): T {
+    if (!this.lock) waitForRestore(this.path, this.waitMs);
+    this.db.exec('BEGIN');
+    try {
+      const current = currentNotes(this.db, namespace, this.hiddenByLedger(namespace));
+      this.ledger.marks = undefined;
+      const withdrawn = ledgers.matcher(this.ledger, namespace);
+      const found: Array<{record_id: string; project: string; text: string}> = [];
+      for (const project of projects) {
+        const filter = labelFilter(this.db, {project});
+        const rows = this.db.prepare(`SELECT id, text FROM records WHERE +namespace=?${filter.sql} AND ${current.sql} ORDER BY rowid`);
+        for (const row of rows.iterate(namespace, ...filter.bind, ...current.bind)) {
+          const text = String(row.text);
+          if (withdrawn(text).length === 0) found.push({record_id: String(row.id), project, text});
+        }
+      }
+      return use(found);
+    } finally {
+      this.db.exec('COMMIT');
+    }
   }
 
   // For a command that reads no record itself: says that the database is older than its ledger (rule 8).

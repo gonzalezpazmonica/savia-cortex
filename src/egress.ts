@@ -3,7 +3,7 @@
 // Contract: docs/contracts/egress-v0.md.
 import { randomUUID } from 'node:crypto';
 import { closeSync, constants, fstatSync, fsyncSync, openSync, readFileSync, unlinkSync, writeSync } from 'node:fs';
-import { loadModelConfig, type ModelConfig, type Provider } from './egress_config.ts';
+import { loadModelConfig, type ModelConfig, type Provider, realConfigPath } from './egress_config.ts';
 import { CortexError } from './errors.ts';
 import { isExpired, loadIdentity } from './identity.ts';
 import { type Scope, sha } from './schema.ts';
@@ -32,63 +32,55 @@ export type Where = {configPath: string | undefined; scopePath: string; database
   // Identifiers of the notes the person took out of the list.
   without: string[]};
 
-// Texts of up to 64 KiB each: a page of this many always fits in the reply of a read.
-const PAGE = 20;
-
-// The current notes of the allowed projects, as `cortex read` lists them, less those whose text was withdrawn under
-// another identifier. It only reads, and throws when it cannot tell what was withdrawn: `withdrawnBefore` refuses a
-// missing key and a ledger line that cannot be read, also the one that reads pass over.
-function eligible(database: string, scope: Scope, projects: string[]): NoticeNote[] {
-  const store = new Store(database, true);
-  try {
-    const reader = store.reader(scope);
-    const found: NoticeNote[] = [];
-    for (const project of projects) {
-      let cursor: string | undefined;
-      do {
-        const [step] = reader.batch({schema_version: 1,
-          steps: [{op: 'list', project, limit: PAGE, text: true, ...(cursor !== undefined && {cursor})}]}).steps;
-        const page = step as unknown as {records: Array<{record_id: string; text: string}>; next_cursor: string | null};
-        for (const {record_id, text} of page.records) {
-          if (store.withdrawnBefore(scope.namespace, text).length === 0) found.push({record_id, project, text});
-        }
-        cursor = page.next_cursor ?? undefined;
-      } while (cursor !== undefined);
-    }
-    return found;
-  } finally {
-    store.close();
-  }
-}
-
 const packageOf = (notes: NoticeNote[]): Package =>
   ({schema_version: 1, notes: notes.map(({text}, index) => ({n: index + 1, text}))});
 
 // Not a count: no tokeniser is here. Three bytes to a token errs on the side of the cap.
 const estimate = (pack: Package) => pack.notes.length === 0 ? 0 : Math.ceil(Buffer.byteLength(JSON.stringify(pack), 'utf8') / 3);
 
-function build(where: Where): {config: ModelConfig; notice: Notice} {
+function allowance(where: Where): {config: ModelConfig; scope: Scope} {
   const identity = loadIdentity(where.scopePath);
   if (isExpired(identity)) throw new CortexError('IDENTITY_EXPIRED');
-  const config = loadModelConfig(where.configPath);
-  const {scope} = identity;
-  const all = config.provider === 'none' || config.allowed_projects.length === 0 ? [] :
-    eligible(where.database, scope, config.allowed_projects);
-  // A name that is in no list is a mistake, and the note meant would go out.
-  if (where.without.some(id => !all.some(note => note.record_id === id))) {
-    throw new CortexError('EGRESS_UNKNOWN_NOTE', 'a note to take out is not in the list. Ask for the notice again');
-  }
-  const out = new Set(where.without);
-  const notes = all.filter(note => !out.has(note.record_id));
+  return {config: loadModelConfig(where.configPath), scope: identity.scope};
+}
+
+function fingerprintOf({config, scope}: {config: ModelConfig; scope: Scope}, notes: NoticeNote[]): string {
   const {path: _, ...allowed} = config;
-  return {config, notice: {provider: config.provider, endpoint: config.endpoint, model: config.model,
-    projects: config.allowed_projects, notes, estimated_tokens: estimate(packageOf(notes)),
-    fingerprint: sha([allowed, scope.principal, scope.namespace, notes])}};
+  return sha([allowed, scope.principal, scope.namespace, notes]);
+}
+
+type Made = {config: ModelConfig; notice: Notice};
+
+// The notice of what there is now, given to `use` while no write can change the notes it lists (`Store.outgoing`).
+function withNotice<T>(where: Where, use: (made: Made) => T): T {
+  const allowed = allowance(where);
+  const {config, scope} = allowed;
+  const made = (all: NoticeNote[]): Made => {
+    // A name that is in no list is a mistake, and the note meant would go out.
+    if (where.without.some(id => !all.some(note => note.record_id === id))) {
+      throw new CortexError('EGRESS_UNKNOWN_NOTE', 'a note to take out is not in the list. Ask for the notice again');
+    }
+    const out = new Set(where.without);
+    const notes = all.filter(note => !out.has(note.record_id));
+    return {config, notice: {provider: config.provider, endpoint: config.endpoint, model: config.model,
+      projects: config.allowed_projects, notes, estimated_tokens: estimate(packageOf(notes)),
+      fingerprint: fingerprintOf(allowed, notes)}};
+  };
+  if (config.provider === 'none' || config.allowed_projects.length === 0) return use(made([]));
+  const store = new Store(where.database, true);
+  try {
+    return store.outgoing(scope.namespace, config.allowed_projects, all => use(made(all)));
+  } finally {
+    store.close();
+  }
 }
 
 export function prepareNotice(where: Where): Notice {
-  return build(where).notice;
+  return withNotice(where, made => made.notice);
 }
+
+const changed = () => new CortexError('EGRESS_NOTICE_CHANGED', 'the yes was not given to what there is now. Nothing ' +
+  'left. Ask for a new notice');
 
 // ---- Receipts: one line before anything leaves and one when it ends, beside the configuration, for its owner only.
 // No line holds a text, a hash of one or a key.
@@ -134,6 +126,7 @@ function parseReceipts(content: string): Receipt[] {
 
 export function readReceipts(configPath: string | undefined): Receipt[] {
   if (configPath === undefined) return [];
+  configPath = realConfigPath(configPath) ?? configPath;
   let fd;
   try {
     fd = openSync(receiptsOf(configPath), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
@@ -195,7 +188,7 @@ function checkCaps(config: ModelConfig, path: string, estimated: number, now: Da
 // One delivery. `yes` is the fingerprint of the notice the person saw: the notice is made again from what there is
 // now, and if anything of it changed nothing leaves.
 export async function deliver(request: Where & {yes: string; now?: () => Date}, send: Sender):
-    Promise<{receipt_id: string; outcome: Outcome; usage: Usage | 'UNKNOWN'; reply?: unknown}> {
+    Promise<{receipt_id: string; outcome: Outcome; usage: Usage | 'UNKNOWN'; reply?: unknown; receipt_incomplete?: true}> {
   const now = request.now ?? (() => new Date());
   const config = loadModelConfig(request.configPath);
   if (config.provider === 'none' || config.path === undefined) {
@@ -203,32 +196,45 @@ export async function deliver(request: Where & {yes: string; now?: () => Date}, 
   }
   const path = config.path;
   const id = randomUUID();
-  const {pack, route} = locked(path, () => {
-    // The last look, with nothing awaited between it and the handover.
-    let made;
-    try { made = build(request); } catch (error) {
-      if (!(error instanceof CortexError && error.code === 'EGRESS_UNKNOWN_NOTE')) throw error;
-      made = undefined;
+  // Set by the handover. From then on nothing may hide what became of the delivery.
+  let handed: Promise<Delivery> | undefined;
+  try {
+    // The last look. `send` is called before the notes are let go, so no write can commit between the two.
+    locked(path, () => withNotice(request, ({config: allowed, notice}) => {
+      if (notice.fingerprint !== request.yes) throw changed();
+      if (notice.notes.length === 0) throw new CortexError('EGRESS_NOTHING_TO_SEND', 'no note is left to send');
+      const at = now();
+      checkCaps(allowed, path, notice.estimated_tokens, at);
+      // The walk takes a while, and no transaction holds these two files: they are read again after it.
+      const again = allowance(request);
+      if (again.config.path !== path || fingerprintOf(again, notice.notes) !== request.yes) throw changed();
+      append(path, {event: 'going', id, at: at.toISOString(), provider: notice.provider, destination: notice.endpoint!,
+        model: notice.model!, record_ids: notice.notes.map(note => note.record_id), estimated_tokens: notice.estimated_tokens});
+      const {key_env, key_file} = allowed;
+      const pack = packageOf(notice.notes);
+      const route = {provider: notice.provider, endpoint: notice.endpoint!, model: notice.model!,
+        ...(key_env !== undefined && {key_env}), ...(key_file !== undefined && {key_file})};
+      handed = (async () => send(pack, route))();
+    }));
+  } catch (error) {
+    // After the handover what failed is only letting go of the lock or of the database.
+    if (handed === undefined) {
+      throw error instanceof CortexError && error.code === 'EGRESS_UNKNOWN_NOTE' ? changed() : error;
     }
-    if (made === undefined || made.notice.fingerprint !== request.yes) {
-      throw new CortexError('EGRESS_NOTICE_CHANGED', 'the yes was not given to what there is now. Nothing left. Ask for ' +
-        'a new notice');
+  }
+  // Without the lock, so that the ending is never lost to another delivery. It only adds what this one used. When it
+  // cannot be written the receipt stays as `unknown`, which counts the estimate.
+  const end = (outcome: Outcome, usage: Usage | 'UNKNOWN') => {
+    try {
+      append(path, {event: 'ended', id, at: now().toISOString(), outcome, usage});
+      return true;
+    } catch {
+      return false;
     }
-    const {notice, config: {key_env, key_file}} = made;
-    if (notice.notes.length === 0) throw new CortexError('EGRESS_NOTHING_TO_SEND', 'no note is left to send');
-    const at = now();
-    checkCaps(made.config, path, notice.estimated_tokens, at);
-    append(path, {event: 'going', id, at: at.toISOString(), provider: notice.provider, destination: notice.endpoint!,
-      model: notice.model!, record_ids: notice.notes.map(note => note.record_id), estimated_tokens: notice.estimated_tokens});
-    return {pack: packageOf(notice.notes), route: {provider: notice.provider, endpoint: notice.endpoint!, model: notice.model!,
-      ...(key_env !== undefined && {key_env}), ...(key_file !== undefined && {key_file})}};
-  });
-  // Without the lock, so that the ending is never lost to another delivery. It only adds what this one used.
-  const end = (outcome: Outcome, usage: Usage | 'UNKNOWN') =>
-    append(path, {event: 'ended', id, at: now().toISOString(), outcome, usage});
+  };
   let answer: Delivery;
   try {
-    answer = await send(pack, route);
+    answer = await handed!;
   } catch (error) {
     end('unknown', 'UNKNOWN');
     // The error of a sender may repeat what was sent: it is carried as the cause, which is not printed.
@@ -236,6 +242,7 @@ export async function deliver(request: Where & {yes: string; now?: () => Date}, 
   }
   const outcome = OUTCOMES.includes(answer?.outcome) ? answer.outcome : 'unknown';
   const usage = usageFrom(answer?.usage);
-  end(outcome, usage);
-  return {receipt_id: id, outcome, usage, ...(answer?.reply !== undefined && {reply: answer.reply})};
+  const written = end(outcome, usage);
+  return {receipt_id: id, outcome, usage, ...(answer?.reply !== undefined && {reply: answer.reply}),
+    ...(!written && {receipt_incomplete: true as const})};
 }

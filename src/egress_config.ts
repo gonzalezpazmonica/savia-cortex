@@ -1,8 +1,8 @@
 // SC-018: what each person allows to leave for a language model. A file of their own, apart from the identity, named
 // by CORTEX_MODEL_CONFIG. Without it there is no provider and no project is allowed.
 // Contract: docs/contracts/egress-v0.md.
-import { closeSync, constants, fstatSync, openSync, readFileSync } from 'node:fs';
-import { isAbsolute, resolve } from 'node:path';
+import { closeSync, constants, fstatSync, openSync, readFileSync, realpathSync } from 'node:fs';
+import { isAbsolute } from 'node:path';
 import { CortexError } from './errors.ts';
 
 export type Provider = 'none' | 'anthropic' | 'local';
@@ -33,6 +33,17 @@ const nothing = (): ModelConfig => ({path: undefined, provider: 'none', model: n
 // An error says which rule was broken and nothing of what the file holds: it may hold a key pasted by mistake.
 const invalid = (rule: string) => new CortexError('EGRESS_CONFIG_INVALID', `the model configuration is not valid: ${rule}`);
 
+// The one name of the file, whatever link it was asked by: the receipts, and so what was used, are kept beside it.
+// Undefined when there is no file.
+export function realConfigPath(path: string): string | undefined {
+  try {
+    return realpathSync.native(path);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+    throw invalid('the file cannot be opened');
+  }
+}
+
 // The content of the file, undefined when there is none.
 function content(path: string): string | undefined {
   let fd;
@@ -45,6 +56,8 @@ function content(path: string): string | undefined {
   try {
     const file = fstatSync(fd);
     if (!file.isFile()) throw invalid('it is not a file');
+    // By another name it would keep other receipts, and no real path tells the two apart.
+    if (file.nlink !== 1) throw invalid('it has another hard link. Replace it with a plain copy of itself');
     if ((file.mode & 0o077) !== 0) {
       throw new CortexError('EGRESS_CONFIG_OPEN_TO_OTHERS', 'others can read or write the model configuration. Reserve it ' +
         'to its owner (chmod 600) and run the command again');
@@ -82,7 +95,8 @@ function endpointFrom(value: unknown, provider: Provider): string {
 
 export function loadModelConfig(path: string | undefined = configPathFromEnv()): ModelConfig {
   if (path === undefined) return nothing();
-  const file = resolve(path);
+  const file = realConfigPath(path);
+  if (file === undefined) return nothing();
   const read = content(file);
   if (read === undefined) return nothing();
   let data: Record<string, unknown>;
@@ -100,7 +114,6 @@ export function loadModelConfig(path: string | undefined = configPathFromEnv()):
   }
   if (key_file !== undefined && !isAbsolute(line(key_file, 1024, 'key_file'))) throw invalid('key_file has to be an absolute path');
   if (key_env !== undefined && key_file !== undefined) throw invalid('give key_env or key_file, not both');
-  if (provider === 'anthropic' && key_env === undefined && key_file === undefined) throw invalid('this provider needs key_env or key_file');
   return {path: file, provider,
     model: needed || data.model !== undefined ? line(data.model, 128, 'model') : null,
     endpoint: needed || data.endpoint !== undefined ? endpointFrom(data.endpoint, provider) : null,
