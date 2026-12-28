@@ -14,9 +14,9 @@ A memory of facts does not say what worked. Before lessons can be proposed for a
 
 - A second file to look after, outside `export` and `restore`.
 - A proof is named, never verified.
-- A withdrawn text that was reworded, cut or repunctuated is not recognised.
+- A withdrawn text that was reworded, cut, repunctuated or joined to other letters is not recognised.
 - Deletion after a withdrawal waits for the next write to the episode file.
-- The ceilings (280 bytes per long field, 100 episodes) keep that check to seconds; they are not configurable upwards.
+- The ceilings (280 bytes per long field, 100 episodes) bound that check (seconds for prose, minutes at worst for fields that are mostly punctuation); they are not configurable upwards.
 
 ## Acceptance
 

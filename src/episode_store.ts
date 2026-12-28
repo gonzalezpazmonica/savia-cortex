@@ -196,6 +196,11 @@ export class EpisodeStore {
     this.maxEpisodes = options.maxEpisodes === undefined ? MAX_EPISODES : integer(options.maxEpisodes, 1, MAX_EPISODES);
     this.beforeCommit = options.beforeCommit;
     refuseMainDatabase(path, options.mainPath);
+    // SQLite deletes what it finds under these names beside a database, so an episode file there would be lost.
+    if (/-(wal|shm|journal)$/i.test(path)) {
+      throw new CortexError('INVALID_INPUT', 'the episode file may not be named as a companion of a database ' +
+        '(-wal, -shm or -journal)');
+    }
     const mainPath = realpathSync(options.mainPath);
     if (options.create && !lstatSync(path, {throwIfNoEntry: false})) create(path, mainPath);
     const seen = lookAt(path);
@@ -223,14 +228,16 @@ export class EpisodeStore {
   }
 
   // The ids of the episodes that may no longer be shown: they name a note that was withdrawn, or hold its text.
-  private withdrawn(rows: Row[]): Set<string> {
+  // `own` is the namespace of the command, the only one it may be told about.
+  private withdrawn(rows: Row[], own: string): Set<string> {
     const found = new Set<string>();
     for (const namespace of new Set(rows.map(row => row.namespace))) {
       const held = rows.filter(row => row.namespace === namespace).map(row => {
         const episode = JSON.parse(row.payload) as Episode;
         return {id: row.id, notes: noteIds(episode), texts: written(row.request_key, episode).map(([, text]) => text)};
       });
-      const gone = this.main.withdrawnAmong(namespace, held.flatMap(item => item.notes), held.flatMap(item => item.texts));
+      const gone = this.main.withdrawnAmong(namespace, held.flatMap(item => item.notes), held.flatMap(item => item.texts),
+        {quiet: namespace !== own});
       for (const item of held) {
         if (item.notes.some(id => gone.notes.has(id)) || item.texts.some(text => gone.texts.has(text))) found.add(item.id);
       }
@@ -259,10 +266,19 @@ export class EpisodeStore {
     }
   }
 
-  // Run by every write: what was withdrawn since leaves the file, whatever scope the write is of.
-  private purge(): number {
+  // Run by every write: what was withdrawn since leaves the file, whatever scope the write is of. Looking for it
+  // takes long, so it is done before the write lock is taken. An episode is never changed, only added or deleted,
+  // and one added meanwhile is looked at by the next write.
+  private purge(own: string): number {
+    let rows: Row[];
+    try {
+      rows = this.rows();
+    } catch (error) {
+      throw databaseError(error);
+    }
+    const gone = this.withdrawn(rows, own);
+    if (gone.size === 0) return 0;
     return this.transaction(() => {
-      const gone = this.withdrawn(this.rows());
       const remove = this.db.prepare('DELETE FROM episodes WHERE id=?');
       for (const id of gone) remove.run(id);
       return gone.size;
@@ -278,8 +294,9 @@ export class EpisodeStore {
   record(scope: Scope, input: unknown): EpisodeReceipt {
     const {principal, namespace} = scopeFrom(scope);
     const {key, episode} = checkEpisode(input);
+    // Before the refusal: a record that is refused is still a write that takes the withdrawn ones out.
+    if (this.purge(namespace) > 0) this.compact();
     refuseWithdrawn(this.main, namespace, key, episode);
-    if (this.purge() > 0) this.compact();
     const hash = sha(episode);
     return this.transaction(() => {
       const existing = this.db.prepare('SELECT id, payload_hash, payload FROM episodes WHERE principal=? AND namespace=? AND request_key=?')
@@ -302,7 +319,8 @@ export class EpisodeStore {
 
   private views(where: string, ...params: string[]): EpisodeView[] {
     const rows = this.rows(where, ...params);
-    const gone = this.withdrawn(rows);
+    // The first parameters of every read are the principal and the namespace.
+    const gone = this.withdrawn(rows, params[1]);
     return rows.filter(row => !gone.has(row.id)).map(row => {
       const episode = JSON.parse(row.payload) as Episode;
       return {episode_id: row.id, intent: episode.intent, reporter: episode.reporter, observed: episode.observed,
@@ -330,13 +348,14 @@ export class EpisodeStore {
     const wanted = bounded(id, MAX_NAME_BYTES);
     const deleted = this.transaction(() => Number(this.db.prepare('DELETE FROM episodes WHERE id=? AND principal=? AND namespace=?')
       .run(wanted, principal, namespace).changes));
-    if (deleted === 0) throw new CortexError('NOT_FOUND');
+    let purged = 0;
     try {
-      this.purge();
+      purged = this.purge(namespace);
     } catch (error) {
       if (!(error instanceof CortexError && error.detail?.startsWith('WITHDRAWAL_'))) throw error;
     }
-    this.compact();
+    if (deleted + purged > 0) this.compact();
+    if (deleted === 0) throw new CortexError('NOT_FOUND');
   }
 }
 

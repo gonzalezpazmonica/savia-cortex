@@ -250,9 +250,19 @@ export class Store {
   // SC-026: of what another file keeps in this namespace, what may no longer be shown: the notes among `ids` that were
   // withdrawn, or derived from one that was, and the texts that hold a withdrawn text whole. A corrected note that was
   // not withdrawn is neither. Reads only; without the key that made the marks it fails, as a write would.
-  withdrawnAmong(namespace: string, ids: string[], texts: string[]): {notes: Set<string>; texts: Set<string>} {
+  // `quiet` is for a namespace other than the one of the command: its ids are not said in a warning.
+  withdrawnAmong(namespace: string, ids: string[], texts: string[],
+      {quiet = false} = {}): {notes: Set<string>; texts: Set<string>} {
     this.ledger.marks = undefined;
-    const gone = new Set([...this.hidden(namespace).gone(), ...this.hiddenByLedger(namespace)]);
+    const {warnedByLedger} = this.ledger;
+    if (quiet) this.ledger.warnedByLedger = true;
+    let hidden: Set<string>;
+    try {
+      hidden = this.hiddenByLedger(namespace);
+    } finally {
+      if (quiet) this.ledger.warnedByLedger = warnedByLedger;
+    }
+    const gone = new Set([...this.hidden(namespace).gone(), ...hidden]);
     const version = this.db.prepare('SELECT version FROM records WHERE namespace=? AND id=?');
     const withdrawn = (id: string) => gone.has(id) ||
       (version.get(namespace, id)?.version === 2 && !this.isReplaced(namespace, id));

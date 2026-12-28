@@ -33,7 +33,7 @@ Without `evidence` the episode is kept as `told`: the account of who reports it.
 - **Keys, passwords, tokens.** Nothing here recognises a secret.
 - **Data about people.** No names, addresses or anything about someone's health or private life. `reporter` can be a role, such as `assistant` or `operator`.
 
-If you withdraw a note, name it in `notes` when you record: then the episode goes with it for certain. Recognising its text alone [has limits](../contracts/episodes-v0.md#what-is-not-recognised).
+If you withdraw a note, name it in `notes` when you record: then the episode goes with it for certain. Also a short withdrawn note is found glued by punctuation inside a file name or a run id, and that episode is refused or hidden. Recognising its text alone [has limits](../contracts/episodes-v0.md#what-is-not-recognised).
 
 ## Forgetting, copies and deleting the file
 

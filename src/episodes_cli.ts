@@ -38,8 +38,8 @@ async function run(verb: typeof VERBS[number], scopePath: string, database: stri
   // Read-only: this command writes nothing but the episode file.
   const main = new Store(database, true);
   try {
-    // A refused episode creates no file.
-    if (checked) refuseWithdrawn(main, scope.namespace, checked.key, checked.episode);
+    // A refused episode creates no file. With a file there, the store refuses it after taking out the withdrawn ones.
+    if (checked && !existsSync(file)) refuseWithdrawn(main, scope.namespace, checked.key, checked.episode);
     const episodes = new EpisodeStore(file, {mainPath: database, main, create: verb === 'record'});
     try {
       if (verb === 'record') return episodes.record(scope, input);

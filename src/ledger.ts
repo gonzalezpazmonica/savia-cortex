@@ -602,19 +602,19 @@ function matcher(ledger: Ledger, namespace: string): (text: string) => string[] 
   };
 }
 
-// Whether a phrase holds a withdrawn text whole, between any two of its words and whatever punctuation touches them. A
-// mark recognises only a whole text, so every stretch of the phrase is asked for: only for short phrases.
+// Whether a phrase holds a withdrawn text whole: between any two places of it that are not inside a word, so also
+// glued to another by punctuation (`logs/text`, `text.log`). Letters, digits and accents make a word. A mark recognises
+// only a whole text, so every stretch of the phrase is asked for: only for short phrases.
 export function repeatsWithdrawn(ledger: Ledger, namespace: string, phrase: string): boolean {
   const matches = matcher(ledger, namespace);
-  const words = phrase.split(/\s+/u).filter(Boolean);
-  // `«word».` may start at `«word».` or `word».`, and end in any of its marks.
-  const starts = words.map(word => { const cut = /^[^\p{L}\p{N}]*/u.exec(word)![0].length; return [...Array(cut + 1).keys()].map(i => word.slice(i)); });
-  const ends = words.map(word => { const cut = /[^\p{L}\p{N}]*$/u.exec(word)![0].length; return [...Array(cut + 1).keys()].map(i => word.length - i); });
-  return words.some((_, i) => words.slice(i).some((last, length) => starts[i].some(start => ends[i + length].some(end => {
-    const cut = last.length - end;
-    const stretch = [start, ...words.slice(i + 1, i + length + 1)].join(' ');
-    return cut < stretch.length && matches(stretch.slice(0, stretch.length - cut)).length > 0;
-  }))));
+  const chars = [...phrase];
+  const inWord = chars.map(char => /[\p{L}\p{N}\p{M}]/u.test(char));
+  const space = chars.map(char => /\s/u.test(char));
+  const cuts = [...Array(chars.length + 1).keys()].filter(at => !(inWord[at - 1] && inWord[at]));
+  // A stretch neither starts nor ends in white space: the mark would be that of the stretch without it.
+  const starts = cuts.filter(at => at < chars.length && !space[at]);
+  const ends = cuts.filter(at => at > 0 && !space[at - 1]);
+  return starts.some(start => ends.some(end => end > start && matches(chars.slice(start, end).join('')).length > 0));
 }
 
 // SC-014 rule 6: the check was skipped by name. What there is to record about it, and the operator is told.
