@@ -3,6 +3,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import * as claims from './claims.ts';
+import * as dependencies from './dependencies.ts';
 import { CortexError, databaseError } from './errors.ts';
 import * as fts from './fts.ts';
 import * as history from './history.ts';
@@ -94,6 +95,7 @@ export const TABLES = [
       ) STRICT;
   `,
   claims.SCHEMA,
+  dependencies.SCHEMA,
 ];
 
 const VALID_STATE = `((NEW.version=1 AND NEW.text IS NOT NULL AND NEW.withdrawn_at IS NULL) OR
@@ -119,13 +121,15 @@ export const GUARDS = [
       BEGIN SELECT RAISE(ABORT, 'impossible state of a note'); END;
   `,
   ...history.GUARDS,
+  ...dependencies.GUARDS,
 ];
 
 // SC-006 A3: the number a database carries (`user_version`). It goes up when an older program must not open the
 // database any more; a table that an older program can ignore does not need it. 0 is a database without a number.
 // 1 was the first number; 2 is annex A4, whose notes an older program would copy without their fields; 3 is SC-008 annex
-// A5: an older program would withdraw a replaced note without saying so, and copy no reason and no link.
-export const SCHEMA_VERSION = 3;
+// A5: an older program would withdraw a replaced note without saying so, and copy no reason and no link; 4 is SC-007
+// annex A7: an older program would give as current a note whose condition is not met.
+export const SCHEMA_VERSION = 4;
 const SQLITE_READONLY = 8;
 
 // Refuses a database of a later version, and answers whether this one still lacks the current number.
@@ -140,7 +144,8 @@ export function checkVersion(db: DatabaseSync): boolean {
 
 export function createTables(db: DatabaseSync) {
   try {
-    if (checkVersion(db)) bringUpToDate(db);
+    // The number alone does not say that this program wrote it: another line of work may have used the same one.
+    if (checkVersion(db) || !dependencies.ready(db)) bringUpToDate(db);
     else db.exec([...TABLES, ...GUARDS].join('\n'));
   } catch (error) {
     throw databaseError(error);
@@ -154,7 +159,9 @@ function bringUpToDate(db: DatabaseSync) {
   db.exec('BEGIN IMMEDIATE');
   try {
     checkVersion(db);
+    const before = dependencies.ready(db);
     for (const table of TABLES) db.exec(table);
+    if (!before) db.exec(claims.FORGET_OLD_STATEMENTS);
     const held = new Set(db.prepare("SELECT name FROM pragma_table_info('records')").all().map(row => row.name));
     for (const [name, type] of FIELD_COLUMNS) if (!held.has(name)) db.exec(`ALTER TABLE records ADD COLUMN ${name} ${type}`);
     for (const guard of GUARDS) db.exec(guard);

@@ -10,7 +10,7 @@ import { isExpired, loadIdentity } from './identity.ts';
 import { ledgerPaths, matching, openLedger } from './ledger.ts';
 import { markOf, readKeyring } from './marks.ts';
 import { visible } from './proposal_view.ts';
-import { currentNotes } from './reads.ts';
+import { keptNotes } from './reads.ts';
 import { bounded, type Dict, object, type Scope } from './schema.ts';
 import { BUSY_TIMEOUT_MS, loose, MAX_BUNDLE_BYTES, Store } from './store.ts';
 
@@ -149,7 +149,8 @@ function checkQuotes(database: string, store: Store, namespace: string, statemen
   try {
     db.exec(`PRAGMA busy_timeout=${BUSY_TIMEOUT_MS}`);
     db.exec('BEGIN');
-    const current = currentNotes(db, namespace, named);
+    // A note whose condition is not met is kept, and a sentence that quotes it has to say so as with any other.
+    const current = keptNotes(db, namespace, named);
     const held: string[] = [], ids: string[] = [], unsaid: string[] = [];
     for (const row of db.prepare(`SELECT id, text, ${current.sql} AS current FROM records
       WHERE namespace=? AND version=1 AND text IS NOT NULL ORDER BY rowid`).iterate(...current.bind, namespace)) {
@@ -248,6 +249,12 @@ const STATES = {
   current: 'los grupos que la apoyan llegan a los que hacen falta',
   stale: 'los grupos que la apoyan no llegan a los que hacen falta',
   abstain: 'ningún grupo la apoya',
+  condition_not_met: 'guardada, pero su condición no se cumple',
+};
+// Why a condition is not met.
+export const MISSING = {
+  withdrawn: 'se retiró', replaced: 'se corrigió', condition_not_met: 'no está vigente',
+  not_accredited: 'la cadena es demasiado larga para darla por cumplida',
 };
 const DENIED = 'denegada: hay una retirada sin terminar de recalcular';
 const sentence = (statement: string | null) => statement === null ? '  (la frase no se muestra)' : data(statement);
@@ -259,6 +266,7 @@ function describeClaim(claim: Explanation): string {
     '  origen y grupo:', data(ref.source_ref), data(ref.group)]))];
   return [HEADER, `Afirmación ${shown(claim.claim_id)}`, sentence(claim.statement),
     `Estado: ${claim.state}, ${STATES[claim.state]}.`,
+    ...(claim.conditions_not_met ?? []).map(({condition_id, reason}) => `- falta ${shown(condition_id)}: ${MISSING[reason]}`),
     `Grupos que la apoyan: ${claim.support_groups} de ${claim.threshold}. Faltan: ${claim.missing_groups}.`,
     ...sources('Apoyos (el grupo «unknown» no suma):', claim.support),
     ...sources('En contra (no cambia el estado):', claim.contradiction),
@@ -277,7 +285,7 @@ function describeList(page: {total: number; next_cursor: string | null; claims: 
 }
 
 // JSON.stringify leaves direction and invisible characters as they are; escaped, the value parses the same.
-function safeJson(value: unknown): string {
+export function safeJson(value: unknown): string {
   return JSON.stringify(value).replace(/[\u007f-\u009f\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/gu,
     found => [...Array(found.length).keys()].map(i => '\\u' + found.charCodeAt(i).toString(16).padStart(4, '0')).join(''));
 }

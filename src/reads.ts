@@ -4,6 +4,7 @@
 // The lookup of `get` is still in src/store.ts: tests/mcp_get.test.ts reads it there. Its reply is `shown`.
 import type { DatabaseSync } from 'node:sqlite';
 import * as claims from './claims.ts';
+import { NONE_DECLARED } from './dependencies.ts';
 import { CortexError } from './errors.ts';
 import * as explanation from './explain.ts';
 import * as fts from './fts.ts';
@@ -42,11 +43,30 @@ export function redact<Row extends Pick<RecordRow, 'version' | 'text' | 'withdra
 }
 
 // Which note is current, the one rule of every read here: neither retired nor replaced by a correction, not
-// derived from one that is, nor named by a ledger newer than the database. As a SQL condition over a
-// `records` row; `bind` gives its parameters. A text that was replaced is history, never current.
-export function currentNotes(db: DatabaseSync, namespace: string, named: ReadonlySet<string>) {
+// derived from one that is, nor named by a ledger newer than the database, nor resting on a condition that is not met
+// (SC-007 annex A7). As a SQL condition over a `records` row; `bind` gives its parameters. A text that was replaced is
+// history, never current.
+export function currentNotes(db: DatabaseSync, namespace: string, named: ReadonlySet<string>,
+  {lapsed}: Pick<Conditions, 'lapsed'> = claims.conditions(db, namespace, named)) {
+  const kept = keptNotes(db, namespace, named);
+  if (lapsed.size === 0) return kept;
+  return {sql: `(${kept.sql} AND id NOT IN (SELECT value FROM json_each(?)))`, bind: [...kept.bind, JSON.stringify([...lapsed.keys()])]};
+}
+
+// The same without the last part: the notes that have not left, in force or not. For whoever looks for a text that is
+// still kept, never to give one as current.
+export function keptNotes(db: DatabaseSync, namespace: string, named: ReadonlySet<string>) {
   const rule = claims.hiddenRow(db, named);
   return {sql: `(version=1 AND text IS NOT NULL AND NOT ${rule.sql})`, bind: rule.bind(namespace)};
+}
+
+type Conditions = ReturnType<typeof claims.conditions>;
+
+// What a read looks at in more than one query comes from one snapshot, its own or that of whoever called it.
+function inSnapshot<T>(db: DatabaseSync, read: () => T): T {
+  if (db.isTransaction) return read();
+  db.exec('BEGIN');
+  try { return read(); } finally { db.exec('COMMIT'); }
 }
 
 // The reply of `get`. The MCP server publishes a closed schema of it, and its consumers count on these very fields
@@ -57,7 +77,11 @@ export function shown(row: Omit<RecordRow, 'kind' | 'project' | 'entered_via' | 
     recorded_at: record.recorded_at, text: record.text, withdrawn_at: record.withdrawn_at};
 }
 
-function search({db, namespace, hiddenByLedger}: ReadContext, data: Dict, budget?: Budget) {
+function search(context: ReadContext, data: Dict, budget?: Budget) {
+  return inSnapshot(context.db, () => searchInSnapshot(context, data, budget));
+}
+
+function searchInSnapshot({db, namespace, hiddenByLedger}: ReadContext, data: Dict, budget?: Budget) {
   const query = bounded(data.query, 1024);
   const limit = integer(data.limit, 1, 50);
   const filter = labelFilter(db, labelsFrom(data));
@@ -175,11 +199,14 @@ function findInSnapshot(context: ReadContext, words: {searched: string[]; ignore
   const matched = relevance.matches(db, table, words.searched, inTime);
   inTime();
   // SC-014 rule 8: the index of a database older than its ledger still holds what was withdrawn. It is
-  // taken out before the floor, so that it does not count for its document either.
+  // taken out before the floor, so that it does not count for its document either. So are the notes whose condition is
+  // not met (SC-007 annex A7), which the index always holds.
   const named = hiddenByLedger();
-  if (named.size > 0) {
+  const conditions = claims.conditions(db, namespace, named);
+  const away = [...named, ...conditions.lapsed.keys()];
+  if (away.length > 0) {
     for (const row of db.prepare(`SELECT rowid AS key FROM records WHERE namespace=?
-      AND id IN (SELECT value FROM json_each(?))`).all(namespace, JSON.stringify([...named]))) {
+      AND id IN (SELECT value FROM json_each(?))`).all(namespace, JSON.stringify(away))) {
       matched.delete(Number(row.key));
     }
     inTime();
@@ -200,7 +227,7 @@ function findInSnapshot(context: ReadContext, words: {searched: string[]; ignore
   inTime();
   if (relevant.size === 0) return answer([]);
   // What the ledger names was taken out of `matched` above.
-  const current = currentNotes(db, namespace, new Set());
+  const current = currentNotes(db, namespace, new Set(), conditions);
   const {titleWeight, bodyWeight} = relevance.RULES;
   const ranked = db.prepare(`
     WITH matched AS MATERIALIZED (
@@ -232,21 +259,26 @@ type Current = ReturnType<typeof currentNotes>;
 // SC-008 annex A5: of a note in force, which ones it replaced and how many old versions are left of it; of one that is
 // not, whether it was replaced or withdrawn, why, by which door, when, what replaced it and which note is in force at the
 // end of that, or null when none is. Never a text.
-function getStep(context: ReadContext, current: Current, asked: string[], take: Take, step: number) {
+// One that is kept and whose condition is not met has its text, under a status of its own that says what is missing.
+function getStep(context: ReadContext, current: Current, {lapsed}: Conditions, asked: string[], take: Take, step: number) {
   const {db, namespace} = context;
-  const note = db.prepare(`SELECT ${noteColumns(db)}, text FROM records WHERE namespace=? AND id=? AND ${current.sql}`);
+  const named = context.hiddenByLedger();
+  const kept = keptNotes(db, namespace, named);
+  const note = db.prepare(`SELECT ${noteColumns(db)}, text FROM records WHERE namespace=? AND id=? AND ${kept.sql}`);
   // Asked by (namespace, id): a note of another namespace and one that does not exist are the same answer.
   const held = db.prepare('SELECT id, version, withdrawn_at FROM records WHERE namespace=? AND id=?');
   type Held = Pick<RecordRow, 'id' | 'version' | 'withdrawn_at'>;
   const served = db.prepare(`SELECT 1 FROM records WHERE namespace=? AND id=? AND ${current.sql}`);
-  const left = history.departures(db, namespace, context.gone(), context.hiddenByLedger());
+  const left = history.departures(db, namespace, context.gone(), named);
   return asked.map(id => {
-    const row = note.get(namespace, id, ...current.bind);
+    const row = note.get(namespace, id, ...kept.bind);
     if (row) {
+      const fallen = lapsed.get(id);
       const {record_id, ...fields} = row;
       const before = history.replacedBy(db, namespace, [id]);
-      return take(step, {record_id, status: 'current', ...fields, replaces: history.replacedDirectly(db, namespace, id),
-        earlier_versions: before.filter(old => left(held.get(namespace, old) as Held).at(-1)?.how === 'replaced').length});
+      return take(step, {record_id, status: fallen ? 'condition_not_met' : 'current', ...fields, replaces: history.replacedDirectly(db, namespace, id),
+        earlier_versions: before.filter(old => left(held.get(namespace, old) as Held).at(-1)?.how === 'replaced').length,
+        ...(fallen && {conditions_not_met: explanation.missing(context, named, fallen)})});
     }
     const gone = held.get(namespace, id) as Held | undefined;
     if (!gone) return take(step, {record_id: id, status: 'not_found'});
@@ -309,12 +341,13 @@ function batch(context: ReadContext, data: Dict) {
     // Read once, so that every step leaves out the same notes.
     const named = context.hiddenByLedger();
     const snapshot: ReadContext = {...context, hiddenByLedger: () => named};
-    const current = currentNotes(db, namespace, named);
+    const conditions = claims.conditions(db, namespace, named);
+    const current = currentNotes(db, namespace, named, conditions);
     return {schema_version: 1, steps: steps.map((step, index) => atStep(index, () => {
       switch (step.op) {
         case 'get':
           take(index, {op: step.op, records: []});
-          return {op: step.op, records: getStep(snapshot, current, step.record_ids, take, index)};
+          return {op: step.op, records: getStep(snapshot, current, conditions, step.record_ids, take, index)};
         case 'list':
           return listStep(snapshot, current, step, take, index);
         case 'search': {
@@ -339,6 +372,8 @@ function batch(context: ReadContext, data: Dict) {
 
 // The one read that gives a replaced text: the versions of a note, from the oldest to the one in force. At most
 // HISTORY_PAGE at a time, so that any page fits in the 8 MiB of a reply; `next` is the `skip` of the next one, null at the end.
+// The last version of a note whose condition is not met says so instead of `current`, and has its text.
+export type ShownVersion = Omit<history.Version, 'state'> & {state: history.Version['state'] | 'condition_not_met'};
 export const HISTORY_PAGE = 20;
 function versions(context: ReadContext, data: Dict) {
   const {db, namespace} = context;
@@ -348,15 +383,57 @@ function versions(context: ReadContext, data: Dict) {
   db.exec('BEGIN');
   try {
     const named = context.hiddenByLedger();
-    const current = currentNotes(db, namespace, named);
-    const live = db.prepare(`SELECT text FROM records WHERE namespace=? AND id=? AND ${current.sql}`);
+    const kept = keptNotes(db, namespace, named);
+    const live = db.prepare(`SELECT text FROM records WHERE namespace=? AND id=? AND ${kept.sql}`);
+    const {lapsed} = claims.conditions(db, namespace, named);
     const {total, versions, withheld} = history.versions(db, namespace, id, [skip, skip + HISTORY_PAGE], context.gone(), named,
-      fieldColumns(db).all, name => (live.get(namespace, name, ...current.bind)?.text ?? null) as string | null);
+      fieldColumns(db).all, name => (live.get(namespace, name, ...kept.bind)?.text ?? null) as string | null);
     context.warnWithheld(withheld);
-    return {total, versions, next: skip + HISTORY_PAGE < total ? skip + HISTORY_PAGE : null};
+    // The last version is not called current while what it rests on is not met.
+    const said = versions.map((version): ShownVersion => version.state === 'current' && lapsed.has(version.record_id) ?
+      {...version, state: 'condition_not_met' as const} : version);
+    return {total, versions: said, next: skip + HISTORY_PAGE < total ? skip + HISTORY_PAGE : null};
   } finally {
     db.exec('COMMIT');
   }
+}
+
+// SC-007 annex A7: what a note or a claim rests on and what rests on it, by its identifier, also when it left: then only
+// what rests on it. Nothing of what left is on either side but the identifier of a condition. Never a text.
+function depends(context: ReadContext, data: Dict) {
+  const {db, namespace} = context;
+  if (Object.keys(data).some(key => key !== 'namespace' && key !== 'id')) throw new CortexError('INVALID_INPUT');
+  const id = bounded(data.id, 128);
+  return inSnapshot(db, () => {
+    const named = context.hiddenByLedger();
+    const judged = claims.conditions(db, namespace, named);
+    const kept = keptNotes(db, namespace, named);
+    const here = db.prepare(`SELECT 1 FROM records WHERE namespace=? AND id=? AND ${kept.sql}`);
+    const inForce = (name: string) => here.get(namespace, name, ...kept.bind) !== undefined;
+    const how = explanation.departure(context, named);
+    // The note at the end of the corrections of one that was replaced, if it has not left too.
+    const last = (name: string) => {
+      const end = history.lastOf(db, namespace, name);
+      return end !== name && inForce(end) ? end : null;
+    };
+    const note = db.prepare('SELECT 1 FROM records WHERE namespace=? AND id=?').get(namespace, id) !== undefined;
+    // Asked by (namespace, id): one of another namespace and one that does not exist are the same answer.
+    if (!note && !(claims.hasClaims(db) && claims.claimRow(db, namespace, id))) throw new CortexError('NOT_FOUND');
+    const left = note && !inForce(id);
+    const status = left ? how(id) : judged.lapsed.has(id) ? 'condition_not_met' : 'conditions_met';
+    const conditions = judged.links.filter(link => link.dependent_id === id).map(link => {
+      const reason = judged.reason(link);
+      return {condition_id: link.condition_id, kind: judged.claims.has(link.condition_id) ? 'claim' : 'note', version: link.condition_version,
+        group: link.group_id, recorded_at: link.recorded_at,
+        reason: reason === null ? null : explanation.missing(context, named, [{...link, reason}])[0].reason,
+        current: reason === 'left' ? last(link.condition_id) : null};
+    });
+    const dependents = judged.links.filter(link => link.condition_id === id).map(link => ({id: link.dependent_id,
+      kind: judged.claims.has(link.dependent_id) ? 'claim' : 'note', group: link.group_id, met: !judged.lapsed.has(link.dependent_id)}));
+    return {id, kind: note ? 'note' : 'claim', status, current: left ? last(id) : null, conditions, dependents,
+      ...(judged.lapsed.has(id) && {conditions_not_met: explanation.missing(context, named, judged.lapsed.get(id)!)}),
+      ...(dependents.length === 0 && {detail: `${NONE_DECLARED}. Links do not travel in an exported copy`})};
+  });
 }
 
 // Each one gets the input as an object of this namespace, and the budget if the caller has one.
@@ -367,6 +444,7 @@ export const READS = {
   history: versions,
   claims: explanation.list,
   explain: explanation.explain,
+  depends,
 };
 
 type Reads = typeof READS;

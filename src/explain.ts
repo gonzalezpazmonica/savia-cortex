@@ -2,7 +2,9 @@
 // reply comes from one snapshot and writes nothing. No note text is given here, and nothing of a source that is
 // withdrawn, derived from a withdrawn one or named by a ledger newer than the database: no id, no origin, no count.
 import * as claims from './claims.ts';
+import type * as dependencies from './dependencies.ts';
 import { CortexError } from './errors.ts';
+import * as history from './history.ts';
 import { readCursor, writeCursor } from './read_batch.ts';
 import type { ReadContext } from './reads.ts';
 import { bounded, type Dict, integer, restoreMark } from './schema.ts';
@@ -13,13 +15,18 @@ export const MAX_PAGE = 50;
 export const UNKNOWN = 'unknown';
 
 export type SourceRef = {record_id: string; version: number; source_ref: string; observed_at: string; group: string};
+// Annex A7: a claim whose own condition is not met, whatever its sources say.
+export type State = claims.Evaluation['state'] | 'condition_not_met';
+// A condition that is not met, and why: the note left, what it rests on is not met (or the claim is not a conclusion
+// now), or the chain is too long to say. Never a text.
+export type Missing = {condition_id: string; group: string | null; reason: 'withdrawn' | 'replaced' | 'condition_not_met' | 'not_accredited'};
 export type Explanation = {claim_id: string; state: 'denied'} | {
-  claim_id: string; state: claims.Evaluation['state']; statement: string | null; threshold: number;
+  claim_id: string; state: State; statement: string | null; threshold: number;
   support_groups: number; missing_groups: number; support: SourceRef[]; contradiction: SourceRef[];
-  withdrawal_reasons: Array<{reason_record_id: string; recorded_at: string}>;
+  withdrawal_reasons: Array<{reason_record_id: string; recorded_at: string}>; conditions_not_met?: Missing[];
 };
 export type Entry = {claim_id: string; state: 'denied'} | {
-  claim_id: string; state: claims.Evaluation['state']; statement: string | null; threshold: number;
+  claim_id: string; state: State; statement: string | null; threshold: number;
   support_groups: number; has_contradiction: boolean;
 };
 
@@ -27,7 +34,24 @@ function closed(data: Dict, keys: string[]) {
   if (Object.keys(data).some(key => key !== 'namespace' && !keys.includes(key))) throw new CortexError('INVALID_INPUT');
 }
 
-type Seen = {named: Set<string>; hidden: Set<string>};
+// How a note that is not in force left.
+export function departure({db, namespace, gone}: ReadContext, named: ReadonlySet<string>) {
+  const left = history.departures(db, namespace, gone(), named);
+  const read = db.prepare('SELECT id, version, withdrawn_at FROM records WHERE namespace=? AND id=?');
+  return (id: string): 'withdrawn' | 'replaced' => {
+    const row = read.get(namespace, id) as {id: string; version: number; withdrawn_at: string | null} | undefined;
+    return (row && left(row).at(-1)?.how) ?? 'withdrawn';
+  };
+}
+
+export function missing(context: ReadContext, named: ReadonlySet<string>, fallen: dependencies.Fallen[]): Missing[] {
+  const how = departure(context, named);
+  return fallen.map(({condition_id, group_id, reason}) => ({condition_id, group: group_id,
+    reason: reason === 'left' ? how(condition_id) : reason === 'not_met' ? 'condition_not_met' : reason}));
+}
+
+// `hidden` are the notes that left, and `away` those and the ones whose condition is not met.
+type Seen = {named: Set<string>; hidden: Set<string>; away: Set<string>; lapsed: dependencies.Judged['lapsed']};
 
 // One transaction, with the ids that no reply may give read once inside it.
 function snapshot<T>(context: ReadContext, apply: (seen: Seen) => T): T {
@@ -36,24 +60,17 @@ function snapshot<T>(context: ReadContext, apply: (seen: Seen) => T): T {
   try {
     const named = context.hiddenByLedger();
     const derived = claims.hasClaims(db) ? claims.derivedFromWithdrawn(db, namespace) : [];
-    return apply({named, hidden: new Set([...derived, ...named])});
+    const {lapsed} = claims.conditions(db, namespace, named);
+    return apply({named, hidden: new Set([...derived, ...named]), away: new Set([...derived, ...named, ...lapsed.keys()]), lapsed});
   } finally {
     db.exec('COMMIT');
   }
 }
 
 // What a claim that has been recomputed rests on now.
-function facts({db, namespace}: ReadContext, {hidden}: Seen, row: claims.ClaimRow) {
-  const refs = claims.refsOf(db, namespace, row.id, hidden);
-  const {state, groups} = claims.evaluate(refs, row.threshold);
-  const valid = refs.filter(ref => !claims.cut(refs, ref));
-  const version = db.prepare('SELECT version FROM records WHERE namespace=? AND id=?');
-  // The sentence is withheld when its text is that of a source that left, and when the claim lost a source and no
-  // longer stands. It is never called a conclusion: the state goes with it.
-  const taken = claims.statementSources(db, namespace, row.id)
-    .some(id => hidden.has(id) || version.get(namespace, id)?.version !== 1);
-  const lost = valid.length < refs.length && state !== 'current';
-  return {state, groups, refs, valid, statement: taken || lost ? null : row.statement};
+function facts({db, namespace}: ReadContext, {away, lapsed}: Seen, row: claims.ClaimRow) {
+  const found = claims.facts(db, namespace, away, row);
+  return lapsed.has(row.id) ? {...found, state: 'condition_not_met' as const, statement: null} : found;
 }
 
 export function list(context: ReadContext, data: Dict): {total: number; next_cursor: string | null; claims: Entry[]} {
@@ -63,7 +80,7 @@ export function list(context: ReadContext, data: Dict): {total: number; next_cur
   const limit = data.limit === undefined ? PAGE : integer(data.limit, 1, MAX_PAGE);
   return snapshot(context, seen => {
     // A note that is not current is used by nothing, whether it left, never was or is of another namespace.
-    const current = record === undefined || (!seen.hidden.has(record) &&
+    const current = record === undefined || (!seen.away.has(record) &&
       db.prepare('SELECT version FROM records WHERE namespace=? AND id=?').get(namespace, record)?.version === 1);
     const listing = {namespace, kind: 'claims', source_ref: record, mark: restoreMark(db) ?? ''};
     const anchor = data.cursor === undefined ? undefined : readCursor(listing, bounded(data.cursor, 1024));
@@ -113,6 +130,7 @@ export function explain(context: ReadContext, data: Dict): Explanation {
       support_groups: groups.length, missing_groups: Math.max(0, row.threshold - groups.length),
       support: sources('support'), contradiction: sources('contradiction'),
       withdrawal_reasons: view.withdrawal_reasons.filter(reason => !seen.hidden.has(reason.reason_record_id)),
+      ...(seen.lapsed.has(id) && {conditions_not_met: missing(context, seen.named, seen.lapsed.get(id)!)}),
     };
   });
 }

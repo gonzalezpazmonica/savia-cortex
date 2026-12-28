@@ -1,6 +1,6 @@
 # `cortex read`, version 1
 
-**Status:** PROPOSED with [SC-010 annex A2](../specs/SC-010-A2-batch-read.md); `kind`, `project`, `entered_via` and `principal` with [SC-006 annex A4](../specs/SC-006-A4-record-fields.md); why a note left and what replaced it with [SC-008 annex A5](../specs/SC-008-A5-replacement-history.md). Implementation: `src/read_batch.ts`, `src/reads.ts`.
+**Status:** PROPOSED with [SC-010 annex A2](../specs/SC-010-A2-batch-read.md); `kind`, `project`, `entered_via` and `principal` with [SC-006 annex A4](../specs/SC-006-A4-record-fields.md); why a note left and what replaced it with [SC-008 annex A5](../specs/SC-008-A5-replacement-history.md); `condition_not_met` with [SC-007 annex A7](../specs/SC-007-A7-logical-dependencies.md). Implementation: `src/read_batch.ts`, `src/reads.ts`.
 
 ```
 cortex read <scope.json> <database> < request.json
@@ -37,6 +37,7 @@ Objects are closed: an unknown key is `INVALID_INPUT`. Identity and namespace co
 A record of `get` is one of:
 
 - `{"record_id", "status": "current", "version", "source_ref", "observed_at", "recorded_at", "kind", "project", "entered_via", "principal", "text", "replaces", "earlier_versions"}`
+- the same fields with `"status": "condition_not_met"` and `"conditions_not_met"`: the note is kept as it was, with its text, and is not in force, because something it was declared to rest on is not met
 - `{"record_id", "status": "replaced", "reason_code", "via", "at", "replaced_by", "current"}`: another note took its place, and its text is kept as history
 - `{"record_id", "status": "withdrawn", …}`, with the same fields: its text is gone. `replaced_by` is not `null` if it had been replaced before
 - `{"record_id", "status": "not_found"}`: no such note here. A note of another namespace and one that does not exist are answered alike.
@@ -47,12 +48,13 @@ A record of `list` has the fields of a current one without `status`, and `text` 
 - `entered_via`: `form` (a yes in the form), `terminal` (a yes in the terminal), `direct` (written without Cortex asking anyone) or `unknown` (saved before these fields, restored from a copy that does not say it, or not declared). It is what the program that saved it declared; it does not prove that a person was there.
 - `principal`: the identity of the scope file it was saved with, or `null` when unknown.
 - `replaces`: the notes this one replaced itself. `earlier_versions`: how many old versions are left behind it, those before them included and the withdrawn ones not.
+- `conditions_not_met`: one `{"condition_id", "group", "reason"}` for each condition that fails. `reason` is `withdrawn`, `replaced` (it was corrected: the note has to be linked with the new version), `condition_not_met` (a note that is not in force for the same cause, or a claim that is not a conclusion now) or `not_accredited` (the chain is longer than 16 links). It never carries a text.
 - `reason_code`: `wrong`, `outdated`, `duplicate`, `private` or `other`; `null` when it is not stated. `via`: the door, with the values of `entered_via`. `at`: when it left, or `null`.
 - `replaced_by`: the next note. `current`: the one in force at the end of the replacements, or `null` when there is none.
 
 ## Current notes and history
 
-Every step gives current notes only. A note that was retired, replaced by a correction, derived from a retired one or named by a ledger newer than the database is not current: no step gives its text. An old text is given only by the `history` read of `src/reads.ts`, 20 versions a page; from the command line, by `cortex proposals history … <record_id> --with-text`. Version 1 has no step for it.
+`search`, `find` and `list` give current notes only, and `total` counts only those. A note that was retired, replaced by a correction, derived from a retired one or named by a ledger newer than the database is not current: no step gives its text. Nor is a note current while a condition it rests on is not met: `search`, `find` and `list` leave it out before ordering and cutting, and only `get`, asked by its identifier, gives its text, under its own status. It is current again, unchanged, once the condition is met. An old text is given only by the `history` read of `src/reads.ts`, 20 versions a page; from the command line, by `cortex proposals history … <record_id> --with-text`. Version 1 has no step for it.
 
 With a database older than its ledger the reply leaves those notes out and the warning `WITHDRAWN_BY_LEDGER` goes to stderr, as with the other commands.
 

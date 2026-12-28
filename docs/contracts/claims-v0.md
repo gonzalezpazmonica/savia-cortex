@@ -1,6 +1,6 @@
 # `cortex claims`, version 0
 
-**Status:** PROPOSED with [SC-007 annex A6](../specs/SC-007-A6-claim-reading.md). Implementation: `src/claims_cli.ts`, `src/explain.ts`.
+**Status:** PROPOSED with [SC-007 annex A6](../specs/SC-007-A6-claim-reading.md); conditions and the erased sentence with [SC-007 annex A7](../specs/SC-007-A7-logical-dependencies.md). Implementation: `src/claims_cli.ts`, `src/explain.ts`.
 
 A claim is a sentence with the notes that support it and those that speak against it. Entering one is a command of the person, as `observe` is. No MCP tool does it. Cortex never says that a claim holds true: it says what supports it.
 
@@ -27,7 +27,7 @@ It is the operation `claim_add` of [SC-007 annex A1](../specs/SC-007-A1-source-w
 The object is closed, also each source: an unknown key is `INVALID_INPUT`, and so is a group named `unknown`. Besides the errors of `claim_add` (`NOT_FOUND`, `ALREADY_REVOKED`, `CONFLICT` for a key used with other content, `LIMIT_EXCEEDED`), the command stops, writing nothing:
 
 - `WITHDRAWN_BEFORE`: the sentence holds a text that was withdrawn, as a whole or between any two of its words, or the text of a note that is hidden and not yet erased. No record is named.
-- `INVALID_INPUT` with `STATEMENT_QUOTES_NOTE` and `record_ids`: the sentence holds, as words, the text of a current note of the namespace that is not in `statement_from`, whether or not it is a source of the claim. Capitals, accents, spacing and the punctuation that starts or ends the note do not matter.
+- `INVALID_INPUT` with `STATEMENT_QUOTES_NOTE` and `record_ids`: the sentence holds, as words, the text of a note of the namespace, in force or waiting for a condition, that is not in `statement_from`, whether or not it is a source of the claim. Capitals, accents, spacing and the punctuation that starts or ends the note do not matter.
 - `INVALID_INPUT` with `STATEMENT_QUOTES_REPLACED_NOTE` and `record_ids`: the sentence holds a text that a correction replaced, and no current note that it quotes says it too. Rewrite it: a replaced note in `statement_from` would withhold the sentence from the start.
 
 These checks are made before the operation, so repeating an `add` that was stored can be refused if such a note has been saved or withdrawn since. Nothing is written either way.
@@ -61,9 +61,12 @@ They are the reads `claims` and `explain` of the store (`src/reads.ts`), each fr
 
 With a database older than its withdrawal ledger, every command also writes to stderr the warning `WITHDRAWN_BY_LEDGER`, which names the withdrawn records (SC-014 rule 8). The reply on stdout names none of them.
 
-- `state` is `current` (the groups reach the threshold), `stale` (they do not), `abstain` (no group) or `denied`. A denied claim, whose withdrawal has not been recomputed, has only `claim_id` and `state`.
+- `state` is `current` (the groups reach the threshold), `stale` (they do not), `abstain` (no group), `condition_not_met` or `denied`. A denied claim, whose withdrawal has not been recomputed, has only `claim_id` and `state`.
+- `condition_not_met`: the claim was declared, with `cortex depends`, to rest on something that is not met now. `statement` is `null`, and `explain` adds `conditions_not_met`, with the entries of [`read-v1`](read-v1.md). The numbers still say what its sources give.
+- A source whose own condition is not met counts for nothing meanwhile and is not listed, as one that left; so does a source derived from it, and a sentence taken from it is `null`. All of it comes back with the condition.
 - A contradiction is listed apart and never changes the state.
 - `statement` is `null` when the sentence was taken from a source that left, and when the claim lost a source and is no longer `current`.
+- When a note named in `statement_from`, or with the very text of the sentence, is withdrawn, the sentence is erased from the database in the same transaction. A correction does not erase it.
 - A source that is withdrawn, derived from a withdrawn one, or named by a withdrawal ledger newer than the database is not there: no text, no identifier, no origin and no count.
 
 ## Example
@@ -96,5 +99,5 @@ Three notes support it and they are two groups: the copy adds nothing. If `n-b` 
 
 ## Limits
 
-- Claims are not in `export`, so `restore` does not bring them back.
+- Claims are not in `export`, so `restore` does not bring them back. Nor are the links of `cortex depends`.
 - With a database that has marks of withdrawn text and no `withdrawal.key`, `add` stops; it has no option to skip the check.

@@ -317,19 +317,29 @@ test('C4: a copy is not independent of its origin, whatever group it was given',
 
 test('C5: withdrawing says which notes are no longer current, and a repeat says the same', async t => {
   const w = world(t);
-  const [channel, form, second, already, else_, id] = [w.note(CHANNEL), w.note(FORM), w.note('segunda'), w.note('ya caída'), w.note('otra'), ''];
+  const [channel, form, second, already, other] = [w.note(CHANNEL), w.note(FORM), w.note('segunda'), w.note('ya caída'), w.note('otra')];
   await w.link(form, channel);
   await w.link(second, form);
   await w.link(already, channel);
-  await w.link(already, else_);
-  w.revoke(else_);
+  await w.link(already, other);
+  w.revoke(other);
   const input = {record_id: channel, expected_version: 1, reason: 'invented', idempotency_key: 'same'};
   const reply = w.run('revoke', input);
-  assert.deepEqual({...reply.rested_on_it, record_ids: reply.rested_on_it.record_ids.sort()},
+  assert.deepEqual({...reply.rested_on_it, record_ids: reply.rested_on_it.record_ids.toSorted()},
     {declared: 2, no_longer_current: 2, record_ids: [form, second].sort(), claim_ids: []});
   assert.deepEqual(w.run('revoke', input), reply);
   assert.doesNotMatch(JSON.stringify(reply), /impreso|Tilo|segunda|withdraw them|revoke/);
-  assert.equal(id, '');
+});
+
+test('C5: correcting a note that was not in force does not count its new version as one more that falls', async t => {
+  const w = world(t);
+  const [form, channel] = [w.note(FORM), w.note(CHANNEL)];
+  await w.link(form, channel);
+  w.revoke(channel);
+  const said = w.store.acceptProposal(scope, key(), {operation: 'correct', record_id: form, expected_version: 1, text: 'El impreso R-8',
+    change_reason: 'invented', provenance: {source_ref: 's', observed_at: '2026-12-21T10:00:00Z'}}, () => {}) as Dict;
+  assert.equal(inForce(w, said.record_id), false);
+  assert.deepEqual(said.rested_on_it.record_ids, []);
 });
 
 test('C5: without links it says that nobody declared one, not that nothing rested on it', t => {
@@ -404,6 +414,46 @@ test('C6: what was withdrawn is not in what depends says, nor is anything of ano
   assert.deepEqual([rested_on_it.declared, rested_on_it.record_ids], [1, [form]]);
   const after = JSON.stringify([await w.list(channel), await w.list(form), w.one(form)]);
   assert.ok(!after.includes('Tilo') && !after.includes('secreto'), after);
+});
+
+test('C6: in a database older than its ledger, what rests on a note that the ledger names is not current either', async t => {
+  const w = world(t);
+  const [form, channel, free] = [w.note(FORM), w.note(CHANNEL), w.note('El impreso R-9 no pide nada')];
+  await w.link(form, channel);
+  const path = join(w.dir, 'older.db');
+  copyFileSync(w.path, path);
+  w.revoke(channel);
+  copyFileSync(`${w.path}.withdrawn`, `${path}.withdrawn`);
+  const store = new Store(path, true);
+  t.after(() => store.close());
+  for (const op of ['search', 'find'] as const) {
+    assert.deepEqual((store.execute(scope, op, {query: 'impreso', limit: 9}) as Dict).hits.map((hit: Dict) => hit.record_id), [free], op);
+  }
+  assert.deepEqual((store.reader(scope).depends({id: form}) as Dict).conditions_not_met, [{condition_id: channel, group: null, reason: 'withdrawn'}]);
+  const {depends} = await import('../src/dependencies_cli.ts');
+  assert.throws(() => depends(path, scope, 'add', {dependent_id: free, condition_id: channel}), {code: 'ALREADY_REVOKED'});
+});
+
+test('C6: a sentence that quotes a note out of force is asked to say so, not told that it was withdrawn', async t => {
+  const w = world(t);
+  const [form, channel] = [w.note('el impreso R-7 va con tinta azul'), w.note(CHANNEL)];
+  await w.link(form, channel);
+  w.revoke(channel);
+  const file = join(w.dir, 'scope.json');
+  writeFileSync(file, JSON.stringify(scope));
+  const claims = (verb: string, rest: string[], input?: Dict) => spawnSync(process.execPath, [...NODE_FLAGS, 'src/cli.ts', 'claims', verb, file, w.path, ...rest],
+    {cwd: root, encoding: 'utf8', env: process.env, input: JSON.stringify(input ?? {})});
+  const input = {statement: 'Dicen que el impreso R-7 va con tinta azul', idempotency_key: 'q'};
+  const said = JSON.parse(claims('add', [], input).stderr);
+  assert.match(said.detail, /^STATEMENT_QUOTES_NOTE/);
+  assert.deepEqual(said.record_ids, [form]);
+  const id = w.claim({support: [{record_id: w.note('medida'), group: 'g'}]});
+  const other = w.note('otra condición');
+  await w.link(id, other);
+  w.revoke(other);
+  const text = claims('explain', [id]).stdout;
+  assert.match(text, /condition_not_met, guardada, pero su condición no se cumple/);
+  assert.ok(text.includes(`falta ${other}: se retiró`), text);
 });
 
 const UNIQUE = 'zarzamora irrepetible del turno inventado';
