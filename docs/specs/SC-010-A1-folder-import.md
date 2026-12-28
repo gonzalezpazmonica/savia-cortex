@@ -27,6 +27,7 @@ An empty memory is of no use, and writing the batch JSON by hand is not somethin
 - A withdrawn text can come back inside a new chunk (renamed and retitled at once, moved and changed, another note under the old name). When the withdrawn chunk is found nowhere as it was and something new enters, the summary warns before the yes; it does not stop it.
 - No warning at all: (a) the same note in `a.md` and `b.md`, "Riego" withdrawn and `b.md` retitled; (b) the withdrawn section stays and its text is also copied into another section; (c) the folder is renamed or `--name` changes, and the note is retitled or re-cut; (d) a withdrawn memory that was not imported, whose sentence is in a note under a title; (e) a section the import itself replaced, whose old wording returns under a new title.
 - A section moved into a held file leaves the memory until that file is named; it stays in the note.
+- A section moved out of a held file into one that is saved stays twice until that file is named: the old record is kept and the new one stored. Withdrawing only one leaves the other visible.
 - A retirement with a key of exactly the command's shape and that record's identifier counts as the import's, whoever typed it.
 - Every replaced section stays as a withdrawn record and counts against the backup limit.
 - Secret detection is a line-by-line heuristic. It can miss one and can flag ordinary text.

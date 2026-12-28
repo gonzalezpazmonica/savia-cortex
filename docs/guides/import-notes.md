@@ -72,6 +72,7 @@ The folder is known by its name. If you move it, it is still the same. Two folde
   - You had withdrawn a memory that did not come from an import (noted by you or your assistant), and a note holds the same sentence under a title: with the title it is another text.
   - An edit made the import replace a section, and later the old wording returns under a new title.
 - **A section moved into a file that is held** leaves the memory: it is retired where it was and not stored where it went, until you name the held file. It is still in your note.
+- **A section moved out of a held file** into one that is saved stays twice: the old memory is not retired and the new one is stored, with the header of where it went. Until you name the held file, if you withdraw only one of them you still see the other.
 - **The summary can take minutes** if the memory holds withdrawn chunks of hundreds of files and hundreds of new chunks arrive at once.
 - **Retired chunks still count in a backup**, which holds 4,096 records or 8 MiB. Each edited section uses one more. The summary says how full it is.
 - Up to 500 changes are applied in one step. A larger load goes in several, additions first; if it stops half way, run it again.
