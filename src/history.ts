@@ -101,40 +101,32 @@ export function replacedBy(db: DatabaseSync, namespace: string, ids: string[], b
   `).all(namespace, JSON.stringify(ids), ...left[1], namespace, ...left[1]).map(row => String(row.id));
 }
 
-// Annex A6. Two or more notes replaced at once by one are a union, and its text may repeat any of them. What undoing the
-// unions above a note comes to: `unions` are they and what replaced them later, whose text goes; `back` the other notes
-// that were joined, and `gone` the ones that those replaced on their own, which are history of a text that goes. A
-// correction below the first union is not undone: withdrawing an old version leaves the one in force (annex A3). `made`
-// is a union of this same transaction: whoever made it saw the note that this one is an old version of.
-export type Undone = {unions: string[]; back: string[]; gone: string[]};
+// Annex A6. A note that replaced two or more, at once or at different times, is a union, and its text may repeat any of
+// them. What undoing the unions above a note comes to: `unions` are they and what replaced them later, whose text goes, and
+// `back` the other notes that they replaced. A correction below the first union is not undone: withdrawing an old version
+// leaves the one in force (annex A3). `made` is a union of this same transaction: whoever made it saw the note that this
+// one is an old version of.
+export type Undone = {unions: string[]; back: string[]};
 export function unionsOver(db: DatabaseSync, namespace: string, id: string, made: ReadonlySet<string> = new Set()): Undone {
-  const undone: Undone = {unions: [], back: [], gone: []};
+  const undone: Undone = {unions: [], back: []};
   if (!exists(db, 'supersessions')) return undone;
-  const link = db.prepare('SELECT new_id, recorded_at FROM supersessions WHERE namespace=? AND old_id=?');
-  const olds = db.prepare('SELECT old_id, recorded_at FROM supersessions WHERE namespace=? AND new_id=? ORDER BY rowid');
   let at = id;
-  for (let up = link.get(namespace, at); up !== undefined; up = link.get(namespace, at)) {
-    const by = String(up.new_id);
-    const joined = olds.all(namespace, by);
-    // A note may replace others more than once: each time has its own date.
-    const together = (when: unknown) => joined.filter(row => row.recorded_at === when).length > 1;
-    if (undone.unions.length > 0 || (together(up.recorded_at) && !(at !== id && made.has(by)))) {
+  for (let by = replacedInto(db, namespace, at); by !== undefined; by = replacedInto(db, namespace, at)) {
+    const joined = replacedDirectly(db, namespace, by);
+    if (undone.unions.length > 0 || (joined.length > 1 && !(at !== id && made.has(by)))) {
       // The way up: the note itself, or a union already undone. A later version of it that stays comes back.
       const goes = at === id || undone.unions.includes(at);
       undone.unions.push(by);
-      for (const row of joined) {
-        if (row.old_id !== at || !goes) (together(row.recorded_at) ? undone.back : undone.gone).push(String(row.old_id));
-      }
+      undone.back.push(...joined.filter(old => old !== at || !goes));
     }
     at = by;
   }
   return undone;
 }
 
-// Whether the notes that this one replaced were joined, two or more at once.
+// Whether this note replaced two or more, at once or at different times.
 export function isUnion(db: DatabaseSync, namespace: string, id: string): boolean {
-  return exists(db, 'supersessions') && db.prepare(`SELECT 1 FROM supersessions WHERE namespace=? AND new_id=?
-    GROUP BY recorded_at HAVING count(*)>1`).get(namespace, id) !== undefined;
+  return replacedDirectly(db, namespace, id).length > 1;
 }
 
 // In force again, as it was before it was joined. What replaced it has to be withdrawn already (`COMES_BACK`).

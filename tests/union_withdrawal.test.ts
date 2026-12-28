@@ -634,6 +634,23 @@ test('C2: withdrawing a note that replaced others at different times says that i
   assert.deepEqual(status(f.database, a, b, united), ['withdrawn', 'withdrawn', 'withdrawn']);
 });
 
+test('C2: a yes to replacing a note by one kept does not undo itself when that one had replaced a note derived from it', t => {
+  for (const levels of [1, 2]) {
+    const f = proposalsFixture(t);
+    const [source, derived, c] = [f.seed('s', FENCE), f.seed('d', PHONE.join(' ')), f.seed('c', WATERING)];
+    f.main(store => store.execute(scope, 'claim_add', {idempotency_key: 'k', statement: 'valla',
+      support: [{record_id: source, group: 'g'}, {record_id: derived, derived_from: source}]}));
+    const text = 'La valla y las macetas se cuidan en marzo.';
+    const first = join1(f, [derived, c], levels === 1 ? text : GATE, 'm');
+    const kept = levels === 1 ? first : join1(f, [first], text, 'm2');
+    joinLater(f, source, text, kept);
+    // The same as naming them all at once: the derived one is withdrawn and the text that was said yes to stays.
+    assert.deepEqual(get(f.database, source, derived, c, kept).map(row => [row.status, row.text ?? null]),
+      [['replaced', null], ['withdrawn', null], ['replaced', null], ['current', text]], String(levels));
+    silent(f.database, [source, derived, c, kept], PHONE);
+  }
+});
+
 test('C5: a union above another that got one of its notes later is undone too, and all the others come back', t => {
   const f = proposalsFixture(t);
   const [a, b, c, d] = [f.seed('a', PHONE.join(' ')), f.seed('b', WATERING), f.seed('c', FENCE), f.seed('d', GATE)];

@@ -8,7 +8,7 @@ One note can replace up to 20. Its text may repeat any of them, so withdrawing o
 
 ## What changes
 
-- **A union** is two or more notes replaced at once by one. Withdrawing one of them withdraws the note that joined them and everything that replaced it later, unions included. The other originals are in force again: same identifier, text, source, dates, door and earlier versions. It is one transaction.
+- **A union** is a note that replaced two or more, at once or at different times: correcting a note with the text of one already kept adds it to those that one replaced. Withdrawing one of them withdraws the note that joined them and everything that replaced it later, unions included. The other originals are in force again: same identifier, text, source, dates, door and earlier versions. It is one transaction.
 - A note corrected before it was joined keeps annex A3: withdrawing its old version undoes the union, and the corrected note comes back.
 - **Withdrawing the union itself** withdraws all that it replaced. Nothing comes back.
 - An original does not come back, and is withdrawn too, if it repeats a whole withdrawn text or derives from a withdrawn note. An earlier version of a note that comes back goes too if it repeats that text.
@@ -24,9 +24,12 @@ The ledger is written before the commit. Cut before it, nothing has changed. Cut
 ## What is lost, and limits
 
 - What was written only in the union, or in a correction of it, goes with it. Undoing cannot be undone.
-- What derived from the originals was withdrawn when they were joined, and does not come back.
+- What derived from the originals was withdrawn when they were joined, and does not come back. If the note that stays had replaced one of those before, only that one goes: the text that stays has just been said yes to.
+- If the note that stays already existed on its own, it is a union like any other: withdrawing one of the notes it replaced withdraws it, even if it says nothing of that one. The view shows it before the yes.
 - A database restored without history does not have the old texts: those originals stay `replaced` there. A copy with history gives them back.
 - A sentence that another original also says stays in that note. A reworded text is not recognised.
+- Withdrawn texts are recognised whole. After withdrawing a note of two sentences, a new note that says only one of them is saved without a warning.
+- Only withdrawn texts are looked for. If the note that was to stay is corrected before the yes, accepting saves a new note with its old text.
 - A union whose original was withdrawn before this annex stays as it is until another of its notes, or itself, is withdrawn.
 - In a note of more than about 390 words, a long withdrawn text that starts or ends inside a sentence may not be found. Comparing the longest notes takes a second or two, while other writes wait.
 - An older Cortex cannot open the database, and takes the new ledger line for a withdrawal, which hides more.

@@ -4,7 +4,7 @@
 
 ## Why
 
-"Why is it gone?", "what replaced it?" and "what did we decide before?" had no answer after a restore, and a note could replace only one. The operator decided on 2026-12-27: correcting keeps the old text as history; withdrawing erases it, from the history too.
+"Why is it gone?", "what replaced it?" and "what did we decide before?" had no answer after a restore, and a note could replace only one. The rule of the product is that correcting keeps the old text as history, so that a change can be explained, and withdrawing erases it, from the history too, so that nothing withdrawn is served again.
 
 ## What changes
 

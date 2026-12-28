@@ -355,6 +355,11 @@ export class Store {
     for (const {id} of olds) if (unkept.has(id)) this.withdrawRecord(namespace, id, why);
     const receipt = save();
     this.made.add(receipt.record_id);
+    // What derives from them goes, and one that this note had replaced before goes alone, as if all had been named at once
+    // (annex A6): the text that stays has just been said yes to.
+    const below = new Set(receipt.existing ? this.derivedFrom(namespace, olds.map(old => old.id)) : []);
+    const joined = this.before(namespace, below.size === 0 ? [] : [receipt.record_id]).filter(id => below.has(id));
+    this.eraseRecords(namespace, [...joined, ...this.before(namespace, joined)], why);
     const at = new Date().toISOString();
     // The old notes leave once the new one and what links them are written: the database takes them in no other order.
     for (const {id, text} of olds) {
@@ -805,27 +810,26 @@ export class Store {
   // later. The others that were joined wait for the end of the transaction, which may still withdraw them: `settleDerived`
   // brings them back.
   private withdrawRecord(namespace: string, id: string, why = leaving()) {
-    const {own, unions, back, gone} = this.leavingWith(namespace, id);
-    for (const name of [...own, ...gone]) {
+    const {own, unions, back} = this.leavingWith(namespace, id);
+    for (const name of own) {
       const text = this.textHere(namespace, name);
       if (text !== undefined) this.undone.texts.push(text);
     }
     for (const name of unions) this.undone.unions.add(name);
     for (const name of back) this.undone.back.add(name);
     // The unions first: whatever cuts the line of the ledger short, none is served once it names the note.
-    this.eraseRecords(namespace, [...unions, ...own, ...gone], why);
+    this.eraseRecords(namespace, [...unions, ...own], why);
   }
 
   // What a withdrawal of this note takes with it, and which notes come back or would.
   private leavingWith(namespace: string, id: string): history.Undone & {own: string[]} {
-    const {unions, back, gone} = history.unionsOver(this.db, namespace, id, this.made);
+    const {unions, back} = history.unionsOver(this.db, namespace, id, this.made);
     const own = [id, ...this.before(namespace, [id])];
     // Asked for the union itself after a withdrawal that did not end: the ledger already says which ones come back.
     const pending = [...this.reinstated(namespace)].filter(([name, from]) => own.includes(from) &&
       history.replacedInto(this.db, namespace, name) === from);
     const cut = new Set(pending.map(([, from]) => from));
-    return {own: own.filter(name => !cut.has(name)), unions: [...cut, ...unions], back: [...back, ...pending.map(([name]) => name)],
-      gone: [...gone, ...this.before(namespace, gone)]};
+    return {own: own.filter(name => !cut.has(name)), unions: [...cut, ...unions], back: [...back, ...pending.map(([name]) => name)]};
   }
 
   // The text of a note, in force or replaced, if this database has it.
@@ -857,9 +861,9 @@ export class Store {
   undoing(namespace: string, id: string): {undone: string[]; returns: string[]; also_withdrawn: string[]; text_not_here: string[];
       shares_a_sentence: string[]} {
     this.ledger.marks = undefined;
-    const {own, unions, back, gone} = this.leavingWith(namespace, id);
+    const {own, unions, back} = this.leavingWith(namespace, id);
     const told = {undone: unions, returns: [] as string[], also_withdrawn: [] as string[], text_not_here: [] as string[], shares_a_sentence: [] as string[]};
-    const texts = [...own, ...gone].map(name => this.textHere(namespace, name)).filter(text => text !== undefined);
+    const texts = own.map(name => this.textHere(namespace, name)).filter(text => text !== undefined);
     // One that goes takes its own text with it, which another may repeat.
     const waiting = back.filter(name => this.erasable(namespace, name));
     for (let again = true; again;) {
