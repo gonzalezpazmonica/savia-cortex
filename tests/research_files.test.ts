@@ -220,10 +220,12 @@ test('C4: an unclear result adds to neither side, and results of one origin coun
     link(store, research_id, 'result', {record_id: note(store, text, {source_ref}), about: h, says});
   await result('hornada uno subió', 'for', 'fixture:cuaderno');
   await result('hornada dos subió', 'for', 'fixture:cuaderno');
-  await result('Hornada dos, subió', 'for', 'fixture:otra');
+  await result('hornada tres subió', 'for', 'fixture:otra');
+  // The same words from somewhere else are a copy.
+  await result('Hornada tres, subió', 'for', 'fixture:copia');
   await result('no se ve nada', 'unclear', 'fixture:foto');
   assert.deepEqual(of(await show(store, research_id), h).results, {for: 2, against: 0, unclear: 1});
-  await result('hornada tres no subió', 'against', 'fixture:cuaderno');
+  await result('hornada cuatro no subió', 'against', 'fixture:cuaderno');
   assert.deepEqual(of(await show(store, research_id), h).results, {for: 1, against: 0, unclear: 2});
 });
 

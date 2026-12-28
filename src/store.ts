@@ -14,6 +14,7 @@ import type { Budget } from './mcp_budget.ts';
 import { afterOpen, beforeOpen, checkRuntime, type Opening } from './open.ts';
 import { type Compared, currentNotes, reader, type Reader, shown } from './reads.ts';
 import * as relevance from './relevance.ts';
+import * as research from './research.ts';
 import { acquireRestoreLock, READ_RESTORE_WAIT_MS, RESTORE_WAIT_MS, type RestoreLock, waitForRestore } from './restore_lock.ts';
 import { fts5Problem } from './runtime.ts';
 import { bounded, correctedLabels, createTables, type Dict, type Door, ensureRestoreMark, fieldColumns, integer, type LabelFilter, type Labels, labelsFrom, NO_FIELDS, type NoteFields, object, OBSERVE_KEYS, reasonCode, type RecordRow, restoreMark, type Scope, sha, sharedLabels, type Target, targetsFrom, timestamp, updateIndexes } from './schema.ts';
@@ -249,6 +250,20 @@ export class Store {
       return saved;
     });
     return {agenda_id: receipt.record_id, ...receipt};
+  }
+
+  // SC-028: one write of the file of an inquiry (src/research.ts), in one transaction and with its receipt.
+  inResearch(scope: Scope, write: research.ResearchWrite): {research_id: string; receipt: string} {
+    const namespace = scope.namespace;
+    this.hiddenByLedger(namespace);
+    const {operation, key, ...asked} = write;
+    return this.transaction(() => this.keyed(scope, `research_${operation}`, key, Object.values(asked), () => {
+      // Asked inside the transaction: another process may have withdrawn something in between.
+      const named = this.hiddenByLedger(namespace);
+      const view = {db: this.db, namespace, named, gone: this.hidden(namespace).gone(), facts: currentNotes(this.db, namespace, named)};
+      const done = research.apply(view, write, currentNotes(this.db, namespace, named, true), agenda.instant(this.clock));
+      return {...done, receipt: randomUUID()} as unknown as Receipt;
+    }).receipt) as unknown as {research_id: string; receipt: string};
   }
 
   // SC-008 A1: which restore of the database this is.

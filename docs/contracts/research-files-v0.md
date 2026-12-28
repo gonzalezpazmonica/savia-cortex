@@ -1,0 +1,70 @@
+# `cortex research`, version 0
+
+**Status:** PROPOSED with [SC-028](../specs/SC-028-research-files.md). Implementation: `src/research.ts`, `src/research_cli.ts`.
+
+```
+cortex research open <scope.json> <database> [--json] < question.json
+cortex research link <scope.json> <database> [--json] < link.json
+cortex research reopen <scope.json> <database> [--json] < reopening.json
+cortex research list <scope.json> <database> [--limit <1-100>] [--cursor <cursor>] [--json]
+cortex research show <scope.json> <database> <research_id> [--max-bytes <2048-131072>] [--json]
+```
+
+The file of one inquiry, so that a new session can go on with it without what was said before. It is not another store: a question is a note, a hypothesis and a conclusion are claims, tests, results and refutations are notes, and what is pending is an entry of the [agenda](agenda-v0.md). The tables hold references with their version, role and date, never a text.
+
+The person writes it in the terminal; no MCP tool reads or writes it. No command creates a database. Every reply has `"authorizes_action": false`: a file decides and runs nothing, and what is pending in it is not a permission to do it.
+
+## Writing
+
+Objects are closed, and every write takes an `idempotency_key`. The same key with the same input gives the same answer and writes nothing; for something else it is `CONFLICT`.
+
+| Command | Input besides the key |
+|---|---|
+| `open` | `question_record_id`: a note in force. One file per question |
+| `link` | `research_id`, `role` and the fields of the role |
+| `reopen` | `research_id`, `claim_id` of a refuted hypothesis, `record_id` of the note that reopens it |
+
+| `role` | Fields |
+|---|---|
+| `hypothesis`, `conclusion` | `claim_id`, or `statement` with optional `support`, `contradiction` and `threshold`, as a claim takes them |
+| `test` | `record_id`; optional `about`, the claim of a linked hypothesis |
+| `result` | `record_id`, `about`, `says` (`for`, `against` or `unclear`); optional `test`, the note of a linked test |
+| `refutation` | `record_id`, `about`; optional `test` |
+| `pending` | `agenda_id` |
+
+What is named has to be there and in force: otherwise `NOT_FOUND`, the same for something withdrawn, of another namespace, or that never was. A note of the agenda is not a fact and is not a test, result or refutation. A `statement` that was withdrawn before is `WITHDRAWN_BEFORE`. A file takes at most 256 links. A link is never rewritten.
+
+`open` also answers `similar`: up to 5 other files whose question has words like these, found as [`find`](read-v1.md) finds notes, each with `refuted`: `all`, `some` or `none` of its hypotheses. It only says so; the file is opened.
+
+## Reading
+
+`show` answers, from one snapshot: `question`; `hypotheses`, each with `statement`, `status`, `support_state`, `support`, `contradiction`, `results`, `refutations` and `reopenings`; `tests`; `results`; `conclusions`; `pending`; `missing` (`tests_without_result`, `hypotheses_without_result`); `omitted`.
+
+| `status` | When |
+|---|---|
+| `open` | no refutation linked |
+| `refuted` | a refutation stands, with its note beside it |
+| `reopened` | each refutation was answered by a note saved after it |
+| `review` | the note that refuted is no longer served: the hypothesis does not come back on its own |
+
+`support_state` and `support` are those of the claim, worked out on each read. A claim shows its `statement` as a hypothesis whatever its support; as a `conclusion` only while it is `current`, as the claim itself does.
+
+`results` counts origins, not notes: notes with the same source, the same words (spaces, capitals, accents and punctuation aside) or the same group of the claim are one. An `unclear` result, and an origin that says both, adds to neither side.
+
+## Reopening
+
+The note has to be in force and saved after the refutations of that hypothesis. `CONFLICT` if it only corrects an earlier note, has the source, words or group of one already weighed for that hypothesis, is an `unclear` result, or is linked as the result of a test that already had one. Give a note that brings something new its own `source_ref`.
+
+## The cap
+
+`show` writes at most `--max-bytes` (12000 by default). First the texts are shortened, each marked `cut`; then entries are left out, in this order: support, contradiction, results, reopenings, tests, conclusions, missing entries, pending, and last whole hypotheses, so that none is shown without its refutation. `omitted` counts them, only among what would be served.
+
+## Withdrawn and corrected notes
+
+A corrected note is followed to the one in force. A withdrawn one is not given, named or counted, and what rested on it is worked out again. Withdrawing the question closes the file to reading; nothing else is erased.
+
+## Limits
+
+- **`export` does not carry the files.** After a `restore` the notes and claims are there as `export` carries them, and the links are lost.
+- A claim added by `link` stays if the link is then refused.
+- Origins are compared as written. Two sources that are one in fact, under different names and words, count twice.

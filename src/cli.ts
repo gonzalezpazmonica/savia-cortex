@@ -52,6 +52,7 @@ async function main() {
   // SC-012: the phone page takes no scope file or database, and only this command loads it.
   if (args[0] === 'phone') return (await import('./phone.ts')).phoneCommand(args.slice(1));
   if (args[0] === 'agenda') return (await import('./agenda_cli.ts')).agendaCommand(args.slice(1));
+  if (args[0] === 'research') return (await import('./research_cli.ts')).researchCommand(args.slice(1));
   const [operation, configPath, databasePath, ...flags] = args;
   // SC-010 annex A2: `read`, the pair of `batch`, with a usage line of its own.
   const command = operation === 'read' ? 'read' : operations.find(value => value === operation);

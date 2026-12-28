@@ -11,6 +11,7 @@ import * as history from './history.ts';
 import type { Budget } from './mcp_budget.ts';
 import { atStep, meter, parseRead, readCursor, type ReadStep, writeCursor } from './read_batch.ts';
 import * as relevance from './relevance.ts';
+import { readResearch } from './research.ts';
 import { bounded, type Dict, fieldColumns, integer, type LabelFilter, labelFilter, labelsFrom, object, type RecordRow, restoreMark } from './schema.ts';
 
 // Per namespace, how far its relevance index has been compared with the records, and at which data_version.
@@ -371,6 +372,12 @@ function versions(context: ReadContext, data: Dict) {
 const agenda = (context: ReadContext, data: Dict) =>
   readAgenda(context, () => currentNotes(context.db, context.namespace, context.hiddenByLedger(), true), data);
 
+// SC-028: the files of inquiries (src/research.ts).
+const research = (context: ReadContext, data: Dict) => readResearch(context, () => {
+  const named = context.hiddenByLedger();
+  return {facts: currentNotes(context.db, context.namespace, named), asked: currentNotes(context.db, context.namespace, named, true)};
+}, data);
+
 // Each one gets the input as an object of this namespace, and the budget if the caller has one.
 export const READS = {
   search,
@@ -378,6 +385,7 @@ export const READS = {
   batch,
   history: versions,
   agenda,
+  research,
 };
 
 type Reads = typeof READS;
