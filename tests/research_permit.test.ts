@@ -1,4 +1,5 @@
 // The permit and the count of what it has spent (comun/permiso.ts), with fake clients only. No model.
+import { HANG_MS, until } from './support/hang.ts';
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -191,7 +192,7 @@ test('a ledger emptied during a run stops it: the session in flight is waited fo
   const lockedAtEnd: boolean[] = [];
   const assistant: Assistant = async () => {
     if (++started === 1) {
-      await setTimeout(20);
+      await until(() => started === 2, '2 sessions in flight');
       writeFileSync(at.ledgers[1], '');
       // This session fails the set-up; the other one is still running.
       throw new Error('BLOCKED: test');
@@ -209,11 +210,17 @@ test('a ledger emptied during a run stops it: the session in flight is waited fo
 });
 
 test('a client that cannot be launched stops the run, frees the locks and leaves the session counted', async t => {
-  const at = place(t);
-  // The harness's session timer outlives a failed spawn; a close expiry keeps the test short.
-  trustPermit(at.permit, {expires: new Date(Date.now() + 5000).toISOString()});
-  await assert.rejects(run(['--out', at.out, '--permit', at.permit, '--claude', join(at.folder, 'no-such-claude')]),
-    /ENOENT/);
+  // The harness's session timer outlives a failed spawn; a close expiry keeps the test short. A machine
+  // that does not reach the launch before the expiry gets a later one.
+  let at = place(t), failure: unknown;
+  for (let margin = 5000; ; margin *= 4, at = place(t)) {
+    const expires = Date.now() + margin;
+    trustPermit(at.permit, {expires: new Date(expires).toISOString()});
+    failure = await run(['--out', at.out, '--permit', at.permit, '--claude', join(at.folder, 'no-such-claude')])
+      .then(() => undefined, error => error);
+    if (Date.now() < expires || margin >= HANG_MS) break;
+  }
+  assert.match(String(failure), /ENOENT/);
   assert.deepEqual(at.locks.filter(existsSync), []);
   const count = ledger(at.permit, at.out, JSON.parse(readFileSync(at.permit, 'utf8')));
   try {

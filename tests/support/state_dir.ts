@@ -3,6 +3,7 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import './sdk_hang.ts';
 
 if (process.env.CORTEX_STATE_DIR === undefined) {
   const dir = mkdtempSync(join(tmpdir(), 'cortex-test-state-'));

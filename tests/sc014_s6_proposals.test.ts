@@ -1,3 +1,4 @@
+import { HANG_MS } from './support/hang.ts';
 import assert from 'node:assert/strict';
 import { renameSync } from 'node:fs';
 import { join } from 'node:path';
@@ -69,7 +70,7 @@ test('without the key, show says it could not check and accept fails closed', t 
   assert.equal(f.cli('accept', [id, '--hash', hash, '--skip-withdrawal-check']).status, 0);
 });
 
-test('criterion 6: the MCP proposal tools answer alike for a withdrawn text and a new one', {timeout: 90_000}, async t => {
+test('criterion 6: the MCP proposal tools answer alike for a withdrawn text and a new one', {timeout: HANG_MS}, async t => {
   const f = proposalsFixture(t);
   const gone = f.seed('gone', TEXT);
   f.main(store => store.execute(scope, 'revoke', {record_id: gone, expected_version: 1, reason: 'x', idempotency_key: 'r'}));

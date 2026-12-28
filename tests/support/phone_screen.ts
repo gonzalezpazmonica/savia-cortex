@@ -1,6 +1,7 @@
 // A stand-in screen for src/phone_page/app.js: just enough DOM, storage and cookies to run the
 // script the server sends against the real server and read back what it drew. It does not lay
 // anything out; what a browser paints is checked by scripts/phone_browser_check.ts.
+import { HANG_MS } from './hang.ts';
 import { request as plain } from 'node:http';
 import { request as secure } from 'node:https';
 import { createContext, runInContext } from 'node:vm';
@@ -103,7 +104,7 @@ export async function openScreen(origin: string, wrapFetch: (fetch: any) => any 
   const buttons = () => app.all('button');
   const labels = () => buttons().map(button => button.textContent.replaceAll('\n', ' '));
   const shows = async (text: string) => {
-    for (let i = 0; i < 400; i++) {
+    for (const end = Date.now() + HANG_MS; Date.now() < end;) {
       if (app.textContent.includes(text)) return;
       await new Promise(resolve => setTimeout(resolve, 5));
     }

@@ -1,4 +1,5 @@
 // SC-006 annex A3: what an open says when the database is gone, busy, damaged or newer than this program.
+import { HANG_MS } from './support/hang.ts';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, truncateSync, unlinkSync, writeFileSync } from 'node:fs';
@@ -75,7 +76,7 @@ function open(path: string, readOnly: boolean, options: StoreOptions = {}, busyM
 
 const cli = (operation: string, w: {scopePath: string; path: string}, input: unknown) => spawnSync(process.execPath,
   [...NODE, program('cli'), operation, w.scopePath, w.path],
-  {input: JSON.stringify(input), encoding: 'utf8', timeout: 30_000, killSignal: 'SIGKILL'});
+  {input: JSON.stringify(input), encoding: 'utf8', timeout: HANG_MS, killSignal: 'SIGKILL'});
 
 for (const [trace, lose] of [
   ['its withdrawal ledger', (w: ReturnType<typeof workspace>) => rmSync(join(w.dir, 'state'), {recursive: true})],
@@ -217,7 +218,7 @@ test('C1: the commands and the MCP server say that the database is gone instead 
     assertDetail(detail, 'DATABASE_MISSING', w.dir);
   }
   const server = spawnSync(process.execPath, [...NODE, program('mcp'), w.scopePath, w.path],
-    {input: '', encoding: 'utf8', timeout: 30_000, killSignal: 'SIGKILL'});
+    {input: '', encoding: 'utf8', timeout: HANG_MS, killSignal: 'SIGKILL'});
   assert.equal(server.status, 1, server.stderr);
   assertDetail(JSON.parse(server.stderr).detail, 'DATABASE_MISSING', w.dir);
   assert.deepEqual(held(w.dir), before);
@@ -257,7 +258,7 @@ test('C1: an open that meets a restore of the missing database waits for it', t 
     t.after(() => { child.kill('SIGKILL'); });
     writeFileSync(w.path + '.restore-lock', `${child.pid}\n`, {mode: 0o600, flag: 'wx'});
   };
-  open(w.path, false, {beforeFileCheck});
+  open(w.path, false, {beforeFileCheck, restoreWaitMs: HANG_MS});
 });
 
 for (const [mode, readOnly] of MODES) {

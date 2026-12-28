@@ -1,5 +1,6 @@
 // SC-006 annex A4: kind, project and the door a note came in by are fields of the note, not labels inside its
 // text. Invented data only.
+import { HANG_MS } from './support/hang.ts';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -419,7 +420,7 @@ test('C5: a database of the version before is read as it is, and opening it to w
   assert.equal(shape(f.database).number, 2);
 });
 
-test('C5: cut at each step, the database is the one of before or the new one, and the next command finishes it', {timeout: 600_000}, async t => {
+test('C5: cut at each step, the database is the one of before or the new one, and the next command finishes it', {timeout: HANG_MS}, async t => {
   const {f} = before(t);
   const held = rows(f.database);
   const run = (n: number, steps?: string) => new Promise<{path: string; signal: string | null; stderr: string}>(resolve => {

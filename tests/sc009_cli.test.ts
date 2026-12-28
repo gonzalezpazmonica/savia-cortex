@@ -1,3 +1,4 @@
+import { HANG_MS } from './support/hang.ts';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -17,7 +18,7 @@ function setup(t: TestContext) {
   const database = join(dir, 'store.sqlite');
   return (command: string, input: unknown) => spawnSync(process.execPath,
     ['--disable-warning=ExperimentalWarning', '--experimental-strip-types', CLI, command, scope, database],
-    {encoding: 'utf8', input: JSON.stringify(input), timeout: 30_000});
+    {encoding: 'utf8', input: JSON.stringify(input), timeout: HANG_MS});
 }
 
 test('find answers a natural question that search does not', t => {

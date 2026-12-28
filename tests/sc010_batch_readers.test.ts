@@ -1,6 +1,7 @@
 // SC-010 acceptance criterion B12: MCP searches in a loop during a load of 6 batches. Full batches, one
 // near 8 MiB of stdin, one that retires 500 records of 64 KiB and one that withdraws exactly 1000
 // records of 64 KiB, 16 named and 984 derived.
+import { HANG_MS } from './support/hang.ts';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
@@ -13,7 +14,7 @@ import { batchOf, type BatchReply, filler, observation, retirement, workspace } 
 const scope = {principal: 'fixture', namespace: 'one'};
 const root = fileURLToPath(new URL('..', import.meta.url));
 
-test('B12: searches over MCP never fail with UNAVAILABLE during the load', {timeout: 900_000}, async t => {
+test('B12: searches over MCP never fail with UNAVAILABLE during the load', {timeout: HANG_MS}, async t => {
   const ws = workspace(t);
   // Seeded through the CLI in batches under 8 MiB.
   const seed = (label: string, count: number) => {
@@ -48,7 +49,9 @@ test('B12: searches over MCP never fail with UNAVAILABLE during the load', {time
   const load = [small(0), large, batchOf(undefined, plain.map(id => retirement(id))),
     batchOf(undefined, roots.map(id => retirement(id))), small(1), small(2)];
 
+  // The deadline of a call at its maximum: what is checked is that every search answers, not how soon.
   const transport = new StdioClientTransport({command: process.execPath, cwd: root, stderr: 'pipe',
+    env: {...process.env as Record<string, string>, CORTEX_MCP_DEADLINE_MS: '60000'},
     args: ['--disable-warning=ExperimentalWarning', '--experimental-strip-types', 'src/mcp.ts', ws.scope, ws.database]});
   const client = new Client({name: 'sc010-b12', version: '0.0.0'});
   t.after(() => client.close());

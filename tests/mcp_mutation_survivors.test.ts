@@ -1,3 +1,4 @@
+import { HANG_MS } from './support/hang.ts';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
@@ -45,7 +46,7 @@ function fixture(t: T, matches = 1) {
   return {dir, scopePath, database};
 }
 
-async function waitFor(condition: () => boolean, what: string, ms = 5000) {
+async function waitFor(condition: () => boolean, what: string, ms = HANG_MS) {
   const until = performance.now() + ms;
   while (!condition()) {
     if (performance.now() > until) assert.fail(`timed out waiting for ${what}`);
@@ -103,7 +104,7 @@ function assertClosed(node: Schema, path: string, optional: string[] = []) {
   if (node.items) assertClosed(node.items, `${path}[]`);
 }
 
-test('published tool schemas are closed, read-only and match the bounds the server enforces', {timeout: 20_000}, async t => {
+test('published tool schemas are closed, read-only and match the bounds the server enforces', {timeout: HANG_MS}, async t => {
   const {scopePath, database} = fixture(t);
   const {client} = await connect(t, scopePath, database);
   const {tools} = await client.listTools();
@@ -144,7 +145,7 @@ test('published tool schemas are closed, read-only and match the bounds the serv
   assert.equal(hits.maxItems, limit.maximum);
 });
 
-test('search forwards the caller limit and tool results mirror structuredContent as JSON text', {timeout: 20_000}, async t => {
+test('search forwards the caller limit and tool results mirror structuredContent as JSON text', {timeout: HANG_MS}, async t => {
   const {scopePath, database} = fixture(t, 3);
   const {client} = await connect(t, scopePath, database);
 
@@ -164,7 +165,7 @@ test('search forwards the caller limit and tool results mirror structuredContent
   }
 });
 
-test('a storage failure is an UNAVAILABLE tool error with a redacted stderr code, and the server keeps serving', {timeout: 20_000}, async t => {
+test('a storage failure is an UNAVAILABLE tool error with a redacted stderr code, and the server keeps serving', {timeout: HANG_MS}, async t => {
   const {scopePath, database} = fixture(t);
   const {client, stderr} = await connect(t, scopePath, database);
 
@@ -200,13 +201,13 @@ async function launch(t: T, args: string[]) {
   let stderr = '';
   child.stdout.setEncoding('utf8').on('data', chunk => { stdout += chunk; });
   child.stderr.setEncoding('utf8').on('data', chunk => { stderr += chunk; });
-  const killer = setTimeout(() => child.kill('SIGKILL'), 10_000);
+  const killer = setTimeout(() => child.kill('SIGKILL'), HANG_MS);
   const [code, signal] = await once(child, 'close') as [number | null, NodeJS.Signals | null];
   clearTimeout(killer);
   return {code, signal, stdout, stderr};
 }
 
-test('a wrong command line prints usage on stderr, nothing on stdout, and exits 2', {timeout: 20_000}, async t => {
+test('a wrong command line prints usage on stderr, nothing on stdout, and exits 2', {timeout: HANG_MS}, async t => {
   const {scopePath, database} = fixture(t);
   const cases: Array<[string, string[]]> = [
     ['no arguments', []],
@@ -224,7 +225,7 @@ test('a wrong command line prints usage on stderr, nothing on stdout, and exits 
   }
 });
 
-test('a startup failure exits 1 with one diagnostic code on stderr and nothing on stdout', {timeout: 20_000}, async t => {
+test('a startup failure exits 1 with one diagnostic code on stderr and nothing on stdout', {timeout: HANG_MS}, async t => {
   const {dir, database} = fixture(t);
   const write = (name: string, text: string) => {
     const path = join(dir, name);
@@ -269,7 +270,7 @@ async function rawSession(t: T, scopePath: string, database: string) {
     async end() {
       child.stdin.end();
       if (child.exitCode !== null || child.signalCode !== null) return;
-      const killer = setTimeout(() => child.kill('SIGKILL'), 5000);
+      const killer = setTimeout(() => child.kill('SIGKILL'), HANG_MS);
       await once(child, 'close');
       clearTimeout(killer);
     },
@@ -284,7 +285,7 @@ function listFrame(id: number, bytes: number) {
   return frame;
 }
 
-test('a malformed frame is reported on stderr as MCP_PROTOCOL_ERROR and stdout stays pure JSON-RPC', {timeout: 20_000}, async t => {
+test('a malformed frame is reported on stderr as MCP_PROTOCOL_ERROR and stdout stays pure JSON-RPC', {timeout: HANG_MS}, async t => {
   const {scopePath, database} = fixture(t);
   const raw = await rawSession(t, scopePath, database);
   raw.write('this is not json\n');
@@ -297,7 +298,7 @@ test('a malformed frame is reported on stderr as MCP_PROTOCOL_ERROR and stdout s
   assert.ok(raw.messages().every(message => message.jsonrpc === '2.0'), raw.lines.join('\n'));
 });
 
-test(`a frame of ${FRAME_LIMIT} bytes is served and a larger one is refused without being processed`, {timeout: 20_000}, async t => {
+test(`a frame of ${FRAME_LIMIT} bytes is served and a larger one is refused without being processed`, {timeout: HANG_MS}, async t => {
   const {scopePath, database} = fixture(t);
   const raw = await rawSession(t, scopePath, database);
 

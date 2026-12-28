@@ -1,3 +1,4 @@
+import { HANG_MS } from './support/hang.ts';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -15,7 +16,7 @@ const files = ['scope.json', 'cortex.sqlite', 'mcp.json'];
 
 function run(cwd: string, args: string[], env: Record<string, string> = {}, input = '') {
   const result = spawnSync('bash', args, {
-    cwd, input, encoding: 'utf8', timeout: 15_000,
+    cwd, input, encoding: 'utf8', timeout: HANG_MS,
     env: {...process.env, ...env, PATH: `${env.PATH ?? nodeDir}${delimiter}${process.env.PATH ?? ''}`},
   });
   return {status: result.status, stdout: result.stdout, stderr: result.stderr};
@@ -30,7 +31,7 @@ function cli(operation: string, home: string, input: unknown) {
   const result = spawnSync(process.execPath, [
     '--disable-warning=ExperimentalWarning', '--experimental-strip-types', join(root, 'src/cli.ts'),
     operation, join(home, 'scope.json'), join(home, 'cortex.sqlite'),
-  ], {input: JSON.stringify(input), encoding: 'utf8', timeout: 10_000});
+  ], {input: JSON.stringify(input), encoding: 'utf8', timeout: HANG_MS});
   assert.equal(result.status, 0, result.stderr);
   return JSON.parse(result.stdout);
 }
@@ -50,7 +51,7 @@ function workdir(t: {after: (fn: () => void) => void}) {
 }
 
 test('install_local creates a private home, an initialized store and an MCP entry, and is idempotent',
-  {timeout: 20_000}, t => {
+  {timeout: HANG_MS}, t => {
     const home = join(workdir(t), 'home');
     const first = install(root, home);
     assert.equal(first.status, 0, first.stderr);
@@ -92,7 +93,7 @@ test('install_local creates a private home, an initialized store and an MCP entr
     assert.deepEqual(snapshot(home), before);
   });
 
-test('install_local runs npm ci only when node_modules is missing', {timeout: 20_000}, t => {
+test('install_local runs npm ci only when node_modules is missing', {timeout: HANG_MS}, t => {
   const work = workdir(t);
   const repo = join(work, 'repo');
   mkdirSync(join(repo, 'scripts'), {recursive: true});
@@ -114,7 +115,7 @@ test('install_local runs npm ci only when node_modules is missing', {timeout: 20
 });
 
 test('install_local installs without development dependencies (the test-only MCP client stays out)',
-  {timeout: 20_000}, t => {
+  {timeout: HANG_MS}, t => {
     const work = workdir(t);
     const repo = join(work, 'repo');
     mkdirSync(join(repo, 'scripts'), {recursive: true});
@@ -132,7 +133,7 @@ test('install_local installs without development dependencies (the test-only MCP
   });
 
 test('install_local refuses a Node below engines or without FTS5 before creating anything',
-  {timeout: 20_000}, t => {
+  {timeout: HANG_MS}, t => {
     const work = workdir(t);
     const cases = [
       {env: {CORTEX_INSTALL_FAKE_NODE_VERSION: '22.0.0'}, message: /22\.0\.0.*engines/},
@@ -159,7 +160,7 @@ function fakeNode(work: string, body: string) {
   return bin;
 }
 
-test('install_local refuses a Node without TypeScript support before creating anything', {timeout: 20_000}, t => {
+test('install_local refuses a Node without TypeScript support before creating anything', {timeout: HANG_MS}, t => {
   const work = workdir(t);
   // Imitates a distribution build of Node 22 (ERR_NO_TYPESCRIPT): the version passes engines, FTS5 works, .ts files do not load.
   const bin = fakeNode(work, [
@@ -177,7 +178,7 @@ test('install_local refuses a Node without TypeScript support before creating an
 });
 
 test('install_local gives the engines message with a real old Node that rejects newer flags',
-  {timeout: 20_000}, t => {
+  {timeout: HANG_MS}, t => {
     const work = workdir(t);
     // Imitates Node 18.19 (Ubuntu 24.04 apt): it rejects options it does not know before running.
     const bin = fakeNode(work, [
@@ -199,7 +200,7 @@ test('install_local gives the engines message with a real old Node that rejects 
     assert.equal(existsSync(home), false);
   });
 
-test('install_local fails when the store step exits 0 without writing the files', {timeout: 20_000}, t => {
+test('install_local fails when the store step exits 0 without writing the files', {timeout: HANG_MS}, t => {
   const work = workdir(t);
   const bin = fakeNode(work, [
     'case "$*" in "-p process.execPath") echo "$0"; exit 0 ;; esac',
@@ -213,7 +214,7 @@ test('install_local fails when the store step exits 0 without writing the files'
   assert.match(result.stderr, /scope\.json/);
 });
 
-test('install_local validates the scope before creating the home directory', {timeout: 20_000}, t => {
+test('install_local validates the scope before creating the home directory', {timeout: HANG_MS}, t => {
   const home = join(workdir(t), 'home');
   const result = install(root, home, {}, 'p'.repeat(129));
   assert.equal(result.status, 2);
@@ -223,7 +224,7 @@ test('install_local validates the scope before creating the home directory', {ti
 });
 
 test('install_local refuses an existing home readable by others instead of changing its mode',
-  {timeout: 20_000}, t => {
+  {timeout: HANG_MS}, t => {
     const home = join(workdir(t), 'shared');
     mkdirSync(home);
     chmodSync(home, 0o755);
@@ -236,7 +237,7 @@ test('install_local refuses an existing home readable by others instead of chang
     for (const name of files) assert.equal(existsSync(join(home, name)), false, name);
   });
 
-test('install_local refuses a foreign mcp.json instead of overwriting it', {timeout: 20_000}, t => {
+test('install_local refuses a foreign mcp.json instead of overwriting it', {timeout: HANG_MS}, t => {
   const home = join(workdir(t), 'home');
   assert.equal(install(root, home).status, 0);
   const foreign = '{"mcpServers": {"mine": {"command": "x"}}}\n';
@@ -247,7 +248,7 @@ test('install_local refuses a foreign mcp.json instead of overwriting it', {time
   assert.equal(readFileSync(join(home, 'mcp.json'), 'utf8'), foreign);
 });
 
-test('install_local tightens files that already existed with a looser mode', {timeout: 20_000}, t => {
+test('install_local tightens files that already existed with a looser mode', {timeout: HANG_MS}, t => {
   const home = join(workdir(t), 'home');
   assert.equal(install(root, home).status, 0);
   for (const name of files) chmodSync(join(home, name), 0o644);

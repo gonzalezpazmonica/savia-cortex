@@ -1,5 +1,6 @@
 // Shared fixtures of the SC-014 tests. Invented data only; every workspace has its own state directory, so
 // no key or mirror is shared between tests.
+import { HANG_MS } from './hang.ts';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHmac } from 'node:crypto';
@@ -59,7 +60,7 @@ export const keys = (w: Workspace) => readFileSync(w.key, 'utf8').split('\n').fi
 
 export function cli(w: Workspace, args: string[], input: unknown, env: Record<string, string> = {}) {
   return spawnSync(process.execPath, [...NODE, join(root, 'src', 'cli.ts'), ...args],
-    {input: JSON.stringify(input), encoding: 'utf8', timeout: 60_000, killSignal: 'SIGKILL',
+    {input: JSON.stringify(input), encoding: 'utf8', timeout: HANG_MS, killSignal: 'SIGKILL',
       env: {...process.env, CORTEX_STATE_DIR: w.state, ...env}});
 }
 

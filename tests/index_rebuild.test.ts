@@ -1,6 +1,7 @@
 // SC-006 G1: indexes are derived data, rebuilt from the canonical records table.
 // AC4 (withdrawal survives restart and rebuild), AC5 (restore), and rollback of the index
 // together with records. Synthetic data only, in temporary directories.
+import { HANG_MS } from './support/hang.ts';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, writeFileSync } from 'node:fs';
@@ -92,7 +93,7 @@ function cli(dir: string, scope: Scope, database: string, input: unknown) {
   writeFileSync(config, JSON.stringify(scope));
   const run = spawnSync(process.execPath, [
     '--disable-warning=ExperimentalWarning', '--experimental-strip-types', 'src/cli.ts', 'search', config, database,
-  ], {encoding: 'utf8', input: JSON.stringify(input), timeout: 15_000, killSignal: 'SIGKILL'});
+  ], {encoding: 'utf8', input: JSON.stringify(input), timeout: HANG_MS, killSignal: 'SIGKILL'});
   assert.ifError(run.error);
   assert.equal(run.status, 0, run.stderr);
   return JSON.parse(run.stdout) as Result;

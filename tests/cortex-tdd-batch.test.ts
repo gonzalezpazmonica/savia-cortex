@@ -226,7 +226,7 @@ DatabaseSync.prototype.prepare = function (sql) {
       if (++runs === Number(process.env.TDD_KILL_AFTER)) {
         writeFileSync(process.env.TDD_KILL_MARKER, String(runs));
         process.kill(process.pid, 'SIGKILL');
-        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5000);
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);
       }
       return out;
     };

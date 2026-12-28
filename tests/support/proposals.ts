@@ -1,4 +1,5 @@
 // Shared fixture of the S7 tests: synthetic data in a temporary directory.
+import { HANG_MS } from './hang.ts';
 import { spawn, spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -57,12 +58,12 @@ export function proposalsFixture(t: TestContext) {
     ['proposals', verb, options.scopePath ?? scopePath, options.database ?? database, proposals, ...extra];
   const cli = (verb: string, extra: string[] = [], options: {scopePath?: string; database?: string; env?: Json; hook?: boolean} = {}) =>
     spawnSync(process.execPath, [...NODE_FLAGS, ...(options.hook ? ['--import', './tests/support/accept_hook.ts'] : []),
-      'src/cli.ts', ...argv(verb, extra, options)], {cwd: root, encoding: 'utf8', env: {...process.env, ...options.env}, timeout: 60_000});
+      'src/cli.ts', ...argv(verb, extra, options)], {cwd: root, encoding: 'utf8', env: {...process.env, ...options.env}, timeout: HANG_MS});
   // The same, without waiting: for two commands at once.
   type Ended = {status: number | null; signal: NodeJS.Signals | null; stdout: string; stderr: string};
   const launch = (verb: string, extra: string[] = [], options: {env?: Json; hook?: boolean} = {}) => new Promise<Ended>(resolve => {
     const child = spawn(process.execPath, [...NODE_FLAGS, ...(options.hook ? ['--import', './tests/support/accept_hook.ts'] : []),
-      'src/cli.ts', ...argv(verb, extra)], {cwd: root, env: {...process.env, ...options.env}, timeout: 120_000});
+      'src/cli.ts', ...argv(verb, extra)], {cwd: root, env: {...process.env, ...options.env}, timeout: HANG_MS});
     let stdout = '', stderr = '';
     child.stdout.setEncoding('utf8').on('data', chunk => { stdout += chunk; });
     child.stderr.setEncoding('utf8').on('data', chunk => { stderr += chunk; });

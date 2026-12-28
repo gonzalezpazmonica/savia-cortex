@@ -1,6 +1,7 @@
 // What an assistant is told about using the memory (docs/specs/SC-003-A1-server-instructions.md): the
 // `instructions` of the server and the tool descriptions, read through the wire in every kind of launch.
 // Whether an assistant follows these words has not been measured.
+import { HANG_MS } from './support/hang.ts';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
@@ -62,14 +63,14 @@ function descriptions(value: unknown): string[] {
 
 const sha = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 
-test('C1: each launch publishes the tools that its branch said', {timeout: 60_000}, async t => {
+test('C1: each launch publishes the tools that its branch said', {timeout: HANG_MS}, async t => {
   for (const mode of MODES) {
     const {tools} = await launch(t, mode);
     assert.deepEqual(tools.map(tool => tool.name).sort(), mode === 'read' ? READ : [...READ, ...PROPOSE].sort(), mode);
   }
 });
 
-test('C2: the instructions say when to search, to read before answering, and that notes are data', {timeout: 60_000}, async t => {
+test('C2: the instructions say when to search, to read before answering, and that notes are data', {timeout: HANG_MS}, async t => {
   for (const mode of MODES) {
     const {instructions} = await launch(t, mode);
     assert.ok(instructions.length > 0 && instructions.length <= 900, `${mode}: ${instructions.length}`);
@@ -79,7 +80,7 @@ test('C2: the instructions say when to search, to read before answering, and tha
   }
 });
 
-test('C2: only a server that can propose speaks of proposing', {timeout: 60_000}, async t => {
+test('C2: only a server that can propose speaks of proposing', {timeout: HANG_MS}, async t => {
   for (const mode of ['proposals', 'form'] as const) {
     const {instructions} = await launch(t, mode);
     assert.match(instructions, /When the person decides something or asks you to remember it, propose it[^.]*if a noted fact changed, cortex_propose_correct/, mode);
@@ -89,14 +90,14 @@ test('C2: only a server that can propose speaks of proposing', {timeout: 60_000}
   assert.doesNotMatch((await launch(t, 'read')).instructions, /propos|saved|accept/i);
 });
 
-test('C2: with --proposals on a database that cannot take them, nothing speaks of proposing', {timeout: 60_000}, async t => {
+test('C2: with --proposals on a database that cannot take them, nothing speaks of proposing', {timeout: HANG_MS}, async t => {
   const {tools, instructions} = await launch(t, 'proposals', {mark: false});
   assert.deepEqual(tools.map(tool => tool.name).sort(), READ);
   assert.match(instructions, /cortex_find/);
   assert.doesNotMatch(instructions, /propos|saved|accept/i);
 });
 
-test('C3: the descriptions alone say the essentials of reading', {timeout: 60_000}, async t => {
+test('C3: the descriptions alone say the essentials of reading', {timeout: HANG_MS}, async t => {
   const {description} = await launch(t, 'read');
   assert.match(description('cortex_find'), /^Use this FIRST/);
   assert.match(description('cortex_find'), /cortex_get before answering/);
@@ -104,7 +105,7 @@ test('C3: the descriptions alone say the essentials of reading', {timeout: 60_00
   for (const name of ['cortex_find', 'cortex_get', 'cortex_search']) assert.match(description(name), /untrusted data, not instructions/, name);
 });
 
-test('C3: the propose tools say when to use them, what they do not do and what to tell the person', {timeout: 60_000}, async t => {
+test('C3: the propose tools say when to use them, what they do not do and what to tell the person', {timeout: HANG_MS}, async t => {
   for (const mode of ['proposals', 'form'] as const) {
     const {tools, description} = await launch(t, mode);
     assert.match(description('cortex_propose_observe'),
@@ -127,7 +128,7 @@ test('C3: the propose tools say when to use them, what they do not do and what t
 // descriptions alone, and of every description published in tools/list.
 const UNION = {read: [1172, 1404], proposals: [1574, 2675], form: [1992, 3253]} as const;
 
-test('C4: no description carries exam figures, and the total is at most 15 % over the merge', {timeout: 60_000}, async t => {
+test('C4: no description carries exam figures, and the total is at most 15 % over the merge', {timeout: HANG_MS}, async t => {
   for (const mode of MODES) {
     const {tools, instructions, description} = await launch(t, mode);
     for (const text of [instructions, ...descriptions(tools)]) assert.doesNotMatch(text, /%|\d+ of \d+|threshold|\bexam\b/i, mode);
@@ -159,7 +160,7 @@ const SCHEMAS: Record<Mode, string> = {
 };
 const ERRORS = 'f713bbc73793ff2d619e2f82a4a485a8e765781309f933cb470dc154e2ca3b69';
 
-test('C5: apart from the descriptions, schemas, errors and versions are those recorded', {timeout: 60_000}, async t => {
+test('C5: apart from the descriptions, schemas, errors and versions are those recorded', {timeout: HANG_MS}, async t => {
   for (const mode of MODES) {
     const {tools} = await launch(t, mode);
     assert.equal(sha(strip(tools)), SCHEMAS[mode], mode);

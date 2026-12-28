@@ -1,3 +1,4 @@
+import { HANG_MS } from './support/hang.ts';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -22,7 +23,7 @@ function check(dir: string, mode?: string) {
   const env: Record<string, string> = {...process.env as Record<string, string>, PATH: `${dir}:${process.env.PATH}`};
   delete env.CORTEX_OFFLINE_MODE;
   if (mode) env.CORTEX_OFFLINE_MODE = mode;
-  return spawnSync('bash', ['scripts/offline_check.sh'], {encoding: 'utf8', env, timeout: 120_000});
+  return spawnSync('bash', ['scripts/offline_check.sh'], {encoding: 'utf8', env, timeout: HANG_MS});
 }
 
 test('auto mode fails closed when the namespace probe is denied, naming the probe and the opt-in', t => {

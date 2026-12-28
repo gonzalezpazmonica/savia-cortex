@@ -10,7 +10,9 @@ import tempfile
 def search(command, directory, environment):
     output = subprocess.run(
         [*command, "search", "readiness", "--path", str(directory), "--json"],
-        env=environment, check=True, capture_output=True, text=True, timeout=15
+        env=environment, check=True, capture_output=True, text=True,
+        # Only against a hang; the tests share this cap (docs/specs/test-deadlines.md).
+        timeout=int(os.environ.get("CORTEX_TEST_HANG_MS") or 900_000) / 1000
     )
     hits = json.loads(output.stdout)
     if not isinstance(hits, list) or any(

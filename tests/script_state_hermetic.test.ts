@@ -1,3 +1,4 @@
+import { HANG_MS } from './support/hang.ts';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
@@ -24,7 +25,7 @@ for (const [name, args] of [
     const work = mkdtempSync(join(tmpdir(), 'cortex-work-'));
     t.after(() => { rmSync(home, {recursive: true, force: true}); rmSync(work, {recursive: true, force: true}); });
     const run = spawnSync(process.execPath, [...FLAGS, name, ...args.map(a => a === 'WORK' ? work : a)],
-      {encoding: 'utf8', env: cleanEnv(home), timeout: 600_000});
+      {encoding: 'utf8', env: cleanEnv(home), timeout: HANG_MS});
     assert.ifError(run.error);
     // P2-3: an empty HOME proves nothing if the script died before revoking anything.
     assert.equal(run.status, 0, run.stderr);

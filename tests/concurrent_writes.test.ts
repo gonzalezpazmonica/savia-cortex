@@ -1,3 +1,4 @@
+import { HANG_MS } from './support/hang.ts';
 import assert from 'node:assert/strict';
 import { type ChildProcess, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -5,21 +6,16 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { setTimeout as delay } from 'node:timers/promises';
 
 type Run = { status: number | null; signal: NodeJS.Signals | null; stdout: string; stderr: string };
 
 const WRITERS = 8;
-// Node needs a moment to boot and reach the stdin read in src/cli.ts; releasing
-// every stdin at once afterwards makes the processes open the store together.
-const STARTUP_MS = 1500;
-const CHILD_TIMEOUT_MS = 20_000;
 
 function sha(value: unknown): string {
   return createHash('sha256').update(JSON.stringify(value)).digest('hex');
 }
 
-test('concurrent CLI writers on one SQLite file serialize without loss', {timeout: 60_000}, async t => {
+test('concurrent CLI writers on one SQLite file serialize without loss', {timeout: HANG_MS}, async t => {
   const dir = mkdtempSync(join(tmpdir(), 'cortex-concurrent-'));
   const children: ChildProcess[] = [];
   t.after(() => {
@@ -34,9 +30,9 @@ test('concurrent CLI writers on one SQLite file serialize without loss', {timeou
 
   function start(command: string, input: unknown) {
     const child = spawn(process.execPath, [
-      '--disable-warning=ExperimentalWarning', '--experimental-strip-types', 'src/cli.ts',
+      '--disable-warning=ExperimentalWarning', '--experimental-strip-types', '--import', './tests/support/stdin_ready.mjs', 'src/cli.ts',
       command, scope, database
-    ], {stdio: ['pipe', 'pipe', 'pipe'], timeout: CHILD_TIMEOUT_MS, killSignal: 'SIGKILL'});
+    ], {stdio: ['pipe', 'pipe', 'pipe', 'pipe'], timeout: HANG_MS, killSignal: 'SIGKILL'});
     children.push(child);
     let stdout = '';
     let stderr = '';
@@ -46,12 +42,14 @@ test('concurrent CLI writers on one SQLite file serialize without loss', {timeou
       child.once('error', reject);
       child.once('close', (status, signal) => resolve({status, signal, stdout, stderr}));
     });
-    return {release: () => child.stdin!.end(JSON.stringify(input)), done};
+    // Ready when it reads its input; a child that ends before is judged by its result.
+    const ready = new Promise<unknown>(resolve => { child.stdio[3]!.once('data', resolve); child.once('close', resolve); });
+    return {release: () => child.stdin!.end(JSON.stringify(input)), ready, done};
   }
 
   async function together(command: string, inputs: unknown[]): Promise<Run[]> {
     const runs = inputs.map(input => start(command, input));
-    await delay(STARTUP_MS);
+    await Promise.all(runs.map(run => run.ready));
     for (const run of runs) run.release();
     return Promise.all(runs.map(run => run.done));
   }

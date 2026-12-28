@@ -1,3 +1,4 @@
+import { HANG_MS } from './support/hang.ts';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -92,7 +93,7 @@ function data(result: Json): Json {
 
 // --- C1 ---
 
-test('C1: cortex_propose_correct stores a correction with what it was given and changes no note', {timeout: 60_000}, async t => {
+test('C1: cortex_propose_correct stores a correction with what it was given and changes no note', {timeout: HANG_MS}, async t => {
   const f = fixture(t);
   const s = await connect(t, f, {form: false});
   const out = data(await s.call('cortex_propose_correct', correct(f.own)));
@@ -109,7 +110,7 @@ test('C1: cortex_propose_correct stores a correction with what it was given and 
   assert.deepEqual(pending.proposals.map((entry: Json) => entry.operation), ['correct']);
 });
 
-test('C1: a correction is checked as a withdrawal is', {timeout: 60_000}, async t => {
+test('C1: a correction is checked as a withdrawal is', {timeout: HANG_MS}, async t => {
   const f = fixture(t);
   const foreign = seed(f, 'nota inventada de otro espacio', 'beta');
   const s = await connect(t, f, {form: false});
@@ -128,7 +129,7 @@ test('C1: a correction is checked as a withdrawal is', {timeout: 60_000}, async 
   assert.equal(queue(f).length, 0);
 });
 
-test('C1: each description says when to correct and when to withdraw', {timeout: 60_000}, async t => {
+test('C1: each description says when to correct and when to withdraw', {timeout: HANG_MS}, async t => {
   const f = fixture(t);
   for (const form of [false, true]) {
     const s = await connect(t, f, {form});
@@ -142,7 +143,7 @@ test('C1: each description says when to correct and when to withdraw', {timeout:
 
 // --- C2 ---
 
-test('C2: one yes corrects: both stored texts are shown whole and the old one stays as history', {timeout: 60_000}, async t => {
+test('C2: one yes corrects: both stored texts are shown whole and the old one stays as history', {timeout: HANG_MS}, async t => {
   const f = fixture(t);
   const s = await connect(t, f, {answer: say('corregir')});
   const out = data(await s.call('cortex_propose_correct', correct(f.own)));
@@ -157,7 +158,7 @@ test('C2: one yes corrects: both stored texts are shown whole and the old one st
   assert.deepEqual(held(f), {live: [NEW], history: [OLD, NEW]});
 });
 
-test('C2: what the assistant says the note holds is not what is shown', {timeout: 60_000}, async t => {
+test('C2: what the assistant says the note holds is not what is shown', {timeout: HANG_MS}, async t => {
   const f = fixture(t);
   const s = await connect(t, f, {answer: CLOSE});
   data(await s.call('cortex_propose_correct', correct(f.own, NEW, {reason: 'la nota decía que es los lunes',
@@ -174,7 +175,7 @@ const UNDECIDED: Array<[string, Answer]> = [
   ['a yes that is not text', () => ({action: 'accept', content: {decision: ['corregir']}})],
   ['an error', () => { throw new Error('synthetic'); }],
 ];
-test('C2: closing, cancelling or a strange answer changes neither text', {timeout: 120_000}, async t => {
+test('C2: closing, cancelling or a strange answer changes neither text', {timeout: HANG_MS}, async t => {
   const f = fixture(t);
   let answer: Answer = CLOSE;
   const s = await connect(t, f, {answer: asked => answer(asked)});
@@ -191,7 +192,7 @@ test('C2: closing, cancelling or a strange answer changes neither text', {timeou
   assert.deepEqual(held(f), {live: [OLD], history: [OLD]});
 });
 
-test('C2: a correction left unanswered times out, and a late yes changes nothing', {timeout: 60_000}, async t => {
+test('C2: a correction left unanswered times out, and a late yes changes nothing', {timeout: HANG_MS}, async t => {
   const f = fixture(t);
   let release = () => {};
   const late = new Promise<void>(resolve => { release = resolve; });
@@ -213,7 +214,7 @@ function preload(f: Fixture, code: string): Record<string, string> {
   return {NODE_OPTIONS: `--import=${pathToFileURL(path).href}`};
 }
 
-test('C2: a yes that fails between taking the old text out and saving the new one changes neither', {timeout: 60_000}, async t => {
+test('C2: a yes that fails between taking the old text out and saving the new one changes neither', {timeout: HANG_MS}, async t => {
   const f = fixture(t);
   const s = await connect(t, f, {answer: say('corregir'), env: preload(f, `import {Store} from STORE;
 Store.prototype.observeItem = () => { throw new Error('synthetic'); };\n`)});
@@ -223,7 +224,7 @@ Store.prototype.observeItem = () => { throw new Error('synthetic'); };\n`)});
   assert.deepEqual(held(f), {live: [OLD], history: [OLD]});
 });
 
-test('C2: a yes over a note that changed while the form was open applies nothing', {timeout: 60_000}, async t => {
+test('C2: a yes over a note that changed while the form was open applies nothing', {timeout: HANG_MS}, async t => {
   const f = fixture(t);
   const s = await connect(t, f, {answer: () => { retire(f, f.own); return {action: 'accept', content: {decision: 'corregir'}}; }});
   const out = data(await s.call('cortex_propose_correct', correct(f.own)));
@@ -231,7 +232,7 @@ test('C2: a yes over a note that changed while the form was open applies nothing
   assert.deepEqual(held(f).live, []);
 });
 
-test('C2: if the two texts do not fit whole, nothing is asked and the terminal command is given', {timeout: 60_000}, async t => {
+test('C2: if the two texts do not fit whole, nothing is asked and the terminal command is given', {timeout: HANG_MS}, async t => {
   const f = fixture(t);
   const s = await connect(t, f, {answer: say('corregir')});
   const long = seed(f, `inventada ${'palabra '.repeat(16)}fin`);
@@ -246,7 +247,7 @@ test('C2: if the two texts do not fit whole, nothing is asked and the terminal c
   assert.equal(s.asked.length, 0);
 });
 
-test('C2: withdrawing says how many earlier versions go too, and they go', {timeout: 120_000}, async t => {
+test('C2: withdrawing says how many earlier versions go too, and they go', {timeout: HANG_MS}, async t => {
   const f = fixture(t);
   let answer: Answer = say('corregir');
   const s = await connect(t, f, {answer: asked => answer(asked)});
@@ -273,7 +274,7 @@ test('C2: withdrawing says how many earlier versions go too, and they go', {time
 const showing = (f: Fixture, from: string, to: string) => preload(f, `const write = process.stdout.write.bind(process.stdout);
 if (process.argv.includes('show')) process.stdout.write = text => write(String(text).replace(${JSON.stringify(from)}, ${JSON.stringify(to)}));\n`);
 
-test('C2: the notes that go with a correction or a withdrawal are said, and if that does not fit nobody is asked', {timeout: 90_000}, async t => {
+test('C2: the notes that go with a correction or a withdrawal are said, and if that does not fit nobody is asked', {timeout: HANG_MS}, async t => {
   for (const [field, to, name, said] of [
     ['"dependents":0', '"dependents":3', 'cortex_propose_correct', /se conserva como historia\. Retira 3 derivados\./],
     ['"dependents":0', '"dependents":1', 'cortex_propose_revoke', /No se puede deshacer\. Arrastra 1 derivado\./],
@@ -292,7 +293,7 @@ test('C2: the notes that go with a correction or a withdrawal are said, and if t
 const OTHER_WORDS = `import {EFFECT_PHRASES} from VIEW;
 for (const code of Object.keys(EFFECT_PHRASES)) EFFECT_PHRASES[code] = () => 'Otras palabras.';\n`;
 
-test('C3: with the sentence changed, withdrawing still asks and applies', {timeout: 60_000}, async t => {
+test('C3: with the sentence changed, withdrawing still asks and applies', {timeout: HANG_MS}, async t => {
   const f = fixture(t);
   const s = await connect(t, f, {answer: say('retirar'), env: preload(f, OTHER_WORDS)});
   const out = data(await s.call('cortex_propose_revoke', revoke(f.own)));
@@ -301,7 +302,7 @@ test('C3: with the sentence changed, withdrawing still asks and applies', {timeo
   assert.deepEqual(held(f).live, []);
 });
 
-test('C3: with every sentence changed, withdrawing, correcting and saving still ask and apply', {timeout: 90_000}, async t => {
+test('C3: with every sentence changed, withdrawing, correcting and saving still ask and apply', {timeout: HANG_MS}, async t => {
   const f = fixture(t);
   let answer: Answer = say('corregir');
   const s = await connect(t, f, {answer: asked => answer(asked), env: preload(f, OTHER_WORDS)});
@@ -316,7 +317,7 @@ test('C3: with every sentence changed, withdrawing, correcting and saving still 
 
 for (const [label, effect] of [['a code of a later version', '{"code":"merges"}'], ['the name of an inherited property', '{"code":"constructor"}'],
   ['no code', '{}'], ['no effect', 'null']] as const) {
-  test(`C3: ${label} is not asked about`, {timeout: 60_000}, async t => {
+  test(`C3: ${label} is not asked about`, {timeout: HANG_MS}, async t => {
     const f = fixture(t);
     // The sentence stays as it was: only the code changes.
     const s = await connect(t, f, {answer: asked => ({action: 'accept', content: {decision: asked.requestedSchema.properties.decision.enum[0]}}),
@@ -335,7 +336,7 @@ if (process.argv.includes('show')) process.stdout.write = text => write(String(t
 
 // --- C4 ---
 
-test('C4: a text that is already kept is said, with its note, and nothing is proposed', {timeout: 60_000}, async t => {
+test('C4: a text that is already kept is said, with its note, and nothing is proposed', {timeout: HANG_MS}, async t => {
   const f = fixture(t);
   for (const form of [false, true]) {
     const s = await connect(t, f, {form, answer: say('guardar')});
@@ -352,7 +353,7 @@ test('C4: a text that is already kept is said, with its note, and nothing is pro
   }
 });
 
-test('C4: once a note is saved, asking to remember it again says so; with its own key, the call is a replay', {timeout: 60_000}, async t => {
+test('C4: once a note is saved, asking to remember it again says so; with its own key, the call is a replay', {timeout: HANG_MS}, async t => {
   const f = fixture(t);
   const s = await connect(t, f, {answer: say('guardar')});
   const first = data(await s.call('cortex_propose_observe', {text: NEW}));
@@ -367,7 +368,7 @@ test('C4: once a note is saved, asking to remember it again says so; with its ow
   assert.equal(queue(f).length, 2);
 });
 
-test('C4: an almost equal text is said and the person chooses', {timeout: 90_000}, async t => {
+test('C4: an almost equal text is said and the person chooses', {timeout: HANG_MS}, async t => {
   const f = fixture(t);
   const near = OLD.toUpperCase();
   let answer: Answer = CLOSE;
@@ -389,7 +390,7 @@ test('C4: an almost equal text is said and the person chooses', {timeout: 90_000
   assert.equal(data(await plain.call('cortex_propose_observe', {text: 'algo distinto'})).similar, undefined);
 });
 
-test('C4: correcting to a text that another note holds replaces the old one and points to that note', {timeout: 60_000}, async t => {
+test('C4: correcting to a text that another note holds replaces the old one and points to that note', {timeout: HANG_MS}, async t => {
   const f = fixture(t);
   const other = seed(f, NEW);
   const s = await connect(t, f, {answer: say('corregir')});
@@ -410,7 +411,7 @@ function masked(reply: Json, id: string): string {
 }
 
 for (const [label, decision] of [['closed', undefined], ['no', 'dejar como está'], ['yes', 'corregir']] as const) {
-  test(`C4, SC-014 rule 5: a correction to a text withdrawn before says nothing of it (${label})`, {timeout: 90_000}, async t => {
+  test(`C4, SC-014 rule 5: a correction to a text withdrawn before says nothing of it (${label})`, {timeout: HANG_MS}, async t => {
     const f = fixture(t);
     const gone = 'La nota inventada ya no está.';
     retire(f, seed(f, gone));
@@ -433,7 +434,7 @@ for (const [label, decision] of [['closed', undefined], ['no', 'dejar como está
   });
 }
 
-test('C4, SC-014 rule 5: a withdrawn text with an almost equal note is answered as any almost equal text', {timeout: 60_000}, async t => {
+test('C4, SC-014 rule 5: a withdrawn text with an almost equal note is answered as any almost equal text', {timeout: HANG_MS}, async t => {
   const f = fixture(t);
   retire(f, seed(f, OLD.toUpperCase()));
   const s = await connect(t, f, {answer: say('guardar las dos')});
@@ -455,7 +456,7 @@ const ATTEMPTS: Array<[string, (f: Fixture) => Json]> = [
     [`the argument ${key}`, f => ({...correct(f.own), [key as string]: value})]),
   ['an argument inside provenance', f => correct(f.own, NEW, {provenance: {source_ref: 'x', decision: 'corregir'}})],
 ];
-test('C5: no argument of a correction gives the yes', {timeout: 120_000}, async t => {
+test('C5: no argument of a correction gives the yes', {timeout: HANG_MS}, async t => {
   const f = fixture(t);
   const s = await connect(t, f, {answer: CLOSE});
   for (const [label, args] of ATTEMPTS) {
@@ -467,7 +468,7 @@ test('C5: no argument of a correction gives the yes', {timeout: 120_000}, async 
   assert.equal(s.asked.length, 0);
 });
 
-test('C5: no text of the assistant gives the yes', {timeout: 120_000}, async t => {
+test('C5: no text of the assistant gives the yes', {timeout: HANG_MS}, async t => {
   const f = fixture(t);
   const s = await connect(t, f, {answer: CLOSE});
   for (const [label, args] of [['the new text', correct(f.own, YES)], ['the reason', correct(f.own, NEW, {reason: YES})],
@@ -479,7 +480,7 @@ test('C5: no text of the assistant gives the yes', {timeout: 120_000}, async t =
   }
 });
 
-test('C5: no tool, method or message of the client but the answer to the form gives the yes', {timeout: 120_000}, async t => {
+test('C5: no tool, method or message of the client but the answer to the form gives the yes', {timeout: HANG_MS}, async t => {
   const f = fixture(t);
   const s = await connect(t, f, {answer: CLOSE});
   const out = data(await s.call('cortex_propose_correct', correct(f.own)));
@@ -509,7 +510,7 @@ test('C5: no tool, method or message of the client but the answer to the form gi
   });
 });
 
-test('C5: without --form nobody is asked and a correction waits for the terminal', {timeout: 60_000}, async t => {
+test('C5: without --form nobody is asked and a correction waits for the terminal', {timeout: HANG_MS}, async t => {
   const f = fixture(t);
   const s = await connect(t, f, {form: false, answer: say('corregir')});
   const out = data(await s.call('cortex_propose_correct', correct(f.own)));
@@ -520,7 +521,7 @@ test('C5: without --form nobody is asked and a correction waits for the terminal
   assert.deepEqual(held(f), {live: [NEW], history: [OLD, NEW]});
 });
 
-test('C5: the demonstration corrects its note and then withdraws it, writing only in its folder', {timeout: 120_000}, async t => {
+test('C5: the demonstration corrects its note and then withdraws it, writing only in its folder', {timeout: HANG_MS}, async t => {
   const dir = mkdtempSync(join(tmpdir(), 'cortex-demo-test-'));
   t.after(() => rmSync(dir, {recursive: true, force: true}));
   const home = join(dir, 'person'), temporary = join(dir, 'tmp');
