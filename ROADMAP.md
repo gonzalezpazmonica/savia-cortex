@@ -2,7 +2,9 @@
 
 Sequence is controlled by evidence and gates, not calendar dates. Statuses describe this repository only.
 
-**Current milestone: G0 reuse audit.** The release scope, execution boundaries and initial source ledger are available for review. D1 is resolved: on 2026-11-30 the owner chose a Cortex-owned SQLite/FTS5 store ([ADR-003](docs/adr/ADR-003-sqlite-fts5-store.md)). G0 is not met yet. To close it:
+**Current work: stage 1 of the [Digital Brain plan](docs/plans/digital-brain.md)** (in Spanish): propose, approve and find again in the conversation with the assistant. That plan is PROPOSED except the order of its stages, and changes no gate below.
+
+**G0 is still formally open.** The release scope, execution boundaries and initial source ledger are available for review. D1 is resolved: on 2026-11-30 the owner chose a Cortex-owned SQLite/FTS5 store ([ADR-003](docs/adr/ADR-003-sqlite-fts5-store.md)). To close it:
 
 - The SC-005 capability ledger and the FTS5 probes it relies on are merged.
 - Verify the SC-005 acceptance criteria against the merged ledger. SC-005 stays PROPOSED until then.
@@ -12,11 +14,11 @@ Sequence is controlled by evidence and gates, not calendar dates. Statuses descr
 |---|---|---|---|
 | G0 — Mandate and AS-IS | Freeze scope, inventory reusable components, verify licenses and references | Public/private boundary, authority matrix, candidate ledger with pinned revisions, open decisions | IN PROGRESS |
 | G1 — Deterministic core | Installable local service; namespaces, provenance, temporal claims, access checks, lexical retrieval, export/restore | Clean install; reproducible tests; ACL-before-retrieval; revocation and restore evidence; no model or network required | MET (2026-12-08, [receipt](docs/contracts/receipts/EC-02-G1-acceptance.md)) |
-| G2 — MCP stdio | Read and proposal tools with versioned schemas and scoped identity | Protocol conformance against a real client; denial, cancellation, limits and error-path evidence | IN PROGRESS (2026-12-08, read side only, [EC-04 grant](docs/contracts/receipts/EC-04-grant.md)) |
+| G2 — MCP stdio | Read and proposal tools with versioned schemas and scoped identity | Protocol conformance against a real client; denial, cancellation, limits and error-path evidence | IN PROGRESS: read and proposal tools built, approval in a local command ([EC-04 grant](docs/contracts/receipts/EC-04-grant.md)); not accepted |
 | G2-CIR — Inference profiles | Optional adapters for eligible subscription or API use, plus offline-degraded behavior | Provider/plan/purpose eligibility evidence; budget, cancellation, quota, swap, no-recursion and no-local-model gates | NOT STARTED |
-| G3 — Integrity and security | Concurrency, migrations, isolation, revocation, backup and threat probes | Adversarial results, restore drill, unresolved risks and explicit limitations | NOT STARTED |
+| G3 — Integrity and security | Concurrency, migrations, isolation, revocation, backup and threat probes | Adversarial results, restore drill, unresolved risks and explicit limitations | IN PROGRESS: [threat tests with results](docs/research/threat-results-v0.md), not accepted |
 | G4 — Governed learning | Candidate changes, holdout evaluation and external approval | Independent evaluation, rollback and proof that model output cannot authorize promotion | NOT STARTED |
-| G5 — Comparative evidence | Compare against a simple baseline and reusable systems | Preregistered protocol, fixed corpus/splits, costs and negative results | NOT STARTED |
+| G5 — Comparative evidence | Compare against a simple baseline and reusable systems | Preregistered protocol, fixed corpus/splits, costs and negative results | IN PROGRESS: two measurements against plain files ([search](research/prototypes/busqueda-asistida/RESULTADOS.md), [retired facts](research/prototypes/confianza/RESULTADOS.md)); neither showed an advantage for Cortex |
 
 ## First release
 
