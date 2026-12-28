@@ -358,12 +358,38 @@ function versions(context: ReadContext, data: Dict) {
   }
 }
 
+// What is no longer current of the notes whose `source_ref` starts with `source_prefix`, without any text, and the
+// retirements of the namespace whose key starts with `key_prefix`, of any origin. `cortex import` needs both to
+// tell what it retired itself from what the person withdrew. `not_current` counts the whole namespace, of any origin:
+// it grows with every retirement.
+function retired({db, namespace, hiddenByLedger}: ReadContext, data: Dict) {
+  const source = bounded(data.source_prefix, 1024);
+  const key = bounded(data.key_prefix, 128);
+  db.exec('BEGIN');
+  try {
+    const current = currentNotes(db, namespace, hiddenByLedger());
+    const records = db.prepare(`SELECT id AS record_id, source_ref FROM records
+      WHERE namespace=? AND substr(source_ref,1,length(?))=? AND NOT ${current.sql} ORDER BY rowid`)
+      .all(namespace, source, source, ...current.bind)
+      .map(row => ({record_id: String(row.record_id), source_ref: String(row.source_ref)}));
+    const retirements = db.prepare(`SELECT json_extract(response,'$.record_id') AS record_id, request_key FROM receipts
+      WHERE namespace=? AND operation='revoke' AND substr(request_key,1,length(?))=?`).all(namespace, key, key)
+      .map(row => ({record_id: String(row.record_id), request_key: String(row.request_key)}));
+    const not_current = Number(db.prepare(`SELECT count(*) AS n FROM records WHERE namespace=? AND NOT ${current.sql}`)
+      .get(namespace, ...current.bind)!.n);
+    return {records, retirements, not_current};
+  } finally {
+    db.exec('COMMIT');
+  }
+}
+
 // Each one gets the input as an object of this namespace, and the budget if the caller has one.
 export const READS = {
   search,
   find,
   batch,
   history: versions,
+  retired,
 };
 
 type Reads = typeof READS;
