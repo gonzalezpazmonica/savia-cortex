@@ -153,10 +153,10 @@ test('malformed stdio frames leave stdout pure, stderr minimal and the server se
 
   const sentIds = new Set<number | string>();
   let next = 1;
-  const request = (method: string, params: unknown, label: string, bound = HANG_MS) => new Promise<Frame>((resolve, reject) => {
+  const request = (method: string, params: unknown, label: string) => new Promise<Frame>((resolve, reject) => {
     const id = next++;
     sentIds.add(id);
-    const timer = setTimeout(() => reject(new Error(`no reply to ${method} after ${label}; stderr:\n${stderr}`)), bound);
+    const timer = setTimeout(() => reject(new Error(`no reply to ${method} after ${label}; stderr:\n${stderr}`)), HANG_MS);
     waiting.set(id, frame => { clearTimeout(timer); resolve(frame); });
     exited.then(([code]) => { clearTimeout(timer); reject(new Error(`server exited (${code}) after ${label}`)); });
     child.stdin.write(JSON.stringify({jsonrpc: '2.0', id, method, params}) + '\n');

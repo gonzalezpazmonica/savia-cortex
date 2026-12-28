@@ -6,20 +6,92 @@ import { test } from 'node:test';
 // a hang is the one of tests/support/hang.ts.
 const root = new URL('.', import.meta.url);
 
+// The watch is an allow list: a deadline has to be read as the shared cap, or a whole multiple of it.
+// Anything else is an offence, whatever the way it is written. Being textual, it does not follow a
+// timer that was renamed on import or a key built at run time.
+const DECLARATION = /\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=(?![=>])\s*([^;\n]+)/g;
+const INTEGER = /^[1-9][\d_]*$/;
+
+// The constants of a source that stand for the cap, and those that are a whole number.
+function constants(source: string, caps: Set<string>) {
+  const values = new Map<string, string[]>();
+  for (const [, name, value] of source.matchAll(DECLARATION)) values.set(name, [...values.get(name) ?? [], value.trim()]);
+  const named = new Set(caps);
+  const whole = new Set<string>();
+  for (const [name, all] of values) {
+    named.delete(name);
+    if (all.every(value => isCap(value, named, whole))) named.add(name);
+    else if (all.every(value => INTEGER.test(value))) whole.add(name);
+  }
+  return {named, whole};
+}
+
+function isCap(value: string, named: Set<string>, whole: Set<string>): boolean {
+  const factors = value.split('*').map(factor => factor.trim());
+  return factors.some(factor => named.has(factor)) &&
+    factors.every(factor => named.has(factor) || whole.has(factor) || INTEGER.test(factor));
+}
+
+// The expressions that start at `from`, split at the commas of this level.
+function expressions(source: string, from: number, lineEnds: boolean): string[] {
+  const parts: string[] = [];
+  let depth = 0;
+  let start = from;
+  let at = from;
+  for (; at < source.length; at++) {
+    const c = source[at];
+    if ('([{'.includes(c)) depth++;
+    else if (')]}'.includes(c)) { if (depth-- === 0) break; }
+    else if (depth === 0 && (c === ';' || (lineEnds && (c === '\n' || c === ',')))) break;
+    else if (depth === 0 && c === ',') { parts.push(source.slice(start, at)); start = at + 1; }
+  }
+  parts.push(source.slice(start, at));
+  return parts.map(part => part.trim()).filter(part => part !== '');
+}
+
+const SHARED = ['race_budget.ts', '../scripts/sc006_limits.ts'].reduce(
+  (caps, file) => constants(readFileSync(new URL(file, root), 'utf8'), caps).named, new Set(['HANG_MS']));
+
 // The lines of one source that declare a deadline of their own.
 function offences(source: string): number[] {
+  const {named, whole} = constants(source, SHARED);
+  const found: number[] = [];
+  const at = (index: number) => found.push(source.slice(0, index).split('\n').length);
   // A literal 0 is "do not wait" (SQLite busy timeout), not a deadline.
-  return source.split('\n').flatMap((line, i) => /\btimeout\s*[:=]\s*[1-9]/.test(line) ? [i + 1] : []);
+  for (const match of source.matchAll(/(?<![\w$])timeout['"]?\]?\s*(?::|=(?![=>]))\s*/g)) {
+    const [value = ''] = expressions(source, match.index + match[0].length, true);
+    if (value !== '0' && !isCap(value, named, whole)) at(match.index);
+  }
+  // A shorthand {timeout} is judged where `timeout` was given its value.
+  for (const match of source.matchAll(/(\.)?(?<![\w$])(setTimeout|AbortSignal\.timeout)\s*\(/g)) {
+    const args = expressions(source, match.index + match[0].length, false);
+    const [first = '', second] = args;
+    // A method (socket.setTimeout) and AbortSignal.timeout take the delay first; a timer takes it
+    // second, and with one argument (node:timers/promises) it only waits.
+    const delayFirst = match[1] !== undefined || match[2] !== 'setTimeout';
+    const delay = delayFirst ? first : second;
+    // A timer that only resolves the promise waiting for it is a pause, not a deadline.
+    if (delay === undefined || (!delayFirst && /^(resolve|done)$/.test(first))) continue;
+    if (!isCap(delay, named, whole)) at(match.index);
+  }
+  return found;
 }
+
+// Timers that stand for work of another process: they end nothing and fail nothing.
+const FAKE_WORK: Record<string, number> = {'restore_empty_window.test.ts': 1, 'open_faults.test.ts': 1};
 
 test('no test declares a timeout of its own: the one cap against hangs is tests/support/hang.ts', () => {
   const offenders: string[] = [];
+  const known: Record<string, number> = {};
   for (const name of readdirSync(root, {recursive: true, encoding: 'utf8'})) {
     if (!/\.(ts|mjs|js)$/.test(name) || name === 'support/hang.ts' || name === 'hang_cap.test.ts' ||
       name.startsWith('fixtures/')) continue;
-    for (const line of offences(readFileSync(new URL(name, root), 'utf8'))) offenders.push(`${name}:${line}`);
+    const lines = offences(readFileSync(new URL(name, root), 'utf8'));
+    if (lines.length === FAKE_WORK[name]) known[name] = lines.length;
+    else offenders.push(...lines.map(line => `${name}:${line}`));
   }
   assert.deepEqual(offenders, []);
+  assert.deepEqual(known, FAKE_WORK, 'an entry of FAKE_WORK has no timer left');
 });
 
 test('the watch sees a deadline however it is written', () => {
@@ -45,7 +117,7 @@ test('the watch sees a deadline however it is written', () => {
 test('the watch leaves alone the shared cap, its multiples and the pauses that only wait', () => {
   const fine = [
     "test('a', {timeout: HANG_MS}, run);",
-    'spawnSync(node, args, {timeout: CLI_TIMEOUT_MS * MAX_CLI_COMMANDS});',
+    'const COMMANDS = 32;\nspawnSync(node, args, {timeout: CLI_TIMEOUT_MS * COMMANDS});',
     'const LIMIT = HANG_MS;\nspawnSync(node, args, {timeout: LIMIT});',
     'new DatabaseSync(path, {timeout: 0});',
     'socket.setTimeout(HANG_MS, () => socket.destroy());',

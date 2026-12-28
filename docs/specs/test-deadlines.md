@@ -4,7 +4,7 @@ Status: PROPOSED
 
 **Rule for tests.**
 - Wait for the fact (the reply, the file, the line a process writes when ready), never for an amount of time.
-- The only deadline that ends a hang is `HANG_MS` in `tests/support/hang.ts` (15 minutes; `CORTEX_TEST_HANG_MS` shortens it). No `timeout:` literal elsewhere in `tests/`; `tests/hang_cap.test.ts` watches this.
+- The only deadline that ends a hang is `HANG_MS` in `tests/support/hang.ts` (15 minutes; `CORTEX_TEST_HANG_MS` shortens it). No deadline of its own elsewhere in `tests/`: `tests/hang_cap.test.ts` accepts a `timeout` or a timer that fails only when its delay reads as `HANG_MS` or a whole multiple of it. It reads text, so a timer renamed on import or a key built at run time escapes it.
 - A bound on how long something takes goes through `measured()`: the battery reports it, `scripts/measure_timings.sh` asserts it on an idle machine.
 - A product deadline that a test does not check is given room (the MCP call deadline, a restore wait). The preload raises the call deadline of the servers from 5 s to 60 s, the most the product accepts (`CORTEX_MCP_DEADLINE_MS`); it cannot be turned off without changing the product. The tests of `DEADLINE_EXCEEDED` set their own.
 
