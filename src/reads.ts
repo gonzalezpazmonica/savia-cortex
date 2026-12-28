@@ -1,4 +1,4 @@
-// What the store answers without changing anything: search, find, a batch of reads and how a record is shown. `Store.reader(scope)`
+// What the store answers without changing anything: search, find, a batch of reads, the history of a note and how a record is shown. `Store.reader(scope)`
 // gives every entry of READS, so a new read is a function here and one more entry there.
 //
 // The lookup of `get` is still in src/store.ts: tests/mcp_get.test.ts reads it there. Its reply is `shown`.
@@ -6,6 +6,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import * as claims from './claims.ts';
 import { CortexError } from './errors.ts';
 import * as fts from './fts.ts';
+import * as history from './history.ts';
 import type { Budget } from './mcp_budget.ts';
 import { atStep, meter, parseRead, readCursor, type ReadStep, writeCursor } from './read_batch.ts';
 import * as relevance from './relevance.ts';
@@ -21,6 +22,10 @@ export type ReadContext = {
   compared: Compared;
   // The ids the ledger hides in this database (SC-014 rule 8). Every read of records has to leave them out.
   hiddenByLedger: () => Set<string>;
+  // The notes known as withdrawn, with every one they replaced, although this database may still hold their text.
+  gone: () => Set<string>;
+  // Tells the operator of replaced texts that were not given because they were withdrawn.
+  warnWithheld: (ids: string[]) => void;
   // For a read that has to bring its index into step first.
   transaction: <T>(apply: () => T) => T;
 };
@@ -223,15 +228,33 @@ const noteColumns = (db: DatabaseSync) => `id AS record_id, version, source_ref,
 type Take = ReturnType<typeof meter>;
 type Current = ReturnType<typeof currentNotes>;
 
-function getStep({db, namespace}: ReadContext, current: Current, asked: string[], take: Take, step: number) {
+// SC-008 annex A5: of a note in force, which ones it replaced and how many old versions are left of it; of one that is
+// not, whether it was replaced or withdrawn, why, by which door, when, what replaced it and which note is in force at the
+// end of that, or null when none is. Never a text.
+function getStep(context: ReadContext, current: Current, asked: string[], take: Take, step: number) {
+  const {db, namespace} = context;
   const note = db.prepare(`SELECT ${noteColumns(db)}, text FROM records WHERE namespace=? AND id=? AND ${current.sql}`);
   // Asked by (namespace, id): a note of another namespace and one that does not exist are the same answer.
-  const held = db.prepare('SELECT 1 FROM records WHERE namespace=? AND id=?');
+  const held = db.prepare('SELECT id, version, withdrawn_at FROM records WHERE namespace=? AND id=?');
+  type Held = Pick<RecordRow, 'id' | 'version' | 'withdrawn_at'>;
+  const served = db.prepare(`SELECT 1 FROM records WHERE namespace=? AND id=? AND ${current.sql}`);
+  const left = history.departures(db, namespace, context.gone(), context.hiddenByLedger());
   return asked.map(id => {
     const row = note.get(namespace, id, ...current.bind);
-    if (!row) return take(step, {record_id: id, status: held.get(namespace, id) ? 'withdrawn' : 'not_found'});
-    const {record_id, ...fields} = row;
-    return take(step, {record_id, status: 'current', ...fields});
+    if (row) {
+      const {record_id, ...fields} = row;
+      const before = history.replacedBy(db, namespace, [id]);
+      return take(step, {record_id, status: 'current', ...fields, replaces: history.replacedDirectly(db, namespace, id),
+        earlier_versions: before.filter(old => left(held.get(namespace, old) as Held).at(-1)?.how === 'replaced').length});
+    }
+    const gone = held.get(namespace, id) as Held | undefined;
+    if (!gone) return take(step, {record_id: id, status: 'not_found'});
+    const ways = left(gone);
+    // Left out by the rule of what is current, whatever else is known of it.
+    const {how, reason_code, via, at} = ways.at(-1) ?? {how: 'withdrawn', reason_code: null, via: 'unknown', at: null};
+    const last = history.lastOf(db, namespace, id);
+    return take(step, {record_id: id, status: how, reason_code, via, at, replaced_by: ways[0]?.replaced_by ?? null,
+      current: last !== id && served.get(namespace, last, ...current.bind) ? last : null});
   });
 }
 
@@ -313,11 +336,34 @@ function batch(context: ReadContext, data: Dict) {
   }
 }
 
+// The one read that gives a replaced text: the versions of a note, from the oldest to the one in force. At most
+// HISTORY_PAGE at a time, so that any page fits in the 8 MiB of a reply; `next` is the `skip` of the next one, null at the end.
+export const HISTORY_PAGE = 20;
+function versions(context: ReadContext, data: Dict) {
+  const {db, namespace} = context;
+  if (Object.keys(data).some(key => key !== 'namespace' && key !== 'record_id' && key !== 'skip')) throw new CortexError('INVALID_INPUT');
+  const id = bounded(data.record_id, 128);
+  const skip = data.skip === undefined ? 0 : integer(data.skip, 0, Number.MAX_SAFE_INTEGER);
+  db.exec('BEGIN');
+  try {
+    const named = context.hiddenByLedger();
+    const current = currentNotes(db, namespace, named);
+    const live = db.prepare(`SELECT text FROM records WHERE namespace=? AND id=? AND ${current.sql}`);
+    const {total, versions, withheld} = history.versions(db, namespace, id, [skip, skip + HISTORY_PAGE], context.gone(), named,
+      fieldColumns(db).all, name => (live.get(namespace, name, ...current.bind)?.text ?? null) as string | null);
+    context.warnWithheld(withheld);
+    return {total, versions, next: skip + HISTORY_PAGE < total ? skip + HISTORY_PAGE : null};
+  } finally {
+    db.exec('COMMIT');
+  }
+}
+
 // Each one gets the input as an object of this namespace, and the budget if the caller has one.
 export const READS = {
   search,
   find,
   batch,
+  history: versions,
 };
 
 type Reads = typeof READS;

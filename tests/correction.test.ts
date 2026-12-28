@@ -141,19 +141,19 @@ test('C2: a hidden character in a correction is counted once', t => {
   assert.match(f.cli('show', [receipt.proposal_id]).stdout, /hay 1 carácter/);
 });
 
-test('C3: what replaced what, and why, is recorded and can be asked, through a chain', t => {
+test('C3: what replaced what, and why, is recorded and can be asked, through a chain, without the words of the reason', t => {
   const {f, old, receipt} = corrected(t);
   const second = reply(accept(f, receipt)).applied.record_id as string;
   const next = f.propose('correct', correction(second, 'El invernadero de prueba se riega los viernes', 'c2', 'otra vez'));
   const third = reply(accept(f, next)).applied.record_id as string;
   for (const id of [undefined, old, second, third]) {
-    assert.deepEqual(history(f, id).map(row => [row.old_id, row.new_id, row.reason]),
-      [[old, second, WHY], [second, third, 'otra vez']], String(id));
+    assert.deepEqual(history(f, id).map(row => [row.old_id, row.new_id, row.reason, row.reason_code]),
+      [[old, second, null, 'other'], [second, third, null, 'other']], String(id));
   }
   assert.deepEqual(history(f, 'absent'), []);
   const human = f.cli('history', [old]).stdout;
   assert.match(human, new RegExp(`${old} se sustituyó por ${second}`));
-  assert.match(human, new RegExp(WHY));
+  assert.doesNotMatch(human, new RegExp(`${WHY}|otra vez`));
   assert.deepEqual(f.main(store => store.supersessions('another')), []);
 });
 

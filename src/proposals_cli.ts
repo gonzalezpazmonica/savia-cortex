@@ -9,7 +9,7 @@ import { isExpired, loadIdentity } from './identity.ts';
 import { ProposalStore, type ProposalView } from './proposal_store.ts';
 import { describe, describeHistory, describeList, describeOutcome, describeRejection, describeVersions, explain, shellQuote,
   type Same } from './proposal_view.ts';
-import { correctedLabels, NO_FIELDS } from './schema.ts';
+import { correctedLabels, NO_FIELDS, sharedLabels, type Target } from './schema.ts';
 import { Store } from './store.ts';
 
 export const PROPOSALS_USAGE = `Usage: cortex proposals list <scope.json> <database> <proposal-store> [--all] [--json]
@@ -93,13 +93,15 @@ function run(args: Args): number {
         process.stdout.write(args.json ? safeJson({schema_version: 1, ...data}) + '\n' : human());
       // Accepting reads the ledger on its way; the others say it here (SC-014 rule 8).
       const byLedger = new Set(args.verb === 'accept' ? [] : main.checkLedger(scope.namespace));
+      // The notes that a proposal is about: one, or the several that a correction replaces.
+      const several = (view: ProposalView) => (view.payload?.replaces as Target[] | undefined)?.map(item => item.record_id);
       // What a revocation would take away, read from the database as it is now.
       const target = (id: unknown) => {
         try {
           const record = main.note(scope, String(id));
           // Hidden by the ledger alone (SC-014 rule 8): still live here, so accepting would erase it.
           return {...record, ...(byLedger.has(String(id)) ? {version: 1} : {}), dependents: main.dependents(scope.namespace, String(id)),
-            replaced: main.isHistory(scope.namespace, String(id)), keepsText: main.keepsText(scope.namespace, String(id)),
+            replaced: main.isReplaced(scope.namespace, String(id)), textHere: main.isHistory(scope.namespace, String(id)), keepsText: main.keepsText(scope.namespace, String(id)),
             earlier: main.earlierVersions(scope.namespace, String(id))};
         } catch (error) {
           if (error instanceof CortexError && error.code === 'NOT_FOUND') return undefined;
@@ -116,8 +118,8 @@ function run(args: Args): number {
         // The note being corrected is not a duplicate of its own replacement.
         const same: Same = {identical: [], similar: []};
         if (typeof text === 'string') {
-          const except = view.operation === 'correct' ? String(view.payload!.record_id) : undefined;
-          const labels = correctedLabels(view.payload!, except === undefined ? NO_FIELDS : target(except) ?? NO_FIELDS);
+          const except = view.operation === 'correct' ? several(view) ?? [String(view.payload!.record_id)] : [];
+          const labels = correctedLabels(view.payload!, except.length === 0 ? NO_FIELDS : sharedLabels(except.map(id => target(id) ?? NO_FIELDS)));
           const found = main.sameText(view.namespace, text, except, labels);
           same.identical = found.identical;
           same.similar = found.similar.map(record_id => {
@@ -132,7 +134,8 @@ function run(args: Args): number {
             problem = error.detail;
           }
         }
-        return {withdrawn, problem, same};
+        const ids = view.state === 'PENDING' ? several(view) : undefined;
+        return {withdrawn, problem, same, together: ids && main.replacing(scope.namespace, ids)};
       };
       if (args.verb === 'list') {
         const listed = proposals.list(args.all ? {} : {state: 'PENDING'}, scope);
@@ -149,8 +152,8 @@ function run(args: Args): number {
         const data = !args.json ? [] : views.map(item => {
           // Withheld by the clock: nothing of it can be checked.
           if ('withheld' in item) return {...item, effect: {code: 'unknown'}};
-          const {withdrawn, problem, same} = check(item);
-          return describe(item, target, withdrawn, problem, same).data;
+          const {withdrawn, problem, same, together} = check(item);
+          return describe(item, target, withdrawn, problem, same, together).data;
         });
         print({proposals: data},
           () => describeList(views, (verb, id) => commandFor(args, verb, [id]), process.stdout.columns));
@@ -158,8 +161,8 @@ function run(args: Args): number {
       }
       if (args.verb === 'show') {
         const view = proposals.show(args.id, scope);
-        const {withdrawn, problem, same} = check(view);
-        const described = describe(view, target, withdrawn, problem, same);
+        const {withdrawn, problem, same, together} = check(view);
+        const described = describe(view, target, withdrawn, problem, same, together);
         const answer = [...withdrawn.flatMap(entry => ['--despite-withdrawal', entry.record_id]),
           ...(same.identical.length === 0 && same.similar.length > 0 ? ['--keep-both'] : [])];
         print({proposal: described.data}, () => described.text({
@@ -204,8 +207,10 @@ function run(args: Args): number {
         }
       }
       const accepted = outcome.state === 'ACCEPTED';
-      const corrected = outcome.proposal.operation === 'correct' ? outcome.proposal.payload?.record_id : undefined;
-      const kept = accepted && typeof corrected === 'string' ? main.isHistory(scope.namespace, corrected) : undefined;
+      const corrected = outcome.proposal.operation !== 'correct' ? [] :
+        several(outcome.proposal) ?? [outcome.proposal.payload?.record_id].filter(id => typeof id === 'string');
+      const kept = !accepted || corrected.length === 0 ? undefined :
+        corrected.filter(id => main.isHistory(scope.namespace, id)).length;
       if (main.mirrorLinked) process.stderr.write(JSON.stringify({warning: 'WITHDRAWAL_MIRROR_NOT_WRITTEN'}) + '\n');
       print({
         outcome: accepted ? 'accepted' : 'not_accepted', proposal_id: outcome.proposal.proposal_id, state: outcome.state,

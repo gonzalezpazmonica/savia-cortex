@@ -34,11 +34,11 @@ function bundle(namespace: string, records: Row[]) {
   return {...body, sha256: sha(body)};
 }
 
-// What export writes for these records when nothing is withdrawn (SC-007 A5: empty manifest; SC-006 A4: v3, with the fields that a v1 bundle does not say).
+// What export writes for these records when nothing is withdrawn (SC-007 A5: empty manifest; SC-006 A4: the fields that a v1 bundle does not say; SC-008 A5: v4, with nothing replaced).
 function exported(namespace: string, records: Row[]) {
   const {sha256, schema_version, ...rest} = bundle(namespace, records.map(record =>
     ({...record, kind: null, project: null, entered_via: 'unknown', principal: null})));
-  const body = {schema_version: 3, ...rest, withdrawals: [], withdrawal_hashes: [],
+  const body = {schema_version: 4, ...rest, withdrawals: [], withdrawal_hashes: [], departures: [], history: [], history_left_out: 0,
     watermark: process.env.CORTEX_WITHDRAWAL_WATERMARK};
   return {...body, sha256: sha(body)};
 }

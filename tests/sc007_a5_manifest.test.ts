@@ -50,9 +50,9 @@ function carryKey(fromDir: string, toDir: string) {
 
 // Recomputes every hash of a hand-built bundle with a manifest, so that only the intended defect is left.
 function reseal(bundle: any) {
-  const {schema_version, namespace, records, withdrawals, watermark} = bundle;
+  const {schema_version, namespace, records, withdrawals, departures, history, history_left_out, watermark} = bundle;
   const body = {schema_version, namespace, records, record_hashes: records.map(sha),
-    withdrawals, withdrawal_hashes: withdrawals.map(sha), watermark};
+    withdrawals, withdrawal_hashes: withdrawals.map(sha), departures, history, history_left_out, watermark};
   return {...body, sha256: sha(body)};
 }
 
@@ -79,9 +79,9 @@ function refused(to: ReturnType<typeof instance>, bundle: unknown, mark: string,
   assert.deepEqual(to.ok('export', {}).records, [], 'a refused restore leaves the target empty');
 }
 
-test('A5-1: an export after a withdrawal is v3 (SC-006 A4), names the source and its revision, and carries no text', () => {
+test('A5-1: an export after a withdrawal is v4 (SC-008 A5), names the source and its revision, and carries no text', () => {
   const {gone, bundle, mark} = withdrawnScene();
-  assert.equal(bundle.schema_version, 3);
+  assert.equal(bundle.schema_version, 4);
   assert.deepEqual(bundle.withdrawals, [{record_id: gone, version: 2}]);
   assert.deepEqual(bundle.withdrawal_hashes, bundle.withdrawals.map(sha));
   assert.equal(bundle.watermark, mark);
@@ -102,7 +102,8 @@ test('A5-2: a tampered or dropped manifest makes the bundle invalid', () => {
     {...without, schema_version: 1},
     {...bundle, schema_version: 1},
     {...bundle, schema_version: 2},
-    {...bundle, schema_version: 4},
+    {...bundle, schema_version: 3},
+    {...bundle, schema_version: 5},
   ];
   for (const damaged of cases) {
     const to = instance();

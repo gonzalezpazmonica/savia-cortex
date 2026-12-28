@@ -586,7 +586,10 @@ test('C5: a copy with history, the note withdrawn, the copy restored, an old dat
         read.batch({schema_version: 1, steps: [{op: 'get', record_ids: all}, {op: 'list', limit: 50, text: true},
           {op: 'search', query: 'riega', limit: 50, text: true}]}), store.supersessions(scope.namespace)]);
       for (const word of words) assert.equal(said.includes(word), false, `${label}: ${word}`);
-      assert.deepEqual([...new Set(get(path, ...all).map(row => row.status))], ['withdrawn'], label);
+      // A database from before the replacement does not have the note that made it.
+      const rows = get(path, ...all).filter(row => row.status !== 'not_found');
+      assert.ok(rows.length >= ids.length, label);
+      assert.deepEqual([...new Set(rows.map(row => row.status))], ['withdrawn'], label);
     });
   };
   nothing(f.database, 'withdrawn');
@@ -603,7 +606,8 @@ test('C5: a copy with history, the note withdrawn, the copy restored, an old dat
     nothing(kept.path, `kept ${i}`);
     // Neither the request that made them nor the texts one by one.
     f2(path, store => {
-      assert.throws(() => runBatch(store, scope, parseBatch(input)), {code: 'WITHDRAWN_BEFORE'});
+      // Refused by the notes it names, which have left, before its own text is looked at.
+      assert.throws(() => runBatch(store, scope, parseBatch(input)), {code: 'STALE_VERSION'});
       for (const text of [TUESDAY, THURSDAY, FRIDAY]) assert.throws(() => store.execute(scope, 'observe', note(text, text)), {code: 'WITHDRAWN_BEFORE'});
     });
     nothing(path, `copy ${i} asked again`);
@@ -611,7 +615,11 @@ test('C5: a copy with history, the note withdrawn, the copy restored, an old dat
   for (const [name, path] of [['after the replacement', old], ['before it', earlier]]) {
     copyFileSync(path, f.database);
     if (path === old) nothing(f.database, name);
-    f.main(store => { try { runBatch(store, scope, parseBatch(input)); } catch (error) { assert.equal((error as Json).code, 'WITHDRAWN_BEFORE'); } });
+    f.main(store => {
+      // The copy kept after the replacement still has its receipt: it answers it and brings nothing back.
+      if (path === old) assert.deepEqual(runBatch(store, scope, parseBatch(input)).observe.map(row => [row.record_id, row.replayed]), [[merged, true]]);
+      else assert.throws(() => runBatch(store, scope, parseBatch(input)), {code: 'WITHDRAWN_BEFORE'});
+    });
     nothing(f.database, `${name}, asked again`);
     // Copied from there, it does not leave either.
     nothing(restored(f, `from-${path === old ? 'old' : 'earlier'}`, exported(f.database, {history: true})), `${name}, copied`);

@@ -368,7 +368,7 @@ function before(t: TestContext) {
   for (const name of names) db.exec(`DROP TRIGGER ${name}`);
   const columns = db.prepare("SELECT name FROM pragma_table_info('records')").all().map(row => String(row.name));
   for (const name of FIELDS.filter(field => columns.includes(field))) db.exec(`ALTER TABLE records DROP COLUMN ${name}`);
-  db.exec('PRAGMA user_version = 1');
+  db.exec('DROP TABLE departures; PRAGMA user_version = 1');
   assert.deepEqual(db.prepare("SELECT name FROM pragma_table_info('records')").all().map(row => row.name),
     ['namespace', 'id', 'version', 'source_ref', 'observed_at', 'recorded_at', 'text', 'withdrawn_at']);
   db.close();
@@ -416,7 +416,7 @@ test('C5: a database of the version before is read as it is, and opening it to w
     assert.equal(save(store, 'live', 'amapola vigente'), live);
   });
   assert.deepEqual(rows(f.database), held);
-  assert.equal(shape(f.database).number, 2);
+  assert.equal(shape(f.database).number, 3);
 });
 
 test('C5: cut at each step, the database is the one of before or the new one, and the next command finishes it', {timeout: 600_000}, async t => {
@@ -440,7 +440,7 @@ test('C5: cut at each step, the database is the one of before or the new one, an
   const whole = await run(0, log);
   assert.equal(whole.signal, null, whole.stderr);
   const after = shape(whole.path);
-  assert.deepEqual([after.number, after.fields], [2, 4]);
+  assert.deepEqual([after.number, after.fields], [3, 4]);
   assert.ok(Number(after.guards) > 0);
   const steps = readFileSync(log, 'utf8').trim().split('\n');
   const commit = steps.indexOf('exec COMMIT') + 1;
@@ -531,7 +531,7 @@ test('C5: the tables refuse every impossible state, whoever writes', t => {
   }
 });
 
-test('C5: the new copy carries the fields and brings them back; those of versions 1 and 2 are still restored', t => {
+test('C5: the new copy carries the fields and brings them back; those of versions 1, 2 and 3 are still restored', t => {
   const f = proposalsFixture(t);
   const ids = f.main(store => [save(store, 'a', PHRASE, {kind: 'regla', project: 'alfa'}), save(store, 'b', OTHER, {project: 'beta'}),
     save(store, 'c', 'amapola')]);
@@ -539,11 +539,12 @@ test('C5: the new copy carries the fields and brings them back; those of version
   ids.push(reply(accept(f, p)).applied.record_id);
   f.main(store => revoke(store, ids[1]));
   const bundle = f.main(exported);
-  assert.equal(bundle.schema_version, 3);
+  assert.equal(bundle.schema_version, 4);
   const plain = bundle.records.map(({kind, project, entered_via, principal, ...row}: Json) => row);
   const seal = (body: Json) => ({...body, sha256: sha(body)});
   const base = {namespace: scope.namespace, records: plain, record_hashes: plain.map(sha)};
-  const copies: Array<[Json, boolean]> = [[bundle, true],
+  const {departures, history: texts, history_left_out, sha256: whole, schema_version, ...third} = bundle;
+  const copies: Array<[Json, boolean]> = [[bundle, true], [seal({schema_version: 3, ...third}), true],
     [seal({schema_version: 2, ...base, withdrawals: bundle.withdrawals, withdrawal_hashes: bundle.withdrawal_hashes, watermark: bundle.watermark}), false],
     [seal({schema_version: 1, ...base}), false]];
   const restore = (name: string, copy: Json) => {

@@ -75,10 +75,11 @@ test('malformed manifests are INVALID_BUNDLE and leave the target empty and usab
   const clone = () => structuredClone(bundle);
   const cases: Array<[string, unknown]> = [];
 
-  // A v3 bundle relabelled as an earlier one: its seal covers the fields that version does not have.
-  cases.push(['schema_version 1 on a v3 bundle', {...clone(), schema_version: 1}]);
-  cases.push(['schema_version 2 on a v3 bundle', {...clone(), schema_version: 2}]);
-  cases.push(['schema_version 4', {...clone(), schema_version: 4}]);
+  // A v4 bundle relabelled as an earlier one: its seal covers the fields that version does not have.
+  cases.push(['schema_version 1 on a v4 bundle', {...clone(), schema_version: 1}]);
+  cases.push(['schema_version 2 on a v4 bundle', {...clone(), schema_version: 2}]);
+  cases.push(['schema_version 3 on a v4 bundle', {...clone(), schema_version: 3}]);
+  cases.push(['schema_version 5', {...clone(), schema_version: 5}]);
   cases.push(['schema_version 0', {...clone(), schema_version: 0}]);
   cases.push(['schema_version "1"', {...clone(), schema_version: '1'}]);
   cases.push(['schema_version absent', (() => { const b: any = clone(); delete b.schema_version; return b; })()]);
@@ -144,7 +145,7 @@ test('exactly 4096 records is accepted at the boundary', t => {
   const target = new Store(ledgeredTarget(from));
   t.after(() => target.close());
   // Every clone is of a live record: nothing is withdrawn in this bundle.
-  Object.assign(bundle, {withdrawals: [], withdrawal_hashes: []});
+  Object.assign(bundle, {withdrawals: [], withdrawal_hashes: [], departures: []});
   assert.deepEqual(target.execute(one, 'restore', reseal(bundle)), {restored: 4096});
 });
 

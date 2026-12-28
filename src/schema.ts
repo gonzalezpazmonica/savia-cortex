@@ -66,13 +66,22 @@ export const TABLES = [
       ) STRICT;
   `,
   `
-      -- SC-008 annex A2: each note that a correction replaced. Not exported: a restore starts it empty.
+      -- SC-008 annex A3: each note that a correction replaced. Its reason is no longer written (annex A5).
       CREATE TABLE IF NOT EXISTS supersessions (
         namespace TEXT NOT NULL, old_id TEXT NOT NULL, new_id TEXT NOT NULL, reason TEXT, recorded_at TEXT NOT NULL,
         PRIMARY KEY(namespace, old_id)
       ) STRICT;
   `,
   history.SCHEMA,
+  `
+      -- SC-008 annex A5: how, why and by which door each note left. A date that is not known is null.
+      CREATE TABLE IF NOT EXISTS departures (
+        namespace TEXT NOT NULL, id TEXT NOT NULL, how TEXT NOT NULL CHECK (how IN ('replaced','withdrawn')),
+        reason_code TEXT CHECK (reason_code IN (${history.REASON_CODES.map(code => `'${code}'`).join(',')})),
+        via TEXT NOT NULL CHECK (via IN (${DOORS.map(door => `'${door}'`).join(',')})), recorded_at TEXT,
+        PRIMARY KEY(namespace, id, how)
+      ) STRICT;
+  `,
   `
       CREATE TABLE IF NOT EXISTS cortex_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;
   `,
@@ -114,8 +123,9 @@ export const GUARDS = [
 
 // SC-006 A3: the number a database carries (`user_version`). It goes up when an older program must not open the
 // database any more; a table that an older program can ignore does not need it. 0 is a database without a number.
-// 1 was the first number; 2 is annex A4, whose notes an older program would copy without their fields.
-export const SCHEMA_VERSION = 2;
+// 1 was the first number; 2 is annex A4, whose notes an older program would copy without their fields; 3 is SC-008 annex
+// A5: an older program would withdraw a replaced note without saying so, and copy no reason and no link.
+export const SCHEMA_VERSION = 3;
 const SQLITE_READONLY = 8;
 
 // Refuses a database of a later version, and answers whether this one still lacks the current number.
@@ -256,6 +266,34 @@ export function labelsFrom(data: Dict): LabelFilter {
 export function correctedLabels(payload: Dict, before: Labels): Labels {
   const {kind = before.kind, project = before.project} = payload as Partial<Labels>;
   return {kind, project};
+}
+
+// The kind and project that all of these notes share, and none where they differ.
+export function sharedLabels(notes: Labels[]): Labels {
+  const shared = (name: keyof Labels) => notes.every(note => note[name] === notes[0]?.[name]) ? notes[0]?.[name] ?? null : null;
+  return {kind: shared('kind'), project: shared('project')};
+}
+
+// SC-008 annex A5: the closed reason of an input, undefined when it gives none.
+export function reasonCode(data: Dict): history.ReasonCode | undefined {
+  if (data.reason_code === undefined) return undefined;
+  const code = history.REASON_CODES.find(name => name === data.reason_code);
+  if (code === undefined) throw new CortexError('INVALID_INPUT');
+  return code;
+}
+
+// The notes that one note replaces, each at the version its author saw.
+export const MAX_REPLACED = 20;
+export type Target = {record_id: string; expected_version: number};
+export function targetsFrom(value: unknown): Target[] {
+  if (!Array.isArray(value) || value.length < 1 || value.length > MAX_REPLACED) throw new CortexError('INVALID_INPUT');
+  const targets = value.map(item => {
+    const data = object(item);
+    if (Object.keys(data).some(key => key !== 'record_id' && key !== 'expected_version')) throw new CortexError('INVALID_INPUT');
+    return {record_id: bounded(data.record_id, 128), expected_version: integer(data.expected_version, 1, Number.MAX_SAFE_INTEGER)};
+  });
+  if (new Set(targets.map(target => target.record_id)).size !== targets.length) throw new CortexError('INVALID_INPUT');
+  return targets;
 }
 
 // The fields as a bundle carries them: every one of them, with null for what is not there.

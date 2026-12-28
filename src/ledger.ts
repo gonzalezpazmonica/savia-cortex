@@ -347,13 +347,13 @@ export function syncLedgers(db: DatabaseSync, ledger: Ledger) {
   });
   // SC-007 A5 rule 12: every record reads hide, also what derives from a withdrawn source and
   // has not been settled yet.
-  // What a file already says stands: the database adds only the ids that none names. One of those whose
-  // replaced text is still kept is the line of a correction cut before it was written.
+  // What a file already says stands: the database adds only the ids that none names. One of those that was replaced
+  // and not withdrawn is the line of a correction cut before it was written.
   const add = (entry: Entry) => { if (!known.has(entryKey(entry))) known.set(entryKey(entry), entry); };
   for (const r of db.prepare(`SELECT namespace, id FROM records WHERE ${claims.WITHDRAWN_ROW}`).all()) {
     const entry = {namespace: String(r.namespace), id: String(r.id)};
     if (known.has(entryKey(entry))) continue;
-    const by = history.textOf(db, entry.namespace, entry.id) === undefined ? undefined :
+    const by = !history.isReplaced(db, entry.namespace, entry.id) ? undefined :
       db.prepare('SELECT new_id FROM supersessions WHERE namespace=? AND old_id=?').get(entry.namespace, entry.id)?.new_id;
     add(by === undefined ? entry : {...entry, superseded_by: String(by)});
   }
@@ -431,6 +431,19 @@ function strictLedger(ledger: Ledger, file: string): Entry[] {
 // Distinct ids of the namespace in one ledger file, in ledger order; a file that cannot be read whole fails.
 export function ledgerIds(ledger: Ledger, file: string, namespace: string): string[] {
   return [...new Set(strictLedger(ledger, file).filter(entry => entry.namespace === namespace).map(entry => entry.id))];
+}
+
+// What these files say of the notes of the namespace: withdrawn, or only replaced and by which one. In doubt, withdrawn.
+export type Named = {withdrawn: Set<string>; replaced: Map<string, string>};
+export function ledgerNames(ledger: Ledger, files: string[], namespace: string): Named {
+  const named: Named = {withdrawn: new Set(), replaced: new Map()};
+  for (const entry of files.flatMap(file => strictLedger(ledger, file))) {
+    if (entry.namespace !== namespace) continue;
+    if (entry.superseded_by === undefined) named.withdrawn.add(entry.id);
+    else named.replaced.set(entry.id, entry.superseded_by);
+  }
+  for (const id of named.withdrawn) named.replaced.delete(id);
+  return named;
 }
 
 // Rule 9: the watermark a reply reports, from the sibling ledger (the file the operator carries). It is
@@ -569,17 +582,39 @@ function marksOf(ledger: Ledger, namespace: string) {
 // The withdrawn records of the namespace that held this text, by their marks. Fails closed when there
 // are marks and no key to compare with.
 export function matching(ledger: Ledger, namespace: string, text: string): string[] {
+  return matcher(ledger, namespace)(text);
+}
+
+// The same for many texts: the key is read once.
+function matcher(ledger: Ledger, namespace: string): (text: string) => string[] {
   const {byMark, keyIds} = marksOf(ledger, namespace);
-  if (byMark.size === 0) return [];
+  if (byMark.size === 0) return () => [];
   const ring = readKeyring();
   if (ring.status === 'absent') throw keyError('WITHDRAWAL_KEY_MISSING');
   if (ring.status === 'unreadable') throw keyError('WITHDRAWAL_KEY_UNREADABLE');
   if ([...keyIds].some(id => !ring.keys.has(id))) throw keyError('WITHDRAWAL_KEY_CHANGED');
-  const found = new Set<string>();
-  for (const keyId of keyIds) {
-    for (const id of byMark.get(markOf(keyId, ring.keys.get(keyId)!, namespace, text)) ?? []) found.add(id);
-  }
-  return [...found];
+  return text => {
+    const found = new Set<string>();
+    for (const keyId of keyIds) {
+      for (const id of byMark.get(markOf(keyId, ring.keys.get(keyId)!, namespace, text)) ?? []) found.add(id);
+    }
+    return [...found];
+  };
+}
+
+// Whether a phrase holds a withdrawn text whole, between any two of its words and whatever punctuation touches them. A
+// mark recognises only a whole text, so every stretch of the phrase is asked for: only for short phrases.
+export function repeatsWithdrawn(ledger: Ledger, namespace: string, phrase: string): boolean {
+  const matches = matcher(ledger, namespace);
+  const words = phrase.split(/\s+/u).filter(Boolean);
+  // `«word».` may start at `«word».` or `word».`, and end in any of its marks.
+  const starts = words.map(word => { const cut = /^[^\p{L}\p{N}]*/u.exec(word)![0].length; return [...Array(cut + 1).keys()].map(i => word.slice(i)); });
+  const ends = words.map(word => { const cut = /[^\p{L}\p{N}]*$/u.exec(word)![0].length; return [...Array(cut + 1).keys()].map(i => word.length - i); });
+  return words.some((_, i) => words.slice(i).some((last, length) => starts[i].some(start => ends[i + length].some(end => {
+    const cut = last.length - end;
+    const stretch = [start, ...words.slice(i + 1, i + length + 1)].join(' ');
+    return cut < stretch.length && matches(stretch.slice(0, stretch.length - cut)).length > 0;
+  }))));
 }
 
 // SC-014 rule 6: the check was skipped by name. What there is to record about it, and the operator is told.
