@@ -6,14 +6,15 @@
 // Nothing here acts, starts anything or authorises anyone to.
 import type { DatabaseSync } from 'node:sqlite';
 import * as claims from './claims.ts';
+import * as attention from './attention.ts';
 import { CortexError } from './errors.ts';
 import * as history from './history.ts';
 import { ABANDON_CODES, type AbandonCode, AGENDA_TYPES, bounded, type Dict, fieldColumns, integer, object, type RecordRow, type Scope, timestamp } from './schema.ts';
 import type { ReadContext } from './reads.ts';
 import type { Store } from './store.ts';
 
-export const AGENDA_WRITES = ['add', 'resolve', 'abandon', 'reopen'] as const;
-export const AGENDA_OPERATIONS = [...AGENDA_WRITES, 'list', 'show'] as const;
+export const AGENDA_WRITES = ['add', 'resolve', 'abandon', 'reopen', 'defer'] as const;
+export const AGENDA_OPERATIONS = [...AGENDA_WRITES, 'list', 'show', 'due'] as const;
 export type AgendaOperation = typeof AGENDA_OPERATIONS[number];
 export const MAX_CONDITIONS = 16;
 export const MAX_PAGE = 100;
@@ -25,13 +26,15 @@ export type Condition = {on: 'date'; at: string} | {on: 'note_changed'; record_i
 type Result = 'due' | 'not_yet' | 'unknown';
 type Attention = Result | 'expired' | 'none';
 // The rule of which notes are served, as src/reads.ts gives it.
-type Rule = {sql: string; bind: string[]};
+export type Rule = {sql: string; bind: string[]};
 
 // ── What is written ────────────────────────────────────────────────────────
 
 export type Entry = {type: typeof AGENDA_TYPES[number]; match: typeof MATCHES[number]; conditions: Condition[]; expires_at: string};
 export type Closing = {agenda_id: string; key: string} & ({operation: 'resolve'; proof: string} |
-  {operation: 'abandon'; code: AbandonCode} | {operation: 'reopen'});
+  {operation: 'abandon'; code: AbandonCode} | {operation: 'reopen'} |
+  // `seen` is what was asking when it was put off: it is worked out before the write and is not part of its input.
+  {operation: 'defer'; of: attention.Of; until: string; seen?: string[] | null});
 export type AgendaWrite = {operation: 'add'; note: Dict; entry: Entry} | Closing;
 
 function closed(value: unknown, keys: string[]): Dict {
@@ -78,6 +81,12 @@ export function parseWrite(scope: Scope, operation: typeof AGENDA_WRITES[number]
     }
     return {operation, note, entry};
   }
+  if (operation === 'defer') {
+    const {agenda_id, claim_id, until, idempotency_key} = closed(data, ['agenda_id', 'claim_id', 'until', 'idempotency_key']);
+    if ((agenda_id === undefined) === (claim_id === undefined)) throw new CortexError('INVALID_INPUT');
+    return {operation, agenda_id: bounded(agenda_id ?? claim_id, 128), key: bounded(idempotency_key, 256),
+      of: claim_id === undefined ? 'intention' : 'claim', until: timestamp(until)};
+  }
   const {agenda_id, idempotency_key, ...rest} = data;
   const closing = {agenda_id: bounded(agenda_id, 128), key: bounded(idempotency_key, 256)};
   if (operation === 'resolve') return {operation, ...closing, proof: bounded(closed(rest, ['proof_record_id']).proof_record_id, 128)};
@@ -118,6 +127,7 @@ export function insert(db: DatabaseSync, namespace: string, id: string, entry: E
 }
 
 export function close(db: DatabaseSync, namespace: string, write: Closing, served: Rule, facts: Rule, at: string) {
+  if (write.operation === 'defer') return putOff(db, namespace, write, served, at);
   const row = db.prepare(`SELECT ${STATE} AS state FROM agenda a WHERE a.namespace=? AND a.id=? AND a.record_id IN
     (SELECT id FROM records WHERE namespace=? AND ${served.sql})`).get(namespace, write.agenda_id, namespace, ...served.bind);
   if (!row) throw new CortexError('NOT_FOUND');
@@ -132,9 +142,20 @@ export function close(db: DatabaseSync, namespace: string, write: Closing, serve
       write.operation === 'abandon' ? write.code : null, at);
 }
 
+function putOff(db: DatabaseSync, namespace: string, write: Extract<Closing, {operation: 'defer'}>, served: Rule, at: string) {
+  const there = write.of === 'claim' ?
+    claims.hasClaims(db) && db.prepare('SELECT 1 FROM claims WHERE namespace=? AND id=?').get(namespace, write.agenda_id) :
+    db.prepare(`SELECT 1 FROM agenda WHERE namespace=? AND id=? AND record_id IN (SELECT id FROM records WHERE namespace=? AND ${served.sql})`)
+      .get(namespace, write.agenda_id, namespace, ...served.bind);
+  if (!there) throw new CortexError('NOT_FOUND');
+  if (write.until <= at) throw new CortexError('INVALID_INPUT', 'the date to defer until has already passed');
+  if (!write.seen) throw new CortexError('CONFLICT', 'it is not asking for attention');
+  attention.remember(db, namespace, write.of, write.agenda_id, write.until, write.seen, at);
+}
+
 // ── Notes and intentions ───────────────────────────────────────────────────
 
-const present = (db: DatabaseSync) => db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='agenda'").get() !== undefined;
+export const present = (db: DatabaseSync) => db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='agenda'").get() !== undefined;
 
 // As a SQL condition over a `records` row: it is not the note of an intention, which is not a fact.
 export function notAgenda(db: DatabaseSync, namespace: string): Rule {
@@ -167,14 +188,14 @@ export function follow(db: DatabaseSync, namespace: string, old: string, receipt
 
 // ── What is read ───────────────────────────────────────────────────────────
 
-const STATE = `coalesce((SELECT CASE how WHEN 'reopened' THEN 'open' ELSE how END FROM agenda_outcomes o
+export const STATE = `coalesce((SELECT CASE how WHEN 'reopened' THEN 'open' ELSE how END FROM agenda_outcomes o
   WHERE o.namespace=a.namespace AND o.agenda_id=a.id ORDER BY o.position DESC LIMIT 1), 'open')`;
 
 type Row = {position: number; agenda_id: string; record_id: string; version: number; type: string; match_by: 'all' | 'any'; conditions: string;
   expires_at: string; added_at: string; state: 'open' | 'resolved' | 'abandoned'} & Record<string, string | number | null>;
 
 // The comparisons of one reply, all of them at one instant.
-function comparing(context: ReadContext) {
+export function comparing(context: ReadContext) {
   const {db, namespace} = context;
   const named = context.hiddenByLedger();
   const left = history.departures(db, namespace, context.gone(), named);
@@ -200,19 +221,19 @@ function comparing(context: ReadContext) {
   // The notes of intentions, with their earlier texts: none of them is a note that enters.
   let intentions: Set<string> | undefined;
   // By the order in which notes are saved. A note that corrects one from before is a change and not an entry.
-  const added = ({project, kind}: {project: string; kind: string}, since: string): Result => {
+  const entered = ({project, kind}: {project: string; kind: string}, since: string): {result: Result; id?: string} => {
     const start = find(since)?.place;
-    if (start === undefined || fieldColumns(db).labels.startsWith('NULL')) return 'unknown';
+    if (start === undefined || fieldColumns(db).labels.startsWith('NULL')) return {result: 'unknown'};
     intentions ??= history.withThoseBefore(db, namespace,
       db.prepare('SELECT record_id FROM agenda WHERE namespace=?').all(namespace).map(row => String(row.record_id)));
     let result: Result = 'not_yet';
     for (const row of db.prepare(`SELECT rowid AS place, id, version, withdrawn_at FROM records
-      WHERE namespace=? AND rowid>? AND project=? AND kind=? ORDER BY rowid`).iterate(namespace, start, project, kind) as Iterable<Held>) {
+      WHERE namespace=? AND rowid>? AND project=? AND kind=? ORDER BY rowid DESC`).iterate(namespace, start, project, kind) as Iterable<Held>) {
       if (intentions.has(row.id) || history.replacedBy(db, namespace, [row.id]).some(id => (find(id)?.place ?? 0) <= start)) continue;
-      if (leaving(row) !== 'withdrawn') return 'due';
+      if (leaving(row) !== 'withdrawn') return {result: 'due', id: row.id};
       result = 'unknown';
     }
-    return result;
+    return {result};
   };
 
   const claimed = (id: string, state: string): Result => {
@@ -224,11 +245,11 @@ function comparing(context: ReadContext) {
     switch (item.on) {
       case 'date': return reached(item.at);
       case 'note_changed': return changed(item.record_id);
-      case 'note_added': return added(item, since);
+      case 'note_added': return entered(item, since).result;
       case 'claim_state': return claimed(item.claim_id, item.state);
     }
   };
-  return {sound, reached, compare, known: (id: string) => {
+  return {sound, reached, compare, entered, known: (id: string) => {
     const row = find(id);
     return row !== undefined && leaving(row) !== 'withdrawn';
   }};
@@ -242,6 +263,7 @@ function join(results: Result[], match: 'all' | 'any'): Result {
 
 // The read of the agenda: one intention by its identifier, or a page of them, from one snapshot and at one instant.
 export function readAgenda(context: ReadContext, served: () => Rule, data: Dict) {
+  if (data.due !== undefined || data.seen !== undefined) return readAttention(context, served, data);
   const {namespace: _, agenda_id, ...asked} = closed(data, ['namespace', 'agenda_id', 'state', 'limit', 'cursor']);
   const id = agenda_id === undefined ? undefined : bounded(agenda_id, 128);
   if (id !== undefined && Object.keys(asked).length > 0) throw new CortexError('INVALID_INPUT');
@@ -285,6 +307,23 @@ export function readAgenda(context: ReadContext, served: () => Rule, data: Dict)
   }
 }
 
+// What waits for attention (src/attention.ts), from one snapshot: all of it, or what is asking of one petition.
+function readAttention(context: ReadContext, served: () => Rule, data: Dict) {
+  const {db} = context;
+  db.exec('BEGIN');
+  try {
+    if (data.seen !== undefined) {
+      const {of, id} = data.seen as {of: attention.Of; id: string};
+      return {seen: attention.seenNow(context, served(), of, id)};
+    }
+    const {project} = closed(data.due, ['project']);
+    return {schema_version: 1, authorizes_action: false, notice: attention.NOTICE,
+      ...attention.report(context, served(), project === undefined ? undefined : bounded(project, 128))};
+  } finally {
+    db.exec('COMMIT');
+  }
+}
+
 function describe(db: DatabaseSync, namespace: string, row: Row, {sound, reached, compare, known}: ReturnType<typeof comparing>) {
   const compared = (JSON.parse(row.conditions) as Condition[]).map(item => ({...item, result: compare(item, row.agenda_id)}));
   // What is not known is said without naming the note, which may be one that was withdrawn.
@@ -306,5 +345,16 @@ export function runAgenda(store: Store, scope: Scope, operation: AgendaOperation
     if (operation === 'show' ? data.agenda_id === undefined : data.agenda_id !== undefined) throw new CortexError('INVALID_INPUT');
     return store.reader(scope).agenda(data);
   }
-  return {schema_version: 1, authorizes_action: false, ...store.inAgenda(scope, parseWrite(scope, operation, input))};
+  if (operation === 'due') return store.reader(scope).agenda({due: object(input)});
+  const write = parseWrite(scope, operation, input);
+  if (write.operation === 'defer') {
+    const {seen} = store.reader(scope).agenda({seen: {of: write.of, id: write.agenda_id}}) as {seen: string[] | null};
+    // Not enumerable: the key of a write is compared with what the person sent.
+    Object.defineProperty(write, 'seen', {value: seen});
+  }
+  const done = store.inAgenda(scope, write);
+  if (write.operation === 'defer' && write.of === 'claim') {
+    return {schema_version: 1, authorizes_action: false, claim_id: done.agenda_id, receipt: done.receipt};
+  }
+  return {schema_version: 1, authorizes_action: false, ...done};
 }

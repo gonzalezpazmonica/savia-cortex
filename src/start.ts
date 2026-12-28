@@ -1,8 +1,10 @@
 // SC-010 annex A3: the `start` and `history` steps of `cortex read`. `start` is what is given when a session
 // begins: the same selection for every consumer, always saying how much it leaves out. `history` is the one step
-// that gives a text a correction replaced. Contract: docs/contracts/read-v1.md.
+// that gives a text a correction replaced. SC-027 annex A1 adds what waits for attention (src/attention.ts): a section
+// of `start` when it is asked for, and the `due` step that gives all of it. Contract: docs/contracts/read-v1.md.
+import * as attention from './attention.ts';
 import { CortexError } from './errors.ts';
-import { atStep, meter, parseReadWithStart, ReadError, readCursor, type StartStep,
+import { atStep, type Attention, meter, parseReadWithStart, ReadError, readCursor, type StartStep,
   writeCursor } from './read_batch.ts';
 import { currentNotes, READS, type ReadContext } from './reads.ts';
 import { type Dict, fieldColumns, restoreMark, type Scope } from './schema.ts';
@@ -165,6 +167,33 @@ function startStep(context: ReadContext, asked: Extract<StartStep, {op: 'start'}
     bytes: chosen.reduce((sum, held) => sum + held.size, 0), max_bytes, rest, notes: chosen.map(held => held.note)};
 }
 
+// How much of a text the section of `start` shows.
+const SHOWN = 200;
+
+const due = (context: ReadContext, named: ReadonlySet<string>, project: string) =>
+  attention.report(context, currentNotes(context.db, context.namespace, named, true), project);
+
+// How many wait, by kind, and the first of them that fit, with their texts cut short. The bytes are its own: it
+// takes nothing from those of the notes.
+function attentionSection(context: ReadContext, asked: Attention, project: string, named: ReadonlySet<string>, principal: string) {
+  const {items: all, ...found} = due(context, named, project);
+  const items: attention.Item[] = [];
+  let bytes = 0;
+  for (const whole of all) {
+    const characters = Array.from(whole.untrusted_text ?? '');
+    const item: attention.Item = characters.length <= SHOWN ? whole :
+      {...whole, untrusted_text: characters.slice(0, SHOWN).join(''), cut: true};
+    const size = Buffer.byteLength(JSON.stringify(item), 'utf8') + 1;
+    if (bytes + size > asked.max_bytes) break;
+    bytes += size;
+    items.push(item);
+  }
+  const waiting = asked.proposals === undefined ? undefined : attention.waiting(context, principal, asked.proposals);
+  return {authorizes_action: false, notice: attention.NOTICE, ...found, items, omitted: all.length - items.length, bytes,
+    max_bytes: asked.max_bytes, rest: items.length < all.length || items.some(item => item.cut) ? {op: 'due', project} : null,
+    proposals: waiting === undefined ? {counted: false} : {counted: true, waiting}};
+}
+
 type History = ReturnType<Store['history']>;
 
 // Every page of `history`, read from the snapshot of the request.
@@ -188,12 +217,12 @@ function historyStep(record_id: string, versions: History) {
     versions.map(({source_ref, entered_via, principal, reason_code, via, ...version}) => version)};
 }
 
-type Input = {request: Dict; withheld: () => string[]; warnings: () => object[]};
+type Input = {request: Dict; principal: string; withheld: () => string[]; warnings: () => object[]};
 
 // Answers a request that has a `start` or a `history` step, all its steps from one snapshot. The other steps are
 // those of `batch`, asked one by one inside this transaction.
 function withStart(context: ReadContext, data: Dict) {
-  const {request, withheld, warnings} = data as unknown as Input;
+  const {request, principal, withheld, warnings} = data as unknown as Input;
   const steps = parseReadWithStart(request);
   const {db} = context;
   const take = meter();
@@ -208,7 +237,15 @@ function withStart(context: ReadContext, data: Dict) {
       exec: (sql: string) => { if (sql !== 'BEGIN' && sql !== 'COMMIT') db.exec(sql); },
     } as ReadContext['db']};
     const answers = steps.map((step, index) => atStep(index, () => {
-      if (step.op === 'start') return take(index, startStep(inside, step, named, keptBack));
+      if (step.op === 'start') {
+        const notes = startStep(inside, step, named, keptBack);
+        return take(index, step.attention === undefined ? notes :
+          {...notes, attention: attentionSection(inside, step.attention, step.project, named, principal)});
+      }
+      if (step.op === 'due') {
+        return take(index, {op: step.op, project: step.project, authorizes_action: false, notice: attention.NOTICE,
+          ...due(inside, named, step.project)});
+      }
       if (step.op === 'history') return take(index, historyStep(step.record_id, allVersions(inside, step.record_id)));
       try {
         return take(index, READS.batch(inside, {schema_version: 1, steps: [(request.steps as unknown[])[index]]}).steps[0]);
@@ -227,11 +264,11 @@ function withStart(context: ReadContext, data: Dict) {
 
 Object.assign(READS, {withStart});
 
-// What `cortex read` answers. A request with a `start` or a `history` step also carries the warnings of the
+// What `cortex read` answers. A request with a `start`, a `history` or a `due` step also carries the warnings of the
 // database in the reply, so that a consumer that drops stderr still has them.
 export function readRequest(store: Store, scope: Scope, request: unknown) {
   const reader = store.reader(scope) as ReturnType<Store['reader']> & {withStart: (input: Input) => object};
-  if (!parseReadWithStart(request).some(step => step.op === 'start' || step.op === 'history')) return reader.batch(request);
-  return reader.withStart({request: request as Dict,
+  if (!parseReadWithStart(request).some(step => step.op === 'start' || step.op === 'history' || step.op === 'due')) return reader.batch(request);
+  return reader.withStart({request: request as Dict, principal: scope.principal,
     withheld: () => store.withheldVersions(scope.namespace), warnings: () => store.warnings});
 }
