@@ -154,6 +154,33 @@ test('C2: a retired note that holds text is named', t => {
   has(check(w), 'RETIRED_NOTE_WITH_TEXT', w.gone);
 });
 
+// The rows of the store say retired with `withdrawn_at` or with the version: either one hides the note, so a
+// text left under it is served by nothing and is still in the file.
+test('C2: a note marked retired that keeps its version and its text is named, also after a repair', t => {
+  const w = workspace(t);
+  damage(w, "UPDATE records SET withdrawn_at='2026-12-27T00:00:00.000Z' WHERE id=?", w.b);
+  has(check(w), 'RETIRED_NOTE_WITH_TEXT', w.b);
+  const before = untouchable(w);
+  const report = check(w, '--repair-index');
+  assert.equal(report.healthy, false);
+  assert.deepEqual(report.problems.map(problem => [problem.code, problem.record_id]), [['RETIRED_NOTE_WITH_TEXT', w.b]]);
+  assert.equal(untouchable(w), before);
+  // The copy does not carry that text and is not refused, so the answer does not say that it is.
+  assert.equal(cortex(w, 'export', [], {}).status, 0);
+  assert.doesNotMatch(report.problems[0].action, /is refused/);
+});
+
+test('C2: a note hidden only because what it derives from was withdrawn is not said to be retired with text', t => {
+  const w = workspace(t);
+  const store = new Store(w.path);
+  store.execute(scope, 'claim_add', {statement: 'synthetic claim', idempotency_key: 'claim',
+    support: [{record_id: w.a, group: 'g'}, {record_id: w.b, derived_from: w.a}]});
+  store.close();
+  damage(w, "UPDATE records SET version=2, text=NULL, withdrawn_at='2026-12-27T00:00:00.000Z' WHERE id=?", w.a);
+  assert.deepEqual(check(w).problems.filter(problem => problem.record_id === w.b &&
+    !problem.code.startsWith('RELEVANCE_INDEX_')), []);
+});
+
 test('C1: an identifier that is not one is not repeated', t => {
   const w = workspace(t);
   damage(w, 'UPDATE records SET id=?, version=7 WHERE id=?', `${MARKER} ${'x'.repeat(200)}`, w.b);
