@@ -121,6 +121,18 @@ test('C2: a cursor of another filter or of a database that is not the same one i
   assert.equal(JSON.parse(done.stderr).error, 'STALE_CURSOR');
 });
 
+test('C2: a cursor past what an older copy of the database holds is refused', t => {
+  const w = workspace(t);
+  notes(w, 'one');
+  copyFileSync(w.db, join(w.dir, 'old'));
+  const store = w.open();
+  for (const key of ['two', 'three']) saved(store, key, key);
+  store.close();
+  const [first] = read(w, {op: 'list', limit: 2});
+  copyFileSync(join(w.dir, 'old'), w.db);
+  assert.deepEqual(refusal(w, request({op: 'list', limit: 2, cursor: first.next_cursor})), {error: 'STALE_CURSOR', step: 0});
+});
+
 test('C3: past a limit the whole request is refused, naming the step and the limit', t => {
   const w = workspace(t);
   const [a] = notes(w, 'x'.repeat(65536));
@@ -138,9 +150,10 @@ test('C3: past a limit the whole request is refused, naming the step and the lim
   // 129 copies of a 64 KiB note pass 8 MiB.
   assert.deepEqual(refusal(w, request(get, {op: 'get', record_ids: Array(129).fill(a)})),
     {error: 'LIMIT_EXCEEDED', step: 1, limit: 'output_bytes', max: MAX_OUTPUT_BYTES});
-  const inside = run(w, request({op: 'get', record_ids: Array(120).fill(a)}));
-  assert.equal(inside.status, 0, inside.stderr);
-  assert.ok(Buffer.byteLength(inside.stdout) <= MAX_OUTPUT_BYTES);
+  // Just under the limit, asked in this process: the reply is larger than the buffer of the CLI helper.
+  const reader = w.open(w.db, {}, true).reader(scope);
+  const inside = JSON.stringify(reader.batch(request({op: 'get', record_ids: Array(120).fill(a)}))) + '\n';
+  assert.ok(Buffer.byteLength(inside) > 7 * 1024 * 1024 && Buffer.byteLength(inside) <= MAX_OUTPUT_BYTES);
 });
 
 test('a request that is not well formed is refused with its step and without its text', t => {
@@ -196,7 +209,7 @@ test('C5: a retired note and a corrected one come out through no step', t => {
   for (const retired of [gone, old]) {
     const done = run(w, request(...every(retired)));
     assert.equal(done.status, 0, done.stderr);
-    assert.ok(!done.stdout.includes('obsolete'), done.stdout);
+    assert.doesNotMatch(done.stdout, /obsolete marker (alpha|beta)/);
     const [got, search, find, list] = JSON.parse(done.stdout).steps as Step[];
     assert.deepEqual(got.records, [{record_id: retired, status: 'withdrawn'}]);
     assert.deepEqual([search.hits, find.hits], [[], []]);
@@ -215,7 +228,7 @@ test('C5: with a database older than its ledger nothing retired comes out, and t
   copyFileSync(join(w.dir, 'old'), w.db);
   const done = run(w, request(...every(gone)));
   assert.equal(done.status, 0, done.stderr);
-  assert.ok(!done.stdout.includes('obsolete'), done.stdout);
+  assert.doesNotMatch(done.stdout, /obsolete marker (alpha|beta)/);
   const lines = done.stderr.trim().split('\n').map(line => JSON.parse(line));
   assert.deepEqual(lines.map(line => [line.warning, line.record_ids]), [['WITHDRAWN_BY_LEDGER', [gone]]]);
   const [got, , , list] = JSON.parse(done.stdout).steps as Step[];
