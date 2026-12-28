@@ -1,0 +1,423 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { copyFileSync, mkdirSync, readFileSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { after, test, type TestContext } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import type { CortexError, Store } from '../src/store.ts';
+import { assertNoNetworkAttempts, denyNetwork } from './fixtures/sc007_a1_scene.ts';
+import { cli, observation, revocation, saved, scope, workspace, type Workspace } from './support/sc014.ts';
+
+// SC-028: the file of an inquiry (docs/contracts/research-files-v0.md). Invented data only: a bakery whose rye
+// bread does not rise.
+denyNetwork();
+after(assertNoNetworkAttempts);
+
+type Json = Record<string, any>;
+const root = fileURLToPath(new URL('..', import.meta.url));
+const QUESTION = '¿por qué el pan de centeno de la panadería no sube?';
+
+// Loaded by each test, so that each one fails on its own while the module is not there.
+async function run(store: Store, operation: string, input: Json = {}, owner = scope): Promise<Json> {
+  const {runResearch} = await import('../src/research.ts');
+  return runResearch(store, owner, operation as never, input) as Json;
+}
+let serial = 0;
+const link = (store: Store, research_id: string, role: string, input: Json, key = `l${serial++}`) =>
+  run(store, 'link', {research_id, role, idempotency_key: key, ...input});
+const reopen = (store: Store, research_id: string, claim_id: string, record_id: string, key = `r${serial++}`) =>
+  run(store, 'reopen', {research_id, claim_id, record_id, idempotency_key: key});
+const show = (store: Store, research_id: string, extra: Json = {}) => run(store, 'show', {research_id, ...extra});
+const note = (store: Store, text: string, extra: Json = {}) => saved(store, `n${serial++}`, text, extra);
+const revoke = (store: Store, id: string) => store.execute(scope, 'revoke', revocation(`x${serial++}`, id));
+const refused = (code: string) => (error: unknown) => (error as CortexError).code === code;
+const open = async (store: Store, text = QUESTION, key = `o${serial++}`) => {
+  const question = note(store, text);
+  return {question, ...await run(store, 'open', {question_record_id: question, idempotency_key: key}) as {research_id: string; similar: Json[]}};
+};
+const hypothesis = async (store: Store, research: string, statement: string, support: string[] = []) =>
+  (await link(store, research, 'hypothesis', {statement, support: support.map((record_id, i) => ({record_id, group: `g${i}`}))})).claim_id as string;
+const of = (shown: Json, claim_id: string) => shown.hypotheses.find((item: Json) => item.claim_id === claim_id);
+
+// The whole invented case: two hypotheses, one refuted, a test that ran and one that did not, and something to do.
+async function bakery(store: Store) {
+  const {question, research_id} = await open(store);
+  const fridge = note(store, 'la nevera de la masa madre marcaba dos grados');
+  const flour = note(store, 'el saco de harina nuevo es de otro molino');
+  const cold = await hypothesis(store, research_id, 'la masa madre pasa demasiado frío', [fridge]);
+  const mill = await hypothesis(store, research_id, 'la harina nueva tiene menos fuerza', [flour]);
+  const plan = note(store, 'hacer una hornada con la harina del molino de antes');
+  await link(store, research_id, 'test', {record_id: plan, about: mill});
+  const outcome = note(store, 'con la harina de antes el pan tampoco subió');
+  await link(store, research_id, 'result', {record_id: outcome, about: mill, says: 'against', test: plan});
+  await link(store, research_id, 'refutation', {record_id: outcome, about: mill, test: plan});
+  const warm = note(store, 'probar la masa madre a veinticuatro grados');
+  await link(store, research_id, 'test', {record_id: warm, about: cold});
+  const vague = note(store, 'el horno se abrió a media cocción y no se puede saber nada');
+  await link(store, research_id, 'result', {record_id: vague, about: cold, says: 'unclear'});
+  const {runAgenda} = await import('../src/agenda.ts');
+  const agenda_id = (runAgenda(store, scope, 'add', {type: 'intention', text: 'comprar un termómetro para la nevera',
+    source_ref: 'fixture:todo', observed_at: '2026-01-01T00:00:00Z', conditions: [{on: 'date', at: '2026-06-01T00:00:00Z'}],
+    expires_at: '2099-01-01T00:00:00Z', idempotency_key: 'todo'}) as Json).agenda_id;
+  await link(store, research_id, 'pending', {agenda_id});
+  return {research_id, question, fridge, flour, cold, mill, plan, outcome, warm, vague, agenda_id};
+}
+
+// ── C1 ─────────────────────────────────────────────────────────────────────
+
+test('C1: the tables hold references with version, role and date, and no text', async t => {
+  const w = workspace(t);
+  const store = w.open();
+  const b = await bakery(store);
+  const db = new DatabaseSync(w.db, {readOnly: true});
+  t.after(() => db.close());
+  for (const table of ['research', 'research_links']) {
+    const rows = JSON.stringify(db.prepare(`SELECT * FROM ${table}`).all());
+    assert.ok(rows.includes(b.research_id), table);
+    assert.doesNotMatch(rows, /harina|masa|centeno|termómetro/, table);
+  }
+  assert.ok(db.prepare('SELECT version, recorded_at FROM research_links').all().every(row => row.version === 1 && typeof row.recorded_at === 'string'));
+  assert.throws(() => new DatabaseSync(w.db).exec('DELETE FROM research_links'), /impossible/);
+});
+
+test('C1: what is of another namespace, withdrawn or not there is refused alike, and nothing is written', async t => {
+  const store = workspace(t).open();
+  const {research_id} = await open(store);
+  const gone = note(store, 'nota que se retira');
+  revoke(store, gone);
+  const foreign = (store.execute({...scope, namespace: 'other'}, 'observe', observation('f', 'de otro')) as Json).record_id;
+  const claim = await hypothesis(store, research_id, 'una hipótesis');
+  const answers = new Set<string>();
+  const attempt = async (action: Promise<unknown>) => {
+    await assert.rejects(action, (error: CortexError) => { answers.add(`${error.code} ${error.detail}`); return true; });
+  };
+  for (const record_id of [gone, foreign, 'nobody']) {
+    await attempt(link(store, research_id, 'test', {record_id}));
+    await attempt(link(store, research_id, 'result', {record_id, about: claim, says: 'for'}));
+    await attempt(link(store, research_id, 'refutation', {record_id, about: claim}));
+    await attempt(link(store, research_id, 'hypothesis', {statement: 's', support: [{record_id, group: 'g'}]}));
+    await attempt(run(store, 'open', {question_record_id: record_id, idempotency_key: `o${serial++}`}));
+  }
+  await attempt(link(store, research_id, 'hypothesis', {claim_id: 'nobody'}));
+  await attempt(link(store, research_id, 'pending', {agenda_id: 'nobody'}));
+  await attempt(link(store, 'nobody', 'test', {record_id: note(store, 'vigente')}));
+  await attempt(show(store, 'nobody'));
+  await attempt(run(store, 'show', {research_id}, {...scope, namespace: 'other'}));
+  assert.equal(answers.size, 1, [...answers].join(' | '));
+  assert.match([...answers][0], /^NOT_FOUND /);
+  const shown = await show(store, research_id);
+  assert.deepEqual([shown.tests, shown.results, shown.pending, shown.hypotheses.length], [[], [], [], 1]);
+});
+
+test('C1: roles and shapes are closed, and a key answers the same and refuses something else', async t => {
+  const store = workspace(t).open();
+  const {research_id} = await open(store);
+  const fact = note(store, 'un hecho');
+  for (const [role, input] of [['proof', {record_id: fact}], ['test', {record_id: fact, command: 'x'}],
+    ['result', {record_id: fact}], ['refutation', {record_id: fact}], ['pending', {}]] as Array<[string, Json]>) {
+    await assert.rejects(link(store, research_id, role, input), refused('INVALID_INPUT'), role);
+  }
+  const first = await link(store, research_id, 'test', {record_id: fact}, 'same');
+  assert.deepEqual(await link(store, research_id, 'test', {record_id: fact}, 'same'), first);
+  await assert.rejects(link(store, research_id, 'test', {record_id: note(store, 'otro')}, 'same'), refused('CONFLICT'));
+  await assert.rejects(link(store, research_id, 'test', {record_id: fact}), refused('CONFLICT'));
+  assert.equal(first.authorizes_action, false);
+});
+
+// ── C2 ─────────────────────────────────────────────────────────────────────
+
+test('C2: a new process that has only the output of show answers five questions about the case', async t => {
+  const w = workspace(t);
+  const store = w.open();
+  const b = await bakery(store);
+  store.close();
+  const out = cli(w, ['research', 'show', w.scope, w.db, b.research_id, '--json'], {});
+  assert.equal(out.status, 0, out.stderr);
+  assert.ok(Buffer.byteLength(out.stdout) <= 12_000);
+  const s = JSON.parse(out.stdout);
+  assert.equal(s.authorizes_action, false);
+  // 1. What is asked?
+  assert.equal(s.question.text, QUESTION);
+  // 2. Which hypotheses are there, in what state, and what supports each?
+  assert.deepEqual(s.hypotheses.map((h: Json) => [h.statement, h.status, h.support_state, h.support.map((x: Json) => x.text)]), [
+    ['la masa madre pasa demasiado frío', 'open', 'current', ['la nevera de la masa madre marcaba dos grados']],
+    ['la harina nueva tiene menos fuerza', 'refuted', 'current', ['el saco de harina nuevo es de otro molino']]]);
+  // 3. What was refuted, and with what?
+  assert.deepEqual(s.hypotheses.filter((h: Json) => h.status === 'refuted').flatMap((h: Json) => h.refutations.map((r: Json) => [h.claim_id, r.text])),
+    [[b.mill, 'con la harina de antes el pan tampoco subió']]);
+  // 4. What was tested, and what came out?
+  assert.deepEqual(s.results.map((r: Json) => [r.test ?? null, r.says, r.text]), [
+    [b.plan, 'against', 'con la harina de antes el pan tampoco subió'],
+    [null, 'unclear', 'el horno se abrió a media cocción y no se puede saber nada']]);
+  assert.deepEqual(of(s, b.cold).results, {for: 0, against: 0, unclear: 1});
+  // 5. What is left?
+  assert.deepEqual([s.missing.tests_without_result, s.missing.hypotheses_without_result, s.pending.map((p: Json) => [p.text, p.state, p.attention])],
+    [[b.warm], [b.cold], [['comprar un termómetro para la nevera', 'open', 'due']]]);
+  assert.deepEqual(s.omitted, {});
+  const human = cli(w, ['research', 'show', w.scope, w.db, b.research_id], {});
+  assert.match(human.stdout, /refutada/);
+  assert.match(human.stdout, /no autoriza a hacer nada/);
+  assert.doesNotMatch(human.stdout + out.stdout, /demostrad|proven/i);
+});
+
+test('C2: what does not fit under the cap is said, and the cap is kept', async t => {
+  const w = workspace(t);
+  const store = w.open();
+  const b = await bakery(store);
+  for (let i = 0; i < 40; i++) await link(store, b.research_id, 'test', {record_id: note(store, `prueba larga ${i} `.repeat(30))});
+  store.close();
+  for (const [max, flags] of [[2048, ['--json']], [2048, []], [6000, ['--json']]] as Array<[number, string[]]>) {
+    const out = cli(w, ['research', 'show', w.scope, w.db, b.research_id, '--max-bytes', String(max), ...flags], {});
+    assert.equal(out.status, 0, out.stderr);
+    assert.ok(Buffer.byteLength(out.stdout) <= max, `${Buffer.byteLength(out.stdout)} > ${max}`);
+    if (flags.length === 0) { assert.match(out.stdout, /No cabe/); continue; }
+    const s = JSON.parse(out.stdout);
+    assert.equal(s.tests.length + s.omitted.tests, 42);
+    assert.ok(s.question.text.startsWith('¿por qué'));
+  }
+  assert.equal(cli(w, ['research', 'show', w.scope, w.db, b.research_id, '--max-bytes', '100'], {}).status, 1);
+});
+
+// ── C3 ─────────────────────────────────────────────────────────────────────
+
+test('C3: a refuted hypothesis is reopened only with a note saved after the refutation, of another source', async t => {
+  const store = workspace(t).open();
+  const before = note(store, 'una nota anterior', {source_ref: 'fixture:before'});
+  const b = await bakery(store);
+  assert.equal(of(await show(store, b.research_id), b.mill).status, 'refuted');
+  const try_ = (record_id: string) => reopen(store, b.research_id, b.mill, record_id);
+  // Saved before the refutation.
+  await assert.rejects(try_(before), refused('CONFLICT'));
+  await assert.rejects(try_(b.outcome), refused('CONFLICT'));
+  // Another copy of the same text, or of the same source.
+  await assert.rejects(try_(note(store, 'Con la harina de antes, el pan tampoco subió'.replace(',', ''))), refused('CONFLICT'));
+  await assert.rejects(try_(note(store, 'dicho de otra manera', {source_ref: (store.note(scope, b.flour) as Json).source_ref})), refused('CONFLICT'));
+  // The same test run again.
+  const again = note(store, 'repetida la hornada, igual que antes');
+  await link(store, b.research_id, 'result', {record_id: again, about: b.mill, says: 'for', test: b.plan});
+  await assert.rejects(try_(again), refused('CONFLICT'));
+  // A note that only corrects an earlier one is not new.
+  const {parseBatch, runBatch} = await import('../src/batch.ts');
+  const corrected = runBatch(store, scope, parseBatch({schema_version: 1, observe: [{...observation('c', 'una nota anterior corregida'),
+    replaces: [{record_id: before, expected_version: 1}]}]})).observe[0].record_id;
+  await assert.rejects(try_(corrected), refused('CONFLICT'));
+  const fresh = note(store, 'el análisis del molino dice que la harina era de trigo blando');
+  await try_(fresh);
+  const h = of(await show(store, b.research_id), b.mill);
+  assert.deepEqual([h.status, h.refutations.map((r: Json) => r.record_id), h.reopenings.map((r: Json) => r.record_id)],
+    ['reopened', [b.outcome], [fresh]]);
+  await assert.rejects(try_(note(store, 'más')), refused('CONFLICT'));
+});
+
+// ── C4 ─────────────────────────────────────────────────────────────────────
+
+test('C4: an unclear result adds to neither side, and results of one origin count once', async t => {
+  const store = workspace(t).open();
+  const {research_id} = await open(store);
+  const h = await hypothesis(store, research_id, 'una hipótesis');
+  const result = async (text: string, says: string, source_ref: string) =>
+    link(store, research_id, 'result', {record_id: note(store, text, {source_ref}), about: h, says});
+  await result('hornada uno subió', 'for', 'fixture:cuaderno');
+  await result('hornada dos subió', 'for', 'fixture:cuaderno');
+  await result('Hornada dos, subió', 'for', 'fixture:otra');
+  await result('no se ve nada', 'unclear', 'fixture:foto');
+  assert.deepEqual(of(await show(store, research_id), h).results, {for: 2, against: 0, unclear: 1});
+  await result('hornada tres no subió', 'against', 'fixture:cuaderno');
+  assert.deepEqual(of(await show(store, research_id), h).results, {for: 1, against: 0, unclear: 2});
+});
+
+test('C4: no text of the program says that something is proven', () => {
+  for (const name of ['research.ts', 'research_cli.ts']) {
+    assert.doesNotMatch(readFileSync(join(root, 'src', name), 'utf8'), /demostrad|\bproven\b/i, name);
+  }
+});
+
+// ── C5 ─────────────────────────────────────────────────────────────────────
+
+test('C5: opening shows those there are with similar words, and whether they ended refuted, and goes on', async t => {
+  const store = workspace(t).open();
+  const first = await bakery(store);
+  await open(store, '¿qué pintura aguanta mejor en la puerta del jardín?');
+  const again = await open(store, '¿por qué no sube el pan de centeno los lunes?');
+  assert.deepEqual(again.similar.map((item: Json) => [item.research_id, item.question, item.refuted]),
+    [[first.research_id, QUESTION, 'some']]);
+  assert.equal((await run(store, 'list')).total, 3);
+  revoke(store, first.question);
+  assert.deepEqual((await open(store, 'el pan de centeno de la panadería no sube nada')).similar.map((item: Json) => item.research_id),
+    [again.research_id]);
+});
+
+// ── C6 ─────────────────────────────────────────────────────────────────────
+
+const SECRET = 'xilófono-retirado-91ab';
+
+test('C6: what is withdrawn leaves no text, identifier or count, and support is worked out again', async t => {
+  const w = workspace(t);
+  const store = w.open();
+  const b = await bakery(store);
+  const test_ = note(store, `prueba ${SECRET}`);
+  await link(store, b.research_id, 'test', {record_id: test_});
+  const extra = note(store, `resultado ${SECRET}`);
+  await link(store, b.research_id, 'result', {record_id: extra, about: b.cold, says: 'for'});
+  assert.equal(of(await show(store, b.research_id), b.cold).results.for, 1);
+  for (const id of [test_, extra, b.fridge, b.warm]) revoke(store, id);
+  const shown = await show(store, b.research_id);
+  const h = of(shown, b.cold);
+  assert.deepEqual([h.support, h.support_state, h.results.for, shown.tests.length, shown.omitted], [[], 'abstain', 0, 1, {}]);
+  const said = JSON.stringify(shown);
+  for (const gone of [SECRET, test_, extra, b.fridge, b.warm]) assert.ok(!said.includes(gone), gone);
+});
+
+test('C6: a hypothesis whose refutation is withdrawn does not revive: it is to be reviewed, and what left is not said', async t => {
+  const store = workspace(t).open();
+  const b = await bakery(store);
+  revoke(store, b.outcome);
+  const shown = await show(store, b.research_id);
+  const h = of(shown, b.mill);
+  assert.deepEqual([h.status, h.refutations, h.results], ['review', [], {for: 0, against: 0, unclear: 0}]);
+  assert.ok(!JSON.stringify(shown).includes(b.outcome));
+  assert.doesNotMatch(JSON.stringify(shown), /withdr|retir|revok/i);
+  await reopen(store, b.research_id, b.mill, note(store, 'una comprobación nueva del molino'));
+  assert.equal(of(await show(store, b.research_id), b.mill).status, 'reopened');
+});
+
+test('C6: withdrawing the question closes the file to reading and erases nothing else; a correction is followed', async t => {
+  const w = workspace(t);
+  const store = w.open();
+  const b = await bakery(store);
+  const {parseBatch, runBatch} = await import('../src/batch.ts');
+  const corrected = runBatch(store, scope, parseBatch({schema_version: 1, observe: [{...observation('q', '¿por qué el centeno no sube?'),
+    replaces: [{record_id: b.question, expected_version: 1}]}]})).observe[0].record_id;
+  assert.equal((await show(store, b.research_id)).question.record_id, corrected);
+  revoke(store, corrected);
+  await assert.rejects(show(store, b.research_id), refused('NOT_FOUND'));
+  await assert.rejects(link(store, b.research_id, 'test', {record_id: note(store, 'x')}), refused('NOT_FOUND'));
+  assert.equal((await run(store, 'list')).total, 0);
+  assert.equal((store.note(scope, b.flour) as Json).status, 'current');
+});
+
+test('C6: with the withdrawal in the ledger and an older database, the file does not give it', async t => {
+  const w = workspace(t);
+  const store = w.open();
+  const b = await bakery(store);
+  store.close();
+  copyFileSync(w.db, w.db + '.old');
+  const next = w.open();
+  revoke(next, b.flour);
+  revoke(next, b.outcome);
+  next.close();
+  copyFileSync(w.db + '.old', w.db);
+  const shown = await show(w.open(w.db, {}, true), b.research_id);
+  const said = JSON.stringify(shown);
+  for (const gone of [b.flour, b.outcome, 'otro molino', 'tampoco subió']) assert.ok(!said.includes(gone), gone);
+  assert.equal(of(shown, b.mill).status, 'review');
+});
+
+// ── C7 ─────────────────────────────────────────────────────────────────────
+
+const version = (path: string, sql?: string) => {
+  const db = new DatabaseSync(path);
+  try { if (sql === undefined) return Number(db.prepare('PRAGMA user_version').get()!.user_version); db.exec(sql); return 0; } finally { db.close(); }
+};
+
+test('C7: a database from before is read as it is, and brought up to date whatever its number says', async t => {
+  const {SCHEMA_VERSION} = await import('../src/schema.ts');
+  assert.ok(SCHEMA_VERSION >= 5);
+  for (const before of [4, SCHEMA_VERSION]) {
+    const w = workspace(t);
+    const first = w.open();
+    const question = note(first, QUESTION);
+    first.close();
+    version(w.db, `DROP TABLE research_reopenings; DROP TABLE research_links; DROP TABLE research; PRAGMA user_version = ${before}`);
+    const bytes = readFileSync(w.db);
+    const reader = w.open(w.db, {}, true);
+    assert.equal((await run(reader, 'list')).total, 0);
+    await assert.rejects(show(reader, 'x'), refused('NOT_FOUND'));
+    reader.close();
+    assert.deepEqual(readFileSync(w.db), bytes);
+    const store = w.open();
+    await run(store, 'open', {question_record_id: question, idempotency_key: 'o'});
+    store.close();
+    assert.equal(version(w.db), SCHEMA_VERSION);
+    const current = readFileSync(w.db);
+    w.open().close();
+    assert.deepEqual(readFileSync(w.db), current);
+  }
+});
+
+async function cuts(t: TestContext, w: Workspace, input: Json) {
+  const attempt = (name: string, env: Json) => new Promise<{path: string; status: number | null}>(resolve => {
+    const dir = join(w.dir, name);
+    mkdirSync(dir);
+    const path = join(dir, 'store.sqlite');
+    for (const file of readdirSync(w.dir).filter(file => file.startsWith('store.sqlite'))) copyFileSync(join(w.dir, file), join(dir, file));
+    const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', '--experimental-strip-types', '--import',
+      './tests/support/accept_hook.ts', 'src/cli.ts', 'research', 'link', w.scope, path], {cwd: root, stdio: ['pipe', 'ignore', 'ignore'],
+      env: {...process.env, CORTEX_STATE_DIR: join(dir, 'state'), ...env}, timeout: 120_000});
+    child.stdin.on('error', () => {});
+    child.stdin.end(JSON.stringify(input));
+    child.on('close', status => resolve({path, status}));
+  });
+  const steps = join(w.dir, 'steps');
+  assert.equal((await attempt('whole', {CORTEX_STEPS: steps})).status, 0);
+  const labels = readFileSync(steps, 'utf8').trim().split('\n');
+  const written = labels.findIndex(label => label.startsWith('run INSERT INTO research_links'));
+  const commit = labels.indexOf('exec COMMIT', written);
+  assert.ok(written >= 0 && commit > written, labels.join(', '));
+  const seen: number[] = [];
+  for (let step = written; step <= commit + 1; step++) {
+    const {path, status} = await attempt(`cut${step}`, {CORTEX_KILL_AFTER: String(step + 1)});
+    assert.equal(status, null);
+    const count = () => {
+      w.open(path).close();
+      const db = new DatabaseSync(path, {readOnly: true});
+      try {
+        return [db.prepare('SELECT count(*) AS n FROM research_links').get()!.n,
+          db.prepare("SELECT count(*) AS n FROM receipts WHERE operation='research_link'").get()!.n].map(Number);
+      } finally { db.close(); }
+    };
+    const [links, receipts] = count();
+    assert.equal(links, receipts);
+    seen.push(links);
+    const store = w.open(path);
+    await run(store, 'link', input);
+    store.close();
+    assert.deepEqual(count(), [1, 1]);
+  }
+  assert.deepEqual([seen[0], seen.at(-1)], [0, 1]);
+}
+
+test('C7: a cut at any step leaves a link whole or absent, and repeating it ends the work', async t => {
+  const w = workspace(t);
+  const store = w.open();
+  const {research_id} = await open(store);
+  const fact = note(store, 'un hecho');
+  store.close();
+  await cuts(t, w, {research_id, role: 'test', record_id: fact, idempotency_key: 'cut'});
+});
+
+// ── The command ────────────────────────────────────────────────────────────
+
+test('the command: five verbs, a closed shape, and no database is created', t => {
+  const w = workspace(t);
+  const research = (args: string[], input: unknown = {}) => cli(w, ['research', ...args], input);
+  for (const args of [[], ['prove'], ['list', w.scope], ['show', w.scope, w.db], ['open', w.scope, w.db, 'x'], ['list', w.scope, w.db, '--limit']]) {
+    const bad = research(args);
+    assert.deepEqual([bad.status, bad.stdout], [2, ''], args.join(' '));
+    assert.match(bad.stderr, /^Usage: cortex research /);
+  }
+  assert.equal(research(['list', w.scope, w.db]).status, 1);
+  assert.equal(readdirSync(w.dir).some(name => name.startsWith('store.sqlite')), false);
+  const store = w.open();
+  const question = note(store, `${QUESTION}\n\u001b[2Jfin`);
+  store.close();
+  const done = (args: string[], input?: unknown) => {
+    const result = research(args, input);
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout;
+  };
+  const id = JSON.parse(done(['open', w.scope, w.db, '--json'], {question_record_id: question, idempotency_key: 'o'})).research_id;
+  for (const said of [done(['list', w.scope, w.db]), done(['show', w.scope, w.db, id])]) assert.doesNotMatch(said, /\u001b/);
+  assert.equal(JSON.parse(done(['list', w.scope, w.db, '--json', '--limit', '1'])).research[0].research_id, id);
+});
