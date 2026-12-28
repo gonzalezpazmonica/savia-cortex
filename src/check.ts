@@ -229,6 +229,17 @@ function digest(db: DatabaseSync, path: string): string {
 
 export type Repair = {done: boolean; notes_receipts_and_ledger_unchanged?: true; reason?: string};
 
+// The same connection, reading integers as BigInt. relevance.rebuild copies the rowid of each note into the index,
+// and one past the safe integers of JavaScript cannot be read as a number.
+const wholeIntegers = (db: DatabaseSync) => ({
+  exec: (sql: string) => db.exec(sql),
+  prepare: (sql: string) => {
+    const statement = db.prepare(sql);
+    statement.setReadBigInts(true);
+    return statement;
+  },
+}) as unknown as DatabaseSync;
+
 // Builds the two indexes of the namespace again, in one transaction that is kept only if nothing else moved.
 function repair(db: DatabaseSync, path: string, namespace: string, waitMs: number): Repair {
   waitForRestore(path, waitMs);
@@ -245,7 +256,7 @@ function repair(db: DatabaseSync, path: string, namespace: string, waitMs: numbe
     db.exec(claims.SCHEMA);
     const before = digest(db, path);
     fts.createSchema(db);
-    relevance.rebuild(db, namespace);
+    relevance.rebuild(wholeIntegers(db), namespace);
     fts.rebuild(db, namespace);
     if (digest(db, path) !== before) throw new Error('a rebuild of the indexes moved something else');
     db.exec('COMMIT');
