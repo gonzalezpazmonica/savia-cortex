@@ -40,7 +40,7 @@ export type Ledger = {
   // What the command has to tell the operator besides its reply.
   readonly warnings: StoreWarning[];
   // Parsed ledger files, kept while the file does not change: a command parses each one once.
-  readonly parsed: Map<string, {stamp: string; entries: Entry[]; broken: string[]}>;
+  readonly parsed: Map<string, {stamp: string; entries: Entry[]; broken: string[]; unfinished: string[]}>;
   // Test seam (SC-014 criterion 10): a ledger file is being parsed.
   readonly onParse?: (file: string) => void;
   // Set when a write to the mirror was refused because the mirror is a link.
@@ -223,12 +223,21 @@ function readLedger(ledger: Ledger, file: string, strict: boolean): Entry[] {
   return cached.entries;
 }
 
-// The lines that can be read, and those that could not be read whole.
-function parseLedger(content: string): {entries: Entry[]; broken: string[]} {
+// The lines that can be read, and those that could not be read whole. `unfinished` are the broken ones that the next
+// line does not complete. Only the whole line of a correction completes one: every open for writing adds the lines
+// that a ledger lacks (`syncLedgers`) before anything else is written, so a correction right after its own start is
+// that write done again. A withdrawal cut short is not told apart that way, and stays unfinished.
+function parseLedger(content: string): {entries: Entry[]; broken: string[]; unfinished: string[]} {
   const entries: Entry[] = [];
   const broken: string[] = [];
+  const unfinished: string[] = [];
+  let cut: string | undefined;
   for (const line of content.split('\n')) {
     if (!line) continue;
+    const before = cut;
+    cut = undefined;
+    const known = broken.length;
+    let completes = false;
     try {
       const {namespace, id, mark, superseded_by} = object(JSON.parse(line));
       const marked = typeof mark === 'string' && MARK.test(mark);
@@ -237,16 +246,20 @@ function parseLedger(content: string): {entries: Entry[]; broken: string[]} {
       const replaced = typeof superseded_by === 'string' && mark === undefined;
       if (named) entries.push({namespace, id, ...(marked ? {mark} : {}), ...(replaced ? {superseded_by} : {})});
       if (!named || (mark !== undefined && !marked)) broken.push(line);
+      completes = named && replaced && before !== undefined && !namesNothing(before) && line.startsWith(before);
     } catch {
       broken.push(line);
     }
+    if (before !== undefined && !completes) unfinished.push(before);
+    if (broken.length > known) cut = line;
   }
-  return {entries, broken};
+  if (cut !== undefined) unfinished.push(cut);
+  return {entries, broken, unfinished};
 }
 
 // SC-014 (review r1): a line that cannot be read whole is not passed over in silence. It is tolerated, and
 // said, only when a whole marked line of either file says the same: the same record, or for a line cut
-// short past its id, one that starts with it. Otherwise what it withdrew cannot be known: reads and
+// short past its id, one that starts with it; or when the next line completes it as a correction. Otherwise what it withdrew cannot be known: reads and
 // writes of text stop. One exception lets reads go on, and be told: the start of a line that had not got to
 // name a record, what a write leaves when it dies early (SC-007 A5).
 export function checkDamage(ledger: Ledger, writing: boolean): void {
@@ -273,7 +286,7 @@ export function checkDamage(ledger: Ledger, writing: boolean): void {
         (/^,"s/.test(line.replace(CUT_AFTER_ID, '')) && replaced.some(full => full.startsWith(line))));
     }
   };
-  const unheld = broken.filter(line => !held(line));
+  const unheld = files.flatMap(file => file.unfinished).filter(line => !held(line));
   if (unheld.some(line => writing || !namesNothing(line))) throw gateError('WITHDRAWAL_LEDGER_UNREADABLE');
   if (ledger.warnedDamaged) return;
   ledger.warnedDamaged = true;

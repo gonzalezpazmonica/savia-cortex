@@ -346,14 +346,26 @@ export class Store {
     const byLedger = this.hiddenByLedger(namespace);
     const rule = claims.hiddenRow(this.db, byLedger);
     const live = this.db.prepare(`SELECT text FROM records WHERE namespace=? AND id=? AND NOT ${rule.sql}`);
-    const derived = claims.hasClaims(this.db) ? claims.derivedFromWithdrawn(this.db, namespace) : [];
     const {versions, withheld} = history.versions(this.db, namespace, id,
-      new Set([...this.withdrawnInLedger(namespace), ...derived]), name => {
+      this.withheldTexts(namespace), name => {
         const text = live.get(namespace, name, ...rule.bind(namespace))?.text;
         return typeof text === 'string' ? text : null;
       });
     ledgers.warnWithheld(this.ledger, withheld);
     return versions;
+  }
+
+  // The replaced texts, of any note, that this database still holds and `history` does not give because they were
+  // withdrawn. Says so to the operator too.
+  withheldVersions(namespace: string): string[] {
+    const ids = history.withheld(this.db, namespace, this.withheldTexts(namespace));
+    ledgers.warnWithheld(this.ledger, ids);
+    return ids;
+  }
+
+  private withheldTexts(namespace: string): Set<string> {
+    const derived = claims.hasClaims(this.db) ? claims.derivedFromWithdrawn(this.db, namespace) : [];
+    return new Set([...this.withdrawnInLedger(namespace), ...derived]);
   }
 
   // Whether a replaced text of this note is there to be withdrawn.

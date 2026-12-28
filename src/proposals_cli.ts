@@ -182,8 +182,11 @@ function run(args: Args): number {
         proposals.reject(args.id, scope, main);
         // `checkLedger` above has said which ones: a no after a cut withdrawal does not bring its note back.
         const hidden = main.warnings.flatMap(warning => warning.warning === 'WITHDRAWN_BY_LEDGER' ? warning.record_ids ?? [] : []);
-        print({outcome: 'rejected', proposal_id: args.id, ...(hidden.length === 0 ? {} : {withdrawn_by_ledger: hidden})},
-          () => describeRejection(hidden));
+        // Nor does it bring back the old versions that the withdrawal had already named.
+        const versions = main.withheldVersions(scope.namespace);
+        const named = [...hidden, ...versions];
+        print({outcome: 'rejected', proposal_id: args.id, ...(named.length === 0 ? {} : {withdrawn_by_ledger: named})},
+          () => describeRejection(hidden, versions));
         return 0;
       }
       const outcome = proposals.accept(args.id, args.hash, scope,

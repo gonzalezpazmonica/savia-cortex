@@ -52,7 +52,7 @@ Correcting a note took two proposals, a withdrawal and a new observation, decide
 
 - **Correction:** exactly one of the two notes is in force. A no, or expiry, leaves the old one.
 - **Withdrawal, single or batch:** the ledger is still written before the commit (SC-014 rule 8), so that what was withdrawn does not come back with an old database. Cut before the ledger, the note is whole. Cut after it, note and history read as withdrawn although the text is still in the file; repeating the withdrawal erases it.
-- **Not possible:** giving that note back after a no. A database whose withdrawal was cut and an old copy put back look the same, and the rule is to hide. `reject` then names what is hidden instead of saying that no note changed. The same holds for the notes derived from a corrected one.
+- **Not possible:** giving that note back after a no. A database whose withdrawal was cut and an old copy put back look the same, and the rule is to hide. `reject` then names what is hidden, old versions included, instead of saying that no note changed. The same holds for the notes derived from a corrected one.
 
 ## Schema
 
@@ -63,7 +63,7 @@ The proposal store moves to `user_version` 2: its table is rebuilt so that the `
 - An `observe` proposal no longer always creates one record: SC-008 criterion 3 holds for a text that is not kept yet.
 - A mistaken text stays in the database until it is withdrawn. Whoever wants it gone has to withdraw, not correct.
 - History and `supersessions` are not in the export bundle: a restored database has neither, and the old text does not come back. Copying the database file keeps them.
-- A ledger that cannot be written stops the correction before it changes anything. If it fails just after the commit, the correction stands and the command warns `CORRECTION_NOT_IN_LEDGER`.
+- A ledger that cannot be written stops the correction before it changes anything. If it fails just after the commit, the correction stands and the command warns `CORRECTION_NOT_IN_LEDGER`. If that write left its line cut short, reads may stop with `WITHDRAWAL_LEDGER_UNREADABLE` until the next command that opens the database to write completes it. Until the cut line is deleted nothing can be withdrawn or restored, as with any damaged line.
 - The watermark counts corrected notes too, by identifier. Withdrawing only an old version does not change it.
 - A withdrawn old text that equals one still in force is marked like any other: restoring a bundle with that note asks for `--keep`.
 - A reason that quotes only part of the old text is kept; the person sees it before saying yes.

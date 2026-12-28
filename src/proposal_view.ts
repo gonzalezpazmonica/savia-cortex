@@ -414,16 +414,26 @@ export function describeVersions(versions: Version[]) {
   return {data, text};
 }
 
-// What a no did. `hidden` are the notes this database still holds although the ledger names them: a withdrawal cut
-// before it finished, or an older copy of the database.
-export function describeRejection(hidden: string[]): string {
-  const start = 'Rechazada. El texto propuesto se ha borrado de la cola.';
-  if (hidden.length === 0) return 'Rechazada. No se ha cambiado ningún recuerdo y el texto propuesto se ha borrado de la cola.\n';
-  return [start, `Atención: ${hidden.length === 1 ? 'hay 1 recuerdo que consta como retirado o sustituido y no se muestra' :
-    `hay ${hidden.length} recuerdos que constan como retirados o sustituidos y no se muestran`}, aunque su texto sigue en la base:`,
-  ...hidden.slice(0, 10).map(id => `  ${visible(id, true).shown}`), ...(hidden.length > 10 ? [`  … y ${hidden.length - 10} más`] : []),
-  '  Pasa cuando una retirada se cortó a mitad, también si era la de esta propuesta, o cuando la base es una copia antigua.',
-  '  Este no no los recupera. Para borrarlos del todo, retíralos otra vez.'].join('\n') + '\n';
+// What a no did. `hidden` are the notes this database still holds although the ledger names them, and `versions` the
+// replaced texts it holds although they were withdrawn: a withdrawal cut before it finished, or an older copy of the
+// database.
+export function describeRejection(hidden: string[], versions: string[]): string {
+  if (hidden.length + versions.length === 0) {
+    return 'Rechazada. No se ha cambiado ningún recuerdo y el texto propuesto se ha borrado de la cola.\n';
+  }
+  const listed = (ids: string[]) => [...ids.slice(0, 10).map(id => `  ${visible(id, true).shown}`),
+    ...(ids.length > 10 ? [`  … y ${ids.length - 10} más`] : [])];
+  return ['Rechazada. El texto propuesto se ha borrado de la cola.',
+    ...(hidden.length === 0 ? [] : [`Atención: ${hidden.length === 1 ? 'hay 1 recuerdo que consta como retirado o sustituido y no se muestra' :
+      `hay ${hidden.length} recuerdos que constan como retirados o sustituidos y no se muestran`}, aunque su texto sigue en la base:`,
+    ...listed(hidden)]),
+    ...(versions.length === 0 ? [] : [`Atención: ${versions.length === 1 ? 'hay 1 versión anterior que consta como retirada y no se muestra' :
+      `hay ${versions.length} versiones anteriores que constan como retiradas y no se muestran`}, aunque su texto sigue en la base:`,
+    ...listed(versions)]),
+    '  Pasa cuando una retirada se cortó a mitad, también si era la de esta propuesta, o cuando la base es una copia antigua.',
+    '  Este no no los recupera. Para borrarlos del todo, retíralos otra vez' + (versions.length === 0 ? '.' :
+      '; las versiones anteriores, con expected_version 2.\n  Al retirar uno se borran también las versiones anteriores a él.'),
+  ].join('\n') + '\n';
 }
 
 // `kept`: the text a correction replaced is still there as history; undefined when it is not known.

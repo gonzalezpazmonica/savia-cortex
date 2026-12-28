@@ -63,6 +63,15 @@ export function supersessions(db: DatabaseSync, namespace: string, id?: string):
   return all.filter(row => chain.has(row.old_id));
 }
 
+// The replaced texts of the namespace that this database holds and `withdrawn` keeps from being given: those of
+// these notes and of every note they replaced, oldest first.
+export function withheld(db: DatabaseSync, namespace: string, withdrawn: ReadonlySet<string>): string[] {
+  if (withdrawn.size === 0 || !exists(db, 'superseded_texts')) return [];
+  const hidden = new Set([...withdrawn, ...replacedBy(db, namespace, [...withdrawn])]);
+  return db.prepare(`SELECT s.old_id FROM supersessions s JOIN superseded_texts t ON t.namespace=s.namespace AND t.id=s.old_id
+    WHERE s.namespace=? ORDER BY s.rowid`).all(namespace).map(row => String(row.old_id)).filter(id => hidden.has(id));
+}
+
 // The versions of one note, from the oldest to the one in force. `withdrawn` are the notes whose text is not to
 // be given although this database still holds it: neither is the text of any note they replaced. `live` answers
 // the text a reader is served for a note.
