@@ -352,6 +352,75 @@ test('C4: a copy is not independent of its origin, whatever group it was given',
   assert.equal(inForce(w, form), false);
 });
 
+// Two alternatives, the first of which falls. `kept` says whether the other one, still met, is enough.
+async function alternatives(w: ReturnType<typeof world>, one: string, two: string, fall: () => Dict | string) {
+  const form = w.note(`impreso ${key()}`);
+  await w.link(form, one, 'uno');
+  await w.link(form, two, 'dos');
+  assert.equal(inForce(w, form), true);
+  const reply = fall();
+  const listed = (await w.list(form)).depends.conditions as Dict[];
+  assert.deepEqual(listed.map(item => item.reason === null), [false, true], 'only the first one fell');
+  const kept = inForce(w, form);
+  if (typeof reply !== 'string') assert.deepEqual(reply.rested_on_it.record_ids.filter((id: string) => id === form), kept ? [] : [form]);
+  assert.equal(w.current('impreso').found.includes(form), kept);
+  return kept;
+}
+
+test('C4: two notes that a claim holds in one group of origin are one alternative, whatever the links call them', async t => {
+  const w = world(t);
+  const [one, two, far] = [w.note('canal uno'), w.note('canal dos'), w.note('canal lejano')];
+  w.claim({support: [{record_id: one, group: 'boletin'}, {record_id: two, group: 'boletin'}, {record_id: far, group: 'registro'}]});
+  assert.equal(await alternatives(w, one, two, () => w.revoke(one)), false);
+  const other = w.note('canal otro');
+  w.claim({support: [{record_id: other, group: 'taller'}]});
+  assert.equal(await alternatives(w, other, far, () => w.revoke(other)), true, 'of two groups');
+});
+
+test('C4: the group of origin also counts when two claims state it, and when a copy has it from its origin', async t => {
+  const w = world(t);
+  const [one, two] = [w.note('canal uno'), w.note('canal dos')];
+  w.claim({support: [{record_id: one, group: 'boletin'}]});
+  w.claim({contradiction: [{record_id: two, group: 'boletin'}]});
+  assert.equal(await alternatives(w, one, two, () => w.revoke(one)), false);
+
+  const [origin, copy, third] = [w.note('origen'), w.note('copia'), w.note('canal tres')];
+  w.claim({support: [{record_id: origin, group: 'hoja'}, {record_id: copy, derived_from: origin}, {record_id: third, group: 'hoja'}]});
+  assert.equal(await alternatives(w, copy, third, () => w.revoke(copy)), false);
+});
+
+test('C4: claims that share a source, its group or the note of their sentence are one alternative', async t => {
+  const w = world(t);
+  const [n1, n2, n3, n4, n5, n6] = [1, 2, 3, 4, 5, 6].map(i => w.note(`medida ${i}`));
+  const two = (a: string, b: string, extra: Dict = {}) =>
+    w.claim({threshold: 2, support: [{record_id: a, group: `g-${a}`}, {record_id: b, group: `g-${b}`}], ...extra});
+  const single = (id: string, extra: Dict = {}) => w.claim({support: [{record_id: id, group: `g-${id}`}], ...extra});
+  assert.equal(await alternatives(w, two(n1, n2), single(n1), () => w.revoke(n2)), false, 'a source');
+  // A claim and the very note it rests on.
+  assert.equal(await alternatives(w, two(n1, n3), n1, () => w.revoke(n3)), false, 'its source');
+  assert.equal(await alternatives(w, two(n1, n4, {statement_from: [n5]}), single(n6, {statement_from: [n5]}), () => w.revoke(n4)), false, 'the sentence');
+  const [n7, n8, n9] = [7, 8, 9].map(i => w.note(`medida ${i}`));
+  const grouped = w.claim({threshold: 2, support: [{record_id: n7, group: 'boletin'}, {record_id: n8, group: 'otro'}]});
+  assert.equal(await alternatives(w, grouped, w.claim({support: [{record_id: n9, group: 'boletin'}]}), () => w.revoke(n8)), false, 'the group of a source');
+  // What only contradicts a claim is not what it rests on.
+  const [a, b, c, against] = ['a', 'b', 'c', 'en contra'].map(name => w.note(`medida ${name}`));
+  const contradiction = [{record_id: against}];
+  assert.equal(await alternatives(w, two(a, b, {contradiction}), single(c, {contradiction}), () => w.revoke(b)), true, 'nothing shared');
+});
+
+test('C4: a corrected note keeps its origin, by derivation and by group', async t => {
+  const w = world(t);
+  const [origin, copy] = [w.note('origen'), w.note('copia')];
+  w.claim({support: [{record_id: origin, group: 'g'}, {record_id: copy, derived_from: origin}]});
+  const next = w.correct(w.correct(copy, 'copia corregida'), 'copia corregida otra vez');
+  assert.equal(await alternatives(w, next, origin, () => w.revoke(next)), false);
+
+  const [one, two] = [w.note('canal uno'), w.note('canal dos')];
+  w.claim({support: [{record_id: one, group: 'boletin'}, {record_id: two, group: 'boletin'}]});
+  const fixed = w.correct(one, 'canal uno, corregido');
+  assert.equal(await alternatives(w, fixed, two, () => w.correct(fixed, 'canal uno, otra vez')), false);
+});
+
 // ── C5 ─────────────────────────────────────────────────────────────────────
 
 test('C5: withdrawing says which notes are no longer current, and a repeat says the same', async t => {
@@ -387,6 +456,27 @@ test('C5: without links it says that nobody declared one, not that nothing reste
   assert.deepEqual({...reply, detail: null}, {declared: 0, no_longer_current: 0, record_ids: [], claim_ids: [], detail: null});
   assert.match(reply.detail, /^NONE_DECLARED: nobody declared/);
   assert.match(reply.detail, /does not (say|mean)/);
+});
+
+test('C5: a link to a version before a correction is a declared one, and depends list says that it waits', async t => {
+  const f = proposalsFixture(t);
+  const {depends} = await import('../src/dependencies_cli.ts');
+  const [channel, form] = [f.seed('c', CHANNEL), f.seed('f', FORM)];
+  await depends(f.database, scope, 'add', {dependent_id: form, condition_id: channel});
+  const store = new Store(f.database);
+  t.after(() => store.close());
+  const next = store.acceptProposal(scope, key(), {operation: 'correct', record_id: channel, expected_version: 1, text: 'Los envíos van por Tilo',
+    change_reason: 'invented', provenance: {source_ref: 's', observed_at: '2026-12-21T10:00:00Z'}}, () => {}).record_id;
+  const listed = (await depends(f.database, scope, 'list', {id: next})).depends as Dict;
+  assert.deepEqual([listed.dependents, listed.waiting], [[], [{id: form, kind: 'note', group: null, condition_id: channel}]]);
+  assert.match(listed.detail, /^LINKED_TO_EARLIER_VERSION/);
+  const p = f.propose('revoke', revokeInput(next)) as Dict;
+  const run = f.cli('accept', [p.proposal_id, '--hash', p.payload_hash]);
+  assert.equal(run.status, 0, run.stderr);
+  assert.doesNotMatch(run.stdout, /Nadie declaró/);
+  assert.match(run.stdout, /Ningún recuerdo deja por ello de presentarse como vigente/);
+  const {rested_on_it} = JSON.parse(f.cli('accept', [p.proposal_id, '--hash', p.payload_hash, '--json']).stdout);
+  assert.deepEqual(rested_on_it, {declared: 1, no_longer_current: 0, record_ids: [], claim_ids: []});
 });
 
 test('C5: a yes in the terminal to a withdrawal says it too', async t => {
@@ -525,6 +615,39 @@ test('C6: the sentence goes in the transaction of the withdrawal, and a correcti
   assert.deepEqual(inBytes(w.dir, UNIQUE), []);
 });
 
+test('C6: a sentence cannot be taken from a note that was withdrawn, and nothing of it is written', t => {
+  const w = world(t);
+  const [gone, live] = [w.note('fuente inventada'), w.note('medida')];
+  const input = (from: string, idempotency_key: string) =>
+    ({statement: UNIQUE, support: [{record_id: live, group: 'g'}], statement_from: [from], idempotency_key});
+  w.revoke(gone);
+  assert.throws(() => w.run('claim_add', input(gone, 'a')), {code: 'ALREADY_REVOKED'});
+  assert.deepEqual(sql(w.path, "SELECT id FROM claims UNION ALL SELECT request_key FROM receipts WHERE operation='claim_add'"), []);
+  assert.deepEqual(inBytes(w.dir, UNIQUE), []);
+  // One that was only corrected can still be withdrawn, with its note, and the sentence goes then.
+  const old = w.note('fuente que se corrige');
+  const next = w.correct(old, 'fuente corregida');
+  w.run('claim_add', input(old, 'b'));
+  assert.equal(inBytes(w.dir, UNIQUE).length, 1);
+  w.revoke(next);
+  assert.deepEqual(inBytes(w.dir, UNIQUE), []);
+  assert.throws(() => w.run('claim_add', input(old, 'c')), {code: 'ALREADY_REVOKED'});
+});
+
+test('C6: nor from one that only the ledger knows as withdrawn', t => {
+  const w = world(t);
+  const [gone, live] = [w.note('fuente inventada'), w.note('medida')];
+  const path = join(w.dir, 'older.db');
+  copyFileSync(w.path, path);
+  w.revoke(gone);
+  copyFileSync(`${w.path}.withdrawn`, `${path}.withdrawn`);
+  const store = new Store(path);
+  t.after(() => store.close());
+  assert.throws(() => store.execute(scope, 'claim_add', {statement: UNIQUE, support: [{record_id: live, group: 'g'}], statement_from: [gone],
+    idempotency_key: 'a'}), {code: 'ALREADY_REVOKED'});
+  assert.deepEqual(sql(path, 'SELECT id FROM claims'), []);
+});
+
 // ── C7 ─────────────────────────────────────────────────────────────────────
 
 test('C7: get of the store does not give the text of a note whose condition fell, nor calls it withdrawn', async t => {
@@ -576,6 +699,22 @@ test('C8: the number goes up, also from a 4 that another program wrote, and it c
     assert.deepEqual(sql(w.path, 'SELECT rowid AS at, * FROM records'), records);
     assert.deepEqual(inBytes(w.dir, UNIQUE), []);
   }
+});
+
+test('C8: the receipt of a sentence erased by bringing the database up to date keeps only a keyed hash', t => {
+  const {w, claim, other} = old(t, 3);
+  const receipt = (id: string) => String(sql(w.path, "SELECT payload_hash FROM receipts WHERE operation='claim_add' AND json_extract(response,'$.record_id')=?", id)[0].payload_hash);
+  const plain = 'a'.repeat(64);
+  const db = new DatabaseSync(w.path);
+  db.prepare("UPDATE receipts SET payload_hash=? WHERE operation='claim_add' AND json_extract(response,'$.record_id')=?").run(plain, claim);
+  db.close();
+  const kept = receipt(other);
+  new Store(w.path).close();
+  assert.match(receipt(claim), /^h:/);
+  assert.equal(receipt(other), kept);
+  const once = receipt(claim);
+  new Store(w.path).close();
+  assert.equal(receipt(claim), once);
 });
 
 test('C8: cut at each step, the database is the one of before or the whole new one', {timeout: 600_000}, async t => {
