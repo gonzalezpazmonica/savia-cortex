@@ -9,11 +9,11 @@ One note can replace up to 20. Its text may repeat any of them, so withdrawing o
 ## What changes
 
 - **A union** is a note that replaced two or more, at once or at different times: correcting a note with the text of one already kept adds it to those that one replaced. Withdrawing one of them withdraws the note that joined them and everything that replaced it later, unions included. The other originals are in force again: same identifier, text, source, dates, door and earlier versions. It is one transaction.
-- A note corrected before it was joined keeps annex A3: withdrawing its old version undoes the union, and the corrected note comes back.
+- A note corrected before it was joined keeps annex A3: withdrawing its old version undoes the union, and the corrected note comes back. It is the same if one batch joins the notes and withdraws the old version, or what that version derives from: a batch leaves what two would.
 - **Withdrawing the union itself** withdraws all that it replaced. Nothing comes back.
 - An original does not come back, and is withdrawn too, if it repeats a whole withdrawn text or derives from a withdrawn note. An earlier version of a note that comes back goes too if it repeats that text.
 - **Before the yes** the view says that the note is in a union, shows each note that goes or comes back, and warns of one that comes back and shares a sentence with the withdrawn one. `proposals show --json` has it in `union`. Any command that undoes a union warns `UNION_UNDONE`, with identifiers only: `record_ids` came back and `withdrawn_ids` went with the note.
-- **A note that replaces others**, by a proposal or in a batch, stops with `WITHDRAWN_BEFORE` if a withdrawn text is inside it, whatever the spaces, capitals and punctuation around it. Naming the record still lets it in. No MCP tool says so.
+- **A note that replaces others**, by a proposal or in a batch, stops with `WITHDRAWN_BEFORE` if a withdrawn text is inside it, whatever the spaces, capitals and punctuation around it. In a batch that includes the texts that the batch itself withdraws, unless withdrawing them undoes that note. Naming the record still lets it in. No MCP tool says so.
 - The ledger has one more line, `reinstated_from`: the note came back from that union. The last line about a note counts, and a withdrawal always wins. `restore` and old database files read it: an original comes back wherever its text is.
 - The database gets number 4. Its guards let a replaced note come back only with its own text, once what replaced it is withdrawn.
 
@@ -25,10 +25,11 @@ The ledger is written before the commit. Cut before it, nothing has changed. Cut
 
 - `cortex revoke` and a batch have no view: they say it afterwards, in that warning. With a short text it matters: withdrawing «Tuesday» takes every other original that has that word. To see it before, propose the withdrawal.
 - What was written only in the union, or in a correction of it, goes with it. Undoing cannot be undone.
-- What derived from the originals was withdrawn when they were joined, and does not come back. If the note that stays had replaced one of those before, only that one goes: the text that stays has just been said yes to.
+- What derived from the originals was withdrawn when they were joined, and does not come back. That alone does not undo the new union, not even if an old version of one of its notes is what derived from another: the text of the union has just been said yes to, and it stays although it repeats that old version. If the note that stays had replaced one of those before, only that one goes: the text that stays has just been said yes to.
 - If the note that stays already existed on its own, it is a union like any other: withdrawing one of the notes it replaced withdraws it, even if it says nothing of that one. The view shows it before the yes.
 - A database restored without history does not have the old texts: those originals stay `replaced` there. A copy with history gives them back.
 - A sentence that another original also says stays in that note. A reworded text is not recognised.
+- A new note that replaces none is not compared with what its own batch withdraws.
 - Withdrawn texts are recognised whole. After withdrawing a note of two sentences, a new note that says only one of them is saved without a warning.
 - Only withdrawn texts are looked for. If the note that was to stay is corrected before the yes, accepting saves a new note with its old text.
 - A union whose original was withdrawn before this annex stays as it is until another of its notes, or itself, is withdrawn.

@@ -104,16 +104,16 @@ export function replacedBy(db: DatabaseSync, namespace: string, ids: string[], b
 // Annex A6. A note that replaced two or more, at once or at different times, is a union, and its text may repeat any of
 // them. What undoing the unions above a note comes to: `unions` are they and what replaced them later, whose text goes, and
 // `back` the other notes that they replaced. A correction below the first union is not undone: withdrawing an old version
-// leaves the one in force (annex A3). `made` is a union of this same transaction: whoever made it saw the note that this
-// one is an old version of.
+// leaves the one in force (annex A3). `spared` is a union that is the only reason for this old version to go: it derives from
+// a note that was joined, and whoever joined them has just said yes to the text.
 export type Undone = {unions: string[]; back: string[]};
-export function unionsOver(db: DatabaseSync, namespace: string, id: string, made: ReadonlySet<string> = new Set()): Undone {
+export function unionsOver(db: DatabaseSync, namespace: string, id: string, spared?: string): Undone {
   const undone: Undone = {unions: [], back: []};
   if (!exists(db, 'supersessions')) return undone;
   let at = id;
   for (let by = replacedInto(db, namespace, at); by !== undefined; by = replacedInto(db, namespace, at)) {
     const joined = replacedDirectly(db, namespace, by);
-    if (undone.unions.length > 0 || (joined.length > 1 && !(at !== id && made.has(by)))) {
+    if (undone.unions.length > 0 || (joined.length > 1 && !(at !== id && by === spared))) {
       // The way up: the note itself, or a union already undone. A later version of it that stays comes back.
       const goes = at === id || undone.unions.includes(at);
       undone.unions.push(by);
