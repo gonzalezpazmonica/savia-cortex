@@ -40,7 +40,7 @@ It builds the two search indexes of the namespace again from the notes, then che
 | `RECEIPT_UNREADABLE` | A stored receipt is not JSON. |
 | `LITERAL_INDEX_ENTRY_MISSING`, `LITERAL_INDEX_ENTRY_EXTRA` | The index of `search` lacks a note or lists too much. |
 | `RELEVANCE_INDEX_ENTRY_MISSING`, `..._EXTRA`, `..._DIFFERENT`, `RELEVANCE_INDEX_OUT_OF_DATE` | The same for the index of `find`. |
-| `INDEX_DAMAGED` | An index cannot be read. |
+| `INDEX_DAMAGED` | An index cannot be read. If it is one of another namespace, the action says so: repair with the `scope.json` of that namespace. |
 
 `record_id` is null when the problem is not of one note, or when the identifier itself is broken. The list stops at 1000 problems; `problem_count` says how many there are.
 

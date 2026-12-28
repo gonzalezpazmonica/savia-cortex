@@ -162,17 +162,25 @@ function relevanceProblems(db: DatabaseSync, namespace: string): Problem[] {
   return problems;
 }
 
+// The repair builds the indexes of one namespace only. No namespace is named in the answer.
+const OTHER_INDEX_DAMAGED = 'a search index of another namespace cannot be read, and the repair only builds those of ' +
+  'the namespace of the scope: run `cortex check <scope.json> <database> --repair-index` with the scope of each ' +
+  'namespace of this database. If it stays, keep the file apart and ' + RECOVER;
+
 // The quick check of SQLite, over the whole file. What it says of a search index can be repaired; anything else
 // is damage. Its messages are read and never repeated.
-function fileProblems(db: DatabaseSync, path: string): Problem[] {
+function fileProblems(db: DatabaseSync, path: string, namespace: string): Problem[] {
   // A file shorter than it says it is was cut, whatever part the cut fell on.
   const size = Number(db.prepare('PRAGMA page_count').get()!.page_count) *
     Number(db.prepare('PRAGMA page_size').get()!.page_size);
   if (statSync(path).size < size) return [problem('DATABASE_DAMAGED')];
   const said = db.prepare('PRAGMA quick_check').all().map(row => String(row.quick_check)).filter(line => line !== 'ok');
   if (said.length === 0) return [];
-  const indexOnly = said.every(line => /^fts5: corruption [^\n]*"(fts|rel)_ns_\d+"$/.test(line));
-  return [problem(indexOnly ? 'INDEX_DAMAGED' : 'DATABASE_DAMAGED')];
+  const indexes = said.map(line => /^fts5: corruption [^\n]*"(?:fts|rel)_ns_(\d+)"$/.exec(line)?.[1]);
+  if (indexes.includes(undefined)) return [problem('DATABASE_DAMAGED')];
+  const own = fts.namespaceId(db, namespace);
+  const other = indexes.some(id => Number(id) !== own);
+  return [problem('INDEX_DAMAGED', null, other ? OTHER_INDEX_DAMAGED : undefined)];
 }
 
 function receiptProblems(db: DatabaseSync, namespace: string): Problem[] {
@@ -182,7 +190,7 @@ function receiptProblems(db: DatabaseSync, namespace: string): Problem[] {
 
 // Everything, read from one snapshot: the caller holds the transaction.
 function inspect(db: DatabaseSync, path: string, namespace: string, named: Set<string>) {
-  const file = fileProblems(db, path);
+  const file = fileProblems(db, path, namespace);
   // Past damage that is not of an index, nothing read from the file can be trusted to be whole.
   if (file.some(found => found.code === 'DATABASE_DAMAGED')) return {notes: null, problems: file};
   const {notes, problems} = noteProblems(db, namespace, named);
@@ -226,7 +234,7 @@ function repair(db: DatabaseSync, path: string, namespace: string, waitMs: numbe
   db.exec('PRAGMA secure_delete = ON; PRAGMA cache_spill=OFF');
   db.exec('BEGIN IMMEDIATE');
   try {
-    if (fileProblems(db, path).some(found => found.code === 'DATABASE_DAMAGED')) {
+    if (fileProblems(db, path, namespace).some(found => found.code === 'DATABASE_DAMAGED')) {
       db.exec('ROLLBACK');
       return {done: false, reason: 'the database file is damaged: writing on it could lose more. Nothing was written'};
     }
