@@ -181,6 +181,16 @@ test('C2: a note hidden only because what it derives from was withdrawn is not s
     !problem.code.startsWith('RELEVANCE_INDEX_')), []);
 });
 
+// The copy writes a date without milliseconds in its full form, so it is not a broken note.
+for (const column of ['observed_at', 'recorded_at', 'withdrawn_at']) {
+  test(`C2: ${column} without milliseconds, which the copy takes, is not a problem`, t => {
+    const w = workspace(t);
+    damage(w, `UPDATE records SET ${column}='2026-12-27T00:00:00Z' WHERE id=?`, column === 'withdrawn_at' ? w.gone : w.b);
+    assert.equal(cortex(w, 'export', [], {}).status, 0);
+    assert.deepEqual(check(w), {healthy: true, notes: 4, problem_count: 0, problems: []});
+  });
+}
+
 test('C1: an identifier that is not one is not repeated', t => {
   const w = workspace(t);
   damage(w, 'UPDATE records SET id=?, version=7 WHERE id=?', `${MARKER} ${'x'.repeat(200)}`, w.b);
