@@ -263,6 +263,92 @@ test('C2: a note replaced in the source and current in the destination is for th
   w.settled(to, from);
 });
 
+// The two share a note that the source corrected, and whose text the source holds again as current.
+function savedAgain(w: ReturnType<typeof workspace>, how: 'saved' | 'corrected') {
+  const from = w.base('two');
+  const [morning, afternoon] = ['Horario inventado de mañana', 'Horario inventado de tarde'];
+  const shared = from.save(morning);
+  const to = w.base('main', 'two');
+  copyFileSync(from.database, to.database);
+  const later = from.correct(shared, afternoon);
+  const again = how === 'saved' ? from.save(morning) : from.correct(later, morning);
+  return {to, from, shared, later, again};
+}
+
+test('C2: a current note of the source is not taken as there because of a note that is going to be replaced', t => {
+  for (const how of ['saved', 'corrected'] as const) {
+    const w = workspace(t);
+    const {to, from, shared, later, again} = savedAgain(w, how);
+    const question = w.summary(to, from).choices.find((choice: Json) => choice.kind === 'replaced_in_source');
+    assert.equal(question.destination_id, shared);
+    const done = w.joined(to, from, choice => choice.kind === 'replaced_in_source' ? 'replace' : undefined);
+    assert.deepEqual([done.already, done.enter.includes(again), done.similar], [[], true, []]);
+    assert.deepEqual(to.current(), from.current());
+    assert.deepEqual(to.history(again), from.history(again));
+    assert.deepEqual(to.history(later), from.history(later));
+    w.settled(to, from);
+  }
+});
+
+test('C2: when the person keeps the note that the source replaced, its text is still one note', t => {
+  const w = workspace(t);
+  const {to, from, shared, later} = savedAgain(w, 'saved');
+  const done = w.joined(to, from, choice => choice.kind === 'replaced_in_source' ? 'keep' : undefined);
+  assert.deepEqual([done.enter, done.already.length], [[later], 1]);
+  assert.deepEqual(to.current().map(note => note.id).sort(), [shared, later].sort());
+  w.settled(to, from);
+});
+
+// The destination holds `text` as a note that derives from the one the source corrected.
+function derivedInDestination(w: ReturnType<typeof workspace>, text: string) {
+  const from = w.base('two');
+  const shared = from.save('El vivero inventado abre los martes');
+  const to = w.base('main', 'two');
+  copyFileSync(from.database, to.database);
+  const below = to.save(text);
+  to.use(store => store.execute(to.scope, 'claim_add', {statement: 'Conclusión inventada', idempotency_key: 'claim',
+    support: [{record_id: shared, group: 'g'}, {record_id: below, derived_from: shared}]}));
+  return {to, from, shared, below};
+}
+
+test('C2: a note that leaves with the replaced one does not count as there either', t => {
+  const w = workspace(t);
+  const text = 'Resumen inventado del vivero';
+  const {to, from, shared} = derivedInDestination(w, text);
+  const now = from.correct(shared, 'El vivero inventado abre los jueves');
+  const same = from.save(text);
+  const done = w.joined(to, from, choice => choice.kind === 'replaced_in_source' ? 'replace' : undefined);
+  assert.deepEqual([done.already, done.enter, done.left_out.withdrawn_text_or_id], [[], [now], [same]]);
+  assert.deepEqual(to.current().map(note => note.id), [now]);
+  assert.equal(to.holds(text), false);
+  w.settled(to, from);
+});
+
+test('C2: a note is not replaced by one that would leave with it, and the summary says so', t => {
+  const w = workspace(t);
+  const text = 'El vivero inventado abre los jueves';
+  const {to, from, shared, below} = derivedInDestination(w, text);
+  from.correct(shared, text);
+  const done = w.joined(to, from, choice => choice.kind === 'replaced_in_source' ? 'replace' : undefined);
+  assert.deepEqual(done.not_replaced, [shared]);
+  assert.deepEqual(to.current().map(note => note.id).sort(), [shared, below].sort());
+  w.settled(to, from);
+});
+
+test('C2: a note that enters with the text of an old version of the destination is counted apart', t => {
+  const w = workspace(t);
+  const [to, from] = [w.base('main'), w.base('two')];
+  const text = 'El kiosco inventado vende sellos';
+  const old = to.save(text);
+  to.correct(old, 'El kiosco inventado vende mapas');
+  const enters = from.save(text);
+  assert.deepEqual(w.summary(to, from).old_in_destination, [{record_id: enters, replaced: [old]}]);
+  const plain = w.run(w.argv('summary', to, from).filter(arg => arg !== '--json'));
+  assert.match(plain.stdout, /texto que el destino ya sustituyó: 1\n/);
+  assert.deepEqual(w.joined(to, from).enter, [enters]);
+  w.settled(to, from);
+});
+
 test('C3: what either of them withdrew does not enter, by identifier or by text, current or old', t => {
   const w = workspace(t);
   const [to, from] = [w.base('main'), w.base('two')];
@@ -399,6 +485,42 @@ test('C3: a text that the source withdrew and saved again enters only if the per
   }
 });
 
+test('C4: of two equal notes that the source saved again, one enters, the other stays out, and nothing is asked later', t => {
+  const w = workspace(t);
+  const [to, from] = [w.base('main'), w.base('two')];
+  const text = 'El quiosco inventado es verde';
+  const gone = from.save(text);
+  from.revoke(gone);
+  const enters = from.save(text, {kind: 'fact', despite: [gone]});
+  const stays = from.save(text, {kind: 'rule', despite: [gone]});
+  w.joined(to, from, choice => choice.source_id === enters ? 'enter' : 'leave_out');
+  assert.deepEqual(to.current().map(note => note.id), [enters]);
+  assert.deepEqual(w.settled(to, from).left_out.withdrawn_text_or_id, [stays]);
+});
+
+test('C4: an answer that another answer leaves without its question does not stop the join, and an unknown one does', t => {
+  const w = workspace(t);
+  const [to, from] = [w.base('main'), w.base('two')];
+  const text = 'La cantera inventada está cerrada';
+  to.save(text, {kind: 'fact'});
+  const gone = from.save(text);
+  from.revoke(gone);
+  from.save(text, {kind: 'rule', despite: [gone]});
+  const {choices} = w.summary(to, from);
+  assert.deepEqual(choices.map((choice: Json) => choice.kind).sort(), ['other_fields', 'withdrawn_in_source']);
+  const answers = Object.fromEntries(choices.map((choice: Json) => [choice.choice, choice.kind === 'other_fields' ? 'source' : 'withdraw']));
+  const unneeded = choices.find((choice: Json) => choice.kind === 'other_fields').choice;
+  const seen = w.summary(to, from, answers);
+  assert.deepEqual([seen.needs_choice, seen.answers_not_needed], [0, [unneeded]]);
+  w.fails(w.run(w.argv('summary', to, from, {...answers, '0123456789abcdef': 'keep'})), 'INVALID_INPUT',
+    /JOIN_ANSWER: nothing asks for "0123456789abcdef"\. Take it out of the answers file/);
+  assert.equal(w.ok(w.apply(to, from, seen.fingerprint, answers)).joined, true);
+  assert.deepEqual(to.current(), []);
+  // The same command once more has nothing to do.
+  assert.equal(w.ok(w.apply(to, from, seen.fingerprint, answers)).joined, false);
+  w.settled(to, from);
+});
+
 test('a joined line of the ledger that is damaged stops writes, and an unknown reader still sees a withdrawal', t => {
   const w = workspace(t);
   const [to, from] = [w.base('main'), w.base('two')];
@@ -437,29 +559,28 @@ test('C4: the copy is the destination of before, and going back to it with the l
   assert.deepEqual(to.current().map(note => note.id).sort(), [kept, enters].sort());
 });
 
-test('C4: a cut at any step leaves the destination as before or whole, and the same command finishes', {timeout: 600_000}, async t => {
-  const w = workspace(t);
-  const [to, from] = [w.base('main'), w.base('two')];
-  to.save('El horno inventado calienta poco');
-  to.revoke(to.save('El horno inventado sobra'));
-  from.revoke(from.save('El horno inventado es viejo'));
-  from.save('El horno inventado calienta poco', {kind: 'fact'});
-  const first = from.save('El horno inventado cuece pan', {door: 'form'});
-  from.correct(first, 'El horno inventado cuece tartas');
+// Cuts the same command at each of its steps and repeats it. `hidden` are the notes that the person chose to withdraw: a
+// withdrawal reaches the ledger before the database, so between the two they are already hidden, and nothing else is.
+async function cutsEverywhere(w: ReturnType<typeof workspace>, to: Base, from: Base, answers: Json, hidden: string[], finished: (target: Base) => void) {
+  const file = join(w.dir, 'cut-answers.json');
+  writeFileSync(file, JSON.stringify(answers));
   const cutAt = async (step: number) => {
     const dir = join(w.dir, `cut-${step}`);
     for (const side of [to, from]) cpSync(side.home, join(dir, side.name), {recursive: true});
     const copies = join(dir, 'copies');
     mkdirSync(copies);
-    const [target, source] = [base(dir, 'main'), base(dir, 'two')];
-    const state = () => sha([target.current(), target.current().map(note => target.history(note.id))]);
-    const before = state();
+    const [target, source] = [to, from].map(side => base(dir, side.name, side.scope.namespace));
+    const state = (without: string[] = []) => {
+      const notes = target.current().filter(note => !without.includes(note.id));
+      return sha([notes, notes.map(note => target.history(note.id))]);
+    };
+    const [before, half] = [state(), state(hidden)];
     const {fingerprint} = source.use(store => store.joining(source.scope, side =>
-      target.use(other => other.joinPlan(target.scope, side, {}), true)), true).summary;
+      target.use(other => other.joinPlan(target.scope, side, answers), true)), true).summary;
     const steps = join(dir, 'steps');
     const launch = (env: Record<string, string>) => new Promise<Ended>((resolve, reject) => {
       const child = spawn(process.execPath, [...NODE, '--import', HOOK, join(ROOT, 'scripts/join_stores.ts'), 'apply', '--to', ...target.args,
-        '--from', ...source.args, '--json', '--confirm', fingerprint, '--backup', copies],
+        '--from', ...source.args, '--answers', file, '--json', '--confirm', fingerprint, '--backup', copies],
       {env: {...w.env, ...env}, stdio: ['ignore', 'pipe', 'pipe'], timeout: 120_000, killSignal: 'SIGKILL'});
       let [stdout, stderr] = ['', ''];
       child.stdout.setEncoding('utf8').on('data', chunk => { stdout += chunk; });
@@ -474,26 +595,73 @@ test('C4: a cut at any step leaves the destination as before or whole, and the s
       assert.equal(again.status, 0, `step ${step}: ${again.stderr}`);
     } else assert.equal(cut.status, 0, cut.stderr);
     const end = state();
-    assert.throws(() => target.save('El horno inventado es viejo'), {code: 'WITHDRAWN_BEFORE'});
+    finished(target);
     w.settled(target, source);
     const count = readFileSync(steps, 'utf8').trim().split('\n').length;
     rmSync(dir, {recursive: true, force: true});
-    return {before, found, end, count};
+    return {before, half, found, end, count};
   };
   const whole = await cutAt(0);
   assert.notEqual(whole.before, whole.end);
   assert.ok(whole.count > 20, `only ${whole.count} steps`);
   const queue = Array.from({length: whole.count}, (_, index) => index + 1);
-  const seen = {before: 0, whole: 0};
+  const seen = {before: 0, half: 0, whole: 0};
   await Promise.all(Array.from({length: 4}, async () => {
     for (let step = queue.shift(); step !== undefined; step = queue.shift()) {
       const done = await cutAt(step);
-      assert.ok(done.found === whole.before || done.found === whole.end, `step ${step} left the destination halfway`);
+      const at = done.found === whole.before ? 'before' : done.found === whole.end ? 'whole' :
+        hidden.length > 0 && done.found === whole.half ? 'half' : undefined;
+      assert.ok(at, `step ${step} left the destination halfway`);
       assert.equal(done.end, whole.end, `step ${step} did not finish`);
-      seen[done.found === whole.end ? 'whole' : 'before']++;
+      seen[at]++;
     }
   }));
   assert.ok(seen.before > 0 && seen.whole > 0, JSON.stringify(seen));
+  assert.equal(seen.half > 0, hidden.length > 0, JSON.stringify(seen));
+}
+
+test('C4: a cut at any step leaves the destination as before or whole, and the same command finishes', {timeout: 600_000}, async t => {
+  const w = workspace(t);
+  const [to, from] = [w.base('main'), w.base('two')];
+  to.save('El horno inventado calienta poco');
+  to.revoke(to.save('El horno inventado sobra'));
+  from.revoke(from.save('El horno inventado es viejo'));
+  from.save('El horno inventado calienta poco', {kind: 'fact'});
+  const first = from.save('El horno inventado cuece pan', {door: 'form'});
+  from.correct(first, 'El horno inventado cuece tartas');
+  await cutsEverywhere(w, to, from, {}, [], target =>
+    assert.throws(() => target.save('El horno inventado es viejo'), {code: 'WITHDRAWN_BEFORE'}));
+});
+
+test('C4: with a withdrawal, a replacement and a note kept by choice, the same command also finishes after a cut at any step', {timeout: 600_000}, async t => {
+  const w = workspace(t);
+  const from = w.base('two');
+  const [kept, moved] = ['La fragua inventada tiene fuelle', 'La fragua inventada abre de mañana'].map(text => from.save(text));
+  const old = from.save('La fragua inventada tuvo un yunque');
+  const to = w.base('main', 'two');
+  copyFileSync(from.database, to.database);
+  // The note to withdraw has an old version and a note derived from it.
+  const gone = 'La fragua inventada tiene dos yunques';
+  const leaves = to.correct(old, gone);
+  const below = to.save('Resumen inventado de la fragua');
+  to.use(store => store.execute(to.scope, 'claim_add', {statement: 'Conclusión inventada', idempotency_key: 'claim',
+    support: [{record_id: leaves, group: 'g'}, {record_id: below, derived_from: leaves}]}));
+  from.revoke(kept);
+  from.revoke(from.correct(old, gone));
+  from.correct(moved, 'La fragua inventada abre de tarde');
+  from.save('La fragua inventada abre de mañana');
+  from.save('La fragua inventada es nueva');
+  const answers: Json = {};
+  const wanted: Json = {[kept]: 'keep', [old]: 'withdraw', [leaves]: 'withdraw', [moved]: 'replace'};
+  for (const choice of w.summary(to, from).choices) {
+    if (choice.kind !== 'other_fields') answers[choice.choice] = wanted[choice.destination_id];
+  }
+  assert.deepEqual(Object.values(answers).sort(), ['keep', 'replace', 'withdraw', 'withdraw']);
+  await cutsEverywhere(w, to, from, answers, [leaves, below], target => {
+    for (const text of [gone, 'Resumen inventado de la fragua', 'La fragua inventada tuvo un yunque']) assert.equal(target.holds(text), false);
+    assert.deepEqual(target.current().map(note => note.text).sort(), ['La fragua inventada abre de mañana', 'La fragua inventada abre de tarde',
+      'La fragua inventada es nueva', 'La fragua inventada tiene fuelle']);
+  });
 });
 
 test('C4: a cut withdrawal that the person chose is finished by the next summary', t => {
@@ -518,6 +686,28 @@ test('C4: a cut withdrawal that the person chose is finished by the next summary
   w.joined(to, from);
   assert.equal(to.holds(text), false);
   w.settled(to, from);
+});
+
+test('C4: after that cut, the same command with the same answers finishes, and so does a new summary with them', t => {
+  for (const repeat of ['command', 'summary']) {
+    const w = workspace(t);
+    const [to, from] = [w.base('main'), w.base('two')];
+    const text = 'La veleta inventada apunta al norte';
+    to.save(text);
+    from.revoke(from.save(text));
+    const enters = from.save('La veleta inventada es de cobre');
+    const answers = {[w.summary(to, from).choices[0].choice]: 'withdraw'};
+    const {fingerprint} = w.summary(to, from, answers);
+    const cut = spawnSync(process.execPath, [...NODE, '--import', pathToFileURL(join(ROOT, 'tests/support/batch_hook.ts')).href,
+      join(ROOT, 'scripts/join_stores.ts'), ...w.argv('apply', to, from, answers, ['--confirm', fingerprint, '--backup', w.backups])],
+    {encoding: 'utf8', env: {...w.env, CORTEX_BATCH_HOOK: 'kill-before-commit'}, timeout: 120_000});
+    assert.equal(cut.signal, 'SIGKILL', cut.stderr);
+    assert.deepEqual([to.holds(text), to.current()], [true, []]);
+    const confirm = repeat === 'command' ? fingerprint : w.summary(to, from, answers).fingerprint;
+    w.ok(w.apply(to, from, confirm, answers));
+    assert.deepEqual([to.holds(text), to.current().map(note => note.id)], [false, [enters]]);
+    w.settled(to, from);
+  }
 });
 
 // Three programs, one of which writes its labels inside the text.
@@ -626,7 +816,8 @@ test('the same file twice is refused, and the guide names the real script', t =>
   const to = w.base('main');
   w.fails(w.run(w.argv('summary', to, to)), 'INVALID_INPUT', /JOIN_SAME_DATABASE/);
   const guide = readFileSync(join(ROOT, 'docs/guides/join-stores.md'), 'utf8');
-  for (const word of ['scripts/join_stores.ts summary', 'scripts/join_stores.ts apply', '--confirm', '--backup', 'before-join-', 'withdrawal.key']) {
+  for (const word of ['scripts/join_stores.ts summary', 'scripts/join_stores.ts apply', '--confirm', '--backup', 'before-join-', 'withdrawal.key',
+    'hidden already', 'the README']) {
     assert.ok(guide.includes(word), word);
   }
 });
