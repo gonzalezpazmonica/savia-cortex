@@ -5,7 +5,7 @@
 ## What changes
 
 - `start` gives, for one project, the current notes of it and those without a project, within a byte budget, the same way to every consumer. It always says the totals by kind, how many are left out and how to ask for them. Each asked kind has its share, filled with its oldest and newest notes.
-- `history` gives the earlier versions of one note. It carries out the decision of 2026-12-27: a corrected text is kept, is not given at the start and can be consulted. It replaces the line of annex A2 that says version 1 cannot ask for history.
+- `history` gives the earlier versions of one note. It carries out the decision of 2026-12-27: a corrected text is kept, is not given at the start and can be consulted.
 
 ## Why
 
