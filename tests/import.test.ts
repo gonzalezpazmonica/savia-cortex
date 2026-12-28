@@ -650,3 +650,31 @@ test('the command that is proposed can be copied whatever the file is called', t
   assert.deepEqual(args, ['--despite-withdrawal', file]);
   assert.doesNotMatch(ws.preview(...args), /Sin guardar/);
 });
+
+// --- A withdrawn chunk that is nowhere as it was, while something enters: said, also if its file is there. ---
+
+const ALTERED = /AVISO: retiraste apartados que ya no están como estaban en: a\.md\./;
+
+test('a withdrawn section is warned about when another file took the old name', t => {
+  const ws = setup(t, {'a.md': sections('Huerto', {Riego: RIEGO, Poda: PODA})});
+  ws.save();
+  rmSync(join(ws.folder, 'a.md'));
+  ws.write('b.md', sections('Huerto', {Riego: RIEGO, Poda: PODA}));
+  revoke(ws, ws.records().find(record => record.text.startsWith('# Huerto › Riego'))!.id);
+  ws.write('a.md', `${BOOTS}\n`);
+  ws.write('b.md', sections('Huerta', {Riego: RIEGO, Poda: PODA}));
+  assert.match(ws.preview(), ALTERED);
+});
+
+test('a withdrawn section is warned about when it moves to another file and its own stays', t => {
+  const ws = setup(t, {'a.md': sections('Huerto', {Riego: RIEGO, Poda: PODA})});
+  ws.save();
+  revoke(ws, ws.records().find(record => record.text.startsWith('# Huerto › Riego'))!.id);
+  ws.write('a.md', sections('Huerto', {Poda: PODA}));
+  // Nothing new enters yet: nothing to warn about.
+  assert.doesNotMatch(ws.preview(), /AVISO: retiraste/);
+  ws.write('b.md', sections('Riegos', {Limonero: RIEGO}));
+  const plan = ws.preview();
+  assert.match(plan, ALTERED);
+  assert.doesNotMatch(plan, /ficheros que ya no están/);
+});
