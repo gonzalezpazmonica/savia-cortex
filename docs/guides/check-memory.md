@@ -50,3 +50,4 @@ It builds the two search indexes of the namespace again from the notes, then che
 - The words inside the index of `search`: it checks which notes that index lists, not what it holds of each. If something is still missing from `search` and the check is clean, run `--repair-index`.
 - Other namespaces: notes and indexes are those of the scope. Only the quick check of SQLite covers the whole file.
 - Whether the namespace fits in a copy (`cortex status` says that), or whether your copies can be restored.
+- Whether `find` can answer at all. If a tool outside Cortex gave a note an internal row number (`rowid`) past 2^53, the check can be clean after a repair while `find` still answers `UNAVAILABLE`; `search` and `export` work. A note saved after that can be missing from both indexes until the next repair, which the check does say.
