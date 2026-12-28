@@ -153,6 +153,13 @@ test('C2: what does not fit in the declared context is not sent to a local serve
   assert.equal(f.prompts().length, 0);
 });
 
+test('C2: a reply that filled the declared context is thrown away: something may have been cut', async t => {
+  const f = await fixture(t, 'local', 'fills-context');
+  f.save('primera');
+  f.save('segunda');
+  assert.equal(state(await f.ask()), 'INVALID_OUTPUT');
+});
+
 // ---- C3: the model cannot act
 
 test('C3: a program that Cortex calls cannot use Cortex: no command writes and the MCP server does not start', async t => {
@@ -243,6 +250,8 @@ both('C4: a reply that is cut, refused, too large or not in the format is thrown
     assert.equal(state(done), wanted, mode);
     assert.deepEqual(Object.keys(done.reply as Json).sort(), ['reason', 'state'], mode);
     assert.doesNotMatch(JSON.stringify(done), /zz-invented|xxxx/, mode);
+    if (mode === 'huge') assert.match((done.reply as Json).reason, /too large/);
+    if (mode === 'lost-start') assert.match((done.reply as Json).reason, /code did not come back/);
     // Once each: a refusal of permission or of payment, like any other, is not tried again.
     assert.equal(f.prompts().length, ++calls, mode);
   }
@@ -292,7 +301,7 @@ test('C4: what the program leaves running ends with it and does not hold the ans
   f.save('primera');
   f.save('segunda');
   const pidFile = join(f.dir, 'child.pid');
-  f.configure('leaves-child', {args: [COMMAND, 'leaves-child', f.log, pidFile]});
+  f.configure('leaves-child', {args: [COMMAND, 'leaves-child', f.log, pidFile], deadline_seconds: 60});
   assert.equal(state(await f.ask()), 'OK');
   await gone(Number(readFileSync(pidFile, 'utf8')));
 });

@@ -22,11 +22,11 @@ export async function modelServer(mode: string, redirectTo?: string): Promise<{s
       response.writeHead(200, {'content-length': '5000'});
       return void response.write('{"choices":[', () => response.destroy());
     }
-    const {text, problem} = answerFor(mode, prompt);
+    const {text, problem} = answerFor(mode === 'fills-context' ? 'yes' : mode, prompt);
     if (problem in STATUS) return void response.writeHead(STATUS[problem]).end('{"error":"made up"}');
     response.writeHead(200, {'content-type': 'application/json'}).end(JSON.stringify({choices: [{index: 0,
       finish_reason: {cut: 'length', refuses: 'content_filter'}[problem as string] ?? 'stop',
-      message: {role: 'assistant', content: text}}], usage: {prompt_tokens: 150, completion_tokens: 5}}));
+      message: {role: 'assistant', content: text}}], usage: {prompt_tokens: mode === 'fills-context' ? 31_999 : 150, completion_tokens: 5}}));
   });
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
   return {server, seen, endpoint: `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1/chat/completions`,

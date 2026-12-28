@@ -41,6 +41,8 @@ You need Claude Code installed and signed in. Write a file that only you can rea
 
 Do not use `--bare`: it does not use the sign-in of a subscription. Check the arguments against the [official reference](https://code.claude.com/docs/en/cli-reference) of your version; this list was checked with 2.1.358, without running the exam against a real model.
 
+Cortex asks once and never repeats a call. The program may try again on its own when its service fails; what stops it is `deadline_seconds` (120 by default).
+
 Cortex passes only a few variables to the program. If your session depends on another one, such as `CLAUDE_CONFIG_DIR`, point `command` to a script of yours that sets it.
 
 ## Example: a server on your computer
