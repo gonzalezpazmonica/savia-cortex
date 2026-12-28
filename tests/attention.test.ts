@@ -347,3 +347,28 @@ test('C2: a first petition too large for the section is cut, and does not hide t
   // All of it is still given whole.
   assert.equal(due(store).items[0].changes.length, 16);
 });
+
+test('C6: a change does not name a new note that cannot be given to the project that asks', t => {
+  const {store} = clocked(workspace(t));
+  const hours = saved(store, 'n', 'invented hours one', {project: 'alpha'});
+  const id = add(store, 'a', [changed(hours)], {project: 'alpha'});
+  const elsewhere = replace(store, 'r', hours, 'invented hours two', {project: 'beta'});
+  const reply = due(store, {project: 'alpha'});
+  assert.deepEqual(kinds(reply), [['due', id]]);
+  assert.deepEqual([reply.items[0].changes[0].before.record_id, reply.items[0].changes[0].now], [hours, null]);
+  assert.equal(JSON.stringify(reply).includes(elsewhere), false);
+  assert.equal(due(store).items[0].changes[0].now.record_id, elsewhere);
+});
+
+test('C3: the proposals of a store that goes with another database are not counted', t => {
+  const w = workspace(t);
+  const {store, time} = clocked(w);
+  saved(store, 'a', 'invented note');
+  const other = w.open(join(w.dir, 'other.sqlite'), {clock: () => time.now});
+  saved(other, 'b', 'invented other note');
+  const queue = new ProposalStore(w.proposals, {mainPath: join(w.dir, 'other.sqlite'), now: () => time.now});
+  t.after(() => queue.close());
+  queue.create(scope, 'observe', proposal('p1', 'invented proposal'));
+  assert.deepEqual(attention(other, {proposals: w.proposals}).proposals, {counted: true, waiting: 1});
+  assert.deepEqual(attention(store, {proposals: w.proposals}).proposals, {counted: false});
+});
