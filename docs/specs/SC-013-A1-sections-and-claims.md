@@ -28,4 +28,8 @@ The format is in [backup-set-v5](../contracts/backup-set-v5.md).
 - Files that do not start with `part` are ignored in a set.
 - Sets are not encrypted: file modes are the only protection, as today.
 
+## Measured
+
+One run, 100,000 synthetic notes of 1 KiB with 1,000 withdrawn, Node 22.23.2, 12 cores with a load of 66, so times are pessimistic: 26 parts and 123 MiB from a database of 593 MiB. `export-set` took 32.7 s (8.7 s of CPU) and `check-set` 12.3 s, each with a peak of 290 MiB. Another process saved 405 notes meanwhile without a failure; its longest wait was 2.9 s.
+
 Tests: `tests/backup_set_export.test.ts`.

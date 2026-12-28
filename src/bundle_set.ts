@@ -359,9 +359,9 @@ function publish(partial: string, directory: string) {
 export type Exporting = {
   db: DatabaseSync; ledger: Ledger; path: string; namespace: string; hidden: Hidden;
   transaction: <T>(apply: () => T) => T;
-  // `taking`: some sections are in the snapshot and others are not yet.
   // Longest time that the others are kept from saving; LOCK_MS unless a test says another.
   lockMs?: number;
+  // `taking`: some sections are in the snapshot and others are not yet.
   onStep?: (step: 'taking' | 'snapshot' | 'part' | 'publish') => void;
 };
 
@@ -441,7 +441,8 @@ export function exportSet({db, ledger, path, namespace, hidden, transaction, loc
     flushFolder(partial);
     onStep?.('publish');
     publish(partial, directory);
-    flushFolder(dirname(directory));
+    // The copy is there already: a folder that cannot be flushed does not undo it.
+    try { flushFolder(dirname(directory)); } catch { /* see above */ }
     return {set_id, parts: manifest.parts.length, records: manifest.sections.notes, history_left_out: manifest.history_left_out, watermark};
   } catch (error) {
     rmSync(partial, {recursive: true, force: true});
