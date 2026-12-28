@@ -518,6 +518,22 @@ test('C4: when several equal notes of the source are one of the destination, onl
   w.settled(to, from);
 });
 
+test('C4: with several equal notes on both sides, a note is compared with the same one in a later join', t => {
+  const w = workspace(t);
+  const [to, from] = [w.base('main'), w.base('two')];
+  const text = 'La fuente inventada tiene peces';
+  const first = to.save(text);
+  to.save(text);
+  const labelled = from.save(text, {kind: 'fact'});
+  const plain = from.save(text);
+  const seen = w.summary(to, from);
+  assert.deepEqual(seen.choices.map((choice: Json) => [choice.source_id, choice.destination_id]).sort(), [[labelled, first], [plain, first]].sort());
+  // Now `first` has other labels, and it is the second one that has those of `plain`.
+  w.joined(to, from, choice => choice.source_id === labelled ? 'source' : 'destination');
+  assert.deepEqual(to.current().map(note => note.kind).sort(), ['fact', null]);
+  w.settled(to, from);
+});
+
 test('C4: an answer that another answer leaves without its question does not stop the join, and an unknown one does', t => {
   const w = workspace(t);
   const [to, from] = [w.base('main'), w.base('two')];
