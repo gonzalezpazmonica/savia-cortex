@@ -1,4 +1,4 @@
-// SC-008 annex A2: correcting a note in one decision, and never keeping the same text twice. Invented data only.
+// SC-008 annex A3: correcting a note in one decision, and never keeping the same text twice. Invented data only.
 import assert from 'node:assert/strict';
 import { copyFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -254,9 +254,9 @@ test('C5: an export from before the correction does not bring the old text back'
   const restored = new Store(target);
   t.after(() => restored.close());
   assert.doesNotMatch(JSON.stringify(restored.execute(scope, 'export', {})), /martes/);
-  // Saving it again stops, as for any withdrawn text.
-  assert.throws(() => restored.execute(scope, 'observe',
-    {source_ref: 'f', observed_at: OBSERVED, text: OLD, idempotency_key: 'again'}), {code: 'WITHDRAWN_BEFORE'});
+  // Saving it again is not stopped: it was replaced, not withdrawn.
+  assert.doesNotThrow(() => restored.execute(scope, 'observe',
+    {source_ref: 'f', observed_at: OBSERVED, text: OLD, idempotency_key: 'again'}));
   // And a database file put back from before the correction does not show it.
   copyFileSync(before, f.database);
   assert.doesNotMatch(JSON.stringify(f.records()), /martes/);
@@ -390,11 +390,10 @@ for (const when of ['CORTEX_KILL_AT', 'CORTEX_KILL_AFTER']) {
           assert.deepEqual(served(f.database, old), {old: OLD, saved: 0}, `step ${n}`);
           assert.deepEqual(live(f), [OLD], `step ${n}`);
         } else {
-          // The next command that writes finishes the ledger: the old text is recognised if saved again.
-          assert.throws(() => f.main(store => store.execute(scope, 'observe',
-            {source_ref: 'f', observed_at: OBSERVED, text: OLD, idempotency_key: 'again'})),
-          {code: 'WITHDRAWN_BEFORE'}, `step ${n}`);
-          assert.match(readFileSync(f.database + '.withdrawn', 'utf8'), new RegExp(old), `step ${n}`);
+          // The next command that writes finishes the ledger. The old text was replaced, not withdrawn: it can be saved.
+          assert.doesNotThrow(() => f.main(store => store.execute(scope, 'observe',
+            {source_ref: 'f', observed_at: OBSERVED, text: OLD, idempotency_key: 'again'})), `step ${n}`);
+          assert.match(readFileSync(f.database + '.withdrawn', 'utf8'), new RegExp(`"id":"${old}","superseded_by"`), `step ${n}`);
         }
       }
     }));

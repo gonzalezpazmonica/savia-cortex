@@ -1,0 +1,392 @@
+// SC-008 annex A3: a corrected text is kept as history, only a withdrawal erases it, and neither is left halfway
+// by a cut. Invented data only.
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { appendFileSync, copyFileSync, existsSync, linkSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { test, type TestContext } from 'node:test';
+import { Store } from '../src/store.ts';
+import { NODE_FLAGS, OBSERVED, proposalsFixture, revokeInput, root, scope, type Json } from './support/proposals.ts';
+
+const FIRST = 'El invernadero de prueba se riega los martes';
+const SECOND = 'El invernadero de prueba se riega los jueves';
+const THIRD = 'El invernadero de prueba se riega los viernes';
+
+type Fixture = ReturnType<typeof proposalsFixture>;
+type Receipt = {proposal_id: string; payload_hash: string};
+type Ended = {status: number | null; stdout: string; stderr: string};
+
+const reply = (run: Ended) => {
+  assert.equal(run.status, 0, run.stderr);
+  return JSON.parse(run.stdout) as Json;
+};
+const accept = (f: Fixture, p: Receipt, extra: string[] = []) =>
+  f.cli('accept', [p.proposal_id, '--hash', p.payload_hash, '--json', ...extra]);
+const correction = (record_id: string, text: string, key: string): Json => ({record_id, expected_version: 1, text,
+  reason: 'cambió el turno', provenance: {source_ref: 'fixture:client', observed_at: OBSERVED}, idempotency_key: key});
+const correct = (f: Fixture, id: string, text: string, key = text): string =>
+  reply(accept(f, f.propose('correct' as 'observe', correction(id, text, key)))).applied.record_id;
+const observe = (text: string, key: string) => ({source_ref: 'fixture:again', observed_at: OBSERVED, text, idempotency_key: key});
+const revoke = (id: string, version: number, key = `r-${id}`) =>
+  ({record_id: id, expected_version: version, reason: 'sintético', idempotency_key: key});
+
+// A note corrected twice: the ids of its three versions, oldest first.
+function chain(t: TestContext) {
+  const f = proposalsFixture(t);
+  const first = f.seed('first', FIRST);
+  const second = correct(f, first, SECOND);
+  const third = correct(f, second, THIRD);
+  return {f, ids: [first, second, third]};
+}
+
+// What a reader without permission to write is given.
+function reading<T>(f: Fixture, use: (store: Store) => T): T {
+  const store = new Store(f.database, true);
+  try { return use(store); } finally { store.close(); }
+}
+const current = (f: Fixture, id: string) =>
+  reading(f, store => (store.execute(scope, 'get', {record_id: id}) as {text: string | null}).text);
+const texts = (f: Fixture, id: string) => reading(f, store => store.history(scope.namespace, id).map(version => version.text));
+const withText = (f: Fixture, id: string) => reply(f.cli('history', [id, '--with-text', '--json'])).versions as Json[];
+
+const ledger = (f: Fixture) => readFileSync(f.database + '.withdrawn', 'utf8').trim().split('\n').map(line => JSON.parse(line) as Json);
+const marked = (f: Fixture) => ledger(f).filter(line => line.mark !== undefined).map(line => String(line.id)).sort();
+
+// No file beside the database, the proposal store included, holds the bytes of the text.
+function erased(f: Fixture, ...gone: string[]) {
+  for (const name of readdirSync(f.dir).filter(name => name.includes('.sqlite'))) {
+    const bytes = readFileSync(join(f.dir, name));
+    for (const text of gone) assert.equal(bytes.includes(Buffer.from(text)), false, `${name} holds «${text}»`);
+  }
+}
+
+test('C1: of the corrected note stay its text, its source, its dates and which one replaced it', t => {
+  const f = proposalsFixture(t);
+  const first = f.seed('first', FIRST);
+  const before = f.main(store => store.execute(scope, 'get', {record_id: first})) as Json;
+  const second = correct(f, first, SECOND);
+  const [old, now] = withText(f, first);
+  assert.deepEqual([old.record_id, old.state, old.text.exact, old.source_ref, old.observed_at, old.recorded_at, old.replaced_by],
+    [first, 'replaced', FIRST, before.source_ref, before.observed_at, before.recorded_at, second]);
+  assert.match(old.replaced_at, /^\d{4}-\d\d-\d\dT/);
+  assert.deepEqual([now.record_id, now.state, now.text.exact, now.replaced_by, now.replaced_at],
+    [second, 'current', SECOND, null, null]);
+});
+
+test('C1: before the yes, the view says that the old text is kept as history', t => {
+  const f = proposalsFixture(t);
+  const p = f.propose('correct' as 'observe', correction(f.seed('first', FIRST), SECOND, 'c'));
+  const human = f.cli('show', [p.proposal_id]).stdout;
+  assert.match(human, /se conserva como historia/);
+  assert.doesNotMatch(human, /Se borra el texto|no se puede recuperar/);
+  assert.match(f.cli('accept', [p.proposal_id, '--hash', p.payload_hash]).stdout, /se conserva como historia/);
+});
+
+test('C1: a ledger that could not take the line stops the correction before it changes anything', t => {
+  const f = proposalsFixture(t);
+  const first = f.seed('first', FIRST);
+  const p = f.propose('correct' as 'observe', correction(first, SECOND, 'c'));
+  linkSync(f.database + '.withdrawn', join(f.dir, 'other-name'));
+  const run = accept(f, p);
+  assert.equal(run.status, 1);
+  assert.match(run.stderr, /WITHDRAWAL_LEDGER_LINKED/);
+  assert.equal(current(f, first), FIRST);
+  assert.deepEqual(texts(f, first), [FIRST]);
+});
+
+test('C2: no read of today gives the old text', t => {
+  const {f, ids} = chain(t);
+  const claim = f.main(store => store.execute(scope, 'claim_add', {statement: 'riego', idempotency_key: 'k',
+    support: [{record_id: ids[2], group: 'g'}]})) as {claim_id: string};
+  for (const readOnly of [true, false]) {
+    const store = new Store(f.database, readOnly);
+    try {
+      const all: unknown[] = [store.execute(scope, 'export', {}), store.sameText(scope.namespace, FIRST),
+        store.supersessions(scope.namespace), store.execute(scope, 'status', {})];
+      for (const word of ['martes', 'jueves']) {
+        assert.deepEqual((store.execute(scope, 'search', {query: word, limit: 5}) as Json).hits, []);
+        assert.deepEqual((store.execute(scope, 'find', {query: word, limit: 5}) as Json).hits, []);
+      }
+      for (const id of ids) all.push(store.execute(scope, 'get', {record_id: id}));
+      for (const view of ['status', 'context', 'explanation', 'citations']) {
+        all.push(store.execute(scope, 'claim_view', {claim_id: claim.claim_id, view}));
+      }
+      assert.doesNotMatch(JSON.stringify(all), /martes|jueves/);
+      const got = store.execute(scope, 'get', {record_id: ids[0]}) as Json;
+      assert.deepEqual([got.version, got.text], [2, null]);
+    } finally { store.close(); }
+  }
+  for (const extra of [[], [ids[0]], ['--json'], [ids[0], '--json']]) {
+    assert.doesNotMatch(f.cli('history', extra).stdout, /martes|jueves/);
+  }
+});
+
+test('C2: asked for with an identifier and the option, the chain goes from the oldest to the one in force', t => {
+  const {f, ids} = chain(t);
+  for (const id of ids) {
+    const versions = withText(f, id);
+    assert.deepEqual(versions.map(version => [version.record_id, version.state, version.text.exact]),
+      [[ids[0], 'replaced', FIRST], [ids[1], 'replaced', SECOND], [ids[2], 'current', THIRD]]);
+  }
+  const human = f.cli('history', [ids[2], '--with-text']).stdout;
+  assert.ok(human.indexOf('martes') > 0 && human.indexOf('martes') < human.indexOf('jueves') &&
+    human.indexOf('jueves') < human.indexOf('viernes'), human);
+  assert.match(human, /2026-12-20/);
+  // The option alone, or on another command, is not a request for one note.
+  assert.equal(f.cli('history', ['--with-text']).status, 2);
+  assert.equal(f.cli('list', ['--with-text']).status, 2);
+  // A note never corrected is its own chain; one that is not there has none.
+  assert.deepEqual(withText(f, f.seed('own', 'otra nota')).map(version => version.state), ['current']);
+  assert.deepEqual(withText(f, 'absent'), []);
+});
+
+test('C2: hidden characters of an old text are shown escaped', t => {
+  const f = proposalsFixture(t);
+  const first = f.seed('first', 'riego los mar\u202Etes');
+  correct(f, first, SECOND);
+  assert.equal(withText(f, first)[0].text.shown, 'riego los mar\\u{202E}tes');
+  for (const extra of [[], ['--json']]) {
+    const {stdout} = f.cli('history', [first, '--with-text', ...extra]);
+    assert.equal(stdout.includes('\u202E'), false);
+    assert.match(stdout, /u\{202E\}/);
+  }
+});
+
+test('C2: saving a replaced text again is not stopped: it was not withdrawn', t => {
+  const {f, ids} = chain(t);
+  assert.deepEqual(marked(f), []);
+  assert.deepEqual(ledger(f).map(line => [line.id, line.superseded_by]), [[ids[0], ids[1]], [ids[1], ids[2]]]);
+  f.main(store => assert.doesNotThrow(() => store.execute(scope, 'observe', observe(FIRST, 'again'))));
+  // Nor is correcting back to it.
+  assert.equal(current(f, correct(f, ids[2], SECOND, 'back')), SECOND);
+});
+
+const RETIRE: Array<[string, (f: Fixture, id: string) => void]> = [
+  ['revoke', (f, id) => { f.main(store => store.execute(scope, 'revoke', revoke(id, 1))); }],
+  ['a proposal', (f, id) => { reply(accept(f, f.propose('revoke', revokeInput(id)))); }],
+  ['a batch', (f, id) => { f.main(store => store.inBatch(scope, steps => {
+    steps.retire({...revoke(id, 1), reason: 'sintético'} as Parameters<typeof steps.retire>[0]);
+    assert.equal(steps.withdrawnCount(), 3);
+    steps.settle();
+    steps.watermark();
+  })); }],
+  ['withdraw', (f, id) => {
+    const why = f.seed('why', 'el motivo');
+    f.main(store => store.execute(scope, 'withdraw', {record_ids: [id], reason_record_id: why, idempotency_key: 'w'}));
+  }],
+];
+for (const [name, retire] of RETIRE) {
+  test(`C3: ${name} erases the note and every text it replaced, with their marks, and none can be saved again unasked`, t => {
+    const {f, ids} = chain(t);
+    retire(f, ids[2]);
+    assert.deepEqual(texts(f, ids[0]), [null, null, null]);
+    assert.deepEqual(marked(f), [...ids].sort());
+    erased(f, FIRST, SECOND, THIRD);
+    f.main(store => {
+      for (const text of [FIRST, SECOND, THIRD]) {
+        assert.throws(() => store.execute(scope, 'observe', observe(text, text)), {code: 'WITHDRAWN_BEFORE'});
+      }
+    });
+  });
+}
+
+test('C3: long texts leave no bytes behind either', t => {
+  const f = proposalsFixture(t);
+  const long = (word: string) => Array.from({length: 900}, (_, i) => `${word}${i}`).join(' ');
+  for (let i = 0; i < 40; i++) f.seed(`fill-${i}`, `relleno ${i} ${'x'.repeat(i * 40)}`);
+  const second = correct(f, f.seed('first', long('martes')), long('jueves'));
+  f.main(store => store.execute(scope, 'revoke', revoke(second, 1)));
+  erased(f, ...['martes', 'jueves'].flatMap(word => [0, 450, 899].map(i => `${word}${i}`)));
+});
+
+test('C3: withdrawing an old version erases it and the ones before, and leaves the one in force', t => {
+  const {f, ids} = chain(t);
+  const p = f.propose('revoke', revokeInput(ids[1], 'r', 2));
+  const human = f.cli('show', [p.proposal_id]).stdout;
+  assert.match(human, /versión anterior/);
+  assert.match(human, /El recuerdo vigente no cambia/);
+  assert.doesNotMatch(human, /martes|jueves/);
+  reply(accept(f, p));
+  assert.deepEqual(texts(f, ids[2]), [null, null, THIRD]);
+  assert.equal(current(f, ids[2]), THIRD);
+  assert.deepEqual(marked(f), [ids[0], ids[1]].sort());
+  erased(f, FIRST, SECOND);
+  // Withdrawn already: there is nothing more to withdraw.
+  f.main(store => assert.throws(() => store.execute(scope, 'revoke', revoke(ids[0], 2, 'more')), {code: 'ALREADY_REVOKED'}));
+});
+
+test('C3: the view says how many earlier versions a yes erases', t => {
+  const {f, ids} = chain(t);
+  const p = f.propose('revoke', revokeInput(ids[2]));
+  assert.match(f.cli('show', [p.proposal_id]).stdout, /2 versiones anteriores/);
+  assert.equal(reply(f.cli('show', [p.proposal_id, '--json'])).proposal.previous_versions, 2);
+  const plain = f.propose('revoke', revokeInput(f.seed('plain', 'sin historia'), 'plain'));
+  assert.doesNotMatch(f.cli('show', [plain.proposal_id]).stdout, /versi[oó]n(es)? anterior/);
+});
+
+test('C3: nothing withdrawn comes back with an older database or an older bundle', t => {
+  const f = proposalsFixture(t);
+  const first = f.seed('first', FIRST);
+  const bundles = [f.main(store => store.execute(scope, 'export', {})) as Json];
+  const second = correct(f, first, SECOND);
+  bundles.push(f.main(store => store.execute(scope, 'export', {})) as Json);
+  const before = join(f.dir, 'kept-copy');
+  copyFileSync(f.database, before);
+  const {watermark} = f.main(store => store.execute(scope, 'revoke', revoke(second, 1))) as Json;
+  // The copy still holds the history: it is not shown, and the person is told.
+  copyFileSync(before, f.database);
+  assert.deepEqual(texts(f, first), [null, null]);
+  const run = f.cli('history', [first, '--with-text']);
+  assert.doesNotMatch(run.stdout, /martes|jueves/);
+  assert.match(run.stderr, /WITHDRAWN_BY_LEDGER/);
+  f.main(store => assert.throws(() => store.execute(scope, 'observe', observe(FIRST, 'x')), {code: 'WITHDRAWN_BEFORE'}));
+  process.env.CORTEX_WITHDRAWAL_WATERMARK = watermark;
+  t.after(() => { delete process.env.CORTEX_WITHDRAWAL_WATERMARK; });
+  bundles.forEach((bundle, i) => {
+    const target = join(f.dir, `target-${i}.sqlite`);
+    writeFileSync(target + '.withdrawn', readFileSync(f.database + '.withdrawn'), {mode: 0o600});
+    const store = new Store(target, false, undefined, undefined, {exclusive: true});
+    try { store.execute(scope, 'restore', bundle); } finally { store.close(); }
+    assert.equal(readFileSync(target).includes(Buffer.from('se riega los')), false, `bundle ${i}`);
+  });
+});
+
+test('C3: only one old version withdrawn, and its database put back: that text alone is not shown', t => {
+  const {f, ids} = chain(t);
+  copyFileSync(f.database, join(f.dir, 'kept-copy'));
+  f.main(store => store.execute(scope, 'revoke', revoke(ids[0], 2)));
+  copyFileSync(join(f.dir, 'kept-copy'), f.database);
+  assert.deepEqual(texts(f, ids[2]), [null, SECOND, THIRD]);
+  const run = f.cli('history', [ids[2], '--with-text']);
+  assert.match(run.stderr, /WITHDRAWN_BY_LEDGER/);
+  // Asked for again, it is erased there too.
+  f.main(store => store.execute(scope, 'revoke', revoke(ids[0], 2, 'again')));
+  erased(f, FIRST);
+});
+
+test('C4: a database from before the correction, beside the ledger of today, does not serve the old text and says so', t => {
+  const f = proposalsFixture(t);
+  const first = f.seed('first', FIRST);
+  copyFileSync(f.database, join(f.dir, 'kept-copy'));
+  correct(f, first, SECOND);
+  copyFileSync(join(f.dir, 'kept-copy'), f.database);
+  for (const readOnly of [true, false]) {
+    const store = new Store(f.database, readOnly);
+    try {
+      const got = store.execute(scope, 'get', {record_id: first}) as Json;
+      assert.deepEqual([got.version, got.text], [2, null]);
+      assert.deepEqual((store.execute(scope, 'search', {query: 'martes', limit: 5}) as Json).hits, []);
+      assert.deepEqual((store.execute(scope, 'find', {query: 'martes', limit: 5}) as Json).hits, []);
+      assert.doesNotMatch(JSON.stringify(store.execute(scope, 'export', {})), /martes/);
+      const said = store.warnings.filter(warning => warning.warning === 'WITHDRAWN_BY_LEDGER');
+      assert.deepEqual(said.map(warning => warning.record_ids), [[first]]);
+    } finally { store.close(); }
+  }
+});
+
+test('C4: a line of a correction cut short does not stop the reads once the next write has completed it', t => {
+  const f = proposalsFixture(t);
+  const first = f.seed('first', FIRST);
+  copyFileSync(f.database + '.withdrawn', join(f.dir, 'ledger-before'));
+  const second = correct(f, first, SECOND);
+  const mirror = readdirSync(join(process.env.CORTEX_STATE_DIR!, 'withdrawn')).map(name => join(process.env.CORTEX_STATE_DIR!, 'withdrawn', name))
+    .find(path => readFileSync(path, 'utf8').includes(first))!;
+  for (const path of [f.database + '.withdrawn', mirror]) {
+    copyFileSync(join(f.dir, 'ledger-before'), path);
+    appendFileSync(path, `{"namespace":"alpha","id":"${first}","superseded_b`);
+  }
+  f.main(() => {});
+  assert.equal(current(f, second), SECOND);
+  assert.equal(current(f, first), null);
+});
+
+// Every cut of a command from its first ledger line on: before that nothing has left the transaction.
+async function cuts(make: () => {f: Fixture; run: (env: Json) => Promise<{signal: NodeJS.Signals | null; stderr: string}>; check: (n: number, step: string) => void}) {
+  const whole = make();
+  const steps = join(whole.f.dir, 'steps');
+  await whole.run({CORTEX_STEPS: steps});
+  const all = readFileSync(steps, 'utf8').trim().split('\n');
+  const from = all.indexOf('ledger');
+  assert.ok(from > 0, all.join(' | '));
+  let next = from;
+  await Promise.all(Array.from({length: 4}, async () => {
+    while (next < all.length) {
+      const n = ++next;
+      const one = make();
+      const ended = await one.run({CORTEX_KILL_AT: String(n)});
+      assert.equal(ended.signal, 'SIGKILL', `step ${n} was not reached: ${ended.stderr}`);
+      one.check(n, all[n - 1]);
+    }
+  }));
+}
+
+// Whole, or withdrawn with its history: `true` when it is whole.
+function wholeOrWithdrawn(f: Fixture, id: string, step: string): boolean {
+  const state = JSON.stringify([current(f, id), texts(f, id)]);
+  assert.ok([JSON.stringify([SECOND, [FIRST, SECOND]]), JSON.stringify([null, [null, null]])].includes(state), `${step}: ${state}`);
+  return current(f, id) !== null;
+}
+
+test('C5: a withdrawal cut at any step leaves the note whole or withdrawn with its history, and a no does not lie', {timeout: 600_000}, async t => {
+  await cuts(() => {
+    const f = proposalsFixture(t);
+    const id = correct(f, f.seed('first', FIRST), SECOND);
+    const p = f.propose('revoke', revokeInput(id));
+    return {f, run: env => f.launch('accept', [p.proposal_id, '--hash', p.payload_hash, '--json'], {hook: true, env}), check: (n, label) => {
+      const step = `step ${n} ${label}`;
+      const whole = wholeOrWithdrawn(f, id, step);
+      const said = f.cli('reject', [p.proposal_id]);
+      assert.equal(wholeOrWithdrawn(f, id, step), whole, step);
+      if (whole) assert.match(said.stdout, /No se ha cambiado ningún recuerdo/, step);
+      else assert.doesNotMatch(said.stdout, /No se ha cambiado ningún recuerdo/, step);
+      // Cut before the commit: the text is still in the file, and the person is told how to finish.
+      const db = new DatabaseSync(f.database);
+      const {version} = db.prepare('SELECT version FROM records WHERE id=?').get(id) as {version: number};
+      db.close();
+      if (!whole && version === 1) {
+        assert.equal(said.status, 0, `${step}: ${said.stderr}`);
+        assert.match(said.stdout, /consta como retirad/, step);
+        assert.deepEqual(reply(f.cli('list', ['--all', '--json'])).proposals.map((entry: Json) => entry.state).at(-1), 'REJECTED');
+        f.main(store => store.execute(scope, 'revoke', revoke(id, 1)));
+      } else if (whole) f.main(store => store.execute(scope, 'revoke', revoke(id, 1)));
+      erased(f, FIRST, SECOND);
+    }};
+  });
+});
+
+test('C5: a batch cut at any step gives the same guarantee, and sending it again finishes it', {timeout: 600_000}, async t => {
+  await cuts(() => {
+    const f = proposalsFixture(t);
+    const id = correct(f, f.seed('first', FIRST), SECOND);
+    const input = JSON.stringify({schema_version: 1, observe: [observe(THIRD, 'new')], retire: [revoke(id, 1)]});
+    const run = (env: Json) => new Promise<{signal: NodeJS.Signals | null; stderr: string}>(resolve => {
+      const child = spawn(process.execPath, [...NODE_FLAGS, '--import', './tests/support/accept_hook.ts', 'src/cli.ts', 'batch',
+        f.scopePath, f.database], {cwd: root, env: {...process.env, ...env}, timeout: 120_000});
+      let stderr = '';
+      child.stdout.resume();
+      child.stderr.setEncoding('utf8').on('data', chunk => { stderr += chunk; });
+      child.on('close', (_, signal) => resolve({signal, stderr}));
+      child.stdin.end(input);
+    });
+    return {f, run, check: (n, label) => {
+      wholeOrWithdrawn(f, id, `step ${n} ${label}`);
+      const again = f.main(store => {
+        const {observe: observed = [], retire = []} = JSON.parse(input) as Json;
+        store.execute(scope, 'observe', observed[0]);
+        return store.execute(scope, 'revoke', retire[0]);
+      }) as Json;
+      assert.equal(again.record_id, id);
+      assert.deepEqual([current(f, id), texts(f, id)], [null, [null, null]]);
+      erased(f, FIRST, SECOND);
+    }};
+  });
+});
+
+test('C5: a no, when nothing was cut, says that no note changed', t => {
+  const f = proposalsFixture(t);
+  const p = f.propose('revoke', revokeInput(f.seed('first', FIRST)));
+  const run = f.cli('reject', [p.proposal_id]);
+  assert.match(run.stdout, /No se ha cambiado ningún recuerdo/);
+  assert.equal(existsSync(f.database + '.withdrawing'), false);
+});
