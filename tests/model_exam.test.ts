@@ -368,3 +368,15 @@ test('C7: Ctrl-C ends the exam and what it started', async t => {
   assert.match(stdout, /se ha parado \(CANCELLED\)/);
   assert.equal(readReceipts(f.configPath)[0].outcome, 'sent');
 });
+
+test('C7: the examples of the guide and of the contract allow the whole exam', () => {
+  for (const name of ['docs/guides/language-model.md', 'docs/contracts/egress-v0.md']) {
+    const examples = [...readFileSync(join(root, name), 'utf8').matchAll(/```json\n(\{\n[\s\S]*?"max_calls_per_pass"[\s\S]*?)\n```/g)];
+    assert.ok(examples.length > 0, name);
+    for (const [, example] of examples) {
+      const config = JSON.parse(example);
+      assert.ok(config.max_calls_per_pass >= CALLS && config.max_calls_per_month >= CALLS, `${name}: calls`);
+      assert.ok(config.max_tokens_per_pass >= EXAM_PLAN.estimated_tokens, `${name}: tokens`);
+    }
+  }
+});
