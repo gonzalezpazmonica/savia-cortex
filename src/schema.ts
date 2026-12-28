@@ -25,6 +25,9 @@ export type NoteFields = Labels & {entered_via: Door; principal: string | null};
 export const NO_FIELDS: NoteFields = {kind: null, project: null, entered_via: 'unknown', principal: null};
 const MAX_LABEL_BYTES = 128;
 
+// SC-025: what a revision of a source may be.
+export const SOURCE_STATES = ['received', 'partial', 'rejected', 'no_access'] as const;
+
 const FIELD_COLUMNS = [
   ['kind', 'TEXT'],
   ['project', 'TEXT'],
@@ -94,6 +97,29 @@ export const TABLES = [
       ) STRICT;
   `,
   claims.SCHEMA,
+  `
+      -- SC-025: the registry of sources. A source is a space, a domain and a resource, which is an opaque text that
+      -- Cortex never opens. No column holds text of a note or of a document.
+      CREATE TABLE IF NOT EXISTS sources (
+        namespace TEXT NOT NULL, id TEXT NOT NULL, domain TEXT NOT NULL, resource TEXT NOT NULL, recorded_at TEXT NOT NULL,
+        PRIMARY KEY(namespace, id), UNIQUE(namespace, domain, resource)
+      ) STRICT;
+      -- \`content_hash\` is the SHA-256 the caller gave, or its keyed form once a note of that content was withdrawn
+      -- (SC-014), or null when it is not known. \`erased\` says it was taken out because there was no key.
+      CREATE TABLE IF NOT EXISTS source_revisions (
+        namespace TEXT NOT NULL, source_id TEXT NOT NULL, revision INTEGER NOT NULL,
+        content_hash TEXT, erased INTEGER NOT NULL DEFAULT 0, content_date TEXT, allowed_scope TEXT,
+        state TEXT NOT NULL CHECK (state IN (${SOURCE_STATES.map(state => `'${state}'`).join(',')})), recorded_at TEXT NOT NULL,
+        PRIMARY KEY(namespace, source_id, revision)
+      ) STRICT;
+      CREATE INDEX IF NOT EXISTS source_revisions_content ON source_revisions(namespace, content_hash);
+      CREATE TABLE IF NOT EXISTS source_notes (
+        namespace TEXT NOT NULL, source_id TEXT NOT NULL, revision INTEGER NOT NULL,
+        record_id TEXT NOT NULL, version INTEGER NOT NULL,
+        PRIMARY KEY(namespace, source_id, revision, record_id)
+      ) STRICT;
+      CREATE INDEX IF NOT EXISTS source_notes_record ON source_notes(namespace, record_id);
+  `,
 ];
 
 const VALID_STATE = `((NEW.version=1 AND NEW.text IS NOT NULL AND NEW.withdrawn_at IS NULL) OR
@@ -124,8 +150,11 @@ export const GUARDS = [
 // SC-006 A3: the number a database carries (`user_version`). It goes up when an older program must not open the
 // database any more; a table that an older program can ignore does not need it. 0 is a database without a number.
 // 1 was the first number; 2 is annex A4, whose notes an older program would copy without their fields; 3 is SC-008 annex
-// A5: an older program would withdraw a replaced note without saying so, and copy no reason and no link.
-export const SCHEMA_VERSION = 3;
+// A5: an older program would withdraw a replaced note without saying so, and copy no reason and no link; 4 is SC-025:
+// an older program would withdraw a note and leave the plain hash of the document it came from. No table is created
+// only when the number is lower: every open for writing runs TABLES, so a database that another change gave this
+// same number gets them too.
+export const SCHEMA_VERSION = 4;
 const SQLITE_READONLY = 8;
 
 // Refuses a database of a later version, and answers whether this one still lacks the current number.
