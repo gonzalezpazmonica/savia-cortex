@@ -877,6 +877,84 @@ test('C4: a batch that joins notes and withdraws an old version, cut at any step
   });
 });
 
+// ── What a batch takes away without its being asked for by name ────────────
+
+const CALL = 'Llamar al vivero: 555 0101. Riego los martes.';
+// `a` and `b` joined into a note that words them again, and `x`, which the batches below replace.
+function reworded(f: Fixture, union = CALL) {
+  const [a, b, x] = [f.seed('a', PHONE.join(' ')), f.seed('b', WATERING), f.seed('x', 'Nota de contacto.')];
+  return {a, b, x, united: join1(f, [a, b], union, 'm')};
+}
+// The batch stops at the note `index`, names `records`, and leaves `ids` as they were.
+function stops(f: Fixture, observe: Json[], retire: Json[], records: string[], ids: string[], label: string, index = 0) {
+  const before = get(f.database, ...ids);
+  f.main(store => assert.throws(() => runBatch(store, scope, batchOf(observe, retire)), (error: any) => {
+    assert.deepEqual([error.code, error.context], ['WITHDRAWN_BEFORE', {items: [{list: 'observe', index, record_ids: records}]}], label);
+    return true;
+  }, label));
+  assert.deepEqual(get(f.database, ...ids), before, label);
+}
+
+test('C3: a batch does not write the text of a union that it undoes, whether it names it or not', t => {
+  for (const named of [false, true]) {
+    const f = proposalsFixture(t);
+    const {a, b, x, united} = reworded(f);
+    const says = note('n', `Contacto. ${CALL}`, {replaces: targets([x])});
+    const retire = [revoke(a, 2), ...(named ? [revoke(united)] : [])];
+    stops(f, [says], retire, [united], [a, b, x, united], String(named));
+  }
+  // The union first: it takes the original with it, and nothing is written either.
+  const f = proposalsFixture(t);
+  const {a, b, x, united} = reworded(f);
+  const before = get(f.database, a, b, x, united);
+  f.main(store => assert.throws(() => runBatch(store, scope,
+    batchOf([note('n', `Contacto. ${CALL}`, {replaces: targets([x])})], [revoke(united), revoke(a, 2)])), {code: 'ALREADY_REVOKED'}));
+  assert.deepEqual(get(f.database, a, b, x, united), before);
+  // Naming the union lets it in, and the answer is kept.
+  const done = f.main(store => runBatch(store, scope,
+    batchOf([note('n', `Contacto. ${CALL}`, {replaces: targets([x]), despite_withdrawal: [united]})], [revoke(a, 2)])));
+  assert.equal(done.observe[0].state, 'active');
+  assert.deepEqual(f.main(store => store.answers(scope.namespace)).map(row => [row.record_id, row.withdrawn_id, row.answer]),
+    [[done.observe[0].record_id, united, 'despite_withdrawal']]);
+});
+
+test('C3: a union that says the very same as a note that comes back does not stop that text', t => {
+  const f = proposalsFixture(t);
+  const {a, b, x, united} = reworded(f, WATERING);
+  const done = f.main(store => runBatch(store, scope,
+    batchOf([note('n', `Contacto. ${WATERING}`, {replaces: targets([x])})], [revoke(a, 2)])));
+  assert.deepEqual([done.observe[0].state, ...status(f.database, a, b, united)], ['active', 'withdrawn', 'current', 'withdrawn']);
+});
+
+test('C3: what a batch takes away by replacing a source stops the other notes, not the one that replaces the source', t => {
+  for (const union of [false, true]) {
+    const f = proposalsFixture(t);
+    const [s, d, b, x] = [f.seed('s', GATE), f.seed('d', PHONE[1]), f.seed('b', WATERING), f.seed('x', 'Nota de contacto.')];
+    derives(f, d, s);
+    const gone = union ? join1(f, [d, b], CALL, 'm') : d;
+    const text = union ? CALL : PHONE[1];
+    const source = (more: string, extra: Json = {}) => note('s2', `La puerta norte se cierra a las siete. ${more}`, {replaces: targets([s]), ...extra});
+    stops(f, [source(''), note('n', `Contacto. ${text}`, {replaces: targets([x])})], [], [gone], [s, d, b, x, gone], `union ${union}`, 1);
+    // The note that replaces the source says it before it goes, as it would in a batch of its own.
+    const done = f.main(store => runBatch(store, scope, batchOf([source(text)])));
+    assert.deepEqual([done.observe[0].state, ...status(f.database, gone)], ['active', 'withdrawn'], `union ${union}`);
+  }
+});
+
+test('C2: a batch that is refused does not say that it undid a union', t => {
+  const f = proposalsFixture(t);
+  const {a, b, x, united} = reworded(f);
+  f.main(store => {
+    assert.throws(() => runBatch(store, scope, batchOf([note('n', PHONE.join(' '), {replaces: targets([x])})], [revoke(a, 2)])),
+      {code: 'WITHDRAWN_BEFORE'});
+    assert.deepEqual(store.warnings.filter(warning => warning.warning === 'UNION_UNDONE'), []);
+    // What is saved says it, once.
+    runBatch(store, scope, batchOf([], [revoke(a, 2)]));
+    assert.equal(store.warnings.filter(warning => warning.warning === 'UNION_UNDONE').length, 1);
+  });
+  assert.deepEqual(status(f.database, a, b, united), ['withdrawn', 'current', 'withdrawn']);
+});
+
 // ── The schema ─────────────────────────────────────────────────────────────
 
 test('the tables let a replaced note come back only with its own text and once what replaced it is withdrawn', t => {
