@@ -1,0 +1,29 @@
+// Run under the preload of `npm test`: starts a child in each way the tests start a server and writes,
+// to the file named first, where each child would keep its state.
+import { spawnSync } from 'node:child_process';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { stateDir } from '../../src/marks.ts';
+
+const out = process.argv[2];
+const report = `import {writeFileSync} from 'node:fs';
+import {stateDir} from ${JSON.stringify(new URL('../../src/marks.ts', import.meta.url).href)};
+writeFileSync(process.argv[1], JSON.stringify({state: stateDir(), deadline: process.env.CORTEX_MCP_DEADLINE_MS ?? null}));`;
+const args = (name: string) =>
+  ['--disable-warning=ExperimentalWarning', '--experimental-strip-types', '--input-type=module', '-e', report, `${out}.${name}`];
+
+async function overSdk(name: string, env?: Record<string, string>) {
+  const transport = new StdioClientTransport({command: process.execPath, args: args(name), env, stderr: 'inherit'});
+  const closed = new Promise<void>(resolve => { transport.onclose = () => resolve(); });
+  await transport.start();
+  await closed;
+}
+
+await overSdk('sdkBare');
+await overSdk('sdkOwnEnv', {CORTEX_DIAGNOSE: '1'});
+spawnSync(process.execPath, args('inherited'), {stdio: 'inherit'});
+// What a third-party client hands its server: the home and the path, nothing of ours.
+spawnSync(process.execPath, args('homeAndPath'), {stdio: 'inherit', env: {HOME: process.env.HOME!, PATH: process.env.PATH!}});
+const children = Object.fromEntries(['sdkBare', 'sdkOwnEnv', 'inherited', 'homeAndPath']
+  .map(name => [name, JSON.parse(readFileSync(`${out}.${name}`, 'utf8'))]));
+writeFileSync(out, JSON.stringify({own: stateDir(), children}));
