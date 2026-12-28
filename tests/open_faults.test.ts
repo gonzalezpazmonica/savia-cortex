@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test, type TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { CortexError } from '../src/errors.ts';
+import { CortexError, databaseError } from '../src/errors.ts';
 import { ledgerPaths } from '../src/ledger.ts';
 import { Store, type StoreOptions } from '../src/store.ts';
 import './support/restore_gate.ts';
@@ -441,6 +441,115 @@ test('C2: a database cut inside its last page is DATABASE_DAMAGED when a command
     const {error, detail} = JSON.parse(run.stderr);
     assert.equal(error, 'UNAVAILABLE');
     assertDetail(detail, 'DATABASE_DAMAGED', w.dir);
+  }
+});
+
+// Review r3, P2-2 and SC-006 A3: what SQLite reports as a wrong statement (code 1) when what is wrong is the file.
+// The message of the cause says that the case is the one meant.
+function damaged(run: () => unknown, cause: RegExp, ...absent: string[]) {
+  refused(() => {
+    try { run(); } catch (error) {
+      // Said or not, the error is SQLite's: the cause of the one thrown, or the error as it came.
+      assert.match(String(((error as CortexError).cause as Error | undefined ?? error as Error).message), cause);
+      throw error;
+    }
+  }, 'DATABASE_DAMAGED', ...absent);
+}
+
+// Makes every stored receipt something that is not JSON, without touching the structure of the file.
+function spoilReceipts(path: string) {
+  const bytes = readFileSync(path);
+  let found = 0;
+  for (let at = bytes.indexOf('{"record_id"'); at >= 0; at = bytes.indexOf('{"record_id"', at + 1)) {
+    bytes[at] = 'x'.charCodeAt(0);
+    found++;
+  }
+  assert.ok(found > 0, 'the database holds receipts');
+  writeFileSync(path, bytes);
+}
+
+test('C2: a receipt that is no longer JSON is DATABASE_DAMAGED for a revocation, a batch and the command', t => {
+  const w = workspace(t);
+  const id = liveId(w.path);
+  spoilReceipts(w.path);
+  const before = held(w.dir);
+  const retire = {record_id: id, expected_version: 1, reason: 'synthetic', idempotency_key: 'late-r'};
+  const store = new Store(w.path);
+  t.after(() => store.close());
+  damaged(() => store.execute(scope, 'revoke', retire), /^malformed JSON$/, w.dir);
+  damaged(() => store.inBatch(scope, steps => {
+    steps.retire({...retire, idempotency_key: 'late-b'});
+    steps.watermark();
+  }), /^malformed JSON$/, w.dir);
+  const run = cli('revoke', w, retire);
+  assert.equal(run.status, 1);
+  const {error, detail} = JSON.parse(run.stderr);
+  assert.equal(error, 'UNAVAILABLE');
+  assertDetail(detail, 'DATABASE_DAMAGED', w.dir);
+  assert.deepEqual(held(w.dir), before);
+});
+
+test('C2: a receipt that is no longer JSON is DATABASE_DAMAGED when the open builds their index', t => {
+  const w = workspace(t);
+  const db = new DatabaseSync(w.path);
+  db.exec('DROP INDEX receipts_record');
+  db.close();
+  spoilReceipts(w.path);
+  damaged(() => open(w.path, false), /^malformed JSON$/, w.dir);
+});
+
+// The declaration of a text index is stored in the file: a few bytes of it changed, and SQLite reads another one.
+for (const [from, to, operation, cause] of [
+  ["'trigram", "'trigrzm", 'search', /^no such tokenizer: /],
+  ['sensitive 0', 'sensitive 9', 'search', /^error in tokenizer constructor$/],
+  ['contentless_delete', 'contentlees_delete', 'search', /^unrecognized option: /],
+  ['_delete=1', '_delete=x', 'search', /^malformed contentless_delete=\.\.\. directive$/],
+  ['_delete=1', '_delete=0', 'revoke', /^cannot DELETE from contentless fts5 table: fts_ns_1$/],
+  ['UNINDEXED', 'UNINDEXEx', 'find', /^unrecognized column option: /],
+  ['fts5(title', 'ftsx(title', 'find', /^no such module: /],
+  ["='ascii'", "=a 'cii'", 'find', /^parse error in /],
+] as const) {
+  test(`C2: «${from}» read as «${to}» in the declaration of a text index is DATABASE_DAMAGED`, t => {
+    const w = workspace(t);
+    const id = liveId(w.path);
+    const bytes = readFileSync(w.path);
+    const at = bytes.indexOf(from);
+    assert.ok(at >= 0, from);
+    bytes.write(to, at);
+    writeFileSync(w.path, bytes);
+    const uses = [...READS, ...WRITES].find(([name]) => name === operation)!;
+    damaged(() => {
+      const store = new Store(w.path, false, undefined, 50);
+      try { uses[1](store, id); } finally { store.close(); }
+    }, cause, w.dir);
+  });
+}
+
+test('C2: a header with a file format that SQLite does not know is DATABASE_DAMAGED, and the file is left', t => {
+  const w = workspace(t);
+  const bytes = readFileSync(w.path);
+  bytes[47] = 9;
+  writeFileSync(w.path, bytes);
+  const before = held(w.dir);
+  for (const [, readOnly] of MODES) damaged(() => open(w.path, readOnly), /^unsupported file format$/, w.dir);
+  assert.deepEqual(held(w.dir), before);
+});
+
+// COND C7: a wrong statement is a fault of the program. SQLite gives it the same code 1, and it gets no detail.
+test('C2: a statement that is wrong says nothing about the database', t => {
+  const db = new DatabaseSync(':memory:');
+  t.after(() => db.close());
+  db.exec("CREATE TABLE t (a TEXT) STRICT; CREATE VIRTUAL TABLE i USING fts5(a)");
+  for (const sql of [
+    'SELEC a FROM t', "SELECT 'a", 'SELECT b FROM t', 'SELECT a FROM u', 'INSERT INTO t(b) VALUES(1)',
+    'SELECT nothing(a) FROM t', "SELECT json_extract('{}', 'a')", "SELECT a FROM i WHERE i MATCH 'a\"'",
+    "SELECT a FROM i WHERE i MATCH 'b : a'", "SELECT a FROM i WHERE i MATCH '('", 'BEGIN; BEGIN',
+  ]) {
+    let met: unknown;
+    try { db.exec(sql); } catch (error) { met = error; }
+    assert.equal((met as {errcode?: number} | undefined)?.errcode, 1, sql);
+    assert.equal(new CortexError('UNAVAILABLE', undefined, met).detail, undefined, sql);
+    assert.equal(databaseError(met), met, sql);
   }
 });
 
