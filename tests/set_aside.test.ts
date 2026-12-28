@@ -466,3 +466,113 @@ test('C6: withdrawing an original of a union set aside, cut at any step, never s
       }};
   });
 });
+
+// ── Two unions undone at once, and what a proposal shows ───────────────────
+
+const GREENHOUSE = 'El invernadero se ventila a mediodía. La llave la guarda Marta.';
+const gesture = (record_id: string, key: string, version = 2): Json => ({record_id, expected_version: version,
+  reason: 'sintético', provenance: {source_ref: 'fixture:client', observed_at: OBSERVED}, idempotency_key: key});
+
+// Two unions of two notes each: a and c, d and e.
+function twoUnions(f: Fixture) {
+  const [a, c, d, e] = [f.seed('a', PHONE), f.seed('c', WATERING), f.seed('d', FENCE), f.seed('e', GREENHOUSE)];
+  const [one, two] = f.main(store => runBatch(store, scope, batchOf([note('u1', `${PHONE} ${WATERING}`, {replaces: targets([a, c])}),
+    note('u2', `${FENCE} ${GREENHOUSE}`, {replaces: targets([d, e])})]))).observe.map(row => row.record_id);
+  return {a, c, d, e, one, two};
+}
+
+for (const which of ['first', 'second'] as const) {
+  test(`C4: a batch that undoes two unions, the ${which} one set aside, sets aside only what came from that one`, t => {
+    const f = proposalsFixture(t);
+    const {a, c, d, e, one, two} = twoUnions(f);
+    aside(f, which === 'first' ? one : two);
+    const copy = exported(f.database, {history: true});
+    const [held, free] = which === 'first' ? [c, e] : [e, c];
+    const warnings = f.main(store => {
+      runBatch(store, scope, batchOf([], [revoke(a, 2), revoke(d, 2)]));
+      return store.warnings.filter(warning => warning.warning === 'UNION_UNDONE');
+    });
+    assert.deepEqual(status(f.database, held, free), ['set_aside', 'current']);
+    assert.deepEqual(listed(f).notes.map((row: Json) => row.record_id), [held]);
+    assert.deepEqual(found(f.database, free === e ? 'invernadero ventila' : 'macetas riegan'), [free]);
+    // The warning names the one that is set aside, and does not say it of the other.
+    assert.equal(warnings.length, 1);
+    assert.deepEqual(warnings[0].record_ids!.toSorted(), [c, e].toSorted());
+    assert.match(warnings[0].detail!, /set aside/);
+    assert.ok(warnings[0].detail!.includes(held) && !warnings[0].detail!.includes(free), warnings[0].detail);
+    // The copy made before says the same once restored beside the ledger of now.
+    const path = join(f.dir, 'copy.sqlite');
+    copyFileSync(f.database + '.withdrawn', path + '.withdrawn');
+    const current = reading(f.database, store => (store.execute(scope, 'export', {}) as Json).watermark as string);
+    assert.equal(cortex(f, ['restore', f.scopePath, path], copy, {CORTEX_WITHDRAWAL_WATERMARK: current}).status, 0);
+    assert.deepEqual(status(path, held, free), ['set_aside', 'current']);
+  });
+}
+
+test('C4: before and after the yes, the notes of a union set aside are said to come back set aside', t => {
+  const f = proposalsFixture(t);
+  const {a, c, one} = twoUnions(f);
+  aside(f, one);
+  const p = f.propose('revoke', gesture(a, 'r'));
+  const data = ok(f.cli('show', [p.proposal_id, '--json'])).proposal;
+  assert.deepEqual([data.union.returns, data.union.set_aside], [[c], [c]]);
+  assert.match(data.effects.if_accepted, /apartado/);
+  assert.doesNotMatch(data.effects.if_accepted, /vigente/);
+  const view = f.cli('show', [p.proposal_id]).stdout;
+  assert.match(view, /Volverían apartados:/);
+  assert.doesNotMatch(view, /Volverían a estar vigentes/);
+  // The union that goes is shown with its text.
+  assert.ok(view.includes('se riegan') && !view.includes('su texto no está en esta base'), view);
+  const done = f.cli('accept', [p.proposal_id, '--hash', p.payload_hash]);
+  assert.equal(done.status, 0, done.stderr);
+  assert.match(done.stdout, /1 recuerdo vuelve apartado/);
+  assert.doesNotMatch(done.stdout, /vigente/);
+});
+
+test('C2: a proposal to withdraw a note set aside shows the text that would be erased and says it is set aside', t => {
+  const f = proposalsFixture(t);
+  const id = f.seed('s', SIGNING);
+  aside(f, id);
+  const p = f.propose('revoke', gesture(id, 'r', 1));
+  const data = ok(f.cli('show', [p.proposal_id, '--json'])).proposal;
+  assert.deepEqual([data.effect.code, data.text.exact], ['erases', SIGNING]);
+  const view = f.cli('show', [p.proposal_id]).stdout;
+  assert.ok(view.includes('firma Luis') && !view.includes('ya no está disponible'), view);
+  assert.match(view, /apartado/);
+});
+
+test('C2: a proposal to correct or join a note set aside shows its text and promises no change', t => {
+  const f = proposalsFixture(t);
+  const [id, other] = [f.seed('s', SIGNING), f.seed('w', WATERING)];
+  aside(f, id);
+  const change = {text: FENCE, reason: 'sintético', provenance: {source_ref: 'fixture:client', observed_at: OBSERVED}};
+  const proposed = [{record_id: id, expected_version: 1, ...change, idempotency_key: 'p'},
+    {replaces: targets([id, other]), ...change, idempotency_key: 'q'}]
+    .map(input => f.propose('correct' as 'observe', input));
+  for (const p of proposed) {
+    const data = ok(f.cli('show', [p.proposal_id, '--json'])).proposal;
+    assert.equal(data.effect.code, 'target_set_aside');
+    assert.match(data.effects.if_accepted, /No se cambiará nada.*apartado.*cortex recover/);
+    const view = f.cli('show', [p.proposal_id]).stdout;
+    assert.ok(view.includes('firma Luis') && !view.includes('ya no está disponible'), view);
+    const run = f.cli('accept', [p.proposal_id, '--hash', p.payload_hash]);
+    assert.equal(refused(run).error, 'SET_ASIDE');
+    assert.doesNotMatch(run.stderr, /No se ha podido completar la orden/);
+    assert.match(run.stderr, /apartado/);
+  }
+});
+
+test('C2: the preview names the conclusions that rest on the note or are taken from it', t => {
+  const f = proposalsFixture(t);
+  const [source, other] = [f.seed('s', SIGNING), f.seed('w', WATERING)];
+  const claim = (key: string, record_id: string, more: Json = {}) => f.main(store => (store.execute(scope, 'claim_add',
+    {statement: `conclusión ${key}`, idempotency_key: key, support: [{record_id, group: 'g'}], ...more}) as Json).claim_id as string);
+  const rests = claim('rests', source);
+  const taken = claim('taken', other, {statement_from: [source]});
+  claim('apart', other);
+  const preview = ok(order(f, 'set-aside', source, []));
+  assert.deepEqual(preview.also_claims.toSorted(), [rests, taken].toSorted());
+  assert.match(preview.detail, /2 conclusion/);
+  aside(f, source);
+  assert.deepEqual(ok(order(f, 'recover', source, [])).also_claims.toSorted(), [rests, taken].toSorted());
+});
