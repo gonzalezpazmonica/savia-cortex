@@ -764,3 +764,59 @@ test('notes that do not fit in one page of the read are all read', t => {
   assert.match(ws.preview('--keep-missing'), /Notas sin cambios: 1\./);
   assert.match(ws.preview(), /Desaparecidas: 200\b/);
 });
+
+// --- A retirement is a change of the memory too, although the number of records stays. ---
+
+// `a.md` is gone and its sections are in another note under another title, which --keep-missing leaves beside the old
+// ones. One section is withdrawn already, so that its file is warned about before the second retirement as after it.
+function aboutToEnter(t: TestContext) {
+  const ws = setup(t, {'a.md': sections('Huerto', {Riego: RIEGO, Poda: PODA, Abono: 'Abono en marzo.'.repeat(300)})});
+  ws.save();
+  const chunk = (head: string) => ws.records().find(record => record.text.startsWith(head))!.id;
+  revoke(ws, chunk('# Huerto › Abono'));
+  const poda = chunk('# Huerto › Poda');
+  rmSync(join(ws.folder, 'a.md'));
+  ws.write('b.md', sections('Huerta', {Riego: RIEGO, Poda: PODA}));
+  return {ws, poda};
+}
+// A memory that no import made, with nothing to do with the folder.
+function unrelated(ws: ReturnType<typeof setup>) {
+  return id(ws.ok('observe', {source_ref: 'chat', observed_at: '2026-01-01T00:00:00Z',
+    text: 'El contador está en el portal.', idempotency_key: 'chat'}));
+}
+const RETIRED: Array<[string, (t: TestContext) => {ws: ReturnType<typeof setup>; target: string}]> = [
+  ['a section whose text is about to enter', t => {
+    const {ws, poda} = aboutToEnter(t);
+    return {ws, target: poda};
+  }],
+  ['a memory of another origin', t => {
+    const {ws} = aboutToEnter(t);
+    return {ws, target: unrelated(ws)};
+  }],
+];
+
+for (const [what, prepare] of RETIRED) {
+  test(`at a terminal, nothing is saved if ${what} is withdrawn before the yes`, async t => {
+    const {ws, target} = prepare(t);
+    let out = '', err = '', left: ReturnType<typeof ws.records> = [];
+    await importCommand([ws.folder, ws.scope, ws.database, '--keep-missing'], {out: text => { out += text; },
+      err: text => { err += text; }, ask: async () => { revoke(ws, target); left = ws.records(); return 'sí'; }});
+    const code = process.exitCode;
+    process.exitCode = 0;
+    assert.equal(code, 1, out);
+    assert.match(err, /No se ha guardado nada/);
+    assert.doesNotMatch(out, /Guardado:/);
+    assert.deepEqual(ws.records(), left);
+  });
+
+  test(`--confirm saves nothing if ${what} was withdrawn since the summary`, t => {
+    const {ws, target} = prepare(t);
+    const hash = ws.hashOf(ws.preview('--keep-missing'));
+    revoke(ws, target);
+    const left = ws.records();
+    const done = ws.run('--keep-missing', '--confirm', hash);
+    assert.equal(done.status, 1, done.stdout);
+    assert.match(done.stderr, /No se ha guardado nada/);
+    assert.deepEqual(ws.records(), left);
+  });
+}
