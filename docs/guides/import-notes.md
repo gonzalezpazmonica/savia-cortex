@@ -48,7 +48,7 @@ Run the same two steps whenever the notes change.
 |---|---|
 | Nothing changed | Nothing |
 | A new file or section | It is added |
-| A changed section | The new chunk is added and the old one retired |
+| A changed section | The new chunk is added and the old one retired. If the new text had been withdrawn (you undid an edit), the old one is retired with nothing in its place, and the summary says so |
 | A deleted file | Its chunks are retired |
 | A renamed or moved file | Nothing is written: it is listed under "Cambian de sitio", and its memories keep the old file name as origin |
 | Only spaces or capitals changed | Nothing: the memory keeps the earlier writing, and the file is listed under "Solo cambian espacios o mayúsculas" |
@@ -63,6 +63,8 @@ The folder is known by its name. If you move it, it is still the same. Two folde
 ## Limits
 
 - **What was withdrawn does not come back**, also if you rename or move the file. That includes a chunk an import replaced: if you undo an edit, the section is listed under "No vuelven" and stays out. Change its wording to save it.
+- **A withdrawn text is recognised only as it was stored**: same words, title, headings and cut. If a chunk you withdrew is no longer found like that in its file (the note was retitled, got longer or shorter, or you reworded or deleted that section) and the file has new text, the file is listed under "Sin guardar por un apartado retirado": nothing of it is written or retired. Read the note, and if it holds nothing you want to keep out, repeat the command with `--despite-withdrawal <file>` (once per file), then confirm the value it shows. That flag saves everything new in the file, also a withdrawn text inside another chunk. It is asked again at the next change.
+- **Renaming a file and changing its title or cut at once** cannot be told from a new note. The summary only warns ("AVISO: retiraste apartados de ficheros que ya no están"): check the new notes before you say yes. The same holds for withdrawn text you move into another file and reword.
 - **The summary can take minutes** if the memory holds withdrawn chunks of hundreds of files and hundreds of new chunks arrive at once.
 - **Retired chunks still count in a backup**, which holds 4,096 records or 8 MiB. Each edited section uses one more. The summary says how full it is.
 - Up to 500 changes are applied in one step. A larger load goes in several, additions first; if it stops half way, run it again.

@@ -451,7 +451,8 @@ function makePlan(folder: string, name: string, scope: Scope, database: string, 
     plan.gone = [...missing].sort();
     plan.rewritten = [...new Set(plan.rewritten)].sort();
     const rewritten = new Set(plan.rewritten.map(file => prefix + file));
-    plan.same = [...read].filter(ref => known.has(ref) && !changedRefs.has(ref) && !rewritten.has(ref));
+    plan.same = [...read].filter(ref => known.has(ref) && !changedRefs.has(ref) && !rewritten.has(ref) &&
+      !holding.has(refFile(ref)));
     const status = store?.backupStatus(scope);
     plan.records = status?.records ?? 0;
     plan.bytes = status ? status.bytes ?? MAX_BUNDLE_BYTES : 0;
