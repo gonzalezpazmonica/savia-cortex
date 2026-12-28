@@ -598,3 +598,22 @@ test('a renamed file that saved something under its new name is still warned abo
   ws.write('b.md', sections('Huerto', {Riego: RIEGO, Poda: 'Poda corta.'}));
   assert.match(ws.preview(), /AVISO: retiraste apartados de ficheros que ya no están: a\.md\./);
 });
+
+// --- Only a retirement the command wrote is the import's; any other key is the person's. ---
+
+// Withdraws the section Riego under `key`, retitles the note and says yes to what is proposed.
+function withdrawnUnder(t: TestContext, key: (own: string, other: string) => string) {
+  const ws = setup(t, {'a.md': sections('Huerto', {Riego: RIEGO, Poda: PODA})});
+  ws.save();
+  const at = (head: string) => ws.records().find(record => record.text.startsWith(head))!.id;
+  const own = at('# Huerto › Riego');
+  ws.ok('revoke', {record_id: own, expected_version: 1, reason: 'no',
+    idempotency_key: key(own, at('# Huerto › Poda'))});
+  ws.write('a.md', sections('Huerta', {Riego: RIEGO, Poda: PODA}));
+  const plan = ws.preview();
+  if (/--confirm [0-9a-f]{16}/.test(plan)) ws.save();
+  assert.equal(holding(ws, 'limonero').length, 0, plan);
+  assert.match(plan, HELD);
+}
+
+test('a retirement keyed import-limpieza-1 is the person\'s', t => withdrawnUnder(t, () => 'import-limpieza-1'));
