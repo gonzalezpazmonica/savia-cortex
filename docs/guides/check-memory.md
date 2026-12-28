@@ -59,6 +59,7 @@ A repair holds the write lock while it runs. Another write waits 10 seconds and 
 | `LITERAL_INDEX_ENTRY_MISSING`, `LITERAL_INDEX_ENTRY_EXTRA` | The index of `search` lacks a note or lists too much. |
 | `RELEVANCE_INDEX_ENTRY_MISSING`, `..._EXTRA`, `..._DIFFERENT`, `RELEVANCE_INDEX_OUT_OF_DATE` | The same for the index of `find`. |
 | `INDEX_DAMAGED` | An index cannot be read. If it is one of another namespace, the action says so: repair with the `scope.json` of that namespace. |
+| `NAMESPACE_NUMBER_IMPOSSIBLE` | The internal number of the namespace was changed outside Cortex. Its indexes are neither compared nor repaired; recover from the latest export. |
 
 `record_id` is null when the problem is not of one note, or when the identifier itself is broken. The list stops at 1000 problems; `problem_count` says how many there are.
 
@@ -68,4 +69,4 @@ A repair holds the write lock while it runs. Another write waits 10 seconds and 
 - The words inside the index of `search`: it checks which notes that index lists, not what it holds of each. If something is still missing from `search` and the check is clean, run `--repair-index`.
 - Other namespaces: notes and indexes are those of the scope. Only the quick check of SQLite covers the whole file.
 - Whether the namespace fits in a copy (`cortex status` says that), or whether your copies can be restored.
-- Whether `find` can answer at all. If a tool outside Cortex gave a note an internal row number (`rowid`) past 2^53, the check can be clean after a repair while `find` still answers `UNAVAILABLE`; `search` and `export` work. A note saved after that can be missing from both indexes until the next repair, which the check does say.
+- Whether `find` can answer at all. If a tool outside Cortex gave a note an internal row number (`rowid`) past 2^53, the check can be clean after a repair while `find` still answers `UNAVAILABLE`; `search` and `export` work. A note saved after that can be missing from both indexes until the next repair, which the check does say. With some such numbers (2^53 is one) saving a note can fail too, with `UNAVAILABLE`, while the check stays clean.
