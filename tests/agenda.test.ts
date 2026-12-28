@@ -397,7 +397,7 @@ test('C5: a fact with the words of an intention is saved as a fact, and an inten
   const fact = propose('observe', {text: PURPOSE, provenance, idempotency_key: 'p', expected_version: 0});
   assert.notEqual(fact, id);
   const other = f.seed('other', 'texto que ya es una nota');
-  const corrected = propose('correct', {record_id: id, expected_version: 1, text: 'texto que ya es una nota', change_reason: 'mejor así',
+  const corrected = propose('correct', {record_id: id, expected_version: 1, text: 'texto que ya es una nota', reason: 'mejor así',
     provenance, idempotency_key: 'q'});
   assert.notEqual(corrected, other);
   assert.equal(agenda('show', {agenda_id: id}).intentions[0].record_id, corrected);

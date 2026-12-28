@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
+import * as agenda from './agenda.ts';
 import { backupStatus, type BackupStatus, checkRestored, exportBundle, planRestore, readBundle } from './bundle.ts';
 import type { BatchNote, Replacing } from './batch.ts';
 import * as claims from './claims.ts';
@@ -11,7 +12,7 @@ import { gateError, keyError, type Ledger, reaches, WATERMARK } from './ledger.t
 import { keyedHash, normalise, readKeyring } from './marks.ts';
 import type { Budget } from './mcp_budget.ts';
 import { afterOpen, beforeOpen, checkRuntime, type Opening } from './open.ts';
-import { type Compared, reader, type Reader, shown } from './reads.ts';
+import { type Compared, currentNotes, reader, type Reader, shown } from './reads.ts';
 import * as relevance from './relevance.ts';
 import { acquireRestoreLock, READ_RESTORE_WAIT_MS, RESTORE_WAIT_MS, type RestoreLock, waitForRestore } from './restore_lock.ts';
 import { fts5Problem } from './runtime.ts';
@@ -127,6 +128,8 @@ export type StoreOptions = {
   // withdrawal and its recomputation: a throw there is a deterministic interruption.
   afterWithdrawalRecorded?: () => void;
   traversalBound?: number;
+  // SC-027: the clock that the agenda is compared with, in milliseconds since the epoch.
+  clock?: () => number;
 };
 
 export class Store {
@@ -216,7 +219,36 @@ export class Store {
   reader(scope: Scope): Reader {
     const namespace = scope.namespace;
     return saying(reader({db: this.db, namespace, readOnly: this.readOnly, compared: this.compared,
-      ...this.hidden(namespace), warnWithheld: ids => ledgers.warnWithheld(this.ledger, ids), transaction: apply => this.transaction(apply)}));
+      ...this.hidden(namespace), warnWithheld: ids => ledgers.warnWithheld(this.ledger, ids), transaction: apply => this.transaction(apply),
+      clock: this.clock}));
+  }
+
+  private clock = () => (this.options.clock ?? Date.now)();
+
+  // SC-027: one write of the agenda (src/agenda.ts), in one transaction and with its receipt.
+  inAgenda(scope: Scope, write: agenda.AgendaWrite): {agenda_id: string; receipt: string} {
+    const namespace = scope.namespace;
+    this.hiddenByLedger(namespace);
+    // Asked inside the transaction: another process may have withdrawn something in between.
+    const notes = (asked: boolean) => currentNotes(this.db, namespace, this.hiddenByLedger(namespace), asked);
+    if (write.operation !== 'add') {
+      const {operation, key, agenda_id, ...rest} = write;
+      return this.transaction(() => this.keyed(scope, `agenda_${operation}`, key, [agenda_id, ...Object.values(rest)], () => {
+        agenda.close(this.db, namespace, write, notes(true), notes(false), agenda.instant(this.clock));
+        return {agenda_id, receipt: randomUUID()} as unknown as Receipt;
+      }).receipt) as unknown as {agenda_id: string; receipt: string};
+    }
+    // The receipt is that of the note, an `observe`, so that its withdrawal takes the plain hash of its text out of it.
+    const {type, match, conditions, expires_at} = write.entry;
+    const [, operation, key, payload, create] = this.observeItem(scope, observeFields(write.note), 'observe', 'terminal');
+    const receipt = this.write(scope, operation, key, [...payload, ['agenda', type, match, conditions, expires_at]], () => {
+      const at = agenda.instant(this.clock);
+      agenda.checkEntry(this.db, namespace, write.entry, notes(false), at);
+      const saved = create();
+      agenda.insert(this.db, namespace, saved.record_id, write.entry, at);
+      return saved;
+    });
+    return {agenda_id: receipt.record_id, ...receipt};
   }
 
   // SC-008 A1: which restore of the database this is.
@@ -339,9 +371,11 @@ export class Store {
   // Annexes A3 and A5: `save` writes the new note and these become its history. It is not a withdrawal: an old text gets
   // no mark, and its ledger line is written after COMMIT. What derives from an old note is for the caller to settle.
   private replace(namespace: string, olds: Array<{id: string; text: string}>, why: Leaving, save: () => Receipt): Receipt {
+    agenda.checkReplaced(this.db, namespace, olds.map(old => old.id));
     const unkept = new Set(this.unkept(namespace, olds.map(old => old.id)));
     for (const {id} of olds) if (unkept.has(id)) this.withdrawRecord(namespace, id, why);
     const receipt = save();
+    if (olds.length === 1) agenda.follow(this.db, namespace, olds[0].id, receipt);
     const at = new Date().toISOString();
     // The old notes leave once the new one and what links them are written: the database takes them in no other order.
     for (const {id, text} of olds) {
@@ -364,17 +398,19 @@ export class Store {
   }
 
   // The notes a reader is served that hold this text, oldest first. The same text under another kind or project is
-  // another note, and as similar as one that differs in capitals. Reads only.
+  // another note, and as similar as one that differs in capitals. The text of an intention (SC-027) is not a note that
+  // holds it, and one that corrects an intention is not compared with any. Reads only.
   sameText(namespace: string, text: string, except: string | string[] = [], labels: Labels = {kind: null, project: null}): SameText {
-    const rule = claims.hiddenRow(this.db, this.hiddenByLedger(namespace));
+    const rule = currentNotes(this.db, namespace, this.hiddenByLedger(namespace));
     const exact = text.normalize('NFC');
     const near = loose(text);
     // A note that derives from one being corrected is withdrawn with the correction.
     const asked = [except].flat();
     const leaving = new Set([...asked, ...this.derivedFrom(namespace, asked)]);
     const found: SameText = {identical: [], similar: []};
+    if (asked.some(id => agenda.isIntention(this.db, namespace, id))) return found;
     for (const row of this.db.prepare(`SELECT id, text, ${fieldColumns(this.db).labels} FROM records
-      WHERE namespace=? AND version=1 AND text IS NOT NULL AND NOT ${rule.sql} ORDER BY recorded_at, id`).iterate(namespace, ...rule.bind(namespace))) {
+      WHERE namespace=? AND ${rule.sql} ORDER BY recorded_at, id`).iterate(namespace, ...rule.bind)) {
       if (leaving.has(String(row.id))) continue;
       if (String(row.text).normalize('NFC') === exact && row.kind === labels.kind && row.project === labels.project) found.identical.push(String(row.id));
       else if (loose(String(row.text)) === near) found.similar.push(String(row.id));
@@ -880,6 +916,7 @@ export class Store {
       const row = this.db.prepare('SELECT version FROM records WHERE namespace=? AND id=?').get(namespace, record_id);
       if (!row) throw new CortexError('NOT_FOUND');
       if (row.version !== 1 || this.hiddenByLedger(namespace).has(record_id)) throw new CortexError('ALREADY_REVOKED');
+      if (agenda.isIntention(this.db, namespace, record_id)) throw new CortexError('INVALID_INPUT', 'an intention of the agenda is not evidence');
       return {
         record_id, kind,
         group_id: ref.group === undefined ? null : bounded(ref.group, 128),

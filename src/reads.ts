@@ -3,6 +3,7 @@
 //
 // The lookup of `get` is still in src/store.ts: tests/mcp_get.test.ts reads it there. Its reply is `shown`.
 import type { DatabaseSync } from 'node:sqlite';
+import { noteRows, notAgenda, readAgenda } from './agenda.ts';
 import * as claims from './claims.ts';
 import { CortexError } from './errors.ts';
 import * as fts from './fts.ts';
@@ -28,6 +29,8 @@ export type ReadContext = {
   warnWithheld: (ids: string[]) => void;
   // For a read that has to bring its index into step first.
   transaction: <T>(apply: () => T) => T;
+  // The instant of a read, in milliseconds since the epoch.
+  clock: () => number;
 };
 
 // How a record is shown to any reader: a row the visibility rule hides (claims.hiddenRow, selected as
@@ -43,9 +46,12 @@ export function redact<Row extends Pick<RecordRow, 'version' | 'text' | 'withdra
 // Which note is current, the one rule of every read here: neither retired nor replaced by a correction, not
 // derived from one that is, nor named by a ledger newer than the database. As a SQL condition over a
 // `records` row; `bind` gives its parameters. A text that was replaced is history, never current.
-export function currentNotes(db: DatabaseSync, namespace: string, named: ReadonlySet<string>) {
+// The note of an intention (SC-027) is not a fact, so no read that looks for notes gives it. `asked` is for a note asked
+// for by its own identifier, which whoever withdraws or corrects it has to be able to read.
+export function currentNotes(db: DatabaseSync, namespace: string, named: ReadonlySet<string>, asked = false) {
   const rule = claims.hiddenRow(db, named);
-  return {sql: `(version=1 AND text IS NOT NULL AND NOT ${rule.sql})`, bind: rule.bind(namespace)};
+  const facts = asked ? {sql: '', bind: []} : notAgenda(db, namespace);
+  return {sql: `(version=1 AND text IS NOT NULL AND NOT ${rule.sql}${facts.sql})`, bind: [...rule.bind(namespace), ...facts.bind]};
 }
 
 // The reply of `get`. The MCP server publishes a closed schema of it, and its consumers count on these very fields
@@ -183,6 +189,8 @@ function findInSnapshot(context: ReadContext, words: {searched: string[]; ignore
     }
     inTime();
   }
+  // Nor do the notes of the agenda (SC-027), which are not facts.
+  for (const key of noteRows(db, namespace)) matched.delete(key);
   // Nor do the notes that the filter leaves out. The statistics of the ranking stay those of the whole namespace, so
   // the ones that remain keep the order they have without it.
   const labels = labelFilter(db, filter);
@@ -198,7 +206,7 @@ function findInSnapshot(context: ReadContext, words: {searched: string[]; ignore
   const relevant = relevance.aboveFloor(matched, documents, required);
   inTime();
   if (relevant.size === 0) return answer([]);
-  // What the ledger names was taken out of `matched` above.
+  // What the ledger names, and the notes of the agenda, were taken out of `matched` above.
   const current = currentNotes(db, namespace, new Set());
   const {titleWeight, bodyWeight} = relevance.RULES;
   const ranked = db.prepare(`
@@ -309,11 +317,12 @@ function batch(context: ReadContext, data: Dict) {
     const named = context.hiddenByLedger();
     const snapshot: ReadContext = {...context, hiddenByLedger: () => named};
     const current = currentNotes(db, namespace, named);
+    const byId = currentNotes(db, namespace, named, true);
     return {schema_version: 1, steps: steps.map((step, index) => atStep(index, () => {
       switch (step.op) {
         case 'get':
           take(index, {op: step.op, records: []});
-          return {op: step.op, records: getStep(snapshot, current, step.record_ids, take, index)};
+          return {op: step.op, records: getStep(snapshot, byId, step.record_ids, take, index)};
         case 'list':
           return listStep(snapshot, current, step, take, index);
         case 'search': {
@@ -347,7 +356,7 @@ function versions(context: ReadContext, data: Dict) {
   db.exec('BEGIN');
   try {
     const named = context.hiddenByLedger();
-    const current = currentNotes(db, namespace, named);
+    const current = currentNotes(db, namespace, named, true);
     const live = db.prepare(`SELECT text FROM records WHERE namespace=? AND id=? AND ${current.sql}`);
     const {total, versions, withheld} = history.versions(db, namespace, id, [skip, skip + HISTORY_PAGE], context.gone(), named,
       fieldColumns(db).all, name => (live.get(namespace, name, ...current.bind)?.text ?? null) as string | null);
@@ -358,12 +367,17 @@ function versions(context: ReadContext, data: Dict) {
   }
 }
 
+// SC-027: the intentions, and whether each one asks for attention now (src/agenda.ts).
+const agenda = (context: ReadContext, data: Dict) =>
+  readAgenda(context, () => currentNotes(context.db, context.namespace, context.hiddenByLedger(), true), data);
+
 // Each one gets the input as an object of this namespace, and the budget if the caller has one.
 export const READS = {
   search,
   find,
   batch,
   history: versions,
+  agenda,
 };
 
 type Reads = typeof READS;

@@ -25,6 +25,11 @@ export type NoteFields = Labels & {entered_via: Door; principal: string | null};
 export const NO_FIELDS: NoteFields = {kind: null, project: null, entered_via: 'unknown', principal: null};
 const MAX_LABEL_BYTES = 128;
 
+// SC-027: what an entry of the agenda may be, and why one is abandoned. Closed, so that no reason can hold a text.
+export const AGENDA_TYPES = ['intention', 'commitment'] as const;
+export const ABANDON_CODES = ['no_longer_needed', 'not_possible', 'replaced_by_another', 'mistaken', 'other'] as const;
+export type AbandonCode = typeof ABANDON_CODES[number];
+
 const FIELD_COLUMNS = [
   ['kind', 'TEXT'],
   ['project', 'TEXT'],
@@ -94,6 +99,25 @@ export const TABLES = [
       ) STRICT;
   `,
   claims.SCHEMA,
+  `
+      -- SC-027: each intention points at the note that holds its text, and has the identifier of the first one.
+      -- \`conditions\` is a JSON list of a closed shape: identifiers, instants, states, and the kind and project of a note.
+      CREATE TABLE IF NOT EXISTS agenda (
+        namespace TEXT NOT NULL, id TEXT NOT NULL, record_id TEXT NOT NULL, version INTEGER NOT NULL,
+        type TEXT NOT NULL CHECK (type IN (${AGENDA_TYPES.map(type => `'${type}'`).join(',')})),
+        match_by TEXT NOT NULL CHECK (match_by IN ('all','any')), conditions TEXT NOT NULL,
+        expires_at TEXT NOT NULL, recorded_at TEXT NOT NULL,
+        PRIMARY KEY(namespace, id), UNIQUE(namespace, record_id)
+      ) STRICT;
+      -- How each one was closed, in order. A reopening is one more row, so the closing before it stays.
+      CREATE TABLE IF NOT EXISTS agenda_outcomes (
+        namespace TEXT NOT NULL, agenda_id TEXT NOT NULL, position INTEGER NOT NULL,
+        how TEXT NOT NULL CHECK (how IN ('resolved','abandoned','reopened')), proof_id TEXT,
+        reason_code TEXT CHECK (reason_code IN (${ABANDON_CODES.map(code => `'${code}'`).join(',')})), recorded_at TEXT NOT NULL,
+        CHECK ((how='resolved') = (proof_id IS NOT NULL) AND (how='abandoned') = (reason_code IS NOT NULL)),
+        PRIMARY KEY(namespace, agenda_id, position)
+      ) STRICT;
+  `,
 ];
 
 const VALID_STATE = `((NEW.version=1 AND NEW.text IS NOT NULL AND NEW.withdrawn_at IS NULL) OR
@@ -119,13 +143,18 @@ export const GUARDS = [
       BEGIN SELECT RAISE(ABORT, 'impossible state of a note'); END;
   `,
   ...history.GUARDS,
+  // SC-027: how an intention was closed is not rewritten.
+  ...['UPDATE', 'DELETE'].map(event => `CREATE TRIGGER IF NOT EXISTS guard_agenda_outcomes_${event.toLowerCase()} BEFORE ${event} ON agenda_outcomes
+      BEGIN SELECT RAISE(ABORT, 'impossible change of a closed intention'); END;`),
 ];
 
 // SC-006 A3: the number a database carries (`user_version`). It goes up when an older program must not open the
 // database any more; a table that an older program can ignore does not need it. 0 is a database without a number.
 // 1 was the first number; 2 is annex A4, whose notes an older program would copy without their fields; 3 is SC-008 annex
-// A5: an older program would withdraw a replaced note without saying so, and copy no reason and no link.
-export const SCHEMA_VERSION = 3;
+// A5: an older program would withdraw a replaced note without saying so, and copy no reason and no link; 4 is SC-027: an
+// older program would give the intentions of the agenda as facts. The tables do not depend on the number: every open for
+// writing runs TABLES, so a database that another change gave this same number gets them too.
+export const SCHEMA_VERSION = 4;
 const SQLITE_READONLY = 8;
 
 // Refuses a database of a later version, and answers whether this one still lacks the current number.

@@ -416,7 +416,7 @@ test('C5: a database of the version before is read as it is, and opening it to w
     assert.equal(save(store, 'live', 'amapola vigente'), live);
   });
   assert.deepEqual(rows(f.database), held);
-  assert.equal(shape(f.database).number, 3);
+  assert.equal(shape(f.database).number, 4);
 });
 
 test('C5: cut at each step, the database is the one of before or the new one, and the next command finishes it', {timeout: 600_000}, async t => {
