@@ -380,3 +380,28 @@ test('C7: the examples of the guide and of the contract allow the whole exam', (
     }
   }
 });
+
+// Closing the terminal, or Ctrl-\, must not leave the program of the person running without a deadline.
+for (const signal of ['SIGHUP', 'SIGQUIT'] as const) {
+  test(`C7: ${signal} ends the exam and the program it started`, async t => {
+    const f = await configured(t, 'orden', 'slow');
+    const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', '--experimental-strip-types', 'src/cli.ts', 'modelo', 'examinar'],
+      {cwd: root, env: {...process.env, CORTEX_MODEL_CONFIG: f.configPath}});
+    let stdout = '', program = 0;
+    child.stdout.on('data', chunk => { stdout += chunk; });
+    child.stdin.end('sí\n');
+    const running = () => { try { return process.kill(program, 0); } catch { return false; } };
+    t.after(() => { if (program && running()) process.kill(program, 'SIGKILL'); });
+    const log = join(f.dir, 'calls.jsonl');
+    while (!(existsSync(log) && readFileSync(log, 'utf8').endsWith('\n')) && child.exitCode === null) {
+      await new Promise(resolve => setTimeout(resolve, 20));
+    }
+    program = JSON.parse(readFileSync(log, 'utf8').split('\n')[0]).pid;
+    child.kill(signal);
+    const status = await new Promise(resolve => child.on('close', resolve));
+    for (let waited = 0; running() && waited < 250; waited++) await new Promise(resolve => setTimeout(resolve, 20));
+    assert.equal(running(), false, 'the program is still running');
+    assert.equal(status, 1);
+    assert.match(stdout, /se ha parado \(CANCELLED\)/);
+  });
+}
