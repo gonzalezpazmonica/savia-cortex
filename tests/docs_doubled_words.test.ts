@@ -12,7 +12,8 @@ test('no document repeats a short word of its prose', () => {
   for (const name of readdirSync(docs, {recursive: true, encoding: 'utf8'}).filter(name => name.endsWith('.md'))) {
     const prose = readFileSync(join(docs, name), 'utf8').replace(/^```[\s\S]*?^```/gm, '').replace(/`[^`\n]*`/g, '`x`');
     for (const [twice] of prose.matchAll(/(?<![\p{L}\p{N}-])(if|the|an|of|to|is|that|and|or|de|la|el|que),?[ \n]+\1(?![\p{L}\p{N}-])/giu)) {
-      found.push(`${name}: ${twice}`);
+      // A word in capitals is the name of an operator: «joined by AND and …».
+      if (!/^\p{Lu}{2}/u.test(twice)) found.push(`${name}: ${twice}`);
     }
   }
   assert.deepEqual(found, []);
