@@ -284,6 +284,19 @@ test('C3: --repair-index rebuilds the indexes and nothing else', t => {
   }
 });
 
+// A database without them is one that no command that writes has opened since claims exist.
+test('C3: --repair-index works on a database that lacks the claim tables', t => {
+  const w = workspace(t);
+  const db = new DatabaseSync(w.path);
+  db.exec('DROP TABLE claim_refs; DROP TABLE claims');
+  db.close();
+  const before = JSON.stringify(held(w.dir).filter(([file]) => file.includes('.withdrawn')));
+  const report = check(w, '--repair-index');
+  assert.deepEqual(report, {healthy: true, notes: 4, problem_count: 0, problems: [],
+    repair: {done: true, notes_receipts_and_ledger_unchanged: true}});
+  assert.equal(JSON.stringify(held(w.dir).filter(([file]) => file.includes('.withdrawn'))), before);
+});
+
 test('C3: what it cannot repair is said and stays', t => {
   const w = workspace(t);
   damage(w, 'UPDATE records SET version=7 WHERE id=?', w.b);
