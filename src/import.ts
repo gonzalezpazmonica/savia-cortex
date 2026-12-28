@@ -28,6 +28,12 @@ const WARN_SHARE = 0.8;
 const LIST = 30;
 // The key of a retirement that only takes the old header out, told apart from `import:` when read back.
 const HEADER_KEY = 'import-header:';
+// Only the exact key this command writes for that record: its prefix, the 16 hex digits of the plan and the
+// record's own identifier. The key of `revoke` is free text, so any other one is the person's.
+function importKey(key: string, id: string): 'import:' | typeof HEADER_KEY | undefined {
+  const match = /^(import:|import-header:)([0-9a-f]{16}):/.exec(key);
+  return match && key === `${match[1]}${match[2]}:${id}` ? match[1] as 'import:' | typeof HEADER_KEY : undefined;
+}
 const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g;
 const shown = (value: string) => value.replace(CONTROL, '?');
 const bytes = (value: string) => Buffer.byteLength(value, 'utf8');
@@ -257,7 +263,7 @@ type Plan = {
 type Scope = Parameters<Store['inBatch']>[0];
 
 // The records imported under this name: the visible ones, the files of those withdrawn, which of them the person
-// withdrew (and not an import, known by the key of its receipt) and which an import replaced only to take the old
+// withdrew (and not an import, known by the exact key of its receipt) and which an import replaced only to take the old
 // header out. Read from the tables; `get` hides what the store hides.
 function imported(store: Store, scope: Scope, database: string, prefix: string) {
   const db = new DatabaseSync(database, {readOnly: true});
@@ -273,8 +279,9 @@ function imported(store: Store, scope: Scope, database: string, prefix: string) 
   }
   const live: Array<{id: string; source_ref: string; text: string}> = [];
   const withdrawn = new Set<string>();
-  const byImport = new Set(retired.map(row => String(row.id)));
-  const migrated = new Set(retired.filter(row => String(row.request_key).startsWith(HEADER_KEY)).map(row => String(row.id)));
+  const own = retired.map(row => ({id: String(row.id), prefix: importKey(String(row.request_key), String(row.id))}));
+  const byImport = new Set(own.filter(row => row.prefix).map(row => row.id));
+  const migrated = new Set(own.filter(row => row.prefix === HEADER_KEY).map(row => row.id));
   const byPerson = new Map<string, string>();
   for (const row of rows) {
     const id = String(row.id), file = String(row.source_ref).slice(prefix.length);
