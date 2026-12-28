@@ -16,14 +16,15 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { LATEST_PROTOCOL_VERSION } from '@modelcontextprotocol/sdk/types.js';
 import { MAX_PENDING_PER_PRINCIPAL, ProposalStore } from '../src/proposal_store.ts';
 import { CortexError, Store } from '../src/store.ts';
+import {advice} from '../src/mcp_schema.ts';
 
 // G2 slice S6 (docs/plans/g2-mcp-stdio.md): cortex_propose_observe and cortex_propose_revoke over
 // stdio, against SC-008. Synthetic data only. Acceptance is slice S7 and is not exercised here.
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const NODE_FLAGS = ['--disable-warning=ExperimentalWarning', '--experimental-strip-types'];
-const READ_TOOLS = ['cortex_find', 'cortex_get', 'cortex_search', 'cortex_status'];
-const PROPOSE = ['cortex_propose_observe', 'cortex_propose_revoke'];
+const READ_TOOLS = ['cortex_find', 'cortex_get', 'cortex_history', 'cortex_search', 'cortex_status'];
+const PROPOSE = ['cortex_propose_correct', 'cortex_propose_observe', 'cortex_propose_revoke'];
 // S7 adds the status tool; it proposes nothing and decides nothing (tests/sc008_s7_mcp.test.ts).
 const ALL_TOOLS = [...READ_TOOLS, ...PROPOSE, 'cortex_proposal_status'].sort();
 const scope = {principal: 'fixture', namespace: 'alpha'};
@@ -117,15 +118,15 @@ function receiptOf(response: Json): Json {
 }
 
 // SC-008 "Typed errors": a tool result with isError and structuredContent {error}.
-function assertDomain(response: Json, code: string) {
+function assertDomain(response: Json, code: string, cause?: unknown) {
   assert.equal(response.error, undefined, `${code}: ${JSON.stringify(response.error)}`);
-  assert.deepEqual(response.result, {isError: true, structuredContent: {error: code}, content: [{type: 'text', text: code}]});
+  assert.deepEqual(response.result, {isError: true, structuredContent: {error: code}, content: [{type: 'text', text: code}, advice(code, cause)]});
 }
 
 function assertInvalid(response: Json, label: string) {
   assert.equal(response.result, undefined, `${label}: ${JSON.stringify(response.result)}`);
   assert.equal(response.error.code, -32602, label);
-  assert.deepEqual(response.error.data, {code: 'INVALID_INPUT'}, label);
+  assert.deepEqual([response.error.data.code, response.error.data.action], ['INVALID_INPUT', 'change'], label);
 }
 
 function rows(path: string): Json[] {
@@ -162,7 +163,7 @@ test('without a proposal store the server is as before: the read tools, and the 
   for (const name of PROPOSE) {
     const response = await s.call(name, observe());
     assert.equal(response.error.code, -32602);
-    assert.deepEqual(response.error.data, {code: 'UNKNOWN_TOOL'});
+    assert.deepEqual(response.error.data, {code: 'UNKNOWN_TOOL', action: 'change'});
   }
   await s.stop();
   assert.deepEqual(readdirSync(f.dir).filter(name => name.startsWith('proposals')), []);
@@ -186,7 +187,9 @@ test('discovery: closed and versioned schemas, no identity or decision argument,
   for (const tool of tools.filter(tool => PROPOSE.includes(tool.name))) {
     assert.equal(tool.inputSchema.additionalProperties, false, tool.name);
     assert.equal(tool.inputSchema.properties.provenance.additionalProperties, false, tool.name);
-    assert.deepEqual([...tool.inputSchema.required].sort(), Object.keys(tool.inputSchema.properties).sort(), tool.name);
+    assert.deepEqual(tool.inputSchema.required,
+      {cortex_propose_observe: ['text'], cortex_propose_correct: ['record_id', 'expected_version', 'text', 'reason'],
+        cortex_propose_revoke: ['record_id', 'expected_version', 'reason']}[tool.name as string], tool.name);
     assert.doesNotMatch(Object.keys(tool.inputSchema.properties).join(' '),
       /namespace|principal|state|accept|reject|approv|decid|ttl|expires|proposal_id|path/i, tool.name);
     // Two closed forms: the envelope with the receipt, and the SC-008 refusal.
@@ -198,12 +201,12 @@ test('discovery: closed and versioned schemas, no identity or decision argument,
     assert.deepEqual(Object.keys(refused.properties), ['error'], tool.name);
     assert.equal(tool.annotations.readOnlyHint, false, tool.name);
     assert.equal(tool.annotations.destructiveHint, false, tool.name);
-    assert.equal(tool._meta.schema_version, '1', tool.name);
+    assert.equal(tool._meta.schema_version, tool.name === 'cortex_propose_revoke' ? '2' : '3', tool.name);
   }
   for (const name of ['cortex_accept_proposal', 'cortex_reject_proposal', 'cortex_proposals_accept',
     'cortex_proposals_list', 'cortex_observe', 'cortex_revoke']) {
     const response = await s.call(name, {proposal_id: 'x'});
-    assert.deepEqual(response.error.data, {code: 'UNKNOWN_TOOL'}, name);
+    assert.deepEqual(response.error.data, {code: 'UNKNOWN_TOOL', action: 'change'}, name);
   }
   for (const method of ['resources/list', 'prompts/list', 'proposals/accept']) {
     assert.equal((await s.request(method, {})).error.code, -32601, method);
@@ -361,7 +364,8 @@ test('the launch identity is the only one: forged identity, decision and unknown
     for (const bad of [null, [], 'text', 7]) assertInvalid(await s.call(name, bad), `${name} arguments ${JSON.stringify(bad)}`);
     assertInvalid(await s.request('tools/call', {name}), `${name} without arguments`);
     assertInvalid(await s.request('tools/call', {name, arguments: args, task: {ttl: 1000}}), `${name} task`);
-    for (const missing of Object.keys(args)) {
+    // What the schema requires; the server fills in the rest.
+    for (const missing of name === 'cortex_propose_observe' ? ['text'] : ['record_id', 'expected_version', 'reason']) {
       const {[missing]: _, ...rest} = args;
       assertInvalid(await s.call(name, rest), `${name} without ${missing}`);
     }
@@ -519,7 +523,7 @@ test('a locked proposal store is UNAVAILABLE: nothing stored, only the code on s
   const lock = new DatabaseSync(f.proposals);
   lock.exec('BEGIN EXCLUSIVE');
   assertDomain(await s.call('cortex_propose_observe', observe('SECRETKEY', {text: 'SECRETTEXT',
-    provenance: {source_ref: 'SECRETSOURCE', observed_at: OBSERVED}})), 'UNAVAILABLE');
+    provenance: {source_ref: 'SECRETSOURCE', observed_at: OBSERVED}})), 'UNAVAILABLE', {errcode: 5});
   lock.exec('ROLLBACK');
   lock.close();
   assert.equal(rows(f.proposals).length, 0);
@@ -556,7 +560,7 @@ test('disconnect while a revoke check waits for the main database: UNAVAILABLE, 
   const took = Date.now() - started;
   assert.equal(code, 0, s.stderr());
   assert.ok(took < 2000, `took ${took} ms`);
-  assertDomain(await answer, 'UNAVAILABLE');
+  assertDomain(await answer, 'UNAVAILABLE', {errcode: 5});
   lock.exec('ROLLBACK');
   assert.equal(rows(f.proposals).length, 0);
 });
@@ -593,7 +597,7 @@ test('several queued proposals and end of input: the first is answered, the rest
   assert.equal(code, 0, s.stderr());
   const answers = stdout.split('\n').filter(Boolean).map(line => JSON.parse(line) as Json);
   assert.deepEqual(answers.map(answer => answer.id), [100]);
-  assertDomain(answers[0]!, 'UNAVAILABLE');
+  assertDomain(answers[0]!, 'UNAVAILABLE', {errcode: 5});
   lock.exec('ROLLBACK');
   assert.equal(rows(f.proposals).length, 0);
   const again = await server(t, f);

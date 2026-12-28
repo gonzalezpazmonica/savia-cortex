@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {advice} from '../src/mcp_schema.ts';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -202,7 +203,7 @@ test('the MCP server checks expiry on every tools/call, not only at launch', {ti
 
   await delay(Math.max(0, expiresAt - Date.now()) + 50);
 
-  const expired = {isError: true, content: [{type: 'text', text: 'IDENTITY_EXPIRED'}]};
+  const expired = {isError: true, content: [{type: 'text', text: 'IDENTITY_EXPIRED'}, advice('IDENTITY_EXPIRED')]};
   for (const call of [
     query,
     {name: 'cortex_status', arguments: {}},
@@ -218,7 +219,7 @@ test('the MCP server checks expiry on every tools/call, not only at launch', {ti
 
   // Discovery keeps answering after expiry.
   const {tools} = await client.listTools();
-  assert.deepEqual(tools.map(tool => tool.name).sort(), ['cortex_find', 'cortex_get', 'cortex_search', 'cortex_status']);
+  assert.deepEqual(tools.map(tool => tool.name).sort(), ['cortex_find', 'cortex_get', 'cortex_history', 'cortex_search', 'cortex_status']);
 });
 
 test('expires_at accepts exactly the instants the store accepts as timestamps (P2-5)', () => {
@@ -263,9 +264,9 @@ test('the MCP server starts with an already expired identity but refuses every c
     cwd: root,
     stderr: 'pipe',
   }));
-  assert.equal((await client.listTools()).tools.length, 4);
+  assert.equal((await client.listTools()).tools.length, 5);
   const after = await client.callTool({name: 'cortex_search', arguments: {query: 'READINESS', limit: 1}});
-  assert.deepEqual(after, {isError: true, content: [{type: 'text', text: 'IDENTITY_EXPIRED'}]});
+  assert.deepEqual(after, {isError: true, content: [{type: 'text', text: 'IDENTITY_EXPIRED'}, advice('IDENTITY_EXPIRED')]});
 });
 
 test('the MCP server exits with INVALID_INPUT for a malformed expires_at', t => {

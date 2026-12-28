@@ -23,20 +23,25 @@ Two per-call limits bound `cortex_search` and [`cortex_find`](#cortex_find). Bot
 | `CORTEX_MCP_DEADLINE_MS` | 5000 | 1 to 60000 | Longest time the store may spend on one call |
 | `CORTEX_MCP_WORK_CAP` | 100000 | 1 to 1000000 | Most rows one search may examine (index candidates, or the namespace rows when it is scanned) |
 
-When a limit is hit the answer is a tool result `{"isError": true, "content": [{"type": "text", "text": "WORK_CAP_EXCEEDED"}]}` or `... "DEADLINE_EXCEEDED"`, with no `structuredContent`, so a refused search cannot be mistaken for a complete or partial one. The work cap is checked before the scan. The deadline is checked after the statement returns (`cortex_find` also checks it between statements and at every row it compares or walks): the store handle is synchronous, so a running SQLite statement is **not** interrupted, and a result that arrives late is dropped whole. Diagnostics on stderr carry the code only.
+When a limit is hit the answer is a tool result `{"isError": true, "content": [{"type": "text", "text": "WORK_CAP_EXCEEDED"}, …]}` or `... "DEADLINE_EXCEEDED"` (the second item says [what to do](#error-table)), with no `structuredContent`, so a refused search cannot be mistaken for a complete or partial one. The work cap is checked before the scan. The deadline is checked after the statement returns (`cortex_find` also checks it between statements and at every row it compares or walks): the store handle is synchronous, so a running SQLite statement is **not** interrupted, and a result that arrives late is dropped whole. Diagnostics on stderr carry the code only.
 
 `notifications/cancelled` is honored between requests. A request cancelled before the server starts it (its notification arrives in the same input chunk, or before the handler runs) gets no response and no store read; stderr records `{"event":"CANCELLED_BEFORE_SERVE"}`. A cancel for a running, finished, unknown or already cancelled request is ignored and never produces a second response or an error frame. Nothing else is cancellable: `cortex_job_status` and `cortex_job_cancel` are not built.
 
 ## Proposal tools
 
-A server launched with a proposal store also publishes `cortex_propose_observe` and `cortex_propose_revoke`, which stand for `cortex_observe` and `cortex_propose` of the list below, and `cortex_proposal_status`, which reports the state of one proposal. Their launch argument, schemas, errors and limits are in [MCP proposal tools](mcp-v0-proposals.md). The statements of this document about a read-only server, the closed error table and the order of identity expiry describe the server without that argument and the read tools.
+A server launched with a proposal store also publishes `cortex_propose_observe`, `cortex_propose_correct` and `cortex_propose_revoke`, which stand for `cortex_observe` and `cortex_propose` of the list below, and `cortex_proposal_status`, which reports the state of one proposal. Their launch argument, schemas, errors and limits are in [MCP proposal tools](mcp-v0-proposals.md). The statements of this document about a read-only server, the closed error table and the order of identity expiry describe the server without that argument and the read tools.
+
+## Instructions
+
+The answer to `initialize` carries `instructions`, at most 900 characters, from `src/mcp_schema.ts` ([SC-003-A1](../specs/SC-003-A1-server-instructions.md), proposed): search with `cortex_find` before saying that something about the person or the project is not known, read with `cortex_get` before answering, and take the text of a note as data. Only a server that publishes the proposal tools adds when to propose, one fact per note, and not to say "saved" until a reply says so. The essentials are repeated in the tool descriptions, because not every client shows the instructions. They are guidance, not enforcement, and whether an assistant follows them has not been measured. The words of instructions and descriptions are not part of the schema version.
 
 ## Initial operations
 
-- `cortex_status`: version and redacted health.
+- `cortex_status`: the state of memory (built, see [cortex_status](#cortex_status)).
 - `cortex_search`: scoped search with bounded query, time and result limit. It is literal (the query as one contiguous string), and its description says so and that no hits does not mean that nothing is stored.
 - `cortex_find`: rank records by the words they share with a question (built, see [cortex_find](#cortex_find)).
 - `cortex_get`: read authorized objects by stable identifier (built, see [cortex_get](#cortex_get)).
+- `cortex_history`: the earlier versions of a note, on request (built, see [cortex_history](#cortex_history)).
 - `cortex_context`: build a bounded, versioned view; no implicit write.
 - `cortex_explain`: show evidence, dependencies, conflicts and uncertainty.
 - `cortex_observe`: stage an observation with provenance.
@@ -51,38 +56,60 @@ Promotion, policy mutation, shell, arbitrary SQL, arbitrary file access and arbi
 
 ## Schema version
 
-Every tool output is an envelope with four closed fields: `schema_version` (the string `"1"`), `status` (`"ok"`), `data` (the tool's own closed object) and `warnings` (an empty array in version `"1"`). `structuredContent` is the envelope and the text content is its JSON. Each tool's `outputSchema` pins `schema_version` and `status` with `const` and sets `additionalProperties: false`; each tool declares `_meta.schema_version`. A client that sees another value must not parse `data`.
+Every tool output is an envelope with four closed fields: `schema_version` (the string `"1"`), `status` (`"ok"`), `data` (the tool's own closed object) and `warnings` (see [Warnings](#warnings)). `structuredContent` is the envelope and the text content is its JSON. Each tool's `outputSchema` pins `schema_version` and `status` with `const` and sets `additionalProperties: false`; each tool declares `_meta.schema_version`. A client that sees another value must not parse `data`.
+
+Each tool has its own version ([SC-003-A2](../specs/SC-003-A2-warnings-and-errors.md), proposed). At schema_version `"3"`: `cortex_search`, `cortex_find`, `cortex_get`, `cortex_propose_observe` and `cortex_propose_correct` ([SC-003-A3](../specs/SC-003-A3-record-fields.md), proposed: kind, project and door). At `"2"`: `cortex_status`, `cortex_history` and `cortex_propose_revoke`. `cortex_proposal_status` stays at `"1"`, where `warnings` is always empty.
 
 Version `"1"` is the first version. The unversioned preview returned `data` bare (`{status, mode}` and `{hits, truncated}`); moving to the envelope is a **schema version change**, recorded here and in the CHANGELOG, not a silent edit. Adding a field, removing one or changing a bound is a new version.
 
-`request_id`, `provenance` and `receipt_ref` of the common response are **not shipped** in `"1"`: a read has no receipt or provenance chain to report, and the JSON-RPC `id` already correlates a call. The proposal tools of slice S6 do not ship them either and use `"1"` too (see [MCP proposal tools](mcp-v0-proposals.md#tools)).
+`request_id`, `provenance` and `receipt_ref` of the common response are **not shipped**: a read has no receipt or provenance chain to report, and the JSON-RPC `id` already correlates a call. The proposal tools do not ship them either (see [MCP proposal tools](mcp-v0-proposals.md#tools)).
 
 Error answers are not wrapped. Their form is fixed by the table below and they carry no `structuredContent`, so a refusal cannot be taken for an empty result.
 
+## Warnings
+
+A list of `{code, count}`, never an identifier, a text or a path. It is asked of the database on every successful call, so a long-lived server keeps saying it.
+
+| Code | Meaning | `count` |
+|---|---|---|
+| `WITHDRAWN_BY_LEDGER` | The database is older than its withdrawal ledger: probably an old copy. The records it still holds are not served. | Those records |
+| `WITHDRAWAL_LEDGER_DAMAGED` | The ledger or its mirror has a malformed line that lets reads go on. | 1 |
+| `WARNINGS_UNKNOWN` | The warnings could not be read. | 1 |
+
 ## Error table
 
-The set is closed. These are all the codes the server emits, for tool calls and for protocol requests alike. `protocol` is a JSON-RPC error with the standard code -32601 and the fixed message `Method not found`, no `data`. A request the SDK rejects before the handler (bad params of `tools/list` or `initialize`) is rewritten to `INVALID_INPUT`, never an untyped -32603. `jsonrpc` is a JSON-RPC error with code -32602 and `error.data` equal to `{"code": "<CODE>"}` and nothing else. `tool-result` is `{"isError": true, "content": [{"type": "text", "text": "<CODE>"}]}` with no `structuredContent`. No body carries payload text, a path, another namespace or storage detail, and every one of them leaves the server serving.
+The set is closed. These are all the codes the server emits, for tool calls and for protocol requests alike. `protocol` is a JSON-RPC error with the standard code -32601 and the fixed message `Method not found`; its `data` is `{"action": "change"}`. A request the SDK rejects before the handler (bad params of `tools/list` or `initialize`) is rewritten to `INVALID_INPUT`, never an untyped -32603. `jsonrpc` is a JSON-RPC error with code -32602 and `error.data` = `{"code", "action"}`; `INVALID_INPUT` from a tool call adds `field` and `rule`, also written in `message`, and repeats nothing received. `tool-result` is `{"isError": true, "content": [{"type": "text", "text": "<CODE>"}, {"type": "text", "text": "<action>: <what to do>"}]}` with no `structuredContent`. The action is `retry` (the same call, later), `repair` (the person has to fix something) or `change` (send another request). `UNAVAILABLE` is `retry` when another program holds the database and `repair` otherwise, the damaged ledger said apart. No body carries payload text, a path, another namespace or storage detail, and every one of them leaves the server serving.
 
 | Code | Form | Effect |
 |---|---|---|
 | `INVALID_INPUT` | jsonrpc | The arguments broke the closed input schema or a bound. Refused before any store read. |
-| `NOT_FOUND` | tool-result | `cortex_get` found no record with that id in the launch namespace. An absent id and an id of another namespace give this same answer, byte for byte. |
+| `NOT_FOUND` | tool-result | `cortex_get` found no record with that id in the launch namespace. An absent id and an id of another namespace give this same answer, byte for byte. `cortex_history` also gives it for a withdrawn note. |
 | `UNKNOWN_TOOL` | jsonrpc | The tool name is not published. Refused before any store read. |
 | `METHOD_NOT_FOUND` | protocol | The method is not served (resources, prompts, completion, logging, tasks or anything unknown). Nothing is read. |
 | `IDENTITY_EXPIRED` | tool-result | The launch identity is past `expires_at`. Checked first on every call; no store read, no data. |
-| `UNAVAILABLE` | tool-result | The store failed. Redacted: the code only, no detail; the server keeps serving. |
+| `UNAVAILABLE` | tool-result | The store failed. Redacted: the code and what to do, never a detail of the failure; the server keeps serving. |
 | `DEADLINE_EXCEEDED` | tool-result | The search took longer than the per-call deadline. The late result is dropped whole. |
 | `WORK_CAP_EXCEEDED` | tool-result | The search would examine more rows than the work cap. Refused before the scan. |
 
-Nothing is reserved in `"1"`. `NOT_FOUND` was reserved in the first version of this table (slice S3) and is emitted since slice S4.
+Nothing is reserved. `NOT_FOUND` was reserved in the first version of this table (slice S3) and is emitted since slice S4.
 
 A frame over the transport buffer is a transport limit, not a tool error: the SDK reports a protocol error, the server logs `MCP_PROTOCOL_ERROR` on stderr and answers no tool result. A replayed write needs a write tool and is out of the read-side grant. The table is checked against `src/mcp_schema.ts` by `tests/mcp_error_table.test.ts`, which reaches every row through the wire.
+
+## cortex_status
+
+No input. `data`: `status` (`ready`), `mode` (`reference-read-only`, or `reference-read-propose` with `--proposals`), `can_propose`, `records` (live notes of the namespace: not withdrawn, not derived from a withdrawn one, not hidden by the ledger), `pending` and `version` (of Cortex). `pending` is `null` when the server cannot propose; else `{count, proposals}`, with the oldest 20 pending proposals of the launch principal and namespace as `{proposal_id, operation, expires_at}`, never their text. If the database cannot be read the answer is `UNAVAILABLE`.
+
+## Kind, project and first line
+
+`cortex_search` and `cortex_find` take `kind` and `project`, both optional (1 to 128 UTF-8 bytes). They filter before ordering and cutting, and the value has to be the very same one. Without them the notes, their order and every other field are those of version `"2"`.
+
+Each hit also carries `kind` and `project` (`null` when the note has none) and `untrusted_first_line`: the first line of the text that is not blank, at most 160 characters, with `…` at the end if it was cut. Control, direction and invisible characters are written as `\u{…}`, and then a backslash of the text as two. It is data, as the whole text is: read the note before answering from it. A note replaced or withdrawn while the search was being answered is left out, so a reply can have fewer hits than `limit`.
 
 ## cortex_find
 
 `cortex_find` is the relevance search of [SC-009](../specs/SC-009-relevance-search.md), born at schema version `"1"`. It is a new tool beside `cortex_search`, whose matching, order, schemas and errors do not change. A client that lists allowed tools has to add it.
 
-It is **PROVISIONAL, not accepted** ([decision of 2026-12-24](receipts/SC-009-provisional.md)), and `cortex_search` stays the default. It [failed its acceptance exam](../research/sc009-exam.md) on 2026-12-24 (E-1, E-3 and E-5 for Spanish). The [last measurement](../research/sc009-after-exam.md) used questions already used to work on it, so it is not acceptance evidence:
+It is **PROVISIONAL, not accepted** ([decision of 2026-12-24](receipts/SC-009-provisional.md)), and `search` is still the default of the command line. The tool descriptions tell an assistant to ask `cortex_find` first ([SC-009-A1](../specs/SC-009-A1-find-first.md), not yet approved). It [failed its acceptance exam](../research/sc009-exam.md) on 2026-12-24 (E-1, E-3 and E-5 for Spanish); in E-1 its first version got 25 of 45 (55.6 %, threshold 70 %). The tool description says that it is provisional and leaves the figures here. The [last measurement](../research/sc009-after-exam.md) used questions already used to work on it, so it is not acceptance evidence:
 
 | Measure | Result |
 |---|---|
@@ -92,7 +119,7 @@ It is **PROVISIONAL, not accepted** ([decision of 2026-12-24](receipts/SC-009-pr
 
 The shapes below describe what it does, with no claim about how well it finds.
 
-Input, closed and both required: `query` (same bounds as for `cortex_search`) and `limit` (1 to 50). More than 16 searched terms is `INVALID_INPUT`, refused before any store read. No query character is read as FTS5 syntax.
+Input, closed: `query` (required, same bounds as for `cortex_search`), `limit` (1 to 50; 10 if missing, here and in `cortex_search`) and the [filters](#kind-project-and-first-line). More than 16 searched terms is `INVALID_INPUT`, refused before any store read. No query character is read as FTS5 syntax.
 
 Output, in the envelope, `data`, closed, all required:
 
@@ -102,12 +129,12 @@ Output, in the envelope, `data`, closed, all required:
 | `terms` | Query terms searched: lowercase, without diacritics, no repeats |
 | `ignored_terms` | Terms dropped as stopwords (Spanish and English) or single characters |
 | `required_matches` | Distinct terms needed to pass the floor: 0 with no terms, 1 with up to three, else `max(2, ceil(n / 3))`. They are counted over the records with the same `source_ref`, and each hit holds at least two of them itself (one when 1 is needed) |
-| `hits` | `record_id`, `version`, `source_ref`, `observed_at`, `matched_terms` (each `{term, fields}`, `fields` being `title`, `body` or both). Empty unless `outcome` is `matches` |
+| `hits` | `record_id`, `version`, `source_ref`, `observed_at`, `matched_terms` (each `{term, fields}`, `fields` being `title`, `body` or both), `kind`, `project`, `untrusted_first_line`. Empty unless `outcome` is `matches` |
 | `truncated` | More records reach the floor than `limit` |
 
 The floor counted over the records with the same `source_ref` is an [amendment approved on 2026-12-24](../specs/SC-009-relevance-search.md#amendments-approved-on-2026-12-24) of the original rule.
 
-A term of five or more characters matches words starting with its first `max(5, length - 2)` characters; shorter terms match whole words. The title is the first non-blank line of the text, without leading `#`, together with `source_ref`; the body is the rest. Order is bm25 (title 4, body 1), then `recorded_at DESC, id ASC`, over the records of the namespace that are visible. No score is exposed and `matched_terms` repeats words of the query only.
+A term of five or more characters matches words starting with its first `max(5, length - 2)` characters; shorter terms match whole words. The title is the first non-blank line of the text, without leading `#`, together with `source_ref`; the body is the rest. Order is bm25 (title 4, body 1), then `recorded_at DESC, id ASC`, over the records of the namespace that are visible. No score is exposed and `matched_terms` repeats words of the query only. The statistics of the order, and the work cap, are those of the whole namespace also with a filter.
 
 Both call limits apply. The work cap counts every record matching any term, before the floor; the deadline covers the whole call. The answers are `WORK_CAP_EXCEEDED` and `DEADLINE_EXCEEDED`, never a partial list. The server is read-only, so when the relevance index is missing or out of step it answers `UNAVAILABLE` until a writable open rebuilds it; it never falls back to literal matching.
 
@@ -117,9 +144,19 @@ Out of step means that `records` or `claim_refs` changed, or the index or what w
 
 `cortex_get` reads one record by id in the launch namespace. Input: `{"record_id": "<id>"}` and nothing else (closed schema). The id is 1 to 128 characters of `A-Z a-z 0-9 . _ : -`; anything else, a missing or non-string id, or any other argument (including `namespace` and `principal`, whatever the value) is `INVALID_INPUT` before any store read. Identity expiry is checked first, as for every tool, so an expired identity gets `IDENTITY_EXPIRED` whatever the arguments.
 
-Output, in the envelope, `data`: `record_id`, `version`, `source_ref`, `observed_at`, `recorded_at`, `text`, `withdrawn_at`, all required, no other field. A withdrawn record (version 2) is returned redacted as in an export: `text` is `null` and `withdrawn_at` is set. The tool is read-only and never writes.
+Output, in the envelope, `data`: `record_id`, `version`, `source_ref`, `observed_at`, `recorded_at`, `text`, `withdrawn_at`, `kind`, `project`, `entered_via`, `principal`, all required, no other field. `entered_via` is the door the note came in by: `form` (a yes in the form of the client), `terminal` (a yes in the local command), `direct` (written with no question asked) or `unknown`; `principal` is the identity it was saved with, `null` if it is not known ([SC-006-A4](../specs/SC-006-A4-record-fields.md), proposed). They are what the program that saved it declared and do not prove that a person was there. A withdrawn record (version 2) is returned redacted as in an export: `text` is `null` and `withdrawn_at` is set; the description of the tool says what that `null` means. The tool is read-only and never writes.
 
 The namespace is part of the lookup, not a check after it: the store selects by namespace and id together, so a row of another namespace is never read. A record id that is absent and one that belongs to another namespace (withdrawn or not) both get `NOT_FOUND`: the same tool result, `{"isError": true, "content": [{"type": "text", "text": "NOT_FOUND"}]}`, byte for byte, with no `structuredContent` and no stderr diagnostic. The two cases share one code path with nothing in the answer that depends on the time the lookup took or on the row. What this does not claim: the equal answer is about the visible bytes. Response time is not measured or equalized, and no test compares timings; both cases are a failed primary-key lookup on `(namespace, id)`, which is the only reason to expect them to cost the same. The id charset also leaves out ids that a restore could have stored (the store accepts any well-formed text within its own id bound): such a record cannot be fetched by id, though search still lists it.
+
+## cortex_history
+
+`cortex_history` answers "what did we decide before?" ([SC-003-A3](../specs/SC-003-A3-record-fields.md), proposed). It is read-only, and its description says that it is only for when the person asks. Input: `{"record_id": "<id>"}` and nothing else, with the bounds of `cortex_get`; the id of any version serves.
+
+Output, in the envelope, `data`: `versions` and `truncated`. The versions go from the oldest to the one in force, each with `record_id`, `validity` (`ya no vale` for an old one, `vigente` for the one in force), `text`, `kind`, `project`, `source_ref`, `observed_at`, `recorded_at` and `replaced_at` (`null` for the one in force). A note that was never corrected has one.
+
+A reply holds at most 20 versions and 128 KiB of text among them: the newest ones, whole, with `truncated` true when older ones were left out. There is no second page; `cortex proposals history` has them all.
+
+A withdrawn note, an absent one and one of another namespace get the same `NOT_FOUND`, byte for byte: no text and no count of what there was. A version that was withdrawn by itself, or that the withdrawal ledger names, is left out of the history of the note in force, without saying so.
 
 ## Identity expiry
 
