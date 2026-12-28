@@ -15,6 +15,10 @@ import { ProposalStore } from '../src/proposal_store.ts';
 import { Store } from '../src/store.ts';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
+// One test changes the permissions of the withdrawal key: this file keeps a state directory of its own.
+const state = mkdtempSync(join(tmpdir(), 'cortex-egress-state-'));
+process.env.CORTEX_STATE_DIR = state;
+process.on('exit', () => rmSync(state, {recursive: true, force: true}));
 const FLAGS = ['--disable-warning=ExperimentalWarning', '--experimental-strip-types'];
 const scope = {principal: 'zz-principal-canary', namespace: 'zz-namespace-canary'};
 const AT = '2026-12-20T09:00:00Z';
