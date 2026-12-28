@@ -820,17 +820,28 @@ export class Store {
 
   // SC-008 annex A5, once per database: the free reasons that corrections kept before it. One that repeats a withdrawn
   // text is erased, by the marks of the ledger; without a key to compare with, the next open tries again.
+  // Comparing a long reason takes long, so it is done before the write lock is taken: the others can write meanwhile, and
+  // a withdrawal made meanwhile looks at the reasons itself (`forgetInReasons`).
   private forgetOldReasons() {
     const pending = () => this.db.prepare("SELECT 1 FROM supersessions WHERE reason IS NOT NULL LIMIT 1").get() !== undefined &&
       this.db.prepare("SELECT 1 FROM cortex_meta WHERE key='reasons_checked'").get() === undefined;
+    const reasons = () => this.db.prepare('SELECT namespace, old_id, reason FROM supersessions WHERE reason IS NOT NULL ORDER BY namespace')
+      .all() as Array<{namespace: string; old_id: string; reason: string}>;
+    const compared = new Map<string, boolean>();
+    const repeats = ({namespace, reason}: {namespace: string; reason: string}) => {
+      const key = JSON.stringify([namespace, reason]);
+      const known = compared.get(key) ?? ledgers.repeatsWithdrawn(this.ledger, namespace, reason);
+      compared.set(key, known);
+      return known;
+    };
     if (!pending()) return;
     try {
+      reasons().forEach(repeats);
       this.transaction(() => {
         if (!pending()) return;
         const forget = this.db.prepare('UPDATE supersessions SET reason=NULL WHERE namespace=? AND old_id=?');
-        for (const row of this.db.prepare('SELECT namespace, old_id, reason FROM supersessions WHERE reason IS NOT NULL ORDER BY namespace').all()) {
-          if (ledgers.repeatsWithdrawn(this.ledger, String(row.namespace), String(row.reason))) forget.run(row.namespace, row.old_id);
-        }
+        // Only a reason written since is compared here.
+        for (const row of reasons()) if (repeats(row)) forget.run(row.namespace, row.old_id);
         this.db.exec("INSERT INTO cortex_meta VALUES('reasons_checked', '1')");
       });
     } catch (error) {

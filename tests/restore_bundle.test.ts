@@ -61,9 +61,9 @@ function withdrawnFirst(bundle: Bundle): Bundle {
 
 // A bundle of `count` copies of one live record, and nothing withdrawn in it.
 function clones(bundle: Bundle, count: number): Bundle {
-  const live = bundle.records[0];
+  const live = bundle.records.find((r: {version: number}) => r.version === 1);
   const records = Array.from({length: count}, (_, i) => ({...live, id: 'r' + String(i).padStart(5, '0')}));
-  return reseal({...bundle, records, ...{withdrawals: [], withdrawal_hashes: [], departures: []}});
+  return reseal({...bundle, records, withdrawals: [], withdrawal_hashes: [], departures: []} as Bundle);
 }
 
 function rejects(store: Store, input: unknown, code: string, scope = one) {

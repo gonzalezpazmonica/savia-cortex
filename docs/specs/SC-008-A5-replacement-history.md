@@ -16,14 +16,14 @@
 
 ## Reasons written before this
 
-One that repeats a withdrawn text is erased, on withdrawing and once when the database is first opened for writing. The others stay in that database, shown by `proposals history`, and no copy or `get` carries them. A reason that quotes only part of a text, or a text withdrawn without a mark, is not recognised.
+One that repeats a withdrawn text is erased, on withdrawing and once when the database is first opened for writing. With many long reasons that first open is slow; other commands can write meanwhile. The others stay in that database, shown by `proposals history`, and no copy or `get` carries them. A reason that quotes only part of a text, or a text withdrawn without a mark, is not recognised.
 
 ## What is lost, and limits
 
 - An older Cortex cannot restore version 4 or open the database. Versions 1 to 3 are still restored, with reason `null` and door `unknown`: not stated.
 - A withdrawal does not reach copies already exported with history.
 - A copy from before a correction leaves that note `replaced` with no replacement.
-- A listed note that derives from another of the list is withdrawn, not kept as history; the view says so before the yes.
+- A listed note that derives from another of the list is withdrawn, not kept as history; the view says so before the yes. A batch has no view and its reply does not say it; `get` does.
 - Withdrawing an old version whose text is not here leaves no mark, so the same text saved again is not recognised.
 - A history too large for 8 MiB is refused; the plain export may still fit.
 - The door is what the writing program declared, not proof of a person.
