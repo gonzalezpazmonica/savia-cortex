@@ -231,6 +231,19 @@ test('C5: what was received, rejected, unreadable and left half is said and kept
   assert.ok(!JSON.stringify(ws.written()).includes(word));
 });
 
+test('C5: the note of a file that cannot be read is not replaced by an edit of another file with the same text', t => {
+  const ws = setup(t, {'a.md': 'La caldera se revisa en marzo.\n', 'b.md': 'La caldera se revisa en marzo.\n'});
+  ws.save();
+  const id = ws.note('marzo').id;
+  const rests = ws.claim('Toca revisión en marzo', [id]);
+  ws.write('a.md', Buffer.from([0, 1]));
+  ws.write('b.md', 'La caldera se revisa en abril.\n');
+  assert.doesNotMatch(ws.preview(), /Sustituyen|Afirmaciones/);
+  ws.save();
+  assert.equal(ws.note('marzo').id, id);
+  assert.equal(ws.status(rests).conclusion, 'Toca revisión en marzo');
+});
+
 test('C6: what was withdrawn does not come back: same file, renamed, an earlier version, or as history', t => {
   const ws = setup(t, {'a.md': 'El código del trastero es el del portal.\n'});
   ws.save();
