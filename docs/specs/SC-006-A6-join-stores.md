@@ -4,7 +4,7 @@
 
 ## Why
 
-The operator decided on 2026-12-27 that every consumer uses one database. The ones that exist could not be put together: `restore` refuses another namespace and a database with data. Both refusals stay. Joining is another door, with its own checks.
+Every consumer uses one database, so that what is withdrawn once is withdrawn for all. The ones that exist could not be put together: `restore` refuses another namespace and a database with data. Both refusals stay. Joining is another door, with its own checks.
 
 ## What changes
 

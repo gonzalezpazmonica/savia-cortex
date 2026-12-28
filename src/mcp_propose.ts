@@ -314,7 +314,8 @@ export function proposalHandler(deps: ProposalDependencies): (call: Call, signal
     // The key comes from what was sent, so that repeating the call does not propose twice.
     const content = createHash('sha256')
       .update(JSON.stringify([operation, change, source_ref, origin.observed_at ?? null])).digest('hex');
-    // The earlier attempts are read at once: one that ended is passed over without touching the store again.
+    // The earlier attempts are read at once. One that ended without a yes is passed over without touching the store
+    // again; one that was accepted is looked at again, because its note may have been withdrawn since.
     const prefix = `auto:${content}:`;
     const made = proposals.keyed(scope, operation, prefix);
     for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {

@@ -4,7 +4,7 @@
 
 ## Why
 
-"Why is it gone?", "what replaced it?" and "what did we decide before?" had no answer after a restore, and a note could replace only one. The operator decided on 2026-12-27: correcting keeps the old text as history; withdrawing erases it, from the history too.
+"Why is it gone?", "what replaced it?" and "what did we decide before?" had no answer after a restore, and a note could replace only one. The rule: correcting keeps the old text as history, because what was thought before helps to decide now; withdrawing erases it, from the history too, because that is what it is for.
 
 ## What changes
 
@@ -27,6 +27,6 @@ One that repeats a withdrawn text is erased, on withdrawing and once when the da
 - Withdrawing an old version whose text is not here leaves no mark, so the same text saved again is not recognised.
 - A history too large for 8 MiB is refused; the plain export may still fit.
 - The door is what the writing program declared, not proof of a person.
-- No MCP tool gives or takes any of this yet.
+- Over MCP, `cortex_history` gives the earlier versions ([SC-003 annex A3](SC-003-A3-record-fields.md)). No MCP tool takes a `reason_code` or replaces several notes.
 
 Tests: `tests/replacement_history.test.ts`, and P02, P07, P09, P32 and P33 of `tests/consumer_contract.test.ts`.

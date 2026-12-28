@@ -27,7 +27,7 @@ Consumers wrote the kind and the project of a note as labels inside its text. Th
 - An older Cortex that looks at the number refuses this database (`DATABASE_NEWER`). Copies handed out before [A3](SC-006-A3-open-faults.md) do not look. No older Cortex restores a version 3 bundle.
 - A replaced note is in the bundle as a withdrawn one is: a row without text. The bundle still does not carry the history.
 - The statistics of `find` and its work limit are still those of the whole namespace, so a filter does not make it cheaper.
-- `search` and `find` still ignore an input field they do not know. The replies of `get`, `search` and `find` keep their shape; the new fields are in `cortex read`. The MCP tools do not publish them yet.
+- `search` and `find` still ignore an input field they do not know. The replies of `get`, `search` and `find` keep their shape; the new fields are in `cortex read`. Over MCP they are in [SC-003 annex A3](SC-003-A3-record-fields.md).
 - A row that was already in an impossible state is left as it is. The triggers stop new ones; who can edit the file can also drop them.
 
 ## Acceptance tests

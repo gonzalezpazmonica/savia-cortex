@@ -79,7 +79,7 @@ export class WithdrawnBefore extends CortexError {
   }
 }
 
-// SC-008 annex A2: a note differs from the text only in spaces, capitals or accents, and the person decides.
+// SC-008 annex A3: a note differs from the text only in spaces, capitals or accents, and the person decides.
 export class SimilarExists extends CortexError {
   readonly recordIds: string[];
   constructor(recordIds: string[], detail: string) {

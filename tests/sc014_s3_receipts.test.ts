@@ -71,7 +71,7 @@ test('the receipts of a batch, of derived records and of an accepted proposal ar
   const reason = saved(store, 'c', 'why');
   const queue = new ProposalStore(w.proposals, {mainPath: w.db});
   t.after(() => queue.close());
-  // Another text: one that is already kept would create no note of its own (SC-008 annex A2).
+  // Another text: one that is already kept would create no note of its own (SC-008 annex A3).
   const made = queue.create(scope, 'observe', proposal('p', TEXT + ' again'));
   const accepted = queue.accept(made.proposal_id, made.payload_hash, scope, {main: store, identityExpired: () => false});
   store.execute(scope, 'claim_add', {statement: 'invented', idempotency_key: 'claim',

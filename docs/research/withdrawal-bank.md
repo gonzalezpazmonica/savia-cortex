@@ -26,7 +26,7 @@ Hasta esta fecha el banco no guardaba tipo ni proyecto, así que no vio que una 
 - **`correction`** (20): una nota corregida una o dos veces (a veces solo cambian las etiquetas), mirada con su historia y después retirada por `revoke`, lote, propuesta o `withdraw`, o retirando solo la versión vieja; y restaurada.
 - **`open-restored-history`** (6): el caso abierto, abajo.
 
-Regla para lo corregido, según la decisión de la operadora del 2026-12-27: un texto corregido cuenta como reaparición si sale sin pedir la historia, o si sale por cualquier vía después de retirar la nota que lo sustituyó. Consultarlo como historia antes de retirarla no lo es. En estas familias se leen además `cortex read` (`get`, `list`, `search`, `find`), `proposals show`, la historia (con y sin textos) y todas las filas del fichero de la base.
+Regla para lo corregido (SC-008 A5: corregir guarda, retirar borra): un texto corregido cuenta como reaparición si sale sin pedir la historia, o si sale por cualquier vía después de retirar la nota que lo sustituyó. Consultarlo como historia antes de retirarla no lo es. En estas familias se leen además `cortex read` (`get`, `list`, `search`, `find`), `proposals show`, la historia (con y sin textos) y todas las filas del fichero de la base.
 
 ### Comprobadores tontos
 
@@ -53,7 +53,7 @@ La última no se ve por ninguna lectura: el registro de retiradas la oculta. El 
 
 ### Caso abierto: retirar en una instancia restaurada una nota corregida
 
-La historia no viaja en la copia (SC-008 A3 lo dice). Ningún documento dice la consecuencia: en la instancia restaurada, retirar la nota vigente no deja marca de lo que sustituyó, y **ese texto viejo se puede volver a guardar allí**. En la instancia original se habría parado. Los 6 escenarios de `open-restored-history` lo reproducen; el informe los lleva aparte en `open`, no como límite declarado ni en el código de salida. Decidirlo o cerrarlo no es de esta pieza.
+La historia no viaja en la copia (SC-008 A3 lo dice). Ningún documento dice la consecuencia: en la instancia restaurada, retirar la nota vigente no deja marca de lo que sustituyó, y **ese texto viejo se puede volver a guardar allí**. En la instancia original se habría parado. Los 6 escenarios de `open-restored-history` lo reproducen; el informe los lleva aparte en `open`, no como límite declarado ni en el código de salida. Decidirlo o cerrarlo no es de esta pieza. La copia pedida con `{"history": true}`, que es la que hace la copia diaria, sí lleva la historia: el caso queda abierto solo para el `export` sin ella.
 
 ## Resultado del 2026-12-28
 

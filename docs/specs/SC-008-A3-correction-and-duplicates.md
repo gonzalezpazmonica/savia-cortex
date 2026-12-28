@@ -72,4 +72,4 @@ The proposal store moves to `user_version` 2: its table is rebuilt so that the `
 
 ## Not done here
 
-No MCP tool creates a correction or reads the history yet, and `cortex_propose_observe` does not yet answer that a text is already kept. They are changes of the [MCP contract](../contracts/mcp-v0-proposals.md).
+Over MCP, creating a correction and answering that a text is already kept are [annex A4](SC-008-A4-correct-over-mcp.md), and reading the history is [SC-003 annex A3](SC-003-A3-record-fields.md).

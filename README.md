@@ -14,11 +14,11 @@ TypeScript on Node.js with its own SQLite store ([ADR-003](docs/adr/ADR-003-sqli
 | Save a note | `observe`, or `batch` for many | `cortex_propose_observe` |
 | Find by words or a question | `find` | `cortex_find` |
 | Find an exact piece of text | `search` | `cortex_search` |
-| Read one note | — | `cortex_get` |
+| Read one note | `read` | `cortex_get` |
 | See what a corrected note said before | `proposals` (`history`) | `cortex_history` |
-| Correct a note, keeping the old text as history | — | `cortex_propose_correct` |
+| Correct a note, keeping the old text as history | `batch` (`replaces`) | `cortex_propose_correct` |
 | Withdraw a note, erasing its text and its history | `revoke`, or `batch` | `cortex_propose_revoke` |
-| Say yes or no to a proposal | `proposals` (`list`, `show`, `accept`, `reject`) | None. `cortex_proposal_status` only reports the outcome |
+| Say yes or no to a proposal | `proposals` (`list`, `show`, `accept`, `reject`) | No tool: with `--form` Cortex asks you in the conversation ([guide](docs/guides/form-approval.md)). `cortex_proposal_status` only reports the outcome |
 | Back up and bring back | `export`, `restore` | — |
 
 The four proposal tools exist only when the server is started with `--proposals`.
@@ -60,7 +60,6 @@ Claude Code has been tried only with the tools that read, without an interactive
 
 None of this works today.
 
-- Saying yes inside the conversation: today it is a terminal command.
 - A separate evaluator that checks each proposal before a person decides.
 - Keeping dissent and abstaining when support is insufficient. Claims and support exist only inside the store (`src/claims.ts`); no command or MCP tool offers them.
 - Recomputing or withholding conclusions when a source is withdrawn, from any interface.
@@ -90,7 +89,7 @@ The pull request workflow checks the description, changelog and proposed merge. 
 - Database file checks. The CLI and the MCP server refuse a database that anyone, or a group other than your own, can write (`chmod 600` after checking it), and an empty database file beside its `<database>.withdrawn`. A ledger that has another hard link is not written. If the mirror is a symbolic or hard link it is not written either, and the CLI warns `WITHDRAWAL_MIRROR_NOT_WRITTEN`. Do not put back an older copy of the database file: use `export` and `restore` ([threat results](docs/research/threat-results-v0.md)).
 - Restore gate ([SC-007 annex A5](docs/specs/SC-007-A5-withdrawal-manifest-restore.md)). `revoke` and `export` report a `watermark` (`<count>:<sha256>` of the withdrawn ids in ledger order). Keep the latest one apart from the database, the ledger and the backup. `restore` needs the ledger of the source, copied to `<database>.withdrawn` of the target before anything opens it, and `CORTEX_WITHDRAWAL_WATERMARK`; otherwise it fails with `UNAVAILABLE` and a `detail` that starts with a `WITHDRAWAL_*` code and says how to recover. This also applies to bundles exported before the gate existed. A ledger and a watermark that are both older than a withdrawal cannot be detected.
 - Batch load ([SC-010](docs/specs/SC-010-batch-load.md)). `cortex batch <scope.json> <database>` adds and withdraws many records in one transaction, with the same keys and receipts as `observe` and `revoke`. It is a local command: MCP has no batch tool. See the [guide](docs/guides/local-claude-code.md#load-many-notes-or-replace-a-changed-document).
-- `CORTEX_PROPOSALS_DB` (optional, a path) names the proposal store of [SC-008](docs/specs/SC-008-mcp-proposals.md), a database of its own that is not the main one. Only `restore` reads it: it ends as `FAILED` (`NAMESPACE_RESTORED`) the pending proposals of the restored namespace, once the restore has applied (a restore that fails validation ends none). `CORTEX_PROPOSAL_TTL_MS` (milliseconds, 60000 to 366 days, default 7 days) sets the lifetime of a new proposal; an invalid value is `INVALID_INPUT`. A path that is, links to or sits beside the main database as one of its files is refused with `INVALID_INPUT`, and the proposal file must be reserved to its owner (mode 0600). If the step after a successful restore fails, the restore stands and the command exits with an error. The MCP server publishes the proposal and status tools only when launched with `--proposals <path>` ([contract](docs/contracts/mcp-v0-proposals.md)). Nothing is recorded until the operator runs `cortex proposals accept` on their own computer; `proposals list`, `show` and `reject` complete the local channel. It does not stop an agent that can run commands as the operator.
+- `CORTEX_PROPOSALS_DB` (optional, a path) names the proposal store of [SC-008](docs/specs/SC-008-mcp-proposals.md), a database of its own that is not the main one. Only `restore` reads it: it ends as `FAILED` (`NAMESPACE_RESTORED`) the pending proposals of the restored namespace, once the restore has applied (a restore that fails validation ends none). `CORTEX_PROPOSAL_TTL_MS` (milliseconds, 60000 to 366 days, default 7 days) sets the lifetime of a new proposal; an invalid value is `INVALID_INPUT`. A path that is, links to or sits beside the main database as one of its files is refused with `INVALID_INPUT`, and the proposal file must be reserved to its owner (mode 0600). If the step after a successful restore fails, the restore stands and the command exits with an error. The MCP server publishes the proposal and status tools only when launched with `--proposals <path>` ([contract](docs/contracts/mcp-v0-proposals.md)). Nothing is recorded until the operator runs `cortex proposals accept` on their own computer or, with `--form`, says yes in the form; `proposals list`, `show` and `reject` complete the local channel. It does not stop an agent that can run commands as the operator.
 
 ## Where Cortex is going
 
