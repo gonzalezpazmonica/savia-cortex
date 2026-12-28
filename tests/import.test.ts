@@ -634,3 +634,19 @@ test('a retirement keyed import-header:x does not let the same section back', t 
   assert.match(plan, /No vuelven: 1\b/);
   assert.match(plan, /No hay nada que guardar/);
 });
+
+test('the command that is proposed can be copied whatever the file is called', t => {
+  const file = "mis notas; echo 'X'.md";
+  const ws = setup(t, {[file]: sections('Huerto', {Riego: RIEGO, Poda: PODA})});
+  ws.save();
+  revoke(ws, ws.records().find(record => record.text.startsWith('# Huerto › Riego'))!.id);
+  ws.write(file, sections('Huerta', {Riego: RIEGO, Poda: PODA}));
+  const tail = /añadiendo (--despite-withdrawal .*)$/m.exec(ws.preview())?.[1];
+  assert.ok(tail);
+  // As a shell reads it.
+  const read = spawnSync('sh', ['-c', `printf '%s\\0' ${tail}`], {encoding: 'utf8'});
+  assert.equal(read.status, 0, read.stderr);
+  const args = read.stdout.split('\0').slice(0, -1);
+  assert.deepEqual(args, ['--despite-withdrawal', file]);
+  assert.doesNotMatch(ws.preview(...args), /Sin guardar/);
+});
