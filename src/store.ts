@@ -47,7 +47,7 @@ export const loose = (text: string) => normalise(text).normalize('NFD').replace(
 
 // Whether a text says another one whole, word by word, whatever the spaces, capitals and punctuation (SC-008 annex A6).
 const wordsOf = (text: string) => ` ${normalise(text).split(/[^\p{L}\p{M}\p{N}]+/u).filter(Boolean).join(' ')} `;
-export const repeats = (text: string, other: string) => wordsOf(other).trim() === '' ?
+const repeats = (text: string, other: string) => wordsOf(other).trim() === '' ?
   normalise(text).includes(normalise(other)) : wordsOf(text).includes(wordsOf(other));
 const sentences = (text: string) => text.split(/(?<=[.!?…;:])\s+|\n+/u).filter(sentence => wordsOf(sentence).trim() !== '');
 
