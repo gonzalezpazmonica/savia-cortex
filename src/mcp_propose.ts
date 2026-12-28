@@ -139,7 +139,7 @@ type ClientInfo = {name?: unknown; version?: unknown} | undefined;
 export type ProposalDependencies = {
   identity: Identity;
   records: Pick<Store, 'execute'>;
-  proposals: Pick<ProposalStore, 'create' | 'status' | 'list'>;
+  proposals: Pick<ProposalStore, 'create' | 'status' | 'list' | 'keyed'>;
   clientInfo: () => ClientInfo;
   diagnostic: (code: string) => void;
   now?: Clock;
@@ -214,9 +214,10 @@ export function proposalHandler(deps: ProposalDependencies): (call: Call, signal
       ({...change, provenance: {source_ref, observed_at}, idempotency_key: key});
 
     // 3, 4 and 6 (idempotency, limits, insert) happen inside create, in one transaction.
-    const under = (key: string) => stamp(now => {
+    // `madeAt` is the time of the proposal already stored under the key, if any.
+    const under = (key: string, madeAt?: string) => stamp(now => {
       try {
-        return proposals.create(scope, operation, request(key, origin.observed_at ?? now), meta, admit);
+        return proposals.create(scope, operation, request(key, origin.observed_at ?? madeAt ?? now), meta, admit);
       } catch (error) {
         if (origin.observed_at !== undefined || !(error instanceof CortexError) || error.code !== 'CONFLICT') throw error;
         // The key may be of this same call, made when the server filled another time: that of its creation.
@@ -236,11 +237,23 @@ export function proposalHandler(deps: ProposalDependencies): (call: Call, signal
     // Without a key it comes from what was sent, so that repeating the call does not propose twice.
     const content = createHash('sha256')
       .update(JSON.stringify([operation, change, source_ref, origin.observed_at ?? null])).digest('hex');
+    // The earlier attempts are read at once: one that ended is passed over without touching the store again.
+    const prefix = `auto:${content}:`;
+    const made = proposals.keyed(scope, operation, prefix);
     for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
-      const receipt = under(`auto:${content}:${attempt}`);
+      const key = `${prefix}${attempt}`;
+      const known = made.get(key);
+      if (known) {
+        if (known.state === 'PENDING' || known.state === 'ACCEPTED') {
+          if (stands(operation, known.proposal_id)) return under(key, known.proposed_at);
+        }
+        continue;
+      }
+      // New, unless another process made it meanwhile.
+      const receipt = under(key);
       if (stands(operation, receipt.proposal_id)) return receipt;
     }
-    throw new CortexError('LIMIT_EXCEEDED');
+    throw new CortexError('LIMIT_EXCEEDED', 'ATTEMPTS');
   };
 
   return (call, signal) => {
