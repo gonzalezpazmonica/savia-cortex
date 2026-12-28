@@ -498,6 +498,26 @@ test('C4: of two equal notes that the source saved again, one enters, the other 
   assert.deepEqual(w.settled(to, from).left_out.withdrawn_text_or_id, [stays]);
 });
 
+test('C4: when several equal notes of the source are one of the destination, only one gives its fields and nothing is asked later', t => {
+  const w = workspace(t);
+  const from = w.base('two');
+  const text = 'El tranvía inventado tiene campana';
+  const shared = from.save(text);
+  const to = w.base('main', 'two');
+  copyFileSync(from.database, to.database);
+  for (const kind of ['fact', 'rule']) from.save(text, {kind});
+  const {choices} = w.summary(to, from);
+  assert.deepEqual(choices.map((choice: Json) => [choice.kind, choice.destination_id]), [['other_fields', shared], ['other_fields', shared]]);
+  const answers = Object.fromEntries(choices.map((choice: Json) => [choice.choice, 'source']));
+  const seen = w.summary(to, from, answers);
+  // The summary says which of the two it is.
+  const [giver, ...others] = seen.choices.filter((choice: Json) => choice.answer === 'source');
+  assert.deepEqual(others, []);
+  w.ok(w.apply(to, from, seen.fingerprint, answers));
+  assert.deepEqual(to.current().map(note => [note.id, note.kind]), [[shared, giver.fields.kind.source]]);
+  w.settled(to, from);
+});
+
 test('C4: an answer that another answer leaves without its question does not stop the join, and an unknown one does', t => {
   const w = workspace(t);
   const [to, from] = [w.base('main'), w.base('two')];
@@ -817,7 +837,7 @@ test('the same file twice is refused, and the guide names the real script', t =>
   w.fails(w.run(w.argv('summary', to, to)), 'INVALID_INPUT', /JOIN_SAME_DATABASE/);
   const guide = readFileSync(join(ROOT, 'docs/guides/join-stores.md'), 'utf8');
   for (const word of ['scripts/join_stores.ts summary', 'scripts/join_stores.ts apply', '--confirm', '--backup', 'before-join-', 'withdrawal.key',
-    'hidden already', 'the README']) {
+    'hidden already', 'the one exception']) {
     assert.ok(guide.includes(word), word);
   }
 });
