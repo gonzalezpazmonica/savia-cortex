@@ -704,6 +704,20 @@ test('C2: what undoes a union names the notes that come back and the ones that g
   assert.doesNotMatch(JSON.stringify(warnings), /martes|valla/);
 });
 
+test('C2: what the view says does not depend on the union having been made by the same open store', t => {
+  const f = proposalsFixture(t);
+  const [old, b] = [f.seed('a', PHONE[1]), f.seed('b', WATERING)];
+  const fixed = join1(f, [old], GATE, 'c');
+  f.main(store => {
+    const united = store.acceptProposal(scope, 'm', {operation: 'correct', replaces: targets([fixed, b]), text: `${GATE} ${WATERING}`,
+      change_reason: 'se repiten', provenance: {source_ref: 'fixture:client', observed_at: OBSERVED}}, () => {}).record_id;
+    const told = store.undoing(scope.namespace, old);
+    assert.deepEqual([told.undone, told.returns], [[united], [fixed, b]]);
+    store.execute(scope, 'revoke', revoke(old, 2));
+  });
+  assert.deepEqual(status(f.database, old, fixed, b), ['withdrawn', 'current', 'current']);
+});
+
 // ── The schema ─────────────────────────────────────────────────────────────
 
 test('the tables let a replaced note come back only with its own text and once what replaced it is withdrawn', t => {
