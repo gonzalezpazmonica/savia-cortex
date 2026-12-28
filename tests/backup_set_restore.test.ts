@@ -165,6 +165,10 @@ test('C1: without the history it comes back as the copy says, and the replaced n
   const path = target(w);
   assert.equal(restore(w, path, set).history, 0);
   assert.deepEqual(contents(path), {...before, superseded_texts: []});
+  // Both indexes are in step: the next command does not make them again, which takes minutes when there are many notes.
+  const db = new DatabaseSync(path, {readOnly: true});
+  assert.deepEqual(db.prepare('SELECT namespace FROM relevance_synced').all().map(row => row.namespace), [scope.namespace]);
+  db.close();
   const back = w.open(path);
   assert.deepEqual(back.history(scope.namespace, ids.new).map(({state, text}) => [state, text]),
     [['replaced', null], ['replaced', null], ['current', 'texto inventado new']]);
