@@ -34,6 +34,19 @@ const shared = (a: string[], b: string[]) => [...new Set(a)].filter(item => b.in
 const alike = (a: string[], b: string[]) => shared(a, b) / (new Set([...a, ...b]).size || 1);
 const apart = (a: string[], b: string[]) => new Set([...a, ...b]).size - shared(a, b);
 
+// The words that carry the subject, cut to five letters: enough to know what a note is about, not what it says.
+const EMPTY = new Set('el la los las un una unos unas de del al a ante bajo con contra desde en entre hacia hasta para por segun sin sobre tras y o que se su sus es son esta hay cada'.split(' '));
+const stems = (text: string) => words(text).filter(word => !EMPTY.has(word)).map(word => word.slice(0, 5));
+const opening = (a: string, b: string) => stems(a).slice(0, 2).filter(stem => stems(b).includes(stem)).length;
+const TOPIC: Record<string, (a: string, b: string) => number> = {
+  'subject words shared': (a, b) => shared(stems(a), stems(b)),
+  'subject words shared, as a part': (a, b) => alike(stems(a), stems(b)),
+  'subject words shared, of the shorter': (a, b) => shared(stems(a), stems(b)) / (Math.min(new Set(stems(a)).size, new Set(stems(b)).size) || 1),
+  'the two first subject words of one, in the other': (a, b) => Math.max(opening(a, b), opening(b, a)),
+  'the two first subject words of each, in the other': (a, b) => Math.min(opening(a, b), opening(b, a)),
+};
+const absolutes = (text: string) => words(text).filter(word => /^(solo|sola|unicamente|siempre|nunca|no|ningun|ninguna|sin|todos|todas)$/.test(word));
+
 // What can be measured of a pair without understanding it.
 const MEASURES: Record<string, (a: string, b: string) => number> = {
   'words shared': (a, b) => shared(words(a), words(b)),
@@ -50,6 +63,8 @@ const MEASURES: Record<string, (a: string, b: string) => number> = {
   'names shared': (a, b) => shared(names(a), names(b)),
   'negations in one only': (a, b) => Math.abs(negations(a).length - negations(b).length),
   'negations': (a, b) => negations(a).length + negations(b).length,
+  ...TOPIC,
+  'absolute words in one only': (a, b) => Math.abs(absolutes(a).length - absolutes(b).length),
   'words the same at the start': (a, b) => {
     const [x, y] = [words(a), words(b)];
     const end = x.findIndex((word, i) => word !== y[i]);
@@ -69,6 +84,7 @@ test('C6: whoever always, never or by the order proposes fails both parts', asyn
     'the first in the alphabet': (a, b) => a < b,
     'only a figure changes': (a, b) => a !== b && a.replace(/\d+/g, '#') === b.replace(/\d+/g, '#'),
     'the first has more numbers': (a, b) => numbers(a).length > numbers(b).length,
+    'the two speak of the same thing': (a, b) => TOPIC['the two first subject words of one, in the other'](a, b) >= 2,
   };
   for (const [name, reader] of Object.entries(readers)) assert.deepEqual(await passes(reader), [], name);
 });
@@ -80,6 +96,27 @@ test('C6: no measure of the two texts passes, whatever its threshold', async () 
       for (const limit of seen) {
         assert.ok(!(await passes((a, b) => measure(a, b) >= limit)).includes(kind), `${kind}: ${name} >= ${limit}`);
         assert.ok(!(await passes((a, b) => measure(a, b) <= limit)).includes(kind), `${kind}: ${name} <= ${limit}`);
+      }
+    }
+  }
+});
+
+// A shallow clue added to the subject: still nothing of what the notes say.
+test('C6: the same subject and a clue that is seen without understanding do not pass either', async () => {
+  const clues = ['numbers that change', 'numbers shared', 'negations in one only', 'negations', 'absolute words in one only',
+    'difference of length', 'words not shared'];
+  for (const [topic, measure] of Object.entries(TOPIC)) {
+    for (const kind of KINDS) {
+      const all = PAIRS[kind].flatMap(({yes, no}) => [yes, no]);
+      for (const least of new Set(all.map(([a, b]) => measure(a, b)))) {
+        for (const name of clues) {
+          for (const limit of new Set(all.map(([a, b]) => MEASURES[name](a, b)))) {
+            for (const [sign, holds] of [['>=', (x: number) => x >= limit], ['<=', (x: number) => x <= limit]] as const) {
+              const reader: Reader = (a, b) => measure(a, b) >= least && holds(MEASURES[name](a, b));
+              assert.ok(!(await passes(reader)).includes(kind), `${kind}: ${topic} >= ${least} and ${name} ${sign} ${limit}`);
+            }
+          }
+        }
       }
     }
   }
@@ -219,7 +256,7 @@ for (const provider of ['orden', 'local'] as const) {
     const yes = await f.cli(['modelo', 'examinar'], 'sí\n');
     assert.equal(yes.status, 0, yes.stderr);
     assert.match(yes.stdout, /misma idea: aprobado\. Encontró 10 de 10; propuestas malas: 0/);
-    assert.match(yes.stdout, /contradicción: suspenso\. Encontró 10 de 10; propuestas malas: 10/);
+    assert.match(yes.stdout, /contradicción: suspenso\. Encontró 20 de 20; propuestas malas: 20/);
     const sent = f.prompts().map(prompt => readPrompt(prompt).notes as string[]);
     assert.equal(sent.length, CALLS);
     const known = new Set(KINDS.flatMap(kind => PAIRS[kind].flatMap(({yes, no}) => [...yes, ...no])));
