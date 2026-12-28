@@ -6,7 +6,7 @@
 
 SC-010 leaves out "declarative synchronisation of a document or folder" and "parsing documents into sections". This annex adds both as `cortex import <folder> <scope.json> <database>`, a local operator command built on `runBatch`. The batch contract, the commands of the store and MCP do not change; `Store.reader` gains one read, `retired`, that gives no text and no command exposes.
 
-- It writes only after `sí` at a terminal, or `--confirm` with a hash of the additions, the retirements and the record count that were shown.
+- It writes only after `sí` at a terminal, or `--confirm` with a hash of the additions and the retirements that were shown and of how many records the memory holds and how many are no longer current. So any record saved or retired in between, of any origin, voids the yes.
 - Memories it created are found again by `source_ref` (`md:<folder name>/<file>`) and compared by text. It keeps no state file, and lists them with the reads of the store: the pages of `list` for the current ones and `retired` for the rest.
 - The file name is only in `source_ref`, never in the stored text, so a withdrawn chunk is recognised after its file is renamed or moved. Text is compared as withdrawals compare it (spaces and capitals aside), and one text is stored once under a folder name.
 - A renamed or moved file writes nothing. Retiring the record and storing the same text again would mark as withdrawn a text that is still visible.

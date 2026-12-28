@@ -258,6 +258,8 @@ type Plan = {
   // are gone with such a chunk while others enter, and files that are there while such a chunk is nowhere.
   held: string[]; lost: string[]; altered: string[];
   moves: Move[]; repeated: string[]; headers: number; records: number; bytes: number;
+  // Records of the memory that are no longer current, of any origin. A retirement leaves `records` as it was.
+  notCurrent: number;
   // Files whose text differs from their record only in spaces or capitals, and new chunks of renamed files.
   rewritten: string[]; extra: Map<string, number>;
 };
@@ -294,7 +296,8 @@ function current(store: Store, scope: Scope, prefix: string) {
 function imported(store: Store, scope: Scope, prefix: string) {
   const live = current(store, scope, prefix);
   // The retirements of every name: a text migrated under one name is asked about under another.
-  const {records, retirements} = store.reader(scope).retired({source_prefix: prefix, key_prefix: 'import'});
+  const {records, retirements, not_current: notCurrent} =
+    store.reader(scope).retired({source_prefix: prefix, key_prefix: 'import'});
   const own = retirements.map(row => ({id: row.record_id, prefix: importKey(row.request_key, row.record_id)}));
   const byImport = new Set(own.filter(row => row.prefix).map(row => row.id));
   const migrated = new Set(own.filter(row => row.prefix === HEADER_KEY).map(row => row.id));
@@ -305,7 +308,7 @@ function imported(store: Store, scope: Scope, prefix: string) {
     withdrawn.add(file);
     if (!byImport.has(record_id)) byPerson.set(record_id, file);
   }
-  return {live, withdrawn, byPerson, migrated};
+  return {live, withdrawn, byPerson, migrated, notCurrent};
 }
 
 function makePlan(folder: string, name: string, scope: Scope, database: string, keepMissing: boolean,
@@ -315,12 +318,13 @@ function makePlan(folder: string, name: string, scope: Scope, database: string, 
   // Nothing is created before the yes, so a database that is not there stays that way.
   const store = statSync(database, {throwIfNoEntry: false})?.size ? new Store(database, true) : undefined;
   try {
-    const {live: before, withdrawn, byPerson, migrated} = store ? imported(store, scope, prefix) :
-      {live: [], withdrawn: new Set<string>(), byPerson: new Map<string, string>(), migrated: new Set<string>()};
+    const {live: before, withdrawn, byPerson, migrated, notCurrent} = store ? imported(store, scope, prefix) :
+      {live: [], withdrawn: new Set<string>(), byPerson: new Map<string, string>(), migrated: new Set<string>(),
+        notCurrent: 0};
     const known = new Set(before.map(record => record.source_ref));
     const plan: Plan = {adds: [], retires: [], fresh: [], changed: [], same: [], gone: [], split: [], withdrawn: [],
       skipped, secrets: [], moves: [], repeated: [], headers: 0, records: 0, bytes: 0, rewritten: [], extra: new Map(),
-      held: [], lost: [], altered: []};
+      held: [], lost: [], altered: [], notCurrent};
     const read = new Set<string>();
     const chunks: Array<{note: Note; source_ref: string; chunk: Chunk; done?: boolean}> = [];
     for (const note of notes) {
@@ -488,7 +492,8 @@ function makePlan(folder: string, name: string, scope: Scope, database: string, 
 }
 
 const hashOf = (name: string, plan: Plan) => createHash('sha256').update(JSON.stringify([name,
-  plan.adds.map(add => [add.source_ref, add.text]), plan.retires.map(retire => retire.record_id), plan.records]))
+  plan.adds.map(add => [add.source_ref, add.text]), plan.retires.map(retire => retire.record_id),
+  plan.records, plan.notCurrent]))
   .digest('hex').slice(0, 16);
 
 // What a backup will hold afterwards. An estimate of the bytes; exact for the records, and a withdrawn record
