@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { copyFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { cli, saved, scope, withdrawn, workspace, type Workspace } from './support/sc014.ts';
+import { cli, revocation, saved, scope, withdrawn, workspace, type Workspace } from './support/sc014.ts';
 import type { Store } from '../src/store.ts';
 
 type Note = {number: number; record_id: string; recorded_at: string; observed_at: string; kind: string | null;
@@ -207,6 +207,39 @@ test('C5: a history past the byte limit of the contract is refused whole', t => 
   const steps = Array(32).fill({op: 'history', record_id: id});
   const error = refusal(w, request(...steps));
   assert.deepEqual([error.error, error.limit, error.max], ['LIMIT_EXCEEDED', 'output_bytes', 8388608]);
+});
+
+test('C4: an earlier text the ledger keeps from history is not counted as one it can give', t => {
+  const w = workspace(t);
+  let first = '', second = '', last = '', one = '', two = '';
+  using(w, store => {
+    // Two notes: one with a single earlier version, one with two.
+    one = saved(store, 'a', 'invented former one', {project: 'alpha'});
+    two = correct(store, 'fa', one, 'invented present one');
+    first = saved(store, 'b', 'invented first two', {project: 'alpha'});
+    second = correct(store, 'fb', first, 'invented second two');
+    last = correct(store, 'fc', second, 'invented present two');
+  });
+  copyFileSync(w.db, join(w.dir, 'old.sqlite'));
+  // Only old versions are withdrawn; then the copy that still holds their texts is put back.
+  using(w, store => {
+    for (const [key, id] of [['r1', one], ['r2', first]]) {
+      store.execute(scope, 'revoke', {...revocation(key, id), expected_version: 2});
+    }
+  });
+  copyFileSync(join(w.dir, 'old.sqlite'), w.db);
+  const reply = answered(w, {op: 'start', project: 'alpha', kinds: ['rule'], max_bytes: 100_000},
+    {op: 'history', record_id: two}, {op: 'history', record_id: last});
+  const [step, ...histories] = reply.steps as [Start, ...History[]];
+  assert.deepEqual(texts(step), ['invented present one', 'invented present two']);
+  const given = histories.filter(history => history.versions.some(v => v.state === 'replaced')).length;
+  assert.equal(given, 1);
+  assert.equal(step.with_earlier_versions, given);
+  assert.equal(reply.warnings[0].warning, 'WITHDRAWN_BY_LEDGER');
+  // Asked alone, `start` says it too.
+  const alone = answered(w, {op: 'start', project: 'alpha', kinds: ['rule'], max_bytes: 100_000});
+  assert.equal(alone.steps[0].with_earlier_versions, 1);
+  assert.equal(alone.warnings[0].warning, 'WITHDRAWN_BY_LEDGER');
 });
 
 test('start and history share a request with other steps; a bad step names itself and reads nothing', t => {
