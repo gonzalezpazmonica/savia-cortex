@@ -142,7 +142,9 @@ function form(shown: Shown): Form | string {
   }[shown.operation] as [string, string, string, string[]];
   const own = texts.length > 1 ? [] : used.map(([key, name]) => `${name[0]!.toUpperCase()}${name.slice(1)}: «${shown[key]!.shown}».`);
   const said = [...(shown.hidden_characters > 0 ? ['Ojo: signos ocultos \\u{…}.'] : []), ...own, ...effect].join(' ');
-  if (title.length > FIELD_ROW || width(said) > FIELD_ROW) return own.length > 0 ? 'El tipo y el proyecto no caben enteros en el formulario.' : 'Lo que haría un sí no cabe entero en el formulario.';
+  if (title.length > FIELD_ROW || width(said) > FIELD_ROW) {
+    return own.length > 0 ? 'El tipo y el proyecto no caben enteros en el formulario.' : 'Lo que haría un sí no cabe entero en el formulario.';
+  }
   const description = [`${said} Esc: pendiente.`, said].find(text => said !== '' && width(text) <= FIELD_ROW) ?? 'Esc: queda pendiente.';
   return {yes, no, accept: near.length > 0 ? ['--keep-both'] : [], params: {mode: 'form', message, requestedSchema: {
     type: 'object',

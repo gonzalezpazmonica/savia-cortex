@@ -293,9 +293,22 @@ test('C2: no hit is a replaced or a withdrawn note, not even one that left betwe
   }
   const hit = (record_id: string) => ({record_id, version: 1});
   const found = {outcome: 'matches', hits: [hit(first)], truncated: false};
-  const read = (id: string) => main(f, store => store.note(scope, id));
-  assert.deepEqual(notes.withNotes(found, read), {outcome: 'nothing_relevant', hits: [], truncated: false});
-  assert.deepEqual((notes.withNotes({hits: [hit(gone), hit(now)], truncated: true}, read).hits as Json[]).map(row => row.record_id), [now]);
+  const given = (hits: Json) => main(f, store => notes.withNotes(hits, store.reader(scope)));
+  assert.deepEqual(given(found), {outcome: 'nothing_relevant', hits: [], truncated: false});
+  assert.deepEqual((given({hits: [hit(gone), hit(now)], truncated: true}).hits as Json[]).map(row => row.record_id), [now]);
+});
+
+test('C2: fifty hits of the longest text there can be are answered', {timeout: 60_000}, async t => {
+  const f = fixture(t);
+  main(f, store => {
+    for (let i = 0; i < 50; i++) {
+      store.execute(scope, 'observe', {source_ref: '\u0001'.repeat(1024), observed_at: OBSERVED, idempotency_key: `long-${i}`,
+        kind: '\u0001'.repeat(128), project: '\u0001'.repeat(128), text: `riego ${'\u0001'.repeat(65530)}`});
+    }
+    const {hits} = notes.withNotes(store.execute(scope, 'search', {query: 'riego', limit: 50}) as Json, store.reader(scope)) as Json;
+    assert.equal(hits.length, 50);
+    assert.ok(hits.every((hit: Json) => hit.untrusted_first_line.startsWith('riego \\u{1}')));
+  });
 });
 
 // --- C3 ---

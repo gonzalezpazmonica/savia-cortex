@@ -234,7 +234,7 @@ async function main() {
           const {query, kind, project} = args;
           const found = store.execute(scope, name === 'cortex_find' ? 'find' : 'search',
             {query, limit: args.limit ?? DEFAULT_LIMIT, kind, project}, budget) as Record<string, unknown>;
-          return withNotes(found, id => store.note(scope, id));
+          return withNotes(found, store.reader(scope));
         }, warnings);
       case 'cortex_get':
         // Closed input: record_id alone. A namespace or principal argument is refused before any lookup.
