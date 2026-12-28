@@ -1,7 +1,7 @@
 // SC-014: what lets the store recognise a withdrawn text without keeping it. A mark is HMAC-SHA-256 over
 // namespace and normalised text under a random key of this instance. The key lives in a file of its owner
 // under the state directory, never inside the database, the ledger or a bundle.
-import { createHmac, randomBytes, randomUUID } from 'node:crypto';
+import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { closeSync, constants, fstatSync, fsyncSync, linkSync, mkdirSync, openSync, readFileSync, unlinkSync, writeSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join } from 'node:path';
@@ -85,6 +85,41 @@ export function normalise(text: string): string {
 
 export function markOf(keyId: string, key: Buffer, namespace: string, text: string): string {
   return `${keyId}:${hmac(key, JSON.stringify([namespace, normalise(text)]))}`;
+}
+
+// The words of a text as `normalise` leaves them, line by line.
+export const normalisedLines = (text: string) => text.split('\n').map(line => normalise(line).split(' ').filter(Boolean));
+
+// The marks, as `markOf` makes them, of stretches of a text: each call goes from the word `from` while `more`, and gives the
+// mark of every stretch that ends where `wanted`. Whatever punctuation touches a stretch at its ends is also left out, and a
+// full stop put in its place. HMAC is written out (RFC 2104, a key shorter than the block) because a hash can be copied and
+// carried on from there: with `createHmac` each stretch would be read again from its start.
+export function markStretches(keyId: string, key: Buffer, namespace: string, words: string[], each: (mark: string) => void) {
+  const pad = (byte: number) => Uint8Array.from({length: 64}, (_, i) => (key[i] ?? 0) ^ byte);
+  const inner = createHash('sha256').update(pad(0x36)).update(`[${JSON.stringify(namespace)},"`);
+  const outer = createHash('sha256').update(pad(0x5c));
+  const written = (piece: string) => JSON.stringify(piece).slice(1, -1);
+  const cut = words.map(word => {
+    const from = /^[^\p{L}\p{N}]*/u.exec(word)![0].length;
+    return {from, to: from === word.length ? from : word.length - /[^\p{L}\p{N}]*$/u.exec(word)![0].length};
+  });
+  return (from: number, more: (at: number) => boolean, wanted: (at: number) => boolean = () => true) => {
+    if (from >= words.length) return;
+    for (const skip of new Set([0, cut[from].from])) {
+      const read = inner.copy();
+      for (let at = from; at < words.length && more(at); at++) {
+        const [space, start] = at === from ? ['', skip] : [' ', 0];
+        if (wanted(at)) {
+          const bare = words[at].slice(start, cut[at].to);
+          for (const end of new Set([words[at].slice(start), bare, bare && `${bare}.`])) {
+            if (end === '') continue;
+            each(`${keyId}:${outer.copy().update(read.copy().update(`${space}${written(end)}"]`).digest()).digest('hex')}`);
+          }
+        }
+        read.update(space + written(words[at].slice(start)));
+      }
+    }
+  };
 }
 
 // SC-014 rule 7: the keyed form of the payload hash a receipt keeps. It is made from the unkeyed hash, so

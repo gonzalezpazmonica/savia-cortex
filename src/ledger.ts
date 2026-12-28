@@ -10,7 +10,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import * as claims from './claims.ts';
 import { CortexError } from './errors.ts';
 import * as history from './history.ts';
-import { createKeyring, MARK, markOf, readKeyring, stateDir } from './marks.ts';
+import { createKeyring, MARK, markOf, markStretches, normalisedLines, readKeyring, stateDir } from './marks.ts';
 import { object } from './schema.ts';
 
 // Says which write is putting lines into the ledgers and how long they were before it (SC-014 rule 8).
@@ -27,7 +27,9 @@ const APPEND_NO_FOLLOW = constants.O_WRONLY | constants.O_APPEND | constants.O_C
 // One line of the withdrawal ledger. `mark` (SC-014) recognises the erased text; older lines have none.
 // `superseded_by` (SC-008 annex A3) says that a correction replaced the note: it is not a withdrawal and has no
 // mark. It is there to recognise a database from before the correction. A later line without it is a withdrawal.
-export type Entry = {namespace: string; id: string; mark?: string; superseded_by?: string};
+// `reinstated_from` (annex A6) says that the note came back when the union that replaced it was undone. Of the lines
+// that are not a withdrawal the last one counts; a program that does not know it takes it for one, which hides more.
+export type Entry = {namespace: string; id: string; mark?: string; superseded_by?: string; reinstated_from?: string};
 export type StoreWarning = {warning: string; detail?: string; record_ids?: string[]};
 
 const MAX_WARNED_IDS = 100;
@@ -50,7 +52,9 @@ export type Ledger = {
   // Notes replaced inside the open transaction; written after COMMIT.
   superseded: Entry[];
   // The marks of one namespace in both ledgers, for the open transaction.
-  marks?: {namespace: string; byMark: Map<string, Set<string>>; keyIds: Set<string>};
+  marks?: {namespace: string; byMark: Map<string, Set<string>>; keyIds: Set<string>; within?: {text: string; found: string[]}};
+  // What the files said of one namespace the last time, while neither changes.
+  said?: {files: Entry[][]; namespace: string; named: Named};
   announced: boolean;
   warnedByLedger: boolean;
   warnedDamaged: boolean;
@@ -75,9 +79,11 @@ function processBirth(pid: number): string | undefined {
   }
 }
 const entryKey = (entry: Entry) => JSON.stringify([entry.namespace, entry.id]);
+const sameLine = (a: Entry, b: Entry) => a.superseded_by === b.superseded_by && a.reinstated_from === b.reinstated_from;
 // How much a line says of its record: that it was replaced, that it was withdrawn, or also by which mark its text
 // is recognised.
-const weight = (entry: Entry) => entry.superseded_by !== undefined ? 1 : entry.mark === undefined ? 2 : 3;
+const weight = (entry: Entry) => entry.superseded_by !== undefined || entry.reinstated_from !== undefined ? 1 :
+  entry.mark === undefined ? 2 : 3;
 
 // SC-007 A5 rule 9: `<n>:<sha256>` over the first n distinct withdrawn ids, in ledger order.
 export const WATERMARK = /^(0|[1-9]\d{0,8}):[0-9a-f]{64}$/;
@@ -239,12 +245,13 @@ function parseLedger(content: string): {entries: Entry[]; broken: string[]; unfi
     const known = broken.length;
     let completes = false;
     try {
-      const {namespace, id, mark, superseded_by} = object(JSON.parse(line));
+      const {namespace, id, mark, superseded_by, reinstated_from} = object(JSON.parse(line));
       const marked = typeof mark === 'string' && MARK.test(mark);
       const named = typeof namespace === 'string' && typeof id === 'string';
       // In doubt it is a withdrawal, which hides more.
       const replaced = typeof superseded_by === 'string' && mark === undefined;
-      if (named) entries.push({namespace, id, ...(marked ? {mark} : {}), ...(replaced ? {superseded_by} : {})});
+      const back = typeof reinstated_from === 'string' && mark === undefined && superseded_by === undefined;
+      if (named) entries.push({namespace, id, ...(marked ? {mark} : {}), ...(replaced ? {superseded_by} : {}), ...(back ? {reinstated_from} : {})});
       if (!named || (mark !== undefined && !marked)) broken.push(line);
       completes = named && replaced && before !== undefined && !namesNothing(before) && line.startsWith(before);
     } catch {
@@ -326,44 +333,56 @@ function mirrorFailed(ledger: Ledger, error: unknown) {
 export function syncLedgers(db: DatabaseSync, ledger: Ledger) {
   const files = ledgerPaths(ledger.path);
   if (files.length === 0) return;
-  // Each id once, with the line that says most of it in any file.
-  const known = new Map<string, Entry>();
-  const learn = (entry: Entry) => {
-    const held = known.get(entryKey(entry));
-    if (held === undefined || weight(entry) > weight(held)) known.set(entryKey(entry), entry);
+  // What each file says of each id: its withdrawal, the line that says most of it, or else every time it was replaced and
+  // came back, in order. All the files are written alike, so the one with more of those lines is the one that knows more.
+  const add = (told: Map<string, Entry[]>, entry: Entry) => {
+    const held = told.get(entryKey(entry));
+    if (held === undefined || weight(entry) > weight(held[0])) told.set(entryKey(entry), [entry]);
+    else if (weight(entry) === 1 && weight(held[0]) === 1 && !held.some(line => sameLine(line, entry))) held.push(entry);
   };
-  // Per file: the ids it holds, and how much it says of them.
   const per = files.map(file => {
-    const have = new Map<string, number>();
+    const have = new Map<string, Entry[]>();
     try {
-      if (existsSync(file)) {
-        for (const entry of readLedger(ledger, file, false)) {
-          have.set(entryKey(entry), Math.max(have.get(entryKey(entry)) ?? 0, weight(entry)));
-          learn(entry);
-        }
-      }
+      if (existsSync(file)) for (const entry of readLedger(ledger, file, false)) add(have, entry);
     } catch (error) { if (!isMirror(ledger, file)) throw error; }
     return have;
   });
+  const known = new Map<string, Entry[]>();
+  for (const have of per) {
+    for (const [key, lines] of have) {
+      const held = known.get(key);
+      if (held === undefined || weight(lines[0]) > weight(held[0]) || (weight(lines[0]) === weight(held[0]) && lines.length > held.length)) {
+        known.set(key, lines);
+      }
+    }
+  }
   // SC-007 A5 rule 12: every record reads hide, also what derives from a withdrawn source and
   // has not been settled yet.
   // What a file already says stands: the database adds only the ids that none names. One of those that was replaced
-  // and not withdrawn is the line of a correction cut before it was written.
-  const add = (entry: Entry) => { if (!known.has(entryKey(entry))) known.set(entryKey(entry), entry); };
+  // and not withdrawn is the line of a correction cut before it was written, also when the note had come back before.
   for (const r of db.prepare(`SELECT namespace, id FROM records WHERE ${claims.WITHDRAWN_ROW}`).all()) {
     const entry = {namespace: String(r.namespace), id: String(r.id)};
-    if (known.has(entryKey(entry))) continue;
+    const lines = known.get(entryKey(entry));
+    if (lines !== undefined && lines.at(-1)!.reinstated_from === undefined) continue;
     const by = !history.isReplaced(db, entry.namespace, entry.id) ? undefined :
       db.prepare('SELECT new_id FROM supersessions WHERE namespace=? AND old_id=?').get(entry.namespace, entry.id)?.new_id;
-    add(by === undefined ? entry : {...entry, superseded_by: String(by)});
+    const line = by === undefined ? entry : {...entry, superseded_by: String(by)};
+    if (lines === undefined) known.set(entryKey(entry), [line]);
+    // A database from before it came back still has it as replaced by the union: the ledger says that already.
+    else if (by !== undefined && !lines.some(held => sameLine(held, line))) known.set(entryKey(entry), [...lines, line]);
   }
   for (const r of db.prepare('SELECT DISTINCT namespace FROM claim_refs WHERE derived_from IS NOT NULL').all()) {
     const namespace = String(r.namespace);
-    for (const id of claims.derivedFromWithdrawn(db, namespace)) add({namespace, id});
+    for (const id of claims.derivedFromWithdrawn(db, namespace)) {
+      if (!known.has(entryKey({namespace, id}))) known.set(entryKey({namespace, id}), [{namespace, id}]);
+    }
   }
   files.forEach((file, i) => {
-    const missing = [...known].filter(([key, entry]) =>
-      (per[i].get(key) ?? 0) < weight(entry)).map(([, entry]) => entry);
+    const missing = [...known].flatMap(([key, lines]) => {
+      const held = per[i].get(key);
+      if (held === undefined || weight(held[0]) < weight(lines[0])) return lines;
+      return weight(held[0]) > 1 ? [] : lines.filter(line => !held.some(other => sameLine(other, line)));
+    });
     // The mirror is only created once something was withdrawn; the sibling ledger always exists.
     if (missing.length === 0 && (existsSync(file) || isMirror(ledger, file))) return;
     try { appendLedger(file, missing); } catch (error) {
@@ -433,16 +452,32 @@ export function ledgerIds(ledger: Ledger, file: string, namespace: string): stri
   return [...new Set(strictLedger(ledger, file).filter(entry => entry.namespace === namespace).map(entry => entry.id))];
 }
 
-// What these files say of the notes of the namespace: withdrawn, or only replaced and by which one. In doubt, withdrawn.
-export type Named = {withdrawn: Set<string>; replaced: Map<string, string>};
+// What these files say of the notes of the namespace: withdrawn, only replaced and by which one, or back in force from the
+// union that is named. In doubt, withdrawn.
+export type Named = {withdrawn: Set<string>; replaced: Map<string, string>; reinstated: Map<string, string>};
 export function ledgerNames(ledger: Ledger, files: string[], namespace: string): Named {
-  const named: Named = {withdrawn: new Set(), replaced: new Map()};
-  for (const entry of files.flatMap(file => strictLedger(ledger, file))) {
-    if (entry.namespace !== namespace) continue;
-    if (entry.superseded_by === undefined) named.withdrawn.add(entry.id);
-    else named.replaced.set(entry.id, entry.superseded_by);
+  return standing(files.map(file => strictLedger(ledger, file)), namespace);
+}
+
+// Of what a file says of a note besides its withdrawal the last line counts, and of two files the one that says more.
+function standing(files: Entry[][], namespace: string): Named {
+  const named: Named = {withdrawn: new Set(), replaced: new Map(), reinstated: new Map()};
+  const last = new Map<string, {entry: Entry; lines: number}>();
+  for (const entries of files) {
+    const here = new Map<string, {entry: Entry; lines: number}>();
+    for (const entry of entries) {
+      if (entry.namespace !== namespace) continue;
+      if (weight(entry) > 1) { named.withdrawn.add(entry.id); continue; }
+      const before = here.get(entry.id);
+      if (before === undefined || !sameLine(before.entry, entry)) here.set(entry.id, {entry, lines: (before?.lines ?? 0) + 1});
+    }
+    for (const [id, said] of here) if (said.lines > (last.get(id)?.lines ?? 0)) last.set(id, said);
   }
-  for (const id of named.withdrawn) named.replaced.delete(id);
+  for (const [id, {entry}] of last) {
+    if (named.withdrawn.has(id)) continue;
+    if (entry.superseded_by !== undefined) named.replaced.set(id, entry.superseded_by);
+    else named.reinstated.set(id, entry.reinstated_from!);
+  }
   return named;
 }
 
@@ -490,18 +525,13 @@ function ledgersHoldMarks(ledger: Ledger): boolean {
 // erased. What the claim rule already hides is left to that rule.
 export function hiddenByLedger(db: DatabaseSync, ledger: Ledger, namespace: string,
     noted: () => number[] | undefined): Set<string> {
-  const ids = (entries: Entry[]) => entries.filter(entry => entry.namespace === namespace).map(entry => entry.id);
+  const ids = (files: Entry[][]) => {
+    const {withdrawn, replaced} = standing(files, namespace);
+    return new Set([...withdrawn, ...replaced.keys()]);
+  };
   // The ledgers first, the note after: a line of a write still unfinished is then covered by it. A write
   // that finished in between is seen by asking for the live records again once the note has been read.
-  const read = ledgerPaths(ledger.path).map(file => {
-    try {
-      return existsSync(file) ? readLedger(ledger, file, false) : [];
-    } catch {
-      if (!isMirror(ledger, file)) throw gateError('WITHDRAWAL_LEDGER_UNREADABLE');
-      return [];
-    }
-  });
-  let named = new Set(read.flatMap(ids));
+  let named = ids(bothLedgers(ledger));
   if (named.size === 0) return named;
   const liveAmong = (wanted: Set<string>) => db.prepare(`SELECT id FROM records WHERE namespace=?
     AND id IN (SELECT value FROM json_each(?)) AND NOT (${claims.WITHDRAWN_ROW})`)
@@ -510,15 +540,15 @@ export function hiddenByLedger(db: DatabaseSync, ledger: Ledger, namespace: stri
   if (live.length === 0) return new Set();
   const sizes = noted();
   if (sizes !== undefined) {
-    named = new Set(ledgerPaths(ledger.path).flatMap((file, index) => {
-      try { return ids(parseLedger(readFileSync(file).subarray(0, sizes[index]).toString('utf8')).entries); }
-      catch { return []; }
-    }));
+    named = ids(ledgersBefore(ledger, sizes));
     live = live.filter(id => named.has(id));
   }
   // Inside a transaction no other write can commit, so this answers as before.
   live = liveAmong(new Set(live));
   if (live.length === 0) return new Set();
+  // A note that came back in between is live again, and only the ledger of now says so.
+  named = ids(bothLedgers(ledger));
+  live = live.filter(id => named.has(id));
   const derived = claims.hasClaims(db) ? claims.derivedFromWithdrawn(db, namespace) : new Set<string>();
   const hidden = new Set(live.filter(id => !derived.has(id)));
   if (hidden.size > 0 && !ledger.warnedByLedger) {
@@ -531,24 +561,31 @@ export function hiddenByLedger(db: DatabaseSync, ledger: Ledger, namespace: stri
   return hidden;
 }
 
-// The notes the ledger or its mirror names as withdrawn, not only as replaced. The caller runs `checkDamage`
+// What the ledger and its mirror say of the notes: withdrawn, replaced or back in force. The caller runs `checkDamage`
 // first; `noted` is that of `hiddenByLedger`.
-export function withdrawnIds(ledger: Ledger, namespace: string, noted: () => number[] | undefined): Set<string> {
-  const ids = (entries: Entry[]) => entries.filter(entry => entry.namespace === namespace && weight(entry) > 1)
-    .map(entry => entry.id);
-  const files = ledgerPaths(ledger.path);
-  const named = new Set(files.flatMap(file => {
-    try { return existsSync(file) ? ids(readLedger(ledger, file, false)) : []; } catch {
+export function namedNow(ledger: Ledger, namespace: string, noted: () => number[] | undefined): Named {
+  const files = bothLedgers(ledger);
+  const same = ledger.said?.namespace === namespace && files.every((entries, i) => entries === ledger.said!.files[i]);
+  const {named} = same ? ledger.said! : ledger.said = {files, namespace, named: standing(files, namespace)};
+  const sizes = named.withdrawn.size === 0 ? undefined : noted();
+  return sizes === undefined ? named : standing(ledgersBefore(ledger, sizes), namespace);
+}
+
+const NO_ENTRIES: Entry[] = [];
+function bothLedgers(ledger: Ledger): Entry[][] {
+  return ledgerPaths(ledger.path).map(file => {
+    try { return existsSync(file) ? readLedger(ledger, file, false) : NO_ENTRIES; } catch {
       if (!isMirror(ledger, file)) throw gateError('WITHDRAWAL_LEDGER_UNREADABLE');
-      return [];
+      return NO_ENTRIES;
     }
-  }));
-  const sizes = named.size === 0 ? undefined : noted();
-  if (sizes === undefined) return named;
-  return new Set(files.flatMap((file, index) => {
-    try { return ids(parseLedger(readFileSync(file).subarray(0, sizes[index]).toString('utf8')).entries); }
-    catch { return []; }
-  }));
+  });
+}
+
+// The same as they were before the write in progress.
+function ledgersBefore(ledger: Ledger, sizes: number[]): Entry[][] {
+  return ledgerPaths(ledger.path).map((file, index) => {
+    try { return parseLedger(readFileSync(file).subarray(0, sizes[index]).toString('utf8')).entries; } catch { return []; }
+  });
 }
 
 // The replaced texts this database holds although the ledger names them as withdrawn.
@@ -615,6 +652,48 @@ export function repeatsWithdrawn(ledger: Ledger, namespace: string, phrase: stri
     const stretch = [start, ...words.slice(i + 1, i + length + 1)].join(' ');
     return cut < stretch.length && matches(stretch.slice(0, stretch.length - cut)).length > 0;
   }))));
+}
+
+// SC-008 annex A6: the withdrawn records whose whole text is inside this one, between any two of its words, whatever
+// punctuation touches them there, with other spaces or capitals. A mark recognises only a whole text and does not say how
+// long it was, so stretches are asked for one by one. Every stretch, up to MAX_STRETCHES: past it, those of at most as many words
+// as fit in that number, and whole lines and sentences together. Longer ones that start or end inside a sentence are not found.
+const MAX_STRETCHES = 80_000;
+export function within(ledger: Ledger, namespace: string, text: string): string[] {
+  const marks = marksOf(ledger, namespace);
+  if (marks.byMark.size === 0) return [];
+  // The same text is asked for twice in one write: to replace, and to save.
+  if (marks.within?.text !== text) marks.within = {text, found: stretches(ledger, namespace, text)};
+  return marks.within.found;
+}
+
+function stretches(ledger: Ledger, namespace: string, text: string): string[] {
+  const {byMark, keyIds} = marksOf(ledger, namespace);
+  const found = new Set(matching(ledger, namespace, text));
+  // `matching` has checked that the key of every mark is there.
+  const ring = readKeyring();
+  if (ring.status !== 'ok') return [...found];
+  const lines = normalisedLines(text);
+  const words = lines.flat();
+  const all = words.length * (words.length + 1) / 2 <= MAX_STRETCHES;
+  const longest = all ? words.length : Math.max(1, Math.floor(MAX_STRETCHES / words.length));
+  // Where a line or a sentence starts, and the end of the text.
+  const starts = new Set([0]);
+  let seen = 0;
+  for (const line of lines) {
+    for (const word of line) { seen++; if (/[.!?…:;]["'»”)\]]*$/u.test(word)) starts.add(seen); }
+    starts.add(seen);
+  }
+  const order = [...starts];
+  const runs = Math.max(1, Math.floor(MAX_STRETCHES / 10 / order.length));
+  for (const keyId of keyIds) {
+    const ask = markStretches(keyId, ring.keys.get(keyId)!, namespace, words, mark => {
+      for (const id of byMark.get(mark) ?? []) found.add(id);
+    });
+    for (let i = 0; i < words.length; i++) ask(i, j => j < i + longest);
+    if (!all) order.forEach((start, at) => ask(start, j => j < (order[at + runs] ?? words.length), j => j >= start + longest && starts.has(j + 1)));
+  }
+  return [...found];
 }
 
 // SC-014 rule 6: the check was skipped by name. What there is to record about it, and the operator is told.

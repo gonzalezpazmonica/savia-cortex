@@ -25,6 +25,13 @@ export const SCHEMA = `
 // down, and that takes it out of `records` in the same step. So a withdrawn note has no history and can get none, and
 // a replaced one always has its replacement.
 const refuse = "BEGIN SELECT RAISE(ABORT, 'impossible state of a replaced note'); END;";
+// Annex A6: the one way back. A replaced note is in force again with the very text it had, once the note that replaced it
+// is withdrawn; only then can its link and the reason it left be taken out.
+export const COMES_BACK = `EXISTS (SELECT 1 FROM superseded_texts t
+  JOIN supersessions s ON s.namespace=t.namespace AND s.old_id=t.id
+  JOIN departures d ON d.namespace=s.namespace AND d.id=s.new_id AND d.how='withdrawn'
+  WHERE t.namespace=NEW.namespace AND t.id=NEW.id AND t.text=NEW.text)`;
+const inForce = (id: string) => `EXISTS (SELECT 1 FROM records WHERE namespace=OLD.namespace AND id=OLD.${id} AND version=1)`;
 export const GUARDS = [
   `CREATE TRIGGER IF NOT EXISTS guard_replaced_insert BEFORE INSERT ON superseded_texts
    WHEN NOT EXISTS (SELECT 1 FROM records WHERE namespace=NEW.namespace AND id=NEW.id AND version=1 AND text=NEW.text)
@@ -38,14 +45,15 @@ export const GUARDS = [
      OR NOT EXISTS (SELECT 1 FROM records WHERE namespace=NEW.namespace AND id=NEW.old_id)
      OR NOT EXISTS (SELECT 1 FROM records WHERE namespace=NEW.namespace AND id=NEW.new_id) ${refuse}`,
   `CREATE TRIGGER IF NOT EXISTS guard_replacement_update BEFORE UPDATE OF namespace, old_id, new_id ON supersessions ${refuse}`,
-  `CREATE TRIGGER IF NOT EXISTS guard_replacement_delete BEFORE DELETE ON supersessions ${refuse}`,
+  `CREATE TRIGGER IF NOT EXISTS guard_replacement_delete BEFORE DELETE ON supersessions
+   WHEN NOT ${inForce('old_id')} OR EXISTS (SELECT 1 FROM superseded_texts WHERE namespace=OLD.namespace AND id=OLD.old_id) ${refuse}`,
   // Annex A5: only a note that left says why, once for each way of leaving, and it does not change.
   `CREATE TRIGGER IF NOT EXISTS guard_departure_insert BEFORE INSERT ON departures
    WHEN NOT EXISTS (SELECT 1 FROM records WHERE namespace=NEW.namespace AND id=NEW.id AND version<>1)
      OR EXISTS (SELECT 1 FROM departures WHERE namespace=NEW.namespace AND id=NEW.id AND how=NEW.how)
      OR (NEW.how='withdrawn' AND EXISTS (SELECT 1 FROM superseded_texts WHERE namespace=NEW.namespace AND id=NEW.id)) ${refuse}`,
   `CREATE TRIGGER IF NOT EXISTS guard_departure_update BEFORE UPDATE ON departures ${refuse}`,
-  `CREATE TRIGGER IF NOT EXISTS guard_departure_delete BEFORE DELETE ON departures ${refuse}`,
+  `CREATE TRIGGER IF NOT EXISTS guard_departure_delete BEFORE DELETE ON departures WHEN NOT ${inForce('id')} ${refuse}`,
 ];
 
 // Which note replaced which. `reason` is the free text of a correction made before annex A5; none is written any more.
@@ -78,16 +86,63 @@ export function textOf(db: DatabaseSync, namespace: string, id: string): string 
   return row === undefined ? undefined : String(row.text);
 }
 
-// The notes that these replaced, directly or through others.
-export function replacedBy(db: DatabaseSync, namespace: string, ids: string[]): string[] {
+// The notes that these replaced, directly or through others. `back` are those that came back from a union, as the ledger
+// says, although this database may still have them as replaced: neither they nor what they replaced are of it any more.
+export function replacedBy(db: DatabaseSync, namespace: string, ids: string[], back: Iterable<string> = []): string[] {
   if (ids.length === 0 || !exists(db, 'supersessions')) return [];
+  const kept = JSON.stringify([...back]);
+  const left = kept === '[]' ? ['', []] as const : [' AND old_id NOT IN (SELECT value FROM json_each(?))', [kept]] as const;
   return db.prepare(`
     WITH RECURSIVE before(id) AS (
-      SELECT old_id FROM supersessions WHERE namespace=? AND new_id IN (SELECT value FROM json_each(?))
+      SELECT old_id FROM supersessions WHERE namespace=? AND new_id IN (SELECT value FROM json_each(?))${left[0]}
       UNION
-      SELECT s.old_id FROM before b CROSS JOIN supersessions s ON s.namespace=? AND s.new_id=b.id
+      SELECT s.old_id FROM before b CROSS JOIN supersessions s ON s.namespace=? AND s.new_id=b.id${left[0]}
     ) SELECT id FROM before
-  `).all(namespace, JSON.stringify(ids), namespace).map(row => String(row.id));
+  `).all(namespace, JSON.stringify(ids), ...left[1], namespace, ...left[1]).map(row => String(row.id));
+}
+
+// Annex A6. Two or more notes replaced at once by one are a union, and its text may repeat any of them. What undoing the
+// unions above a note comes to: `unions` are they and what replaced them later, whose text goes; `back` the other notes
+// that were joined, and `gone` the ones that those replaced on their own, which are history of a text that goes. A
+// correction below the first union is not undone: withdrawing an old version leaves the one in force (annex A3). `made`
+// is a union of this same transaction: whoever made it saw the note that this one is an old version of.
+export type Undone = {unions: string[]; back: string[]; gone: string[]};
+export function unionsOver(db: DatabaseSync, namespace: string, id: string, made: ReadonlySet<string> = new Set()): Undone {
+  const undone: Undone = {unions: [], back: [], gone: []};
+  if (!exists(db, 'supersessions')) return undone;
+  const link = db.prepare('SELECT new_id, recorded_at FROM supersessions WHERE namespace=? AND old_id=?');
+  const olds = db.prepare('SELECT old_id, recorded_at FROM supersessions WHERE namespace=? AND new_id=? ORDER BY rowid');
+  let at = id;
+  for (let up = link.get(namespace, at); up !== undefined; up = link.get(namespace, at)) {
+    const by = String(up.new_id);
+    const joined = olds.all(namespace, by);
+    // A note may replace others more than once: each time has its own date.
+    const together = (when: unknown) => joined.filter(row => row.recorded_at === when).length > 1;
+    if (undone.unions.length > 0 || (together(up.recorded_at) && !(at !== id && made.has(by)))) {
+      // The way up: the note itself, or a union already undone. A later version of it that stays comes back.
+      const goes = at === id || undone.unions.includes(at);
+      undone.unions.push(by);
+      for (const row of joined) {
+        if (row.old_id !== at || !goes) (together(row.recorded_at) ? undone.back : undone.gone).push(String(row.old_id));
+      }
+    }
+    at = by;
+  }
+  return undone;
+}
+
+// Whether the notes that this one replaced were joined, two or more at once.
+export function isUnion(db: DatabaseSync, namespace: string, id: string): boolean {
+  return exists(db, 'supersessions') && db.prepare(`SELECT 1 FROM supersessions WHERE namespace=? AND new_id=?
+    GROUP BY recorded_at HAVING count(*)>1`).get(namespace, id) !== undefined;
+}
+
+// In force again, as it was before it was joined. What replaced it has to be withdrawn already (`COMES_BACK`).
+export function comeBack(db: DatabaseSync, namespace: string, id: string, text: string) {
+  db.prepare('UPDATE records SET version=1, text=?, withdrawn_at=NULL WHERE namespace=? AND id=?').run(text, namespace, id);
+  erase(db, namespace, id);
+  db.prepare('DELETE FROM supersessions WHERE namespace=? AND old_id=?').run(namespace, id);
+  db.prepare('DELETE FROM departures WHERE namespace=? AND id=?').run(namespace, id);
 }
 
 // Why a note left, written after it has left. `at` is null when the date is not known.
@@ -108,9 +163,9 @@ export function isReplaced(db: DatabaseSync, namespace: string, id: string): boo
 }
 
 // These notes and every one they replaced: withdrawing a note withdraws its whole history.
-export function withThoseBefore(db: DatabaseSync, namespace: string, ids: Iterable<string>): Set<string> {
+export function withThoseBefore(db: DatabaseSync, namespace: string, ids: Iterable<string>, back?: Iterable<string>): Set<string> {
   const all = [...ids];
-  return new Set([...all, ...replacedBy(db, namespace, all)]);
+  return new Set([...all, ...replacedBy(db, namespace, all, back)]);
 }
 
 // How a note left, in order, empty for one in force. `gone` are the notes known as withdrawn although this database may
@@ -154,6 +209,12 @@ export function lastOf(db: DatabaseSync, namespace: string, id: string): string 
   return row === undefined ? id : String(row.id);
 }
 
+// The note that replaced this one.
+export function replacedInto(db: DatabaseSync, namespace: string, id: string): string | undefined {
+  const row = db.prepare('SELECT new_id FROM supersessions WHERE namespace=? AND old_id=?').get(namespace, id);
+  return row === undefined ? undefined : String(row.new_id);
+}
+
 // The notes that this one replaced itself, in the order they were named.
 export function replacedDirectly(db: DatabaseSync, namespace: string, id: string): string[] {
   if (!exists(db, 'supersessions')) return [];
@@ -183,9 +244,9 @@ export function supersessions(db: DatabaseSync, namespace: string, id?: string):
 
 // The replaced texts of the namespace that this database holds and `withdrawn` keeps from being given: those of
 // these notes and of every note they replaced, oldest first.
-export function withheld(db: DatabaseSync, namespace: string, withdrawn: ReadonlySet<string>): string[] {
+export function withheld(db: DatabaseSync, namespace: string, withdrawn: ReadonlySet<string>, back?: Iterable<string>): string[] {
   if (withdrawn.size === 0 || !exists(db, 'superseded_texts')) return [];
-  const hidden = withThoseBefore(db, namespace, withdrawn);
+  const hidden = withThoseBefore(db, namespace, withdrawn, back);
   return db.prepare(`SELECT s.old_id FROM supersessions s JOIN superseded_texts t ON t.namespace=s.namespace AND t.id=s.old_id
     WHERE s.namespace=? ORDER BY s.rowid`).all(namespace).map(row => String(row.old_id)).filter(id => hidden.has(id));
 }

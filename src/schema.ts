@@ -109,7 +109,8 @@ export const GUARDS = [
   `,
   `
       CREATE TRIGGER IF NOT EXISTS guard_records_update BEFORE UPDATE ON records
-      WHEN NOT ${VALID_STATE} OR (OLD.version<>1 AND NEW.version=1) OR NEW.namespace<>OLD.namespace OR NEW.id<>OLD.id
+      WHEN NOT ${VALID_STATE} OR (OLD.version<>1 AND NEW.version=1 AND NOT ${history.COMES_BACK})
+        OR NEW.namespace<>OLD.namespace OR NEW.id<>OLD.id
       BEGIN SELECT RAISE(ABORT, 'impossible state of a note'); END;
   `,
   // A withdrawal is remembered by its row, and a history by the note that replaced it.
@@ -124,8 +125,11 @@ export const GUARDS = [
 // SC-006 A3: the number a database carries (`user_version`). It goes up when an older program must not open the
 // database any more; a table that an older program can ignore does not need it. 0 is a database without a number.
 // 1 was the first number; 2 is annex A4, whose notes an older program would copy without their fields; 3 is SC-008 annex
-// A5: an older program would withdraw a replaced note without saying so, and copy no reason and no link.
-export const SCHEMA_VERSION = 3;
+// A5: an older program would withdraw a replaced note without saying so, and copy no reason and no link; 4 is SC-008 annex
+// A6: an older program would withdraw a note of a union and leave its text inside it.
+export const SCHEMA_VERSION = 4;
+// Their condition changed with number 4: an older database has them as they were.
+const CHANGED_GUARDS = ['guard_records_update', 'guard_replacement_delete', 'guard_departure_delete'];
 const SQLITE_READONLY = 8;
 
 // Refuses a database of a later version, and answers whether this one still lacks the current number.
@@ -157,6 +161,7 @@ function bringUpToDate(db: DatabaseSync) {
     for (const table of TABLES) db.exec(table);
     const held = new Set(db.prepare("SELECT name FROM pragma_table_info('records')").all().map(row => row.name));
     for (const [name, type] of FIELD_COLUMNS) if (!held.has(name)) db.exec(`ALTER TABLE records ADD COLUMN ${name} ${type}`);
+    for (const name of CHANGED_GUARDS) db.exec(`DROP TRIGGER IF EXISTS ${name}`);
     for (const guard of GUARDS) db.exec(guard);
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     db.exec('COMMIT');

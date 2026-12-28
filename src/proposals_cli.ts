@@ -95,6 +95,13 @@ function run(args: Args): number {
       const byLedger = new Set(args.verb === 'accept' ? [] : main.checkLedger(scope.namespace));
       // The notes that a proposal is about: one, or the several that a correction replaces.
       const several = (view: ProposalView) => (view.payload?.replaces as Target[] | undefined)?.map(item => item.record_id);
+      // The unions that withdrawing a note would undo, with what each of their notes says (SC-008 annex A6).
+      const joined = (id: string) => {
+        const undoing = main.undoing(scope.namespace, id);
+        const text = (name: string) => main.history(scope.namespace, name).find(version => version.record_id === name)?.text ?? null;
+        return {...undoing, itself: main.isUnion(scope.namespace, id),
+          texts: new Map([...undoing.undone, ...undoing.returns, ...undoing.also_withdrawn].map(name => [name, text(name)]))};
+      };
       // What a revocation would take away, read from the database as it is now.
       const target = (id: unknown) => {
         try {
@@ -102,7 +109,7 @@ function run(args: Args): number {
           // Hidden by the ledger alone (SC-014 rule 8): still live here, so accepting would erase it.
           return {...record, ...(byLedger.has(String(id)) ? {version: 1} : {}), dependents: main.dependents(scope.namespace, String(id)),
             replaced: main.isReplaced(scope.namespace, String(id)), textHere: main.isHistory(scope.namespace, String(id)), keepsText: main.keepsText(scope.namespace, String(id)),
-            earlier: main.earlierVersions(scope.namespace, String(id))};
+            earlier: main.earlierVersions(scope.namespace, String(id)), union: joined(String(id))};
         } catch (error) {
           if (error instanceof CortexError && error.code === 'NOT_FOUND') return undefined;
           throw error;
@@ -128,8 +135,9 @@ function run(args: Args): number {
           });
         }
         // A text that is already kept is not stored again, so there is nothing to ask about it.
-        if (typeof text === 'string' && same.identical.length === 0) {
-          try { withdrawn = main.withdrawnBefore(view.namespace, text); } catch (error) {
+        // A note that replaces others is asked anyway: what it says takes their place (SC-008 annex A6).
+        if (typeof text === 'string' && (same.identical.length === 0 || view.operation === 'correct')) {
+          try { withdrawn = main.withdrawnBefore(view.namespace, text, view.operation === 'correct'); } catch (error) {
             if (!(error instanceof CortexError && error.detail?.startsWith('WITHDRAWAL_'))) throw error;
             problem = error.detail;
           }
@@ -217,7 +225,8 @@ function run(args: Args): number {
         operation: outcome.proposal.operation, already_decided: outcome.repeated, error: outcome.failure_code,
         applied: outcome.applied, ...(outcome.alreadySaved ? {already_saved: true} : {}), ...(watermark === undefined ? {} : {watermark}),
         ...(watermarkProblem === undefined ? {} : {watermark_problem: watermarkProblem}),
-      }, () => describeOutcome(outcome, watermark, watermarkProblem, kept));
+      }, () => describeOutcome(outcome, watermark, watermarkProblem, kept,
+        main.warnings.find(warning => warning.warning === 'UNION_UNDONE')?.record_ids?.length));
       // Only an accepted note takes room in a backup, as with observe; a withdrawal saves no record.
       if (accepted && outcome.proposal.operation !== 'revoke' && !outcome.alreadySaved) warnBackup(main, scope);
       return accepted ? 0 : 1;

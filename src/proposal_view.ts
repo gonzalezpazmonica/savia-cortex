@@ -117,7 +117,11 @@ function block(text: string, screen = WIDTH) {
 // keep the text; it does not when the ledger says it was withdrawn. `earlier`: replaced texts that go with it.
 // `textHere`: false for an old version whose text did not come in the copy that was restored.
 type Target = Partial<Labels> & {version: number; text: string | null; source_ref: string; dependents: number | undefined;
-  replaced?: boolean; textHere?: boolean; keepsText?: boolean; earlier?: {own: number; derived: number}};
+  replaced?: boolean; textHere?: boolean; keepsText?: boolean; earlier?: {own: number; derived: number}; union?: Joined};
+// SC-008 annex A6: what a withdrawal of the note does to the unions it is in (`Store.undoing`), with the text of each note of
+// them; `itself` when the note is a union.
+export type Joined = {undone: string[]; returns: string[]; also_withdrawn: string[]; text_not_here: string[]; shares_a_sentence: string[];
+  itself: boolean; texts: Map<string, string | null>};
 // The notes that already hold the proposed text, kind and project, and those that differ only in spaces, capitals,
 // accents, kind or project.
 export type Same = {identical: string[]; similar: Array<Partial<Labels> & {record_id: string; text: string}>};
@@ -175,7 +179,7 @@ export type EffectCode = 'saves' | 'erases' | 'replaces' | 'already_saved' | 'si
 
 // What the sentence of a code may name.
 type Told = {operation: ProposalView['operation']; held: string | undefined; similar: boolean; derived: string;
-  replaced: boolean; textHere: boolean; keepsText: boolean; earlier: string; count: number; unkept: number};
+  replaced: boolean; textHere: boolean; keepsText: boolean; earlier: string; count: number; unkept: number; union: string};
 
 const nothing = (told: Told, why: string) => `No se ${told.operation === 'revoke' ? 'retirará' : 'cambiará'} nada: ${why} ` +
   'y la propuesta se cerrará como no aplicada.';
@@ -198,7 +202,7 @@ const swapped = (told: Told) => (told.count > 1 ? `El texto nuevo pasa a ser el 
 // The sentence for the person, chosen by the code.
 export const EFFECT_PHRASES: Record<EffectCode, (told: Told) => string> = {
   saves: () => added(false),
-  erases: told => (told.replaced && !told.textHere ? 'Esa versión anterior queda como retirada. Su texto no está en esta base; ' +
+  erases: told => (told.union !== '' ? told.union : told.replaced && !told.textHere ? 'Esa versión anterior queda como retirada. Su texto no está en esta base; ' +
     'así ninguna copia lo devolverá. El recuerdo vigente no cambia. No se puede deshacer.' : told.replaced ? 'Se borra el texto de esa versión anterior, que ya estaba corregida. El recuerdo ' +
     'vigente no cambia. No se puede deshacer.' :
     'Se borra el texto de ese recuerdo y deja de aparecer al buscar. No se puede deshacer.') + told.derived + told.earlier,
@@ -215,6 +219,23 @@ export const EFFECT_PHRASES: Record<EffectCode, (told: Told) => string> = {
   nothing_same: told => nothing(told, 'el texto nuevo es el mismo que el actual, con el mismo tipo y proyecto'),
   unknown: () => 'No se ha podido comprobar qué pasaría. Mientras siga así, decir que sí fallará sin cambiar nada.',
 };
+
+// Annex A6, in one go: that the note is in a union, what goes and what comes back.
+function undoes({undone, returns, also_withdrawn, text_not_here, shares_a_sentence}: Joined): string {
+  const others = returns.length + also_withdrawn.length + text_not_here.length;
+  const back = returns.length === 0 ? '' : returns.length === 1 ? (others === 1 ? ' El otro recuerdo vuelve' : ' Otro recuerdo vuelve') +
+    ' a estar vigente, suelto y con el texto que tenía.' :
+    ` ${others === returns.length ? `Los otros ${returns.length}` : `Otros ${returns.length}`} recuerdos vuelven a estar vigentes, sueltos y con el texto que tenían.`;
+  const count = (n: number, one: string, many: string) => n === 0 ? '' : n === 1 ? ` ${one}` : ` ${many.replace('#', String(n))}`;
+  return 'Este recuerdo forma parte de una unión. Al retirarlo, la unión se deshace: se borran su texto y el de la nota que lo juntó con otros' +
+    (undone.length === 1 ? '.' : `, también en ${undone.length === 2 ? 'la nota que la sustituyó' : `las ${undone.length - 1} notas que la sustituyeron`} después.`) + back +
+    count(also_withdrawn.length, 'Otro no vuelve y también se retira: repite el texto entero de uno retirado.',
+      'Otros # no vuelven y también se retiran: repiten el texto entero de uno retirado.') +
+    count(text_not_here.length, 'Hay otro que no puede volver: su texto no está en esta base.', 'Hay otros # que no pueden volver: su texto no está en esta base.') +
+    count(shares_a_sentence.length, 'Atención: uno de los que vuelven también dice alguna frase del que retiras; si no la quieres, retíralo después.',
+      'Atención: # de los que vuelven también dicen alguna frase del que retiras; si no la quieres, retíralos después.') +
+    ' No se puede deshacer.';
+}
 
 const visibleLabel = (value: string | null | undefined) =>
   value === null || value === undefined ? null : {shown: visible(value, true).shown, exact: value};
@@ -296,17 +317,21 @@ export function describe(view: ProposalView, target: (id: unknown) => Target | u
     if (gone) return 'nothing_gone';
     if (revoke) return 'erases';
     if (unchanged) return 'nothing_same';
-    // A text already kept is pointed to without asking the ledger; a correction still erases the old note.
-    if (held !== undefined) return correct ? 'replaces' : 'already_saved';
+    // A text already kept is pointed to without asking the ledger, unless it is to take the place of others (annex A6).
+    if (held !== undefined && !(correct && (withdrawn.length > 0 || checkProblem !== undefined))) return correct ? 'replaces' : 'already_saved';
     if (checkProblem !== undefined) return 'unknown';
     if (withdrawn.length > 0) return 'withdrawn_before';
     if (same.similar.length > 0) return 'similar_exists';
     return correct ? 'replaces' : 'saves';
   };
   const code = pending ? effect() : null;
+  const union = code === 'erases' && record?.union !== undefined && record.union.undone.length > 0 ? record.union : undefined;
+  // Withdrawing the union itself takes the notes it joined with it.
+  const whole = code === 'erases' && union === undefined && record?.union?.itself === true ?
+    ' Es una unión: los recuerdos que juntó no vuelven, se borran con ella. Si solo quieres quitar uno, retira ese.' : '';
   const told = (): Told => ({operation: view.operation, held, similar: same.similar.length > 0,
     derived: onRecord && !changed && !gone ? derived() : '', replaced, textHere: record?.textHere !== false,
-    keepsText: record?.keepsText !== false, earlier: history, count: Math.max(1, list.length), unkept: replaces.filter(note => !note.keeps_text).length});
+    keepsText: record?.keepsText !== false, earlier: history + whole, union: union === undefined ? '' : undoes(union), count: Math.max(1, list.length), unkept: replaces.filter(note => !note.keeps_text).length});
   const effects = {
     if_accepted: code === null ? '' : EFFECT_PHRASES[code](told()),
     if_rejected: 'No cambia ningún recuerdo. El texto de la propuesta se borra de la cola.',
@@ -330,7 +355,9 @@ export function describe(view: ProposalView, target: (id: unknown) => Target | u
     ...(same.identical.length + same.similar.length === 0 ? {} : {already_saved: {identical: same.identical,
       similar: same.similar.map(note => ({record_id: note.record_id, kind: visibleLabel(note.kind), project: visibleLabel(note.project),
         text: visible(note.text).shown}))}}),
-    target_changed: changed, dependents, ...(onRecord ? {previous_versions: earlier} : {}), hidden_characters: escaped,
+    target_changed: changed, dependents, ...(onRecord ? {previous_versions: earlier} : {}),
+    ...(union === undefined ? {} : {union: {undone: union.undone, returns: union.returns, also_withdrawn: union.also_withdrawn,
+      text_not_here: union.text_not_here, shares_a_sentence: union.shares_a_sentence}}), hidden_characters: escaped,
     effects: pending ? effects : null,
     effect: code === null ? null : {code},
     withdrawn_before: withdrawn,
@@ -389,8 +416,14 @@ export function describe(view: ProposalView, target: (id: unknown) => Target | u
           record?.textHere === false ? '  (una versión anterior: su texto no vino en la copia que se restauró)' :
           '  (una versión anterior: su texto se ve con «proposals history», este número de recuerdo y --with-text)' :
           '  (su texto ya no está disponible)',
-        ...(replaced ? [`  Recuerdo ${visible(String(payload.record_id), true).shown}`] : []), ...labelled(), '',
-        'Motivo que da quien lo propone:', quoted(shown.reason!.shown), ...left);
+        ...(replaced ? [`  Recuerdo ${visible(String(payload.record_id), true).shown}`] : []), ...labelled(), '');
+      if (union !== undefined) {
+        const list = (title: string, ids: string[]) => ids.length === 0 ? [] : [title, ...ids.flatMap(id => [`  Recuerdo ${visible(id, true).shown}:`,
+          quoted(visible(union.texts.get(id) ?? '(su texto no está en esta base o no se muestra)').shown)]), ''];
+        out.push(...list('Forma parte de una unión. Se borraría:', union.undone), ...list('Volverían a estar vigentes:', union.returns),
+          ...list('También se borraría, porque repite un texto retirado:', union.also_withdrawn));
+      }
+      out.push('Motivo que da quien lo propone:', quoted(shown.reason!.shown), ...left);
     }
     const client = shown.client_name === null ? '  No dice cómo se llama.' :
       quoted(`Dice llamarse «${shown.client_name}${shown.client_version === null ? '' : ' ' + shown.client_version}» (no se puede comprobar).`);
@@ -424,6 +457,7 @@ export function describe(view: ProposalView, target: (id: unknown) => Target | u
         out.push(`  El recuerdo ${visible(entry.record_id, true).shown} se retiró` +
           (entry.withdrawn_at === null ? ' (no consta cuándo).' : ` el ${when(entry.withdrawn_at)}.`));
       }
+      if (correct) out.push('  Puede ser el texto entero o una parte de él.');
       out.push('  Si dices que sí, volverá a aparecer al buscar. La línea para decir que sí lo indica con --despite-withdrawal.');
     }
     if (pending && checkProblem !== undefined) {
@@ -527,7 +561,8 @@ export function describeRejection(hidden: string[], versions: string[]): string 
 }
 
 // `kept`: how many of the texts a correction replaced are still there as history; undefined when it is not known.
-export function describeOutcome(outcome: AcceptOutcome, watermark?: string, watermarkProblem?: string, kept?: number): string {
+export function describeOutcome(outcome: AcceptOutcome, watermark?: string, watermarkProblem?: string, kept?: number,
+  returned?: number): string {
   if (outcome.state !== 'ACCEPTED') {
     const why = outcome.failure_code ? `: ${REASONS[outcome.failure_code] ?? outcome.failure_code}` : '';
     return `No se ha aceptado: la propuesta ${OUTCOMES[outcome.state]}${why}. No se ha cambiado ningún recuerdo por esta orden.\n`;
@@ -536,7 +571,9 @@ export function describeOutcome(outcome: AcceptOutcome, watermark?: string, wate
   const count = (outcome.proposal.payload as Payload | null)?.replaces?.length ?? 1;
   const previous = kept === undefined ? '' : count > 1 ? (kept === count ? ` Los ${count} textos anteriores se conservan como historia.` :
     ` De los ${count} textos anteriores se conservan ${kept} como historia.`) : kept ? ' El texto anterior se conserva como historia.' : ' El texto anterior no se conserva.';
-  const done = operation === 'revoke' ? 'El recuerdo queda retirado.' :
+  // `returned`: how many notes came back from the unions it undid; undefined when it undid none.
+  const done = operation === 'revoke' ? 'El recuerdo queda retirado.' + (returned === undefined ? '' : ' La unión se ha deshecho' +
+    (returned === 0 ? '.' : returned === 1 ? ' y 1 recuerdo vuelve a estar vigente.' : ` y ${returned} recuerdos vuelven a estar vigentes.`)) :
     outcome.alreadySaved ? 'Ese texto ya estaba guardado: no se ha creado otro recuerdo.' +
       (operation !== 'correct' ? '' : (count > 1 ? ` Los ${count} recuerdos sustituidos dejan` : ' El corregido deja') + ' de estar vigente' +
         (count > 1 ? 's.' : '.') + previous) :

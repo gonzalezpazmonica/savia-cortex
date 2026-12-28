@@ -278,6 +278,42 @@ test('C2: what derives from a withdrawn note goes as before, also out of the uni
   silent(f.database, [source, derived, c, united], PHONE);
 });
 
+test('C2: a union and the withdrawal of what one of its notes derives from, in one batch, leave the others in force', t => {
+  const f = proposalsFixture(t);
+  const [source, derived, c] = [f.seed('s', FENCE), f.seed('d', PHONE.join(' ')), f.seed('c', WATERING)];
+  f.main(store => store.execute(scope, 'claim_add', {idempotency_key: 'k', statement: 'valla',
+    support: [{record_id: source, group: 'g'}, {record_id: derived, derived_from: source}]}));
+  const done = f.main(store => runBatch(store, scope, batchOf([note('m', JOINED, {replaces: targets([derived, c])})], [revoke(source)])));
+  assert.equal(done.observe[0].state, 'withdrawn');
+  for (let i = 0; i < 2; i++) {
+    assert.deepEqual(status(f.database, source, derived, c, done.observe[0].record_id), ['withdrawn', 'withdrawn', 'current', 'withdrawn']);
+    silent(f.database, [source, derived, c], PHONE);
+    f.main(store => assert.equal((store.execute(scope, 'find', {query: 'macetas', limit: 5}) as Json).hits.length, 1));
+  }
+});
+
+test('C2: an old version of a note that comes back does not keep the withdrawn text either', t => {
+  const f = proposalsFixture(t);
+  const [a, b0, b1] = [f.seed('a', PHONE[1]), f.seed('b0', 'Las macetas son doce.'), f.seed('c', FENCE)];
+  const b2 = join1(f, [b0], `Las macetas son trece. ${PHONE[1].toUpperCase()}`, 'b2');
+  const b = join1(f, [b2], WATERING, 'b');
+  const united = join1(f, [a, b, b1], JOINED, 'm');
+  const p = propose(f, 'revoke', revokeInput(a, 'r', 2));
+  const {union} = reply(f.cli('show', [p.proposal_id, '--json'])).proposal;
+  assert.deepEqual([union.returns, union.also_withdrawn], [[b, b1], [b2, b0]]);
+  reply(accept(f, p));
+  silent(f.database, [a, b0, b1, b2, b, united], [PHONE[1]]);
+  assert.deepEqual(status(f.database, b, b1, b2, b0), ['current', 'current', 'withdrawn', 'withdrawn']);
+});
+
+test('C2: withdrawing an original and the union by name, in one order, takes all of it', t => {
+  const f = proposalsFixture(t);
+  const [a, b, why] = [f.seed('a', PHONE.join(' ')), f.seed('b', WATERING), f.seed('why', 'nota de motivo')];
+  const united = join1(f, [a, b], JOINED, 'm');
+  f.main(store => store.execute(scope, 'withdraw', {record_ids: [a, united], reason_record_id: why, idempotency_key: 'w'}));
+  assert.deepEqual(status(f.database, a, b, united, why), ['withdrawn', 'withdrawn', 'withdrawn', 'current']);
+});
+
 test('C2: a copy without old texts cannot give them back: it is said, and a copy that has them does', t => {
   const f = proposalsFixture(t);
   const [a, b] = [f.seed('a', PHONE.join(' ')), f.seed('b', WATERING)];
@@ -332,7 +368,9 @@ test('C3: a note already kept that says a withdrawn text does not take the place
   const kept = `${GATE} ${PHONE[1]}`;
   f.seed('k', kept);
   withdraw(f, f.seed('z', PHONE[1]));
-  const run = accept(f, propose(f, 'correct', joining([a, b], kept, 'm')));
+  const p = propose(f, 'correct', joining([a, b], kept, 'm'));
+  assert.equal(reply(f.cli('show', [p.proposal_id, '--json'])).proposal.effect.code, 'withdrawn_before');
+  const run = accept(f, p);
   assert.deepEqual([run.status, JSON.parse(run.stderr.split('\n')[0]).error], [1, 'WITHDRAWN_BEFORE']);
   assert.deepEqual(status(f.database, a, b), ['current', 'current']);
 });

@@ -190,8 +190,8 @@ export function add(db: DatabaseSync, table: string, rowid: number | bigint, id:
 // built again, which also leaves it as if the others had never been inserted.
 const REBUILD_PAST = 16;
 
-// Drops from the index every record the visibility rule hides. Visibility only shrinks (a
-// version never goes back and claim references are only added), so this and `add` are enough.
+// Drops from the index every record the visibility rule hides. Visibility only shrinks (claim references are only
+// added, and the one note whose version goes back, out of an undone union, is put in with `add`), so the two are enough.
 export function purge(db: DatabaseSync, namespace: string) {
   const table = indexTable(db, namespace)!;
   const indexed = db.prepare(`SELECT 1 FROM ${table} WHERE rowid=?`);

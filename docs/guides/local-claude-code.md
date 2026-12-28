@@ -357,6 +357,10 @@ Nothing was written. To store it anyway, name every record in `record_ids`:
 
 Your answer is recorded in the database. A reworded text is not recognised, and neither is a withdrawal made with an earlier version. An assistant using the MCP tools is told nothing about it.
 
+**A note that was joined with others.** When one note replaces several, its text may repeat any of them. Withdraw one of those (`expected_version` 2) and the union is undone: the note that joined them is withdrawn too, with whatever replaced it later, and the others are in force again as they were. `proposals show` says it before your yes, and any command that does it warns `UNION_UNDONE`. One that repeats the whole withdrawn text goes with it; one that only shares a sentence comes back, and the view tells you. Withdraw the union itself and all of it goes. If the command is cut half way nothing withdrawn is shown, but the others may stay hidden: send the same command again to finish.
+
+**A note that replaces others** is checked for withdrawn text inside it as well, and stops with the same error.
+
 **Carry the key with the ledger.** To restore on another machine, copy `withdrawal.key` to its state directory too (`chmod 600`). Keep it apart from the database and the backups: who has both can test guesses of what you withdrew. If it is missing, unreadable or another one, writes and `restore` fail with `UNAVAILABLE` and `WITHDRAWAL_KEY_…`; nothing is lost, and `detail` says what to do. If the other instance has its own key, add the line of the old one to yours. If the key is lost for good, `--skip-withdrawal-check` writes without the check, one command at a time.
 
 **An older copy of the database** put back beside its ledger does not show the records withdrawn since: a command warns `WITHDRAWN_BY_LEDGER` with their ids. Nothing is erased until you `revoke` them.

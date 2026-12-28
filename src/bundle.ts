@@ -306,7 +306,7 @@ export function readBundle(namespace: string, data: Dict) {
 
 // What a restore writes. `old` are the notes that come back with their text as history: written as current ones, and moved
 // to the history once what replaced them is there. `withdrawn` and `replaced` are what the ledgers say.
-export function planRestore({version, records, named, departures, old}: ReturnType<typeof readBundle>, {withdrawn, replaced}: Named, now: string) {
+export function planRestore({version, records, named, departures, old}: ReturnType<typeof readBundle>, {withdrawn, replaced, reinstated}: Named, now: string) {
   const held = new Set(records.map(row => row.id));
   const says = (how: Left['how']) => new Map(departures.filter(way => way.how === how).map(way => [way.record_id, way]));
   const [replacedHere, withdrawnHere] = [says('replaced'), says('withdrawn')];
@@ -315,27 +315,33 @@ export function planRestore({version, records, named, departures, old}: ReturnTy
     // In the order they left, which is the one the versions are given in.
     const when = (row: RecordRow) => row.withdrawn_at ?? '';
     for (const {id, version: at, withdrawn_at} of records.toSorted((a, b) => when(a) < when(b) ? -1 : when(a) > when(b) ? 1 : 0)) {
-      const by = at === 2 ? replaced.get(id) : undefined;
+      const by = at === 2 ? replaced.get(id) ?? reinstated.get(id) : undefined;
       if (by === undefined) continue;
       replacedHere.set(id, {record_id: id, how: 'replaced', reason_code: null, via: 'unknown', at: withdrawn_at,
         replaced_by: held.has(by) && by !== id ? by : null});
     }
   }
   const gone = new Set([...withdrawn, ...withdrawnHere.keys(), ...[...named].filter(id => !replacedHere.has(id))]);
+  // SC-008 annex A6: a union that was undone after the copy was made. What came back from it is in force again, if the copy
+  // has its text.
+  const back = new Set([...replacedHere.values()].filter(({record_id, replaced_by}) =>
+    replaced_by !== null && reinstated.get(record_id) === replaced_by && !gone.has(record_id)).map(way => way.record_id));
   // What a withdrawn note replaced was withdrawn with it, also when the ledger does not name it.
   const before = new Map<string, string[]>();
   for (const {record_id, replaced_by} of replacedHere.values()) {
-    if (replaced_by !== null) before.set(replaced_by, [...before.get(replaced_by) ?? [], record_id]);
+    if (replaced_by !== null && !back.has(record_id)) before.set(replaced_by, [...before.get(replaced_by) ?? [], record_id]);
   }
   for (const next = [...gone]; next.length > 0;) {
     for (const id of before.get(next.pop()!) ?? []) if (!gone.has(id)) { gone.add(id); next.push(id); }
   }
   const texts = new Map(old.filter(row => !gone.has(row.record_id)).map(row => [row.record_id, row.text]));
+  const current = new Map([...back].filter(id => !gone.has(id) && texts.has(id)).map(id => [id, texts.get(id)!]));
+  for (const id of current.keys()) { texts.delete(id); replacedHere.delete(id); }
   const unknown = {reason_code: null, via: 'unknown', at: null, replaced_by: null} as const;
   const left: Left[] = [...replacedHere.values()];
   const rows = records.map((record): RecordRow => {
     const {id} = record;
-    const text = texts.get(id);
+    const text = texts.get(id) ?? current.get(id);
     if (text !== undefined) return {...record, version: 1, text, withdrawn_at: null};
     // Current in the copy and only replaced since, by a note that the copy does not have.
     const since = record.version === 1 && !gone.has(id) && replaced.has(id);
