@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { depends } from '../src/dependencies_cli.ts';
+import { getData } from '../src/mcp_brain.ts';
 import { TOOL_VERSIONS } from '../src/mcp_schema.ts';
 import { Store } from '../src/store.ts';
 
@@ -194,6 +195,28 @@ test('C2: a note withdrawn after it was kept waiting loses its text', {timeout: 
   w.revoke(waiting);
   const gone = await s.call('cortex_get', {record_id: waiting});
   assert.deepEqual([gone.status, gone.text], ['withdrawn', null]);
+});
+
+test('C2: cortex_get says of a corrected note that it was replaced, without its text', {timeout: 60_000}, async t => {
+  const {w, first} = scene(t);
+  const next = w.main(store => store.acceptProposal(scope, 'x-1', {operation: 'correct', record_id: first, expected_version: 1,
+    text: 'Invented corrected lantern run.', change_reason: 'invented', provenance: {source_ref: 'synthetic:next', observed_at: OBSERVED}},
+  () => {}).record_id);
+  const s = await connect(t, w);
+  const old = await s.call('cortex_get', {record_id: first});
+  assert.deepEqual([old.status, old.text, old.version], ['replaced', null, 2]);
+  assert.ok(old.withdrawn_at);
+  assert.equal((await s.call('cortex_get', {record_id: next})).status, 'current');
+});
+
+// `Store.note` looks twice: the note may leave between the look that reads its text and the one that says its status.
+test('C2: a note that left between the two looks of one call is given without its text', () => {
+  const read = {record_id: 'x', version: 1, text: 'Invented words.', withdrawn_at: null};
+  for (const status of ['withdrawn', 'replaced']) {
+    const data = getData({...read, status, at: OBSERVED});
+    assert.deepEqual([data.status, data.text, data.version, data.withdrawn_at], [status, null, 2, OBSERVED]);
+  }
+  assert.equal(getData({...read, status: 'condition_not_met'}).text, read.text);
 });
 
 test('C2: cortex_status counts the notes in force by the same rule as the reads', {timeout: 60_000}, async t => {
