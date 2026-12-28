@@ -417,8 +417,9 @@ test('C5: the note of a file moved into a folder that cannot be read stays', t =
   ws.remove('a.md');
   ws.write('d/a.md', LLAVE);
   ws.save();
-  closed(t, ws, 'd');
+  const open = closed(t, ws, 'd');
   untouched(ws, id, rests);
+  open();
 });
 
 test('C2: after a rename, the old name taken by another note does not take the history', t => {
@@ -540,4 +541,33 @@ test('C2: a section gone from its file is told as retired with nothing in its pl
   const plan = ws.preview();
   assert.match(plan, /Trozos a guardar: 0\. Trozos a retirar: 1\./);
   assert.match(plan, /huerto\.md: se retiran 1 trozos sin nada en su lugar/);
+});
+
+test('C1: a file with a secret is not cut again in a memory where nothing was ever withdrawn', t => {
+  const word = 'tulipan' + '-4417';
+  const ws = setup(t, {'casa.md': `# Casa\n\n## Luz\n\nEn el portal.\n\n## Wifi\n\nContraseña: ${word}\n`});
+  ws.save();
+  const again = ws.preview();
+  assert.equal(processed(again), 0, again);
+  assert.match(again, /casa\.md, línea 9/);
+  assert.match(again, /A medias: 1\./);
+  assert.doesNotMatch(again, /--confirm/);
+});
+
+test('C4: a note saved in parts stays when the spaces that made the cut are taken out', t => {
+  const line = 'El limonero se riega los lunes. ';
+  const spaced = (text: string) => text.replaceAll('. ', '.  ');
+  const long = line.repeat(124).trim();
+  const half = line.repeat(62).trim();
+  const huerto = `# Huerto\n\n## Riego\n\n${long}\n`;
+  const patio = `# Patio\n\n## Riego\n\n### Verano\n\n${half}\n\n### Invierno\n\n${half.slice(0, -100)}\n`;
+  const ws = setup(t, {'a.md': spaced(huerto), 'b.md': spaced(patio)});
+  ws.save();
+  const first = ws.records();
+  assert.equal(first.length, 4);
+  ws.write('a.md', huerto);
+  ws.write('b.md', patio);
+  assert.match(ws.preview(), /Trozos a guardar: 0\. Trozos a retirar: 0\./);
+  ws.save();
+  assert.deepEqual(ws.records(), first);
 });
