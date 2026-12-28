@@ -2,7 +2,7 @@
 // (docs/specs/SC-010-A1-folder-import.md). Invented notes, offline.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test, type TestContext } from 'node:test';
@@ -741,4 +741,26 @@ test('with more records than a backup holds, import still reads what was there a
   assert.match(out.split('\n')[0], /^AVISO: .*NO CABE en una copia de seguridad/);
   assert.match(out, /Trozos a guardar: 1\. Trozos a retirar: 1\./);
   assert.match(out, /quedará en 4102 de 4096 registros/);
+});
+
+// A query of its own would break with a change of the schema without anyone seeing it.
+test('import reads through the public reads: no node:sqlite and no table named', () => {
+  const source = readFileSync(new URL('../src/import.ts', import.meta.url), 'utf8');
+  assert.doesNotMatch(source, /node:sqlite|DatabaseSync|\.prepare\(/);
+  assert.doesNotMatch(source, /\b(FROM|JOIN|INTO|UPDATE)\s+\w+/);
+});
+
+test('notes that do not fit in one page of the read are all read', t => {
+  const ws = setup(t, {'a.md': 'La llave está en el tiesto azul.\n'});
+  ws.save();
+  const store = new Store(ws.database);
+  try {
+    runBatch(store, scope, parseBatch({schema_version: 1, retire: [], observe: Array.from({length: 200}, (_, i) =>
+      ({idempotency_key: `g${i}`, source_ref: `md:notas/g${i}.md`, observed_at: '2026-01-01T00:00:00Z',
+        text: `${i} ` + 'x'.repeat(60_000)}))}));
+  } finally {
+    store.close();
+  }
+  assert.match(ws.preview('--keep-missing'), /Notas sin cambios: 1\./);
+  assert.match(ws.preview(), /Desaparecidas: 200\b/);
 });
