@@ -240,6 +240,45 @@ test('C3: a claim is a condition, and falls when it is no longer a conclusion', 
   assert.deepEqual(w.one(form).conditions_not_met, [{condition_id: id, group: null, reason: 'condition_not_met'}]);
 });
 
+test('C3: a claim falls as a condition when its source is out of force, and explain does not list that source', async t => {
+  const w = world(t);
+  const [form, source, base] = [w.note(FORM), w.note('medida inventada'), w.note('base')];
+  const id = w.claim({support: [{record_id: source, group: 'g'}]});
+  await w.link(form, id);
+  await w.link(source, base);
+  assert.equal(inForce(w, form), true);
+  assert.deepEqual(w.revoke(base).rested_on_it.record_ids.toSorted(), [form, source].sort());
+  assert.equal(inForce(w, form), false);
+  const reads = w.store.reader(scope) as unknown as {explain: (input: Dict) => Dict; claims: (input: Dict) => Dict};
+  const said = reads.explain({claim_id: id});
+  assert.deepEqual([said.state, said.statement, said.support_groups, said.support], ['abstain', null, 0, []]);
+  assert.equal(reads.claims({record_id: source}).total, 0);
+});
+
+test('C3: while a claim waits to be recomputed it accredits nothing, and the reply counts what is left at the end', async t => {
+  let cut = true;
+  const w = world(t, {afterWithdrawalRecorded: () => { if (cut) throw new Error('cut'); }});
+  const [form, one, two, reason] = [w.note(FORM), w.note('medida uno'), w.note('medida dos'), w.note('motivo')];
+  const id = w.claim({support: [{record_id: one, group: 'a'}, {record_id: two, group: 'b'}]});
+  await w.link(form, id);
+  const input = {record_ids: [one], reason_record_id: reason, idempotency_key: 'w'};
+  assert.throws(() => w.run('withdraw', input), /cut/);
+  assert.equal(inForce(w, form), false);
+  cut = false;
+  assert.deepEqual(w.run('withdraw', input).rested_on_it.record_ids, []);
+  assert.equal(inForce(w, form), true);
+});
+
+test('C4: a corrected note keeps its alternatives as they were', async t => {
+  const w = world(t);
+  const [form, one, two] = [w.note(FORM), w.note('canal uno'), w.note('canal dos')];
+  await w.link(form, one, 'one');
+  await w.link(form, two, 'two');
+  const next = w.correct(form, 'El impreso R-8');
+  w.revoke(one);
+  assert.equal(inForce(w, next), true);
+});
+
 test('C3: links that go in a circle in the file accredit nothing', async t => {
   const w = world(t);
   const [a, b, c] = [w.note('a'), w.note('b'), w.note('c')];
