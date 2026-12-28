@@ -800,11 +800,10 @@ export class Store {
     if (this.options.skipWithdrawalCheck) return ledgers.skippedCheck(this.ledger, namespace);
     const found = (inside ? ledgers.within : ledgers.matching)(this.ledger, namespace, text);
     const named = new Set(despite);
-    const unnamed = found.filter(id => !named.has(id));
     // Not ended: its text is still here, or the note is not, as the one that such a batch wrote and withdrew.
     const known = this.db.prepare('SELECT 1 FROM records WHERE namespace=? AND id=?');
-    if (unnamed.length > 0) {
-      if (waits === undefined || unnamed.some(id => known.get(namespace, id) && !this.erasable(namespace, id))) {
+    if (found.some(id => !named.has(id))) {
+      if (waits === undefined || found.some(id => !named.has(id) && known.get(namespace, id) && !this.erasable(namespace, id))) {
         throw new WithdrawnBefore(found, beforeDetail(inside));
       }
       waits.push(...found);
@@ -851,7 +850,7 @@ export class Store {
   // SC-008 annex A6: a union that joined it with others may repeat its text, so it goes too, and so does what replaced it
   // later. The others that were joined wait for the end of the transaction, which may still withdraw them: `settleDerived`
   // brings them back. `asked`: someone asked for it, or for what leads to it; not so what goes only because a note was replaced.
-  private withdrawRecord(namespace: string, id: string, why: Leaving, asked: boolean) {
+  private withdrawRecord(namespace: string, id: string, why = leaving(), asked = true) {
     const {own, unions, back} = this.leavingWith(namespace, id, asked ? undefined : this.joinedWithSource(namespace, id));
     if (asked) for (const name of [...own, ...unions]) this.asked.add(name);
     for (const name of own) {
