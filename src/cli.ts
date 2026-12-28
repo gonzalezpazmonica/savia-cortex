@@ -3,10 +3,11 @@ import { warnBackup } from './backup_warning.ts';
 import { BatchError, parseBatch, runBatch } from './batch.ts';
 import { WithdrawnBefore } from './errors.ts';
 import { isExpired, loadIdentity } from './identity.ts';
-import { parseRead, ReadError } from './read_batch.ts';
+import { parseReadWithStart, ReadError } from './read_batch.ts';
 import { ProposalStore, refuseMainDatabase } from './proposal_store.ts';
 import { runProposals } from './proposals_cli.ts';
 import { fts5Problem } from './runtime.ts';
+import { readRequest } from './start.ts';
 import { checkInput, CortexError, MAX_BUNDLE_BYTES, Store } from './store.ts';
 
 const operations = ['observe', 'search', 'find', 'revoke', 'export', 'restore', 'batch', 'status'] as const;
@@ -49,6 +50,8 @@ async function main() {
   const args = process.argv.slice(2);
   // SC-008 acceptance has its own arguments and reads no standard input.
   if (args[0] === 'proposals') return runProposals(args.slice(1));
+  // SC-006 annex A5: `check` takes no standard input, and only this command loads it.
+  if (args[0] === 'check') return (await import('./check.ts')).checkCommand(args.slice(1));
   // SC-012: the phone page takes no scope file or database, and only this command loads it.
   if (args[0] === 'phone') return (await import('./phone.ts')).phoneCommand(args.slice(1));
   const [operation, configPath, databasePath, ...flags] = args;
@@ -68,7 +71,7 @@ async function main() {
   // SC-010: every shape and input limit of a batch is checked before the database is opened.
   const batch = command === 'batch' ? parseBatch(input) : undefined;
   // As a batch, `read` is checked before the database is opened.
-  if (command === 'read') parseRead(input);
+  if (command === 'read') parseReadWithStart(input);
   // A runtime without FTS5 is left for the store to report.
   if (fts5Problem() === undefined && command !== 'read') checkInput(scope, command, input);
   // SC-008: a restore invalidates the pending proposals of the namespace. The proposal store is
@@ -87,7 +90,7 @@ async function main() {
       let reply, done = false;
       try {
         reply = command === 'batch' ? runBatch(store, scope, batch!) :
-          command === 'read' ? store.reader(scope).batch(input) : store.execute(scope, command, input);
+          command === 'read' ? readRequest(store, scope, input) : store.execute(scope, command, input);
         done = true;
       } finally {
         // Also when the command is refused: an older database is said (SC-014 rule 8). A damaged ledger is

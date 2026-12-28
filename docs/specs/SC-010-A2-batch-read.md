@@ -18,4 +18,4 @@ The command line could not read a note or show what is kept. Each consumer worke
 - `total` and a filter by `source_ref` walk the whole namespace on each page. It has not been measured on a large database.
 - A request past a limit is refused whole; the caller splits it.
 - The general usage line of `cortex` does not name `read` yet: two existing tests pin that line. `cortex read` with wrong arguments shows its own.
-- No history: what a correction replaced cannot be read here.
+- The steps of this annex give no history. What a correction replaced is read with the step `history` of [annex A3](SC-010-A3-start-read.md).
