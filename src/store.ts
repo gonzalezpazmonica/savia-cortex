@@ -127,8 +127,8 @@ export type StoreOptions = {
   // Test seams of the SC-007 A1 slice. `afterWithdrawalRecorded` runs between the committed
   // withdrawal and its recomputation: a throw there is a deterministic interruption.
   afterWithdrawalRecorded?: () => void;
-  // Test seam (SC-013): `export-set` has its snapshot, has written a part, or is about to publish.
-  onSetStep?: (step: 'snapshot' | 'part' | 'publish') => void;
+  // Test seam (SC-013): `export-set` is taking its snapshot, has it, has written a part, or is about to publish.
+  onSetStep?: (step: 'taking' | 'snapshot' | 'part' | 'publish') => void;
   traversalBound?: number;
 };
 

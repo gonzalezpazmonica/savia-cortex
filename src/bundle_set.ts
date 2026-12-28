@@ -221,7 +221,8 @@ function openSnapshot(file: string, partial: string): DatabaseSync {
 }
 
 // The rows of the namespace go to the snapshot, without what is not to be given.
-function takeSnapshot(from: DatabaseSync, to: DatabaseSync, namespace: string, {hiddenByLedger, gone}: Hidden, withHistory: boolean): Source {
+function takeSnapshot(from: DatabaseSync, to: DatabaseSync, namespace: string, {hiddenByLedger, gone}: Hidden, withHistory: boolean,
+    onStep: Exporting['onStep']): Source {
   // What derives from a note that only the ledger knows as withdrawn is as hidden as if the database knew.
   const named = hiddenByLedger();
   const below = claims.descendants(from, namespace, [...named], Infinity)!;
@@ -253,6 +254,7 @@ function takeSnapshot(from: DatabaseSync, to: DatabaseSync, namespace: string, {
       const kept = (change[table]?.(row) ?? row) as Record<string, string | number | null>;
       insert.run(...all.map(column => kept[column]));
     }
+    if (table === SECTIONS[0].table) onStep?.('taking');
   }
   to.exec('COMMIT');
   return {db: to, namespace, hidden, withheld, withHistory, left: leaving(to, namespace, named, {hiddenByLedger: () => named, gone: () => away})};
@@ -331,7 +333,8 @@ function publish(partial: string, directory: string) {
 export type Exporting = {
   db: DatabaseSync; ledger: Ledger; path: string; namespace: string; hidden: Hidden;
   transaction: <T>(apply: () => T) => T;
-  onStep?: (step: 'snapshot' | 'part' | 'publish') => void;
+  // `taking`: some sections are in the snapshot and others are not yet.
+  onStep?: (step: 'taking' | 'snapshot' | 'part' | 'publish') => void;
 };
 
 // How long a copy waits to take its snapshot, and in turns of how much. A process that saves without rest lets go of the
@@ -369,7 +372,7 @@ export function exportSet({db, ledger, path, namespace, hidden, transaction, onS
       checkDestination(directory);
       completeLedger(db, ledger);
       snapshot = openSnapshot(file, partial);
-      return {source: takeSnapshot(db, snapshot, namespace, hidden, withHistory), watermark: currentWatermark(db, ledger, namespace)};
+      return {source: takeSnapshot(db, snapshot, namespace, hidden, withHistory, onStep), watermark: currentWatermark(db, ledger, namespace)};
     }), () => snapshot !== undefined);
     onStep?.('snapshot');
     const manifest: Manifest = {schema_version: FORMAT, kind: 'set', set_id, namespace, exported_at: new Date().toISOString(),

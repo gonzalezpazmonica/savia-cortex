@@ -119,7 +119,7 @@ test('C1: the manifest is written last and the destination appears at once, whol
   }});
   saved(store, 'a', 'una nota inventada');
   exported(store, set);
-  assert.deepEqual(seen, ['snapshot', 'part', 'publish']);
+  assert.deepEqual(seen, ['taking', 'snapshot', 'part', 'publish']);
   wellFormed(set);
 });
 
@@ -249,6 +249,23 @@ test('C3: all parts are of one instant, and another process writes while they ar
   assert.deepEqual(itemsOf(set, 'notes').map(note => [note.id, note.version, note.text]), [[id, 1, 'texto inventado temprano']]);
   assert.match(watermark, /^0:/);
   assert.equal((store.execute(scope, 'get', {record_id: id}) as {version: number}).version, 2);
+});
+
+test('C3: nothing can be written between one section and the next, and nothing has to wait once all are taken', t => {
+  const w = workspace(t);
+  saved(w.open(), 'a', 'una nota inventada');
+  // It asks for the write lock at each step and does not wait.
+  const db = new DatabaseSync(w.db);
+  t.after(() => db.close());
+  const seen: string[] = [];
+  const store = w.open(w.db, {onSetStep: step => {
+    try { db.exec('BEGIN IMMEDIATE'); db.exec('ROLLBACK'); seen.push(`${step}: free`); } catch (error) {
+      assert.equal((error as {errcode: number}).errcode, 5);
+      seen.push(`${step}: closed`);
+    }
+  }});
+  exported(store, join(w.dir, 'set'));
+  assert.deepEqual(seen, ['taking: closed', 'snapshot: free', 'part: free', 'publish: free']);
 });
 
 test('C3: a process that saves pairs without rest never fails, and no copy holds half of a pair', async t => {
