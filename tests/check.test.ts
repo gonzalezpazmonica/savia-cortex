@@ -381,8 +381,9 @@ test('C4: no other command runs the check', () => {
 });
 
 // COND C4: the times the guide gives are those of a run that can be repeated. No time is asserted on.
-type Timing = {median_ms: number; min_ms: number; max_ms: number};
-type Measure = {notes: number; bytes: number; repeat: number; check: Timing; repair: Timing};
+type Timing = {median_ms: number; min_ms: number; max_ms: number; cpu_median_ms: number};
+type Measure = {notes: number; bytes: number; repeat: number; check: Timing; repair: Timing;
+  cpus: number; load_before: number};
 
 test('C4: scripts/measure_check.ts times check and the repair on as many invented notes as asked', t => {
   const dir = mkdtempSync(join(tmpdir(), 'cortex-measure-'));
@@ -395,6 +396,7 @@ test('C4: scripts/measure_check.ts times check and the repair on as many invente
   assert.deepEqual([measured.notes, measured.bytes, measured.repeat], [20, 2048, 2]);
   for (const timing of [measured.check, measured.repair]) {
     assert.ok(timing.min_ms > 0 && timing.min_ms <= timing.median_ms && timing.median_ms <= timing.max_ms, run.stdout);
+    assert.ok(timing.cpu_median_ms > 0, run.stdout);
   }
   assert.deepEqual(readdirSync(dir), [], 'it leaves nothing behind');
   // What it cannot measure is refused, not measured as something else.
@@ -407,9 +409,14 @@ test('C4: the times of the guide are those of the recorded run with 4000 notes',
   const recorded = JSON.parse(/^\{"notes":4000,.*\}$/m.exec(guide)?.[0] ?? 'null') as Measure | null;
   assert.ok(recorded, 'the line that the run printed');
   assert.equal(recorded.repeat, 5);
+  // Times of a loaded machine are not read as those of an idle one.
+  assert.ok(guide.includes(`${recorded.cpus} processors`) &&
+    guide.includes(`load of ${Math.round(recorded.load_before)}`), 'the guide says how busy the machine was');
   const seconds = (ms: number) => (ms / 1000).toFixed(1);
   for (const [what, timing] of [['a check', recorded.check], ['a repair', recorded.repair]] as const) {
     const said = `${what} took ${seconds(timing.median_ms)} seconds (${seconds(timing.min_ms)} to ${seconds(timing.max_ms)})`;
     assert.ok(guide.includes(said), `the guide says: ${said}`);
+    const cpu = `${what.slice(2)} ${seconds(timing.cpu_median_ms)} seconds`;
+    assert.ok(guide.includes(cpu), `the guide says the processor time: ${cpu}`);
   }
 });

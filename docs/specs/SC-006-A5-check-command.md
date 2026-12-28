@@ -13,7 +13,7 @@ One invalid row leaves the whole namespace without a copy and the error does not
 ## What is lost, and limits
 
 - A new public surface and new codes to keep compatible.
-- A repair writes: it holds the write lock for seconds on a few thousand notes, and opening the database to write undoes an interrupted write.
+- A repair writes: it holds the write lock for seconds on a few thousand notes (over a minute with 4000 on a heavily loaded machine, see the guide), and opening the database to write undoes an interrupted write.
 - A long check holds back the commit of a writer, which waits up to 10 s.
 - A text changed by other means and still valid is not seen. The literal index is compared by the notes it lists, not by their words.
 - It repairs no note. A retired note that kept its text, a broken version or date can only be left behind by restoring an earlier export.

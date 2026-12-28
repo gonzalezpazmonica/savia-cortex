@@ -18,7 +18,23 @@ The exit status is 0 when it is sound and 1 when it is not, or when the check co
 - After a power cut or a full disk.
 - When a note you know you saved does not come up in `search` or `find`.
 
-No other command runs it. On 4000 invented notes a check took 1.5 to 2 seconds and a repair 4 to 6 seconds, on a busy machine.
+No other command runs it.
+
+## How long it takes
+
+Measured on 4000 invented notes of 2 KB (a database of 57 MB), five runs of each, on a machine of 12 processors with a load of 102 (many other processes at once). Median and range of the whole command: a check took 21.8 seconds (15.8 to 31.4), a repair took 66.6 seconds (56.6 to 71.9). Processor time, which depends much less on what else runs: check 3.2 seconds, repair 12.7 seconds. An idle machine should take less time on the clock; that was not measured.
+
+To measure it on yours, with invented notes under a directory of your choice:
+
+```sh
+node --disable-warning=ExperimentalWarning --experimental-strip-types scripts/measure_check.ts <workdir> --notes 4000 --repeat 5
+```
+
+The run behind the figures above printed:
+
+```json
+{"notes":4000,"bytes":2048,"repeat":5,"database_mb":57.2,"check":{"median_ms":21786,"min_ms":15800,"max_ms":31353,"cpu_median_ms":3205},"repair":{"median_ms":66599,"min_ms":56569,"max_ms":71937,"cpu_median_ms":12684},"node":"22.23.3","cpus":12,"load_before":102.2,"load_after":88}
+```
 
 ## Repairing the indexes
 
@@ -27,6 +43,8 @@ npm run cortex -- check <scope.json> <database> --repair-index
 ```
 
 It builds the two search indexes of the namespace again from the notes, then checks again. It does not touch notes, receipts or the withdrawal ledger: it compares them before and after, in the same transaction, and keeps the rebuild only if they are the same. On an old database that lacks the tables of claims, it first creates them empty, as any command that writes does. It never deletes a note. Problems it cannot repair stay in the list, and on a damaged file it writes nothing.
+
+A repair holds the write lock while it runs. Another write waits 10 seconds and then fails as busy, so run it when nothing else is saving.
 
 ## Codes
 
