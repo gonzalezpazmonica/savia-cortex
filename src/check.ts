@@ -91,7 +91,9 @@ function fault(namespace: string, row: Row): Code | undefined {
 function noteProblems(db: DatabaseSync, namespace: string, named: Set<string>): {notes: number; problems: Problem[]} {
   const rule = claims.hiddenRow(db, named);
   // The rowid orders the notes and is not read: one past the safe integers of JavaScript would stop the read.
-  const rows = db.prepare(`SELECT id, version, source_ref, observed_at, recorded_at, text, withdrawn_at,
+  // A version other than 1 or 2 is read as 0, which is as impossible: it may be past those integers too.
+  const rows = db.prepare(`SELECT id, CASE WHEN version IN (1, 2) THEN version ELSE 0 END AS version,
+    source_ref, observed_at, recorded_at, text, withdrawn_at,
     ${rule.sql} AS hidden FROM records WHERE namespace=? ORDER BY rowid`);
   const problems: Problem[] = [];
   let notes = 0;
