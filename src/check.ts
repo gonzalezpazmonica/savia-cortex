@@ -52,7 +52,12 @@ const ACTIONS = {
 export type Code = keyof typeof ACTIONS;
 export type Problem = {code: Code; record_id: string | null; action: string};
 
-const problem = (code: Code, record_id: string | null = null): Problem => ({code, record_id, action: ACTIONS[code]});
+const problem = (code: Code, record_id: string | null = null, action: string = ACTIONS[code]): Problem =>
+  ({code, record_id, action});
+
+// A note marked retired that kept version 1 is left out of the copy as any retired note: the copy is not refused.
+const RETIRED_UNDER_VERSION_1 = 'Cortex does not repair a note and has not deleted it. It is retired and is not ' +
+  'served, and the copy (export) does not carry its text, but the text is still in the file. ' + RECOVERY;
 
 // An identifier is repeated only if it is one Cortex would take.
 function identifier(value: unknown): string | null {
@@ -63,9 +68,12 @@ const passes = (check: () => unknown) => { try { check(); return true; } catch {
 
 type Row = RecordRow & {hidden: number; key: number | bigint};
 
-// The first rule of the copy (export, restore) that a note breaks, or nothing.
+// What is wrong with a note: a text left under a withdrawal, else the first rule of the copy (export, restore)
+// that it breaks.
 function fault(namespace: string, row: Row): Code | undefined {
   const {key: _key, ...stored} = row;
+  // Asked of the row as stored: `redact` shows a hidden note of version 1 as one that no longer holds its text.
+  if (stored.version === 1 && stored.withdrawn_at !== null && stored.text !== null) return 'RETIRED_NOTE_WITH_TEXT';
   const record = redact(stored, true);
   if (record.version !== 1 && record.version !== 2) return 'NOTE_VERSION_IMPOSSIBLE';
   const dates = [record.observed_at, record.recorded_at, ...(record.withdrawn_at === null ? [] : [record.withdrawn_at])];
@@ -86,7 +94,9 @@ function noteProblems(db: DatabaseSync, namespace: string, named: Set<string>): 
   for (const row of rows.iterate(...rule.bind(namespace), namespace) as Iterable<Row>) {
     notes++;
     const code = fault(namespace, row);
-    if (code) problems.push(problem(code, identifier(row.id)));
+    if (!code) continue;
+    const kept = code === 'RETIRED_NOTE_WITH_TEXT' && row.version === 1;
+    problems.push(problem(code, identifier(row.id), kept ? RETIRED_UNDER_VERSION_1 : undefined));
   }
   return {notes, problems};
 }
