@@ -772,3 +772,79 @@ test('C4: a note with the same sections in another order is not a repetition of 
     assert.match(ws.preview(), /No hay nada que guardar/);
   }
 });
+
+// ", parte N de M" at the end of a title is part of it when the person wrote it, not the label of a split.
+const novel = (number: string, body = 'El faro se apaga al amanecer.') => `# Novela${number}\n\n${body}\n`;
+
+test('C2: a part number that the person wrote in a title, and then changed, is saved', t => {
+  for (const [before, after] of [[', parte 1 de 3', ', parte 1 de 4'], [', parte 1 de 3', ', parte 2 de 3'],
+    [', parte 1 de 3', ''], ['', ', parte 1 de 3']]) {
+    const ws = savedAnew(t, novel(before), novel(after));
+    assert.equal(ws.records().at(-1)!.text.split('\n')[0], `# Novela${after}`);
+  }
+});
+
+test('C4: two notes whose titles differ only in a part number the person wrote are both stored', t => {
+  const a = novel(', parte 1 de 2'), b = novel(', parte 2 de 2');
+  for (const together of [true, false]) {
+    const ws = setup(t, {'a.md': a, ...(together && {'b.md': b})});
+    if (!together) { ws.save(); ws.write('b.md', b); }
+    const plan = ws.preview();
+    assert.match(plan, together ? /Trozos a guardar: 2\./ : /Trozos a guardar: 1\./, plan);
+    assert.doesNotMatch(plan, /Repetidos/);
+    ws.save();
+    assert.equal(ws.records().length, 2, String(together));
+    assert.match(ws.preview(), /No hay nada que guardar/);
+  }
+});
+
+test('C4: a title with a part number the person wrote stays through a change of spacing', t => {
+  const ws = setup(t, {'a.md': novel(', parte 1 de 3')});
+  ws.save();
+  ws.write('a.md', novel(', parte 1 de 3', 'El  faro se apaga\nal amanecer.'));
+  assert.match(ws.preview(), NOTHING);
+});
+
+test('C4: spaces move nothing when a long section is cut inside a block of code with lines that look like headings', t => {
+  const prose = 'La copia se hace cada noche en el disco de la sala. '.repeat(48).trim();
+  const code = Array.from({length: 30}, (_, i) => `# instalar el paquete ${i}\nsudo apt-get install paquete-de-ejemplo-numero-${i} --yes\n`);
+  const note = (text: string) => `# Equipo\n\n## Copias\n\n${text}\n\n\`\`\`sh\n${code.join('\n')}\`\`\`\n`;
+  const ws = setup(t, {'a.md': note(prose)});
+  ws.save();
+  const first = ws.records();
+  assert.equal(first.length, 2);
+  // The cut falls inside the block.
+  assert.equal(ws.note('parte 2 de 2').text.split('```').length, 2);
+  for (const text of [prose.replaceAll('. ', '.  '), prose.replaceAll('. ', '.\n')]) {
+    ws.write('a.md', note(text));
+    const plan = ws.preview();
+    assert.match(plan, NOTHING, plan);
+  }
+  ws.save();
+  assert.deepEqual(ws.records(), first);
+});
+
+// Two sections that fit whole in one note, or not, by the spaces between their sentences.
+const sentences = (word: string) => `La ${word} se revisa cada semana. `.repeat(58).trim();
+function cutOrWhole(t: TestContext, head: string) {
+  const note = (gap: string) => `${head}## A\n\n${sentences('bomba').replaceAll('. ', gap)}\n\n## B\n\n` +
+    `${sentences('llave').replaceAll('. ', gap)}\n`;
+  for (const [before, after] of [['. ', '.   '], ['.   ', '. ']]) {
+    const ws = setup(t, {'a.md': note(before)});
+    ws.save();
+    const first = ws.records();
+    ws.write('a.md', note(after));
+    const plan = ws.preview();
+    assert.match(plan, NOTHING, plan);
+    assert.equal(first.length === 1, before === '. ', 'the spaces decide the cut');
+  }
+}
+
+test('C4: spaces move nothing when the front matter of a note has a comment that looks like a heading', t => {
+  cutOrWhole(t, '---\ntitle: Casa\n# borrador\n---\n\n');
+  cutOrWhole(t, '---\n# borrador\n---\n\n');
+});
+
+test('C4: spaces move nothing when a line is too long to be a heading', t => {
+  cutOrWhole(t, `# ${'muy largo '.repeat(21)}\n\n`);
+});
