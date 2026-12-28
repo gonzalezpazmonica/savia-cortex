@@ -214,6 +214,25 @@ for (const column of ['observed_at', 'recorded_at', 'withdrawn_at']) {
   });
 }
 
+// A rowid past what a number of JavaScript holds, which the copy takes.
+const HUGE = 'UPDATE records SET rowid=9223372036854775807 WHERE id=?';
+
+test('C2: a note with an enormous rowid is checked and its index entries are built again', t => {
+  const w = workspace(t);
+  damage(w, HUGE, w.b);
+  assert.equal(cortex(w, 'export', [], {}).status, 0);
+  has(check(w), 'LITERAL_INDEX_ENTRY_MISSING', w.b);
+  assert.deepEqual(check(w, '--repair-index'), {healthy: true, notes: 4, problem_count: 0, problems: [],
+    repair: {done: true, notes_receipts_and_ledger_unchanged: true}});
+});
+
+test('C2: a broken note with an enormous rowid is named', t => {
+  const w = workspace(t);
+  damage(w, HUGE, w.b);
+  damage(w, 'UPDATE records SET version=7 WHERE id=?', w.b);
+  has(check(w), 'NOTE_VERSION_IMPOSSIBLE', w.b);
+});
+
 test('C1: an identifier that is not one is not repeated', t => {
   const w = workspace(t);
   damage(w, 'UPDATE records SET id=?, version=7 WHERE id=?', `${MARKER} ${'x'.repeat(200)}`, w.b);
