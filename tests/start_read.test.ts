@@ -36,7 +36,8 @@ function using(w: Workspace, apply: (store: Store) => void) {
 }
 function correct(store: Store, key: string, id: string, text: string): string {
   const done = store.acceptProposal(scope, key, {operation: 'correct', record_id: id, expected_version: 1,
-    change_reason: 'synthetic', text, source_ref: 'fixture:' + key, observed_at: '2026-01-02T00:00:00Z'}, () => {});
+    change_reason: 'synthetic', text,
+    provenance: {source_ref: 'fixture:' + key, observed_at: '2026-01-02T00:00:00Z'}}, () => {});
   return (done as {record_id: string}).record_id;
 }
 const texts = (step: Start) => step.notes.map(note => note.text);

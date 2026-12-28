@@ -1,5 +1,6 @@
-// SC-010 annex A2: what a request of `cortex read` may be, the cursor of its `list` step and the size of its
-// reply. It reads nothing: the steps are answered in src/reads.ts.
+// SC-010 annexes A2 and A3: what a request of `cortex read` may be, the cursor of its `list` step and the size of its
+// reply. It reads nothing: the steps are answered in src/reads.ts, and those of `start`
+// and `history` in src/start.ts.
 // Contract: docs/contracts/read-v1.md.
 import { CortexError } from './errors.ts';
 import { bounded, type Dict, integer, type LabelFilter, labelsFrom, object, sha } from './schema.ts';
@@ -12,8 +13,12 @@ export const MAX_READ_ROWS = 2000;
 export const MAX_PAGE_ROWS = 500;
 export const MAX_HITS = 50;
 export const MAX_OUTPUT_BYTES = 8 * 1024 * 1024;
+// The notes of one `start` step, and the least it may be asked for: room for the fields of one note and some text.
+export const MIN_START_BYTES = 2048;
+export const MAX_START_BYTES = 4 * 1024 * 1024;
+export const MAX_START_KINDS = 16;
 
-type Limit = 'steps' | 'record_ids' | 'rows' | 'page_rows' | 'hits' | 'output_bytes';
+type Limit = 'steps' | 'record_ids' | 'rows' | 'page_rows' | 'hits' | 'output_bytes' | 'start_bytes';
 
 // What a failure adds to its code: the position of a step and, for a limit, its name and value. No caller data.
 export class ReadError extends CortexError {
@@ -31,12 +36,31 @@ export type ReadStep =
   {op: 'search' | 'find'; query: string; limit: number; text: boolean} & LabelFilter |
   {op: 'list'; limit: number; text: boolean; source_ref?: string; cursor?: string} & LabelFilter;
 
+export type StartStep =
+  {op: 'start'; project: string; kinds: string[]; max_bytes: number; all: boolean; cursor?: string} |
+  {op: 'history'; record_id: string};
+
 const KEYS = {
   get: ['op', 'record_ids'],
   search: ['op', 'query', 'limit', 'text', 'kind', 'project'],
   find: ['op', 'query', 'limit', 'text', 'kind', 'project'],
   list: ['op', 'limit', 'text', 'source_ref', 'kind', 'project', 'cursor'],
+  start: ['op', 'project', 'kinds', 'max_bytes', 'all', 'cursor'],
+  history: ['op', 'record_id'],
 };
+
+// `start` and `history` have no rows of their own: the bytes bound them.
+function parseStartStep(value: unknown, index: number, op: 'start' | 'history'): StartStep {
+  const data = closed(value, KEYS[op]);
+  if (op === 'history') return {op, record_id: bounded(data.record_id, 128)};
+  const {kinds, all = false, cursor} = data;
+  if (!Array.isArray(kinds) || kinds.length === 0 || kinds.length > MAX_START_KINDS || new Set(kinds).size !== kinds.length ||
+      typeof all !== 'boolean' || (cursor !== undefined && !all)) throw new CortexError('INVALID_INPUT');
+  const max_bytes = integer(data.max_bytes, MIN_START_BYTES, Number.MAX_SAFE_INTEGER);
+  if (max_bytes > MAX_START_BYTES) throw over(index, 'start_bytes', MAX_START_BYTES);
+  return {op, project: bounded(data.project, 128), kinds: kinds.map(kind => bounded(kind, 128)), max_bytes, all,
+    ...(cursor !== undefined && {cursor: bounded(cursor, 1024)})};
+}
 
 function closed(value: unknown, keys: string[]): Dict {
   const data = object(value);
@@ -78,6 +102,15 @@ function parseStep(value: unknown, index: number): ReadStep {
 
 // Every shape and every limit but the bytes of the reply, before anything is read.
 export function parseRead(input: unknown): ReadStep[] {
+  return parse(input, false) as ReadStep[];
+}
+
+// The same for a request that may also have `start` and `history` steps (src/start.ts).
+export function parseReadWithStart(input: unknown): Array<ReadStep | StartStep> {
+  return parse(input, true);
+}
+
+function parse(input: unknown, more: boolean): Array<ReadStep | StartStep> {
   const data = closed(input, ['schema_version', 'steps']);
   const {steps} = data;
   if (data.schema_version !== 1 || !Array.isArray(steps) || steps.length === 0) throw new CortexError('INVALID_INPUT');
@@ -85,6 +118,8 @@ export function parseRead(input: unknown): ReadStep[] {
   let asked = 0;
   let rows = 0;
   return steps.map((value, index) => atStep(index, () => {
+    const op = object(value).op;
+    if (more && (op === 'start' || op === 'history')) return parseStartStep(value, index, op);
     const step = parseStep(value, index);
     const count = step.op === 'get' ? step.record_ids.length : step.limit;
     if (step.op === 'get') asked += count;
