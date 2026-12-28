@@ -36,4 +36,6 @@ The format is in [backup-set-v5](../contracts/backup-set-v5.md).
 
 One run, 100,000 synthetic notes of 1 KiB with 1,000 withdrawn, Node 22.23.2, 12 cores with a load of 66, so times are pessimistic: 26 parts and 123 MiB from a database of 593 MiB. `export-set` took 32.7 s (8.7 s of CPU) and `check-set` 12.3 s, each with a peak of 290 MiB. Another process saved 405 notes meanwhile without a failure; its longest wait was 2.9 s.
 
+`restore-set` of a set made the same way (26 parts, 100,045 notes, no claims), one run with a load of 116: 587 s, of which 101 s were of CPU and nearly all the rest waiting for a free core. Peak memory 276 MiB, against 260 MiB with a quarter of those notes in 7 parts. The notes that came back have the digest of those of the set. The 10 minutes of SC-013 are met there with no room to spare: a computer slower than that, or with more notes, needs longer.
+
 Tests: `tests/backup_set_export.test.ts` and `tests/backup_set_restore.test.ts`.
