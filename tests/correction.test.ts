@@ -491,3 +491,43 @@ test('C2: a copy of the new text that derives from the corrected note is not ann
   assert.notEqual(applied, copy);
   assert.deepEqual(live(f), [NEW]);
 });
+
+// The reason of a correction is the words of who proposes it, and may quote a text that is withdrawn. `quoted` prepares
+// the fixture, corrects the note and returns the correction and what its reason quotes.
+const QUOTED = 'la amapola inventada se planta en marzo';
+const quoting = `antes ponía «${QUOTED.toUpperCase()}», y no`;
+for (const [label, quoted] of [
+  ['of a note already withdrawn', (f: ReturnType<typeof proposalsFixture>, old: string) => {
+    const gone = f.seed('gone', QUOTED);
+    f.main(store => store.execute(scope, 'revoke',
+      {record_id: gone, expected_version: 1, reason: 'sintético', idempotency_key: 'r'}));
+    reply(accept(f, f.propose('correct', correction(old, NEW, 'c', quoting))));
+  }],
+  ['of a derived note that the same correction withdraws', (f: ReturnType<typeof proposalsFixture>, old: string) => {
+    const derived = f.seed('derived', QUOTED);
+    f.main(store => store.execute(scope, 'claim_add', {idempotency_key: 'claim', statement: 'riego del invernadero',
+      support: [{record_id: old, group: 'g'}, {record_id: derived, derived_from: old}]}));
+    reply(accept(f, f.propose('correct', correction(old, NEW, 'c', quoting))));
+    assert.equal((f.main(store => store.execute(scope, 'get', {record_id: derived})) as Json).text, null);
+  }],
+] as const) {
+  test(`C3: proposals history does not give the text ${label}, quoted in a reason`, t => {
+    const f = proposalsFixture(t);
+    const old = f.seed('old', OLD);
+    quoted(f, old);
+    const said = () => ['', old].flatMap(id => [[], ['--json'], ...(id ? [['--with-text'], ['--with-text', '--json']] : [])]
+      .map(more => {
+        const run = f.cli('history', [...(id ? [id] : []), ...more]);
+        assert.equal(run.status, 0, run.stderr);
+        return run.stdout + run.stderr;
+      })).join('\n');
+    assert.match(said(), new RegExp(old));
+    assert.doesNotMatch(said(), /amapola/i);
+    // A reason kept by a version of before, which wrote the words beside the link.
+    const db = new DatabaseSync(f.database);
+    db.prepare('UPDATE supersessions SET reason=? WHERE old_id=?').run(quoting, old);
+    db.exec("DELETE FROM cortex_meta WHERE key='reasons_checked'");
+    db.close();
+    assert.doesNotMatch(said(), /amapola/i);
+  });
+}
