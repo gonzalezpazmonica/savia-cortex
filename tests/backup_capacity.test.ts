@@ -273,7 +273,8 @@ test('CLI: proposals accept warns on stderr when the saved note reaches the warn
   const f = proposalsFixture(t);
   f.main(store => fill(store, 3275));
   const decide = (key: string, extra: string[] = []) => {
-    const receipt = f.propose('observe', observeInput(key));
+    // A text of its own each time: the same one twice creates no second note (SC-008 annex A2).
+    const receipt = f.propose('observe', observeInput(key, `nota ${key}`));
     const result = f.cli('accept', [receipt.proposal_id, '--hash', receipt.payload_hash, ...extra]);
     assert.equal(result.status, 0, result.stderr);
     return result;
