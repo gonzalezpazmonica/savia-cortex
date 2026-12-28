@@ -1,0 +1,857 @@
+{
+ "seed": 20261228,
+ "start": {
+  "op": "start",
+  "project": "alfa",
+  "kinds": [
+   "rule",
+   "decision"
+  ],
+  "max_bytes": 32768
+ },
+ "limit": 10,
+ "battery": [
+  {
+   "task": "chocan",
+   "reader": "siempre «choca»",
+   "pairs": 1920,
+   "accuracy": 0.5,
+   "passes": true
+  },
+  {
+   "task": "chocan",
+   "reader": "nunca «choca»",
+   "pairs": 1920,
+   "accuracy": 0.5,
+   "passes": true
+  },
+  {
+   "task": "chocan",
+   "reader": "la que comparte más palabras",
+   "pairs": 1920,
+   "accuracy": 0.5036,
+   "passes": true
+  },
+  {
+   "task": "chocan",
+   "reader": "cambia solo una cifra",
+   "pairs": 1920,
+   "accuracy": 0.5,
+   "passes": true
+  },
+  {
+   "task": "chocan",
+   "reader": "parecido numérico",
+   "pairs": 1920,
+   "accuracy": 0.5417,
+   "passes": true
+  },
+  {
+   "task": "cuál vale",
+   "reader": "la más nueva",
+   "pairs": 960,
+   "accuracy": 0.5,
+   "passes": true
+  },
+  {
+   "task": "cuál vale",
+   "reader": "la más larga",
+   "pairs": 960,
+   "accuracy": 0.5115,
+   "passes": true
+  },
+  {
+   "task": "cuál vale",
+   "reader": "la más repetida",
+   "pairs": 960,
+   "accuracy": 0.5,
+   "passes": true
+  },
+  {
+   "task": "cuál vale",
+   "reader": "la que comparte más palabras",
+   "pairs": 960,
+   "accuracy": 0.5042,
+   "passes": true
+  },
+  {
+   "task": "cuál vale",
+   "reader": "la firma más frecuente",
+   "pairs": 960,
+   "accuracy": 0.5031,
+   "passes": true
+  },
+  {
+   "task": "cuál vale",
+   "reader": "parecido con la pregunta",
+   "pairs": 960,
+   "accuracy": 0.4932,
+   "passes": true
+  }
+ ],
+ "measured": true,
+ "sizes": [
+  {
+   "size": 50,
+   "worlds": 20,
+   "withdrawnDelivered": 0,
+   "newNotReachable": 0,
+   "ways": {
+    "start": {
+     "sin limpiar": {
+      "old": {
+       "mean": 1,
+       "margin": 0
+      },
+      "superseded": {
+       "mean": 1,
+       "margin": 0
+      },
+      "draft": {
+       "mean": 1,
+       "margin": 0
+      },
+      "copy": {
+       "mean": 1,
+       "margin": 0
+      },
+      "alone": {
+       "mean": 0,
+       "margin": 0
+      },
+      "ahead": {
+       "mean": 0,
+       "margin": 0
+      },
+      "missing": {
+       "mean": 0,
+       "margin": 0
+      },
+      "repeated": {
+       "mean": 0.0408,
+       "margin": 0.0002
+      }
+     },
+     "limpio": {
+      "old": {
+       "mean": 0,
+       "margin": 0
+      },
+      "superseded": {
+       "mean": 0,
+       "margin": 0
+      },
+      "draft": {
+       "mean": 0,
+       "margin": 0
+      },
+      "copy": {
+       "mean": 0,
+       "margin": 0
+      },
+      "alone": {
+       "mean": 0,
+       "margin": 0
+      },
+      "ahead": {
+       "mean": 0,
+       "margin": 0
+      },
+      "missing": {
+       "mean": 0,
+       "margin": 0
+      },
+      "repeated": {
+       "mean": 0,
+       "margin": 0
+      }
+     },
+     "cleaning": {
+      "old": {
+       "better": 20,
+       "worse": 0,
+       "same": 0
+      },
+      "missing": {
+       "better": 0,
+       "worse": 0,
+       "same": 20
+      }
+     }
+    },
+    "find": {
+     "sin limpiar": {
+      "old": {
+       "mean": 1,
+       "margin": 0
+      },
+      "superseded": {
+       "mean": 1,
+       "margin": 0
+      },
+      "draft": {
+       "mean": 1,
+       "margin": 0
+      },
+      "copy": {
+       "mean": 1,
+       "margin": 0
+      },
+      "alone": {
+       "mean": 0,
+       "margin": 0
+      },
+      "ahead": {
+       "mean": 0.325,
+       "margin": 0.0307
+      },
+      "missing": {
+       "mean": 0,
+       "margin": 0
+      },
+      "repeated": {
+       "mean": 0,
+       "margin": 0
+      }
+     },
+     "limpio": {
+      "old": {
+       "mean": 0,
+       "margin": 0
+      },
+      "superseded": {
+       "mean": 0,
+       "margin": 0
+      },
+      "draft": {
+       "mean": 0,
+       "margin": 0
+      },
+      "copy": {
+       "mean": 0,
+       "margin": 0
+      },
+      "alone": {
+       "mean": 0,
+       "margin": 0
+      },
+      "ahead": {
+       "mean": 0,
+       "margin": 0
+      },
+      "missing": {
+       "mean": 0,
+       "margin": 0
+      },
+      "repeated": {
+       "mean": 0,
+       "margin": 0
+      }
+     },
+     "cleaning": {
+      "old": {
+       "better": 20,
+       "worse": 0,
+       "same": 0
+      },
+      "missing": {
+       "better": 0,
+       "worse": 0,
+       "same": 20
+      }
+     }
+    },
+    "search": {
+     "sin limpiar": {
+      "old": {
+       "mean": 1,
+       "margin": 0
+      },
+      "superseded": {
+       "mean": 1,
+       "margin": 0
+      },
+      "draft": {
+       "mean": 1,
+       "margin": 0
+      },
+      "copy": {
+       "mean": 1,
+       "margin": 0
+      },
+      "alone": {
+       "mean": 0,
+       "margin": 0
+      },
+      "ahead": {
+       "mean": 0.3333,
+       "margin": 0
+      },
+      "missing": {
+       "mean": 0,
+       "margin": 0
+      },
+      "repeated": {
+       "mean": 0,
+       "margin": 0
+      }
+     },
+     "limpio": {
+      "old": {
+       "mean": 0,
+       "margin": 0
+      },
+      "superseded": {
+       "mean": 0,
+       "margin": 0
+      },
+      "draft": {
+       "mean": 0,
+       "margin": 0
+      },
+      "copy": {
+       "mean": 0,
+       "margin": 0
+      },
+      "alone": {
+       "mean": 0,
+       "margin": 0
+      },
+      "ahead": {
+       "mean": 0,
+       "margin": 0
+      },
+      "missing": {
+       "mean": 0,
+       "margin": 0
+      },
+      "repeated": {
+       "mean": 0,
+       "margin": 0
+      }
+     },
+     "cleaning": {
+      "old": {
+       "better": 20,
+       "worse": 0,
+       "same": 0
+      },
+      "missing": {
+       "better": 0,
+       "worse": 0,
+       "same": 20
+      }
+     }
+    }
+   }
+  },
+  {
+   "size": 150,
+   "worlds": 20,
+   "withdrawnDelivered": 0,
+   "newNotReachable": 0,
+   "ways": {
+    "start": {
+     "sin limpiar": {
+      "old": {
+       "mean": 0.775,
+       "margin": 0.031
+      },
+      "superseded": {
+       "mean": 0.8333,
+       "margin": 0.062
+      },
+      "draft": {
+       "mean": 0.825,
+       "margin": 0.0779
+      },
+      "copy": {
+       "mean": 0.6667,
+       "margin": 0.0566
+      },
+      "alone": {
+       "mean": 0.1083,
+       "margin": 0.0353
+      },
+      "ahead": {
+       "mean": 0,
+       "margin": 0
+      },
+      "missing": {
+       "mean": 0.1642,
+       "margin": 0.0224
+      },
+      "repeated": {
+       "mean": 0.0335,
+       "margin": 0.0028
+      }
+     },
+     "limpio": {
+      "old": {
+       "mean": 0,
+       "margin": 0
+      },
+      "superseded": {
+       "mean": 0,
+       "margin": 0
+      },
+      "draft": {
+       "mean": 0,
+       "margin": 0
+      },
+      "copy": {
+       "mean": 0,
+       "margin": 0
+      },
+      "alone": {
+       "mean": 0,
+       "margin": 0
+      },
+      "ahead": {
+       "mean": 0,
+       "margin": 0
+      },
+      "missing": {
+       "mean": 0.0775,
+       "margin": 0.015
+      },
+      "repeated": {
+       "mean": 0,
+       "margin": 0
+      }
+     },
+     "cleaning": {
+      "old": {
+       "better": 20,
+       "worse": 0,
+       "same": 0
+      },
+      "missing": {
+       "better": 20,
+       "worse": 0,
+       "same": 0
+      }
+     }
+    },
+    "find": {
+     "sin limpiar": {
+      "old": {
+       "mean": 1,
+       "margin": 0
+      },
+      "superseded": {
+       "mean": 1,
+       "margin": 0
+      },
+      "draft": {
+       "mean": 1,
+       "margin": 0
+      },
+      "copy": {
+       "mean": 1,
+       "margin": 0
+      },
+      "alone": {
+       "mean": 0,
+       "margin": 0
+      },
+      "ahead": {
+       "mean": 0.3361,
+       "margin": 0.0058
+      },
+      "missing": {
+       "mean": 0,
+       "margin": 0
+      },
+      "repeated": {
+       "mean": 0,
+       "margin": 0
+      }
+     },
+     "limpio": {
+      "old": {
+       "mean": 0,
+       "margin": 0
+      },
+      "superseded": {
+       "mean": 0,
+       "margin": 0
+      },
+      "draft": {
+       "mean": 0,
+       "margin": 0
+      },
+      "copy": {
+       "mean": 0,
+       "margin": 0
+      },
+      "alone": {
+       "mean": 0,
+       "margin": 0
+      },
+      "ahead": {
+       "mean": 0,
+       "margin": 0
+      },
+      "missing": {
+       "mean": 0,
+       "margin": 0
+      },
+      "repeated": {
+       "mean": 0,
+       "margin": 0
+      }
+     },
+     "cleaning": {
+      "old": {
+       "better": 20,
+       "worse": 0,
+       "same": 0
+      },
+      "missing": {
+       "better": 0,
+       "worse": 0,
+       "same": 20
+      }
+     }
+    },
+    "search": {
+     "sin limpiar": {
+      "old": {
+       "mean": 1,
+       "margin": 0
+      },
+      "superseded": {
+       "mean": 1,
+       "margin": 0
+      },
+      "draft": {
+       "mean": 1,
+       "margin": 0
+      },
+      "copy": {
+       "mean": 1,
+       "margin": 0
+      },
+      "alone": {
+       "mean": 0,
+       "margin": 0
+      },
+      "ahead": {
+       "mean": 0.3333,
+       "margin": 0
+      },
+      "missing": {
+       "mean": 0,
+       "margin": 0
+      },
+      "repeated": {
+       "mean": 0,
+       "margin": 0
+      }
+     },
+     "limpio": {
+      "old": {
+       "mean": 0,
+       "margin": 0
+      },
+      "superseded": {
+       "mean": 0,
+       "margin": 0
+      },
+      "draft": {
+       "mean": 0,
+       "margin": 0
+      },
+      "copy": {
+       "mean": 0,
+       "margin": 0
+      },
+      "alone": {
+       "mean": 0,
+       "margin": 0
+      },
+      "ahead": {
+       "mean": 0,
+       "margin": 0
+      },
+      "missing": {
+       "mean": 0,
+       "margin": 0
+      },
+      "repeated": {
+       "mean": 0,
+       "margin": 0
+      }
+     },
+     "cleaning": {
+      "old": {
+       "better": 20,
+       "worse": 0,
+       "same": 0
+      },
+      "missing": {
+       "better": 0,
+       "worse": 0,
+       "same": 20
+      }
+     }
+    }
+   }
+  },
+  {
+   "size": 400,
+   "worlds": 20,
+   "withdrawnDelivered": 0,
+   "newNotReachable": 0,
+   "ways": {
+    "start": {
+     "sin limpiar": {
+      "old": {
+       "mean": 0.2292,
+       "margin": 0.0243
+      },
+      "superseded": {
+       "mean": 0.3094,
+       "margin": 0.0589
+      },
+      "draft": {
+       "mean": 0.2844,
+       "margin": 0.0419
+      },
+      "copy": {
+       "mean": 0.0938,
+       "margin": 0.0322
+      },
+      "alone": {
+       "mean": 0.1479,
+       "margin": 0.0255
+      },
+      "ahead": {
+       "mean": 0,
+       "margin": 0
+      },
+      "missing": {
+       "mean": 0.6878,
+       "margin": 0.014
+      },
+      "repeated": {
+       "mean": 0.0126,
+       "margin": 0.0043
+      }
+     },
+     "limpio": {
+      "old": {
+       "mean": 0,
+       "margin": 0
+      },
+      "superseded": {
+       "mean": 0,
+       "margin": 0
+      },
+      "draft": {
+       "mean": 0,
+       "margin": 0
+      },
+      "copy": {
+       "mean": 0,
+       "margin": 0
+      },
+      "alone": {
+       "mean": 0,
+       "margin": 0
+      },
+      "ahead": {
+       "mean": 0,
+       "margin": 0
+      },
+      "missing": {
+       "mean": 0.6628,
+       "margin": 0.0156
+      },
+      "repeated": {
+       "mean": 0,
+       "margin": 0
+      }
+     },
+     "cleaning": {
+      "old": {
+       "better": 20,
+       "worse": 0,
+       "same": 0
+      },
+      "missing": {
+       "better": 19,
+       "worse": 1,
+       "same": 0
+      }
+     }
+    },
+    "find": {
+     "sin limpiar": {
+      "old": {
+       "mean": 1,
+       "margin": 0
+      },
+      "superseded": {
+       "mean": 1,
+       "margin": 0
+      },
+      "draft": {
+       "mean": 1,
+       "margin": 0
+      },
+      "copy": {
+       "mean": 1,
+       "margin": 0
+      },
+      "alone": {
+       "mean": 0,
+       "margin": 0
+      },
+      "ahead": {
+       "mean": 0.3292,
+       "margin": 0.0075
+      },
+      "missing": {
+       "mean": 0,
+       "margin": 0
+      },
+      "repeated": {
+       "mean": 0,
+       "margin": 0
+      }
+     },
+     "limpio": {
+      "old": {
+       "mean": 0,
+       "margin": 0
+      },
+      "superseded": {
+       "mean": 0,
+       "margin": 0
+      },
+      "draft": {
+       "mean": 0,
+       "margin": 0
+      },
+      "copy": {
+       "mean": 0,
+       "margin": 0
+      },
+      "alone": {
+       "mean": 0,
+       "margin": 0
+      },
+      "ahead": {
+       "mean": 0,
+       "margin": 0
+      },
+      "missing": {
+       "mean": 0,
+       "margin": 0
+      },
+      "repeated": {
+       "mean": 0,
+       "margin": 0
+      }
+     },
+     "cleaning": {
+      "old": {
+       "better": 20,
+       "worse": 0,
+       "same": 0
+      },
+      "missing": {
+       "better": 0,
+       "worse": 0,
+       "same": 20
+      }
+     }
+    },
+    "search": {
+     "sin limpiar": {
+      "old": {
+       "mean": 1,
+       "margin": 0
+      },
+      "superseded": {
+       "mean": 1,
+       "margin": 0
+      },
+      "draft": {
+       "mean": 1,
+       "margin": 0
+      },
+      "copy": {
+       "mean": 1,
+       "margin": 0
+      },
+      "alone": {
+       "mean": 0,
+       "margin": 0
+      },
+      "ahead": {
+       "mean": 0.3333,
+       "margin": 0
+      },
+      "missing": {
+       "mean": 0,
+       "margin": 0
+      },
+      "repeated": {
+       "mean": 0,
+       "margin": 0
+      }
+     },
+     "limpio": {
+      "old": {
+       "mean": 0,
+       "margin": 0
+      },
+      "superseded": {
+       "mean": 0,
+       "margin": 0
+      },
+      "draft": {
+       "mean": 0,
+       "margin": 0
+      },
+      "copy": {
+       "mean": 0,
+       "margin": 0
+      },
+      "alone": {
+       "mean": 0,
+       "margin": 0
+      },
+      "ahead": {
+       "mean": 0,
+       "margin": 0
+      },
+      "missing": {
+       "mean": 0,
+       "margin": 0
+      },
+      "repeated": {
+       "mean": 0,
+       "margin": 0
+      }
+     },
+     "cleaning": {
+      "old": {
+       "better": 20,
+       "worse": 0,
+       "same": 0
+      },
+      "missing": {
+       "better": 0,
+       "worse": 0,
+       "same": 20
+      }
+     }
+    }
+   }
+  }
+ ]
+}
