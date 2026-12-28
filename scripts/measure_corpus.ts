@@ -3,7 +3,7 @@
 import { mkdirSync, utimesSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
-// The answers. Each question is worded as a person would ask it, not as the note says it.
+// The answers, each with a question about it.
 export const TARGETS: Array<{file: string; title: string; body: string; question: string}> = [
   ['casa/caldera.md', 'Caldera', 'La revisión anual de la caldera toca en marzo. La hace Gas Tormes y cuesta 85 euros.', '¿Cuándo toca revisar la caldera?'],
   ['casa/contador-agua.md', 'Contador del agua', 'El contador del agua está en el armario del portal, a la izquierda de los buzones.', '¿Dónde está el contador del agua?'],
