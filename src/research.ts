@@ -274,7 +274,7 @@ function reopening(view: View, file: File, {claim_id, record_id}: {claim_id: str
   if (status !== 'refuted' && status !== 'review') throw new CortexError('CONFLICT', 'this hypothesis does not stand refuted');
   const place = db.prepare('SELECT rowid AS place FROM records WHERE namespace=? AND id=?');
   const refutations = file.links.filter(link => link.role === 'refutation' && link.about === claim_id);
-  const mark = Math.max(...refutations.map(link => Number(place.get(namespace, link.after_id)!.place)));
+  const mark = Math.max(...refutations.map(link => Number(place.get(namespace, link.after_id)?.place ?? Infinity)));
   const refuse = (why: string) => { throw new CortexError('CONFLICT', why); };
   if (fresh.place <= mark) refuse('the note was saved before the refutation');
   if (history.replacedBy(db, namespace, [record_id]).some(old => Number(place.get(namespace, old)?.place) <= mark)) {
@@ -297,10 +297,12 @@ function reopening(view: View, file: File, {claim_id, record_id}: {claim_id: str
   if (origins(fresh, group).some(key => weighed.has(key))) refuse('the note has the source or the words of one already weighed');
   const own = file.links.filter(link => file.note(link.ref_id)?.record_id === record_id);
   if (own.some(link => link.about === claim_id && link.says === 'unclear')) refuse('an unclear result adds nothing');
-  const tests = new Set(own.flatMap(link => link.test_id === null ? [] : [file.note(link.test_id)?.record_id]));
+  // A test that was withdrawn goes by the identifier written down, so that it is not taken for another one.
+  const testKey = (test: string) => file.note(test)?.record_id ?? test;
+  const tests = new Set(own.flatMap(link => link.test_id === null ? [] : [testKey(link.test_id)]));
   for (const link of file.links) {
     const note = file.note(link.ref_id);
-    if (link.test_id !== null && tests.has(file.note(link.test_id)?.record_id) && note && note.place <= mark) {
+    if (link.test_id !== null && tests.has(testKey(link.test_id)) && note && note.place <= mark) {
       refuse('it is the same test run again');
     }
   }
@@ -526,6 +528,10 @@ export function runResearch(store: Store, scope: Scope, operation: ResearchOpera
     const {statement, support, contradiction, threshold} = write.claim;
     const records = [support, contradiction].flatMap(list => Array.isArray(list) ? list.map(item => object(item).record_id) : []);
     read({op: 'check', research_id: write.research_id, records});
+    // A claim does not look at what was withdrawn before, as a note does: asked here, so that no text comes back this way.
+    if (store.withdrawnBefore(scope.namespace, statement).length > 0) {
+      throw new CortexError('WITHDRAWN_BEFORE', 'this text was withdrawn before. Nothing was written');
+    }
     const added = store.execute(scope, 'claim_add', {statement, idempotency_key: `research:${write.key}`,
       ...(support !== undefined && {support}), ...(contradiction !== undefined && {contradiction}),
       ...(threshold !== undefined && {threshold})}) as {claim_id: string};
