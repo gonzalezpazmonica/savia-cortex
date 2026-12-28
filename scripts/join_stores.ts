@@ -155,6 +155,7 @@ function view(summary: JoinPlan['summary'], texts?: Record<string, unknown>): st
       ...(choice.source_id === null ? [] : [`    origen:  ${quoted(choice.source_id)}${texts ? ` ${quoted(texts[`source ${choice.source_id}`] ?? null)}` : ''}`]),
       ...(choice.destination_id === null ? [] : [`    destino: ${quoted(choice.destination_id)}${texts ? ` ${quoted(texts[`destination ${choice.destination_id}`] ?? null)}` : ''}`]),
       ...Object.entries(choice.fields ?? {}).map(([name, {source, destination}]) => `    ${name}: origen ${quoted(source)}, destino ${quoted(destination)}`),
+      ...(choice.known_in_destination ? ['    el destino también lo recuerda como retirado, por una unión anterior'] : []),
       ...(choice.also_withdraws ? [`    retirarla o sustituirla se lleva también ${choice.also_withdraws} notas del destino`] : []),
       `    opciones: ${choice.options.join(' | ')}; respuesta: ${choice.answer ?? 'falta'}`,
     ]),

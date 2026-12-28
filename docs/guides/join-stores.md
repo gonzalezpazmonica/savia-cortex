@@ -34,7 +34,7 @@ Each question has a name of 16 characters and two options. Write your answers in
 | The same text with other fields or dates | `destination` (what happens if you say nothing), `source` |
 | One identifier with two texts | `destination` leaves the note of the source out; `both` gives it a new identifier |
 | A note of the destination that the source withdrew | `keep`, `withdraw` |
-| A text that the source withdrew and saved again | `leave_out`, `enter` |
+| A text that the source withdrew and saved again (if the destination withdrew it too, it stays out and nothing is asked) | `leave_out`, `enter` |
 | Current in the destination, replaced in the source | `keep`, `replace` |
 
 Run the summary again with the file. Leave in it an answer that another answer made unnecessary: the summary says which. When nothing is left to choose, keep the fingerprint of its last line.

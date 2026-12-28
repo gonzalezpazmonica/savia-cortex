@@ -456,6 +456,8 @@ export type JoinChoice = {
   // What was answered; null while a person has to. Only `other_fields` has a default.
   answer: string | null;
   fields?: Record<string, {source: unknown; destination: unknown}>; withdrawn_ids?: string[]; replaced_by?: string;
+  // The destination has the text as withdrawn too, because a join told it so and not because it withdrew it.
+  known_in_destination?: true;
   // How many other notes of the destination would be withdrawn with it.
   also_withdraws?: number;
 };
@@ -559,10 +561,10 @@ function planFrom(from: JoinSide, to: JoinSide, known: JoinSide, given: JoinAnsw
     }
   };
   const asked = new Set<string>();
-  const {answered, summary, barred, leaving, settled, goneThere, marksThere, ...work} = settle(given, asked);
+  const {answered, summary, barred, leaving, goneThere, marksThere, ...work} = settle(given, asked);
   // An answer may leave another without its question. The questions are asked again as a person saw them: first with no
   // answer, then with the answers to those.
-  const spare = Object.keys(given).filter(key => (!answered.has(key) || settled.has(key)) && !to.answers.has(key));
+  const spare = Object.keys(given).filter(key => !answered.has(key) && !to.answers.has(key));
   if (spare.some(key => !asked.has(key))) {
     const shown = new Set<string>();
     for (let count = -1; shown.size > count;) {
@@ -576,8 +578,8 @@ function planFrom(from: JoinSide, to: JoinSide, known: JoinSide, given: JoinAnsw
     throw new CortexError('INVALID_INPUT', `JOIN_ANSWER: nothing asks for ${missing.map(key => JSON.stringify(key.slice(0, 32))).join(', ')}. ` +
       'Take it out of the answers file and ask for the summary again');
   }
-  // They are kept too, so that the same command can be repeated. What another answer settled stays as settled.
-  for (const key of spare) if (!settled.has(key)) answered.set(key, given[key]);
+  // They are kept too, so that the same command can be repeated.
+  for (const key of spare) answered.set(key, given[key]);
 
   // What the ledger of the destination has to learn, also after a cut. Both names of a mark count as held.
   const heldMarks = new Set(known.marks.map(({id, mark}) => `${mark} ${id}`));
@@ -616,12 +618,16 @@ function decide(from: JoinSide, to: JoinSide, given: JoinAnswers, replacing: Rea
   const here = new Map(from.notes.map(note => [note.id, note]));
   const aside = (id: string) => asideOf(from, id);
   const goneHere = new Set(from.withdrawn);
-  // What the destination withdrew itself. What it knows only from this source, after a cut or an earlier join, is told
-  // apart, so that the same summary holds before and after them.
+  // What the destination withdrew itself: it made the mark, or it holds the note as withdrawn. With a shared key and
+  // identifier the source may say exactly the same, so that is looked at first. What the destination knows only from
+  // this source, after a cut or an earlier join, is told apart, so that the same summary holds before and after them.
+  const markedThere = new Set(to.marks.filter(({own}) => own).map(({id}) => id));
+  const heldAsGone = new Set(to.notes.filter(note => note.state === 'withdrawn').map(note => note.id));
   const fromHere = new Set(from.withdrawn.flatMap(id => [id, aside(id)]));
   const marksHere = new Set(from.marks.flatMap(({id, mark}) => [`${mark} ${id}`, `${mark} ${aside(id)}`]));
-  const goneThere = new Set(to.withdrawn.filter(id => !fromHere.has(id)));
-  const marksThere = to.marks.filter(({id, mark}) => !marksHere.has(`${mark} ${id}`));
+  const goneThere = new Set(to.withdrawn.filter(id => !fromHere.has(id) || markedThere.has(id) || heldAsGone.has(id)));
+  const ofThere = ({id, mark, own}: Mark) => own || !marksHere.has(`${mark} ${id}`);
+  const marksThere = to.marks.filter(ofThere);
   // A withdrawal without a mark is recognised by its text while the other database still holds it.
   const textsOf = (notes: JoinNote[], gone: Set<string>) =>
     new Set(notes.filter(note => note.text !== null && gone.has(note.id)).map(note => normalise(note.text!)));
@@ -629,13 +635,12 @@ function decide(from: JoinSide, to: JoinSide, given: JoinAnswers, replacing: Rea
   const textsThere = textsOf(from.notes, goneThere);
   const idsHere = (text: string) => idsOf(from, text);
   const withdrawnHere = (text: string) => idsHere(text).length > 0 || textsHere.has(normalise(text));
-  const withdrawnThere = (text: string) => textsThere.has(normalise(text)) ||
-    to.find(text).some(({id, mark}) => !marksHere.has(`${mark} ${id}`));
+  // The last one is a note that both withdrew and that only the source has a mark of.
+  const withdrawnThere = (text: string) => textsThere.has(normalise(text)) || to.find(text).some(ofThere) ||
+    idsHere(text).some(id => heldAsGone.has(id) && !markedThere.has(id));
 
   const choices: JoinChoice[] = [];
   const answered = new Map<string, string>();
-  // Of those, the ones answered because of another answer, whatever was given.
-  const settled = new Set<string>();
   const named = (kind: JoinKind, source: JoinNote | null, destination: JoinNote | null, {withdrawn_ids}: Partial<JoinChoice> = {}) =>
     nameOf(from, to, kind, source, destination, withdrawn_ids);
   const ask = (kind: JoinKind, source: JoinNote | null, destination: JoinNote | null, more: Partial<JoinChoice> = {}): string | undefined => {
@@ -731,20 +736,13 @@ function decide(from: JoinSide, to: JoinSide, given: JoinAnswers, replacing: Rea
     }
     if (withdrawnThere(note.text!)) {
       leftOut.push(note.id);
-      // With a shared key and identifier, the withdrawal of the destination will look like that of the source, and a later
-      // join would ask whether this one enters. That is answered here too.
-      if (withdrawnHere(note.text!)) {
-        const name = named('withdrawn_and_saved_again', note, null, {withdrawn_ids: idsHere(note.text!)});
-        answered.set(name, 'leave_out');
-        settled.add(name);
-      }
       continue;
     }
     // The ledger of the destination would hide it, and rightly: a person corrected it there.
     if (correctedThere.has(spot.id)) { correctedSince.push(note.id); continue; }
     if (withdrawnHere(note.text!)) {
       const ids = idsHere(note.text!);
-      const answer = ask('withdrawn_and_saved_again', note, null, {withdrawn_ids: ids});
+      const answer = ask('withdrawn_and_saved_again', note, null, {withdrawn_ids: ids, ...(to.find(note.text!).length > 0 && {known_in_destination: true})});
       if (answer !== 'enter') {
         (answer === undefined ? undecided : leftOut).push(note.id);
         continue;
@@ -831,7 +829,7 @@ function decide(from: JoinSide, to: JoinSide, given: JoinAnswers, replacing: Rea
   const versions = from.links.filter(id => old.has(id)).map(id => old.get(id)!);
   const marked = new Set(from.marks.map(({id}) => id));
   return {
-    enter, versions, update, withdraw, finish, kept, answered, goneThere, marksThere, leaving, settled,
+    enter, versions, update, withdraw, finish, kept, answered, goneThere, marksThere, leaving,
     stays: (id: string) => there.has(id) && there.get(id)!.state !== 'withdrawn' && !leaving.has(id),
     summary: {
       needs_choice: choices.filter(choice => choice.answer === null).length,

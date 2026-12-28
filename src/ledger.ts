@@ -30,8 +30,9 @@ const APPEND_NO_FOLLOW = constants.O_WRONLY | constants.O_APPEND | constants.O_C
 // `mark_namespace` (SC-006 annex A6): the mark came from another database that was joined to this one, and was made with
 // the name of that namespace.
 export type Entry = {namespace: string; id: string; mark?: string; mark_namespace?: string; superseded_by?: string};
-// A mark, the withdrawn note it is of and the namespace it was made for.
-export type Mark = {id: string; mark: string; namespace: string};
+// A mark, the withdrawn note it is of and the namespace it was made for. `own` when this database made it: a line that
+// came from another one names a `mark_namespace`.
+export type Mark = {id: string; mark: string; namespace: string; own: boolean};
 export type StoreWarning = {warning: string; detail?: string; record_ids?: string[]};
 
 const MAX_WARNED_IDS = 100;
@@ -591,8 +592,10 @@ function marksOf(ledger: Ledger, namespace: string) {
       if (!isMirror(ledger, file)) throw gateError('WITHDRAWAL_LEDGER_UNREADABLE');
       continue;
     }
-    for (const {namespace: held, id, mark, mark_namespace = held} of entries) {
-      if (held === namespace && mark !== undefined) found.set(`${mark} ${id}`, {id, mark, namespace: mark_namespace});
+    for (const {namespace: held, id, mark, mark_namespace} of entries) {
+      if (held !== namespace || mark === undefined) continue;
+      const own = mark_namespace === undefined || found.get(`${mark} ${id}`)?.own === true;
+      found.set(`${mark} ${id}`, {id, mark, namespace: mark_namespace ?? held, own});
     }
   }
   return ledger.marks = {namespace, held: [...found.values()]};
