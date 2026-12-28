@@ -665,6 +665,19 @@ test('C5: a union above another that got one of its notes later is undone too, a
   silent(f.database, [a, b, c, d, one, two], PHONE);
 });
 
+test('C2: what undoes a union names the notes that come back and the ones that go with it, without their text', t => {
+  const f = proposalsFixture(t);
+  const [a, same, c] = [f.seed('a', 'martes'), f.seed('b', 'La reunión es el martes a las diez.'), f.seed('c', FENCE)];
+  const united = join1(f, [a, same, c], `martes ${FENCE}`, 'm');
+  const warnings = f.main(store => {
+    runBatch(store, scope, batchOf([], [revoke(a, 2)]));
+    return store.warnings.filter(warning => warning.warning === 'UNION_UNDONE');
+  });
+  assert.equal(warnings.length, 1);
+  assert.deepEqual([warnings[0].record_ids, warnings[0].withdrawn_ids], [[c], [united, same]]);
+  assert.doesNotMatch(JSON.stringify(warnings), /martes|valla/);
+});
+
 // ── The schema ─────────────────────────────────────────────────────────────
 
 test('the tables let a replaced note come back only with its own text and once what replaced it is withdrawn', t => {
