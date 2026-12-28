@@ -825,10 +825,10 @@ test('C4: spaces move nothing when a long section is cut inside a block of code 
 });
 
 // Two sections that fit whole in one note, or not, by the spaces between their sentences.
-const sentences = (word: string) => `La ${word} se revisa cada semana. `.repeat(58).trim();
-function cutOrWhole(t: TestContext, head: string) {
-  const note = (gap: string) => `${head}## A\n\n${sentences('bomba').replaceAll('. ', gap)}\n\n## B\n\n` +
-    `${sentences('llave').replaceAll('. ', gap)}\n`;
+const sentences = (word: string, count: number) => `La ${word} se revisa cada semana. `.repeat(count).trim();
+function cutOrWhole(t: TestContext, head: string, count: number) {
+  const note = (gap: string) => `${head}## A\n\n${sentences('bomba', count).replaceAll('. ', gap)}\n\n## B\n\n` +
+    `${sentences('llave', count).replaceAll('. ', gap)}\n`;
   for (const [before, after] of [['. ', '.   '], ['.   ', '. ']]) {
     const ws = setup(t, {'a.md': note(before)});
     ws.save();
@@ -841,10 +841,20 @@ function cutOrWhole(t: TestContext, head: string) {
 }
 
 test('C4: spaces move nothing when the front matter of a note has a comment that looks like a heading', t => {
-  cutOrWhole(t, '---\ntitle: Casa\n# borrador\n---\n\n');
-  cutOrWhole(t, '---\n# borrador\n---\n\n');
+  cutOrWhole(t, '---\ntitle: Casa\n# borrador\n---\n\n', 60);
+  cutOrWhole(t, '---\n# borrador\n---\n\n', 60);
 });
 
 test('C4: spaces move nothing when a line is too long to be a heading', t => {
-  cutOrWhole(t, `# ${'muy largo '.repeat(21)}\n\n`);
+  cutOrWhole(t, `# ${'muy largo '.repeat(21)}\n\n`, 58);
+});
+
+test('C2: two short notes numbered by the person and then made into one without numbers are saved', t => {
+  const one = 'El faro se apaga al amanecer.', two = 'El farero baja al pueblo.';
+  const ws = setup(t, {'a.md': novel(', parte 1 de 2', one), 'b.md': novel(', parte 2 de 2', two)});
+  ws.save();
+  ws.remove('b.md');
+  ws.write('a.md', novel('', `${one}\n\n${two}`));
+  const plan = ws.preview();
+  assert.match(plan, /Trozos a guardar: 1\. Trozos a retirar: 1\./, plan);
 });
