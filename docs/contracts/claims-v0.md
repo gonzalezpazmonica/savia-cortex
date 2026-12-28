@@ -32,12 +32,18 @@ The object is closed, also each source: an unknown key is `INVALID_INPUT`, and s
 
 These checks are made before the operation, so repeating an `add` that was stored can be refused if such a note has been saved or withdrawn since. Nothing is written either way.
 
+The checks can take long, so `add` and `group` look at the withdrawal ledgers before them and again after them, once no other write holds the database. If a ledger changed, the command is `UNAVAILABLE` with `LEDGER_CHANGED`, writes nothing and names no note: repeat it. A withdrawal or correction of any note does this, also of another namespace. What is left open: a withdrawal that starts between that last look and the write of the store, which are two transactions, is not seen.
+
+The time the checks take grows with the number of words of the sentence, and with the punctuation marks and symbols around one word: several hundred of either take tens of seconds of CPU when there are withdrawn notes.
+
 What these checks do not find, and is therefore served until the person withdraws or corrects the claim:
 
 - a paraphrase, or a part of a note;
 - a note saved after the claim was entered;
-- a withdrawn text that started or ended with punctuation, written in the sentence with other punctuation, except a final full stop that the sentence dropped. A withdrawn text is known only by a mark of the whole of it;
+- a withdrawn text that started or ended with punctuation or symbols, written in the sentence with others, except a final full stop that the sentence dropped. A withdrawn text is known only by a mark of the whole of it;
 - a withdrawn text that differs in accents, or is joined to another word;
+- a note or withdrawn text that differs in invisible characters inside it;
+- a withdrawal that starts between that last look and the write, as said above;
 - a text withdrawn without a mark (no usable key at that time) and already erased;
 - the names of groups and `source_ref`, which are shown as they were written.
 

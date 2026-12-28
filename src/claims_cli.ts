@@ -1,13 +1,13 @@
 // `cortex claims`, SC-007 annex A6 and docs/contracts/claims-v0.md. Entering a claim is a command of the person, as
 // `observe` is: no MCP tool imports this. `add` and `group` use the operations of the store; `list` and `explain`
 // open the database read-only. No command here creates a database.
-import { existsSync } from 'node:fs';
+import { existsSync, statSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { CortexError } from './errors.ts';
 import { type Entry, type Explanation, MAX_PAGE, UNKNOWN } from './explain.ts';
 import { replacedBy, textOf } from './history.ts';
 import { isExpired, loadIdentity } from './identity.ts';
-import { matching, openLedger } from './ledger.ts';
+import { ledgerPaths, matching, openLedger } from './ledger.ts';
 import { markOf, readKeyring } from './marks.ts';
 import { visible } from './proposal_view.ts';
 import { currentNotes } from './reads.ts';
@@ -87,13 +87,18 @@ const QUOTES_REPLACED = 'STATEMENT_QUOTES_REPLACED_NOTE: the sentence repeats a 
   'Nothing was written. Rewrite the sentence';
 const withdrawn = () => new CortexError('WITHDRAWN_BEFORE', 'the sentence holds a text that was withdrawn. Nothing was written');
 
-// Without the punctuation and spaces it starts and ends with, which a sentence around it does not have to keep.
-function core(text: string): string {
+function trimmed(text: string, around: RegExp): string {
   const chars = [...text];
   let from = 0, to = chars.length;
-  while (from < to && /[\p{P}\s]/u.test(chars[from])) from++;
-  while (to > from && /[\p{P}\s]/u.test(chars[to - 1])) to--;
+  while (from < to && around.test(chars[from])) from++;
+  while (to > from && around.test(chars[to - 1])) to--;
   return chars.slice(from, to).join('');
+}
+
+// Without what it starts and ends with that is no letter or digit (punctuation, symbols, spaces), which a sentence around
+// it does not have to keep. A text with no letter or digit at all keeps its symbols.
+function core(text: string): string {
+  return trimmed(text, /[^\p{L}\p{N}]/u) || trimmed(text, /[\p{P}\s]/u);
 }
 
 // Whether the sentence holds these words, whole.
@@ -171,25 +176,68 @@ function checkQuotes(database: string, store: Store, namespace: string, statemen
   }
 }
 
+// Every withdrawal writes its line in a ledger before its COMMIT, and the ledgers only grow.
+function ledgerStamp(database: string): string {
+  return ledgerPaths(database).map(file => {
+    try {
+      const {ino, size, mtimeNs} = statSync(file, {bigint: true});
+      return `${ino}:${size}:${mtimeNs}`;
+    } catch {
+      return '';
+    }
+  }).join(' ');
+}
+
+// What `check` reads is not what there is when the write comes, and it can take long. The write lock is asked for and
+// given back, so that a withdrawal that holds it has finished and written its line; then nothing is written, nor is
+// anything said of what was read, when a ledger changed meanwhile. The store takes the lock again for its own write.
+function unmoved(database: string, check: () => void) {
+  const seen = ledgerStamp(database);
+  let refusal: {error: unknown} | undefined;
+  try {
+    check();
+  } catch (error) {
+    refusal = {error};
+  }
+  const db = new DatabaseSync(database);
+  try {
+    db.exec(`PRAGMA busy_timeout=${BUSY_TIMEOUT_MS}`);
+    db.exec('BEGIN IMMEDIATE');
+    db.exec('ROLLBACK');
+  } finally {
+    db.close();
+  }
+  if (ledgerStamp(database) !== seen) {
+    throw new CortexError('UNAVAILABLE', 'LEDGER_CHANGED: a note was withdrawn or corrected while the command was ' +
+      'checking. Nothing was written. Repeat it');
+  }
+  if (refusal) throw refusal.error;
+}
+
 function add(database: string, store: Store, scope: Scope, data: Dict): string {
   checkClaim(data);
   if (data.namespace !== undefined && data.namespace !== scope.namespace) throw new CortexError('UNAUTHORIZED');
-  checkQuotes(database, store, scope.namespace, bounded(data.statement, 4096), data);
+  const statement = bounded(data.statement, 4096);
+  unmoved(database, () => checkQuotes(database, store, scope.namespace, statement, data));
   return (store.execute(scope, 'claim_add', data) as {claim_id: string}).claim_id;
 }
 
 // The store would also take a group for a source that left, and so tell that the claim had it.
-function group(store: Store, scope: Scope, data: Dict): string {
+function group(database: string, store: Store, scope: Scope, data: Dict): string {
   closed(data, ['namespace', 'claim_id', 'record_id', 'group', 'idempotency_key']);
   if (data.group === UNKNOWN) throw new CortexError('INVALID_INPUT');
   if (data.namespace !== undefined && data.namespace !== scope.namespace) throw new CortexError('UNAUTHORIZED');
-  const claim = store.reader(scope).explain({claim_id: data.claim_id});
-  if (claim.state === 'denied') {
-    throw new CortexError('UNAVAILABLE', 'CLAIM_DENIED: a withdrawal of this claim has not been recomputed. Nothing was written');
-  }
-  if (![...claim.support, ...claim.contradiction].some(ref => ref.record_id === data.record_id)) throw new CortexError('NOT_FOUND');
+  let claim_id = '';
+  unmoved(database, () => {
+    const claim = store.reader(scope).explain({claim_id: data.claim_id});
+    if (claim.state === 'denied') {
+      throw new CortexError('UNAVAILABLE', 'CLAIM_DENIED: a withdrawal of this claim has not been recomputed. Nothing was written');
+    }
+    if (![...claim.support, ...claim.contradiction].some(ref => ref.record_id === data.record_id)) throw new CortexError('NOT_FOUND');
+    claim_id = claim.claim_id;
+  });
   store.execute(scope, 'claim_group', data);
-  return claim.claim_id;
+  return claim_id;
 }
 
 // Every value written by someone goes after the bar, each of its lines, with its hidden characters written out.
@@ -252,7 +300,7 @@ async function run(args: Args) {
       text = describeList(page);
     } else {
       const claim_id = args.verb === 'add' ? add(args.database, store, scope, input!) :
-        args.verb === 'group' ? group(store, scope, input!) : args.id!;
+        args.verb === 'group' ? group(args.database, store, scope, input!) : args.id!;
       const claim = store.reader(scope).explain({claim_id});
       reply = {...(writes && {claim_id}), claim};
       text = (args.verb === 'add' ? 'Afirmación guardada.\n' : args.verb === 'group' ? 'Grupo anotado.\n' : '') + describeClaim(claim);
