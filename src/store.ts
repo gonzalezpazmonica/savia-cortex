@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { backupStatus, type BackupStatus, checkRestored, exportBundle, planRestore, readBundle } from './bundle.ts';
+import { exportSet } from './bundle_set.ts';
 import type { BatchNote, Replacing } from './batch.ts';
 import * as claims from './claims.ts';
 import { CortexError, saying, SimilarExists, WithdrawnBefore } from './errors.ts';
@@ -26,7 +27,7 @@ export { bounded, integer, object, scopeFrom, timestamp } from './schema.ts';
 // `existing`: the text was already kept, so no note was created and `record_id` is the one that holds it.
 type Receipt = { record_id: string; version: number; receipt: string; existing?: true };
 export type SameText = {identical: string[]; similar: string[]};
-type Command = 'observe' | 'search' | 'find' | 'get' | 'revoke' | 'export' | 'restore' |
+type Command = 'observe' | 'search' | 'find' | 'get' | 'revoke' | 'export' | 'export-set' | 'restore' |
   'claim_add' | 'claim_group' | 'claim_view' | 'withdraw' | 'recompute' | 'status';
 
 // How long a connection waits for another process's write lock before failing with
@@ -126,6 +127,8 @@ export type StoreOptions = {
   // Test seams of the SC-007 A1 slice. `afterWithdrawalRecorded` runs between the committed
   // withdrawal and its recomputation: a throw there is a deterministic interruption.
   afterWithdrawalRecorded?: () => void;
+  // Test seam (SC-013): `export-set` has its snapshot, has written a part, or is about to publish.
+  onSetStep?: (step: 'snapshot' | 'part' | 'publish') => void;
   traversalBound?: number;
 };
 
@@ -1052,6 +1055,9 @@ export class Store {
         // SC-008 annex A5: the replaced texts go only when asked for by name.
         if (data.history !== undefined && typeof data.history !== 'boolean') throw new CortexError('INVALID_INPUT');
         return exportBundle(this.db, this.ledger, namespace, this.readOnly, this.hidden(namespace), data.history === true);
+      case 'export-set':
+        return exportSet({db: this.db, ledger: this.ledger, path: this.path, namespace, hidden: this.hidden(namespace),
+          transaction: apply => this.transaction(apply), onStep: this.options.onSetStep}, data);
       case 'restore': {
         const bundle = readBundle(namespace, data);
         // Restore owns the lock for as long as it runs; a store opened without it takes it now

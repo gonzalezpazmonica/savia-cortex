@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs';
 import { warnBackup } from './backup_warning.ts';
 import { BatchError, parseBatch, runBatch } from './batch.ts';
+import { checkSet, setRequest } from './bundle_set.ts';
 import { WithdrawnBefore } from './errors.ts';
 import { isExpired, loadIdentity } from './identity.ts';
 import { parseRead, ReadError } from './read_batch.ts';
@@ -9,7 +10,7 @@ import { runProposals } from './proposals_cli.ts';
 import { fts5Problem } from './runtime.ts';
 import { checkInput, CortexError, MAX_BUNDLE_BYTES, Store } from './store.ts';
 
-const operations = ['observe', 'search', 'find', 'revoke', 'export', 'restore', 'batch', 'status'] as const;
+const operations = ['observe', 'search', 'find', 'revoke', 'export', 'restore', 'batch', 'status', 'export-set'] as const;
 
 async function readInput() {
   const chunks: Buffer[] = [];
@@ -44,6 +45,17 @@ function answerFlags(command: string | undefined, flags: string[]) {
   return {skipWithdrawalCheck: skip, keep};
 }
 
+async function checkCopy(args: string[]) {
+  if (args.length !== 1 || !args[0]) {
+    process.stderr.write('Usage: cortex check-set <scope.json>\n');
+    process.exitCode = 2;
+    return;
+  }
+  const identity = loadIdentity(args[0]);
+  if (isExpired(identity)) throw new CortexError('IDENTITY_EXPIRED');
+  process.stdout.write(JSON.stringify(checkSet(identity.scope, await readInput())) + '\n');
+}
+
 async function main() {
   process.umask(0o077);
   const args = process.argv.slice(2);
@@ -51,12 +63,14 @@ async function main() {
   if (args[0] === 'proposals') return runProposals(args.slice(1));
   // SC-012: the phone page takes no scope file or database, and only this command loads it.
   if (args[0] === 'phone') return (await import('./phone.ts')).phoneCommand(args.slice(1));
+  // SC-013 annex A1: looks at a copy, so it takes no database.
+  if (args[0] === 'check-set') return checkCopy(args.slice(1));
   const [operation, configPath, databasePath, ...flags] = args;
   // SC-010 annex A2: `read`, the pair of `batch`, with a usage line of its own.
   const command = operation === 'read' ? 'read' : operations.find(value => value === operation);
   const answers = answerFlags(command, flags);
   if (!command || !configPath || !databasePath || !answers) {
-    const name = command === 'read' ? 'read' : '<observe|search|find|revoke|export|restore|batch|status>';
+    const name = command === 'read' ? 'read' : '<observe|search|find|revoke|export|restore|batch|status|export-set>';
     process.stderr.write(`Usage: cortex ${name} <scope.json> <database>\n`);
     process.exitCode = 2;
     return;
@@ -69,6 +83,13 @@ async function main() {
   const batch = command === 'batch' ? parseBatch(input) : undefined;
   // As a batch, `read` is checked before the database is opened.
   if (command === 'read') parseRead(input);
+  if (command === 'export-set') {
+    setRequest(input, true);
+    // A mistyped path would otherwise give an empty copy that looks good.
+    if (!existsSync(databasePath)) {
+      throw new CortexError('UNAVAILABLE', 'DATABASE_MISSING: there is no database at that path, so there is nothing to copy. Nothing was created');
+    }
+  }
   // A runtime without FTS5 is left for the store to report.
   if (fts5Problem() === undefined && command !== 'read') checkInput(scope, command, input);
   // SC-008: a restore invalidates the pending proposals of the namespace. The proposal store is
