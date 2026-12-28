@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { DatabaseSync } from 'node:sqlite';
 import { deliver, type Delivery, type Package, prepareNotice, readReceipts, type Route } from '../src/egress.ts';
 import { loadModelConfig } from '../src/egress_config.ts';
 import { ProposalStore } from '../src/proposal_store.ts';
@@ -704,4 +705,20 @@ test('C6: the calls of a pass and of a month have their own caps', async t => {
   assert.equal(f.sent.length, 7);
   await assert.rejects(f.give(f.notice().fingerprint),
     (error: Json) => error.code === 'EGRESS_CAP_EXCEEDED' && /^max_calls_per_month/.test(error.detail));
+});
+
+// ---- Review r1 of SC-022: what the two guarantees of the way out rest on
+
+test('C2: a database in WAL, where a read does not hold back a withdrawal, lets nothing leave', async t => {
+  const f = fixture(t);
+  f.save('primera');
+  const yes = f.notice().fingerprint;
+  const other = new DatabaseSync(f.database);
+  assert.equal(other.prepare('PRAGMA journal_mode = WAL').get()!.journal_mode, 'wal');
+  other.close();
+  const inWal = (error: Json) => error.code === 'UNAVAILABLE' && /^DATABASE_IN_WAL/.test(error.detail);
+  assert.throws(() => f.notice(), inWal);
+  await assert.rejects(f.give(yes), inWal);
+  assert.equal(f.sent.length, 0);
+  assert.deepEqual(f.lines(), []);
 });
