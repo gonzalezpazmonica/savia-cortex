@@ -124,10 +124,33 @@ test('C3: an index whose bytes are broken is said and built again', t => {
   db.enableDefensive?.(false);
   db.exec('UPDATE fts_ns_1_data SET block=zeroblob(length(block)) WHERE id>10');
   db.close();
-  has(check(w), 'INDEX_DAMAGED', null);
+  const found = check(w);
+  has(found, 'INDEX_DAMAGED', null);
+  assert.doesNotMatch(found.problems.find(problem => problem.code === 'INDEX_DAMAGED')!.action, /another namespace/);
   const before = untouchable(w);
   assert.equal(check(w, '--repair-index').healthy, true);
   assert.equal(untouchable(w), before);
+});
+
+test('C3: a broken index of another namespace says to repair with the scope of that one', t => {
+  const w = workspace(t);
+  const other = {...scope, namespace: 'two'};
+  const store = new Store(w.path);
+  store.execute(other, 'observe', {source_ref: 'synthetic:other', observed_at: '2026-12-27T00:00:00Z',
+    text: `${MARKER} other`, idempotency_key: 'other'});
+  store.close();
+  const db = new DatabaseSync(w.path);
+  db.enableDefensive?.(false);
+  db.exec('UPDATE fts_ns_2_data SET block=zeroblob(length(block)) WHERE id>10');
+  db.close();
+  // The repair of this scope cannot reach it.
+  const report = check(w, '--repair-index');
+  has(report, 'INDEX_DAMAGED', null);
+  assert.match(report.problems[0].action, /another namespace.*--repair-index.*scope of each/);
+  const otherScope = join(w.dir, 'other.json');
+  writeFileSync(otherScope, JSON.stringify(other));
+  assert.equal(check({...w, scopePath: otherScope}, '--repair-index').healthy, true);
+  assert.equal(check(w).healthy, true);
 });
 
 for (const [name, sql, code] of [
