@@ -318,7 +318,7 @@ async function examined(t: TestContext, provider: Provider, mode: string) {
   configure();
   if (provider === 'local') await takeExam({configPath: f.configPath, yes: examNotice(f.configPath).fingerprint});
   else {
-    // By the program the exam is 240 processes, and model_exam.test.ts takes it whole. Here its result is written.
+    // By the program the exam is 360 processes, and model_exam.test.ts takes it whole. Here its result is written.
     const {command, args} = loadModelConfig(f.configPath);
     const result = {passed: true, to_find: 10, found: 10, bad: 0, unstable: 0, unusable: 0};
     writeFileSync(f.configPath + '.exam.json', JSON.stringify({schema_version: 1, at: AT, results: {same: result, contradiction: result},

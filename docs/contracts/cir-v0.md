@@ -61,10 +61,10 @@ For `orden` the state of a failure is read from the words of the program, so it 
 
 ### The exam
 
-A model proposes nothing until it passes the exam that comes with Cortex: 20 invented pairs for "same idea" and 20 for "contradiction", half of them twins that look alike and where the answer is no. Each pair is asked three times in each order; only six times yes is a proposal. A kind is passed with at most 1 bad proposal in 10 and at least half of the cases found, each kind on its own. An exam that stops halfway decides nothing.
+A model proposes nothing until it passes the exam that comes with Cortex: 20 invented pairs for "same idea" and 40 for "contradiction", half of them twins that look alike and where the answer is no. Half of the twins for "contradiction" speak of the very subject of their pair and can both be true: seeing that two notes are about the same thing is not enough. Each pair is asked three times in each order; only six times yes is a proposal. A kind is passed with at most 1 bad proposal in 10 and at least half of the cases found, each kind on its own. An exam that stops halfway decides nothing.
 
 The result is kept in `<configuration>.exam.json` and is good only for the same provider, model, program with arguments or address, `context_tokens` and version of the pairs, questions and rules. `cortex modelo examinar` says the calls and the size and waits for a yes; `cortex modelo ver` says what may be proposed.
 
-- Ten cases of each kind are a sieve, not a measurement of quality.
+- Ten cases of "same idea" and twenty of "contradiction" are a sieve, not a measurement of quality.
 - A provider can change what is behind a name. Cortex does not see it: examine it again.
 - The result is a file of its owner, who can write it.

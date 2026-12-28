@@ -20,7 +20,7 @@ You need Claude Code installed and signed in. Write a file that only you can rea
   "args": ["-p", "--output-format", "json", "--model", "{model}", "--tools", "", "--strict-mcp-config", "--safe-mode",
     "--disable-slash-commands", "--no-session-persistence"],
   "allowed_projects": [],
-  "max_calls_per_pass": 240,
+  "max_calls_per_pass": 360,
   "max_calls_per_month": 1000,
   "max_tokens_per_pass": 100000,
   "max_tokens_per_month": 5000000
@@ -54,7 +54,7 @@ Cortex passes only a few variables to the program. If your session depends on an
   "endpoint": "http://127.0.0.1:8080/v1/chat/completions",
   "context_tokens": 8192,
   "allowed_projects": [],
-  "max_calls_per_pass": 240,
+  "max_calls_per_pass": 360,
   "max_calls_per_month": 1000,
   "max_tokens_per_pass": 100000,
   "max_tokens_per_month": 5000000

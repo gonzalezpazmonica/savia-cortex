@@ -18,7 +18,7 @@ Many people have a subscription and a command-line program, not an API key, and 
 
 - "Cortex uses no model and no network" is now true only while no model is configured, which is the default.
 - Cortex cannot see where the program sends the notes, nor whether its arguments really switch its tools off.
-- The exam costs 240 calls, one after another, and is repeated when the model, the program, its arguments or the exam change.
+- The exam costs 360 calls, one after another, and is repeated when the model, the program, its arguments or the exam change.
 - Asking about two notes takes up to six calls, because one answer alone is not steady enough.
 - An answer with anything around it, such as a code fence, is thrown away although a person would understand it.
 - A program that keeps its session outside the declared environment needs a small script of the person around it.

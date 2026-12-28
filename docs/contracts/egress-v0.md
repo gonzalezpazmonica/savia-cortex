@@ -26,7 +26,7 @@ One JSON file per person, apart from the identity, named by `CORTEX_MODEL_CONFIG
   "command": "/absolute/path/of/the/program",
   "args": ["--one-answer", "--model", "{model}"],
   "allowed_projects": ["Workshop"],
-  "max_calls_per_pass": 240,
+  "max_calls_per_pass": 360,
   "max_calls_per_month": 1000,
   "max_tokens_per_pass": 100000,
   "max_tokens_per_month": 500000
