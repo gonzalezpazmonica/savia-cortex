@@ -216,7 +216,7 @@ test('C5: a retired note and a corrected one come out through no step', t => {
     const live = list.records![0].record_id;
     assert.deepEqual([said, current], retired === gone
       ? [{record_id: gone, status: 'withdrawn', reason_code: 'other', via: 'direct', replaced_by: null}, null]
-      : [{record_id: old, status: 'replaced', reason_code: 'other', via: 'person', replaced_by: live}, live]);
+      : [{record_id: old, status: 'replaced', reason_code: 'other', via: 'unknown', replaced_by: live}, live]);
     assert.equal(typeof at, 'string');
     assert.deepEqual([search.hits, find.hits], [[], []]);
     assert.deepEqual(list.records!.map(note => note.text), ['replacement note']);
