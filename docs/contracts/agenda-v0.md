@@ -96,7 +96,7 @@ An intention has `agenda_id`, `record_id`, `type`, `expires_at` and its text in 
 - One entry for each intention, however many times its note was corrected. A claim that an intention already reports in `claim_state` is not listed again, also while that intention is put off.
 - Closed intentions wait for nothing, also one whose proof was withdrawn.
 - **A withdrawal is not told.** `unchecked` names no condition, no note and no number. A withdrawn intention is not listed or counted.
-- With `--project`, only the intentions of that project and those without one, and the claims whose sources are all so. A change names no note of another project.
+- With `--project`, only the intentions of that project and those without one, and the claims whose sources are all so. A change names no note of another project. A claim has no project of its own: an intention of the project that names one in `claim_state` reports its `claim_id` and state whatever the project of its sources; no source is named.
 - `intentions_checked` is `false` when the clock gives no date or one earlier than what is written down: nothing is then said of the intentions.
 
 ## Deferring
@@ -119,6 +119,7 @@ Withdraw it with `cortex revoke` and its `record_id`. It then disappears from th
 
 ## Limits
 
+- `due` has no pages. As the `due` step of [`cortex read`](read-v1.md) it falls under the 8 MiB of a reply: an agenda too large for it is refused whole, with `LIMIT_EXCEEDED`.
 - Deferrals are kept in a table made by the first one; `export` does not carry them either, and an earlier version of Cortex ignores them.
 - **`export` does not carry the agenda.** It carries the text as one more note, so after a `restore` it is an ordinary note, given by the searches, and its conditions, expiry and closings are lost. Withdraw it there, or add the intention again.
 - `cortex_status` counts the notes of intentions among the current ones.
