@@ -460,3 +460,101 @@ test('an expired identity and another scope see nothing', t => {
   writeFileSync(other, JSON.stringify({...SCOPE, expires_at: '2000-01-01T00:00:00Z'}));
   refused(cli(['episodes', 'list', other, w.database, w.episodes]), 'IDENTITY_EXPIRED');
 });
+
+// Review r1
+
+const WORD = 'zorblax';
+const glued = (text: string) => [`${text}.log`, `logs/${text}`, `said:${text}`, `a-${text}`, `${text}'s`,
+  `path/${text}/more`, `${text}_v2`];
+
+for (const [name, text] of [['one word', WORD], ['a phrase', INVENTED]] as const) {
+  test(`C6: ${name} withdrawn and glued to another by punctuation is recognised`, t => {
+    const w = workspace(t);
+    const note = observe(w, 'n', text);
+    glued(text).forEach((said, i) => record(w, {idempotency_key: `k${i}`, evidence: [{kind: 'run', id: said}]}));
+    // Part of a word, or of an accented letter, is not the text.
+    const kept = [`pre${text}`, `${text}es`, `${text}\u0301s`].map((said, i) =>
+      record(w, {idempotency_key: `kept${i}`, observed: said}).episode_id);
+    withdraw(w, note);
+    assert.deepEqual(listed(w).map(episode => episode.episode_id), kept);
+    for (const said of glued(text)) refused(episodesCli(w, 'record', [], {idempotency_key: 'new', observed: said}), 'WITHDRAWN_BEFORE');
+    for (const said of glued(text)) assert.equal(holds(w.episodes, said), false, said);
+  });
+}
+
+test('C6: what was withdrawn is looked for before the episode file is locked for writing', async t => {
+  const w = workspace(t);
+  const {EpisodeStore} = await import('../src/episode_store.ts');
+  const main = new Store(w.database, true);
+  let [looked, locked] = [0, 0];
+  const watched = {execute: main.execute.bind(main), withdrawnAmong: (...args: Parameters<Store['withdrawnAmong']>) => {
+    looked += 1;
+    const other = new DatabaseSync(w.episodes);
+    try { other.exec('PRAGMA busy_timeout = 0; BEGIN IMMEDIATE; ROLLBACK'); } catch { locked += 1; } finally { other.close(); }
+    return main.withdrawnAmong(...args);
+  }} as unknown as Store;
+  const store = new EpisodeStore(w.episodes, {mainPath: w.database, main: watched, create: true});
+  t.after(() => { store.close(); main.close(); });
+  const {episode_id} = store.record(SCOPE, {idempotency_key: 'a'});
+  store.record(SCOPE, {idempotency_key: 'b'});
+  store.forget(SCOPE, episode_id);
+  assert.ok(looked > 2, `${looked} looks`);
+  assert.equal(locked, 0, `${locked} of ${looked} looks kept the others from writing`);
+});
+
+test('C6: a record or a forget that is refused still takes the withdrawn ones out of the file', t => {
+  const w = workspace(t);
+  const gone = observe(w, 'gone', 'an earlier synthetic note');
+  withdraw(w, gone);
+  const refusals: Array<[string, () => void]> = [
+    ['a withdrawn text', () => refused(episodesCli(w, 'record', [], {idempotency_key: 'x', observed: 'an earlier synthetic note'}), 'WITHDRAWN_BEFORE')],
+    ['a withdrawn note', () => refused(episodesCli(w, 'record', [], {idempotency_key: 'x', notes: [{record_id: gone, version: 1}]}), 'WITHDRAWN_BEFORE')],
+    ['an absent note', () => refused(episodesCli(w, 'record', [], {idempotency_key: 'x', notes: [{record_id: 'absent', version: 1}]}), 'NOT_FOUND')],
+    ['an absent episode', () => refused(episodesCli(w, 'forget', ['absent']), 'NOT_FOUND')],
+  ];
+  refusals.forEach(([name, refuse], i) => {
+    const text = `${INVENTED} number ${i}`;
+    const note = observe(w, `n${i}`, text);
+    record(w, {idempotency_key: `k${i}`, observed: text});
+    withdraw(w, note);
+    assert.equal(holds(w.episodes, text), true, name);
+    refuse();
+    assert.equal(holds(w.episodes, text), false, name);
+  });
+});
+
+test('C1: a path that names a companion of another database is refused', t => {
+  const w = workspace(t);
+  const before = readdirSync(w.dir).sort();
+  for (const suffix of ['-wal', '-shm', '-journal', '-WAL']) {
+    const file = join(w.dir, `proposals.db${suffix}`);
+    refused(episodesCli(w, 'record', [], {idempotency_key: 'k'}, file), 'INVALID_INPUT');
+    refused(episodesCli(w, 'list', [], undefined, file), 'INVALID_INPUT');
+  }
+  assert.deepEqual(readdirSync(w.dir).sort(), before);
+});
+
+test('C6: a command of one namespace is not told the ids of another', t => {
+  const w = workspace(t);
+  const two = {...SCOPE, namespace: 'two'};
+  const other = join(w.dir, 'two.json');
+  writeFileSync(other, JSON.stringify(two), {mode: 0o600});
+  const store = new Store(w.database);
+  const {record_id} = store.execute(two, 'observe', {source_ref: 'fixture:t', observed_at: '2026-12-01T10:00:00Z',
+    text: 'a synthetic note of the second space', idempotency_key: 't'}) as {record_id: string};
+  store.close();
+  ok(cli(['episodes', 'record', other, w.database, w.episodes], JSON.stringify({idempotency_key: 'two'})));
+  const older = readFileSync(w.database);
+  const writer = new Store(w.database);
+  writer.execute(two, 'revoke', {record_id, expected_version: 1, reason: 'fixture', idempotency_key: 'rv'});
+  writer.close();
+  writeFileSync(w.database, older);
+  const mine = episodesCli(w, 'record', [], {idempotency_key: 'one'});
+  assert.equal(mine.status, 0, mine.stderr);
+  assert.ok(!mine.stderr.includes(record_id), mine.stderr);
+  const forgot = episodesCli(w, 'forget', [ok(mine).episode_id]);
+  assert.ok(!forgot.stderr.includes(record_id), forgot.stderr);
+  // Its own namespace is still told.
+  const own = cli(['episodes', 'record', other, w.database, w.episodes], JSON.stringify({idempotency_key: 'again'}));
+  assert.ok(own.stderr.includes(record_id), own.stderr);
+});
