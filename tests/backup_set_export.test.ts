@@ -268,6 +268,25 @@ test('C3: nothing can be written between one section and the next, and nothing h
   assert.deepEqual(seen, ['taking: closed', 'snapshot: free', 'part: free', 'publish: free']);
 });
 
+test('C3: a snapshot that takes too long gives way to who wants to save, and is tried again', t => {
+  const w = workspace(t);
+  saved(w.open(), 'a', 'una nota inventada');
+  let slow = 1;
+  const seen: string[] = [];
+  const store = w.open(w.db, {setLockMs: 300, onSetStep: step => {
+    seen.push(step);
+    if (step === 'taking' && slow-- > 0) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 400);
+  }});
+  exported(store, join(w.dir, 'set'));
+  assert.deepEqual(seen, ['taking', 'taking', 'snapshot', 'part', 'publish']);
+  assert.equal(checkSet(scope, {directory: join(w.dir, 'set')}).complete, true);
+  // One that is always too slow is left, and says so.
+  slow = Infinity;
+  refused(() => exported(store, join(w.dir, 'other')), 'UNAVAILABLE', /^SET_TOO_SLOW: /);
+  assert.deepEqual([remains(w.dir), existsSync(join(w.dir, 'other'))], [[], false]);
+  saved(store, 'b', 'otra nota inventada');
+});
+
 test('C3: a process that saves pairs without rest never fails, and no copy holds half of a pair', async t => {
   const w = workspace(t);
   const store = w.open();
