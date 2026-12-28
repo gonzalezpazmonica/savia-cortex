@@ -2,7 +2,8 @@
 // (docs/specs/SC-010-A1-folder-import.md). Invented notes, offline.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test, type TestContext } from 'node:test';
@@ -818,5 +819,93 @@ for (const [what, prepare] of RETIRED) {
     assert.equal(done.status, 1, done.stdout);
     assert.match(done.stderr, /No se ha guardado nada/);
     assert.deepEqual(ws.records(), left);
+  });
+}
+
+// --- Reading through the public reads changes nothing that is shown or written, over a folder of 300 notes. ---
+
+// Eight long notes, cut at their headings, and short ones up to 300.
+const LONG = Array.from({length: 8}, (_, i) => `largas/${i}.md`);
+const short = (i: number) => `cortas/${String(i).padStart(3, '0')}.md`;
+const shorts = (from: number, count: number) => Array.from({length: count}, (_, i) => short(from + i));
+const MANY: Record<string, string> = Object.fromEntries([
+  ...LONG.map((file, i) => [file, long(`Cuaderno ${i}`, [`Antes ${i}`, `Durante ${i}`, `Después ${i}`])]),
+  ...Array.from({length: 292}, (_, i) => [short(i), `# Apunte ${i}\n\nDato inventado número ${i}.\n`]),
+]);
+
+// What happens to the folder and to the memory between a first import and the next one.
+type Folder = ReturnType<typeof setup>;
+type Put = (file: string, content: string) => void;
+const move = (ws: Folder, put: Put, from: string, to: string, content = MANY[from]!) => {
+  rmSync(join(ws.folder, from));
+  put(to, content);
+};
+const BETWEEN: Record<string, (ws: Folder, put: Put) => void> = {
+  'new notes': (_, put) => {
+    for (let i = 0; i < 12; i++) put(`nuevas/${i}.md`, `# Nueva ${i}\n\nTexto nuevo ${i}.\n`);
+  },
+  'changed notes': (_, put) => {
+    for (const file of shorts(0, 12)) put(file, `${MANY[file]}Añadido después.\n`);
+    put(LONG[0]!, MANY[LONG[0]!]!.replace('## Durante 0\n\n', '## Durante 0\n\nCorregido. '));
+  },
+  'renamed notes': (ws, put) => {
+    for (const file of [...shorts(20, 12), LONG[1]!]) move(ws, put, file, `movidas/${file.replace('/', '-')}`);
+  },
+  'notes that are gone': ws => {
+    for (const file of [...shorts(40, 12), LONG[2]!]) rmSync(join(ws.folder, file));
+  },
+  // Withdrawn and then left as they are, renamed, or retitled.
+  'withdrawn memories': (ws, put) => {
+    const records = ws.records();
+    for (const file of [...shorts(60, 6), LONG[3]!]) {
+      revoke(ws, records.find(record => record.source_ref === `md:notas/${file}`)!.id);
+    }
+    move(ws, put, short(61), 'movidas/retirada.md');
+    for (const file of [short(62), LONG[3]!]) put(file, MANY[file]!.replace('# ', '# Otra vez: '));
+  },
+};
+
+// Taken from the version that still opened the database (commit faa232e), by running these tests over its src/.
+// The --confirm value is left out: SC-010-A1 puts in it how many records are no longer current.
+const AS_BEFORE: Record<string, string> = {
+  'new notes': 'cd998cd67ae0da05',
+  'changed notes': 'd606a8d96c7ca8c3',
+  'renamed notes': '5ce8a1adc7c653dd',
+  'notes that are gone': '6a55f7d5af77babe',
+  'withdrawn memories': 'c194e44fa5bf183c',
+};
+
+// What the memory holds without identifiers or dates: each text, where it came from and whether it is current.
+function held(database: string) {
+  const db = new DatabaseSync(database, {readOnly: true});
+  try {
+    const retired = new Set(db.prepare("SELECT json_extract(response,'$.record_id') AS id FROM receipts WHERE operation='revoke'")
+      .all().map(row => String(row.id)));
+    return db.prepare('SELECT id, source_ref, text FROM records WHERE version=1').all()
+      .map(row => JSON.stringify([row.source_ref, retired.has(String(row.id)), row.text])).sort();
+  } finally {
+    db.close();
+  }
+}
+
+for (const [what, change] of Object.entries(BETWEEN)) {
+  test(`300 notes, ${what}: the same summary and the same memory as before the change of reads`, t => {
+    const ws = setup(t, {});
+    // The date of a note is part of what is stored.
+    const date = new Date('2026-12-01T12:00:00Z');
+    const put: Put = (file, content) => {
+      ws.write(file, content);
+      utimesSync(join(ws.folder, file), date, date);
+    };
+    for (const [file, content] of Object.entries(MANY)) put(file, content);
+    ws.save('--all');
+    change(ws, put);
+    const stable = (out: string) => out.replaceAll(ws.dir, '<dir>')
+      .replace(/--confirm [0-9a-f]{16}/g, '--confirm <valor>').replace(/(Marca de agua[^:]*): .*/g, '$1: <marca>');
+    const summary = ws.preview('--all');
+    const confirm = /--confirm ([0-9a-f]{16})/.exec(summary)?.[1];
+    const saved = confirm ? ws.preview('--all', '--confirm', confirm) : '';
+    const seen = JSON.stringify([stable(summary), stable(saved), held(ws.database), stable(ws.preview('--all'))]);
+    assert.equal(createHash('sha256').update(seen).digest('hex').slice(0, 16), AS_BEFORE[what], seen);
   });
 }
