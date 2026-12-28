@@ -2,6 +2,7 @@
 // begins: the same selection for every consumer, always saying how much it leaves out. `history` is the one step
 // that gives a text a correction replaced. SC-027 annex A1 adds what waits for attention (src/attention.ts): a section
 // of `start` when it is asked for, and the `due` step that gives all of it. Contract: docs/contracts/read-v1.md.
+import { waitingFor } from './agenda.ts';
 import * as attention from './attention.ts';
 import { CortexError } from './errors.ts';
 import { atStep, type Attention, meter, parseReadWithStart, ReadError, readCursor, type StartStep,
@@ -171,7 +172,7 @@ function startStep(context: ReadContext, asked: Extract<StartStep, {op: 'start'}
 const SHOWN = 200;
 
 const due = (context: ReadContext, named: ReadonlySet<string>, project: string) =>
-  attention.report(context, currentNotes(context.db, context.namespace, named, true), project);
+  waitingFor(context, currentNotes(context.db, context.namespace, named, true), project);
 
 // How many wait, by kind, and the first of them that fit, with their texts cut short. The bytes are its own: it
 // takes nothing from those of the notes.

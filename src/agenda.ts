@@ -307,6 +307,9 @@ export function readAgenda(context: ReadContext, served: () => Rule, data: Dict)
   }
 }
 
+const OWN: attention.Agenda = {comparing, present, state: STATE};
+export const waitingFor = (context: ReadContext, served: Rule, project?: string) => attention.report(OWN, context, served, project);
+
 // What waits for attention (src/attention.ts), from one snapshot: all of it, or what is asking of one petition.
 function readAttention(context: ReadContext, served: () => Rule, data: Dict) {
   const {db} = context;
@@ -314,11 +317,11 @@ function readAttention(context: ReadContext, served: () => Rule, data: Dict) {
   try {
     if (data.seen !== undefined) {
       const {of, id} = data.seen as {of: attention.Of; id: string};
-      return {seen: attention.seenNow(context, served(), of, id)};
+      return {seen: attention.seenNow(OWN, context, served(), of, id)};
     }
     const {project} = closed(data.due, ['project']);
     return {schema_version: 1, authorizes_action: false, notice: attention.NOTICE,
-      ...attention.report(context, served(), project === undefined ? undefined : bounded(project, 128))};
+      ...waitingFor(context, served(), project === undefined ? undefined : bounded(project, 128))};
   } finally {
     db.exec('COMMIT');
   }

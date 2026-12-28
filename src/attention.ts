@@ -3,7 +3,7 @@
 // anyone to; and nothing of a note that was withdrawn is named or counted.
 import { lstatSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
-import { comparing, type Condition, present, type Rule, STATE } from './agenda.ts';
+import type { comparing, Condition, Rule } from './agenda.ts';
 import * as claims from './claims.ts';
 import * as history from './history.ts';
 import type { ReadContext } from './reads.ts';
@@ -15,6 +15,8 @@ export const SOON_MS = 7 * 24 * 3_600_000;
 // The most urgent first.
 export const KINDS = ['expired', 'due', 'expiring', 'unchecked', 'claim'] as const;
 type Kind = typeof KINDS[number];
+// What is taken from the agenda is handed in by it: this module does not load src/agenda.ts, which loads this one.
+export type Agenda = {comparing: typeof comparing; present: (db: DatabaseSync) => boolean; state: string};
 export type Of = 'intention' | 'claim';
 type Change = {on: string; [field: string]: unknown};
 export type Item = {kind: Kind; agenda_id?: string; record_id?: string; type?: string; claim_id?: string; expires_at?: string;
@@ -39,18 +41,18 @@ const inProject = (db: DatabaseSync, namespace: string, project: string | undefi
 type Row = {agenda_id: string; record_id: string; type: string; match_by: 'all' | 'any'; conditions: string; expires_at: string;
   text: string};
 
-function intentions(context: ReadContext, served: Rule, project: string | undefined): {checked: boolean; found: Petition[]} {
+function intentions(agenda: Agenda, context: ReadContext, served: Rule, project: string | undefined): {checked: boolean; found: Petition[]} {
   const {db, namespace} = context;
-  if (!present(db)) return {checked: true, found: []};
+  if (!agenda.present(db)) return {checked: true, found: []};
   const labels = fieldColumns(db).labels;
   const rows = db.prepare(`WITH held AS MATERIALIZED (SELECT id AS note_id, text, ${labels} FROM records
       WHERE namespace=? AND id IN (SELECT record_id FROM agenda WHERE namespace=?) AND ${served.sql})
     SELECT a.id AS agenda_id, a.record_id, a.type, a.match_by, a.conditions, a.expires_at, held.text
     FROM agenda a JOIN held ON note_id=a.record_id
-    WHERE a.namespace=? AND ${STATE}='open' AND (? IS NULL OR held.project IS NULL OR held.project=?)`)
+    WHERE a.namespace=? AND ${agenda.state}='open' AND (? IS NULL OR held.project IS NULL OR held.project=?)`)
     .all(namespace, namespace, ...served.bind, namespace, project ?? null, project ?? null) as Row[];
   if (rows.length === 0) return {checked: true, found: []};
-  const {sound, reached, compare, entered} = comparing(context);
+  const {sound, reached, compare, entered} = agenda.comparing(context);
   // With a clock that decides nothing, nothing is said of the intentions, and the reply says so.
   if (!sound) return {checked: false, found: []};
   const now = context.clock();
@@ -128,8 +130,8 @@ function unsupported(context: ReadContext, project: string | undefined): Petitio
   });
 }
 
-function petitions(context: ReadContext, served: Rule, project: string | undefined) {
-  const {checked, found} = intentions(context, served, project);
+function petitions(agenda: Agenda, context: ReadContext, served: Rule, project: string | undefined) {
+  const {checked, found} = intentions(agenda, context, served, project);
   return {checked, found: [...found, ...unsupported(context, project)]};
 }
 
@@ -148,8 +150,8 @@ function deferred(context: ReadContext): (petition: Petition) => boolean {
 }
 
 // What waits, once each, the most urgent first. `project` leaves out what is of another one.
-export function report(context: ReadContext, served: Rule, project?: string) {
-  const {checked, found} = petitions(context, served, project);
+export function report(agenda: Agenda, context: ReadContext, served: Rule, project?: string) {
+  const {checked, found} = petitions(agenda, context, served, project);
   const putOff = deferred(context);
   const open = found.filter(petition => !putOff(petition));
   const reported = new Set(open.flatMap(petition => petition.item.changes.map(change => change.on === 'claim_state' ? change.claim_id : undefined)));
@@ -163,8 +165,8 @@ export function report(context: ReadContext, served: Rule, project?: string) {
 // ── Deferrals ──────────────────────────────────────────────────────────────
 
 // What is asking now, to be written down with a deferral of it; null when nothing is.
-export function seenNow(context: ReadContext, served: Rule, of: Of, id: string): string[] | null {
-  return petitions(context, served, undefined).found.find(petition => petition.of === of && petition.id === id)?.seen ?? null;
+export function seenNow(agenda: Agenda, context: ReadContext, served: Rule, of: Of, id: string): string[] | null {
+  return petitions(agenda, context, served, undefined).found.find(petition => petition.of === of && petition.id === id)?.seen ?? null;
 }
 
 // The table is made by the first deferral, inside its transaction. A program that does not know it defers nothing.
