@@ -1,0 +1,114 @@
+// SC-007 annex A6, docs/contracts/claims-v0.md: the two reads of claims, a page of them and why one stands. Each
+// reply comes from one snapshot and writes nothing. No note text is given here, and nothing of a source that is
+// withdrawn, derived from a withdrawn one or named by a ledger newer than the database: no id, no origin, no count.
+import * as claims from './claims.ts';
+import { CortexError } from './errors.ts';
+import { readCursor, writeCursor } from './read_batch.ts';
+import type { ReadContext } from './reads.ts';
+import { bounded, type Dict, integer, restoreMark } from './schema.ts';
+
+export const PAGE = 20;
+export const MAX_PAGE = 50;
+// What is said of a source whose group is not known (rule 2). No group of a claim entered by command has this name.
+export const UNKNOWN = 'unknown';
+
+export type SourceRef = {record_id: string; version: number; source_ref: string; observed_at: string; group: string};
+export type Explanation = {claim_id: string; state: 'denied'} | {
+  claim_id: string; state: claims.Evaluation['state']; statement: string | null; threshold: number;
+  support_groups: number; missing_groups: number; support: SourceRef[]; contradiction: SourceRef[];
+  withdrawal_reasons: Array<{reason_record_id: string; recorded_at: string}>;
+};
+export type Entry = {claim_id: string; state: 'denied'} | {
+  claim_id: string; state: claims.Evaluation['state']; statement: string | null; threshold: number;
+  support_groups: number; has_contradiction: boolean;
+};
+
+function closed(data: Dict, keys: string[]) {
+  if (Object.keys(data).some(key => key !== 'namespace' && !keys.includes(key))) throw new CortexError('INVALID_INPUT');
+}
+
+type Seen = {named: Set<string>; hidden: Set<string>};
+
+// One transaction, with the ids that no reply may give read once inside it.
+function snapshot<T>(context: ReadContext, apply: (seen: Seen) => T): T {
+  const {db, namespace} = context;
+  db.exec('BEGIN');
+  try {
+    const named = context.hiddenByLedger();
+    const derived = claims.hasClaims(db) ? claims.derivedFromWithdrawn(db, namespace) : [];
+    return apply({named, hidden: new Set([...derived, ...named])});
+  } finally {
+    db.exec('COMMIT');
+  }
+}
+
+// What a claim that has been recomputed rests on now.
+function facts({db, namespace}: ReadContext, {hidden}: Seen, row: claims.ClaimRow) {
+  const refs = claims.refsOf(db, namespace, row.id, hidden);
+  const {state, groups} = claims.evaluate(refs, row.threshold);
+  const valid = refs.filter(ref => !claims.cut(refs, ref));
+  const version = db.prepare('SELECT version FROM records WHERE namespace=? AND id=?');
+  // The sentence is withheld when its text is that of a source that left, and when the claim lost a source and no
+  // longer stands. It is never called a conclusion: the state goes with it.
+  const taken = claims.statementSources(db, namespace, row.id)
+    .some(id => hidden.has(id) || version.get(namespace, id)?.version !== 1);
+  const lost = valid.length < refs.length && state !== 'current';
+  return {state, groups, refs, valid, statement: taken || lost ? null : row.statement};
+}
+
+export function list(context: ReadContext, data: Dict): {total: number; next_cursor: string | null; claims: Entry[]} {
+  closed(data, ['record_id', 'limit', 'cursor']);
+  const {db, namespace} = context;
+  const record = data.record_id === undefined ? undefined : bounded(data.record_id, 128);
+  const limit = data.limit === undefined ? PAGE : integer(data.limit, 1, MAX_PAGE);
+  return snapshot(context, seen => {
+    // A note that is not current is used by nothing, whether it left, never was or is of another namespace.
+    const current = record === undefined || (!seen.hidden.has(record) &&
+      db.prepare('SELECT version FROM records WHERE namespace=? AND id=?').get(namespace, record)?.version === 1);
+    const listing = {namespace, kind: 'claims', source_ref: record, mark: restoreMark(db) ?? ''};
+    const anchor = data.cursor === undefined ? undefined : readCursor(listing, bounded(data.cursor, 1024));
+    if (!current || !claims.hasClaims(db)) return {total: 0, next_cursor: null, claims: []};
+    const rows = claims.claimRows(db, namespace, record, anchor?.position ?? 0, limit + 1);
+    const page = rows.slice(0, limit);
+    const last = page.at(-1);
+    return {
+      total: claims.countClaims(db, namespace, record),
+      next_cursor: rows.length > limit ? writeCursor(listing, {position: last!.position, id: last!.id}) : null,
+      claims: page.map((row): Entry => {
+        // Rule 4: until it is recomputed, nothing about the claim is served.
+        if (row.pending === 1) return {claim_id: row.id, state: 'denied'};
+        const {state, statement, groups, valid} = facts(context, seen, row);
+        return {claim_id: row.id, state, statement, threshold: row.threshold, support_groups: groups.length,
+          has_contradiction: valid.some(ref => ref.kind === 'contradiction')};
+      }),
+    };
+  });
+}
+
+export function explain(context: ReadContext, data: Dict): Explanation {
+  closed(data, ['claim_id']);
+  const {db, namespace} = context;
+  const id = bounded(data.claim_id, 128);
+  return snapshot(context, seen => {
+    // Asked by (namespace, id): a claim of another namespace and one that does not exist are the same answer.
+    const row = claims.hasClaims(db) ? claims.claimRow(db, namespace, id) : undefined;
+    if (!row) throw new CortexError('NOT_FOUND');
+    if (row.pending === 1) return {claim_id: id, state: 'denied'};
+    const {state, statement, groups, refs, valid} = facts(context, seen, row);
+    const read = db.prepare('SELECT version, source_ref, observed_at FROM records WHERE namespace=? AND id=?');
+    const sources = (kind: claims.Ref['kind']) => valid.filter(ref => ref.kind === kind).map(ref => {
+      const record = read.get(namespace, ref.record_id)!;
+      return {record_id: ref.record_id, version: Number(record.version), source_ref: String(record.source_ref),
+        observed_at: String(record.observed_at), group: claims.groupOf(refs, ref) ?? UNKNOWN};
+    });
+    // The reasons the view of A1 gives, without any that a reader is not served: the view looks only at the record.
+    const view = claims.view(db, namespace, id, 'explanation', seen.named) as
+      {withdrawal_reasons: Array<{reason_record_id: string; recorded_at: string}>};
+    return {
+      claim_id: id, state, statement, threshold: row.threshold,
+      support_groups: groups.length, missing_groups: Math.max(0, row.threshold - groups.length),
+      support: sources('support'), contradiction: sources('contradiction'),
+      withdrawal_reasons: view.withdrawal_reasons.filter(reason => !seen.hidden.has(reason.reason_record_id)),
+    };
+  });
+}

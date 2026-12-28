@@ -49,6 +49,7 @@ async function main() {
   const args = process.argv.slice(2);
   // SC-008 acceptance has its own arguments and reads no standard input.
   if (args[0] === 'proposals') return runProposals(args.slice(1));
+  if (args[0] === 'claims') return (await import('./claims_cli.ts')).runClaims(args.slice(1));
   // SC-012: the phone page takes no scope file or database, and only this command loads it.
   if (args[0] === 'phone') return (await import('./phone.ts')).phoneCommand(args.slice(1));
   const [operation, configPath, databasePath, ...flags] = args;

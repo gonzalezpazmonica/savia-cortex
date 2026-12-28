@@ -69,7 +69,9 @@ export const DERIVED_FROM_WITHDRAWN = `
     JOIN records o ON o.namespace=c.namespace AND o.id=c.derived_from
     WHERE c.namespace=? AND o.version<>1
     UNION
-    SELECT c.record_id FROM claim_refs c JOIN hidden h ON c.derived_from=h.id WHERE c.namespace=?
+    -- CROSS JOIN keeps this order: from each hidden id to what declares it, by index. The other way round every
+    -- hidden id walks every reference of the namespace.
+    SELECT c.record_id FROM hidden h CROSS JOIN claim_refs c ON c.derived_from=h.id WHERE c.namespace=?
   ) SELECT id FROM hidden`;
 
 // A stored withdrawal. The partial index `records_withdrawn` (src/store.ts) has this very condition:
@@ -239,6 +241,33 @@ export function groupMembers(db: DatabaseSync, namespace: string, group: string,
     for (const ref of refs) if (groupOf(refs, ref) === group) members.add(ref.record_id);
   }
   return [...members].sort();
+}
+
+// SC-007 annex A6: the claims of a namespace in the order they were entered, or only those with a reference to
+// `record`. A position is where a page left off.
+export type ClaimRow = {position: number; id: string; statement: string; threshold: number; pending: number};
+const USING = 'AND id IN (SELECT claim_id FROM claim_refs WHERE namespace=? AND record_id=?)';
+const CLAIM_COLUMNS = 'rowid AS position, id, statement, threshold, pending';
+
+export function claimRows(db: DatabaseSync, namespace: string, record: string | undefined, after: number, limit: number): ClaimRow[] {
+  const using = record === undefined ? [] : [namespace, record];
+  return db.prepare(`SELECT ${CLAIM_COLUMNS} FROM claims WHERE namespace=? ${using.length ? USING : ''} AND rowid>?
+    ORDER BY rowid LIMIT ?`).all(namespace, ...using, after, limit) as ClaimRow[];
+}
+
+export function countClaims(db: DatabaseSync, namespace: string, record?: string): number {
+  const using = record === undefined ? [] : [namespace, record];
+  return Number(db.prepare(`SELECT COUNT(*) AS n FROM claims WHERE namespace=? ${using.length ? USING : ''}`)
+    .get(namespace, ...using)!.n);
+}
+
+export function claimRow(db: DatabaseSync, namespace: string, claim: string): ClaimRow | undefined {
+  return db.prepare(`SELECT ${CLAIM_COLUMNS} FROM claims WHERE namespace=? AND id=?`).get(namespace, claim) as ClaimRow | undefined;
+}
+
+export function statementSources(db: DatabaseSync, namespace: string, claim: string): string[] {
+  return db.prepare('SELECT record_id FROM statement_sources WHERE namespace=? AND claim_id=?')
+    .all(namespace, claim).map(row => String(row.record_id));
 }
 
 type Source = {record_id: string; source_ref: string; observed_at: string; text: string | null; group: string | null};

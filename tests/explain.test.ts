@@ -8,7 +8,8 @@ import { Store } from '../src/store.ts';
 
 // SC-007 annex A6: the two reads of claims that reader(scope) publishes, `claims` (a page of them) and `explain`.
 const scope = {principal: 'synthetic', namespace: 'one'};
-const OBSERVED_AT = '2026-12-20T10:00:00Z';
+// As the store keeps a date.
+const OBSERVED_AT = '2026-12-20T10:00:00.000Z';
 const SENTENCE = 'The invented pipeline gets faster with the shared cache';
 
 type Dict = Record<string, any>;
@@ -228,16 +229,17 @@ test('with 4096 claims a page and an explain take less than a second each', t =>
   const link = db.prepare("INSERT INTO claim_refs VALUES('one', ?, ?, ?, ?, ?)");
   for (let i = 1; i < 4096; i++) {
     claim.run(`claim-${i}`, `Invented sentence ${i}`);
-    const at = (n: number) => notes[(i + n) % notes.length];
-    link.run(`claim-${i}`, at(0), 'support', 'g-a', null);
-    link.run(`claim-${i}`, at(1), 'support', null, at(0));
-    link.run(`claim-${i}`, at(2), 'support', 'g-b', null);
-    link.run(`claim-${i}`, at(3), 'contradiction', 'g-c', null);
+    // One origin with a hundred notes derived from it, and two hundred that are not.
+    const own = (n: number) => notes[101 + ((i + n) % 199)];
+    link.run(`claim-${i}`, notes[0], 'support', 'g-a', null);
+    link.run(`claim-${i}`, notes[1 + (i % 100)], 'support', null, notes[0]);
+    link.run(`claim-${i}`, own(0), 'support', 'g-b', null);
+    link.run(`claim-${i}`, own(1), 'contradiction', 'g-c', null);
   }
   db.exec('COMMIT');
   db.close();
   const writer = new Store(w.path);
-  writer.execute(scope, 'revoke', {record_id: notes[7], expected_version: 1, reason: 'invented', idempotency_key: key()});
+  writer.execute(scope, 'revoke', {record_id: notes[0], expected_version: 1, reason: 'invented', idempotency_key: key()});
   writer.close();
   const reads = w.read();
   const timed = (name: string, apply: () => Dict) => {
@@ -249,6 +251,6 @@ test('with 4096 claims a page and an explain take less than a second each', t =>
     return answer;
   };
   assert.equal(timed('claims', () => reads.claims({limit: 50})).total, 4096);
-  assert.equal(timed('claims of one note', () => reads.claims({record_id: notes[1], limit: 50})).claims.length, 50);
+  assert.equal(timed('claims of one note', () => reads.claims({record_id: notes[150], limit: 30})).claims.length, 30);
   assert.equal(timed('explain', () => reads.explain({claim_id: 'claim-4000'})).claim_id, 'claim-4000');
 });

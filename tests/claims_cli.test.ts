@@ -7,7 +7,7 @@ import { test, type TestContext } from 'node:test';
 
 // SC-007 annex A6: `cortex claims add|group|list|explain`.
 type Dict = Record<string, any>;
-const OBSERVED_AT = '2026-12-20T10:00:00Z';
+const OBSERVED_AT = '2026-12-20T10:00:00.000Z';
 const SENTENCE = 'The invented pipeline gets faster with the shared cache';
 
 function workspace(t: TestContext) {

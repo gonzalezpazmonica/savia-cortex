@@ -5,6 +5,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import * as claims from './claims.ts';
 import { CortexError } from './errors.ts';
+import * as explanation from './explain.ts';
 import * as fts from './fts.ts';
 import * as history from './history.ts';
 import type { Budget } from './mcp_budget.ts';
@@ -364,6 +365,8 @@ export const READS = {
   find,
   batch,
   history: versions,
+  claims: explanation.list,
+  explain: explanation.explain,
 };
 
 type Reads = typeof READS;
