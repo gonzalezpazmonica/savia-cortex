@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { warnBackup } from './backup_warning.ts';
 import { CortexError, SimilarExists, WithdrawnBefore } from './errors.ts';
 import { isExpired, loadIdentity } from './identity.ts';
-import { ProposalStore } from './proposal_store.ts';
+import { ProposalStore, type ProposalView } from './proposal_store.ts';
 import { describe, describeHistory, describeList, describeOutcome, explain, shellQuote, type Same } from './proposal_view.ts';
 import { Store } from './store.ts';
 
@@ -102,27 +102,13 @@ function run(args: Args): number {
       };
       // Accepting reads the ledger on its way; the others say it here (SC-014 rule 8).
       if (args.verb !== 'accept') main.checkLedger(scope.namespace);
-      if (args.verb === 'list') {
-        const listed = proposals.list(args.all ? {} : {state: 'PENDING'}, scope);
-        // One proposal the clock cannot judge does not hide the others: it is named without its text.
-        const views = listed.map(item => {
-          try { return proposals.show(item.proposal_id, scope); } catch (error) {
-            if (error instanceof CortexError && error.detail?.startsWith('CLOCK_BEHIND_PROPOSAL:')) {
-              return {...item, payload: null, withheld: 'CLOCK_BEHIND_PROPOSAL' as const};
-            }
-            throw error;
-          }
-        });
-        print({proposals: views.map(item => 'withheld' in item ? item : describe(item, target).data)},
-          () => describeList(views, (verb, id) => commandFor(args, verb, [id]), process.stdout.columns));
-        return 0;
-      }
-      if (args.verb === 'show') {
-        const view = proposals.show(args.id, scope);
+      // What the proposed text meets in the database: the notes that hold it and, if none does, whether it was
+      // withdrawn before. What a yes would do depends on both.
+      const check = (view: ProposalView) => {
         // SC-014 rule 5: the person is told before deciding. A key problem does not hide the proposal.
         let withdrawn: ReturnType<Store['withdrawnBefore']> = [];
         let problem: string | undefined;
-        const text = view.operation === 'revoke' ? undefined : view.payload?.text;
+        const text = view.state !== 'PENDING' || view.operation === 'revoke' ? undefined : view.payload?.text;
         // The note being corrected is not a duplicate of its own replacement.
         const same: Same = {identical: [], similar: []};
         if (typeof text === 'string') {
@@ -139,6 +125,33 @@ function run(args: Args): number {
             problem = error.detail;
           }
         }
+        return {withdrawn, problem, same};
+      };
+      if (args.verb === 'list') {
+        const listed = proposals.list(args.all ? {} : {state: 'PENDING'}, scope);
+        // One proposal the clock cannot judge does not hide the others: it is named without its text.
+        const views = listed.map(item => {
+          try { return proposals.show(item.proposal_id, scope); } catch (error) {
+            if (error instanceof CortexError && error.detail?.startsWith('CLOCK_BEHIND_PROPOSAL:')) {
+              return {...item, payload: null, withheld: 'CLOCK_BEHIND_PROPOSAL' as const};
+            }
+            throw error;
+          }
+        });
+        // Only a program reads the effect of each one, and checking it reads the whole namespace.
+        const data = !args.json ? [] : views.map(item => {
+          // Withheld by the clock: nothing of it can be checked.
+          if ('withheld' in item) return {...item, effect: {code: 'unknown'}};
+          const {withdrawn, problem, same} = check(item);
+          return describe(item, target, withdrawn, problem, same).data;
+        });
+        print({proposals: data},
+          () => describeList(views, (verb, id) => commandFor(args, verb, [id]), process.stdout.columns));
+        return 0;
+      }
+      if (args.verb === 'show') {
+        const view = proposals.show(args.id, scope);
+        const {withdrawn, problem, same} = check(view);
         const described = describe(view, target, withdrawn, problem, same);
         const answer = [...withdrawn.flatMap(entry => ['--despite-withdrawal', entry.record_id]),
           ...(same.identical.length === 0 && same.similar.length > 0 ? ['--keep-both'] : [])];
