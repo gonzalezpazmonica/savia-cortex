@@ -803,6 +803,53 @@ test('C2: a union is not undone by an old version that goes only because of the 
   }
 });
 
+test('C3: a batch does not write, in place of others, a note that says a text that it withdraws itself', t => {
+  const f = proposalsFixture(t);
+  const {old, b, fixed} = corrected(f);
+  const [gone, source, child] = [f.seed('z', PHONE[1]), f.seed('s', GATE), f.seed('d', 'La llave está en el cajón.')];
+  derives(f, child, source);
+  const ids = [old, b, fixed, gone, source, child];
+  const before = get(f.database, ...ids);
+  const says = `${WATERING} el  TELÉFONO del vivero es 555 0101`;
+  const refused = (observe: Json[], retire: Json[], items: Json[]) => {
+    f.main(store => assert.throws(() => runBatch(store, scope, batchOf(observe, retire)), (error: any) => {
+      assert.deepEqual([error.code, error.context], ['WITHDRAWN_BEFORE', {items}]);
+      assert.doesNotMatch(String(error.detail), /555|vivero|cajón/);
+      return true;
+    }));
+    assert.deepEqual(get(f.database, ...ids), before);
+  };
+  const plain = note('n', 'Nota nueva.');
+  refused([plain, note('m', says, {replaces: targets([b, fixed])})], [revoke(gone)], [{list: 'observe', index: 1, record_ids: [gone]}]);
+  refused([note('m', says, {replaces: targets([b])})], [revoke(gone)], [{list: 'observe', index: 0, record_ids: [gone]}]);
+  // An old version of the very note that is corrected, and what derives from the one withdrawn.
+  refused([note('m', `${FENCE} ${PHONE.join(' ')}`, {replaces: targets([fixed])})], [revoke(old, 2)], [{list: 'observe', index: 0, record_ids: [old]}]);
+  refused([note('m', `${WATERING} La llave está en el cajón.`, {replaces: targets([b])})], [revoke(source)], [{list: 'observe', index: 0, record_ids: [child]}]);
+  // Other words are no reason to stop, and naming the record lets it in, with the answer kept.
+  const done = f.main(store => runBatch(store, scope, batchOf([note('m', says, {replaces: targets([b]), despite_withdrawal: [gone]}),
+    note('m2', 'El teléfono del vivero es 555 01012.', {replaces: targets([fixed])})], [revoke(gone)])));
+  assert.deepEqual(done.observe.map(row => row.state), ['active', 'active']);
+  assert.deepEqual(f.main(store => store.answers(scope.namespace)).map(row => [row.record_id, row.withdrawn_id, row.answer]),
+    [[done.observe[0].record_id, gone, 'despite_withdrawal']]);
+});
+
+test('C3: a batch on an old file still stops at a text that only the ledger knows as withdrawn, and names every item', t => {
+  const f = proposalsFixture(t);
+  const [a, b, gone, other] = [f.seed('a', WATERING), f.seed('b', FENCE), f.seed('z', PHONE[1]), f.seed('y', GATE)];
+  withdraw(f, other);
+  copyFileSync(f.database, join(f.dir, 'kept'));
+  withdraw(f, gone);
+  copyFileSync(join(f.dir, 'kept'), f.database);
+  const late = note('m', `${WATERING} ${PHONE[1]}`, {replaces: targets([a])});
+  for (const [observe, items] of [[[late], [[0, gone]]], [[late, note('n', GATE)], [[0, gone], [1, other]]]] as const) {
+    f.main(store => assert.throws(() => runBatch(store, scope, batchOf([...observe])), (error: any) => {
+      assert.deepEqual([error.code, error.context.items], ['WITHDRAWN_BEFORE', items.map(([index, id]) => ({list: 'observe', index, record_ids: [id]}))]);
+      return true;
+    }));
+    assert.deepEqual(status(f.database, a, b, gone), ['current', 'current', 'withdrawn']);
+  }
+});
+
 test('C4: a batch that joins notes and withdraws an old version, cut at any step, and the same order ends it', {timeout: 600_000}, async t => {
   await cuts(() => {
     const f = proposalsFixture(t);
