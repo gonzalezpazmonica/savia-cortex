@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import { TARGETS } from '../scripts/measure_corpus.ts';
 
 // Review r1 of the measures of 28 December 2026: the figures the annex says in prose must come out
 // of its own tables, so they are recomputed here from the text.
@@ -40,4 +41,13 @@ test('r1-P2-2: "up to N times longer" is the widest gap between the medians of t
   const words = ['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'];
   const widest = Math.round(Math.max(...slow.map((seconds, i) => seconds / fast[i]!)));
   assert.equal(annex.match(/took up to (\w+) times longer/)?.[1], words[widest - 1]);
+});
+
+test('r1-P2-3: the corpus does not claim a wording of the questions that the annex denies', () => {
+  const words = (text: string) => new Set(text.toLowerCase().match(/\p{L}{4,}/gu) ?? []);
+  const shared = TARGETS.filter(target => [...words(target.question)].some(word => words(`${target.title} ${target.body}`).has(word)));
+  assert.match(annex, /most questions share a word with their note/);
+  assert.ok(shared.length > TARGETS.length / 2, `${shared.length} of ${TARGETS.length} share a word`);
+  const source = readFileSync(new URL('../scripts/measure_corpus.ts', import.meta.url), 'utf8');
+  assert.doesNotMatch(source, /not as the note says it/);
 });
