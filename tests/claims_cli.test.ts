@@ -17,10 +17,12 @@ function workspace(t: TestContext) {
   const scope = join(dir, 'scope.json');
   writeFileSync(scope, JSON.stringify({principal: 'fixture', namespace: 'one'}));
   const database = join(dir, 'store');
-  const cli = (args: string[], input: unknown = '') => {
+  const cli = (args: string[], input: unknown = '', race?: Dict) => {
     const run = spawnSync(process.execPath, [
-      '--disable-warning=ExperimentalWarning', '--experimental-strip-types', 'src/cli.ts', ...args,
-    ], {input: typeof input === 'string' ? input : JSON.stringify(input), encoding: 'utf8'});
+      '--disable-warning=ExperimentalWarning', '--experimental-strip-types',
+      ...(race ? ['--import', './tests/support/claims_race.ts'] : []), 'src/cli.ts', ...args,
+    ], {input: typeof input === 'string' ? input : JSON.stringify(input), encoding: 'utf8',
+      env: race ? {...process.env, CLAIMS_RACE: JSON.stringify(race)} : process.env});
     assert.ifError(run.error);
     return {status: run.status, stdout: run.stdout, stderr: run.stderr};
   };
@@ -40,7 +42,11 @@ function workspace(t: TestContext) {
     const run = cli(['revoke', scope, database], {record_id, expected_version: 1, reason: 'invented', idempotency_key: `r-${++counter}`});
     assert.equal(run.status, 0, run.stderr);
   };
-  return {dir, scope, database, cli, claims, json, note, revoke};
+  // `verb` of claims with `race` in the middle of it, and the command that withdraws a note, to be run there.
+  const raced = (verb: string, input: unknown, race: Dict) => cli(['claims', verb, scope, database], input, race);
+  const revocation = (record_id: string) => ({args: ['revoke', scope, database],
+    input: {record_id, expected_version: 1, reason: 'invented', idempotency_key: `r-${++counter}`}});
+  return {dir, scope, database, cli, claims, json, note, revoke, raced, revocation};
 }
 
 function refused(run: {status: number | null; stdout: string; stderr: string}, error: string) {
@@ -304,4 +310,86 @@ test('a database older than its ledger says on stderr which notes it hides, neve
     assert.equal(warning.warning, 'WITHDRAWN_BY_LEDGER');
     assert.ok(run.stderr.includes(record_id), run.stderr);
   }
+});
+
+// A withdrawal that ends while `add` or `group` checks: what was read before it cannot decide what is written.
+function movedUnder(run: {status: number | null; stdout: string; stderr: string}, ...absent: string[]) {
+  const said = refused(run, 'UNAVAILABLE');
+  assert.match(said.detail, /^LEDGER_CHANGED/);
+  for (const part of absent) assert.ok(!run.stderr.toLowerCase().includes(part.toLowerCase()), run.stderr);
+}
+
+test('a note withdrawn while add checks the sentence does not stay inside the claim', t => {
+  const w = workspace(t);
+  // With an earlier withdrawal there are marks to compare with, as in any database in use.
+  w.revoke(w.note('An invented note that already left'));
+  const quoted = w.note('the runners were upgraded that week');
+  const input = {statement: 'Team B says the runners were upgraded that week.', idempotency_key: 'c'};
+  movedUnder(w.raced('add', input, {at: 'before-scan', run: [w.revocation(quoted)]}), quoted, 'runners');
+  assert.equal(w.json('list').total, 0);
+  refused(w.claims('add', [], input), 'WITHDRAWN_BEFORE');
+});
+
+test('a note saved and withdrawn after add has read the notes does not stay inside the claim', t => {
+  const w = workspace(t);
+  w.note('An invented note');
+  const keyed = w.note('An invented note that leaves in between');
+  const input = {statement: 'An invented note that leaves in between, says B', idempotency_key: 'c', statement_from: [keyed]};
+  movedUnder(w.raced('add', input, {at: 'after-scan', run: [w.revocation(keyed)]}), keyed, 'leaves in between');
+  assert.equal(w.json('list').total, 0);
+});
+
+test('a refusal does not name a note that was withdrawn while add checked', t => {
+  const w = workspace(t);
+  const quoted = w.note('the runners were upgraded that week');
+  const input = {statement: 'Team B says the runners were upgraded that week.', idempotency_key: 'c'};
+  movedUnder(w.raced('add', input, {at: 'after-scan', run: [w.revocation(quoted)]}), quoted);
+});
+
+test('add waits for a withdrawal that holds the database and has not reached the ledger yet', t => {
+  const w = workspace(t);
+  w.note('An invented note');
+  const hold = {database: w.database, ready: join(w.dir, 'held'),
+    line: JSON.stringify({namespace: 'one', id: 'synthetic-in-flight'})};
+  movedUnder(w.raced('add', {statement: SENTENCE, idempotency_key: 'c'}, {at: 'after-scan', hold}));
+  assert.equal(w.json('list').total, 0);
+});
+
+test('group does not annotate a source that was withdrawn after it read the claim', t => {
+  const w = workspace(t);
+  const leaving = w.note('An invented note that leaves');
+  const {claim_id} = w.json('add', [], {statement: SENTENCE, idempotency_key: 'c', support: [{record_id: leaving}]});
+  const input = {claim_id, record_id: leaving, group: 'g', idempotency_key: 'g'};
+  movedUnder(w.raced('group', input, {at: 'after-view', run: [w.revocation(leaving)]}), leaving);
+  refused(w.claims('group', [], input), 'NOT_FOUND');
+});
+
+test('the symbols that end a note do not hide that the sentence quotes it', t => {
+  const w = workspace(t);
+  const check = w.note('The deploy key rotates monthly \u2705');
+  const euro = w.note('\u20ac the invented budget was approved \u20ac');
+  const code = w.note('`restart the invented worker`');
+  const symbols = w.note('\u2705\u2705');
+  for (const [statement, quoted] of [
+    ['The deploy key rotates monthly, says B', check],
+    ['B writes: the invented budget was approved.', euro],
+    ['To fix it, restart the invented worker, says B', code],
+    // A note of symbols alone is still found as it is.
+    ['B answered \u2705\u2705 to the invented question', symbols],
+  ]) {
+    const said = refused(w.claims('add', [], {statement, idempotency_key: 'c'}), 'INVALID_INPUT');
+    assert.deepEqual(said.record_ids, [quoted], statement);
+  }
+});
+
+test('the contract and the annex say what is left open', () => {
+  const contract = readFileSync('docs/contracts/claims-v0.md', 'utf8');
+  const annex = readFileSync('docs/specs/SC-007-A6-claim-reading.md', 'utf8');
+  for (const text of [contract, annex]) {
+    assert.match(text, /LEDGER_CHANGED/);
+    assert.match(text, /between that last look and the write/);
+    assert.match(text, /punctuation marks and symbols around one word/);
+  }
+  assert.match(contract, /punctuation or symbols/);
+  assert.match(contract, /invisible characters/);
 });
