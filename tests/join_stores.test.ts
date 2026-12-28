@@ -595,8 +595,8 @@ test('C4: the copy is the destination of before, and going back to it with the l
   assert.deepEqual(to.current().map(note => note.id).sort(), [kept, enters].sort());
 });
 
-// Cuts the same command at each of its steps and repeats it. `hidden` are the notes that the person chose to withdraw: a
-// withdrawal reaches the ledger before the database, so between the two they are already hidden, and nothing else is.
+// Cuts the same command at each of its steps and repeats it. `hidden` are the notes that the person chose to withdraw and
+// those that leave with them, or with one that the person chose to replace: a withdrawal reaches the ledger before the database, so between the two they are already hidden, and nothing else is.
 async function cutsEverywhere(w: ReturnType<typeof workspace>, to: Base, from: Base, answers: Json, hidden: string[], finished: (target: Base) => void) {
   const file = join(w.dir, 'cut-answers.json');
   writeFileSync(file, JSON.stringify(answers));
@@ -682,6 +682,14 @@ test('C4: with a withdrawal, a replacement and a note kept by choice, the same c
   const below = to.save('Resumen inventado de la fragua');
   to.use(store => store.execute(to.scope, 'claim_add', {statement: 'Conclusión inventada', idempotency_key: 'claim',
     support: [{record_id: leaves, group: 'g'}, {record_id: below, derived_from: leaves}]}));
+  // From the note to replace derives another, which has an old version and one more note derived from it.
+  const [firstPlan, plan, notice] = ['Horario inventado de la fragua', 'Horario inventado y corregido de la fragua', 'Aviso inventado de la fragua'];
+  const planned = to.correct(to.save(firstPlan), plan);
+  const noticed = to.save(notice);
+  for (const [id, origin] of [[planned, moved], [noticed, planned]]) {
+    to.use(store => store.execute(to.scope, 'claim_add', {statement: `Conclusión inventada sobre ${origin}`, idempotency_key: `claim-${id}`,
+      support: [{record_id: origin, group: 'g'}, {record_id: id, derived_from: origin}]}));
+  }
   from.revoke(kept);
   from.revoke(from.correct(old, gone));
   from.correct(moved, 'La fragua inventada abre de tarde');
@@ -693,8 +701,8 @@ test('C4: with a withdrawal, a replacement and a note kept by choice, the same c
     if (choice.kind !== 'other_fields') answers[choice.choice] = wanted[choice.destination_id];
   }
   assert.deepEqual(Object.values(answers).sort(), ['keep', 'replace', 'withdraw', 'withdraw']);
-  await cutsEverywhere(w, to, from, answers, [leaves, below], target => {
-    for (const text of [gone, 'Resumen inventado de la fragua', 'La fragua inventada tuvo un yunque']) assert.equal(target.holds(text), false);
+  await cutsEverywhere(w, to, from, answers, [leaves, below, planned, noticed], target => {
+    for (const text of [gone, 'Resumen inventado de la fragua', 'La fragua inventada tuvo un yunque', firstPlan, plan, notice]) assert.equal(target.holds(text), false);
     assert.deepEqual(target.current().map(note => note.text).sort(), ['La fragua inventada abre de mañana', 'La fragua inventada abre de tarde',
       'La fragua inventada es nueva', 'La fragua inventada tiene fuelle']);
   });
@@ -744,6 +752,76 @@ test('C4: after that cut, the same command with the same answers finishes, and s
     assert.deepEqual([to.holds(text), to.current().map(note => note.id)], [false, [enters]]);
     w.settled(to, from);
   }
+});
+
+// The ledger has the lines of this join, and the change of the database was never committed.
+function cutBeforeCommit(w: ReturnType<typeof workspace>, to: Base, from: Base, answers: Json, fingerprint: string) {
+  const cut = spawnSync(process.execPath, [...NODE, '--import', pathToFileURL(join(ROOT, 'tests/support/batch_hook.ts')).href,
+    join(ROOT, 'scripts/join_stores.ts'), ...w.argv('apply', to, from, answers, ['--confirm', fingerprint, '--backup', w.backups])],
+  {encoding: 'utf8', env: {...w.env, CORTEX_BATCH_HOOK: 'kill-before-commit'}, timeout: 120_000});
+  assert.equal(cut.signal, 'SIGKILL', cut.stderr);
+}
+
+test('C4: a cut replacement that takes derived notes is finished by the same command, and by a new summary that says the same', t => {
+  for (const repeat of ['command', 'summary']) {
+    const w = workspace(t);
+    const text = 'Resumen inventado del vivero';
+    const {to, from, shared} = derivedInDestination(w, text);
+    const now = from.correct(shared, 'El vivero inventado abre los jueves');
+    const answers = {[w.summary(to, from).choices[0].choice]: 'replace'};
+    const seen = w.summary(to, from, answers);
+    assert.deepEqual(seen.choices.map((choice: Json) => [choice.kind, choice.also_withdraws]), [['replaced_in_source', 1]]);
+    cutBeforeCommit(w, to, from, answers, seen.fingerprint);
+    // The derived note is hidden already, and nothing else changed.
+    assert.deepEqual([to.holds(text), to.current().map(note => note.id)], [true, [shared]]);
+    const after = w.summary(to, from, answers);
+    assert.deepEqual([after.fingerprint, after.choices], [seen.fingerprint, seen.choices]);
+    if (repeat === 'command') w.ok(w.apply(to, from, seen.fingerprint, answers));
+    else w.joined(to, from, () => 'replace');
+    assert.deepEqual([to.holds(text), to.current().map(note => note.id)], [false, [now]]);
+    assert.deepEqual(to.history(now), from.history(now));
+    w.settled(to, from);
+  }
+});
+
+test('C4: a note withdrawn before the join does not count as there because a replacement that is not done would have taken it', t => {
+  const w = workspace(t);
+  const text = 'El vivero inventado abre los jueves';
+  const {to, from, shared, below} = derivedInDestination(w, text);
+  const gone = 'Aviso inventado del vivero';
+  const notice = to.save(gone);
+  to.use(store => store.execute(to.scope, 'claim_add', {statement: 'Otra conclusión inventada', idempotency_key: 'claim-2',
+    support: [{record_id: shared, group: 'g'}, {record_id: notice, derived_from: shared}]}));
+  // A withdrawal that was cut: the ledger knows it and the database still holds the text.
+  const copy = join(w.dir, 'before-revoke.sqlite');
+  copyFileSync(to.database, copy);
+  to.revoke(notice);
+  copyFileSync(copy, to.database);
+  from.correct(shared, text);
+  const same = from.save(gone);
+  const seen = w.joined(to, from, choice => choice.kind === 'replaced_in_source' ? 'replace' : undefined);
+  assert.deepEqual([seen.not_replaced, seen.already.includes(same), seen.left_out.withdrawn_text_or_id], [[shared], false, [same]]);
+  assert.deepEqual(to.current().map(note => note.id).sort(), [shared, below].sort());
+  w.settled(to, from);
+});
+
+test('C4: when both share the key and a note, what stays out because the person withdrew that note is not asked about later', t => {
+  const w = workspace(t);
+  const from = w.base('two');
+  const text = 'El invernadero inventado tiene goteras';
+  const shared = from.save(text);
+  const to = w.base('main', 'two');
+  copyFileSync(from.database, to.database);
+  // The key is made with the first withdrawal, and the copy has it too.
+  from.revoke(from.save('El invernadero inventado sobra'));
+  mkdirSync(to.state, {recursive: true, mode: 0o700});
+  copyFileSync(from.key, to.key);
+  from.revoke(shared);
+  const again = from.save(text, {despite: [shared]});
+  const done = w.joined(to, from, choice => choice.kind === 'withdrawn_in_source' ? 'withdraw' : undefined);
+  assert.deepEqual([done.enter, done.left_out.withdrawn_text_or_id], [[], [again]]);
+  assert.deepEqual(to.current(), []);
+  assert.deepEqual(w.settled(to, from).left_out.withdrawn_text_or_id, [again]);
 });
 
 // Three programs, one of which writes its labels inside the text.
