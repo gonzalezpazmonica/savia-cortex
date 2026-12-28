@@ -324,3 +324,26 @@ test('C5: a claim stays put off when the intention that reported it expires and 
   time.now = NOW + 80 * DAY;
   assert.deepEqual(kinds(due(store)), [['expired', id], ['claim', lost.id]]);
 });
+
+test('C2: a first petition too large for the section is cut, and does not hide the others', t => {
+  const {store} = clocked(workspace(t));
+  const notes = Array.from({length: 16}, (_, i) => saved(store, `n${i}`, `invented hours ${i}`));
+  // Control characters take six bytes each in the reply.
+  const big = add(store, 'big', notes.map(changed), {expires_at: at(NOW + 50 * DAY), text: `x${'\u0001'.repeat(400)}`});
+  for (let i = 0; i < 5; i++) add(store, `small${i}`, [date(NOW - HOUR)]);
+  notes.forEach((id, i) => replace(store, `r${i}`, id, `invented hours ${i} corrected`));
+  for (const max_bytes of [1024, 2048, 4096, 8192]) {
+    const section = attention(store, {max_bytes});
+    const [first] = section.items;
+    assert.equal(first?.agenda_id, big, `${max_bytes}`);
+    assert.equal(first.cut, true);
+    assert.ok(first.changes.length >= 1 && first.changes.length <= 3);
+    assert.ok(section.bytes <= max_bytes);
+    assert.equal(section.bytes, section.items.reduce((sum: number, item: Json) => sum + Buffer.byteLength(JSON.stringify(item)) + 1, 0));
+    assert.deepEqual([section.total, section.omitted], [6, 6 - section.items.length]);
+    assert.deepEqual(section.rest, {op: 'due', project: 'alpha'});
+  }
+  assert.equal(attention(store, {max_bytes: 8192}).items.length, 6);
+  // All of it is still given whole.
+  assert.equal(due(store).items[0].changes.length, 16);
+});
