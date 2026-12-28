@@ -564,3 +564,149 @@ test('the command: five verbs, a closed shape, and no database is created', t =>
   for (const said of [done(['list', w.scope, w.db]), done(['show', w.scope, w.db, id])]) assert.doesNotMatch(said, /\u001b/);
   assert.equal(JSON.parse(done(['list', w.scope, w.db, '--json', '--limit', '1'])).research[0].research_id, id);
 });
+
+// ── Review 2 ───────────────────────────────────────────────────────────────
+
+// A correction by batch, which may join several notes into one and change the source.
+const rewrite = async (store: Store, ids: string[], text: string, source_ref: string) => {
+  const {parseBatch, runBatch} = await import('../src/batch.ts');
+  return runBatch(store, scope, parseBatch({schema_version: 1, observe: [{...observation(`w${serial++}`, text), source_ref,
+    replaces: ids.map(record_id => ({record_id, expected_version: 1}))}]})).observe[0].record_id as string;
+};
+const reopens = async (store: Store, b: {research_id: string; mill: string}, text: string, source_ref: string) =>
+  reopen(store, b.research_id, b.mill, note(store, text, {source_ref}));
+
+// The hypothesis of the mill, refuted by a note with its own source.
+async function refutedByLab(store: Store) {
+  const b = await bakery(store);
+  await reopen(store, b.research_id, b.mill, note(store, 'informe previo', {source_ref: 'fixture:previo'}));
+  const refutation = note(store, 'salió mal', {source_ref: 'fixture:lab'});
+  await link(store, b.research_id, 'refutation', {record_id: refutation, about: b.mill});
+  return {...b, refutation};
+}
+
+test('C3: correcting the note that refuted does not make a copy of the original new', async t => {
+  for (const [name, text, source, copy, from] of [
+    ['both corrected', 'salió regular', 'fixture:otro', 'salió mal', 'fixture:lab'],
+    ['text corrected', 'salió regular', 'fixture:lab', 'salió mal', 'fixture:copia'],
+    ['source corrected', 'salió mal', 'fixture:otro', 'otras palabras', 'fixture:lab']]) {
+    const store = workspace(t).open();
+    const b = await refutedByLab(store);
+    await rewrite(store, [b.refutation], text, source);
+    await assert.rejects(reopens(store, b, copy, from), refused('CONFLICT'), name);
+  }
+});
+
+test('C3: correcting the note that reopened does not make a copy of it new, and what was withdrawn is not weighed', async t => {
+  const store = workspace(t).open();
+  const b = await bakery(store);
+  const first = note(store, 'informe del molino', {source_ref: 'fixture:molino'});
+  await reopen(store, b.research_id, b.mill, first);
+  await rewrite(store, [first], 'informe corregido', 'fixture:otro');
+  await link(store, b.research_id, 'refutation', {record_id: note(store, 'se desdijo', {source_ref: 'fixture:dos'}), about: b.mill});
+  await assert.rejects(reopens(store, b, 'informe del molino', 'fixture:copia'), refused('CONFLICT'), 'words');
+  await assert.rejects(reopens(store, b, 'otra cosa', 'fixture:molino'), refused('CONFLICT'), 'source');
+  revoke(store, first);
+  await reopens(store, b, 'un tercer informe', 'fixture:molino');
+});
+
+test('C3: what was weighed before the refutation stays weighed when it is corrected afterwards', async t => {
+  for (const what of ['support', 'result'] as const) {
+    const store = workspace(t).open();
+    const {research_id} = await open(store);
+    const before = note(store, 'la medida de antes', {source_ref: 'fixture:antes'});
+    const h = what === 'support' ? await hypothesis(store, research_id, 'una hipótesis', [before]) :
+      await hypothesis(store, research_id, 'una hipótesis');
+    if (what === 'result') await link(store, research_id, 'result', {record_id: before, about: h, says: 'for'});
+    await link(store, research_id, 'refutation', {record_id: note(store, 'no', {source_ref: 'fixture:no'}), about: h});
+    await rewrite(store, [before], 'corregida', 'fixture:otra');
+    for (const [text, source_ref] of [['la medida de antes', 'fixture:copia'], ['otra', 'fixture:antes']]) {
+      await assert.rejects(reopen(store, research_id, h, note(store, text, {source_ref})), refused('CONFLICT'), `${what}: ${text}`);
+    }
+  }
+});
+
+test('C3: the same test is the same after its note or the one of its old result is corrected, and also withdrawn', async t => {
+  for (const which of ['result', 'test'] as const) {
+    const store = workspace(t).open();
+    const b = await bakery(store);
+    let test_ = b.plan;
+    if (which === 'result') await rewrite(store, [b.outcome], 'tampoco subió, corregido', 'fixture:corregido');
+    else test_ = await rewrite(store, [b.plan], 'la hornada, mejor escrita', 'fixture:plan2');
+    const again = note(store, 'repetida la hornada');
+    await link(store, b.research_id, 'result', {record_id: again, about: b.mill, says: 'for', test: test_});
+    if (which === 'test') revoke(store, test_);
+    await assert.rejects(reopen(store, b.research_id, b.mill, again), refused('CONFLICT'), which);
+  }
+});
+
+test('C4: correcting a note of a group of the claim does not make two origins of one', async t => {
+  for (const corrected of ['after', 'before'] as const) {
+    const store = workspace(t).open();
+    const {research_id} = await open(store);
+    const ids = [note(store, 'la primera medida'), note(store, 'la segunda medida')];
+    const h = (await link(store, research_id, 'hypothesis', {statement: 'una hipótesis',
+      support: ids.map(record_id => ({record_id, group: 'lab'}))})).claim_id as string;
+    if (corrected === 'before') for (const i of [0, 1]) ids[i] = await rewrite(store, [ids[i]], `medida corregida ${i}`, `fixture:c${i}`);
+    for (const record_id of ids) await link(store, research_id, 'result', {record_id, about: h, says: 'for'});
+    if (corrected === 'after') await rewrite(store, [ids[0]], 'la primera, corregida', 'fixture:nueva');
+    assert.deepEqual(of(await show(store, research_id), h).results, {for: 1, against: 0, unclear: 0}, corrected);
+  }
+});
+
+test('C3: the note that reopened one hypothesis is not the result of a test that had run, for another either', async t => {
+  const store = workspace(t).open();
+  const b = await bakery(store);
+  const fresh = note(store, 'un informe nuevo');
+  await reopen(store, b.research_id, b.mill, fresh);
+  await assert.rejects(link(store, b.research_id, 'result', {record_id: fresh, about: b.cold, says: 'for', test: b.plan}),
+    refused('CONFLICT'));
+  await assert.rejects(link(store, b.research_id, 'refutation', {record_id: fresh, about: b.cold, test: b.plan}), refused('CONFLICT'));
+  await link(store, b.research_id, 'result', {record_id: fresh, about: b.cold, says: 'unclear'});
+});
+
+test('C2: notes that a correction joined are given once', async t => {
+  const store = workspace(t).open();
+  const {research_id} = await open(store);
+  const h = await hypothesis(store, research_id, 'una hipótesis');
+  const pair = (a: string) => [note(store, `${a} uno`), note(store, `${a} dos`)];
+  const [tests, refutations, results] = [pair('prueba'), pair('no'), pair('dato')];
+  for (const record_id of tests) await link(store, research_id, 'test', {record_id});
+  for (const record_id of refutations) await link(store, research_id, 'refutation', {record_id, about: h});
+  for (const record_id of results) await link(store, research_id, 'result', {record_id, about: h, says: 'for'});
+  const test_ = await rewrite(store, tests, 'las dos pruebas', 'fixture:p');
+  const no = await rewrite(store, refutations, 'las dos refutaciones', 'fixture:r');
+  const data = await rewrite(store, results, 'los dos datos', 'fixture:d');
+  const reopening = [note(store, 'vuelve uno')];
+  await reopen(store, research_id, h, reopening[0]);
+  await link(store, research_id, 'refutation', {record_id: note(store, 'otra vez no'), about: h});
+  reopening.push(note(store, 'vuelve dos'));
+  await reopen(store, research_id, h, reopening[1]);
+  const back = await rewrite(store, reopening, 'las dos vueltas', 'fixture:v');
+  const shown = await show(store, research_id);
+  const ids = (list: Json[]) => list.map(item => item.record_id);
+  assert.deepEqual([ids(shown.tests), ids(shown.results), ids(of(shown, h).reopenings), shown.missing.tests_without_result],
+    [[test_], [data], [back], [test_]]);
+  assert.equal(ids(of(shown, h).refutations).filter(id => id === no).length, 1);
+});
+
+test('C1: a link names the note in force, not the one it corrected', async t => {
+  const store = workspace(t).open();
+  const {research_id} = await open(store);
+  const h = await hypothesis(store, research_id, 'una hipótesis');
+  const old = note(store, 'dato viejo');
+  const current = await rewrite(store, [old], 'dato nuevo', 'fixture:n');
+  for (const [role, input] of [['test', {record_id: old}], ['result', {record_id: old, about: h, says: 'for'}],
+    ['refutation', {record_id: old, about: h}]] as Array<[string, Json]>) {
+    await assert.rejects(link(store, research_id, role, input), refused('NOT_FOUND'), role);
+  }
+  await link(store, research_id, 'test', {record_id: current});
+  const outcome = note(store, 'salió');
+  const before = note(store, 'plan viejo');
+  await link(store, research_id, 'test', {record_id: await rewrite(store, [before], 'plan nuevo', 'fixture:pn')});
+  await assert.rejects(link(store, research_id, 'result', {record_id: outcome, about: h, says: 'for', test: before}),
+    refused('NOT_FOUND'));
+  const question = note(store, 'una pregunta por corregir');
+  await rewrite(store, [question], 'la pregunta corregida', 'fixture:q');
+  await assert.rejects(run(store, 'open', {question_record_id: question, idempotency_key: 'viejo'}), refused('NOT_FOUND'));
+});
