@@ -308,3 +308,9 @@ test('annex A2 no longer says that `cortex read` has no history: it points to an
   assert.doesNotMatch(annex, /what a correction replaced cannot be read here/);
   assert.match(annex, /`history`.*SC-010-A3-start-read\.md/);
 });
+
+test('annex A3 does not describe a line of annex A2, which may change without it', () => {
+  const annex = readFileSync(new URL('../docs/specs/SC-010-A3-start-read.md', import.meta.url), 'utf8');
+  assert.doesNotMatch(annex, /line of annex A2|says that version 1 cannot/);
+  assert.match(annex, /a corrected text is kept, is not given at the start and can be consulted/);
+});
