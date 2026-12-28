@@ -142,6 +142,17 @@ test('C1: a link to a database that never was creates it, also when it is first 
   open(otherLink, false, {beforeFileCheck: () => open(other, false)});
 });
 
+test('C1: an empty file without a ledger is started as a database, also through a link', t => {
+  const w = workspace(t);
+  for (const name of ['new.db', 'other.db']) writeFileSync(join(w.home, name), '', {mode: 0o600});
+  const link = join(w.dir, 'link.db');
+  symlinkSync(join(w.home, 'other.db'), link);
+  for (const path of [join(w.home, 'new.db'), link]) {
+    open(path, false);
+    assert.ok(readFileSync(path).length > 0);
+  }
+});
+
 test('C1: an in-memory database looks for no trace', t => {
   const w = workspace(t);
   const cwd = process.cwd();
