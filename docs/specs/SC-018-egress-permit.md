@@ -16,7 +16,8 @@ A note that was sent cannot be taken back. So the default is that nothing leaves
 - Any change to a listed note, a new note in an allowed project or a change of configuration voids the yes. A person who saves while deciding has to look again.
 - Without the withdrawal key, or with a ledger line that cannot be read, nothing leaves although Cortex still reads.
 - While a delivery or a notice goes over the notes, a write to the database waits, and fails as busy past 10 s. That is what keeps a withdrawal from being committed between the last look and the handover.
-- One yes is good for more than one delivery while nothing changes; only the caps limit it.
+- A yes is good once. Whoever sends again has to look at a new notice, also after a delivery that failed.
+- A database in WAL mode lets nothing leave: there a reader holds back no withdrawal.
 - Failed deliveries count their estimate against the month, and a lock left by a cut has to be deleted by hand.
 - The permit does not act on what an assistant reads through MCP, which already goes to its provider. Making it act there is a separate decision.
 
