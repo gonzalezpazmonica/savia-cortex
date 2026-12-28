@@ -1,21 +1,22 @@
 // SC-013 annex A1: time, peak memory and number of parts of `export-set` and `check-set`, and how long another process
 // that saves meanwhile has to wait. Invented notes only; every file stays under <workdir>, the state directory included.
 //   node --disable-warning=ExperimentalWarning --experimental-strip-types \
-//     scripts/measure_backup_set.ts <workdir> [--notes 100000] [--bytes 1024] [--withdrawn 1000]
-// Prints one JSON line. Loading the notes takes most of the time and is not part of what is measured: about a minute for
-// each 20,000. Times are of one run of one machine: compare them, never assert on them.
+//     scripts/measure_backup_set.ts <workdir> [--notes 100000] [--bytes 1024] [--withdrawn 1000] [--keep]
+// Prints one JSON line. Loading the notes takes nearly all of the time, minutes for each 20,000, and is
+// not part of what is measured. Times are of one run of one machine: compare them, never assert on them.
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { cpus, loadavg } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
 const {values, positionals: [workdir]} = parseArgs({allowPositionals: true, options: {notes: {type: 'string', default: '100000'},
-  bytes: {type: 'string', default: '1024'}, withdrawn: {type: 'string', default: '1000'}}});
+  bytes: {type: 'string', default: '1024'}, withdrawn: {type: 'string', default: '1000'},
+  keep: {type: 'boolean', default: false}}});
 const [notes, bytes, withdrawn] = [values.notes, values.bytes, values.withdrawn].map(Number);
 if (!workdir || [notes, bytes, withdrawn].some(n => !Number.isSafeInteger(n) || n < 0) || bytes < 64 || withdrawn > notes) {
-  process.stderr.write('Usage: measure_backup_set.ts <workdir> [--notes 100000] [--bytes 1024] [--withdrawn 1000]\n');
+  process.stderr.write('Usage: measure_backup_set.ts <workdir> [--notes 100000] [--bytes 1024] [--withdrawn 1000] [--keep]\n');
   process.exit(2);
 }
 mkdirSync(workdir, {recursive: true});
@@ -95,5 +96,5 @@ try {
     export_set: {s: copy.s, cpu_s: copy.cpu_s, peak_mib: copy.peak_mib}, check_set: {s: check.s, cpu_s: check.cpu_s, peak_mib: check.peak_mib},
     meanwhile, node: process.version, cpus: cpus().length, load_1m: Math.round(loadavg()[0])}));
 } finally {
-  if (existsSync(dir)) rmSync(dir, {recursive: true, force: true});
+  if (!values.keep) rmSync(dir, {recursive: true, force: true});
 }

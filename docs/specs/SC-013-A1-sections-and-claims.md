@@ -12,7 +12,7 @@ Past 4,096 notes or 8 MiB a namespace could be saved to but not copied, and no c
 - **Sections.** Each part holds one kind of thing: notes, replacements, departures, history if asked for, claims, their references, the sources of their statements, and withdrawals. One list says what is copied, another what is not and why, and a test fails for a table or column in neither.
 - **`check-set`**, a new operation: says whether a set is whole without a database.
 - **One hash for each part, of the whole file, in the manifest.** The hash of each record, the seal inside the part and the list `withdrawals` of each part are gone: they repeated what that hash, `version` and `departures` already say.
-- **The snapshot holds only what will be copied**, not the whole database (rule 1): nothing withdrawn before it is in it. It is taken under the write lock, so that ledger, watermark and notes are of one instant.
+- **The snapshot holds only what will be copied**, not the whole database (rule 1): nothing withdrawn before it is in it. It is taken under the write lock, so that ledger, watermark and notes are of one instant. If another process saves without rest, the copy waits up to a minute for its turn.
 - **A statement that came out of a note no longer in force goes as `null`.** `state` and `pending` of a claim are not copied: a restore works them out.
 - `export` and its warnings name `export-set`.
 
@@ -21,7 +21,8 @@ The format is in [backup-set-v5](../contracts/backup-set-v5.md).
 ## What is lost, and limits
 
 - A set cannot be restored until `restore-set` exists. The refusal of `export` says so.
-- Other processes wait to save while the snapshot is taken, longer with more notes. The time is measured by `scripts/measure_backup_set.ts`.
+- Other processes wait to save while the snapshot is taken, longer with more notes and 5 seconds at most. If it needs more, the copy is refused with `SET_TOO_SLOW` and nobody else fails. So there is no limit of notes, but there is one of what a computer can read in that time. `scripts/measure_backup_set.ts` measures it.
+- A database in memory cannot be copied this way.
 - Receipts and the express answers to "this was withdrawn" are not copied, as today.
 - If a note is corrected, a statement that came out of the old text is not copied either; no reader was served it any more.
 - Files that do not start with `part` are ignored in a set.

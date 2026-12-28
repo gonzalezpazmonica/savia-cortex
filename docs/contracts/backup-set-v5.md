@@ -13,9 +13,9 @@ echo '{"directory": "/backups/cortex-2027-01-01"}' | cortex check-set <scope.jso
 
 **`export-set`** takes `directory`, a path where there is nothing, in a folder that exists, and optionally `history: true` to include the replaced texts. It answers `{"set_id", "parts", "records", "history_left_out", "watermark"}`. Retain the watermark and the ledger as with `export`.
 
-- What it copies is one namespace at one instant. Other processes go on saving; they wait only while a private snapshot is taken. The copy itself waits up to a minute for its turn, and past that it is `DATABASE_BUSY`.
+- What it copies is one namespace at one instant. Other processes go on saving; they wait only while a private snapshot is taken, and 5 seconds at most: a snapshot that takes longer is left and tried again, three times in all, and then it is `SET_TOO_SLOW`. The copy itself waits up to a minute for its turn, and past that it is `DATABASE_BUSY`.
 - The snapshot is `<database>.snapshot-<uuid>`, mode 0600, and holds only what the copy will carry, so nothing withdrawn before it. Parts are written into `.cortex-<uuid>.partial` beside the destination and take its name when the manifest is written. Both are removed at the end and on failure; if the process is killed, by the next `export-set` of the same database.
-- `INVALID_INPUT` with `DESTINATION_EXISTS` or `DESTINATION_FOLDER_MISSING`; `UNAVAILABLE` with `DATABASE_MISSING` or `SET_NOT_WRITTEN`. In every case nothing is left at the destination.
+- `INVALID_INPUT` with `DESTINATION_EXISTS` or `DESTINATION_FOLDER_MISSING`; `UNAVAILABLE` with `DATABASE_MISSING`, `SET_NOT_WRITTEN` or `SET_TOO_SLOW`. In every case nothing is left at the destination.
 
 **`check-set`** opens no database, writes nothing and answers `{"complete": true, "set_id", "exported_at", "parts", "records", "sections", "history_left_out", "watermark"}`. A set that is not whole is `INVALID_BUNDLE`, and `detail` starts with a code and names the number of the part, never what it holds:
 

@@ -129,6 +129,8 @@ export type StoreOptions = {
   afterWithdrawalRecorded?: () => void;
   // Test seam (SC-013): `export-set` is taking its snapshot, has it, has written a part, or is about to publish.
   onSetStep?: (step: 'taking' | 'snapshot' | 'part' | 'publish') => void;
+  // Test seam: how long `export-set` may keep the others from saving before it gives way.
+  setLockMs?: number;
   traversalBound?: number;
 };
 
@@ -1057,7 +1059,7 @@ export class Store {
         return exportBundle(this.db, this.ledger, namespace, this.readOnly, this.hidden(namespace), data.history === true);
       case 'export-set':
         return exportSet({db: this.db, ledger: this.ledger, path: this.path, namespace, hidden: this.hidden(namespace),
-          transaction: apply => this.transaction(apply), onStep: this.options.onSetStep}, data);
+          transaction: apply => this.transaction(apply), lockMs: this.options.setLockMs, onStep: this.options.onSetStep}, data);
       case 'restore': {
         const bundle = readBundle(namespace, data);
         // Restore owns the lock for as long as it runs; a store opened without it takes it now

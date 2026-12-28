@@ -11,7 +11,7 @@ import { CortexError } from './errors.ts';
 import * as history from './history.ts';
 import { currentWatermark, type Ledger, ledgerPaths, WATERMARK } from './ledger.ts';
 import { redact } from './reads.ts';
-import { bounded, type Dict, integer, object, type RecordRow, type Scope, sha, TABLES, timestamp } from './schema.ts';
+import { bounded, type Dict, integer, object, type RecordRow, type Scope, sha, timestamp } from './schema.ts';
 
 const FORMAT = 5;
 const MAX_PARTS = 32_768;
@@ -177,12 +177,6 @@ export function setRequest(input: unknown, exporting: boolean): {directory: stri
 const SNAPSHOT = '.snapshot-';
 const partialName = (name: string) => `.cortex-${name}.partial`;
 
-// Where the snapshots of this database are. One in memory has no place of its own.
-function besideOf(path: string, directory: string): string {
-  if (ledgerPaths(path).length === 0) return directory;
-  try { return realpathSync(path); } catch { return resolve(path); }
-}
-
 // Under the write lock of the database, as is making one: so none is found between being made and being locked.
 function removeLeftovers(beside: string) {
   const prefix = basename(beside) + SNAPSHOT;
@@ -216,48 +210,80 @@ function openSnapshot(file: string, partial: string): DatabaseSync {
     return db;
   } catch (error) {
     db.close();
+    rmSync(file, {force: true});
     throw error;
   }
 }
 
-// The rows of the namespace go to the snapshot, without what is not to be given.
-function takeSnapshot(from: DatabaseSync, to: DatabaseSync, namespace: string, {hiddenByLedger, gone}: Hidden, withHistory: boolean,
-    onStep: Exporting['onStep']): Source {
+// What is not to be given, as the database and its ledger say it now: with the write lock no withdrawal is half way.
+type Kept = {hidden: Set<string>; away: Set<string>; withheld: Set<string>; named: Set<string>};
+
+function keptBack(db: DatabaseSync, namespace: string, {hiddenByLedger, gone}: Hidden): Kept {
   // What derives from a note that only the ledger knows as withdrawn is as hidden as if the database knew.
   const named = hiddenByLedger();
-  const below = claims.descendants(from, namespace, [...named], Infinity)!;
+  const below = claims.descendants(db, namespace, [...named], Infinity)!;
   for (const name of below) named.add(name);
-  const away = history.withThoseBefore(from, namespace, [...gone(), ...below]);
-  const held = from.prepare('SELECT 1 FROM records WHERE namespace=? AND id=?');
-  const hidden = new Set([...new Set([...claims.hiddenIds(from, namespace), ...named])]
+  const away = history.withThoseBefore(db, namespace, [...gone(), ...below]);
+  const held = db.prepare('SELECT 1 FROM records WHERE namespace=? AND id=?');
+  const hidden = new Set([...new Set([...claims.hiddenIds(db, namespace), ...named])]
     .filter(name => held.get(namespace, name) !== undefined).sort((a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b))));
-  const withheld = new Set(from.prepare('SELECT claim_id, record_id FROM statement_sources WHERE namespace=?').all(namespace)
+  const withheld = new Set(db.prepare('SELECT claim_id, record_id FROM statement_sources WHERE namespace=?').all(namespace)
     .filter(row => hidden.has(String(row.record_id)) || held.get(namespace, String(row.record_id)) === undefined).map(row => String(row.claim_id)));
-  const change: Record<string, (row: Dict) => Dict> = {
-    records(row) {
-      if (!hidden.has(row.id as string)) return row;
-      // Withdrawn, and its text is still there: the copy stops, as `export` does.
-      if (row.version !== 1 && row.text !== null) throw new CortexError('INVALID_BUNDLE');
-      return {...row, text: null};
-    },
-    supersessions: row => ({...row, reason: null}),
-    // That there is an old text says how the note left, also when the text itself does not go.
-    superseded_texts: row => withHistory && !away.has(row.id as string) ? row : {...row, text: ''},
-    claims: row => withheld.has(row.id as string) ? {...row, statement: ''} : row,
+  return {named, away, hidden, withheld};
+}
+
+// How long the others may be kept from saving: well under what a save waits (BUSY_TIMEOUT_MS of src/store.ts). A snapshot
+// that takes longer is left and tried again, a few times: it is the copy that gives way.
+const LOCK_MS = 5_000;
+const TRIES = 3;
+const CHUNK = 2_000;
+class TooSlow extends Error {}
+
+// The rows of the namespace go to the snapshot, without what is not to be given. SQLite copies them from one file to the
+// other, which takes a fraction of what bringing each row here would; nothing is indexed until the others can go on.
+function takeSnapshot(to: DatabaseSync, path: string, namespace: string, {hidden, away, withheld}: Kept, withHistory: boolean,
+    until: number, onStep: Exporting['onStep']) {
+  to.prepare('ATTACH ? AS src').run(path);
+  // Withdrawn, and its text is still there: the copy stops, as `export` does.
+  if (to.prepare(`SELECT 1 FROM src.records WHERE namespace=? AND (${claims.WITHDRAWN_ROW}) AND version<>1 AND text IS NOT NULL`).get(namespace)) {
+    throw new CortexError('INVALID_BUNDLE');
+  }
+  const list = (name: string, ids: Set<string>) => {
+    to.exec(`CREATE TEMP TABLE ${name} (id TEXT PRIMARY KEY) WITHOUT ROWID`);
+    to.prepare(`INSERT INTO ${name} SELECT value FROM json_each(?)`).run(JSON.stringify([...ids]));
+    return `id IN (SELECT id FROM temp.${name})`;
   };
-  to.exec(TABLES.join('\n'));
-  to.exec('BEGIN');
+  // The one column of a table that may hold something that does not go, and what is copied of it.
+  const change: Record<string, {column: string; sql: string}> = {
+    records: {column: 'text', sql: `CASE WHEN ${list('hidden', hidden)} THEN NULL ELSE text END`},
+    supersessions: {column: 'reason', sql: 'NULL'},
+    // That there is an old text says how the note left, also when the text itself does not go.
+    superseded_texts: {column: 'text', sql: withHistory ? `CASE WHEN ${list('away', away)} THEN '' ELSE text END` : "''"},
+    claims: {column: 'statement', sql: `CASE WHEN ${list('withheld', withheld)} THEN '' ELSE statement END`},
+  };
   for (const {table, columns, omitted} of SECTIONS) {
     const all = ['namespace', ...columns, ...Object.keys(omitted ?? {})];
-    const insert = to.prepare(`INSERT INTO ${table}(${all.join()}) VALUES(${all.map(() => '?').join()})`);
-    for (const row of from.prepare(`SELECT ${all.join()} FROM ${table} WHERE namespace=? ORDER BY rowid`).iterate(namespace)) {
-      const kept = (change[table]?.(row) ?? row) as Record<string, string | number | null>;
-      insert.run(...all.map(column => kept[column]));
+    const {column, sql} = change[table] ?? {column: '', sql: ''};
+    to.exec(`CREATE TABLE ${table} AS SELECT ${all.join()} FROM src.${table} WHERE 0`);
+    // By the place of each row in the file, a few at a time; `+` keeps the index of the namespace out of it.
+    const end = to.prepare(`SELECT max(place) AS place FROM (SELECT rowid AS place FROM src.${table} WHERE rowid>? ORDER BY rowid LIMIT ${CHUNK})`);
+    const copy = to.prepare(`INSERT INTO ${table} SELECT ${all.map(name => name === column ? sql : name).join()} FROM src.${table}
+      WHERE rowid>? AND rowid<=? AND +namespace=? ORDER BY rowid`);
+    for (let from = 0, last; (last = end.get(from)!.place) !== null; from = Number(last)) {
+      copy.run(from, last as number, namespace);
+      if (performance.now() > until) throw new TooSlow();
     }
     if (table === SECTIONS[0].table) onStep?.('taking');
   }
-  to.exec('COMMIT');
-  return {db: to, namespace, hidden, withheld, withHistory, left: leaving(to, namespace, named, {hiddenByLedger: () => named, gone: () => away})};
+  if (performance.now() > until) throw new TooSlow();
+  to.exec('DETACH src');
+}
+
+// The snapshot, ready to be read: with the indexes that the sections need.
+function sourceOf(db: DatabaseSync, namespace: string, {named, away, hidden, withheld}: Kept, withHistory: boolean): Source {
+  for (const {table, columns} of SECTIONS) db.exec(`CREATE INDEX ${table}_by_first ON ${table}(namespace, ${columns[0]})`);
+  db.exec('CREATE INDEX supersessions_by_new ON supersessions(namespace, new_id)');
+  return {db, namespace, hidden, withheld, withHistory, left: leaving(db, namespace, named, {hiddenByLedger: () => named, gone: () => away})};
 }
 
 type PartEntry = {index: number; section: string; items: number; bytes: number; sha256: string};
@@ -334,6 +360,8 @@ export type Exporting = {
   db: DatabaseSync; ledger: Ledger; path: string; namespace: string; hidden: Hidden;
   transaction: <T>(apply: () => T) => T;
   // `taking`: some sections are in the snapshot and others are not yet.
+  // Longest time that the others are kept from saving; LOCK_MS unless a test says another.
+  lockMs?: number;
   onStep?: (step: 'taking' | 'snapshot' | 'part' | 'publish') => void;
 };
 
@@ -343,37 +371,55 @@ export type Exporting = {
 const TURN_WAIT_MS = 60_000;
 const TURN_MS = 200;
 
-function inTurn<T>(db: DatabaseSync, take: () => T, taken: () => boolean): T {
+function inTurn<T>(db: DatabaseSync, take: () => T): T {
   const usual = Number(db.prepare('PRAGMA busy_timeout').get()!.timeout);
   db.exec(`PRAGMA busy_timeout=${TURN_MS}`);
   try {
-    for (const until = performance.now() + TURN_WAIT_MS;;) {
+    for (let until = performance.now() + TURN_WAIT_MS, tries = 1;;) {
       try { return take(); } catch (error) {
         // The store has already said what the error of SQLite means, and keeps it as the cause.
         const {errcode} = ((error as Error).cause ?? error) as {errcode?: number};
-        if ((errcode ?? 0) % 256 !== 5 || taken() || performance.now() > until) throw error;
+        if (error instanceof TooSlow && tries++ < TRIES) {
+          // Whoever was waiting asks again at most every tenth of a second.
+          Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2 * TURN_MS);
+          until = performance.now() + TURN_WAIT_MS;
+        } else if (error instanceof TooSlow) {
+          throw new CortexError('UNAVAILABLE', 'SET_TOO_SLOW: the copy was left because it kept the other commands from saving for too long. ' +
+            'Nothing was lost or changed. Run it again when the computer has less to do');
+        } else if ((errcode ?? 0) % 256 !== 5 || performance.now() > until) throw error;
       }
     }
   } finally { db.exec(`PRAGMA busy_timeout=${usual}`); }
 }
 
-export function exportSet({db, ledger, path, namespace, hidden, transaction, onStep}: Exporting, input: unknown) {
+export function exportSet({db, ledger, path, namespace, hidden, transaction, lockMs = LOCK_MS, onStep}: Exporting, input: unknown) {
   const {directory, withHistory} = setRequest(input, true);
   const set_id = randomUUID();
   const name = randomUUID();
   const partial = join(dirname(directory), partialName(name));
-  const beside = besideOf(path, directory);
+  if (ledgerPaths(path).length === 0) throw new CortexError('UNAVAILABLE', 'DATABASE_IN_MEMORY: only a database in a file can be copied in parts');
+  const beside = realpathSync(path);
   const file = beside + SNAPSHOT + name;
   let snapshot: DatabaseSync | undefined;
+  // Removed while still locked, so that no other export meets it.
+  const discard = () => {
+    if (snapshot === undefined) return;
+    rmSync(file, {force: true});
+    snapshot.close();
+    snapshot = undefined;
+  };
   try {
-    // With the write lock no withdrawal is half way: the ledger, its watermark and the notes are of one instant.
-    const {source, watermark} = inTurn(db, () => transaction(() => {
+    const {kept, watermark} = inTurn(db, () => transaction(() => {
+      const until = performance.now() + lockMs;
       removeLeftovers(beside);
       checkDestination(directory);
       completeLedger(db, ledger);
+      const kept = keptBack(db, namespace, hidden);
       snapshot = openSnapshot(file, partial);
-      return {source: takeSnapshot(db, snapshot, namespace, hidden, withHistory, onStep), watermark: currentWatermark(db, ledger, namespace)};
-    }), () => snapshot !== undefined);
+      try { takeSnapshot(snapshot, beside, namespace, kept, withHistory, until, onStep); } catch (error) { discard(); throw error; }
+      return {kept, watermark: currentWatermark(db, ledger, namespace)};
+    }));
+    const source = sourceOf(snapshot!, namespace, kept, withHistory);
     onStep?.('snapshot');
     const manifest: Manifest = {schema_version: FORMAT, kind: 'set', set_id, namespace, exported_at: new Date().toISOString(),
       sections: Object.fromEntries(SECTIONS.map(section => [section.name, 0])), history_left_out: 0, parts: [], watermark};
@@ -404,11 +450,7 @@ export function exportSet({db, ledger, path, namespace, hidden, transaction, onS
     throw new CortexError('UNAVAILABLE', `SET_NOT_WRITTEN: the copy could not be written (${errcode === 13 ? 'no room' : code}). Nothing was ` +
       'lost or changed, and nothing was left at the destination. It takes free space of about twice the size of the notes', error);
   } finally {
-    // Removed while still locked, so that no other export meets it.
-    if (snapshot !== undefined) {
-      rmSync(file, {force: true});
-      snapshot.close();
-    }
+    discard();
   }
 }
 
