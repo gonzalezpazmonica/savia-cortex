@@ -4,6 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
+import { Store } from '../src/store.ts';
 
 // SC-007 annex A6: `cortex claims add|group|list|explain`.
 type Dict = Record<string, any>;
@@ -190,4 +191,107 @@ test('texts are marked as untrusted and hidden characters are written out', t =>
   // A line of a client cannot pass for a line of the program.
   assert.match(w.claims('explain', [claim_id]).stdout, /│ Estado: inventado/);
   assert.doesNotMatch(w.claims('explain', [claim_id]).stdout, /^Estado: inventado/m);
+});
+
+// A sentence can hold the text of any note, not only of its sources: what it holds would outlive that note.
+function never(w: ReturnType<typeof workspace>, word: string) {
+  const list = w.claims('list', ['--json']);
+  assert.equal(list.status, 0, list.stderr);
+  assert.ok(!list.stdout.toLowerCase().includes(word), list.stdout);
+}
+
+test('a sentence that repeats a note that is not one of its sources has to say so', t => {
+  const w = workspace(t);
+  const other = w.note('the runners were upgraded that week');
+  const record_id = w.note('Invented team B measured a similar drop');
+  const input = {statement: 'Team B says the runners were upgraded that week.', idempotency_key: 'c',
+    support: [{record_id, group: 'g'}]};
+  const said = refused(w.claims('add', [], input), 'INVALID_INPUT');
+  assert.match(said.detail, /^STATEMENT_QUOTES_NOTE/);
+  assert.deepEqual(said.record_ids, [other]);
+  assert.equal(w.json('list').total, 0);
+  w.json('add', [], {...input, statement_from: [other]});
+  w.revoke(other);
+  never(w, 'runners');
+});
+
+test('the punctuation that ends a note does not hide that the sentence quotes it', t => {
+  const w = workspace(t);
+  const full = w.note('The runners were upgraded that week.');
+  const wrapped = w.note('(the cache was cold at night!)');
+  const record_id = w.note('Invented team B measured a similar drop');
+  for (const [statement, quoted] of [
+    ['The runners were upgraded that week, says B', full],
+    ['B writes that the cache was cold at night; we agree', wrapped],
+  ]) {
+    const said = refused(w.claims('add', [], {statement, idempotency_key: 'c', support: [{record_id, group: 'g'}]}),
+      'INVALID_INPUT');
+    assert.deepEqual(said.record_ids, [quoted]);
+  }
+});
+
+test('a withdrawn text inside a longer sentence does not come back', t => {
+  const w = workspace(t);
+  const secret = w.note('Invented secret plan');
+  const stopped = w.note('The fictional runners were upgraded.');
+  w.revoke(secret);
+  w.revoke(stopped);
+  for (const statement of ['We know: Invented secret plan', 'Invented secret plan.', 'As told, «invented SECRET plan», twice',
+    'The fictional runners were upgraded, says B']) {
+    const said = refused(w.claims('add', [], {statement, idempotency_key: 'c'}), 'WITHDRAWN_BEFORE');
+    assert.ok(!JSON.stringify(said).includes(secret) && !JSON.stringify(said).includes(stopped));
+  }
+  assert.equal(w.json('list').total, 0);
+});
+
+test('a sentence that repeats a text that a correction replaced is refused, unless a current note says it', t => {
+  const w = workspace(t);
+  const old = w.note('the build takes ten minutes');
+  const store = new Store(w.database);
+  const scope = {principal: 'fixture', namespace: 'one'};
+  const current = (store.acceptProposal(scope, 'fix', {operation: 'correct', record_id: old, expected_version: 1,
+    text: 'the build takes four minutes', change_reason: 'invented',
+    provenance: {source_ref: 'synthetic:fix', observed_at: OBSERVED_AT}}, () => {}) as {record_id: string}).record_id;
+  const extended = w.note('the cache is cold');
+  const longer = (store.acceptProposal(scope, 'longer', {operation: 'correct', record_id: extended, expected_version: 1,
+    text: 'the cache is cold at night', change_reason: 'invented',
+    provenance: {source_ref: 'synthetic:longer', observed_at: OBSERVED_AT}}, () => {}) as {record_id: string}).record_id;
+  store.close();
+  const said = refused(w.claims('add', [], {statement: 'Team B: the build takes ten minutes', idempotency_key: 'c',
+    support: [{record_id: current, group: 'g'}]}), 'INVALID_INPUT');
+  assert.match(said.detail, /^STATEMENT_QUOTES_REPLACED_NOTE/);
+  assert.deepEqual(said.record_ids, [old]);
+  w.json('add', [], {statement: 'Team B: the cache is cold at night', idempotency_key: 'd', statement_from: [longer],
+    support: [{record_id: longer, group: 'g'}]});
+});
+
+test('a note that derives from a withdrawn one and is not withdrawn yet does not come out, not even by its id', t => {
+  const w = workspace(t);
+  const origin = w.note('Invented origin report');
+  const copy = w.note('forwarded figures of the invented origin');
+  const store = new Store(w.database, false, undefined, undefined, {traversalBound: 0});
+  const scope = {principal: 'fixture', namespace: 'one'};
+  store.execute(scope, 'claim_add', {idempotency_key: 'first', statement: SENTENCE,
+    support: [{record_id: origin, group: 'g'}, {record_id: copy, derived_from: origin}]});
+  store.execute(scope, 'revoke', {record_id: origin, expected_version: 1, reason: 'invented', idempotency_key: 'r'});
+  store.close();
+  const said = refused(w.claims('add', [], {statement: 'B says: forwarded figures of the invented origin',
+    idempotency_key: 'c'}), 'WITHDRAWN_BEFORE');
+  assert.ok(!JSON.stringify(said).includes(copy));
+});
+
+test('a database older than its ledger says on stderr which notes it hides, never on stdout', t => {
+  const w = workspace(t);
+  const record_id = w.note('An invented note that leaves');
+  const {claim_id} = w.json('add', [], {statement: SENTENCE, support: [{record_id, group: 'g'}], idempotency_key: 'c'});
+  const older = readFileSync(w.database);
+  w.revoke(record_id);
+  writeFileSync(w.database, older);
+  for (const run of [w.claims('list', ['--json']), w.claims('explain', [claim_id, '--json'])]) {
+    assert.equal(run.status, 0, run.stderr);
+    assert.ok(!run.stdout.includes(record_id), run.stdout);
+    const warning = JSON.parse(run.stderr.split('\n')[0]);
+    assert.equal(warning.warning, 'WITHDRAWN_BY_LEDGER');
+    assert.ok(run.stderr.includes(record_id), run.stderr);
+  }
 });

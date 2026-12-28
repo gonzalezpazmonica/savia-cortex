@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test, type TestContext } from 'node:test';
+import * as claims from '../src/claims.ts';
 import { Store } from '../src/store.ts';
 
 // SC-007 annex A6: the two reads of claims that reader(scope) publishes, `claims` (a page of them) and `explain`.
@@ -109,6 +110,50 @@ test('claims lists by pages, with no identifier known in advance, and by the not
     assert.throws(() => reads.claims(input), {code: 'INVALID_INPUT'});
   }
   assert.throws(() => reads.explain({claim_id: w.id, extra: 1}), {code: 'INVALID_INPUT'});
+});
+
+test('a cursor of claims of another copy of the database is refused, not followed', t => {
+  const w = scene(t);
+  w.claim({statement: 'Another invented sentence'});
+  w.claim({statement: 'A third invented sentence'});
+  const {next_cursor} = w.read().claims({limit: 2});
+  const db = new DatabaseSync(w.path);
+  // The claim the cursor left off at is at another place, as in a copy entered in another order.
+  db.exec('UPDATE claims SET rowid = rowid + 10');
+  db.close();
+  assert.throws(() => w.read().claims({limit: 2, cursor: next_cursor}), {code: 'STALE_CURSOR'});
+});
+
+// The query that src/claims.ts had before it fixed the order of its joins, as the reference.
+const UNORDERED = `WITH RECURSIVE hidden(id) AS (
+  SELECT c.record_id FROM claim_refs c JOIN records o ON o.namespace=c.namespace AND o.id=c.derived_from
+  WHERE c.namespace=? AND o.version<>1
+  UNION SELECT c.record_id FROM claim_refs c JOIN hidden h ON c.derived_from=h.id WHERE c.namespace=?
+) SELECT id FROM hidden`;
+
+test('the notes derived from withdrawn ones are the same as before the order of the joins was fixed', () => {
+  const db = new DatabaseSync(':memory:');
+  db.exec(claims.SCHEMA + 'CREATE TABLE records (namespace TEXT, id TEXT, version INTEGER, PRIMARY KEY(namespace, id))');
+  let seed = 7;
+  const next = (n: number) => (seed = (seed * 48271) % 2147483647) % n;
+  let found = 0;
+  for (let graph = 0; graph < 200; graph++) {
+    db.exec('DELETE FROM records; DELETE FROM claim_refs');
+    for (const namespace of ['one', 'two']) {
+      for (let i = 0; i < 12; i++) {
+        db.prepare('INSERT INTO records VALUES(?,?,?)').run(namespace, `n${i}`, next(6) === 0 ? 2 : 1);
+      }
+      for (let i = 0; i < 20; i++) {
+        db.prepare('INSERT OR IGNORE INTO claim_refs VALUES(?,?,?,?,NULL,?)')
+          .run(namespace, `c${next(5)}`, `n${next(12)}`, 'support', next(3) === 0 ? null : `n${next(12)}`);
+      }
+    }
+    const expected = db.prepare(UNORDERED).all('one', 'one').map(row => String(row.id)).sort();
+    found += expected.length;
+    assert.deepEqual([...claims.derivedFromWithdrawn(db, 'one')].sort(), expected);
+  }
+  assert.ok(found > 100, `${found}`);
+  db.close();
 });
 
 test('a claim that does not exist and one of another namespace are the same answer', t => {
