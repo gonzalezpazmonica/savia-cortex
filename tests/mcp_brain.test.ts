@@ -219,6 +219,13 @@ test('C2: a note that left between the two looks of one call is given without it
   assert.equal(getData({...read, status: 'condition_not_met'}).text, read.text);
 });
 
+test('C2: the annex says what the description of cortex_get no longer says', () => {
+  const annex = readFileSync(join(root, 'docs/specs/SC-003-A4-explain-and-context.md'), 'utf8');
+  const lost = annex.split('## What is lost')[1] ?? '';
+  assert.match(lost, /say so/);
+  assert.match(lost, /cortex_find hit/);
+});
+
 test('C2: cortex_status counts the notes in force by the same rule as the reads', {timeout: 60_000}, async t => {
   const {w, second} = scene(t);
   const s = await connect(t, w);
