@@ -129,33 +129,100 @@ function pieces(text: string): string[] {
   return out;
 }
 
-// What some chunks say under each path of headings, however they were cut: the titles, and the words under each
-// path. Spacing that only moves the cut gives the same.
-function said(texts: string[]): string {
-  const part = (text: string) => Number(/, parte (\d+) de \d+$/.exec(text.split('\n', 1)[0])?.[1] ?? 0);
-  const titles = new Set<string>();
+// What a chunk says under each path of headings. Where a note is cut depends on its spacing, what it says under a
+// heading does not. A heading with nothing under it says ''.
+type Said = Map<string, string>;
+function saidBy(text: string): Said {
+  const lines = text.split('\n');
+  const header = lines[0].startsWith('# ') ?
+    lines.shift()!.slice(2).replace(/, parte \d+ de \d+$/, '').split(' › ').filter(Boolean) : [];
+  const open: Array<{level: number; title: string}> = [];
+  const path = () => normalise([...header, ...open.map(item => item.title)].join(' › '));
+  const paths = new Set([path()]);
   const under = new Map<string, string[]>();
-  for (const text of [...texts].sort((a, b) => part(a) - part(b))) {
-    const lines = text.split('\n');
-    const header = lines[0].startsWith('# ') ? lines.shift()!.slice(2).replace(/, parte \d+ de \d+$/, '').split(' › ') : [];
-    header.forEach(title => titles.add(normalise(title)));
-    const open: Array<{level: number; title: string}> = [];
-    let fence: string | undefined;
-    for (const line of lines) {
-      const mark = /^ {0,3}(```|~~~)/.exec(line)?.[1];
-      if (mark) fence = fence === undefined ? mark : fence === mark ? undefined : fence;
-      const heading = fence === undefined ? /^ {0,3}(#{1,6})[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$/.exec(line) : null;
-      if (heading?.[2]) {
-        while (open.length > 0 && open.at(-1)!.level >= heading[1].length) open.pop();
-        open.push({level: heading[1].length, title: heading[2]});
-        titles.add(normalise(heading[2]));
-      } else if (line.trim()) {
-        const path = normalise([...header, ...open.map(item => item.title)].join(' › '));
-        under.set(path, [...(under.get(path) ?? []), line]);
-      }
-    }
+  let fence: string | undefined;
+  for (const line of lines) {
+    const mark = /^ {0,3}(```|~~~)/.exec(line)?.[1];
+    if (mark) fence = fence === undefined ? mark : fence === mark ? undefined : fence;
+    const heading = fence === undefined ? /^ {0,3}(#{1,6})[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$/.exec(line) : null;
+    if (heading?.[2]) {
+      while (open.length > 0 && open.at(-1)!.level >= heading[1].length) open.pop();
+      open.push({level: heading[1].length, title: heading[2]});
+      paths.add(path());
+    } else if (line.trim()) under.set(path(), [...(under.get(path()) ?? []), line]);
   }
-  return JSON.stringify([[...titles].sort(), [...under].map(([path, lines]) => [path, normalise(lines.join(' '))]).sort()]);
+  const said: Said = new Map([...under].map(([at, words]) => [at, normalise(words.join(' '))]));
+  const all = [...paths];
+  for (const at of all) {
+    if (!said.has(at) && !all.some(other => other !== at && (at === '' || other.startsWith(`${at} › `)))) said.set(at, '');
+  }
+  return said;
+}
+
+// The `items` and `records` that say the same between them, however each side was cut. They are grouped by the
+// paths they share, and under each path the words of the items have to be made up of whole records, each one used
+// wherever it says something. Records are tried in the order given. `of` gives the records that say an item's words.
+function sameSaid<I extends {said: Said}, R extends {said: Said}>(items: I[], records: R[]) {
+  // What the items say under each path, and where in it the words of each one are.
+  type Spans = Map<string, [number, number]>;
+  const target = new Map<string, string>();
+  const spans = new Map<I, Spans>();
+  for (const item of items) {
+    const own: Spans = new Map();
+    for (const [at, words] of item.said) {
+      const whole = [target.get(at), words].filter(Boolean).join(' ');
+      target.set(at, whole);
+      own.set(at, [whole.length - words.length, whole.length]);
+    }
+    spans.set(item, own);
+  }
+  const within = records.filter(({said}) => [...said].every(([at, words]) => {
+    const whole = target.get(at);
+    return whole !== undefined && (words ? whole.includes(words) : whole === '');
+  }));
+  const root = new Map<string, string>();
+  const find = (at: string): string => (root.get(at) ?? at) === at ? at : find(root.get(at)!);
+  for (const {said} of [...items, ...within]) {
+    const [first, ...rest] = [...said.keys()];
+    for (const at of rest) root.set(find(at), find(first));
+  }
+  const groups = new Map<string, {items: I[]; records: R[]; paths: Set<string>}>();
+  for (const item of items) {
+    const [first] = item.said.keys();
+    if (first === undefined) continue;
+    const key = find(first);
+    if (!groups.has(key)) groups.set(key, {items: [], records: [], paths: new Set()});
+    groups.get(key)!.items.push(item);
+    for (const at of item.said.keys()) groups.get(key)!.paths.add(at);
+  }
+  for (const record of within) {
+    const [first] = record.said.keys();
+    if (first !== undefined) groups.get(find(first))?.records.push(record);
+  }
+  return [...groups.values()].flatMap(group => {
+    const used = new Map<R, Spans>();
+    for (const at of group.paths) {
+      let rest = target.get(at)!;
+      do {
+        let best: R | undefined;
+        for (const record of group.records) {
+          const words = record.said.get(at);
+          if (words === undefined || used.get(record)?.has(at) || (rest !== words && !(words && rest.startsWith(`${words} `)))) continue;
+          if (!best || words.length > best.said.get(at)!.length) best = record;
+        }
+        if (!best) return [];
+        const from = target.get(at)!.length - rest.length, size = best.said.get(at)!.length;
+        used.set(best, (used.get(best) ?? new Map()).set(at, [from, from + size]));
+        rest = rest.slice(size + 1);
+      } while (rest);
+    }
+    if ([...used].some(([record, at]) => at.size !== record.said.size)) return [];
+    const of = (item: I) => [...used].filter(([, taken]) => [...spans.get(item)!].some(([at, [start, end]]) => {
+      const there = taken.get(at);
+      return there !== undefined && (start === end || (there[0] < end && start < there[1]));
+    })).map(([record]) => record);
+    return [{items: group.items, records: [...used.keys()], of}];
+  });
 }
 
 // `text` is what is stored. `before` is what the first version stored for the same chunk of a note in `file`:
@@ -422,7 +489,9 @@ function makePlan(folder: string, name: string, scope: Scope, database: string, 
     const same: Note[] = [];
     const recognised = new Set<string>();
     const visible = new Set(before.map(record => record.id));
-    const chunks: Array<{note: Cut; source_ref: string; chunk: Chunk; done?: boolean}> = [];
+    // `twin`: chunks of earlier files that say what this one says, cut in another way.
+    type Item = {note: Cut; source_ref: string; chunk: Chunk; said: Said; done?: boolean; twin?: Item[]};
+    const chunks: Item[] = [];
     for (const note of notes) {
       const source_ref = prefix + note.file;
       if (bytes(source_ref) > 1024) { skipped.push({file: note.file, why: 'path_too_long'}); continue; }
@@ -448,7 +517,7 @@ function makePlan(folder: string, name: string, scope: Scope, database: string, 
       cut.push(done);
       if (done.chunks.length === 0 && done.secrets.length === 0) skipped.push({file: note.file, why: 'empty'});
       plan.secrets.push(...done.secrets.map(secret => ({...secret, file: note.file})));
-      chunks.push(...done.chunks.map(chunk => ({note: done, source_ref, chunk})));
+      chunks.push(...done.chunks.map(chunk => ({note: done, source_ref, chunk, said: saidBy(chunk.text)})));
     }
     plan.processed = cut.length;
     plan.unchanged = same.length;
@@ -461,8 +530,8 @@ function makePlan(folder: string, name: string, scope: Scope, database: string, 
     // spaces or capitals would mark the one that stays. For the same reason one text is stored once.
     const kept = new Set<string>();
     const held = new Set<string>();
-    // The note, or the addition, that holds each text, and those that each file holds.
-    const holder = new Map<string, string | Add>();
+    // The notes, or the addition, that hold each text, and those that each file holds.
+    const holder = new Map<string, Array<string | Add>>();
     const uses = new Map<string, Set<string | Add>>();
     const use = (file: string, held: string | Add) => uses.set(file, (uses.get(file) ?? new Set()).add(held));
     const flags = new Map<string, Set<ImportReason>>();
@@ -470,12 +539,15 @@ function makePlan(folder: string, name: string, scope: Scope, database: string, 
     const keep = (record: {id: string; text: string}) => {
       kept.add(record.id);
       held.add(normalise(record.text));
-      holder.set(normalise(record.text), record.id);
+      holder.set(normalise(record.text), [record.id]);
     };
+    // Notes that a file already holds: another one that says the same repeats them.
+    const taken = new Set<string>();
     // A record that stays for a chunk of `file` that is written a little differently.
     const stays = (record: {id: string; text: string}, chunk: Chunk, file: string) => {
       keep(record);
-      holder.set(normalise(chunk.text), record.id);
+      holder.set(normalise(chunk.text), [record.id]);
+      taken.add(record.id);
       use(file, record.id);
       if (record.text !== chunk.text) plan.rewritten.push(file);
     };
@@ -487,30 +559,64 @@ function makePlan(folder: string, name: string, scope: Scope, database: string, 
       for (const id of notes) holders.set(id, [...(holders.get(id) ?? []), file]);
     }
     const filesOf = (record: {id: string; source_ref: string}) => holders.get(record.id) ?? [refFile(record.source_ref)];
-    // A file that says the same as its records, cut in another way: they stay.
-    const recut = new Set<string>();
-    for (const note of cut) {
-      const old = before.filter(record => filesOf(record).includes(note.file));
-      const mine = chunks.filter(item => item.note === note);
-      const texts = new Set(old.map(record => normalise(record.text)));
-      if (old.length === 0 || mine.every(item => texts.has(normalise(item.chunk.text))) ||
-          said(old.map(record => record.text)) !== said(mine.map(item => item.chunk.text))) continue;
-      for (const record of old) { keep(record); use(note.file, record.id); recut.add(record.id); }
-      for (const item of mine) { item.done = true; held.add(normalise(item.chunk.text)); holder.set(normalise(item.chunk.text), old[0].id); }
-      plan.rewritten.push(note.file);
-    }
-    // First every chunk that is where it was, so that no other takes its record.
+    // First every chunk that is where it was, so that no other takes its record. A note that says the same as some
+    // records, cut in another way, keeps them: first those of its own file, then, under any name, the rest. That is
+    // how a file renamed, or a copy of one, is known after a change of spacing.
     const free = new Map<string, typeof before>();
     const reserved = new Set(same.flatMap(note => source(note.file)!.notes));
     for (const record of before) {
-      if (reserved.has(record.id) || recut.has(record.id)) { keep(record); continue; }
+      if (reserved.has(record.id)) { keep(record); taken.add(record.id); continue; }
       const key = normalise(record.text);
       free.set(key, [...(free.get(key) ?? []), record]);
     }
+    const texts = new Set(before.map(record => normalise(record.text)));
+    const saying = before.map(record => ({record, said: saidBy(record.text)}));
+    const recut = (note: Cut, records: typeof saying) => {
+      const mine = chunks.filter(item => item.note === note);
+      for (const group of sameSaid(mine, records)) {
+        // What is written as it was is left to the passes that compare texts.
+        if (group.items.every(item => item.done || texts.has(normalise(item.chunk.text)))) continue;
+        for (const {record} of group.records) {
+          const key = normalise(record.text);
+          const list = free.get(key);
+          if (list?.includes(record)) list.splice(list.indexOf(record), 1);
+          if (!filesOf(record).includes(note.file)) {
+            if (taken.has(record.id)) {
+              plan.repeated.push(note.file);
+              flag(note.file, 'repeated');
+            } else move(refFile(record.source_ref), note.file, 'kept');
+          }
+          keep(record);
+          taken.add(record.id);
+          use(note.file, record.id);
+        }
+        for (const item of group.items) {
+          item.done = true;
+          held.add(normalise(item.chunk.text));
+          holder.set(normalise(item.chunk.text), group.of(item).map(({record}) => record.id));
+        }
+        plan.rewritten.push(note.file);
+      }
+    };
+    for (const note of cut) recut(note, saying.filter(({record}) => filesOf(record).includes(note.file)));
     for (const item of chunks.filter(item => !item.done)) {
       const list = free.get(normalise(item.chunk.text));
       const at = list?.findIndex(record => record.source_ref === item.source_ref) ?? -1;
       if (at >= 0) { stays(list!.splice(at, 1)[0], item.chunk, item.note.file); item.done = true; }
+    }
+    for (const note of cut) {
+      if (chunks.some(item => item.note === note && !item.done)) recut(note, saying);
+    }
+    // Two files that say the same, neither of them known: what one adds stands for the other.
+    const earlierNew: Item[] = [];
+    for (const note of cut) {
+      const mine = chunks.filter(item => item.note === note && !item.done && !texts.has(normalise(item.chunk.text)));
+      for (const group of sameSaid(mine, earlierNew)) {
+        const written = new Set(group.records.map(item => normalise(item.chunk.text)));
+        if (group.items.every(item => written.has(normalise(item.chunk.text)))) continue;
+        for (const item of group.items) item.twin = group.of(item);
+      }
+      earlierNew.push(...mine.filter(item => !item.twin));
     }
     // The visible records that hold a chunk with the old header. Found by its body first, which is the same with
     // either header.
@@ -532,6 +638,7 @@ function makePlan(folder: string, name: string, scope: Scope, database: string, 
     }
     const added = new Map<Note, string[]>();
     const found = new Map<string, Set<string>>();
+    const twins: Item[] = [];
     // A chunk goes first under the file its visible record names.
     for (const item of [...chunks].sort((a, b) => Number(own.has(b)) - Number(own.has(a)))) {
       const {note, source_ref, chunk, done} = item;
@@ -547,7 +654,7 @@ function makePlan(folder: string, name: string, scope: Scope, database: string, 
       if (held.has(key)) {
         plan.repeated.push(note.file);
         flag(note.file, 'repeated');
-        use(note.file, holder.get(key)!);
+        holder.get(key)!.forEach(held => use(note.file, held));
         continue;
       }
       // Withdrawn as it is now, or with the old header under this name or one a withdrawn record had. The old
@@ -568,12 +675,21 @@ function makePlan(folder: string, name: string, scope: Scope, database: string, 
         olds?.forEach(record => { keep(record); use(note.file, record.id); });
         continue;
       }
+      if (item.twin) { twins.push(item); continue; }
       held.add(key);
       const add = {source_ref, observed_at: note.observed_at, text: chunk.text};
-      holder.set(key, add);
+      holder.set(key, [add]);
       use(note.file, add);
       plan.adds.push(add);
       added.set(note, [...(added.get(note) ?? []), chunk.text]);
+    }
+    for (const {note, twin} of twins) {
+      const stored = twin!.flatMap(item => holder.get(normalise(item.chunk.text)) ?? []);
+      // Nothing stored for them: they were withdrawn, and so is this.
+      const why = stored.length > 0 ? 'repeated' : 'withdrawn';
+      stored.forEach(held => use(note.file, held));
+      plan[why].push(note.file);
+      flag(note.file, why);
     }
     // A withdrawn text is recognised only whole. When a chunk the person withdrew is no longer found in its file
     // as it was, the note was retitled, cut in another way or reworded, and a new chunk may carry it: nothing of
@@ -612,20 +728,20 @@ function makePlan(folder: string, name: string, scope: Scope, database: string, 
       plan.lost = nowhere.filter(file => !read.has(prefix + file));
       plan.altered = nowhere.filter(file => read.has(prefix + file));
     }
+    // A file that is there but could not be read says nothing about its records: they stay.
+    const unread = skipped.filter(entry => entry.why !== 'empty');
+    const unreadable = (file: string) => unread.some(entry => file === entry.file ||
+      (entry.directory === true && file.startsWith(entry.file + '/')));
+    const present = (record: {id: string; source_ref: string}) => filesOf(record).some(unreadable);
     // A record with the old header of a chunk that is being written: it is replaced, not lost.
     const written = new Map(plan.adds.map(add => [add.text, add.source_ref.slice(prefix.length)]));
     const replacements = new Map<string, {file: string; text: string}>();
     for (const [{chunk}, records] of earlier) {
       const file = written.get(chunk.text);
       if (file === undefined) continue;
-      for (const record of records) replacements.set(record.id, {file, text: chunk.text});
+      for (const record of records.filter(record => !present(record))) replacements.set(record.id, {file, text: chunk.text});
     }
     const pending = before.filter(record => !kept.has(record.id));
-    // A file that is there but could not be read says nothing about its records: they stay.
-    const unread = skipped.filter(entry => entry.why !== 'empty');
-    const unreadable = (file: string) => unread.some(entry => file === entry.file ||
-      (entry.directory === true && file.startsWith(entry.file + '/')));
-    const present = (record: {id: string; source_ref: string}) => filesOf(record).some(unreadable);
     const changedRefs = new Set<string>();
     const missing = new Set<string>();
     // The file a record is told and paired under: one that holds it and is there, its own name first.

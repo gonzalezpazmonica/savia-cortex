@@ -6,7 +6,7 @@
 
 - `cortex import` keeps each file as a source (domain `import:<name>`), written in the same transaction as its notes. A file whose hash is the one in force, with every note it gave still in force, is not cut again. One that was not taken whole is recognised by a keyed hash (`import.key`, outside the database), and what the summary said of it is said again.
 - Which files hold a note is what the registry says; `source_ref` only for a note the registry does not know. A file that is gone gets a revision with reason `gone` and no notes. A file that is there and cannot be read protects every note it holds.
-- Chunks that say the same under the same headings, cut in another way because of spacing, are the same notes.
+- Where a note is cut depends on its spacing; what it says under each heading does not. Chunks that say under each heading what some notes say there are those notes, however each side was cut: in the same file, in a renamed one, in a copy, or in two new files, which are stored once. A section that did not change keeps its note when another one is edited.
 - A changed chunk **replaces** the old one, which stays as its history (SC-008 annex A5, `outdated`), instead of retiring it. They correspond when, in one file, one chunk leaves and one enters under the same headings, or with the same text under them. Otherwise, and for a chunk that only leaves, it is retired as before; the summary names those files.
 - Going back to a replaced text replaces again. A replaced text was not withdrawn, so it is no longer refused. A retired one still is.
 - Support does not move to the new note. The summary says before the yes how many claims lose one and how many stop being given; both numbers are part of what the yes confirms.
@@ -27,4 +27,5 @@ Correcting keeps the history and only retiring erases. Importing again did the o
 - A memory imported before this has no sources: every file is cut until the first yes that follows.
 - An import writes to the registry, which is not in `export`: after a restore every file is cut once more.
 - Without `import.key`, files with something left out are cut again, once.
-- A file renamed and given other spacing in the same import, with a chunk near the size limit, is not recognised: its notes are retired and stored again.
+- A withdrawn chunk is still recognised only whole, because its text is erased: if other spacing moved the cut, its file is held, and under a new name the summary only warns.
+- A note that holds several sections, one of them edited in an import that also cuts it in another way, is retired and its sections are stored again, without history.
