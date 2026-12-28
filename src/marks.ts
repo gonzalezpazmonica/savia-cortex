@@ -21,7 +21,8 @@ const refused = Boolean(process.env.NODE_TEST_CONTEXT) && usesDefault();
 export function stateDir(): string {
   if (refused && usesDefault()) {
     const message = 'CORTEX_STATE_DIR is not set to a temporary directory: this test would use your real Cortex ' +
-      'state. Run `npm test`, or add `--import ./tests/support/state_dir.ts` before `--test`.';
+      'state. Set it to one. In the Cortex repository, run `npm test` or add ' +
+      '`--import ./tests/support/state_dir.ts` before `--test`.';
     // The command line answers UNAVAILABLE and nothing else: the reason goes to stderr too.
     console.error(message);
     throw new Error(message);
@@ -41,13 +42,15 @@ const hmac = (key: Buffer, value: string) => createHmac('sha256', key).update(va
 const idOf = (key: Buffer) => hmac(key, 'cortex withdrawal key id').slice(0, 16);
 
 export function readKeyring(): Keyring {
+  // Outside the `try`: the refusal of stateDir() is not a key that cannot be read.
+  const file = keyFile();
   let content: string;
   try {
-    const fd = openSync(keyFile(), constants.O_RDONLY | constants.O_NONBLOCK);
+    const fd = openSync(file, constants.O_RDONLY | constants.O_NONBLOCK);
     try {
-      const file = fstatSync(fd);
+      const stat = fstatSync(fd);
       // A key that others can read protects nothing: it is refused, not tightened.
-      if (!file.isFile() || (file.mode & 0o077) !== 0) return {status: 'unreadable'};
+      if (!stat.isFile() || (stat.mode & 0o077) !== 0) return {status: 'unreadable'};
       content = readFileSync(fd, 'utf8');
     } finally {
       closeSync(fd);
