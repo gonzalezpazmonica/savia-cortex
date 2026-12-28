@@ -2,7 +2,7 @@
 // and one note that replaces several with one yes. Invented data only.
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, createHmac } from 'node:crypto';
 import { copyFileSync, existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -161,6 +161,33 @@ test('C1: the reasons written before are erased if they repeat a withdrawn text;
   absent(f, ['AMAPOLA AZUL']);
   assert.match(f.cli('history').stdout, /cambió el proveedor/);
   assert.doesNotMatch(JSON.stringify([exported(f.database, {history: true}), get(f.database, a, b)]), /proveedor|AMAPOLA/);
+});
+
+test('C1: another command can write while the reasons written before are compared', t => {
+  const f = proposalsFixture(t);
+  const withdrawnText = 'la amapola azul se planta en marzo';
+  f.main(store => store.execute(scope, 'revoke', revoke((store.execute(scope, 'observe', note('g', withdrawnText)) as Json).record_id)));
+  const ids = ['a', 'b', 'c'].map(key => f.seed(key, `nota ${key}`));
+  ids.forEach((id, i) => correct(f, id, `nota cambiada ${i}`, `c${i}`));
+  const other = new DatabaseSync(f.database);
+  t.after(() => other.close());
+  const put = other.prepare('UPDATE supersessions SET reason=? WHERE old_id=?');
+  ids.forEach((id, i) => put.run(i === 1 ? 'cambió el proveedor' : `antes ponía «${withdrawnText}», y no`, id));
+  other.exec("DELETE FROM cortex_meta WHERE key='reasons_checked'; PRAGMA busy_timeout = 0");
+  // Each comparison makes a mark: another connection asks for the write lock at that moment, without waiting.
+  const hmac = Object.getPrototypeOf(createHmac('sha256', 'k'));
+  const update = hmac.update;
+  let [compared, locked] = [0, 0];
+  t.mock.method(hmac, 'update', function (this: unknown, ...given: unknown[]) {
+    compared += 1;
+    try { other.exec('BEGIN IMMEDIATE; ROLLBACK'); } catch { locked += 1; }
+    return update.apply(this, given);
+  });
+  f.main(() => {});
+  t.mock.restoreAll();
+  assert.ok(compared > ids.length, `${compared} marks were made`);
+  assert.equal(locked, 0, `${locked} of ${compared} comparisons kept the others from writing`);
+  assert.deepEqual(f.main(store => store.supersessions(scope.namespace)).map(row => row.reason), [null, 'cambió el proveedor', null]);
 });
 
 // ── C2: what get and the history say ───────────────────────────────────────

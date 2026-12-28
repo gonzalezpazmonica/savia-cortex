@@ -8,6 +8,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { test, type TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { ProposalStore } from '../src/proposal_store.ts';
+import { Store } from '../src/store.ts';
 import { consumer, FLAGS, type Run, type Step } from './support/consumer.ts';
 
 const PAGE = fileURLToPath(new URL('../docs/contracts/consumers.md', import.meta.url));
@@ -134,6 +135,24 @@ promise('P02', 'batch: its input, and one row per item in the order asked', t =>
   assert.deepEqual(found(c, 'alpha'), [linked.observe[0].record_id]);
   assert.equal(refusal(c.cli('batch', batchOf([], [{...retirement(linked.observe[0].record_id), reason_code: 'because'}]))), 'INVALID_INPUT');
   assert.match(said('P02'), /`wrong`, `outdated`, `duplicate`, `private` or `other`/);
+  // Of a list, a note that derives from another of it is erased and not kept; only the module makes such notes.
+  const [origin, derived] = save(c, note('origin', 'beta origin'), note('derived', 'beta derived'));
+  const before = process.env.CORTEX_STATE_DIR;
+  t.after(() => { process.env.CORTEX_STATE_DIR = before; });
+  process.env.CORTEX_STATE_DIR = join(c.dir, 'state');
+  const store = new Store(c.database);
+  try {
+    store.execute({principal: 'fixture-consumer', namespace: 'fixture'}, 'claim_add', {idempotency_key: 'k', statement: 'beta',
+      support: [{record_id: origin, group: 'g'}, {record_id: derived, derived_from: origin}]});
+  } finally { store.close(); }
+  reply(c.cli('batch', batchOf([{...note('both', 'beta both'),
+    replaces: [origin, derived].map(record_id => ({record_id, expected_version: 1}))}])));
+  const answered = reply(c.cli('read', {schema_version: 1, steps: [{op: 'get', record_ids: [origin, derived]}]})).steps[0].records;
+  assert.deepEqual(answered.map((row: {status: string}) => row.status), ['replaced', 'withdrawn']);
+  const {history} = reply(c.cli('export', {history: true}));
+  assert.ok(history.some((row: {record_id: string}) => row.record_id === origin));
+  assert.ok(!history.some((row: {record_id: string}) => row.record_id === derived));
+  assert.match(said('P02'), /derives from another of the list.*is erased.*`withdrawn`/);
 });
 
 promise('P03', 'batch: the same request again gives the same receipts and saves nothing more', t => {
