@@ -5,32 +5,45 @@ import { closeSync, constants, fstatSync, openSync, readFileSync, realpathSync }
 import { isAbsolute } from 'node:path';
 import { CortexError } from './errors.ts';
 
-export type Provider = 'none' | 'anthropic' | 'local';
+// `orden` runs a program the person already has, with its own session. `local` asks a server of this machine.
+export type Provider = 'none' | 'orden' | 'local';
 export type ModelConfig = {
   // Where it was read from; undefined when there is no file. The receipts are kept beside it.
   path: string | undefined;
   provider: Provider;
   model: string | null;
+  // For `orden`: the program and its arguments, as a list. `{model}` in an argument stands for `model`.
+  command: string | null;
+  args: string[];
+  // For `local`: the address, and how many tokens the server was started to hold.
   endpoint: string | null;
+  context_tokens: number | null;
+  deadline_seconds: number;
   allowed_projects: string[];
+  max_calls_per_pass: number;
+  max_calls_per_month: number;
   max_tokens_per_pass: number;
   max_tokens_per_month: number;
-  // Where the access key is. Cortex names it and never reads it.
-  key_env?: string;
-  key_file?: string;
 };
 
-const KEYS = ['provider', 'model', 'endpoint', 'allowed_projects', 'max_tokens_per_pass', 'max_tokens_per_month',
-  'key_env', 'key_file'];
+// How to reach the model. It is no part of the package.
+export type Route = {model: string; deadline_ms: number} & (
+  {provider: 'orden'; command: string; args: string[]} | {provider: 'local'; endpoint: string; context_tokens: number});
+
+const KEYS = ['provider', 'model', 'command', 'args', 'endpoint', 'context_tokens', 'deadline_seconds', 'allowed_projects',
+  'max_calls_per_pass', 'max_calls_per_month', 'max_tokens_per_pass', 'max_tokens_per_month'];
 const LOOPBACK = ['127.0.0.1', '[::1]', 'localhost'];
 const MAX_PROJECTS = 64;
+const MAX_ARGS = 64;
+const DEFAULT_DEADLINE_SECONDS = 120;
 
 export const configPathFromEnv = () => process.env.CORTEX_MODEL_CONFIG || undefined;
 
-const nothing = (): ModelConfig => ({path: undefined, provider: 'none', model: null, endpoint: null, allowed_projects: [],
-  max_tokens_per_pass: 0, max_tokens_per_month: 0});
+const nothing = (): ModelConfig => ({path: undefined, provider: 'none', model: null, command: null, args: [],
+  endpoint: null, context_tokens: null, deadline_seconds: DEFAULT_DEADLINE_SECONDS, allowed_projects: [],
+  max_calls_per_pass: 0, max_calls_per_month: 0, max_tokens_per_pass: 0, max_tokens_per_month: 0});
 
-// An error says which rule was broken and nothing of what the file holds: it may hold a key pasted by mistake.
+// An error says which rule was broken and nothing of what the file holds: it may hold something pasted by mistake.
 const invalid = (rule: string) => new CortexError('EGRESS_CONFIG_INVALID', `the model configuration is not valid: ${rule}`);
 
 // The one name of the file, whatever link it was asked by: the receipts, and so what was used, are kept beside it.
@@ -79,18 +92,33 @@ function cap(value: unknown, name: string): number {
   return value;
 }
 
-// Where the notes would be sent. It is shown to the person and kept in the receipts, so it can hold no key.
-function endpointFrom(value: unknown, provider: Provider): string {
+function between(value: unknown, min: number, max: number, name: string): number {
+  if (cap(value, name) < min || (value as number) > max) throw invalid(`${name} has to be between ${min} and ${max}`);
+  return value as number;
+}
+
+// Where a local model listens. It is shown to the person and kept in the receipts, so it can hold no key.
+function endpointFrom(value: unknown): string {
   const text = line(value, 512, 'endpoint');
   let url;
   try { url = new URL(text); } catch { throw invalid('endpoint has to be a URL'); }
   if (url.username || url.password || url.search || url.hash) throw invalid('endpoint takes no user, password, query or fragment');
-  if (provider === 'local') {
-    if (!['http:', 'https:'].includes(url.protocol) || !LOOPBACK.includes(url.hostname)) {
-      throw invalid('a local provider takes only an address of this machine');
-    }
-  } else if (url.protocol !== 'https:') throw invalid('endpoint has to use https');
+  if (!['http:', 'https:'].includes(url.protocol) || !LOOPBACK.includes(url.hostname)) {
+    throw invalid('a local provider takes only an address of this machine');
+  }
   return text;
+}
+
+// An absolute path: nothing is looked for in PATH, and no shell reads it.
+function commandFrom(value: unknown): string {
+  const text = line(value, 1024, 'command');
+  if (!isAbsolute(text)) throw invalid('command has to be the absolute path of a program');
+  return text;
+}
+
+function argsFrom(value: unknown): string[] {
+  if (!Array.isArray(value) || value.length > MAX_ARGS) throw invalid('args has to be a list of arguments');
+  return value.map(arg => arg === '' ? '' : line(arg, 4096, 'args'));
 }
 
 export function loadModelConfig(path: string | undefined = configPathFromEnv()): ModelConfig {
@@ -104,21 +132,50 @@ export function loadModelConfig(path: string | undefined = configPathFromEnv()):
   if (!data || typeof data !== 'object' || Array.isArray(data)) throw invalid('it has to be one object');
   if (Object.keys(data).some(key => !KEYS.includes(key))) throw invalid(`it takes only these keys: ${KEYS.join(', ')}`);
   const provider = data.provider ?? 'none';
-  if (provider !== 'none' && provider !== 'anthropic' && provider !== 'local') throw invalid('provider is none, anthropic or local');
+  if (provider !== 'none' && provider !== 'orden' && provider !== 'local') throw invalid('provider is none, orden or local');
   const projects = data.allowed_projects ?? [];
   if (!Array.isArray(projects) || projects.length > MAX_PROJECTS) throw invalid('allowed_projects has to be a list of names');
   const needed = provider !== 'none';
-  const {key_env, key_file} = data;
-  if (key_env !== undefined && (typeof key_env !== 'string' || !/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(key_env))) {
-    throw invalid('key_env is the name of an environment variable, never the key');
+  // What belongs to the other provider would be ignored, and the person would believe it counts.
+  for (const [owner, names] of [['orden', ['command', 'args']], ['local', ['endpoint', 'context_tokens']]] as const) {
+    if (needed && provider !== owner && names.some(name => data[name] !== undefined)) {
+      throw invalid(`${names.join(' and ')} go only with the provider ${owner}`);
+    }
   }
-  if (key_file !== undefined && !isAbsolute(line(key_file, 1024, 'key_file'))) throw invalid('key_file has to be an absolute path');
-  if (key_env !== undefined && key_file !== undefined) throw invalid('give key_env or key_file, not both');
+  const given = <T>(name: string, read: (value: unknown, name: string) => T, otherwise: T, owner?: Provider): T =>
+    (owner === undefined ? needed : provider === owner) || data[name] !== undefined ? read(data[name], name) : otherwise;
   return {path: file, provider,
-    model: needed || data.model !== undefined ? line(data.model, 128, 'model') : null,
-    endpoint: needed || data.endpoint !== undefined ? endpointFrom(data.endpoint, provider) : null,
+    model: given<string | null>('model', value => line(value, 128, 'model'), null),
+    command: given<string | null>('command', commandFrom, null, 'orden'),
+    args: given('args', argsFrom, [], 'orden'),
+    endpoint: given<string | null>('endpoint', endpointFrom, null, 'local'),
+    context_tokens: given<number | null>('context_tokens', (value, name) => between(value, 1, 10_000_000, name), null, 'local'),
+    deadline_seconds: data.deadline_seconds === undefined ? DEFAULT_DEADLINE_SECONDS :
+      between(data.deadline_seconds, 1, 3600, 'deadline_seconds'),
     allowed_projects: [...new Set(projects.map(name => line(name, 128, 'allowed_projects')))],
-    max_tokens_per_pass: needed || data.max_tokens_per_pass !== undefined ? cap(data.max_tokens_per_pass, 'max_tokens_per_pass') : 0,
-    max_tokens_per_month: needed || data.max_tokens_per_month !== undefined ? cap(data.max_tokens_per_month, 'max_tokens_per_month') : 0,
-    ...(key_env !== undefined && {key_env: key_env as string}), ...(key_file !== undefined && {key_file: key_file as string})};
+    max_calls_per_pass: given('max_calls_per_pass', cap, 0), max_calls_per_month: given('max_calls_per_month', cap, 0),
+    max_tokens_per_pass: given('max_tokens_per_pass', cap, 0), max_tokens_per_month: given('max_tokens_per_month', cap, 0)};
+}
+
+// What the person is shown as the destination, and what the receipts keep: the program or the address.
+export const destinationOf = (config: ModelConfig) => config.command ?? config.endpoint;
+
+// ---- The permit to call. Only the way out gives one, after its last look; the part that reaches the model spends
+// it, so nothing calls a model without passing by there, nor more times than were counted.
+
+const permits = new WeakMap<Route, number>();
+
+export function permittedRoute(config: ModelConfig, calls: number): Route {
+  const base = {model: config.model!, deadline_ms: config.deadline_seconds * 1000};
+  const route: Route = config.provider === 'orden' ?
+    {...base, provider: 'orden', command: config.command!, args: config.args.map(arg => arg.replaceAll('{model}', () => config.model!))} :
+    {...base, provider: 'local', endpoint: config.endpoint!, context_tokens: config.context_tokens!};
+  permits.set(route, calls);
+  return route;
+}
+
+export function takeCall(route: Route): boolean {
+  const left = permits.get(route) ?? 0;
+  if (left > 0) permits.set(route, left - 1);
+  return left > 0;
 }

@@ -6,6 +6,7 @@
 // in the middle of a command, the store checks once, on a throwaway in-memory database,
 // before it touches the caller's file. Nothing is written outside memory.
 import { DatabaseSync } from 'node:sqlite';
+import { CortexError } from './errors.ts';
 
 export const REQUIRED_NODE = '22.16.0';
 
@@ -33,4 +34,13 @@ function explain(nodeVersion: string, cause: string): string {
   return `The SQLite in Node.js ${nodeVersion} cannot run FTS5 (${cause}). ` +
     `Cortex needs an official Node.js build >= ${REQUIRED_NODE} (see docs/adr/ADR-003-sqlite-fts5-store.md). ` +
     'Update Node.js and run it again; no database was opened.';
+}
+
+// Set in the environment of a model program while Cortex calls it (SC-022). Whatever that program starts inherits it.
+export const MODEL_CALL_ENV = 'CORTEX_MODEL_CALL';
+
+// The model Cortex is asking cannot use Cortex: no command and no MCP server works from inside a call.
+export function refuseInsideModelCall() {
+  if (process.env[MODEL_CALL_ENV] === undefined) return;
+  throw new CortexError('INSIDE_MODEL_CALL', 'this process was started by the model that Cortex is calling. Nothing was done');
 }
