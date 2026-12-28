@@ -1,0 +1,545 @@
+// SC-008 annex A6: withdrawing a note that others were joined with undoes the union, so that no text of it stays inside the
+// note that replaced them; and a note that replaces others does not bring a withdrawn text in. Invented data only.
+import assert from 'node:assert/strict';
+import { spawn, spawnSync } from 'node:child_process';
+import { copyFileSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { test } from 'node:test';
+import { parseBatch, runBatch } from '../src/batch.ts';
+import { ledgerPaths } from '../src/ledger.ts';
+import { Store } from '../src/store.ts';
+import { NODE_FLAGS, OBSERVED, proposalsFixture, revokeInput, root, scope, type Json } from './support/proposals.ts';
+
+type Fixture = ReturnType<typeof proposalsFixture>;
+type Receipt = {proposal_id: string; payload_hash: string};
+type Ended = {status: number | null; stdout: string; stderr: string};
+
+const PHONE = ['El vivero abre a las nueve.', 'El teléfono del vivero es 555 0101.'];
+const WATERING = 'Las macetas se riegan los martes. En agosto, también los viernes.';
+const FENCE = 'La valla se pinta de verde.';
+const GATE = 'La puerta norte se cierra a las ocho.';
+// The union repeats the note to be withdrawn with other spaces and capitals, between the words of the others.
+const JOINED = `${WATERING} EL   VIVERO abre\na las NUEVE. Y el  Teléfono   del VIVERO es 555 0101.`;
+
+const reply = (run: Ended) => {
+  assert.equal(run.status, 0, run.stderr);
+  return JSON.parse(run.stdout) as Json;
+};
+const propose = (f: Fixture, operation: string, input: Json): Receipt => f.propose(operation as 'observe', input);
+const accept = (f: Fixture, p: Receipt, extra: string[] = []) =>
+  f.cli('accept', [p.proposal_id, '--hash', p.payload_hash, '--json', ...extra]);
+const note = (key: string, text: string, more: Json = {}): Json =>
+  ({source_ref: `fixture:${key}`, observed_at: OBSERVED, text, idempotency_key: key, ...more});
+const targets = (ids: string[]) => ids.map(record_id => ({record_id, expected_version: 1}));
+const joining = (ids: string[], text: string, key: string): Json => ({replaces: targets(ids), text, reason: 'se repiten',
+  provenance: {source_ref: 'fixture:client', observed_at: OBSERVED}, idempotency_key: key});
+const revoke = (id: string, version = 1, more: Json = {}) =>
+  ({record_id: id, expected_version: version, reason: 'sintético', idempotency_key: `r-${id}-${version}`, ...more});
+const batchOf = (observe: Json[], retire: Json[] = []) => parseBatch({schema_version: 1, observe, retire});
+const withdraw = (f: Fixture, id: string, version = 1) => f.main(store => store.execute(scope, 'revoke', revoke(id, version)) as Json);
+
+function reading<T>(path: string, use: (store: Store) => T): T {
+  const store = new Store(path, true);
+  try { return use(store); } finally { store.close(); }
+}
+function writing<T>(path: string, use: (store: Store) => T): T {
+  const store = new Store(path);
+  try { return use(store); } finally { store.close(); }
+}
+const get = (path: string, ...ids: string[]) => reading(path, store =>
+  (store.reader(scope).batch({schema_version: 1, steps: [{op: 'get', record_ids: ids}]}) as {steps: Json[]}).steps[0].records as Json[]);
+const status = (path: string, ...ids: string[]) => get(path, ...ids).map(row => row.status);
+const exported = (path: string, input: Json = {}) => reading(path, store => store.execute(scope, 'export', input)) as Json;
+const join1 = (f: Fixture, ids: string[], text: string, key: string): string =>
+  f.main(store => runBatch(store, scope, batchOf([note(key, text, {replaces: targets(ids)})]))).observe[0].record_id;
+
+const plain = (value: string) => value.replaceAll('\\n', ' ').replace(/\s+/g, ' ').toLowerCase();
+// Everything a public read gives, as one text that is compared without spaces or capitals.
+function said(path: string, ids: string[]): string {
+  return reading(path, store => {
+    const read = store.reader(scope);
+    const queries = ['vivero', '555 0101', 'abre a las nueve', 'teléfono'];
+    const steps = [{op: 'get', record_ids: ids}, {op: 'list', limit: 50, text: true},
+      ...queries.flatMap(query => [{op: 'search', query, limit: 50, text: true}, {op: 'find', query, limit: 50, text: true}])];
+    return plain(JSON.stringify([
+      steps.map(step => read.batch({schema_version: 1, steps: [step]})),
+      queries.map(query => [store.execute(scope, 'search', {query, limit: 50}), store.execute(scope, 'find', {query, limit: 50}).hits]),
+      ids.map(id => { try { return [store.execute(scope, 'get', {record_id: id}), store.note(scope, id)]; } catch { return null; } }),
+      ids.map(id => [read.history({record_id: id}), store.history(scope.namespace, id), store.supersessions(scope.namespace, id)]),
+      store.supersessions(scope.namespace),
+      store.execute(scope, 'export', {}), store.execute(scope, 'export', {history: true}),
+    ]).replaceAll(/"terms":\[[^\]]*\]/g, ''));
+  });
+}
+function silent(path: string, ids: string[], phrases: string[], label = '') {
+  const all = said(path, ids);
+  for (const phrase of phrases) assert.equal(all.includes(plain(phrase)), false, `${label} still says «${phrase}»`);
+}
+// No file of the fixture that starts with `prefix` holds the bytes, however they were written.
+function absent(f: Fixture, words: string[], prefix = '') {
+  for (const name of readdirSync(f.dir).filter(name => name.includes('.sqlite') && name.startsWith(prefix))) {
+    const held = plain(readFileSync(join(f.dir, name)).toString('utf8'));
+    for (const word of words) assert.equal(held.includes(plain(word)), false, `${name} holds «${word}»`);
+  }
+}
+// Restores beside the ledger of `ledger`, as another computer would.
+function restored(f: Fixture, name: string, bundle: Json, ledger = f.database, extra: string[] = []): string {
+  const path = join(f.dir, `${name}.sqlite`);
+  copyFileSync(ledger + '.withdrawn', path + '.withdrawn');
+  reply(spawnSync(process.execPath, [...NODE_FLAGS, 'src/cli.ts', 'restore', f.scopePath, path, ...extra], {cwd: root, encoding: 'utf8',
+    input: JSON.stringify(bundle), env: {...process.env, CORTEX_WITHDRAWAL_WATERMARK: bundle.watermark}}));
+  return path;
+}
+
+// ── C1: nothing of a withdrawn note stays in the note that replaced it ─────
+
+test('C1: an original of a union is withdrawn and no read, copy or restore gives a phrase of it, nor the union', t => {
+  const f = proposalsFixture(t);
+  const [a, b] = [f.seed('a', PHONE.join(' ')), f.seed('b', WATERING)];
+  const before = exported(f.database);
+  const united = join1(f, [a, b], JOINED, 'm');
+  const ids = [a, b, united];
+  copyFileSync(f.database, join(f.dir, 'kept'));
+  const copies = [before, exported(f.database), exported(f.database, {history: true})];
+  assert.ok(said(f.database, ids).includes('555 0101'));
+  withdraw(f, a, 2);
+  silent(f.database, ids, PHONE, 'the database');
+  absent(f, ['555 0101', 'abre a las nueve']);
+  assert.deepEqual(status(f.database, ...ids), ['withdrawn', 'current', 'withdrawn']);
+  copies.push(exported(f.database), exported(f.database, {history: true}));
+  copies.forEach((bundle, i) => {
+    const path = restored(f, `copy${i}`, bundle);
+    silent(path, ids, PHONE, `copy ${i}`);
+    absent(f, ['555 0101', 'abre a las nueve'], `copy${i}`);
+    // The one that joined the union comes back wherever the copy has its text.
+    assert.equal(get(path, b)[0].text ?? null, i === 1 ? null : WATERING, `copy ${i}`);
+  });
+  // An old file put back beside the ledger of today says nothing of it either, before and after a write.
+  copyFileSync(join(f.dir, 'kept'), f.database);
+  silent(f.database, ids, PHONE, 'the old file');
+  f.main(() => {});
+  silent(f.database, ids, PHONE, 'the old file, opened to write');
+});
+
+test('C1: it is the same by a yes in the terminal, by a batch and by a withdrawal with its reason', t => {
+  for (const door of ['proposal', 'batch', 'withdraw'] as const) {
+    const f = proposalsFixture(t);
+    const [a, b, why] = [f.seed('a', PHONE.join(' ')), f.seed('b', WATERING), f.seed('why', 'nota de motivo')];
+    const united = reply(accept(f, propose(f, 'correct', joining([a, b], JOINED, 'm')))).applied.record_id;
+    if (door === 'proposal') reply(accept(f, propose(f, 'revoke', revokeInput(a, 'r', 2))));
+    else f.main(store => door === 'batch' ? runBatch(store, scope, batchOf([], [revoke(a, 2)])) :
+      store.execute(scope, 'withdraw', {record_ids: [a], reason_record_id: why, idempotency_key: 'w'}));
+    silent(f.database, [a, b, united], PHONE, door);
+    absent(f, ['555 0101']);
+    assert.deepEqual(get(f.database, a, b, united).map(row => row.text ?? null), [null, WATERING, null], door);
+  }
+});
+
+// ── C2: the others come back, and the view says it before ──────────────────
+
+test('C2: the other originals are in force again as they were, with their own history, and can be used as before', t => {
+  const f = proposalsFixture(t);
+  const [a, c] = [f.seed('a', PHONE.join(' ')), f.seed('c', FENCE)];
+  const old = f.main(store => (store.execute(scope, 'observe', note('b0', 'Las macetas se riegan los lunes.', {kind: 'regla', project: 'vivero'})) as Json).record_id);
+  const b = reply(accept(f, propose(f, 'correct', {...joining([old], WATERING, 'b1')}))).applied.record_id;
+  const look = () => [get(f.database, a, b, c, old).slice(1), reading(f.database, store => [store.note(scope, b), store.note(scope, c),
+    store.history(scope.namespace, b), store.history(scope.namespace, c)])];
+  const before = look();
+  const united = join1(f, [a, b, c], `${JOINED} ${FENCE}`, 'm');
+  withdraw(f, a, 2);
+  assert.deepEqual(look(), before);
+  assert.equal(get(f.database, b)[0].kind, 'regla');
+  f.main(store => {
+    for (const [query, id] of [['macetas', b], ['valla', c]]) {
+      for (const operation of ['search', 'find'] as const) {
+        assert.deepEqual((store.execute(scope, operation, {query, limit: 5}) as Json).hits.map((hit: Json) => hit.record_id), [id], query);
+      }
+    }
+  });
+  assert.deepEqual(status(f.database, united), ['withdrawn']);
+  // They can be corrected, joined again and withdrawn like any other note.
+  const again = join1(f, [b, c], `${WATERING} ${FENCE}`, 'm2');
+  assert.deepEqual(status(f.database, b, c, again), ['replaced', 'replaced', 'current']);
+  f.main(() => {});
+  assert.deepEqual(status(f.database, b, c, again), ['replaced', 'replaced', 'current']);
+  withdraw(f, c, 2);
+  assert.deepEqual(status(f.database, b, c, again), ['current', 'withdrawn', 'withdrawn']);
+  withdraw(f, b);
+  silent(f.database, [a, b, c, old, united, again], [WATERING, FENCE, 'los lunes'], 'all withdrawn');
+});
+
+test('C2: before the yes the view says that the note is in a union and what happens to each note of it', t => {
+  const f = proposalsFixture(t);
+  const [a, b, c] = [f.seed('a', PHONE.join(' ')), f.seed('b', WATERING), f.seed('c', FENCE)];
+  const united = join1(f, [a, b, c], JOINED, 'm');
+  const p = propose(f, 'revoke', revokeInput(a, 'r', 2));
+  const human = plain(f.cli('show', [p.proposal_id]).stdout.replaceAll('  | ', ' '));
+  for (const words of ['forma parte de una unión', 'la unión se deshace', 'los otros 2 recuerdos', 'vuelven a estar vigentes', WATERING, FENCE, united]) {
+    assert.ok(human.includes(plain(words)), `${words}: ${human}`);
+  }
+  const data = reply(f.cli('show', [p.proposal_id, '--json'])).proposal;
+  assert.deepEqual([data.effect.code, data.union], ['erases', {undone: [united], returns: [b, c], also_withdrawn: [], text_not_here: [], shares_a_sentence: []}]);
+  assert.match(f.cli('accept', [p.proposal_id, '--hash', p.payload_hash]).stdout, /unión se ha deshecho.*2 recuerdos/s);
+  // A note that is in none says nothing of unions, and neither does one that was only corrected.
+  const [alone, fixed] = [f.seed('d', GATE), f.seed('e', 'amapola')];
+  join1(f, [fixed], 'amapola roja', 'm2');
+  for (const [id, version] of [[alone, 1], [fixed, 2]] as const) {
+    const other = propose(f, 'revoke', revokeInput(id, `r-${id}`, version));
+    assert.doesNotMatch(f.cli('show', [other.proposal_id]).stdout, /unión/);
+    assert.equal('union' in reply(f.cli('show', [other.proposal_id, '--json'])).proposal, false);
+  }
+});
+
+test('C2: withdrawing the union itself withdraws its originals too, none comes back, and the view says so', t => {
+  const f = proposalsFixture(t);
+  const [a, b] = [f.seed('a', PHONE.join(' ')), f.seed('b', WATERING)];
+  const united = join1(f, [a, b], JOINED, 'm');
+  const p = propose(f, 'revoke', revokeInput(united, 'r'));
+  assert.match(plain(f.cli('show', [p.proposal_id]).stdout), /es una unión.*no vuelven/);
+  reply(accept(f, p));
+  assert.deepEqual(status(f.database, a, b, united), ['withdrawn', 'withdrawn', 'withdrawn']);
+  silent(f.database, [a, b, united], [...PHONE, WATERING]);
+  absent(f, ['555 0101', 'macetas']);
+});
+
+test('C2: an original that repeats the whole withdrawn text goes with it, one that shares a sentence comes back, and both are said', t => {
+  const f = proposalsFixture(t);
+  const phone = PHONE[1];
+  const a = f.seed('a', phone);
+  const same = f.seed('b', 'el TELÉFONO   del vivero es 555 0101');
+  const inside = f.seed('c', `${FENCE} ${phone.toUpperCase()}`);
+  const other = f.seed('d', 'El teléfono del vivero es 555 01012.');
+  const united = join1(f, [a, same, inside, other], `${FENCE} ${phone}`, 'm');
+  const p = propose(f, 'revoke', revokeInput(a, 'r', 2));
+  assert.deepEqual(reply(f.cli('show', [p.proposal_id, '--json'])).proposal.union,
+    {undone: [united], returns: [other], also_withdrawn: [same, inside], text_not_here: [], shares_a_sentence: []});
+  assert.match(plain(f.cli('show', [p.proposal_id]).stdout.replaceAll('  | ', ' ')), /otros 2 no vuelven.*repiten/);
+  reply(accept(f, p));
+  assert.deepEqual(status(f.database, a, same, inside, other, united), ['withdrawn', 'withdrawn', 'withdrawn', 'current', 'withdrawn']);
+  silent(f.database, [a, same, inside, united], ['555 0101"', '555 0101.']);
+  // A sentence that another original says on its own is still its own text.
+  const g = proposalsFixture(t);
+  const [x, y] = [g.seed('x', PHONE.join(' ')), g.seed('y', `${PHONE[0]} ${FENCE}`)];
+  join1(g, [x, y], `${PHONE.join(' ')} ${FENCE}`, 'm');
+  const q = propose(g, 'revoke', revokeInput(x, 'r', 2));
+  assert.deepEqual(reply(g.cli('show', [q.proposal_id, '--json'])).proposal.union.shares_a_sentence, [y]);
+  assert.match(plain(g.cli('show', [q.proposal_id]).stdout), /alguna frase/);
+  reply(accept(g, q));
+  assert.equal(get(g.database, y)[0].text, `${PHONE[0]} ${FENCE}`);
+  silent(g.database, [x, y], [PHONE[1]]);
+});
+
+test('C2: a text withdrawn elsewhere while its note was history does not come back when the union is undone', t => {
+  const f = proposalsFixture(t);
+  const [a, b, c] = [f.seed('a', FENCE), f.seed('b', PHONE[1]), f.seed('c', WATERING)];
+  const united = join1(f, [a, b, c], `${FENCE} ${WATERING}`, 'm');
+  withdraw(f, f.seed('z', PHONE[1]));
+  withdraw(f, a, 2);
+  assert.deepEqual(status(f.database, a, b, c, united), ['withdrawn', 'withdrawn', 'current', 'withdrawn']);
+  silent(f.database, [a, b, c, united], [PHONE[1], FENCE]);
+});
+
+test('C2: a union that kept the words of one of them: that one comes back and nothing takes it for a withdrawn text', t => {
+  const f = proposalsFixture(t);
+  const [a, b] = [f.seed('a', PHONE.join(' ')), f.seed('b', WATERING)];
+  const united = join1(f, [a, b], WATERING, 'm');
+  withdraw(f, a, 2);
+  assert.deepEqual(get(f.database, b, united).map(row => row.text ?? null), [WATERING, null]);
+  const path = restored(f, 'copy', exported(f.database));
+  assert.equal(get(path, b)[0].text, WATERING);
+  const other = writing(path, store => store.execute(scope, 'observe', note('n', WATERING)) as Json);
+  assert.equal(get(path, other.record_id)[0].status, 'current');
+});
+
+test('C2: a batch may withdraw several originals, or one and the union, in any order', t => {
+  for (const [name, order, expected] of [
+    ['two originals', ['a', 'b'], ['withdrawn', 'withdrawn', 'current', 'withdrawn']],
+    ['one and the union', ['a', 'm'], ['withdrawn', 'withdrawn', 'withdrawn', 'withdrawn']],
+  ] as const) {
+    const f = proposalsFixture(t);
+    const ids: Json = {a: f.seed('a', PHONE.join(' ')), b: f.seed('b', WATERING), c: f.seed('c', FENCE)};
+    ids.m = join1(f, [ids.a, ids.b, ids.c], JOINED, 'm');
+    const done = f.main(store => runBatch(store, scope, batchOf([], order.map(key => revoke(ids[key], key === 'm' ? 1 : 2)))));
+    assert.deepEqual(done.retire.map(row => row.state), ['withdrawn', 'withdrawn'], name);
+    assert.deepEqual(status(f.database, ids.a, ids.b, ids.c, ids.m), expected, name);
+    assert.equal(done.watermark, f.main(store => store.watermark(scope.namespace)), name);
+  }
+});
+
+test('C2: what derives from a withdrawn note goes as before, also out of the union it was joined in', t => {
+  const f = proposalsFixture(t);
+  const [source, derived, c] = [f.seed('s', FENCE), f.seed('d', PHONE.join(' ')), f.seed('c', WATERING)];
+  f.main(store => store.execute(scope, 'claim_add', {idempotency_key: 'k', statement: 'valla',
+    support: [{record_id: source, group: 'g'}, {record_id: derived, derived_from: source}]}));
+  const united = join1(f, [derived, c], JOINED, 'm');
+  withdraw(f, source);
+  assert.deepEqual(status(f.database, source, derived, c, united), ['withdrawn', 'withdrawn', 'current', 'withdrawn']);
+  silent(f.database, [source, derived, c, united], PHONE);
+});
+
+test('C2: a copy without old texts cannot give them back: it is said, and a copy that has them does', t => {
+  const f = proposalsFixture(t);
+  const [a, b] = [f.seed('a', PHONE.join(' ')), f.seed('b', WATERING)];
+  const united = join1(f, [a, b], JOINED, 'm');
+  const [short, full] = [exported(f.database), exported(f.database, {history: true})];
+  const path = restored(f, 'short', short);
+  const p = propose(f, 'revoke', revokeInput(a, 'r', 2));
+  // The queue belongs to the first database: only the store is asked here.
+  assert.deepEqual(writing(path, store => store.undoing(scope.namespace, a)).text_not_here, [b]);
+  assert.equal(reply(f.cli('reject', [p.proposal_id, '--json'])).outcome, 'rejected');
+  writing(path, store => store.execute(scope, 'revoke', revoke(a, 2)));
+  silent(path, [a, b, united], PHONE);
+  assert.deepEqual(status(path, a, b, united), ['withdrawn', 'replaced', 'withdrawn']);
+  assert.equal(get(restored(f, 'full', full, path), b)[0].text, WATERING);
+});
+
+// ── C3: the note that stays ────────────────────────────────────────────────
+
+test('C3: a note that replaces others does not bring in a withdrawn text, whole or inside, by any door', t => {
+  const f = proposalsFixture(t);
+  const [a, b] = [f.seed('a', WATERING), f.seed('b', FENCE)];
+  const gone = f.seed('z', PHONE[1]);
+  withdraw(f, gone);
+  const before = get(f.database, a, b);
+  for (const [i, text] of [PHONE[1], `${WATERING} ${PHONE[1]}`, `${FENCE}\nel  TELÉFONO del vivero es\n555 0101, y nada más`,
+    `Nota («${PHONE[1].slice(0, -1)}»)`].entries()) {
+    for (const ids of [[a], [a, b]]) {
+      const key = `${i}-${ids.length}`;
+      const p = propose(f, 'correct', joining(ids, text, key));
+      const run = accept(f, p);
+      assert.deepEqual([run.status, JSON.parse(run.stderr.split('\n')[0]).error, JSON.parse(run.stderr.split('\n')[0]).record_ids],
+        [1, 'WITHDRAWN_BEFORE', [gone]], key);
+      assert.doesNotMatch(run.stderr, /555/);
+      const data = reply(f.cli('show', [p.proposal_id, '--json'])).proposal;
+      assert.deepEqual([data.effect.code, data.withdrawn_before.map((row: Json) => row.record_id)], ['withdrawn_before', [gone]], key);
+      f.main(store => assert.throws(() => runBatch(store, scope, batchOf([note(`b${key}`, text, {replaces: targets(ids)})])), {code: 'WITHDRAWN_BEFORE'}));
+      assert.deepEqual(get(f.database, a, b), before, key);
+    }
+  }
+  // Part of a word is another word, and other words are another text.
+  const near = propose(f, 'correct', joining([a], 'El teléfono del vivero es 555 01012.', 'near'));
+  const next = reply(accept(f, near)).applied.record_id;
+  // Said by name, as for any withdrawn text; the line to copy already says it.
+  const named = propose(f, 'correct', joining([next, b], `${FENCE} ${PHONE[1]}`, 'named'));
+  assert.ok(f.cli('show', [named.proposal_id]).stdout.includes(`--despite-withdrawal ${gone}`));
+  assert.equal(reply(accept(f, named, ['--despite-withdrawal', gone])).outcome, 'accepted');
+});
+
+test('C3: a note already kept that says a withdrawn text does not take the place of others either', t => {
+  const f = proposalsFixture(t);
+  const [a, b] = [f.seed('a', WATERING), f.seed('b', FENCE)];
+  const kept = `${GATE} ${PHONE[1]}`;
+  f.seed('k', kept);
+  withdraw(f, f.seed('z', PHONE[1]));
+  const run = accept(f, propose(f, 'correct', joining([a, b], kept, 'm')));
+  assert.deepEqual([run.status, JSON.parse(run.stderr.split('\n')[0]).error], [1, 'WITHDRAWN_BEFORE']);
+  assert.deepEqual(status(f.database, a, b), ['current', 'current']);
+});
+
+test('C3: the longest note is compared in seconds, and a withdrawn text is found at its end', t => {
+  const f = proposalsFixture(t);
+  const a = f.seed('a', WATERING);
+  withdraw(f, f.seed('z', PHONE.join(' ')));
+  const long = Array.from({length: 5000}, (_, i) => i % 9 === 8 ? `palabra${i}.` : `w${i}`).join(' ');
+  assert.ok(Buffer.byteLength(long) < 65000);
+  const started = performance.now();
+  f.main(store => assert.throws(() => runBatch(store, scope, batchOf([note('l', `${long} ${PHONE.join(' ')}`, {replaces: targets([a])})])),
+    {code: 'WITHDRAWN_BEFORE'}));
+  assert.ok(performance.now() - started < 60_000);
+});
+
+// ── C4: cuts ───────────────────────────────────────────────────────────────
+
+// Every cut of a command from its first ledger line to its end: before it nothing has left the transaction.
+async function cuts(make: () => {f: Fixture; run: (env: Json) => Promise<{signal: NodeJS.Signals | null; stderr: string}>;
+  check: (label: string, step: number) => void}) {
+  const whole = make();
+  const steps = join(whole.f.dir, 'steps');
+  await whole.run({CORTEX_STEPS: steps});
+  const all = readFileSync(steps, 'utf8').trim().split('\n');
+  const from = all.indexOf('ledger');
+  assert.ok(from > 0, all.join(' | '));
+  let next = from;
+  await Promise.all(Array.from({length: 4}, async () => {
+    while (next < all.length) {
+      const n = ++next;
+      const one = make();
+      const ended = await one.run({CORTEX_KILL_AT: String(n)});
+      assert.equal(ended.signal, 'SIGKILL', `step ${n} was not reached: ${ended.stderr}`);
+      one.check(`step ${n} ${all[n - 1]}`, n);
+    }
+  }));
+}
+// As it was before the withdrawal, or withdrawn: never the text in the union, or the union alone, once the ledger has it.
+function wholeOrWithdrawn(path: string, [a, b, united]: string[], label: string) {
+  const all = said(path, [a, b, united]);
+  if (status(path, united)[0] === 'current') {
+    assert.deepEqual(status(path, a, b), ['replaced', 'replaced'], label);
+    assert.ok(all.includes('555 0101'), label);
+  } else silent(path, [a, b, united], PHONE, label);
+}
+
+test('C4: a withdrawal cut at any step leaves the union whole or the text withdrawn, and the same order ends it', {timeout: 600_000}, async t => {
+  await cuts(() => {
+    const f = proposalsFixture(t);
+    const [a, b] = [f.seed('a', PHONE.join(' ')), f.seed('b', WATERING)];
+    const ids = [a, b, join1(f, [a, b], JOINED, 'm')];
+    const p = propose(f, 'revoke', revokeInput(a, 'r', 2));
+    return {f, run: env => f.launch('accept', [p.proposal_id, '--hash', p.payload_hash, '--json'], {hook: true, env}), check: (label, step) => {
+      wholeOrWithdrawn(f.database, ids, label);
+      f.main(() => {});
+      wholeOrWithdrawn(f.database, ids, `${label}, opened to write`);
+      if (step % 3 === 1 && status(f.database, b)[0] !== 'current') {
+        // Another way on: what the warning says of the note it hides. The others are not lost with it.
+        const [union] = f.main(store => store.checkLedger(scope.namespace));
+        if (union !== undefined) withdraw(f, union);
+        else reply(accept(f, p));
+      } else reply(accept(f, p));
+      assert.deepEqual(get(f.database, ...ids).map(row => [row.status, row.text ?? null]),
+        [['withdrawn', null], ['current', WATERING], ['withdrawn', null]], label);
+      silent(f.database, ids, PHONE, `${label}, ended`);
+      absent(f, ['555 0101'], 'cortex');
+    }};
+  });
+});
+
+test('C4: the same with a batch, which a second order ends too', {timeout: 600_000}, async t => {
+  await cuts(() => {
+    const f = proposalsFixture(t);
+    const [a, b] = [f.seed('a', PHONE.join(' ')), f.seed('b', WATERING)];
+    const ids = [a, b, join1(f, [a, b], JOINED, 'm')];
+    const input = JSON.stringify({schema_version: 1, retire: [revoke(a, 2)]});
+    const run = (env: Json) => new Promise<{signal: NodeJS.Signals | null; stderr: string}>(resolve => {
+      const child = spawn(process.execPath, [...NODE_FLAGS, '--import', './tests/support/accept_hook.ts', 'src/cli.ts', 'batch',
+        f.scopePath, f.database], {cwd: root, env: {...process.env, ...env}, timeout: 120_000});
+      let stderr = '';
+      child.stdout.resume();
+      child.stderr.setEncoding('utf8').on('data', chunk => { stderr += chunk; });
+      child.on('close', (_, signal) => resolve({signal, stderr}));
+      child.stdin.on('error', () => {}).end(input);
+    });
+    return {f, run, check: label => {
+      wholeOrWithdrawn(f.database, ids, label);
+      f.main(store => runBatch(store, scope, parseBatch(JSON.parse(input))));
+      assert.deepEqual(status(f.database, ...ids), ['withdrawn', 'current', 'withdrawn'], label);
+      silent(f.database, ids, PHONE, `${label}, ended`);
+    }};
+  });
+});
+
+test('C4: old files put back, from before the union and from inside it, and a mirror that missed a line', t => {
+  const f = proposalsFixture(t);
+  const [a, b] = [f.seed('a', PHONE.join(' ')), f.seed('b', WATERING)];
+  const [loose, joined] = [join(f.dir, 'loose'), join(f.dir, 'joined')];
+  copyFileSync(f.database, loose);
+  const united = join1(f, [a, b], JOINED, 'm');
+  copyFileSync(f.database, joined);
+  const mirror = ledgerPaths(f.database)[1];
+  const early = readFileSync(mirror);
+  withdraw(f, a, 2);
+  // The mirror as it was before the withdrawal: the file beside the database says more, and completes it.
+  writeFileSync(mirror, early);
+  assert.deepEqual(status(f.database, a, b, united), ['withdrawn', 'current', 'withdrawn']);
+  f.main(() => {});
+  assert.deepEqual(new Set(readFileSync(mirror, 'utf8').split('\n')), new Set(readFileSync(f.database + '.withdrawn', 'utf8').split('\n')));
+  // Only the mirror is left.
+  rmSync(f.database + '.withdrawn');
+  f.main(() => {});
+  assert.deepEqual(status(f.database, a, b, united), ['withdrawn', 'current', 'withdrawn']);
+  copyFileSync(loose, f.database);
+  assert.deepEqual(status(f.database, a, b), ['withdrawn', 'current']);
+  silent(f.database, [a, b], PHONE);
+  copyFileSync(joined, f.database);
+  assert.deepEqual(status(f.database, a, united), ['withdrawn', 'withdrawn']);
+  silent(f.database, [a, b, united], PHONE);
+  withdraw(f, a, 2);
+  assert.deepEqual(get(f.database, b)[0].text, WATERING);
+  // And joined again after it came back, a file from before that second union hides what it replaced.
+  copyFileSync(f.database, joined);
+  const second = join1(f, [b, f.seed('c', FENCE)], `${WATERING} ${FENCE}`, 'm2');
+  copyFileSync(joined, f.database);
+  assert.deepEqual(status(f.database, b, second), ['replaced', 'not_found']);
+});
+
+// ── C5: a union of unions ──────────────────────────────────────────────────
+
+function threeLevels(f: Fixture) {
+  const [a, b, c, d] = [f.seed('a', PHONE.join(' ')), f.seed('b', WATERING), f.seed('c', FENCE), f.seed('d', GATE)];
+  const one = join1(f, [a, b], JOINED, 'm1');
+  const two = join1(f, [one, c], `${JOINED} ${FENCE}`, 'm2');
+  const three = join1(f, [two, d], `${JOINED} ${FENCE} ${GATE}`, 'm3');
+  return {a, b, c, d, one, two, three};
+}
+
+test('C5: withdrawing the furthest original undoes every union above it, and each other original comes back', t => {
+  const f = proposalsFixture(t);
+  const {a, b, c, d, one, two, three} = threeLevels(f);
+  const all = [a, b, c, d, one, two, three];
+  const full = exported(f.database, {history: true});
+  const p = propose(f, 'revoke', revokeInput(a, 'r', 2));
+  assert.deepEqual(reply(f.cli('show', [p.proposal_id, '--json'])).proposal.union,
+    {undone: [one, two, three], returns: [b, c, d], also_withdrawn: [], text_not_here: [], shares_a_sentence: []});
+  reply(accept(f, p));
+  for (const path of [f.database, restored(f, 'full', full), restored(f, 'after', exported(f.database, {history: true}))]) {
+    assert.deepEqual(get(path, ...all).map(row => row.text ?? null), [null, WATERING, FENCE, GATE, null, null, null], path);
+    silent(path, all, PHONE, path);
+  }
+  absent(f, ['555 0101']);
+});
+
+test('C5: from the middle, only the unions above are undone and what the withdrawn note replaced goes with it', t => {
+  const f = proposalsFixture(t);
+  const {a, b, c, d, one, two, three} = threeLevels(f);
+  withdraw(f, c, 2);
+  // The first union did not have it: it is in force again, with its originals as its history.
+  assert.deepEqual(status(f.database, a, b, c, d, one, two, three), ['replaced', 'replaced', 'withdrawn', 'current', 'current', 'withdrawn', 'withdrawn']);
+  silent(f.database, [a, b, c, d, one, two, three], [FENCE]);
+  assert.equal(get(f.database, one)[0].earlier_versions, 2);
+  withdraw(f, one);
+  assert.deepEqual(status(f.database, a, b, d, one), ['withdrawn', 'withdrawn', 'current', 'withdrawn']);
+  silent(f.database, [a, b, one], PHONE);
+});
+
+test('C5: a union corrected afterwards goes too, and a correction before the union does not', t => {
+  const f = proposalsFixture(t);
+  const [first, b] = [f.seed('a', PHONE.join(' ')), f.seed('b', WATERING)];
+  const fixed = join1(f, [first], GATE, 'c1');
+  const united = join1(f, [fixed, b], `${GATE} ${WATERING}`, 'm');
+  const after = join1(f, [united], `${GATE} ${WATERING} ${FENCE}`, 'c2');
+  withdraw(f, first, 2);
+  assert.deepEqual(status(f.database, first, fixed, b, united, after), ['withdrawn', 'current', 'current', 'withdrawn', 'withdrawn']);
+  silent(f.database, [first, fixed, b, united, after], PHONE);
+  assert.deepEqual(reading(f.database, store => store.history(scope.namespace, fixed)).map(row => row.text), [null, GATE]);
+});
+
+// ── The schema ─────────────────────────────────────────────────────────────
+
+test('the tables let a replaced note come back only with its own text and once what replaced it is withdrawn', t => {
+  const f = proposalsFixture(t);
+  const [a, b] = [f.seed('a', PHONE.join(' ')), f.seed('b', WATERING)];
+  join1(f, [a, b], JOINED, 'm');
+  const db = new DatabaseSync(f.database);
+  t.after(() => db.close());
+  assert.equal(db.prepare('PRAGMA user_version').get()!.user_version, 4);
+  for (const sql of [`UPDATE records SET version=1, text='${WATERING}', withdrawn_at=NULL WHERE id='${b}'`,
+    `DELETE FROM supersessions WHERE old_id='${b}'`, `DELETE FROM departures WHERE id='${b}'`]) {
+    assert.throws(() => db.exec(sql), /impossible/, sql);
+  }
+});
+
+test('a database of the version before gets the new rules when it is opened for writing', t => {
+  const f = proposalsFixture(t);
+  const [a, b] = [f.seed('a', PHONE.join(' ')), f.seed('b', WATERING)];
+  const united = join1(f, [a, b], JOINED, 'm');
+  const db = new DatabaseSync(f.database);
+  // As version 3 had them: no way back for any note.
+  for (const [name, on] of [['guard_records_update', 'UPDATE ON records WHEN OLD.version<>1 AND NEW.version=1'],
+    ['guard_replacement_delete', 'DELETE ON supersessions'], ['guard_departure_delete', 'DELETE ON departures']]) {
+    db.exec(`DROP TRIGGER ${name}; CREATE TRIGGER ${name} BEFORE ${on} BEGIN SELECT RAISE(ABORT, 'impossible'); END;`);
+  }
+  db.exec('PRAGMA user_version = 3');
+  db.close();
+  withdraw(f, a, 2);
+  assert.deepEqual(status(f.database, a, b, united), ['withdrawn', 'current', 'withdrawn']);
+});
