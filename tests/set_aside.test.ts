@@ -722,7 +722,7 @@ test('C2: recovering a derived note set aside on its own says that its source st
   aside(f, derived);
   aside(f, source);
   f.main(store => store.execute(scope, 'revoke', revoke(twin)));
-  for (const more of [[], ['--yes']]) {
+  for (const more of [[], ['--skip-withdrawal-check', '--yes']]) {
     const reply = ok(order(f, 'recover', derived, more));
     assert.deepEqual([reply.held_by, reply.also_affected, reply.also_claims, 'withdrawn_before' in reply], [[source], [], [], false]);
     assert.doesNotMatch(reply.detail, /in use again|served again/);

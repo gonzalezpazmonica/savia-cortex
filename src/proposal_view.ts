@@ -234,8 +234,9 @@ function undoes({undone, returns, also_withdrawn, text_not_here, shares_a_senten
     ` ${others === used ? `Los otros ${used}` : `Otros ${used}`} recuerdos vuelven a estar vigentes, sueltos y con el texto que tenían.`;
   // SC-017: what was set aside as a union does not come back into use.
   const aside = set_aside.length === 0 ? '' : set_aside.length === 1 ?
-    ' 1 recuerdo vuelve apartado, como estaba la nota que lo juntó: no se usa hasta que lo recuperes.' :
-    ` ${set_aside.length} recuerdos vuelven apartados, como estaba la nota que los juntó: no se usan hasta que los recuperes.`;
+    ' 1 recuerdo vuelve apartado, porque lo estaba la nota que lo juntó o aquella de la que deriva: no se usa hasta que la recuperes.' :
+    ` ${set_aside.length} recuerdos vuelven apartados, porque lo estaba la nota que los juntó o aquella de la que derivan: ` +
+      'no se usan hasta que la recuperes.';
   const count = (n: number, one: string, many: string) => n === 0 ? '' : n === 1 ? ` ${one}` : ` ${many.replace('#', String(n))}`;
   return 'Este recuerdo forma parte de una unión. Al retirarlo, la unión se deshace: se borran su texto y el de la nota que lo juntó con otros' +
     (undone.length === 1 ? '.' : `, también en ${undone.length === 2 ? 'la nota que la sustituyó' : `las ${undone.length - 1} notas que la sustituyeron`} después.`) + back + aside +

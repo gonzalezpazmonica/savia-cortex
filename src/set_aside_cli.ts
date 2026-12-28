@@ -39,9 +39,17 @@ function parse([verb, ...argv]: string[]): Args | undefined {
 
 // What the person is told before and after, besides the note itself.
 function detail(action: Args['action'], already: boolean, applied: boolean, affected: number, conclusions: number,
-                withdrawn: string[]): string {
+                withdrawn: string[], held: boolean): string {
   const aside = action === 'set_aside';
   if (already) return aside ? 'The note is already set aside. Nothing was changed.' : 'The note is not set aside. Nothing was changed.';
+  const todo = (answer = '') => applied ? '' : ` Nothing was changed. To do it, repeat the command adding ${answer}--yes.`;
+  // Another setting aside keeps it, and all that derives from it, as they are.
+  if (held) {
+    return (aside ? `${applied ? 'The note is' : 'The note would be'} set aside on its own too. It was already not in use, ` +
+      'because it derives from a note that is set aside (held_by): recovering that one alone will not bring it back.' :
+      `${applied ? 'The note is' : 'The note would be'} no longer set aside on its own, but it is still not in use: it derives ` +
+        'from a note that is set aside (held_by). To use it again, recover that one.') + todo();
+  }
   const others = affected === 0 ? '' : ` ${affected} note(s) that derive from it (also_affected) ` +
     `${aside ? (applied ? 'are no longer served until it is recovered.' : 'would not be served until it is recovered.') :
       (applied ? 'are served again.' : 'would be served again.')}`;
@@ -55,7 +63,7 @@ function detail(action: Args['action'], already: boolean, applied: boolean, affe
   const before = withdrawn.length === 0 ? '' : ' Its text, or a part of it, was withdrawn before, in another note (withdrawn_before).' +
     (applied ? ' Your answer is recorded.' : '');
   const answer = withdrawn.map(id => `--despite-withdrawal ${id} `).join('');
-  return what + others + claimed + before + (applied ? '' : ` Nothing was changed. To do it, repeat the command adding ${answer}--yes.`);
+  return what + others + claimed + before + todo(answer);
 }
 
 // Characters that could reorder or hide what a terminal shows are escaped; the value parses the same.
@@ -82,7 +90,7 @@ export function setAsideCommand(argv: string[]) {
       const done = store.setAside(scope, args.action, {record_id: args.id, expected_version: args.version,
         ...(args.despite.length > 0 ? {despite_withdrawal: args.despite} : {})}, args.yes);
       reply = {applied: args.yes, ...done, detail: detail(args.action, done.already, args.yes, done.also_affected.length, done.also_claims.length,
-        (done.withdrawn_before ?? []).map(entry => entry.record_id))};
+        (done.withdrawn_before ?? []).map(entry => entry.record_id), done.held_by !== undefined)};
     }
     process.stdout.write(safeJson(reply) + '\n');
   } finally {

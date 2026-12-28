@@ -105,9 +105,10 @@ export function checkInput(scope: Scope, operation: string, input: unknown): voi
 
 // SC-017: what setting a note aside, or recovering it, would do or did. `already`: there was nothing to change.
 // `also_affected`: what derives from it and stops or goes back to being served; `also_claims`: the conclusions that rest on
-// any of them; `withdrawn_before`: the withdrawals of a text that recovering it would put back in use.
+// any note whose service changes; `held_by`: the other notes set aside that keep this one from being served whatever is
+// done with its own; `withdrawn_before`: the withdrawals of a text that recovering it would put back in use.
 export type AsideReply = {action: 'set_aside' | 'recover'; record_id: string; already: boolean; also_affected: string[];
-  also_claims: string[]; record: Record<string, unknown>; withdrawn_before?: Array<{record_id: string; withdrawn_at: string | null}>};
+  also_claims: string[]; record: Record<string, unknown>; held_by?: string[]; withdrawn_before?: Array<{record_id: string; withdrawn_at: string | null}>};
 // By which door and when a union was set aside, kept while a transaction undoes it.
 type AsideAs = {via: string; at: string};
 
@@ -758,7 +759,7 @@ export class Store {
     this.hiddenByLedger(namespace);
     const asked = (reply: AsideReply) => {
       const held = action === 'recover' && !reply.already && !this.options.skipWithdrawalCheck ?
-        this.withdrawnAmong(namespace, [id, ...reply.also_affected]) : [];
+        this.withdrawnAmong(namespace, [...(reply.held_by ? [] : [id]), ...reply.also_affected]) : [];
       const found = [...new Set(held.flatMap(([, gone]) => gone))];
       return {held, found, reply: found.length === 0 ? reply : {...reply, withdrawn_before: this.withdrawnWhen(namespace, found)}};
     };
@@ -775,7 +776,7 @@ export class Store {
       for (const [name, gone] of held) {
         ledgers.recordAnswer(this.db, namespace, name, 'recover', gone.map(other => [other, 'despite_withdrawal']));
       }
-      if (action === 'recover' && this.options.skipWithdrawalCheck) {
+      if (action === 'recover' && !reply.held_by && this.options.skipWithdrawalCheck) {
         ledgers.recordAnswer(this.db, namespace, id, 'recover', ledgers.skippedCheck(this.ledger, namespace));
       }
       if (action === 'set_aside') {
@@ -804,17 +805,22 @@ export class Store {
       throw new CortexError('SET_ASIDE', `this note derives from one that is set aside. Recover that one: record_id ${roots.join(', ')}`);
     }
     const already = action === 'set_aside' ? own : !own;
-    let also: string[] = [];
-    if (!already && action === 'set_aside') {
-      const hidden = new Set(rows.map(held => held.id));
-      also = this.derivedFrom(namespace, [id]).filter(name => !hidden.has(name) && this.erasable(namespace, name));
-    } else if (!already) {
-      const stays = new Set(rows.filter(held => held.root !== id).map(held => held.id));
-      also = [...new Set(rows.filter(held => held.root === id && held.id !== id && !stays.has(held.id)).map(held => held.id))];
-    }
+    // Whose service this changes, one question for both actions: in force by the rule, whatever is set aside, and not held
+    // by the setting aside of another note. What is withdrawn, replaced or held elsewhere stays as it is.
+    const held = new Set(rows.filter(row => row.root !== id).map(row => row.id));
+    const below = action === 'set_aside' ? this.derivedFrom(namespace, [id]) : rows.filter(row => row.root === id).map(row => row.id);
+    const changes = already ? [] : this.inForce(namespace, [...new Set([id, ...below])]).filter(name => !held.has(name));
     const {hidden: _, ...record} = row;
-    const also_claims = already ? [] : claims.restingOn(this.db, namespace, [id, ...also]);
-    return {action, record_id: id, already, also_affected: also, also_claims, record};
+    return {action, record_id: id, already, also_affected: changes.filter(name => name !== id),
+      also_claims: claims.restingOn(this.db, namespace, changes), record, ...(!already && roots.length > 0 && {held_by: roots})};
+  }
+
+  // Those of these notes that the rule of what is served lets through, leaving aside what is set aside (SC-017).
+  private inForce(namespace: string, ids: string[]): string[] {
+    const rule = claims.hiddenRow(this.db, this.hiddenByLedger(namespace), true);
+    const found = new Set(this.db.prepare(`SELECT id FROM records WHERE namespace=? AND id IN (SELECT value FROM json_each(?))
+      AND NOT ${rule.sql}`).all(namespace, JSON.stringify(ids), ...rule.bind(namespace)).map(row => String(row.id)));
+    return ids.filter(id => found.has(id));
   }
 
   // The withdrawn texts that each of these notes holds and that nobody has said yes to for it: a note that replaced
@@ -1118,10 +1124,11 @@ export class Store {
       }
     }
     const aside = this.asideAmongUnions(namespace, unions);
+    const held = claims.setAsideIds(this.db, namespace);
     for (const name of waiting) {
       if (told.also_withdrawn.includes(name)) continue;
       const text = this.textHere(namespace, name);
-      if (text !== undefined && this.asideAbove(namespace, name, aside)) told.set_aside.push(name);
+      if (text !== undefined && (held.has(name) || this.asideAbove(namespace, name, aside))) told.set_aside.push(name);
       (text === undefined ? told.text_not_here : told.returns).push(name);
       if (text !== undefined) told.also_withdrawn.push(...this.repeating(namespace, name, texts));
       if (text !== undefined && texts.some(gone => sentences(gone).some(sentence => repeats(text, sentence)))) told.shares_a_sentence.push(name);
@@ -1173,7 +1180,9 @@ export class Store {
       for (const id of ids) this.comeBack(namespace, id, aside.get(id));
       if (unions.size > 0) {
         const back = ids.filter(id => !this.isReplaced(namespace, id));
-        this.sayUndone(back, back.filter(id => aside.get(id)), [...unions], [...also]);
+        const joined = back.filter(id => aside.get(id));
+        const derived = this.setAsideAmong(namespace, back).filter(id => !aside.get(id));
+        this.sayUndone(back, joined, derived, [...unions], [...also]);
       }
       this.undone = {unions: new Set(), texts: [], back: new Set(), also: new Set(), aside: new Map()};
       return any;
@@ -1204,13 +1213,17 @@ export class Store {
     if (!aside) relevance.add(this.db, relevance.indexTable(this.db, namespace)!, rowid as number, id, String(source_ref), text);
   }
 
-  private sayUndone(record_ids: string[], aside: string[], unions: string[], also: string[]) {
-    const back = aside.length === 0 ? 'in force again (record_ids)' :
+  // `aside` come back set aside as their union was; `derived`, not served because what they derive from is set aside.
+  private sayUndone(record_ids: string[], aside: string[], derived: string[], unions: string[], also: string[]) {
+    const held = derived.length === 0 ? '' : `. ${derived.length} of them derive from a note that is set aside and are not used ` +
+      `until it is recovered (${derived.join(', ')})`;
+    const back = aside.length === 0 ? (derived.length === 0 ? 'in force again (record_ids)' : 'back (record_ids)') :
       aside.length === record_ids.length ? 'back, set aside as the note that joined them was (record_ids)' :
-      `back (record_ids); ${aside.length} of them are set aside as the note that joined them was (${aside.join(', ')}) and the rest are in force`;
+      `back (record_ids); ${aside.length} of them are set aside as the note that joined them was (${aside.join(', ')})` +
+        (derived.length === 0 ? ' and the rest are in force' : '');
     this.ledger.warnings.push({warning: 'UNION_UNDONE', record_ids, withdrawn_ids: [...unions, ...also],
       detail: `a withdrawn note had been joined with others: ${unions.length} note(s) that replaced them were withdrawn with it, and ` +
-        `${record_ids.length} of the others are ${back}` + (also.length === 0 ? '' :
+        `${record_ids.length} of the others are ${back}` + held + (also.length === 0 ? '' :
         `. ${also.length} more that repeat a withdrawn text, or go with one that does, were withdrawn too`) + '. withdrawn_ids names all that went'});
   }
 
