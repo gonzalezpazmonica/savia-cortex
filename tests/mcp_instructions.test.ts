@@ -157,7 +157,6 @@ test('C5: apart from the descriptions, schemas, errors and versions are those re
       assert.equal(tool._meta?.schema_version, TOOL_VERSIONS[tool.name as keyof typeof TOOL_VERSIONS], tool.name);
     }
   }
-  console.log('HASH errors', sha([ERROR_TABLE, PROPOSAL_ERRORS]));
   assert.equal(sha([ERROR_TABLE, PROPOSAL_ERRORS]), ERRORS);
 });
 
