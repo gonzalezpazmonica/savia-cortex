@@ -843,6 +843,46 @@ test('C4: an answer that lets a text enter does nothing when another withdraws i
   w.settled(to, from);
 });
 
+test('C4: after a cut, the same command also finishes with an answer that another one left without effect', t => {
+  const w = workspace(t);
+  const [to, from] = [w.base('main'), w.base('two')];
+  const text = 'El astillero inventado está vacío';
+  to.save(text);
+  const gone = from.save(text);
+  from.revoke(gone);
+  from.save('el ASTILLERO inventado está vacío', {despite: [gone]});
+  const answers = Object.fromEntries(w.summary(to, from).choices.map((choice: Json) =>
+    [choice.choice, choice.kind === 'withdrawn_in_source' ? 'withdraw' : 'enter']));
+  const seen = w.summary(to, from, answers);
+  assert.deepEqual([Object.keys(answers).length, seen.answers_not_needed.length], [2, 1]);
+  cutBeforeCommit(w, to, from, answers, seen.fingerprint);
+  assert.equal(to.holds(text), true);
+  w.ok(w.apply(to, from, seen.fingerprint, answers));
+  assert.deepEqual([to.holds(text), to.current()], [false, []]);
+  w.settled(to, from);
+});
+
+test('C4: a replacement that could not be done in a join is not done alone by a later one', t => {
+  const w = workspace(t);
+  const from = w.base('two');
+  const shared = ['El muelle inventado tiene grúa', 'El muelle inventado tiene faro'].map(text => from.save(text));
+  const to = w.base('main', 'two');
+  copyFileSync(from.database, to.database);
+  const [first, second] = ['El muelle inventado tiene dos grúas', 'El muelle inventado tiene dos faros'];
+  // What replaces the second derives from the first, and what replaces the first says what a note derived from the second said.
+  const below = [to.save(second), to.save(first)];
+  below.forEach((id, index) => to.use(store => store.execute(to.scope, 'claim_add', {statement: `Conclusión inventada ${index}`,
+    idempotency_key: `claim-${index}`, support: [{record_id: shared[index], group: 'g'}, {record_id: id, derived_from: shared[index]}]})));
+  to.correct(below[1], 'El muelle inventado tiene tres grúas');
+  from.correct(shared[0], first);
+  from.correct(shared[1], second);
+  const done = w.joined(to, from, choice => choice.kind === 'replaced_in_source' ? 'replace' : undefined);
+  assert.deepEqual(done.not_replaced.sort(), [...shared].sort());
+  const now = to.current();
+  for (const id of shared) assert.ok(now.some(note => note.id === id));
+  w.settled(to, from);
+});
+
 // Three programs, one of which writes its labels inside the text.
 const GONE = ['La ruta inventada vieja pasa por el río', 'El taller inventado cierra en agosto'];
 function threePrograms(w: ReturnType<typeof workspace>) {
