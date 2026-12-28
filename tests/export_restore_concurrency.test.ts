@@ -11,7 +11,7 @@ import { Store } from '../src/store.ts';
 import {
   CHILD_TIMEOUT_MS, EXPORT_RACE_TIMEOUT_MS, RACE_ROUNDS, RACE_TIMEOUT_MS, roundBudget, STARTUP_MS,
 } from './race_budget.ts';
-import { carryLedger, ledgeredTarget } from './support/restore_gate.ts';
+import { carryLedger, ledgeredTarget, startTarget } from './support/restore_gate.ts';
 
 // Races between real CLI processes on one SQLite file for restore and export.
 // Concurrent observe/revoke writers alone are covered by concurrent_writes.test.ts.
@@ -179,7 +179,7 @@ test('restore racing observe on an empty store: either order, never a partial bu
   const observation = {source_ref: 'fixture:racer', observed_at: '2026-11-28T13:00:00Z',
     text: 'observation racing a restore', idempotency_key: 'racer'};
   for (let round = 0; round < ROUNDS; round++) {
-    const targets = Array.from({length: TARGETS}, () => carryLedger(h.database(), origin));
+    const targets = Array.from({length: TARGETS}, () => startTarget(h.database(), origin));
     // Restore spends a few ms verifying the bundle before it opens its write
     // transaction, so the observes are fed with growing lags to land on both
     // sides of it; the store alone decides the real order.

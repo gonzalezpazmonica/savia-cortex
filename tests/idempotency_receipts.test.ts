@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test, type TestContext } from 'node:test';
 import { CortexError, Store } from '../src/store.ts';
-import { carryLedger } from './support/restore_gate.ts';
+import { startTarget } from './support/restore_gate.ts';
 import * as fts from '../src/fts.ts';
 
 // Idempotency receipts of src/store.ts (table `receipts`), in a single process.
@@ -47,7 +47,7 @@ const backends: Backend[] = [
     name: 'reopened file',
     setup(t) {
       const dir = mkdtempSync(join(tmpdir(), 'cortex-receipts-'));
-      const path = carryLedger(join(dir, 'store.sqlite'));
+      const path = startTarget(join(dir, 'store.sqlite'));
       let store = new Store(path);
       t.after(() => {
         store.close();

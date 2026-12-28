@@ -313,6 +313,7 @@ test('rule 12: a namespace without records reports no watermark for a ledger wit
   const entry = (id: string) => JSON.stringify({namespace: 'ns', id}) + '\n';
   for (const content of [entry('x') + '{"namespace":\n' + entry('y'), entry('x') + '{"namespace":"ns","id":']) {
     const empty = instance();
+    empty.ok('export', {}); // the database exists and holds nothing
     writeFileSync(empty.ledger, content);
     unreadable(empty.run('export', {}));
   }

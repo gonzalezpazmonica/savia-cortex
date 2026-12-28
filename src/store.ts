@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { backupStatus, type BackupStatus, checkRestored, exportBundle, readBundle } from './bundle.ts';
 import * as claims from './claims.ts';
-import { CortexError, SimilarExists, WithdrawnBefore } from './errors.ts';
+import { CortexError, saying, SimilarExists, WithdrawnBefore } from './errors.ts';
 import * as fts from './fts.ts';
 import * as ledgers from './ledger.ts';
 import { gateError, keyError, type Ledger, reaches, WATERMARK } from './ledger.ts';
@@ -176,8 +176,8 @@ export class Store {
     // before COMMIT, so that readers wait for the whole write: a large batch (SC-010) and any write that
     // builds the relevance index again (SC-009). The price is memory: every changed page until COMMIT.
     this.db.exec('PRAGMA cache_spill=OFF');
-    createTables(this.db);
     try {
+      createTables(this.db);
       ensureRestoreMark(this.db);
       // Every withdrawal the base, its ledger or the state-dir mirror knows is written to all of
       // them: while any of them survives no earlier withdrawal is silently left out (a base lost
@@ -201,8 +201,8 @@ export class Store {
   // Every read that src/reads.ts publishes, for this scope.
   reader(scope: Scope): Reader {
     const namespace = scope.namespace;
-    return reader({db: this.db, namespace, readOnly: this.readOnly, compared: this.compared,
-      hiddenByLedger: () => this.hiddenByLedger(namespace), transaction: apply => this.transaction(apply)});
+    return saying(reader({db: this.db, namespace, readOnly: this.readOnly, compared: this.compared,
+      hiddenByLedger: () => this.hiddenByLedger(namespace), transaction: apply => this.transaction(apply)}));
   }
 
   // SC-008 A1: which restore of the database this is.
@@ -873,3 +873,6 @@ export class Store {
     });
   }
 }
+
+// A busy or damaged database is said as such by every method, whichever statement met it (SC-006 A3).
+saying(Store.prototype);
