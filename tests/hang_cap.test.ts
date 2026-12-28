@@ -94,6 +94,15 @@ test('no test declares a timeout of its own: the one cap against hangs is tests/
   assert.deepEqual(known, FAKE_WORK, 'an entry of FAKE_WORK has no timer left');
 });
 
+// B12 seeds 1500 records and loads six batches: its length is the work of the machine, and load
+// reaches any total. Each wait it makes (a CLI process, a call) already ends at the cap by itself.
+test('B12 caps each wait and not the whole of its work', () => {
+  const b12 = readFileSync(new URL('sc010_batch_readers.test.ts', root), 'utf8');
+  assert.match(b12, /^test\('B12: [^']*', async t => \{$/m);
+  const batch = readFileSync(new URL('support/batch.ts', root), 'utf8');
+  assert.equal(batch.match(/timeout: HANG_MS, killSignal: 'SIGKILL'/g)?.length, 2, 'both ways of running the CLI');
+});
+
 test('the watch sees a deadline however it is written', () => {
   const own = [
     "test('a', {timeout: 5000}, run);",
