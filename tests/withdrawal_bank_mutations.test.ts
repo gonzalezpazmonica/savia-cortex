@@ -1,3 +1,4 @@
+import { HANG_MS } from './support/hang.ts';
 import assert from 'node:assert/strict';
 import { cpSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -162,14 +163,14 @@ async function mutate(t: TestContext, edits: Edit[], scenarios: string[]): Promi
 }
 
 for (const mutation of MUTATIONS) {
-  test(`the bank falls when ${mutation.name}`, {timeout: 600_000}, async t => {
+  test(`the bank falls when ${mutation.name}`, {timeout: HANG_MS}, async t => {
     const report = await mutate(t, [mutation], mutation.scenarios);
     assert.ok(report.undeclared.findings.length > 0, `the bank did not notice: ${JSON.stringify(report.invalid)}`);
   });
 }
 
 for (const probe of PROBES) {
-  test(`the bank falls when ${probe.name}`, {timeout: 600_000}, async t => {
+  test(`the bank falls when ${probe.name}`, {timeout: HANG_MS}, async t => {
     probe.expect(await mutate(t, probe.edits, probe.scenarios));
   });
 }

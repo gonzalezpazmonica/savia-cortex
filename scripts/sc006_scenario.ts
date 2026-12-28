@@ -10,7 +10,7 @@
 // commit produce the same steps.
 import { spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { homedir, tmpdir } from 'node:os';
+import { homedir, tmpdir, userInfo } from 'node:os';
 import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
@@ -316,7 +316,7 @@ const receipt = {
 };
 
 const text = JSON.stringify(receipt, null, 2);
-const local = [work, realpathSync(work), root, homedir()].filter(path => path.length > 1);
+const local = [work, realpathSync(work), root, homedir(), userInfo().homedir].filter(path => path.length > 1);
 if (local.some(path => text.includes(path))) {
   process.stderr.write('Receipt would contain a local path; refusing to print it.\n');
   process.exit(1);

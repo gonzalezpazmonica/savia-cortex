@@ -1,3 +1,4 @@
+import { HANG_MS } from './support/hang.ts';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
@@ -95,7 +96,7 @@ function assertInvalid(error: {code: number, message: string, data?: unknown}, l
   assert.doesNotMatch(error.message, /readiness|two|other|later/, label);
 }
 
-test('MCP rejects invalid, oversized and unknown calls as typed InvalidParams before any data read', {timeout: 20_000}, async t => {
+test('MCP rejects invalid, oversized and unknown calls as typed InvalidParams before any data read', {timeout: HANG_MS}, async t => {
   const {scopePath, database} = fixture(t);
   const client = new Client({name: 'cortex-limits-test', version: '1.0.0'});
   t.after(() => client.close());
@@ -168,7 +169,7 @@ test('MCP rejects invalid, oversized and unknown calls as typed InvalidParams be
   assert.deepEqual(status.content[0], {type: 'text', text: 'UNAVAILABLE'});
 });
 
-test('a foreign record is denied exactly like an absent one', {timeout: 20_000}, async t => {
+test('a foreign record is denied exactly like an absent one', {timeout: HANG_MS}, async t => {
   const {scopePath, database, own, other} = fixture(t);
   const client = new Client({name: 'cortex-limits-test', version: '1.0.0'});
   t.after(() => client.close());

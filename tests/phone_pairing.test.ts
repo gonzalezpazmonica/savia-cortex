@@ -1,5 +1,6 @@
 // SC-012: pairing with a one-time code, confirmation and revocation on the computer, and what an
 // unpaired device, a used or expired code, a revoked phone and a foreign page cannot do.
+import { HANG_MS } from './support/hang.ts';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
@@ -289,7 +290,7 @@ test('the computer side from the command line: pair, devices, confirm, history, 
   const {dir, root: tmp, pem} = phoneDir(t);
   const cli = (...args: string[]) => spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning',
     '--experimental-strip-types', join(root, 'src/cli.ts'), 'phone', ...args],
-  {cwd: tmp, env: {...process.env, HOME: tmp}, encoding: 'utf8', timeout: 20_000});
+  {cwd: tmp, env: {...process.env, HOME: tmp}, encoding: 'utf8', timeout: HANG_MS});
   const paired = cli('pair', '--dir', dir);
   assert.equal(paired.status, 0, paired.stderr);
   const [code] = /\b[A-Z2-9]{8}\b/.exec(paired.stdout)!;

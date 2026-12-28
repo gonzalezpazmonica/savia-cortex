@@ -1,6 +1,7 @@
 // SC-012: protections of the paired page that the other files would not miss if they were removed:
 // limits on connections and requests, what a nonce and a session are tied to, what is written before
 // a decision applies, and what is refused before listening.
+import { until } from './support/hang.ts';
 import assert from 'node:assert/strict';
 import { renameSync, symlinkSync } from 'node:fs';
 import { connect, type Socket } from 'node:net';
@@ -48,7 +49,7 @@ async function hold(t: TestContext, port: number, from: string[], expected: numb
     await new Promise<void>(resolve => { socket.once('connect', resolve); socket.once('close', () => resolve()); });
   }
   // The handshake limit of the server is 10 s: nothing else closes these before that.
-  for (let i = 0; i < 100 && dropped < expected; i++) await sleep(20);
+  await until(() => dropped >= expected, `${expected} dropped connections`);
   await sleep(200);
   return dropped;
 }

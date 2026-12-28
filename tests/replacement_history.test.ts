@@ -1,5 +1,6 @@
 // SC-008 annex A5: why a note is no longer current, what replaced it and what was decided before, also after a restore;
 // and one note that replaces several with one yes. Invented data only.
+import { HANG_MS } from './support/hang.ts';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash, createHmac } from 'node:crypto';
@@ -438,7 +439,7 @@ function allOrNone(f: Fixture, ids: string[], label: string): boolean {
   return by.length > 0;
 }
 
-test('C3: a yes to several notes cut at any step replaces all of them or none', {timeout: 600_000}, async t => {
+test('C3: a yes to several notes cut at any step replaces all of them or none', {timeout: HANG_MS}, async t => {
   await cuts(() => {
     const f = proposalsFixture(t);
     const ids = several(f);
@@ -452,7 +453,7 @@ test('C3: a yes to several notes cut at any step replaces all of them or none', 
   });
 });
 
-test('C3: a batch that replaces several and retires another, cut at any step, does all or nothing', {timeout: 600_000}, async t => {
+test('C3: a batch that replaces several and retires another, cut at any step, does all or nothing', {timeout: HANG_MS}, async t => {
   await cuts(() => {
     const f = proposalsFixture(t);
     const ids = several(f);
@@ -460,7 +461,7 @@ test('C3: a batch that replaces several and retires another, cut at any step, do
     const input = JSON.stringify(batchOf([note('m', MERGED, {replaces: ids.map(record_id => ({record_id, expected_version: 1}))})], [revoke(gone)]));
     const run = (env: Json) => new Promise<{signal: NodeJS.Signals | null; stderr: string}>(resolve => {
       const child = spawn(process.execPath, [...NODE_FLAGS, '--import', './tests/support/accept_hook.ts', 'src/cli.ts', 'batch',
-        f.scopePath, f.database], {cwd: root, env: {...process.env, ...env}, timeout: 120_000});
+        f.scopePath, f.database], {cwd: root, env: {...process.env, ...env}, timeout: HANG_MS});
       let stderr = '';
       child.stdout.resume();
       child.stderr.setEncoding('utf8').on('data', chunk => { stderr += chunk; });

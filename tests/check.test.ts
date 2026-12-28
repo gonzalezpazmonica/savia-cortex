@@ -1,4 +1,5 @@
 // SC-006 annex A5: `cortex check` says whether the memory is sound and which note gives trouble. Invented data only.
+import { HANG_MS } from './support/hang.ts';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, truncateSync, writeFileSync } from 'node:fs';
@@ -44,7 +45,7 @@ type Workspace = ReturnType<typeof workspace>;
 
 const cortex = (w: Workspace, operation: string, flags: string[] = [], input?: unknown) => spawnSync(process.execPath,
   [...NODE, CLI, operation, w.scopePath, w.path, ...flags],
-  {input: input === undefined ? '' : JSON.stringify(input), encoding: 'utf8', timeout: 60_000, killSignal: 'SIGKILL'});
+  {input: input === undefined ? '' : JSON.stringify(input), encoding: 'utf8', timeout: HANG_MS, killSignal: 'SIGKILL'});
 
 function check(w: Workspace, ...flags: string[]): Report {
   const run = cortex(w, 'check', flags);

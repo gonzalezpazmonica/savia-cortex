@@ -1,4 +1,5 @@
 // SC-003 annex A3: kind, project and door over MCP, and the history of a note. Invented data only.
+import { HANG_MS } from './support/hang.ts';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -93,7 +94,7 @@ const correct = (id: string, text = NEW, extra: Json = {}): Json =>
 
 // --- C1 ---
 
-test('C1: a note is proposed with its kind and project, the form shows them, and the yes saves them', {timeout: 90_000}, async t => {
+test('C1: a note is proposed with its kind and project, the form shows them, and the yes saves them', {timeout: HANG_MS}, async t => {
   const f = fixture(t);
   const s = await connect(t, f, {answer: say('guardar')});
   const out = await s.call('cortex_propose_observe', {text: `${NEW}\nTipo: «falso».`, kind: 'decisión', project: 'huerto'});
@@ -110,7 +111,7 @@ test('C1: a note is proposed with its kind and project, the form shows them, and
   assert.doesNotMatch(s.field().description, /Tipo|Proyecto/);
 });
 
-test('C1: a correction keeps kind and project unless told otherwise, and the form shows them either way', {timeout: 120_000}, async t => {
+test('C1: a correction keeps kind and project unless told otherwise, and the form shows them either way', {timeout: HANG_MS}, async t => {
   const f = fixture(t);
   const s = await connect(t, f, {answer: say('corregir')});
   const labels = {kind: 'regla', project: 'huerto'};
@@ -134,7 +135,7 @@ test('C1: a correction keeps kind and project unless told otherwise, and the for
   assert.equal(s.asked.at(-1)!.message, `Ahora pone: «${OLD}»\nPasará a poner: «${NEW}»`);
 });
 
-test('C1: what does not fit whole with its kind and project is not asked and waits for the terminal', {timeout: 120_000}, async t => {
+test('C1: what does not fit whole with its kind and project is not asked and waits for the terminal', {timeout: HANG_MS}, async t => {
   const f = fixture(t);
   const s = await connect(t, f, {answer: YES});
   const id = seed(f, OLD, {project: 'p'.repeat(120)});
@@ -156,14 +157,14 @@ test('C1: what does not fit whole with its kind and project is not asked and wai
   assert.equal(s.asked.length, 0);
 });
 
-test('C1: hidden characters of a kind are written out and said', {timeout: 60_000}, async t => {
+test('C1: hidden characters of a kind are written out and said', {timeout: HANG_MS}, async t => {
   const f = fixture(t);
   const s = await connect(t, f, {answer: CLOSE});
   await s.call('cortex_propose_observe', {text: NEW, kind: 're\u202Egla'});
   assert.match(s.field().description, /ocultos.*Tipo: «re\\u\{202E\}gla»/);
 });
 
-test('C1: kind and project are bounded, and only a correction takes null', {timeout: 60_000}, async t => {
+test('C1: kind and project are bounded, and only a correction takes null', {timeout: HANG_MS}, async t => {
   const f = fixture(t);
   const id = seed(f, OLD);
   const s = await connect(t, f, {answer: CLOSE});
@@ -183,7 +184,7 @@ test('C1: kind and project are bounded, and only a correction takes null', {time
   assert.equal(queue(f).length, 0);
 });
 
-test('C1: the same text under another kind is another note: it is proposed, and the form tells the two apart', {timeout: 120_000}, async t => {
+test('C1: the same text under another kind is another note: it is proposed, and the form tells the two apart', {timeout: HANG_MS}, async t => {
   const f = fixture(t);
   const id = seed(f, OLD, {kind: 'regla'});
   let answer: Answer = CLOSE;
@@ -201,7 +202,7 @@ test('C1: the same text under another kind is another note: it is proposed, and 
   assert.equal(note(f, relabelled.approval.record_id).kind, 'duda');
 });
 
-test('C1: repeating a call does not propose twice, and another project is another proposal', {timeout: 60_000}, async t => {
+test('C1: repeating a call does not propose twice, and another project is another proposal', {timeout: HANG_MS}, async t => {
   const f = fixture(t);
   const s = await connect(t, f, {flags: ['--proposals', f.proposals]});
   const first = await s.call('cortex_propose_observe', {text: NEW, project: 'huerto'});
@@ -211,7 +212,7 @@ test('C1: repeating a call does not propose twice, and another project is anothe
 
 // --- C2 ---
 
-test('C2: search and find take project and kind before cutting, and give only what matches', {timeout: 60_000}, async t => {
+test('C2: search and find take project and kind before cutting, and give only what matches', {timeout: HANG_MS}, async t => {
   const f = fixture(t);
   const wanted = seed(f, 'riego inventado del huerto, una nota larga con muchas otras palabras', {project: 'huerto', kind: 'regla'});
   const plain = seed(f, 'riego inventado', {project: 'huerto'});
@@ -226,7 +227,7 @@ test('C2: search and find take project and kind before cutting, and give only wh
   }
 });
 
-test('C2: without a filter the reply is the one of before, byte for byte, but for the version and what each hit gains', {timeout: 60_000}, async t => {
+test('C2: without a filter the reply is the one of before, byte for byte, but for the version and what each hit gains', {timeout: HANG_MS}, async t => {
   const f = fixture(t);
   for (let i = 0; i < 4; i++) seed(f, `# riego inventado ${i}\ncuerpo`, i % 2 ? {project: 'huerto', kind: 'regla'} : {});
   const s = await connect(t, f, READ);
@@ -247,7 +248,7 @@ test('C2: without a filter the reply is the one of before, byte for byte, but fo
   }
 });
 
-test('C2: a hit carries the first line of its text, cut at 160 characters and with nothing hidden', {timeout: 60_000}, async t => {
+test('C2: a hit carries the first line of its text, cut at 160 characters and with nothing hidden', {timeout: HANG_MS}, async t => {
   const f = fixture(t);
   const cases: Array<[string, string]> = [
     ['riego uno\nsegunda línea', 'riego uno'],
@@ -278,7 +279,7 @@ test('C2: a hit carries the first line of its text, cut at 160 characters and wi
   }
 });
 
-test('C2: no hit is a replaced or a withdrawn note, not even one that left between the search and its reading', {timeout: 60_000}, async t => {
+test('C2: no hit is a replaced or a withdrawn note, not even one that left between the search and its reading', {timeout: HANG_MS}, async t => {
   const f = fixture(t);
   const first = seed(f, OLD, {project: 'huerto'});
   const now = fix(f, first, NEW);
@@ -298,7 +299,7 @@ test('C2: no hit is a replaced or a withdrawn note, not even one that left betwe
   assert.deepEqual((given({hits: [hit(gone), hit(now)], truncated: true}).hits as Json[]).map(row => row.record_id), [now]);
 });
 
-test('C2: fifty hits of the longest text there can be are answered', {timeout: 60_000}, async t => {
+test('C2: fifty hits of the longest text there can be are answered', {timeout: HANG_MS}, async t => {
   const f = fixture(t);
   main(f, store => {
     for (let i = 0; i < 50; i++) {
@@ -313,7 +314,7 @@ test('C2: fifty hits of the longest text there can be are answered', {timeout: 6
 
 // --- C3 ---
 
-test('C3: cortex_get says by which door a note came in and under which identity', {timeout: 120_000}, async t => {
+test('C3: cortex_get says by which door a note came in and under which identity', {timeout: HANG_MS}, async t => {
   const f = fixture(t);
   const s = await connect(t, f, {answer: YES});
   const ids: Record<string, string> = {direct: seed(f, 'nota directa inventada', {kind: 'regla', project: 'huerto'})};
@@ -336,7 +337,7 @@ test('C3: cortex_get says by which door a note came in and under which identity'
   assert.match(s.description('cortex_get'), /entered_via[^.]*principal[^.]*not prove[^.]*person/);
 });
 
-test('C3: no argument of the assistant says the door', {timeout: 60_000}, async t => {
+test('C3: no argument of the assistant says the door', {timeout: HANG_MS}, async t => {
   const f = fixture(t);
   const s = await connect(t, f, {answer: CLOSE});
   for (const extra of [{entered_via: 'form'}, {door: 'form'}, {principal: 'otra'}]) {
@@ -348,7 +349,7 @@ test('C3: no argument of the assistant says the door', {timeout: 60_000}, async 
 
 const STALE = 'ya no vale';
 
-test('C4: cortex_history gives every version, oldest first, with dates, and marks each old text', {timeout: 60_000}, async t => {
+test('C4: cortex_history gives every version, oldest first, with dates, and marks each old text', {timeout: HANG_MS}, async t => {
   const f = fixture(t);
   const first = seed(f, OLD, {project: 'huerto'});
   const second = fix(f, first, NEW);
@@ -377,7 +378,7 @@ test('C4: cortex_history gives every version, oldest first, with dates, and mark
   }
 });
 
-test('C4: a note that was never corrected has only itself', {timeout: 60_000}, async t => {
+test('C4: a note that was never corrected has only itself', {timeout: HANG_MS}, async t => {
   const f = fixture(t);
   const id = seed(f, OLD);
   const s = await connect(t, f, READ);
@@ -385,7 +386,7 @@ test('C4: a note that was never corrected has only itself', {timeout: 60_000}, a
   assert.deepEqual(versions.map((v: Json) => [v.record_id, v.validity]), [[id, 'vigente']]);
 });
 
-test('C4: a withdrawn note, an absent one and one of another namespace get the very same answer', {timeout: 60_000}, async t => {
+test('C4: a withdrawn note, an absent one and one of another namespace get the very same answer', {timeout: HANG_MS}, async t => {
   const f = fixture(t);
   const first = seed(f, OLD);
   const second = fix(f, first, NEW);
@@ -401,7 +402,7 @@ test('C4: a withdrawn note, an absent one and one of another namespace get the v
   for (const id of [first, second, alone, foreign]) assert.deepEqual(await s.raw('cortex_history', {record_id: id}), absent);
 });
 
-test('C4: a version withdrawn by itself is neither given nor counted', {timeout: 60_000}, async t => {
+test('C4: a version withdrawn by itself is neither given nor counted', {timeout: HANG_MS}, async t => {
   const f = fixture(t);
   const ids = [seed(f, OLD)];
   for (const text of [NEW, 'La reunión inventada es los viernes.', 'La reunión inventada es los lunes.']) ids.push(fix(f, ids.at(-1)!, text));
@@ -416,7 +417,7 @@ test('C4: a version withdrawn by itself is neither given nor counted', {timeout:
   }
 });
 
-test('C4: a withdrawal that only the ledger knows hides the history too', {timeout: 60_000}, async t => {
+test('C4: a withdrawal that only the ledger knows hides the history too', {timeout: HANG_MS}, async t => {
   const f = fixture(t);
   const first = seed(f, OLD);
   const second = fix(f, first, NEW);
@@ -450,7 +451,7 @@ test('C4: the history has a written limit and says when there is more; no text i
   assert.match(contract, /20 versions[^.]*128 KiB/);
 });
 
-test('C4: cortex_history takes one id and nothing else, and refuses an expired identity', {timeout: 60_000}, async t => {
+test('C4: cortex_history takes one id and nothing else, and refuses an expired identity', {timeout: HANG_MS}, async t => {
   const f = fixture(t);
   const id = seed(f, OLD);
   const s = await connect(t, f, READ);
@@ -474,7 +475,7 @@ test('C5: only the tools that change move their version', () => {
 // Characters of the tool descriptions, and of every description of tools/list, before this change.
 const BEFORE = {read: [1095, 1355], proposals: [2153, 3681], form: [2763, 4531]} as const;
 
-test('C5: the descriptions grow at most 25 %, the new tool included', {timeout: 60_000}, async t => {
+test('C5: the descriptions grow at most 25 %, the new tool included', {timeout: HANG_MS}, async t => {
   const all = (value: unknown): string[] => Array.isArray(value) ? value.flatMap(all) : !value || typeof value !== 'object' ? [] :
     Object.entries(value).flatMap(([key, entry]) => key === 'description' && typeof entry === 'string' ? [entry] : all(entry));
   const size = (texts: string[]) => texts.reduce((sum, text) => sum + text.length, 0);

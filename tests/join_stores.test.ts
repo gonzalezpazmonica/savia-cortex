@@ -1,5 +1,6 @@
 // SC-006 annex A6: joining databases that already exist into one. Invented data only; every base has its own state
 // directory, and the one of the environment must stay empty.
+import { HANG_MS } from './support/hang.ts';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -97,7 +98,7 @@ function workspace(t: TestContext) {
   const argv = (command: string, to: Base, from: Base, answers: Json = {}, more: string[] = []) => [command, '--to', ...to.args,
     '--from', ...from.args, '--answers', answersFile(answers), '--json', ...more];
   const run = (args: string[], script = join(ROOT, 'scripts/join_stores.ts')): Ended => spawnSync(process.execPath, [...NODE, script, ...args],
-    {encoding: 'utf8', env, timeout: 120_000, killSignal: 'SIGKILL', maxBuffer: 1 << 26});
+    {encoding: 'utf8', env, timeout: HANG_MS, killSignal: 'SIGKILL', maxBuffer: 1 << 26});
   const ok = (ended: Ended): Json => {
     assert.equal(ended.status, 0, ended.stderr);
     return JSON.parse(ended.stdout);
@@ -617,7 +618,7 @@ async function cutsEverywhere(w: ReturnType<typeof workspace>, to: Base, from: B
     const launch = (env: Record<string, string>) => new Promise<Ended>((resolve, reject) => {
       const child = spawn(process.execPath, [...NODE, '--import', HOOK, join(ROOT, 'scripts/join_stores.ts'), 'apply', '--to', ...target.args,
         '--from', ...source.args, '--answers', file, '--json', '--confirm', fingerprint, '--backup', copies],
-      {env: {...w.env, ...env}, stdio: ['ignore', 'pipe', 'pipe'], timeout: 120_000, killSignal: 'SIGKILL'});
+      {env: {...w.env, ...env}, stdio: ['ignore', 'pipe', 'pipe'], timeout: HANG_MS, killSignal: 'SIGKILL'});
       let [stdout, stderr] = ['', ''];
       child.stdout.setEncoding('utf8').on('data', chunk => { stdout += chunk; });
       child.stderr.setEncoding('utf8').on('data', chunk => { stderr += chunk; });
@@ -656,7 +657,7 @@ async function cutsEverywhere(w: ReturnType<typeof workspace>, to: Base, from: B
   assert.equal(seen.half > 0, hidden.length > 0, JSON.stringify(seen));
 }
 
-test('C4: a cut at any step leaves the destination as before or whole, and the same command finishes', {timeout: 600_000}, async t => {
+test('C4: a cut at any step leaves the destination as before or whole, and the same command finishes', {timeout: HANG_MS}, async t => {
   const w = workspace(t);
   const [to, from] = [w.base('main'), w.base('two')];
   to.save('El horno inventado calienta poco');
@@ -669,7 +670,7 @@ test('C4: a cut at any step leaves the destination as before or whole, and the s
     assert.throws(() => target.save('El horno inventado es viejo'), {code: 'WITHDRAWN_BEFORE'}));
 });
 
-test('C4: with a withdrawal, a replacement and a note kept by choice, the same command also finishes after a cut at any step', {timeout: 600_000}, async t => {
+test('C4: with a withdrawal, a replacement and a note kept by choice, the same command also finishes after a cut at any step', {timeout: HANG_MS}, async t => {
   const w = workspace(t);
   const from = w.base('two');
   const [kept, moved] = ['La fragua inventada tiene fuelle', 'La fragua inventada abre de mañana'].map(text => from.save(text));
@@ -720,7 +721,7 @@ test('C4: a cut withdrawal that the person chose is finished by the next summary
   // The ledger has the line, and the change of the database was never committed.
   const cut = spawnSync(process.execPath, [...NODE, '--import', pathToFileURL(join(ROOT, 'tests/support/batch_hook.ts')).href,
     join(ROOT, 'scripts/join_stores.ts'), ...w.argv('apply', to, from, answers, ['--confirm', fingerprint, '--backup', w.backups])],
-  {encoding: 'utf8', env: {...w.env, CORTEX_BATCH_HOOK: 'kill-before-commit'}, timeout: 120_000});
+  {encoding: 'utf8', env: {...w.env, CORTEX_BATCH_HOOK: 'kill-before-commit'}, timeout: HANG_MS});
   assert.equal(cut.signal, 'SIGKILL', cut.stderr);
   assert.equal(to.holds(text), true);
   assert.deepEqual(to.current(), []);
@@ -744,7 +745,7 @@ test('C4: after that cut, the same command with the same answers finishes, and s
     const {fingerprint} = w.summary(to, from, answers);
     const cut = spawnSync(process.execPath, [...NODE, '--import', pathToFileURL(join(ROOT, 'tests/support/batch_hook.ts')).href,
       join(ROOT, 'scripts/join_stores.ts'), ...w.argv('apply', to, from, answers, ['--confirm', fingerprint, '--backup', w.backups])],
-    {encoding: 'utf8', env: {...w.env, CORTEX_BATCH_HOOK: 'kill-before-commit'}, timeout: 120_000});
+    {encoding: 'utf8', env: {...w.env, CORTEX_BATCH_HOOK: 'kill-before-commit'}, timeout: HANG_MS});
     assert.equal(cut.signal, 'SIGKILL', cut.stderr);
     assert.deepEqual([to.holds(text), to.current()], [true, []]);
     const confirm = repeat === 'command' ? fingerprint : w.summary(to, from, answers).fingerprint;
@@ -758,7 +759,7 @@ test('C4: after that cut, the same command with the same answers finishes, and s
 function cutBeforeCommit(w: ReturnType<typeof workspace>, to: Base, from: Base, answers: Json, fingerprint: string) {
   const cut = spawnSync(process.execPath, [...NODE, '--import', pathToFileURL(join(ROOT, 'tests/support/batch_hook.ts')).href,
     join(ROOT, 'scripts/join_stores.ts'), ...w.argv('apply', to, from, answers, ['--confirm', fingerprint, '--backup', w.backups])],
-  {encoding: 'utf8', env: {...w.env, CORTEX_BATCH_HOOK: 'kill-before-commit'}, timeout: 120_000});
+  {encoding: 'utf8', env: {...w.env, CORTEX_BATCH_HOOK: 'kill-before-commit'}, timeout: HANG_MS});
   assert.equal(cut.signal, 'SIGKILL', cut.stderr);
 }
 

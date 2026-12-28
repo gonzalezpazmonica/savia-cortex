@@ -1,3 +1,4 @@
+import { HANG_MS } from './support/hang.ts';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
@@ -32,7 +33,7 @@ wait('end');
 
 const pause = () => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
 function until(path: string) {
-  const limit = Date.now() + 30_000;
+  const limit = Date.now() + HANG_MS;
   while (!existsSync(path)) {
     assert.ok(Date.now() < limit, 'the writer did not answer: ' + path);
     pause();

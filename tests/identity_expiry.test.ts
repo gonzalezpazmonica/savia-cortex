@@ -1,3 +1,4 @@
+import { HANG_MS } from './support/hang.ts';
 import assert from 'node:assert/strict';
 import {advice} from '../src/mcp_schema.ts';
 import { spawnSync } from 'node:child_process';
@@ -32,7 +33,7 @@ function workdir(t: {after: (fn: () => void) => void}) {
 function cli(args: string[], input: string) {
   return spawnSync(process.execPath, [
     '--disable-warning=ExperimentalWarning', '--experimental-strip-types', 'src/cli.ts', ...args,
-  ], {cwd: root, input, encoding: 'utf8', timeout: 10_000});
+  ], {cwd: root, input, encoding: 'utf8', timeout: HANG_MS});
 }
 
 function digest(path: string) {
@@ -162,7 +163,7 @@ test('the CLI refuses an expired identity without reading or modifying an existi
   assert.equal(JSON.parse(ok.stdout).hits.length, 1);
 });
 
-test('the MCP server checks expiry on every tools/call, not only at launch', {timeout: 30_000}, async t => {
+test('the MCP server checks expiry on every tools/call, not only at launch', {timeout: HANG_MS}, async t => {
   const dir = workdir(t);
   const clients: Client[] = [];
   t.after(async () => { await Promise.all(clients.map(c => c.close())); });
@@ -181,7 +182,7 @@ test('the MCP server checks expiry on every tools/call, not only at launch', {ti
   let expiresAt = 0;
   let before;
   let client!: Client;
-  for (const margin of [4000, 8000]) {
+  for (let margin = 4000; margin <= HANG_MS; margin *= 2) {
     expiresAt = Date.now() + margin;
     writeFileSync(scopePath, JSON.stringify({...base, expires_at: new Date(expiresAt).toISOString()}));
     // A fresh Client per attempt: a closed one is not a supported thing to reconnect (r2 P2-8).
@@ -245,7 +246,7 @@ test('expires_at accepts exactly the instants the store accepts as timestamps (P
   }
 });
 
-test('the MCP server starts with an already expired identity but refuses every call', {timeout: 15_000}, async t => {
+test('the MCP server starts with an already expired identity but refuses every call', {timeout: HANG_MS}, async t => {
   const dir = workdir(t);
   const client = new Client({name: 'cortex-identity-test', version: '1.0.0'});
   t.after(() => client.close());
@@ -276,7 +277,7 @@ test('the MCP server exits with INVALID_INPUT for a malformed expires_at', t => 
   writeFileSync(scopePath, JSON.stringify({...base, expires_at: '2026-11-30T10:00:00+01:00'}));
   const run = spawnSync(process.execPath, [
     '--disable-warning=ExperimentalWarning', '--experimental-strip-types', 'src/mcp.ts', scopePath, database,
-  ], {cwd: root, input: '', encoding: 'utf8', timeout: 10_000});
+  ], {cwd: root, input: '', encoding: 'utf8', timeout: HANG_MS});
   assert.equal(run.status, 1);
   assert.equal(run.stdout, '');
   assert.deepEqual(JSON.parse(run.stderr), {error: 'INVALID_INPUT'});
@@ -290,7 +291,7 @@ test('the MCP server exits with INVALID_INPUT for an unknown scope key (r1 P2-16
   writeFileSync(scopePath, JSON.stringify({...base, expiresAt: '2020-01-01T00:00:00Z'}));
   const run = spawnSync(process.execPath, [
     '--disable-warning=ExperimentalWarning', '--experimental-strip-types', 'src/mcp.ts', scopePath, database,
-  ], {cwd: root, input: '', encoding: 'utf8', timeout: 10_000});
+  ], {cwd: root, input: '', encoding: 'utf8', timeout: HANG_MS});
   assert.equal(run.status, 1);
   assert.equal(run.stdout, '');
   assert.deepEqual(JSON.parse(run.stderr), {error: 'INVALID_INPUT'});

@@ -1,3 +1,4 @@
+import { HANG_MS } from './support/hang.ts';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { cpSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
@@ -172,7 +173,7 @@ test('retired text under a record or a proposal that was never given it is not a
   }
 });
 
-test('a measure of another src/ is not attributed to the commit of the bank', {timeout: 600_000}, async t => {
+test('a measure of another src/ is not attributed to the commit of the bank', {timeout: HANG_MS}, async t => {
   const dir = mkdtempSync(join(tmpdir(), 'cortex-bank-external-'));
   t.after(() => rmSync(dir, {recursive: true, force: true}));
   const copy = join(dir, 'root');
@@ -281,7 +282,7 @@ test('the same phrase comes in pairs: a retired one and a new one, alike in ever
   }
 });
 
-test('the dumb checkers fail the pairs, each of them, and the current src/ does not', {timeout: 600_000}, async t => {
+test('the dumb checkers fail the pairs, each of them, and the current src/ does not', {timeout: HANG_MS}, async t => {
   const workdir = mkdtempSync(join(tmpdir(), 'cortex-bank-dumb-'));
   t.after(() => rmSync(workdir, {recursive: true, force: true}));
   const table = await compare({workdir, perFamily: 2, jobs: 2});
@@ -296,7 +297,7 @@ test('the dumb checkers fail the pairs, each of them, and the current src/ does 
   }
 });
 
-test('one scenario of every family runs on the current src/ and checks something', {timeout: 600_000}, async t => {
+test('one scenario of every family runs on the current src/ and checks something', {timeout: HANG_MS}, async t => {
   const workdir = mkdtempSync(join(tmpdir(), 'cortex-bank-'));
   t.after(() => rmSync(workdir, {recursive: true, force: true}));
   const report = await runBank({workdir, seed: 20261224, perFamily: 1, jobs: 2});

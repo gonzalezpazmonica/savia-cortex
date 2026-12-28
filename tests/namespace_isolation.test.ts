@@ -1,3 +1,4 @@
+import { HANG_MS } from './support/hang.ts';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
@@ -109,7 +110,7 @@ async function searchOverMcp(t: TestContext, identity: string, db: string) {
   return {replies, call};
 }
 
-test('MCP with an expired identity answers without any data of the namespace', {timeout: 30_000}, async t => {
+test('MCP with an expired identity answers without any data of the namespace', {timeout: HANG_MS}, async t => {
   const dir = mkdtempSync(join(tmpdir(), 'cortex-aislamiento-mcp-'));
   t.after(() => rmSync(dir, {recursive: true, force: true}));
   const db = join(dir, 'invented.sqlite');

@@ -1,5 +1,6 @@
 // scripts/copia_diaria.ts: a daily local backup that is only kept once it has been restored and compared.
 // Invented data. Faults are injected with a preload hook written by the test, so the script has no test seam.
+import { HANG_MS, measured } from './support/hang.ts';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -23,7 +24,7 @@ function world(t: TestContext) {
   mkdirSync(dest, {mode: 0o700});
   const env = {...process.env, CORTEX_STATE_DIR: join(dir, 'state')};
   const node = (args: string[], input = '', extra: Record<string, string> = {}) =>
-    spawnSync(process.execPath, [...NODE, ...args], {input, encoding: 'utf8', timeout: 30_000, env: {...env, ...extra}});
+    spawnSync(process.execPath, [...NODE, ...args], {input, encoding: 'utf8', timeout: HANG_MS, env: {...env, ...extra}});
   const cli = (op: string, input: unknown, database = db, extra: Record<string, string> = {}) => {
     const out = node([join(root, 'src/cli.ts'), op, scope, database], JSON.stringify(input), extra);
     assert.equal(out.status, 0, out.stderr);
@@ -197,7 +198,7 @@ function home(t: TestContext) {
   for (const name of ['CORTEX_STATE_DIR', 'XDG_STATE_HOME', 'CORTEX_WITHDRAWAL_WATERMARK', 'NODE_TEST_CONTEXT']) delete env[name];
   const sh = (block: string, extra: Record<string, string> = {}) => spawnSync('bash', ['-ec', block
     .replaceAll('<clave-guardada>', custody).replaceAll('<principal>', 'fixture').replaceAll('<namespace>', 'synthetic')
-    .replaceAll('<una-palabra>', 'invernadero')], {cwd: root, encoding: 'utf8', timeout: 600_000, maxBuffer: 2 ** 26, env: {...env, ...extra}});
+    .replaceAll('<una-palabra>', 'invernadero')], {cwd: root, encoding: 'utf8', timeout: HANG_MS, maxBuffer: 2 ** 26, env: {...env, ...extra}});
   const ok = (block: string, extra?: Record<string, string>) => {
     const out = sh(block, extra);
     assert.equal(out.status, 0, out.stdout + out.stderr);
@@ -205,7 +206,7 @@ function home(t: TestContext) {
   };
   const cli = (op: string, input: unknown) => {
     const out = spawnSync(process.execPath, [...NODE, join(root, 'src/cli.ts'), op, scope, db],
-      {input: JSON.stringify(input), encoding: 'utf8', timeout: 120_000, maxBuffer: 2 ** 26, env});
+      {input: JSON.stringify(input), encoding: 'utf8', timeout: HANG_MS, maxBuffer: 2 ** 26, env});
     assert.equal(out.status, 0, out.stderr);
     return JSON.parse(out.stdout);
   };
@@ -332,7 +333,7 @@ test('C6: the guide says earlier copies keep the text of what was withdrawn late
   w.cli('revoke', {record_id: gone, expected_version: 1, reason: 'prueba', idempotency_key: 'r1'});
   const script = remove.replaceAll('<scope.json>', join(w.dir, 'scope.json')).replaceAll('<base>', w.db)
     .replaceAll('~/copias-cortex', w.dest);
-  const run = () => spawnSync('bash', ['-c', script], {cwd: root, encoding: 'utf8', timeout: 30_000,
+  const run = () => spawnSync('bash', ['-c', script], {cwd: root, encoding: 'utf8', timeout: HANG_MS,
     env: {...process.env, CORTEX_STATE_DIR: join(w.dir, 'state'),
       PATH: dirname(process.execPath) + ':' + process.env.PATH}});
 
@@ -375,7 +376,7 @@ function removeEarlier(w: ReturnType<typeof world>, home: string) {
   const guide = readFileSync(join(root, 'docs/guides/copia-diaria.md'), 'utf8');
   const block = [...guide.matchAll(/```sh\n([\s\S]*?)```/g)].map(m => m[1]).find(code => code.includes('rm -r'))!;
   const script = block.replaceAll('<scope.json>', join(w.dir, 'scope.json')).replaceAll('<base>', w.db);
-  return spawnSync('bash', ['-c', script], {cwd: root, encoding: 'utf8', timeout: 30_000,
+  return spawnSync('bash', ['-c', script], {cwd: root, encoding: 'utf8', timeout: HANG_MS,
     env: {...process.env, HOME: home, CORTEX_STATE_DIR: join(w.dir, 'state'),
       PATH: dirname(process.execPath) + ':' + process.env.PATH}});
 }
@@ -466,12 +467,13 @@ test('a second copy to the same destination refuses while one is running, and th
   w.note('Un recuerdo.');
   const seen = join(w.dir, 'segunda.json');
   const second = JSON.stringify([...NODE, script, 'copiar', join(w.dir, 'scope.json'), w.db, '--destino', w.dest]);
+  const waiting = JSON.stringify({encoding: 'utf8', timeout: HANG_MS});
   // The second one runs whole while the first holds its verified copy, just before naming it.
   const first = w.copy(`const {spawnSync} = await import('node:child_process');
     const real = fs.renameSync;
     fs.renameSync = (from, to) => {
       if (String(from).includes('.parcial-')) {
-        const out = spawnSync(process.execPath, ${second}, {encoding: 'utf8', timeout: 20_000});
+        const out = spawnSync(process.execPath, ${second}, ${waiting});
         fs.writeFileSync(${JSON.stringify(seen)}, JSON.stringify(out));
       }
       return real(from, to);
@@ -522,7 +524,7 @@ test('testigo C1: a folder put back to an earlier day is not copied, and the led
 
   // The command it prints, run as it is.
   const command = out.stderr.split('\n').find(line => line.includes('retiradas.jsonl'))!;
-  const ran = spawnSync('bash', ['-ec', command], {encoding: 'utf8', timeout: 30_000});
+  const ran = spawnSync('bash', ['-ec', command], {encoding: 'utf8', timeout: HANG_MS});
   assert.equal(ran.status, 0, ran.stderr);
   assert.doesNotMatch(JSON.stringify(w.cli('export', {})), /7788/);
   w.good();
@@ -761,7 +763,7 @@ test('testigo C5: 4000 notes come back in less than 10 minutes, from the empty f
     t.diagnostic(`recuperar 4000 notas, medición ${run}: ${seconds.toFixed(1)} s`);
     assert.match(read.stdout, /invernadero/);
     assert.deepEqual(differences(expected, h.list()), []);
-    assert.ok(seconds < 600, `${seconds} s`);
+    measured(t, seconds * 1000, 600_000, 'the whole recovery of 4000 notes');
   }
   assert.equal(times.length, 3, 'three measurements');
 });

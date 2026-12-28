@@ -1,3 +1,4 @@
+import { HANG_MS } from './support/hang.ts';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -25,7 +26,7 @@ function setup(t: TestContext) {
   for (const name of ['NODE_TEST_CONTEXT', 'XDG_STATE_HOME', 'CORTEX_STATE_DIR']) delete clean[name];
   const run = (args: string[], env: NodeJS.ProcessEnv = {}) => {
     const result = spawnSync(process.execPath, [...TYPES, ...args],
-      {cwd: root, env: {...clean, ...env}, encoding: 'utf8', timeout: 60_000});
+      {cwd: root, env: {...clean, ...env}, encoding: 'utf8', timeout: HANG_MS});
     assert.ifError(result.error);
     return {status: result.status, output: result.stdout + result.stderr};
   };

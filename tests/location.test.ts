@@ -1,3 +1,4 @@
+import { HANG_MS } from './support/hang.ts';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -31,7 +32,7 @@ function fixture(t: TestContext) {
 type Fixture = ReturnType<typeof fixture>;
 
 function cli(f: Fixture, args: string[], input?: unknown, env: Record<string, string> = {}) {
-  return spawnSync(process.execPath, [...FLAGS, 'src/cli.ts', ...args], {cwd: root, encoding: 'utf8', timeout: 60_000,
+  return spawnSync(process.execPath, [...FLAGS, 'src/cli.ts', ...args], {cwd: root, encoding: 'utf8', timeout: HANG_MS,
     env: {...f.env, ...env}, input: input === undefined ? '' : JSON.stringify(input)});
 }
 
@@ -42,7 +43,7 @@ function ok(f: Fixture, args: string[], input?: unknown, env: Record<string, str
 }
 
 function install(f: Fixture, ...args: string[]) {
-  const run = spawnSync('bash', ['scripts/install_local.sh', ...args], {cwd: root, encoding: 'utf8', env: f.env, timeout: 60_000});
+  const run = spawnSync('bash', ['scripts/install_local.sh', ...args], {cwd: root, encoding: 'utf8', env: f.env, timeout: HANG_MS});
   assert.equal(run.status, 0, run.stderr);
   return run;
 }
@@ -109,7 +110,7 @@ test('C1: CORTEX_HOME if it is an absolute path, else the XDG data directory', t
 const COMMANDS: string[][] = [['observe'], ['search'], ['find'], ['revoke'], ['export'], ['restore'], ['batch'], ['status'],
   ['read'], ['check'], ['proposals', 'list']];
 
-test('C2: without a default memory --default says how to create one and creates none', {timeout: 120_000}, t => {
+test('C2: without a default memory --default says how to create one and creates none', {timeout: HANG_MS}, t => {
   const f = fixture(t);
   const before = tree(f.dir);
   for (const command of COMMANDS) {
@@ -122,7 +123,7 @@ test('C2: without a default memory --default says how to create one and creates 
   }
   for (const args of [['--default'], ['--default', '--proposals'], ['--default', '--proposals', '--form']]) {
     const run = spawnSync(process.execPath, [...FLAGS, 'src/mcp.ts', ...args],
-      {cwd: root, encoding: 'utf8', env: f.env, input: '', timeout: 60_000});
+      {cwd: root, encoding: 'utf8', env: f.env, input: '', timeout: HANG_MS});
     assert.equal(run.status, 1, run.stderr);
     assert.match(run.stderr, /NO_DEFAULT_MEMORY: .*scripts\/install_local\.sh/);
   }
@@ -146,7 +147,7 @@ async function connect(t: TestContext, f: Fixture, args: string[], answer?: stri
   return {call, tools: tools.map(tool => tool.name)};
 }
 
-test('C2: every command takes --default in place of the two paths', {timeout: 120_000}, t => {
+test('C2: every command takes --default in place of the two paths', {timeout: HANG_MS}, t => {
   const f = fixture(t);
   create(f);
   const {record_id} = ok(f, ['observe', '--default'], note('a', 'synthetic greenhouse'));
@@ -172,7 +173,7 @@ test('C2: every command takes --default in place of the two paths', {timeout: 12
   assert.equal(cli(f, ['search', f.scope, '--default'], {}).status, 2);
 });
 
-test('C2: the MCP server takes --default, and with --proposals the queue of the default memory', {timeout: 60_000}, async t => {
+test('C2: the MCP server takes --default, and with --proposals the queue of the default memory', {timeout: HANG_MS}, async t => {
   const f = fixture(t);
   create(f);
   ok(f, ['observe', '--default'], note('a', 'synthetic greenhouse'));
@@ -188,12 +189,12 @@ test('C2: the MCP server takes --default, and with --proposals the queue of the 
   assert.deepEqual(listed.proposals.map((entry: Json) => entry.proposal_id), [made.proposal_id]);
   // With --default the queue is not named: a path after --proposals is a usage error.
   const extra = spawnSync(process.execPath, [...FLAGS, 'src/mcp.ts', '--default', '--proposals', join(f.dir, 'other.sqlite')],
-    {cwd: root, encoding: 'utf8', env: f.env, input: '', timeout: 60_000});
+    {cwd: root, encoding: 'utf8', env: f.env, input: '', timeout: HANG_MS});
   assert.equal(extra.status, 2);
   assert.equal(existsSync(join(f.dir, 'other.sqlite')), false);
 });
 
-test('C2: restore --default ends what was waiting in the default queue', {timeout: 60_000}, async t => {
+test('C2: restore --default ends what was waiting in the default queue', {timeout: HANG_MS}, async t => {
   const f = fixture(t);
   create(f);
   ok(f, ['observe', '--default'], note('a', 'synthetic greenhouse'));
@@ -216,7 +217,7 @@ test('C2: restore --default ends what was waiting in the default queue', {timeou
 // --- C4 ---
 
 test('C4: a terminal consumer and an MCP consumer share one memory, and each note says door and identity',
-  {timeout: 120_000}, async t => {
+  {timeout: HANG_MS}, async t => {
     const f = fixture(t);
     create(f);
     // The second consumer has its own identity in the same namespace and asks Cortex where the memory is.
@@ -263,7 +264,7 @@ const observing = (f: Fixture, input: unknown) => new Promise<{status: number | 
 });
 
 test('C4: two writes at once are both kept; one that meets a busy database says so and is kept when repeated',
-  {timeout: 120_000}, async t => {
+  {timeout: HANG_MS}, async t => {
     const f = fixture(t);
     create(f);
     const count = () => ok(f, ['status', '--default'], {}).backup.records as number;

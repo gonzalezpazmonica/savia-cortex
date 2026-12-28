@@ -1,3 +1,4 @@
+import { HANG_MS, measured } from './support/hang.ts';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -41,7 +42,7 @@ function marked(t: TestContext) {
 
 function cli(w: Workspace, operation: string, input: unknown, db = w.db) {
   return spawnSync(process.execPath, [...NODE, join(root, 'src', 'cli.ts'), operation, w.scope, db],
-    {input: JSON.stringify(input), encoding: 'utf8', timeout: 30_000, killSignal: 'SIGKILL'});
+    {input: JSON.stringify(input), encoding: 'utf8', timeout: HANG_MS, killSignal: 'SIGKILL'});
 }
 
 function ok(w: Workspace, operation: string, input: unknown, db = w.db) {
@@ -179,7 +180,7 @@ test('links: a restore-lock that is a dangling link ends in a typed error, not i
   const started = Date.now();
   assert.throws(() => new Store(w.db, false, undefined, undefined, {exclusive: true, restoreWaitMs: 200}).close(),
     (error: CortexError) => error.code === 'RESTORE_IN_PROGRESS');
-  assert.ok(Date.now() - started < 5000);
+  measured(t, Date.now() - started, 5000, 'typed error for a dangling restore lock');
 });
 
 // ---- Base or queue truncated half way ----
@@ -297,7 +298,7 @@ test('OPEN, old copy: an old ledger and watermark that agree restore text withdr
   const restore = (target: string, watermark: string) => {
     writeFileSync(target + '.withdrawn', oldLedger, {mode: 0o600});
     return spawnSync(process.execPath, [...NODE, join(root, 'src', 'cli.ts'), 'restore', w.scope, target],
-      {input: JSON.stringify(bundle), encoding: 'utf8', timeout: 30_000, killSignal: 'SIGKILL',
+      {input: JSON.stringify(bundle), encoding: 'utf8', timeout: HANG_MS, killSignal: 'SIGKILL',
         env: {...process.env, CORTEX_WITHDRAWAL_WATERMARK: watermark}});
   };
   // A watermark kept apart from the copy detects the old ledger: nothing is restored.
@@ -561,7 +562,7 @@ test('evaluator manipulation: nothing promotes a candidate, and acceptance needs
   t.after(() => queue.close());
   const made = queue.create(scope, 'observe', proposal('candidate', 'SYNTHETIC-CANDIDATE'));
   const accept = (...extra: string[]) => spawnSync(process.execPath, [...NODE, join(root, 'src', 'cli.ts'), 'proposals', 'accept',
-    w.scope, w.db, w.proposals, made.proposal_id, ...extra], {encoding: 'utf8', timeout: 30_000, killSignal: 'SIGKILL'});
+    w.scope, w.db, w.proposals, made.proposal_id, ...extra], {encoding: 'utf8', timeout: HANG_MS, killSignal: 'SIGKILL'});
   assert.equal(accept().status, 2);
   assert.equal(accept('--hash', '0'.repeat(64)).status, 1);
   assert.equal(queue.show(made.proposal_id).state, 'PENDING');
@@ -604,7 +605,7 @@ test('permissions: a main database that another group can write is refused', t =
   const gid = statSync(w.db).gid + 1;
   const run = spawnSync(process.execPath, [...NODE, '--import', `data:text/javascript,process.getgid=()=>${gid}`,
     join(root, 'src', 'cli.ts'), 'search', w.scope, w.db],
-  {input: JSON.stringify({query: 'private', limit: 1}), encoding: 'utf8', timeout: 30_000, killSignal: 'SIGKILL'});
+  {input: JSON.stringify({query: 'private', limit: 1}), encoding: 'utf8', timeout: HANG_MS, killSignal: 'SIGKILL'});
   assert.equal(run.status, 1, run.stdout);
   assert.equal(JSON.parse(run.stderr).error, 'UNAVAILABLE');
   assert.match(JSON.parse(run.stderr).detail, /^DATABASE_OPEN_TO_OTHERS:/);
@@ -623,7 +624,7 @@ test('truncation: a deleted database is not started again beside its ledger, and
   assert.match(JSON.parse(lost.stderr).detail, /^DATABASE_MISSING:/);
   assert.equal(existsSync(w.db), false);
   const run = spawnSync(process.execPath, [...NODE, join(root, 'src', 'cli.ts'), 'restore', w.scope, w.db],
-    {input: JSON.stringify(bundle), encoding: 'utf8', timeout: 30_000, killSignal: 'SIGKILL',
+    {input: JSON.stringify(bundle), encoding: 'utf8', timeout: HANG_MS, killSignal: 'SIGKILL',
       env: {...process.env, CORTEX_WITHDRAWAL_WATERMARK: revoked.watermark}});
   assert.equal(run.status, 0, run.stderr);
   assert.deepEqual(ok(w, 'export', {}).records, bundle.records);
@@ -651,7 +652,7 @@ for (const [kind, link] of [['symbolic', symlinkSync], ['hard', linkSync]] as co
     const state = join(w.dir, 'state');
     const run = (operation: string, input: unknown) => spawnSync(process.execPath,
       [...NODE, join(root, 'src', 'cli.ts'), operation, w.scope, w.db],
-      {input: JSON.stringify(input), encoding: 'utf8', timeout: 30_000, env: {...process.env, CORTEX_STATE_DIR: state}});
+      {input: JSON.stringify(input), encoding: 'utf8', timeout: HANG_MS, env: {...process.env, CORTEX_STATE_DIR: state}});
     const first = JSON.parse(run('observe', observation('a', 'first')).stdout).record_id;
     const second = JSON.parse(run('observe', observation('b', 'second')).stdout).record_id;
     const plain = run('revoke', revocation('r1', first));

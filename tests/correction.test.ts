@@ -1,4 +1,5 @@
 // SC-008 annex A3: correcting a note in one decision, and never keeping the same text twice. Invented data only.
+import { HANG_MS } from './support/hang.ts';
 import assert from 'node:assert/strict';
 import { copyFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -82,7 +83,7 @@ function halves(database: string, old: string) {
 
 for (const when of ['CORTEX_KILL_AT', 'CORTEX_KILL_AFTER']) {
   test(`C1: killed ${when === 'CORTEX_KILL_AT' ? 'before' : 'after'} any step, the database holds both halves or neither`,
-    {timeout: 600_000}, async t => {
+    {timeout: HANG_MS}, async t => {
       const cut = async (n: number) => {
         const {f, old, receipt} = corrected(t);
         const steps = join(f.dir, 'steps');
@@ -330,7 +331,7 @@ test('C6: a database and a proposal store made before this change open, keep the
   assert.deepEqual(live(f), [NEW, 'una nota pendiente'].sort());
 });
 
-test('C6: the migration of the proposal store, killed at each step, is finished by the next command', {timeout: 600_000}, async t => {
+test('C6: the migration of the proposal store, killed at each step, is finished by the next command', {timeout: HANG_MS}, async t => {
   for (let n = 1; ; n++) {
     const f = proposalsFixture(t);
     const waiting = f.propose('observe', observeInput());
@@ -372,7 +373,7 @@ function served(database: string, old: string) {
 
 for (const when of ['CORTEX_KILL_AT', 'CORTEX_KILL_AFTER']) {
   test(`C1: killed ${when === 'CORTEX_KILL_AT' ? 'before' : 'after'} any step, a reader is served exactly one of the two, ` +
-    'also after a no', {timeout: 600_000}, async t => {
+    'also after a no', {timeout: HANG_MS}, async t => {
     let next = 1, ended = false;
     await Promise.all(Array.from({length: 4}, async () => {
       while (!ended) {
@@ -433,7 +434,7 @@ async function killedYes(t: TestContext, when: string, make: () => ReturnType<ty
 for (const when of ['CORTEX_KILL_AT', 'CORTEX_KILL_AFTER']) {
   const side = when === 'CORTEX_KILL_AT' ? 'before' : 'after';
   test(`C1: a yes killed ${side} any step, whose proposal then expires, leaves the old note in force`,
-    {timeout: 600_000}, async t => {
+    {timeout: HANG_MS}, async t => {
     let expired = 0;
     await killedYes(t, when, () => corrected(t), ({f, old, receipt}, n) => {
       // Past the commit the correction is done: there is nothing left to expire.
@@ -446,7 +447,7 @@ for (const when of ['CORTEX_KILL_AT', 'CORTEX_KILL_AFTER']) {
   });
 
   test(`C1: a yes that comes after the proposal expired, killed ${side} any step, leaves the old note in force`,
-    {timeout: 600_000}, async t => {
+    {timeout: HANG_MS}, async t => {
     // Proposed eight days ago: the command finds it expired and is the one that records it.
     const late = () => {
       const f = proposalsFixture(t);

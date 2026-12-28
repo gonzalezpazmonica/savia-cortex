@@ -9,6 +9,8 @@ import { Store, type StoreOptions } from '../src/store.ts';
 const scope = {principal: 'offline-fixture', namespace: 'synthetic'};
 const query = {query: 'readiness', limit: 5};
 const work = mkdtempSync(join(tmpdir(), 'cortex-offline-'));
+// scripts/test_offline.sh runs this file on its own: the state stays in the directory it removes.
+process.env.CORTEX_STATE_DIR = join(work, 'state');
 
 function useStore<T>(path: string, run: (store: Store) => T, options: StoreOptions = {}): T {
   const store = new Store(join(work, path), false, undefined, undefined, options);

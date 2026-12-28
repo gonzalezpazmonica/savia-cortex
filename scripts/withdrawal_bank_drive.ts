@@ -2,6 +2,7 @@
 // and every output it gave. It decides nothing about what is retired: that is check.ts. Cortex is
 // used through its command line, its MCP server and, for what has neither (claims, withdrawal by
 // source or group, interrupted withdrawal), the interface of its stores.
+import { HANG_MS } from '../tests/support/hang.ts';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -19,7 +20,7 @@ const SCOPE = {principal: 'banco', namespace: 'banco'};
 const WHEN = '2026-12-24T00:00:00Z';
 const TOKEN = /zz[0-9a-f]{8}qq/g;
 const BAD_LINE = 'no es json\n';
-const CLI_TIMEOUT_MS = 120_000;
+const CLI_TIMEOUT_MS = HANG_MS;
 
 type Dict = Record<string, any>;
 type Instance = {

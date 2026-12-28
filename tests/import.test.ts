@@ -1,5 +1,6 @@
 // `cortex import <folder>`: a folder of Markdown notes, previewed and saved only after an explicit yes
 // (docs/specs/SC-010-A1-folder-import.md). Invented notes, offline.
+import { HANG_MS } from './support/hang.ts';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -27,7 +28,7 @@ function setup(t: TestContext, files: Record<string, string | Buffer>) {
   for (const [name, content] of Object.entries(files)) write(name, content);
   const run = (...flags: string[]) => {
     const done = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', '--experimental-strip-types',
-      CLI, 'import', folder, ws.scope, ws.database, ...flags], {encoding: 'utf8', input: '', timeout: 120_000});
+      CLI, 'import', folder, ws.scope, ws.database, ...flags], {encoding: 'utf8', input: '', timeout: HANG_MS});
     assert.ifError(done.error);
     return {status: done.status, stdout: done.stdout, stderr: done.stderr};
   };

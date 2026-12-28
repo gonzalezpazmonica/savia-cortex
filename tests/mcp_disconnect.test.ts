@@ -1,3 +1,4 @@
+import { HANG_MS, measured } from './support/hang.ts';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
@@ -67,14 +68,13 @@ async function disconnectDuringCalls(t: {after: (fn: () => void) => void}, how: 
   if (how !== 'stdin-eof') child.stdout.destroy();
 
   const deadline = new Promise<never>((_, reject) => {
-    const timer = setTimeout(() => reject(new Error(`server still running ${DISCONNECT_DEADLINE_MS} ms after ${how}`)),
-      DISCONNECT_DEADLINE_MS);
+    const timer = setTimeout(() => reject(new Error(`server still running after ${how}`)), HANG_MS);
     exited.finally(() => clearTimeout(timer));
   });
   const [code, signal] = await Promise.race([exited, deadline]);
   const elapsed = performance.now() - disconnectedAt;
 
-  assert.ok(elapsed <= DISCONNECT_DEADLINE_MS, `exit took ${elapsed.toFixed(0)} ms`);
+  measured(t, elapsed, DISCONNECT_DEADLINE_MS, `exit after ${how}`);
   assert.equal(signal, null);
   assert.equal(code, 0, `clean exit expected after ${how}; stderr:\n${stderr}`);
   assert.doesNotMatch(stderr, /^\s+at /m, 'diagnostics must not leak stack traces');
@@ -86,6 +86,6 @@ async function disconnectDuringCalls(t: {after: (fn: () => void) => void}, how: 
 }
 
 for (const how of ['stdin-eof', 'client-crash', 'stdout-closed'] as const) {
-  test(`MCP server closes the store and exits within the deadline after ${how} during calls`, {timeout: 15_000},
+  test(`MCP server closes the store and exits within the deadline after ${how} during calls`, {timeout: HANG_MS},
     t => disconnectDuringCalls(t, how));
 }
