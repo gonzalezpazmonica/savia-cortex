@@ -43,8 +43,9 @@ test('the Claude Code run can be repeated from the text: server config, prompts 
   // `cortex_find` (SC-009, provisional) and `cortex_history` were published after the recorded run: the draft has to
   // say so instead of listing calls that were never made.
   assert.deepEqual([...new Set(calls.map(m => m[1]))].sort(),
-    TOOLS.map(t => t.name).filter(name => !['cortex_find', 'cortex_history'].includes(name)).sort());
+    TOOLS.map(t => t.name).filter(name => !['cortex_find', 'cortex_history', 'cortex_context', 'cortex_explain'].includes(name)).sort());
   assert.match(draft, /`cortex_find` and `cortex_history` were published after this run[^.]*not covered/);
+  assert.match(draft, /`cortex_context` and `cortex_explain` were published after this run[^.]*not covered/);
   // Data the calls refer to: every synthetic record is created by a listed command.
   const setup = blocks('sh').join('\n');
   for (const marker of ['WITHDRAWN-MARKER-7731', 'FOREIGN-MARKER-5512']) assert.ok(setup.includes(marker), marker);

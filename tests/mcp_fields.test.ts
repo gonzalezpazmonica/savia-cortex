@@ -466,7 +466,7 @@ test('C4: cortex_history takes one id and nothing else, and refuses an expired i
 
 test('C5: only the tools that change move their version', () => {
   assert.deepEqual(TOOL_VERSIONS, {
-    cortex_status: '2', cortex_search: '3', cortex_find: '3', cortex_get: '3', cortex_history: '2',
+    cortex_status: '2', cortex_search: '3', cortex_find: '3', cortex_get: '4', cortex_history: '2', cortex_context: '2', cortex_explain: '2',
     cortex_propose_observe: '3', cortex_propose_correct: '3', cortex_propose_revoke: '2', cortex_proposal_status: '1',
   });
 });
@@ -481,7 +481,9 @@ test('C5: the descriptions grow at most 25 %, the new tool included', {timeout: 
   const f = fixture(t);
   for (const [mode, flags] of [['read', []], ['proposals', ['--proposals', f.proposals]], ['form', ['--proposals', f.proposals, '--form']]] as const) {
     const {tools} = await connect(t, f, {flags: [...flags]});
-    const now = [size(tools.map(tool => tool.description)), size(all(tools))];
+    // cortex_context and cortex_explain are a later change, bounded in tests/mcp_brain.test.ts.
+    const measured = tools.filter(tool => !['cortex_context', 'cortex_explain'].includes(tool.name));
+    const now = [size(measured.map(tool => tool.description)), size(all(measured))];
     t.diagnostic(`${mode}: ${now} (was ${BEFORE[mode]})`);
     for (const [index, value] of now.entries()) assert.ok(value <= BEFORE[mode][index]! * 1.25, `${mode}: ${value}`);
   }

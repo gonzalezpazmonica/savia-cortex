@@ -11,7 +11,7 @@ import { TOOLS } from '../src/mcp_schema.ts';
 const BEFORE: Record<string, string> = {
   cortex_status: 'ea9bd5e9c199089669b9cba12e82119c486f1114338f6a6aeb73994790aa4877',
   cortex_search: '6484e414218076a738d8000864727c1d52407478f33a8e7bdb449783ef687ac8',
-  cortex_get: '3d1eca12d6c528cf00812b3d4e761641347f7622d54dc76b337dd9b1e3b993e0',
+  cortex_get: 'd41e8781c9184d5691e1f51edde48b97eb6cbabbc379806dbfe261b517314b74',
 };
 
 // The descriptions of cortex_search (2026-12-24) and of cortex_get (2026-12-25, SC-009-A1) changed. Their
@@ -23,7 +23,7 @@ const EARLIER_DESCRIPTION: Record<string, string> = {
 };
 
 test('R-9: the three earlier tools are published as recorded, beside cortex_find and cortex_history', () => {
-  const later = ['cortex_find', 'cortex_history'];
+  const later = ['cortex_find', 'cortex_history', 'cortex_context', 'cortex_explain'];
   assert.deepEqual(TOOLS.map(tool => tool.name).sort(), [...Object.keys(BEFORE), ...later].sort());
   for (const tool of TOOLS.filter(value => !later.includes(value.name))) {
     assert.equal(createHash('sha256').update(JSON.stringify(

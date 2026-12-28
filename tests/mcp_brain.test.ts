@@ -123,7 +123,7 @@ test('C1: the two tools are read only, closed and carry the envelope', {timeout:
 test('C1: cortex_context gives the same data as the terminal for the same input', {timeout: 120_000}, async t => {
   const {w, first} = scene(t);
   const s = await connect(t, w);
-  const intent = 'speed up the lantern pipeline with the shared cache';
+  const intent = 'speed up the lantern pipeline with the shared cache, warm-up and runner';
   const inputs: Json[] = [{intent}, {intent, layer: 'card'}, {intent, project: 'demo'}, {intent, kinds: ['finding'], max_bytes: 4096},
     {intent: 'the of and'}, {layer: 'source', record_id: first, version: 1}, {layer: 'source', record_id: first, version: 2},
     {layer: 'source', record_id: 'absent', version: 1}];
@@ -182,7 +182,7 @@ test('C2: cortex_get tells a note whose condition fell from a withdrawn one', {t
   assert.equal((await s.call('cortex_get', {record_id: first})).status, 'current');
   const description = s.tool('cortex_get').description;
   assert.match(description, /condition_not_met/);
-  assert.match(description, /do not (?:give|present) it as current/i);
+  assert.match(description, /condition_not_met: not current/);
 });
 
 test('C2: a note withdrawn after it was kept waiting loses its text', {timeout: 60_000}, async t => {
