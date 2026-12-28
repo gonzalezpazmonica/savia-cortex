@@ -255,8 +255,8 @@ type Plan = {
   adds: Add[]; retires: Retire[]; fresh: string[]; changed: string[]; same: string[]; gone: string[];
   split: Array<[string, number]>; withdrawn: string[]; skipped: Skipped[]; secrets: Array<Secret & {file: string}>;
   // Files left as they are because a chunk the person withdrew cannot be found in them any more, and files that
-  // are gone with such a chunk while others enter.
-  held: string[]; lost: string[];
+  // are gone with such a chunk while others enter, and files that are there while such a chunk is nowhere.
+  held: string[]; lost: string[]; altered: string[];
   moves: Move[]; repeated: string[]; headers: number; records: number; bytes: number;
   // Files whose text differs from their record only in spaces or capitals, and new chunks of renamed files.
   rewritten: string[]; extra: Map<string, number>;
@@ -307,7 +307,7 @@ function makePlan(folder: string, name: string, scope: Scope, database: string, 
     const known = new Set(before.map(record => record.source_ref));
     const plan: Plan = {adds: [], retires: [], fresh: [], changed: [], same: [], gone: [], split: [], withdrawn: [],
       skipped, secrets: [], moves: [], repeated: [], headers: 0, records: 0, bytes: 0, rewritten: [], extra: new Map(),
-      held: [], lost: []};
+      held: [], lost: [], altered: []};
     const read = new Set<string>();
     const chunks: Array<{note: Note; source_ref: string; chunk: Chunk; done?: boolean}> = [];
     for (const note of notes) {
@@ -415,10 +415,12 @@ function makePlan(folder: string, name: string, scope: Scope, database: string, 
     for (const record of before) if (holding.has(refFile(record.source_ref))) kept.add(record.id);
     // Nor is an old copy of another file whose replacement is held.
     for (const [item, records] of earlier) if (holding.has(item.note.file)) records.forEach(keep);
-    // A file that is gone may be one that has new text under another name: that can only be said.
+    // What the person withdrew and is nowhere as it was may be inside what enters: a file renamed and retitled, a
+    // section moved, another file under the old name. That can only be said.
     if (plan.adds.length > 0) {
-      plan.lost = [...new Set([...byPerson].filter(([id, file]) => !read.has(prefix + file) && !recognised.has(id))
-        .map(([, file]) => file))].sort();
+      const nowhere = [...new Set([...byPerson].filter(([id]) => !recognised.has(id)).map(([, file]) => file))].sort();
+      plan.lost = nowhere.filter(file => !read.has(prefix + file));
+      plan.altered = nowhere.filter(file => read.has(prefix + file));
     }
     // A record with the old header of a chunk that is being written: it is replaced, not lost.
     const written = new Map(plan.adds.map(add => [add.text, add.source_ref.slice(prefix.length)]));
@@ -500,6 +502,10 @@ function report(plan: Plan, folder: string, name: string, all: boolean): string 
   if (plan.lost.length > 0) {
     out.push(`AVISO: retiraste apartados de ficheros que ya no están: ${shown(plan.lost.join(', '))}. Si siguen en ` +
       'las notas que entran con otro título u otro corte, se guardarían otra vez: compruébalo antes del sí.');
+  }
+  if (plan.altered.length > 0) {
+    out.push(`AVISO: retiraste apartados que ya no están como estaban en: ${shown(plan.altered.join(', '))}. Si su ` +
+      'texto está en algo de lo que entra, se guardaría otra vez: compruébalo antes del sí.');
   }
   out.push(`Importar ${shown(folder)} (nombre: ${shown(name)})`);
   const list = (title: string, items: string[]) => {
