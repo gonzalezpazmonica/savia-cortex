@@ -621,3 +621,6 @@ test('a retirement keyed import-limpieza-1 is the person\'s', t => withdrawnUnde
 test('a retirement keyed importante-1 is the person\'s', t => withdrawnUnder(t, () => 'importante-1'));
 
 test('a retirement keyed import:x is the person\'s', t => withdrawnUnder(t, () => 'import:x'));
+
+test('a key shaped like the command\'s that names another record is the person\'s', t =>
+  withdrawnUnder(t, (_own, other) => `import:0123456789abcdef:${other}`));
