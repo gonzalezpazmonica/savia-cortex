@@ -53,13 +53,26 @@ function wellFormed(dir: string) {
   return manifest;
 }
 
+// A workspace whose database holds 5000 notes, saved once for all the tests that need so many.
+let full: {database: Buffer; ledger: Buffer} | undefined;
+function crowded(t: TestContext): Workspace {
+  const w = workspace(t);
+  if (full === undefined) {
+    const store = w.open();
+    fill(store, 5000);
+    store.close();
+    full = {database: readFileSync(w.db), ledger: readFileSync(w.db + '.withdrawn')};
+  } else {
+    writeFileSync(w.db, full.database, {mode: 0o600});
+    writeFileSync(w.db + '.withdrawn', full.ledger, {mode: 0o600});
+  }
+  return w;
+}
+
 // C1
 
 test('C1: a namespace of 5000 notes, which export refuses, is copied whole by export-set', t => {
-  const w = workspace(t);
-  const store = w.open();
-  fill(store, 5000);
-  store.close();
+  const w = crowded(t);
   assert.equal(JSON.parse(cli(w, ['export', w.scope, w.db], {}).stderr).error, 'LIMIT_EXCEEDED');
   const set = join(w.dir, 'set');
   const reply = ok(w, 'export-set', {directory: set});
@@ -276,6 +289,35 @@ test('C3: a process that saves pairs without rest never fails, and no copy holds
   assert.ok(Number(out.trim().split('\n').at(-1)) > 0 && counts[0] > 0, out);
 });
 
+test('C3: the copy waits for its turn longer than a save does', async t => {
+  const w = workspace(t);
+  saved(w.open(), 'a', 'una nota inventada');
+  // A store that gives up at once, and another process that holds the write lock for a second.
+  const {Store: Opened} = await import('../src/store.ts');
+  const store = new Opened(w.db, false, undefined, 20);
+  t.after(() => store.close());
+  const child = spawn(process.execPath, [...NODE, '--input-type=module', '-e', `
+    import { DatabaseSync } from 'node:sqlite';
+    const db = new DatabaseSync(${JSON.stringify(w.db)});
+    db.exec('BEGIN IMMEDIATE');
+    console.log('held');
+    setTimeout(() => db.exec('COMMIT'), 1000);
+  `], {stdio: ['ignore', 'pipe', 'inherit']});
+  const ended = new Promise(done => child.once('exit', done));
+  await new Promise(done => child.stdout.once('data', done));
+  refused(() => saved(store, 'b', 'otra nota inventada'), 'UNAVAILABLE', /^DATABASE_BUSY: /);
+  exported(store, join(w.dir, 'set'));
+  assert.equal(checkSet(scope, {directory: join(w.dir, 'set')}).complete, true);
+  await ended;
+  // It leaves the connection as it was.
+  const db = new DatabaseSync(w.db);
+  t.after(() => db.close());
+  db.exec('BEGIN IMMEDIATE');
+  const from = performance.now();
+  refused(() => saved(store, 'c', 'otra nota inventada más'), 'UNAVAILABLE', /^DATABASE_BUSY: /);
+  assert.ok(performance.now() - from < 5000);
+});
+
 test('C3: the snapshot is of its owner only, holds nothing withdrawn, and is gone at the end and on failure', t => {
   const w = workspace(t);
   const seen: string[] = [];
@@ -361,7 +403,9 @@ test('C4: whichever part is missing, cut, changed or of another set, the set is 
     damaged('cut', dir => writeFileSync(file(dir), bytes.subarray(0, bytes.length - 7)), named('SET_PART_ALTERED'));
     damaged('empty', dir => writeFileSync(file(dir), ''), named('SET_PART_ALTERED'));
     for (const at of [0, bytes.length >> 1, bytes.length - 1]) {
-      damaged(`byte ${at}`, dir => { const copy = Buffer.from(bytes); copy[at] ^= 1; writeFileSync(file(dir), copy); }, named('SET_PART_ALTERED'));
+      damaged(`byte ${at}`, dir => { const copy = Buffer.from(bytes); copy[at] ^= 1; writeFileSync(file(dir), copy); },
+        // A changed byte of its own number, or of that of the copy, makes it look like another part.
+        named('SET_PART_(ALTERED|REPEATED|OF_ANOTHER_SET)'));
     }
     damaged('of another set', dir => copyFileSync(file(other), file(dir)), named('SET_PART_OF_ANOTHER_SET'));
     damaged('repeated', dir => copyFileSync(file(set, index % parts + 1), file(dir)), named('SET_PART_REPEATED'));
@@ -552,21 +596,21 @@ test('C6: restore refuses a part and a manifest, and writes nothing', t => {
   const {w, set} = twoSets(t);
   const target = join(w.dir, 'target.sqlite');
   writeFileSync(target + '.withdrawn', '');
-  for (const name of readdirSync(set)) {
-    const run = cli(w, ['restore', w.scope, target], JSON.parse(readFileSync(join(set, name), 'utf8')),
-      {CORTEX_WITHDRAWAL_WATERMARK: `0:${sha('')}`});
+  const env = {CORTEX_WITHDRAWAL_WATERMARK: `0:${sha('')}`};
+  const given = (name: string) => JSON.parse(readFileSync(join(set, name), 'utf8'));
+  for (const name of ['manifest.json', partFile(1)]) {
+    const run = cli(w, ['restore', w.scope, target], given(name), env);
     assert.deepEqual([run.status, JSON.parse(run.stderr).error], [1, 'INVALID_BUNDLE'], name);
   }
+  const store = w.open(target);
+  for (const name of readdirSync(set)) refused(() => store.execute(scope, 'restore', given(name)), 'INVALID_BUNDLE');
   const db = new DatabaseSync(target, {readOnly: true});
   t.after(() => db.close());
   assert.equal(db.prepare('SELECT count(*) AS n FROM records').get()!.n, 0);
 });
 
 test('C6: the notice that the copy no longer fits, and the refusal of export, name export-set', t => {
-  const w = workspace(t);
-  const store = w.open();
-  fill(store, 4097);
-  store.close();
+  const w = crowded(t);
   const saving = cli(w, ['observe', w.scope, w.db], observation('one-more', 'una nota inventada'));
   const warning = JSON.parse(saving.stderr);
   assert.equal(warning.warning, 'BACKUP_OVER_LIMIT');
