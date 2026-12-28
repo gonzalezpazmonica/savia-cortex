@@ -452,6 +452,16 @@ test('C5: a no beside an older database names the note in force and its old vers
     [[[ids[2]], 'expected_version 1'], [[ids[0], ids[1]], 'expected_version 2']]);
 });
 
+test('C5: a no names only the old version that was withdrawn, not the history that is still given', t => {
+  const {f, ids} = chain(t);
+  const other = f.propose('observe', observeInput('o', 'otra cosa'));
+  copyFileSync(f.database, join(f.dir, 'kept-copy'));
+  f.main(store => store.execute(scope, 'revoke', revoke(ids[0], 2)));
+  copyFileSync(join(f.dir, 'kept-copy'), f.database);
+  assert.deepEqual(reply(f.cli('reject', [other.proposal_id, '--json'])).withdrawn_by_ledger, [ids[0]]);
+  assert.deepEqual(texts(f, ids[2]), [null, SECOND, THIRD]);
+});
+
 test('C5: a batch cut at any step gives the same guarantee, and sending it again finishes it', {timeout: 600_000}, async t => {
   await cuts(() => {
     const f = proposalsFixture(t);
