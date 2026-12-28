@@ -676,3 +676,39 @@ test('C5: a note with the old header of a file that cannot be read is not replac
   assert.equal(ws.records().find(record => record.id === id)?.source_ref, 'md:notas/a.md');
   assert.equal(ws.status(rests).conclusion, 'Hay llave');
 });
+
+test('C4: a copy named before the file it copies is a repetition, not a move', t => {
+  const ws = setup(t, {'a.md': riego(180)});
+  ws.save();
+  ws.write('a.md', spacedRiego(180));
+  ws.write('0.md', spacedRiego(180));
+  const plan = ws.preview();
+  assert.match(plan, NOTHING);
+  assert.match(plan, /Repetidos: 1\b/);
+  assert.doesNotMatch(plan, /Cambian de sitio/);
+});
+
+test('C4: a copy with another ending is linked only to the notes that say what it repeats', t => {
+  const ws = setup(t, {'a.md': riego(180)});
+  ws.save();
+  const second = ws.note('parte 2 de 2').id;
+  const first = ws.note('parte 1 de 2').id;
+  ws.write('a.md', spacedRiego(180));
+  ws.write('b.md', spacedRiego(180).replace('lunes.\n\n## Poda', 'jueves.\n\n## Poda'));
+  assert.match(ws.preview(), /Trozos a guardar: 1\. Trozos a retirar: 0\./);
+  ws.save();
+  const linked = ids(ws.source('b.md').notes);
+  assert.ok(linked.includes(first));
+  assert.ok(!linked.includes(second));
+  ws.remove('a.md');
+  assert.match(ws.preview(), /Trozos a guardar: 0\. Trozos a retirar: 1\./);
+});
+
+test('C2: a note that says under one heading less than is there is not kept for what it says under another', t => {
+  const ws = setup(t, {'a.md': '# H\n\n## A\n\nalfa beta.\n\n## B\n\ngamma delta.\n'});
+  for (const [key, text] of [['uno', '# H\n\n## A\n\nalfa beta.\n\n## B\n\ngamma'], ['dos', '# H › B\n\ngamma delta.']]) {
+    ws.inStore(store => store.execute(scope, 'observe', {source_ref: 'md:notas/a.md',
+      observed_at: '2026-12-25T00:00:00Z', text, idempotency_key: key}));
+  }
+  assert.match(ws.preview(), /Trozos a guardar: 1\./);
+});
