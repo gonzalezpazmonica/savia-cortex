@@ -12,7 +12,7 @@ What decides which notes may leave this machine for a language model, what the p
 - **`orden` counts as leaving the machine.** Cortex cannot know where the program sends what it is given.
 - `local` means an address of this machine. What the program listening there does with the text cannot be seen.
 - A note withdrawn once its delivery has been handed to the sender has left.
-- **One yes is good for more than one delivery**: while nothing of the notice changes, `deliver` sends it again each time it is asked with that fingerprint. Only the caps limit it. The piece that asks for the yes has to call it once per yes.
+- A yes is used up by the receipts. Whoever deletes or cuts that file can bring an old one back to life.
 - The receipts are a file of their owner. Whoever can write or delete it changes what the month adds up to.
 
 ## Configuration
@@ -63,7 +63,7 @@ cortex salida recibos [--json]
 
 The notice says the destination (the program with its arguments, or the address), the provider, the model, the projects, how many notes, how many calls, an estimate of tokens for all of them (bytes divided by three; not a count) and gives every note whole, with its identifier and project for the person. `--without` takes a note out; a name that is not in the list is `EGRESS_UNKNOWN_NOTE`.
 
-A yes is the `fingerprint` of one notice: a hash of the configuration, the identity, the notes listed and the number of calls. `deliver` makes the notice again just before the handover, in one reading of the database that lasts until the sender has been called: a withdrawal or any other write waits for it (and fails as `DATABASE_BUSY` if it takes more than 10 s), so none can be committed between the look and the handover. The configuration and the identity are read again after the notes. If a note, the destination, the model, a cap or anything else of it changed, it fails with `EGRESS_NOTICE_CHANGED`: nothing leaves and a new notice is needed. Without a yes there is no package. `cortex salida` asks for none and sends nothing.
+A yes is the `fingerprint` of one notice: a hash of the configuration, the identity, the notes listed, the number of calls and how many deliveries the receipts already hold. **It is good once**: a delivery writes its line, and from then on the same yes is `EGRESS_NOTICE_CHANGED`. With a plan of several calls it is good for each of them once and in order (`done`), with no other delivery in between. Receipts that cannot be read give no notice (`EGRESS_RECEIPTS_UNREADABLE`). `deliver` makes the notice again just before the handover, in one reading of the database that lasts until the sender has been called: a withdrawal or any other write waits for it (and fails as `DATABASE_BUSY` if it takes more than 10 s), so none can be committed between the look and the handover. That holds because of how Cortex keeps its database; one that was put in WAL mode, where a reader holds back no writer, gives no notice and lets nothing leave (`UNAVAILABLE`, `DATABASE_IN_WAL`). The configuration and the identity are read again after the notes. If a note, the destination, the model, a cap or anything else of it changed, it fails with `EGRESS_NOTICE_CHANGED`: nothing leaves and a new notice is needed. Without a yes there is no package. `cortex salida` asks for none and sends nothing.
 
 ## Package
 
@@ -87,7 +87,7 @@ A pass of several calls gives `plan: {calls, overhead_bytes}` to the notice and 
 
 | Line | Fields |
 |---|---|
-| `going`, on disk before the handover | `id`, `at`, `purpose` (`notes` or `exam`), `provider`, `destination` (the program without its arguments, or the address), `model`, `record_ids`, `calls`, `estimated_tokens` |
+| `going`, on disk before the handover | `id`, `at`, `purpose` (`notes` or `exam`), `provider`, `destination` (the program without its arguments, or the address), `model`, `record_ids`, `calls`, `estimated_tokens`, `call` (which one of its plan, from 0; only of notes) |
 | `ended` | `id`, `at`, `outcome`, `usage` (declared, or `UNKNOWN`), `calls` if fewer were made |
 
 A cut in between leaves the first, read as outcome `unknown`. No line holds a text, a hash of one, the fingerprint or an argument.

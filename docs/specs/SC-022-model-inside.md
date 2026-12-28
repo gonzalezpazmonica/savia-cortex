@@ -8,6 +8,7 @@
 - The provider is a program that the person already has with its session started (`orden`), or a server of this machine (`local`). This replaces the provider with an access key of SC-018, and its two fields for naming the key. Cortex handles no credential.
 - Caps count calls and size, per pass and per month.
 - `cortex modelo examinar` examines the model with invented pairs after a yes; `cortex modelo ver` says what it may propose. Nothing proposes yet.
+- A yes is good once, to the exam or to a delivery (SC-018 accepted it again). A database in WAL mode lets no note leave.
 - A process started by the model during a call cannot use any Cortex command or its MCP server.
 
 ## Why
@@ -25,4 +26,4 @@ Many people have a subscription and a command-line program, not an API key, and 
 
 ## Not decided here
 
-Which notes are compared, where the proposals are shown and how the yes for real notes is asked. The way out still accepts the same yes more than once (SC-018): whoever asks for it must use it once.
+Which notes are compared, where the proposals are shown and how the yes for real notes is asked.

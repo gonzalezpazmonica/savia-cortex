@@ -52,18 +52,25 @@ function allowance(where: Where): {config: ModelConfig; scope: Scope} {
   return {config: loadModelConfig(where.configPath), scope: identity.scope};
 }
 
-function fingerprintOf({config, scope}: {config: ModelConfig; scope: Scope}, notes: NoticeNote[], plan: Plan): string {
+// `before`: how many deliveries had been written when the yes was asked for. It is what makes a yes good once: each
+// delivery writes its line, and the next notice is another one.
+function fingerprintOf({config, scope}: {config: ModelConfig; scope: Scope}, notes: NoticeNote[], plan: Plan,
+    before: number): string {
   const {path: _, ...allowed} = config;
-  return sha([allowed, scope.principal, scope.namespace, notes, plan.calls, plan.overhead_bytes]);
+  return sha([allowed, scope.principal, scope.namespace, notes, plan.calls, plan.overhead_bytes, before]);
 }
+
+const written = (config: ModelConfig) => config.provider === 'none' ? [] : readReceipts(config.path);
 
 type Made = {config: ModelConfig; notice: Notice};
 
 // The notice of what there is now, given to `use` while no write can change the notes it lists (`Store.outgoing`).
-function withNotice<T>(where: Where, use: (made: Made) => T): T {
+// `done`: the calls of the plan that are already written.
+function withNotice<T>(where: Where, use: (made: Made) => T, done = 0): T {
   const allowed = allowance(where);
   const {config, scope} = allowed;
   const plan = planOf(where);
+  const before = written(config).length - done;
   const made = (all: NoticeNote[]): Made => {
     // A name that is in no list is a mistake, and the note meant would go out.
     if (where.without.some(id => !all.some(note => note.record_id === id))) {
@@ -73,7 +80,7 @@ function withNotice<T>(where: Where, use: (made: Made) => T): T {
     const notes = all.filter(note => !out.has(note.record_id));
     return {config, notice: {provider: config.provider, destination: destinationOf(config), args: config.args,
       model: config.model, projects: config.allowed_projects, notes, calls: notes.length === 0 ? 0 : plan.calls,
-      estimated_tokens: plan.calls * estimate(packageOf(notes), plan), fingerprint: fingerprintOf(allowed, notes, plan)}};
+      estimated_tokens: plan.calls * estimate(packageOf(notes), plan), fingerprint: fingerprintOf(allowed, notes, plan, before)}};
   };
   if (config.provider === 'none' || config.allowed_projects.length === 0) return use(made([]));
   const store = new Store(where.database, true);
@@ -95,7 +102,9 @@ const changed = () => new CortexError('EGRESS_NOTICE_CHANGED', 'the yes was not 
 // No line holds a text, a hash of one or an argument of the program.
 
 type Going = {event: 'going'; id: string; at: string; purpose: 'notes' | 'exam'; provider: string; destination: string;
-  model: string; record_ids: string[]; calls: number; estimated_tokens: number};
+  model: string; record_ids: string[]; calls: number; estimated_tokens: number;
+  // Which call of its plan this is, from 0. Only of notes.
+  call?: number};
 // `calls`: how many were made, when fewer than were to be.
 type Ended = {event: 'ended'; id: string; at: string; outcome: Outcome; usage: Usage | 'UNKNOWN'; calls?: number};
 export type Receipt = Omit<Going, 'event'> & {ended_at: string | null; outcome: Outcome; usage: Usage | 'UNKNOWN'};
@@ -204,7 +213,7 @@ function checkCaps(config: ModelConfig, path: string, pass: Amount, left: Amount
 }
 
 export type Done = {receipt_id: string; outcome: Outcome; usage: Usage | 'UNKNOWN'; reply?: unknown; receipt_incomplete?: true};
-type Leaving = Pick<Going, 'purpose' | 'record_ids' | 'calls' | 'estimated_tokens'>;
+type Leaving = Pick<Going, 'purpose' | 'record_ids' | 'calls' | 'estimated_tokens' | 'call'>;
 
 function configured(configPath: string | undefined): ModelConfig & {path: string} {
   const config = loadModelConfig(configPath);
@@ -270,6 +279,10 @@ export async function deliver(request: Where & {yes: string; done?: number; now?
     return await handOver(path, now, go => withNotice(request, ({config: allowed, notice}) => {
       if (notice.fingerprint !== request.yes) throw changed();
       if (notice.notes.length === 0) throw new CortexError('EGRESS_NOTHING_TO_SEND', 'no note is left to send');
+      // The calls said to be done are the last ones written, and one after another from the first: the yes of a pass is
+      // not good for a call that other deliveries stand in for.
+      const last = done === 0 ? [] : written(allowed).slice(-done);
+      if (last.length !== done || last.some((receipt, index) => receipt.call !== index)) throw changed();
       const at = now();
       const pack = packageOf(notice.notes);
       const tokens = estimate(pack, plan);
@@ -277,10 +290,11 @@ export async function deliver(request: Where & {yes: string; done?: number; now?
         {calls: plan.calls - done, tokens: (plan.calls - done) * tokens}, at);
       // The walk takes a while, and no transaction holds these two files: they are read again after it.
       const again = allowance(request);
-      if (again.config.path !== path || fingerprintOf(again, notice.notes, plan) !== request.yes) throw changed();
-      go(allowed, at, {purpose: 'notes', record_ids: notice.notes.map(note => note.record_id), calls: 1, estimated_tokens: tokens},
-        route => send(pack, route));
-    }));
+      const before = written(again.config).length - done;
+      if (again.config.path !== path || fingerprintOf(again, notice.notes, plan, before) !== request.yes) throw changed();
+      go(allowed, at, {purpose: 'notes', record_ids: notice.notes.map(note => note.record_id), calls: 1, estimated_tokens: tokens,
+        call: done}, route => send(pack, route));
+    }, done));
   } catch (error) {
     throw error instanceof CortexError && error.code === 'EGRESS_UNKNOWN_NOTE' ? changed() : error;
   }
@@ -296,7 +310,7 @@ export type ExamNotice = {provider: Provider; destination: string; args: string[
 const examNoticeOf = (config: ModelConfig, plan: ExamPlan): ExamNotice => {
   const {path: _, ...allowed} = config;
   return {provider: config.provider, destination: destinationOf(config)!, args: config.args, model: config.model!,
-    calls: plan.calls, estimated_tokens: plan.estimated_tokens, fingerprint: sha(['exam', allowed, plan])};
+    calls: plan.calls, estimated_tokens: plan.estimated_tokens, fingerprint: sha(['exam', allowed, plan, written(config).length])};
 };
 
 // The caps are looked at here too, so that nobody says yes to what will not be done.

@@ -267,6 +267,11 @@ export class Store {
           if (withdrawn(text).length === 0) found.push({record_id: String(row.id), project, text});
         }
       }
+      // In WAL a read holds back no writer. The file has been read by now, so the mode cannot change under this one.
+      if (this.db.prepare('PRAGMA journal_mode').get()!.journal_mode === 'wal') {
+        throw new CortexError('UNAVAILABLE', 'DATABASE_IN_WAL: the database is in WAL mode, in which a note could be ' +
+          'withdrawn while it leaves. Nothing left. Put it back with PRAGMA journal_mode=DELETE');
+      }
       return use(found);
     } finally {
       this.db.exec('COMMIT');
