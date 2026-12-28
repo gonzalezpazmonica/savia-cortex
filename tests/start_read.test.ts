@@ -1,6 +1,6 @@
 // SC-010 annex A3: the `start` and `history` steps of `cortex read`, through the public door. Invented data only.
 import assert from 'node:assert/strict';
-import { copyFileSync } from 'node:fs';
+import { copyFileSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { cli, revocation, saved, scope, withdrawn, workspace, type Workspace } from './support/sc014.ts';
@@ -301,4 +301,10 @@ test('start and history share a request with other steps; a bad step names itsel
   assert.deepEqual(refusal(w, request({...good, max_bytes: 5_000_000})),
     {error: 'LIMIT_EXCEEDED', step: 0, limit: 'start_bytes', max: 4194304});
   assert.deepEqual(refusal(w, request(good, {op: 'list', limit: 5, cursor: 'x'})), {error: 'INVALID_INPUT', step: 1});
+});
+
+test('annex A2 no longer says that `cortex read` has no history: it points to annex A3', () => {
+  const annex = readFileSync(new URL('../docs/specs/SC-010-A2-batch-read.md', import.meta.url), 'utf8');
+  assert.doesNotMatch(annex, /what a correction replaced cannot be read here/);
+  assert.match(annex, /`history`.*SC-010-A3-start-read\.md/);
 });
