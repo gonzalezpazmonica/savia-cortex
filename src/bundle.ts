@@ -47,8 +47,8 @@ function exportLimit(records: number): CortexError {
   return new CortexError('LIMIT_EXCEEDED', `export refused: ${cause}. Nothing was lost or changed: every note ` +
     'is still in the database and can be read and saved as before. Do not delete the database. One bundle ' +
     'does not take more, and withdrawn notes still count. What to do: run export-set, which copies all of it in ' +
-    'parts, and check-set, which says whether that copy is whole. This version cannot restore such a copy yet, so ' +
-    'keep your last export too. For a copy that can be put back today, stop every cortex command that writes and copy the ' +
+    'parts, and check-set, which says whether that copy is whole. restore-set puts it back. ' +
+    'If export-set cannot run, stop every cortex command that writes and copy the ' +
     'database file together with <database>.withdrawn. That file copy is not a checked backup: using an old one brings ' +
     'back notes withdrawn after it was made, so withdraw them again');
 }
@@ -355,25 +355,30 @@ export function planRestore({version, records, named, departures, old}: ReturnTy
 // SC-014 on `restore`: a record that would come back with a text withdrawn under another identifier, one
 // that neither the ledger nor the manifest names, stops the restore unless the operator keeps it by name.
 // A replaced text that comes back as history is checked as one that comes back current.
-export function checkRestored(db: DatabaseSync, ledger: Ledger, namespace: string, records: RecordRow[],
-    options: {keep?: string[]; skipWithdrawalCheck?: boolean}) {
+// `look` takes them one by one and `finish` says of all of them at once.
+export type Answers = {keep?: string[]; skipWithdrawalCheck?: boolean};
+export function restoredCheck(db: DatabaseSync, ledger: Ledger, namespace: string, options: Answers) {
   const keep = new Set(options.keep);
   const stopped: string[] = [];
   let skipped = false;
-  for (const record of records) {
-    if (options.skipWithdrawalCheck) {
-      skipped ||= skippedCheck(ledger, namespace).length > 0;
-      continue;
-    }
-    const found = matching(ledger, namespace, record.text!);
-    if (found.length === 0) continue;
-    if (!keep.has(record.id)) stopped.push(record.id);
-    else recordAnswer(db, namespace, record.id, 'restore', found.map(id => [id, 'kept']));
-  }
-  if (skipped) recordAnswer(db, namespace, '', 'restore', [['', 'check_skipped']]);
-  if (stopped.length > 0) {
-    throw new WithdrawnBefore(stopped, 'records of this bundle hold a text that was withdrawn under another ' +
-      'identifier. Nothing was restored and nothing was deleted. To keep them, run restore again adding ' +
-      '--keep <record_id> for each one in record_ids');
-  }
+  return {
+    look(id: string, text: string) {
+      if (options.skipWithdrawalCheck) {
+        skipped ||= skippedCheck(ledger, namespace).length > 0;
+        return;
+      }
+      const found = matching(ledger, namespace, text);
+      if (found.length === 0) return;
+      if (!keep.has(id)) stopped.push(id);
+      else recordAnswer(db, namespace, id, 'restore', found.map(name => [name, 'kept']));
+    },
+    finish() {
+      if (skipped) recordAnswer(db, namespace, '', 'restore', [['', 'check_skipped']]);
+      if (stopped.length > 0) {
+        throw new WithdrawnBefore(stopped, 'records of this bundle hold a text that was withdrawn under another ' +
+          'identifier. Nothing was restored and nothing was deleted. To keep them, run restore again adding ' +
+          '--keep <record_id> for each one in record_ids');
+      }
+    },
+  };
 }

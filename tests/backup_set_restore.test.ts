@@ -30,8 +30,11 @@ function fill(store: Store, count: number, text = (i: number) => `nota inventada
   store.inBatch(scope, steps => { for (let i = 0; i < count; i++) steps.observe(observeFields(observation(`k${i}`, text(i)))); });
 }
 function replaced(store: Store, key: string, old: string, reason_code: 'outdated' | 'wrong', text = `texto inventado ${key}`): string {
-  return store.inBatch(scope, steps => steps.observe({...observeFields(observation(key, text)),
-    replacing: {targets: [{record_id: old, expected_version: 1}], reason_code}})).receipt.record_id;
+  return store.inBatch(scope, steps => {
+    const {receipt} = steps.observe({...observeFields(observation(key, text)), replacing: {targets: [{record_id: old, expected_version: 1}], reason_code}});
+    steps.settle();
+    return receipt.record_id;
+  });
 }
 const claimed = (store: Store, key: string, statement: string, extra: object) =>
   (store.execute(scope, 'claim_add', {statement, idempotency_key: key, ...extra}) as {claim_id: string}).claim_id;
@@ -66,9 +69,9 @@ const EMPTY = {records: 0, receipts: 0};
 
 let targets = 0;
 // A path with the ledger of the source and no database, as whoever moves to another computer has it.
-function target(w: Workspace, ledger: string | undefined = w.db + '.withdrawn'): string {
+function target(w: Workspace, ledger: string | null = w.db + '.withdrawn'): string {
   const path = join(w.dir, `target-${targets++}.sqlite`);
-  if (ledger !== undefined) copyFileSync(ledger, path + '.withdrawn');
+  if (ledger !== null) copyFileSync(ledger, path + '.withdrawn');
   return path;
 }
 // `watermark` is what the person kept: that of the copy unless another is given.
@@ -230,8 +233,7 @@ test('C1: the command asks for what restore asks, ends the pending proposals and
   assert.match(JSON.parse(run(set, {CORTEX_WITHDRAWAL_WATERMARK: ''}).stderr).detail, /^WITHDRAWAL_WATERMARK_MISSING: /);
   assert.deepEqual(count(path), EMPTY);
 
-  w.open(path + '.first').close();
-  const queue = new ProposalStore(w.proposals, {mainPath: path + '.first'});
+  const queue = new ProposalStore(w.proposals, {mainPath: path});
   const made = queue.create(scope, 'observe', proposal('p', 'una propuesta inventada'));
   queue.close();
   const done = run(set, {...env, CORTEX_PROPOSALS_DB: w.proposals});
@@ -453,7 +455,7 @@ test('C3: without the ledger, or with one older than the watermark, nothing is r
   copyFileSync(w.db + '.withdrawn', w.db + '.old');
   const {watermark} = w.open().execute(scope, 'revoke', revocation('later', ids.kept)) as {watermark: string};
   const old = manifestOf(set).watermark;
-  const none = target(w, undefined);
+  const none = target(w, null);
   stopped(w, none, () => restore(w, none, set, {}, watermark), 'UNAVAILABLE', /^WITHDRAWAL_LEDGER_MISSING: /);
   assert.equal(existsSync(none + '.withdrawn'), false);
   const stale = target(w, w.db + '.old');

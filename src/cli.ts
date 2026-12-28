@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import { warnBackup } from './backup_warning.ts';
 import { BatchError, parseBatch, runBatch } from './batch.ts';
-import { checkSet, setRequest } from './bundle_set.ts';
+import { checkSet, openSet, setRequest } from './bundle_set.ts';
 import { WithdrawnBefore } from './errors.ts';
 import { isExpired, loadIdentity } from './identity.ts';
 import { parseRead, ReadError } from './read_batch.ts';
@@ -10,7 +10,9 @@ import { runProposals } from './proposals_cli.ts';
 import { fts5Problem } from './runtime.ts';
 import { checkInput, CortexError, MAX_BUNDLE_BYTES, Store } from './store.ts';
 
-const operations = ['observe', 'search', 'find', 'revoke', 'export', 'restore', 'batch', 'status', 'export-set'] as const;
+const operations = ['observe', 'search', 'find', 'revoke', 'export', 'restore', 'batch', 'status', 'export-set', 'restore-set'] as const;
+// Both put a copy back, with the same questions and the same answers.
+const isRestore = (command: string | undefined) => command === 'restore' || command === 'restore-set';
 
 async function readInput() {
   const chunks: Buffer[] = [];
@@ -38,8 +40,8 @@ function answerFlags(command: string | undefined, flags: string[]) {
   const keep: string[] = [];
   let skip = false;
   for (let i = 0; i < flags.length; i++) {
-    if (flags[i] === '--skip-withdrawal-check' && !skip && ['observe', 'batch', 'restore'].includes(command!)) skip = true;
-    else if (flags[i] === '--keep' && command === 'restore' && flags[i + 1]) keep.push(flags[++i]);
+    if (flags[i] === '--skip-withdrawal-check' && !skip && (isRestore(command) || command === 'observe' || command === 'batch')) skip = true;
+    else if (flags[i] === '--keep' && isRestore(command) && flags[i + 1]) keep.push(flags[++i]);
     else return undefined;
   }
   return {skipWithdrawalCheck: skip, keep};
@@ -70,7 +72,7 @@ async function main() {
   const command = operation === 'read' ? 'read' : operations.find(value => value === operation);
   const answers = answerFlags(command, flags);
   if (!command || !configPath || !databasePath || !answers) {
-    const name = command === 'read' ? 'read' : '<observe|search|find|revoke|export|restore|batch|status|export-set>';
+    const name = command === 'read' ? 'read' : '<observe|search|find|revoke|export|restore|batch|status|export-set|restore-set>';
     process.stderr.write(`Usage: cortex ${name} <scope.json> <database>\n`);
     process.exitCode = 2;
     return;
@@ -90,12 +92,14 @@ async function main() {
       throw new CortexError('UNAVAILABLE', 'DATABASE_MISSING: there is no database at that path, so there is nothing to copy. Nothing was created');
     }
   }
+  // Before the database is opened: a mistyped path of the copy leaves no empty database behind.
+  if (command === 'restore-set') openSet(scope, input);
   // A runtime without FTS5 is left for the store to report.
   if (fts5Problem() === undefined && command !== 'read') checkInput(scope, command, input);
   // SC-008: a restore invalidates the pending proposals of the namespace. The proposal store is
   // only touched when the operator names it, and it is opened before the main database so that
   // a path that is the main database is refused before anything is created.
-  const proposalsPath = command === 'restore' ? process.env.CORTEX_PROPOSALS_DB : undefined;
+  const proposalsPath = isRestore(command) ? process.env.CORTEX_PROPOSALS_DB : undefined;
   // A store that does not exist has nothing to invalidate and is not created.
   if (proposalsPath) refuseMainDatabase(proposalsPath, databasePath);
   const proposals = proposalsPath && existsSync(proposalsPath) ?
@@ -103,7 +107,7 @@ async function main() {
   try {
     // status and read only read, and must not create a database that is not there.
     const store = new Store(databasePath, command === 'status' || command === 'read', undefined, undefined,
-      {exclusive: command === 'restore', restoreWaitMs: restoreWaitFromEnv(), ...answers});
+      {exclusive: isRestore(command), restoreWaitMs: restoreWaitFromEnv(), ...answers});
     try {
       let reply, done = false;
       try {

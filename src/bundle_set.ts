@@ -1,16 +1,19 @@
 // SC-013 annex A1: a copy of a namespace without a limit of notes, as a directory of numbered parts and one manifest that
-// names each by size and hash. Here are the list of what a copy carries (SECTIONS), `export-set`, which writes one, and
-// `check-set`, which says whether one is whole without opening a database. The format is docs/contracts/backup-set-v5.md.
+// names each by size and hash. Here are the list of what a copy carries (SECTIONS), `export-set`, which writes one,
+// `check-set`, which says whether one is whole without opening a database, and `restore-set`, which puts one back; its
+// transaction and its gate are in src/store.ts. The format is docs/contracts/backup-set-v5.md.
 import { createHash, randomUUID } from 'node:crypto';
 import { closeSync, constants, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { completeLedger, type Hidden, leaving, MAX_BUNDLE_BYTES, MAX_BUNDLE_RECORDS, readLeft, readText, validateNote } from './bundle.ts';
+import { type Answers, completeLedger, type Hidden, leaving, MAX_BUNDLE_BYTES, MAX_BUNDLE_RECORDS, readLeft, readText, restoredCheck, validateNote } from './bundle.ts';
 import * as claims from './claims.ts';
 import { CortexError } from './errors.ts';
+import * as fts from './fts.ts';
 import * as history from './history.ts';
-import { currentWatermark, type Ledger, ledgerPaths, WATERMARK } from './ledger.ts';
+import { currentWatermark, type Ledger, ledgerPaths, type Named, WATERMARK } from './ledger.ts';
 import { redact } from './reads.ts';
+import * as relevance from './relevance.ts';
 import { bounded, type Dict, integer, object, type RecordRow, type Scope, sha, timestamp } from './schema.ts';
 
 const FORMAT = 5;
@@ -355,14 +358,17 @@ function publish(partial: string, directory: string) {
   }
 }
 
+// How far a command has got. `taking`: some sections are in the snapshot and others are not yet; then the snapshot is taken,
+// a part is written, the copy is about to be published. `read`: a restore has read one more part.
+export type SetStep = 'taking' | 'snapshot' | 'part' | 'publish' | 'read';
+
 // What the store gives to `export-set`: its connection, its ledger and its write transaction.
 export type Exporting = {
   db: DatabaseSync; ledger: Ledger; path: string; namespace: string; hidden: Hidden;
   transaction: <T>(apply: () => T) => T;
   // Longest time that the others are kept from saving; LOCK_MS unless a test says another.
   lockMs?: number;
-  // `taking`: some sections are in the snapshot and others are not yet.
-  onStep?: (step: 'taking' | 'snapshot' | 'part' | 'publish') => void;
+  onStep?: (step: SetStep) => void;
 };
 
 // How long a copy waits to take its snapshot, and in turns of how much. A process that saves without rest lets go of the
@@ -552,8 +558,10 @@ export function readPart(directory: string, manifest: Manifest, entry: PartEntry
   return {items, last};
 }
 
-// Whether the copy in a directory is whole. It opens no database and writes nothing.
-export function checkSet(scope: Scope, input: unknown) {
+type OpenSet = {directory: string; manifest: Manifest};
+
+// The copy in a directory: its manifest, checked, and that no other part is there. The parts are still to be read.
+export function openSet(scope: Scope, input: unknown): OpenSet {
   const {directory} = setRequest(input, false);
   if ((input as Dict).namespace !== undefined && (input as Dict).namespace !== scope.namespace) throw new CortexError('UNAUTHORIZED');
   let names: string[];
@@ -573,13 +581,176 @@ export function checkSet(scope: Scope, input: unknown) {
     const number = /\d{1,9}/.exec(name);
     throw invalid('SET_PART_NOT_LISTED', `${number ? `part ${Number(number[0])}` : 'a part without a number'} has a file that the manifest does not name`);
   }
-  let section: string | undefined;
+  return {directory, manifest};
+}
+
+// The items of a section, one part in memory at a time, each from the bytes that were checked.
+function* itemsOf({directory, manifest}: OpenSet, section: string, onStep?: Exporting['onStep']): Generator<any, undefined> {
   let last: string[] | undefined;
   for (const part of manifest.parts) {
-    if (part.section !== section) last = undefined;
-    section = part.section;
-    ({last} = readPart(directory, manifest, part, last));
+    if (part.section !== section) continue;
+    const read = readPart(directory, manifest, part, last);
+    last = read.last;
+    onStep?.('read');
+    yield* read.items;
   }
+}
+
+// Whether the copy in a directory is whole. It opens no database and writes nothing.
+export function checkSet(scope: Scope, input: unknown) {
+  const set = openSet(scope, input);
+  const {manifest} = set;
+  for (const {name} of SECTIONS) for (const _ of itemsOf(set, name)) { /* reading it checks it */ }
   return {complete: true, set_id: manifest.set_id, exported_at: manifest.exported_at, parts: manifest.parts.length,
     records: manifest.sections.notes, sections: manifest.sections, history_left_out: manifest.history_left_out, watermark: manifest.watermark};
+}
+
+// What the store gives to `restore-set`, inside its transaction, over an empty target and past the gate.
+export type Restoring = {
+  db: DatabaseSync; ledger: Ledger; namespace: string;
+  // What the ledgers say of each note.
+  named: Named;
+  insert: (row: RecordRow) => void;
+  answers: Answers;
+  onStep?: (step: SetStep) => void;
+};
+
+const disagree = () => new CortexError('INVALID_BUNDLE', 'SET_SECTIONS_DISAGREE: every part is as the manifest says, but what one says of a note, ' +
+  'a claim or a withdrawal does not fit what another says. Nothing was restored. Use another copy');
+
+// What is known of the notes before the first one is written, in tables that go away with the transaction or at its end: how
+// the copy says that each left (`ways`, `replaced`), what the ledgers say (`named`), and the notes not in force (`away`),
+// `gone` those of them that are withdrawn. `old` are those that come back with their text as history.
+const WORK = {
+  ways: 'record_id TEXT NOT NULL, how TEXT NOT NULL, reason_code TEXT, via TEXT NOT NULL, at TEXT, PRIMARY KEY(record_id, how)',
+  replaced: 'record_id TEXT PRIMARY KEY, replaced_by TEXT NOT NULL, at TEXT NOT NULL',
+  named: 'id TEXT PRIMARY KEY, gone INTEGER NOT NULL',
+  away: 'id TEXT PRIMARY KEY, gone INTEGER NOT NULL',
+  old: 'id TEXT PRIMARY KEY',
+};
+const work = (name: keyof typeof WORK) => `temp.restoring_${name}`;
+
+// Puts a copy back. Every section is read once, and every part is checked before the transaction can end. What was withdrawn
+// is known before any text is written, so none of it reaches the file.
+export function restoreSet({db, ledger, namespace, named, insert, answers, onStep}: Restoring, set: OpenSet) {
+  const {manifest} = set;
+  const items = (section: string) => itemsOf(set, section, onStep);
+  const now = new Date().toISOString();
+  const holds = (sql: string, ...values: string[]) => db.prepare(`SELECT 1 WHERE EXISTS (${sql})`).get(...values) !== undefined;
+  const write = (section: string, table: string, values: (item: any) => Array<string | null>) => {
+    let add: ReturnType<DatabaseSync['prepare']> | undefined;
+    for (const item of items(section)) {
+      const row = values(item);
+      add ??= db.prepare(`INSERT INTO ${table} VALUES(${row.map(() => '?').join()})`);
+      try { add.run(...row); } catch (error) {
+        // SQLITE_CONSTRAINT: the same thing twice.
+        throw (error as {errcode?: number}).errcode! % 256 === 19 ? disagree() : error;
+      }
+    }
+  };
+  for (const [name, columns] of Object.entries(WORK)) db.exec(`CREATE TEMP TABLE restoring_${name} (${columns}) STRICT`);
+  write('replacements', work('replaced'), row => [row.record_id, row.replaced_by, row.at]);
+  write('departures', work('ways'), row => [row.record_id, row.how, row.reason_code, row.via, row.at]);
+  write('claim_refs', 'claim_refs', row => [namespace, row.claim_id, row.record_id, row.kind, row.group_id, row.derived_from]);
+  write('statement_sources', 'statement_sources', row => [namespace, row.claim_id, row.record_id]);
+  write('withdrawals', 'withdrawals', row => [namespace, row.withdrawal_id, row.reason_record_id, row.recorded_at]);
+  write('withdrawal_sources', 'withdrawal_sources', row => [namespace, row.withdrawal_id, row.record_id]);
+
+  db.exec('CREATE INDEX temp.restoring_replaced_by ON restoring_replaced(replaced_by)');
+  // Each replaced note is reached once from the end of its replacements: one that is not is in a circle.
+  const reached = db.prepare(`WITH RECURSIVE back(id) AS (
+      SELECT DISTINCT replaced_by FROM ${work('replaced')} WHERE replaced_by NOT IN (SELECT record_id FROM ${work('replaced')})
+      UNION ALL SELECT r.record_id FROM back CROSS JOIN ${work('replaced')} r ON r.replaced_by=back.id
+    ) SELECT count(*) AS n FROM back WHERE id IN (SELECT record_id FROM ${work('replaced')})`).get()!.n;
+  if (reached !== manifest.sections.replacements) throw disagree();
+
+  const name = db.prepare(`INSERT INTO ${work('named')} VALUES(?,?)`);
+  for (const id of named.withdrawn) name.run(id, 1);
+  for (const id of named.replaced.keys()) name.run(id, 0);
+  // What derives from a note that left is withdrawn, and so is what a withdrawn note replaced, at any depth.
+  db.prepare(`INSERT INTO ${work('away')}
+    WITH RECURSIVE away(id, gone) AS (
+      SELECT record_id, how='withdrawn' FROM ${work('ways')} UNION SELECT id, gone FROM ${work('named')}
+      UNION SELECT c.record_id, 1 FROM away CROSS JOIN claim_refs c ON c.namespace=? AND c.derived_from=away.id
+      UNION SELECT r.record_id, 1 FROM away CROSS JOIN ${work('replaced')} r ON away.gone=1 AND r.replaced_by=away.id
+    ) SELECT id, max(gone) FROM away GROUP BY id`).run(namespace);
+
+  // The notes, with the old text of each that has one: both sections go by the same order.
+  const check = restoredCheck(db, ledger, namespace, answers);
+  const left = db.prepare(`SELECT (SELECT gone FROM ${work('away')} WHERE id=?1) AS gone, EXISTS (SELECT 1 FROM ${work('ways')} WHERE record_id=?1) AS known`);
+  const keep = db.prepare(`INSERT INTO ${work('old')} VALUES(?)`);
+  const texts = items('history');
+  let old = texts.next();
+  let historyKept = 0;
+  relevance.rebuild(db, namespace);
+  for (const note of items('notes') as Iterable<RecordRow>) {
+    const {gone, known} = left.get(note.id) as {gone: number | null; known: number};
+    if (known !== (note.version === 2 ? 1 : 0)) throw disagree();
+    let text = note.text;
+    if (!old.done && old.value.record_id === note.id) {
+      // Only a replaced note that was not withdrawn when the copy was made has an old text.
+      if (!holds(`SELECT 1 FROM ${work('replaced')} WHERE record_id=?`, note.id) ||
+          holds(`SELECT 1 FROM ${work('ways')} WHERE record_id=? AND how='withdrawn'`, note.id)) throw disagree();
+      if (gone === 0) {
+        ({text} = old.value);
+        keep.run(note.id);
+        historyKept++;
+      }
+      old = texts.next();
+    } else if (gone !== null) text = null;
+    if (text === null) insert({...note, version: 2, text, withdrawn_at: note.withdrawn_at ?? now});
+    else {
+      check.look(note.id, text);
+      insert({...note, version: 1, text, withdrawn_at: null});
+    }
+  }
+  if (!old.done) throw disagree();
+
+  const isNote = (id: string) => `EXISTS (SELECT 1 FROM records WHERE namespace=? AND id=${id})`;
+  const missing = (from: string, id: string) => holds(`SELECT 1 FROM ${from} WHERE ${id} IS NOT NULL AND NOT ${isNote(id)}`, namespace);
+  const onlyReplaced = db.prepare(`SELECT count(*) AS n FROM ${work('ways')} w WHERE how='replaced' AND NOT EXISTS
+    (SELECT 1 FROM ${work('ways')} WHERE record_id=w.record_id AND how='withdrawn')`).get()!.n;
+  if (missing(work('ways'), 'record_id') || missing(work('replaced'), 'replaced_by') ||
+      holds(`SELECT 1 FROM ${work('replaced')} r WHERE NOT EXISTS (SELECT 1 FROM ${work('ways')} WHERE record_id=r.record_id AND how='replaced')`) ||
+      Number(onlyReplaced) - manifest.sections.history !== manifest.history_left_out ||
+      missing('claim_refs', 'record_id') || missing('claim_refs', 'derived_from') || missing('statement_sources', 'record_id') ||
+      missing('withdrawals', 'reason_record_id') || missing('withdrawal_sources', 'record_id') ||
+      holds('SELECT 1 FROM withdrawal_sources s WHERE NOT EXISTS (SELECT 1 FROM withdrawals WHERE namespace=s.namespace AND id=s.withdrawal_id)')) throw disagree();
+
+  // The database takes a history in this order only: the notes, what replaced each, its old text, and how it left.
+  db.prepare(`INSERT INTO supersessions SELECT ?, record_id, replaced_by, NULL, at FROM ${work('replaced')} ORDER BY rowid`).run(namespace);
+  db.prepare(`INSERT INTO superseded_texts SELECT r.namespace, r.id, r.text FROM ${work('old')} o CROSS JOIN records r ON r.namespace=? AND r.id=o.id`).run(namespace);
+  db.prepare(`INSERT INTO departures SELECT ?, record_id, how, reason_code, via, at FROM ${work('ways')} ORDER BY rowid`).run(namespace);
+  // What only the ledgers know, or follows from them: the reason and the date are not stated.
+  db.prepare(`INSERT INTO departures SELECT r.namespace, r.id, iif(a.gone, 'withdrawn', 'replaced'), NULL, 'unknown', NULL
+    FROM ${work('away')} a CROSS JOIN records r ON r.namespace=? AND r.id=a.id
+    WHERE NOT EXISTS (SELECT 1 FROM ${work('ways')} WHERE record_id=a.id AND how=iif(a.gone, 'withdrawn', 'replaced'))`).run(namespace);
+
+  const claim = claims.restorer(db, namespace, check.look);
+  let claimed = 0;
+  for (const {claim_id, statement, threshold} of items('claims')) {
+    if (!claim(claim_id, statement, threshold)) throw disagree();
+    claimed++;
+  }
+  for (const table of ['claim_refs', 'statement_sources']) {
+    if (holds(`SELECT 1 FROM ${table} t WHERE NOT EXISTS (SELECT 1 FROM claims WHERE namespace=t.namespace AND id=t.claim_id)`)) throw disagree();
+  }
+  // Every part has been read: only now is there something to ask the person.
+  check.finish();
+  for (const table of Object.keys(WORK)) db.exec(`DROP TABLE ${work(table as keyof typeof WORK)}`);
+  index(db, namespace);
+  return {set_id: manifest.set_id, restored: manifest.sections.notes, history: historyKept, claims: claimed};
+}
+
+// Both search indexes, from the notes as they stay. That of `find` is filled row by row: `relevance.rebuild` brings every
+// text to memory at once, so it only made the empty table, before there was any note.
+function index(db: DatabaseSync, namespace: string) {
+  fts.rebuild(db, namespace);
+  const table = relevance.indexTable(db, namespace)!;
+  const rule = claims.hiddenRow(db);
+  for (const row of db.prepare(`SELECT rowid AS key, id, source_ref, text FROM records WHERE namespace=? AND text IS NOT NULL AND NOT ${rule.sql}`)
+    .iterate(namespace, ...rule.bind(namespace))) {
+    relevance.add(db, table, row.key as number, String(row.id), String(row.source_ref), String(row.text));
+  }
+  relevance.markSynced(db, namespace);
 }

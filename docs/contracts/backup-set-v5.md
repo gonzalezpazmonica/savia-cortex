@@ -1,10 +1,11 @@
 # Backup set, format version 5
 
-**Status:** PROPOSED with [SC-013 annex A1](../specs/SC-013-A1-sections-and-claims.md). Implementation: `src/bundle_set.ts`. Written by `export-set` and checked by `check-set`. **There is no command that restores a set yet**; [what it will have to do](#for-whoever-restores-a-set) is below.
+**Status:** PROPOSED with [SC-013 annex A1](../specs/SC-013-A1-sections-and-claims.md). Implementation: `src/bundle_set.ts`. Written by `export-set`, checked by `check-set` and put back by `restore-set`. How to use them, step by step: [the guide](../guides/backup-sets.md).
 
 ```
 echo '{"directory": "/backups/cortex-2027-01-01"}' | cortex export-set <scope.json> <database>
 echo '{"directory": "/backups/cortex-2027-01-01"}' | cortex check-set <scope.json>
+echo '{"directory": "/backups/cortex-2027-01-01"}' | CORTEX_WITHDRAWAL_WATERMARK=<latest> cortex restore-set <scope.json> <new database>
 ```
 
 `export` and `restore` are as they were: one bundle of at most 4,096 records and under 8 MiB, versions 1 to 4. A part or a manifest given to `restore`, of this Cortex or of an earlier one, is `INVALID_BUNDLE`.
@@ -30,7 +31,15 @@ echo '{"directory": "/backups/cortex-2027-01-01"}' | cortex check-set <scope.jso
 
 `SET_UNREADABLE` (`UNAVAILABLE`) is a file that the system does not let read. `SET_OF_ANOTHER_NAMESPACE` (`UNAUTHORIZED`) is a set of a namespace that is not that of the scope file. Files with any other name are ignored.
 
-Whole means that every byte is the one that was written. The hashes have no key: they detect damage and mistakes, not a forgery. It does not mean that the copy is recent, nor does it look at whether the sections agree with each other.
+Whole means that every byte is the one that was written. The hashes have no key: they detect damage and mistakes, not a forgery. It does not mean that the copy is recent, nor does it look at whether the sections agree with each other: `restore-set` does.
+
+**`restore-set`** takes `directory` and answers `{"set_id", "restored", "history", "claims"}`: the notes, the old texts and the claims that came back. All or nothing, in one transaction. A target that holds anything is `TARGET_NOT_EMPTY`.
+
+- It asks for what `restore` asks: the withdrawal ledger beside the target and `CORTEX_WITHDRAWAL_WATERMARK`, with the codes of SC-007 annex A5. The ledger has to reach the watermark of the manifest too. There is no option to skip it.
+- A set that is not whole is refused with the codes above. `SET_SECTIONS_DISAGREE` (`INVALID_BUNDLE`) is one whose parts are right, but where one section speaks of a note, a claim or a withdrawal that another does not have, or says otherwise.
+- `WITHDRAWN_BEFORE` lists in `record_ids` the notes, old texts and claims that hold a text withdrawn under another identifier. The answer is that of `restore`: `--keep <id>` for each one, a claim by its `claim_id`; or `--skip-withdrawal-check`.
+- As with `restore`, every pending proposal of the store in `CORTEX_PROPOSALS_DB` ends.
+- While it runs, the other commands on that database wait, and then fail with `RESTORE_IN_PROGRESS` or `DATABASE_BUSY`. If it is killed the target is empty or complete, and the same command does the rest: on a complete one it answers `TARGET_NOT_EMPTY`. After a cut the first command has to be one that can write, `restore-set` itself for example: one that only reads may be refused until then.
 
 ## Files
 
@@ -76,16 +85,13 @@ Tables left out: `receipts` (answers and hashes of the requests of one instance)
 
 A withdrawn note, what derives from it at any depth, the old versions of both and the statements that came out of any of them go without text. It is the same when the withdrawal was cut before it was recomputed, and when the database is older than its ledger. A stored text of a withdrawn note stops the export.
 
-- A set does not know of a withdrawal made after it. The ledger and the watermark do, at restore.
-- Text a person wrote again elsewhere is not recognised: in another note, in a `source_ref`, or in a statement that neither equals a note nor names it in `statement_from`.
+- A set does not know of a withdrawal made after it, and keeps that text until it is deleted. The ledger and the watermark do, at restore.
+- Text a person wrote again elsewhere is not recognised at the export: in another note, in a `source_ref`, or in a statement that neither equals a note nor names it in `statement_from`. The restore recognises a whole text that was withdrawn, by its mark, in notes, history and statements.
 
-## For whoever restores a set
+## What a restore does
 
-`readManifest` and `readPart` of `src/bundle_set.ts` give the checked manifest and the items of each part, from the same bytes that were checked.
-
-1. All or nothing: one transaction, over an empty target, with every part checked. The A5 gate goes before the first insert, with the manifest `watermark` as the carried one.
-2. Notes named by the ledger, those they replaced and those derived from them come back withdrawn, whatever the set says, and so do the statements that came out of them. The texts that come back are compared with the marks of the ledger, `history` included.
-3. The guards of the database fix the order of a replaced note: the note, what replaced it, its link, its old text, and then its departure.
-4. A `null` statement stays withheld. Its sources are in `statement_sources`, and none is in force.
-5. The state of every claim is worked out again, once the notes are as they are going to stay.
-6. The references between sections are for the restore to check: a note, a claim or a withdrawal that is not in the set makes it invalid.
+1. Every part is read once, and what is written comes from the very bytes that were checked. Memory does not grow with the number of parts: changed pages go to the file as they come, and the journal of SQLite takes them back if it fails or is cut.
+2. Notes that the ledger names as withdrawn, those they replaced and those that derive from any note no longer in force come back withdrawn, whatever the set says. It is known before the first text is written, so none of theirs reaches the file. A note that the ledger names only as replaced comes back as replaced, without text. What the set does not state of them is `null` or `unknown`.
+3. A statement that came out of a note no longer in force is not written. A `null` statement stays withheld; if all of its sources are in force the set is not valid.
+4. The state of every claim is worked out from its references, once the notes are as they are going to stay.
+5. The search indexes, the ledger lines that were missing and the restore mark go in the same transaction. The ledger files are written just before it ends, and only then.

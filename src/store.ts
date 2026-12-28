@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
-import { backupStatus, type BackupStatus, checkRestored, exportBundle, planRestore, readBundle } from './bundle.ts';
-import { exportSet } from './bundle_set.ts';
+import { backupStatus, type BackupStatus, exportBundle, planRestore, readBundle, restoredCheck } from './bundle.ts';
+import { exportSet, openSet, restoreSet, type SetStep } from './bundle_set.ts';
 import type { BatchNote, Replacing } from './batch.ts';
 import * as claims from './claims.ts';
 import { CortexError, saying, SimilarExists, WithdrawnBefore } from './errors.ts';
@@ -27,7 +27,7 @@ export { bounded, integer, object, scopeFrom, timestamp } from './schema.ts';
 // `existing`: the text was already kept, so no note was created and `record_id` is the one that holds it.
 type Receipt = { record_id: string; version: number; receipt: string; existing?: true };
 export type SameText = {identical: string[]; similar: string[]};
-type Command = 'observe' | 'search' | 'find' | 'get' | 'revoke' | 'export' | 'export-set' | 'restore' |
+type Command = 'observe' | 'search' | 'find' | 'get' | 'revoke' | 'export' | 'export-set' | 'restore' | 'restore-set' |
   'claim_add' | 'claim_group' | 'claim_view' | 'withdraw' | 'recompute' | 'status';
 
 // How long a connection waits for another process's write lock before failing with
@@ -127,8 +127,8 @@ export type StoreOptions = {
   // Test seams of the SC-007 A1 slice. `afterWithdrawalRecorded` runs between the committed
   // withdrawal and its recomputation: a throw there is a deterministic interruption.
   afterWithdrawalRecorded?: () => void;
-  // Test seam (SC-013): `export-set` is taking its snapshot, has it, has written a part, or is about to publish.
-  onSetStep?: (step: 'taking' | 'snapshot' | 'part' | 'publish') => void;
+  // Test seam (SC-013): how far `export-set` or `restore-set` has got.
+  onSetStep?: (step: SetStep) => void;
   // Test seam: how long `export-set` may keep the others from saving before it gives way.
   setLockMs?: number;
   traversalBound?: number;
@@ -1032,7 +1032,7 @@ export class Store {
     }
     const namespace = scope.namespace;
     // A command on a database older than its ledger says so, whatever it does.
-    if (operation !== 'restore') this.hiddenByLedger(namespace);
+    if (operation !== 'restore' && operation !== 'restore-set') this.hiddenByLedger(namespace);
     switch (operation) {
       case 'observe':
         return this.write(...this.observeItem(scope, observeFields(data)));
@@ -1062,16 +1062,12 @@ export class Store {
           transaction: apply => this.transaction(apply), lockMs: this.options.setLockMs, onStep: this.options.onSetStep}, data);
       case 'restore': {
         const bundle = readBundle(namespace, data);
-        // Restore owns the lock for as long as it runs; a store opened without it takes it now
-        // and gives it back whatever the outcome.
-        const own = this.lock ? undefined : acquireRestoreLock(this.path, this.waitMs);
-        this.restoring = true;
-        try {
-          return this.restoreLocked(namespace, bundle, bundle.version === 1 ? undefined : data.watermark as string);
-        } finally {
-          this.restoring = false;
-          own?.release();
-        }
+        return this.locked(() => this.restoreLocked(namespace, bundle, bundle.version === 1 ? undefined : data.watermark as string));
+      }
+      case 'restore-set': {
+        const set = openSet(scope, data);
+        return this.locked(() => this.spilling(() => this.restoreAll(namespace, set.manifest.watermark, named => restoreSet({db: this.db,
+          ledger: this.ledger, namespace, named, insert: row => { this.insert(namespace, row); }, answers: this.options, onStep: this.options.onSetStep}, set))));
       }
       case 'status':
         return {backup: this.backupStatus(scope)};
@@ -1080,14 +1076,48 @@ export class Store {
     }
   }
 
-  private restoreLocked(namespace: string, bundle: ReturnType<typeof readBundle>, carried: string | undefined) {
+  // Restore owns the lock for as long as it runs; a store opened without it takes it now and gives it back whatever the
+  // outcome.
+  private locked<T>(apply: () => T): T {
+    const own = this.lock ? undefined : acquireRestoreLock(this.path, this.waitMs);
+    this.restoring = true;
+    try { return apply(); } finally {
+      this.restoring = false;
+      own?.release();
+    }
+  }
+
+  // A copy in parts has no limit, so its changed pages go to the file as they come and memory does not grow with it. The
+  // readers that `cache_spill=OFF` spares would have nothing to read yet.
+  private spilling<T>(apply: () => T): T {
+    const usual = Number(this.db.prepare('PRAGMA cache_size').get()!.cache_size);
+    this.db.exec('PRAGMA cache_spill=ON; PRAGMA cache_size=-65536');
+    try { return apply(); } finally { this.db.exec(`PRAGMA cache_spill=OFF; PRAGMA cache_size=${usual}`); }
+  }
+
+  // What every restore keeps to, in one transaction: an empty target, the gate before the first write, and at the end the
+  // ledgers and the mark. `write` puts everything in, the search indexes included.
+  private restoreAll<T>(namespace: string, carried: string | undefined, write: (named: ledgers.Named) => T): T {
     return this.transaction(() => {
-      if (this.db.prepare('SELECT 1 FROM records LIMIT 1').get() ||
-          this.db.prepare('SELECT 1 FROM receipts LIMIT 1').get()) {
+      if (['records', 'receipts', 'claims'].some(table => this.db.prepare(`SELECT 1 FROM ${table} LIMIT 1`).get())) {
         throw new CortexError('TARGET_NOT_EMPTY');
       }
-      const {rows, left, texts} = planRestore(bundle, this.gate(namespace, carried), new Date().toISOString());
-      checkRestored(this.db, this.ledger, namespace, rows.filter(row => row.version === 1), this.options);
+      const reply = write(this.gate(namespace, carried));
+      this.syncLedgers();
+      // SC-008 A1 (G7): in the same transaction as the records, so no proposal store can miss the restore.
+      this.db.prepare("INSERT OR REPLACE INTO cortex_meta VALUES('restore_mark', ?)").run(randomUUID());
+      this.pause?.();
+      return reply;
+    });
+  }
+
+  private restoreLocked(namespace: string, bundle: ReturnType<typeof readBundle>, carried: string | undefined) {
+    return this.restoreAll(namespace, carried, named => {
+      const {rows, left, texts} = planRestore(bundle, named, new Date().toISOString());
+      const check = restoredCheck(this.db, this.ledger, namespace, this.options);
+      // A replaced text that comes back as history is still in its row here.
+      for (const {id, version, text} of rows) if (version === 1) check.look(id, text!);
+      check.finish();
       for (const row of rows) this.insert(namespace, row);
       // An old version is written as the note it was and leaves the current ones here, before anything is indexed.
       for (const {record_id: id, replaced_by, at} of left) {
@@ -1099,10 +1129,6 @@ export class Store {
       for (const {record_id, ...way} of left) history.depart(this.db, namespace, record_id, way);
       fts.rebuild(this.db, namespace);
       relevance.rebuild(this.db, namespace);
-      this.syncLedgers();
-      // SC-008 A1 (G7): in the same transaction as the records, so no proposal store can miss the restore.
-      this.db.prepare("INSERT OR REPLACE INTO cortex_meta VALUES('restore_mark', ?)").run(randomUUID());
-      this.pause?.();
       return {restored: rows.length, ...(bundle.old.length > 0 && {history: texts.size})};
     });
   }
