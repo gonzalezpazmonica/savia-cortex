@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test, type TestContext } from 'node:test';
 import { Store } from '../src/store.ts';
-import { NODE_FLAGS, OBSERVED, proposalsFixture, revokeInput, root, scope, type Json } from './support/proposals.ts';
+import { NODE_FLAGS, OBSERVED, observeInput, proposalsFixture, revokeInput, root, scope, type Json } from './support/proposals.ts';
 
 const FIRST = 'El invernadero de prueba se riega los martes';
 const SECOND = 'El invernadero de prueba se riega los jueves';
@@ -302,6 +302,56 @@ test('C4: a line of a correction cut short does not stop the reads once the next
   assert.equal(current(f, first), null);
 });
 
+// Writes both ledger files as a write that died in the middle of a line leaves them: `lines` in the sibling, and in
+// the mirror too when `both`; else nothing in the mirror.
+function tornLedgers(f: Fixture, id: string) {
+  const dir = join(process.env.CORTEX_STATE_DIR!, 'withdrawn');
+  const mirror = readdirSync(dir).map(name => join(dir, name)).find(path => readFileSync(path, 'utf8').includes(id))!;
+  return (lines: string, both: boolean) => {
+    writeFileSync(f.database + '.withdrawn', lines);
+    writeFileSync(mirror, both ? lines : '');
+  };
+}
+
+test('C4: the line of a correction cut at any length: the next command that writes completes it and the notes are read', t => {
+  const f = proposalsFixture(t);
+  const first = f.seed('first', FIRST);
+  const second = correct(f, first, SECOND);
+  const line = readFileSync(f.database + '.withdrawn', 'utf8').trim();
+  const tear = tornLedgers(f, first);
+  const stopped: string[] = [];
+  for (const both of [false, true]) {
+    for (let length = 1; length < line.length; length++) {
+      tear(line.slice(0, length), both);
+      f.main(() => {});
+      try {
+        assert.deepEqual([current(f, second), current(f, first), texts(f, second)], [SECOND, null, [FIRST, SECOND]]);
+      } catch (error) { stopped.push(`${length}${both ? ' in both' : ''}: ${(error as Error).message.slice(0, 40)}`); }
+    }
+  }
+  assert.deepEqual(stopped, []);
+});
+
+test('C4: a cut line that the next one does not complete as a correction still stops the reads', t => {
+  const f = proposalsFixture(t);
+  const first = f.seed('first', FIRST);
+  const second = correct(f, first, SECOND);
+  const line = readFileSync(f.database + '.withdrawn', 'utf8');
+  const tear = tornLedgers(f, first);
+  const cut = `{"namespace":"alpha","id":"${first.slice(0, 20)}`;
+  const withdrawal = `{"namespace":"alpha","id":"${first}"}\n`;
+  for (const lines of [
+    // What it names is not what the correction after it names.
+    `{"namespace":"alpha","id":"${second.slice(0, 20)}\n${line}`,
+    // The one that completes it is a withdrawal without mark, or comes before it, or is not the next one.
+    `${cut}\n${withdrawal}${line}`, `${line}${cut}`, `${cut}\n{"namespace":"alpha","id":"other"}\n${line}`,
+  ]) {
+    tear(lines, false);
+    f.main(() => {});
+    assert.throws(() => current(f, second), {code: 'UNAVAILABLE'}, lines);
+  }
+});
+
 // Every cut of a command from its first ledger line on: before that nothing has left the transaction.
 async function cuts(make: () => {f: Fixture; run: (env: Json) => Promise<{signal: NodeJS.Signals | null; stderr: string}>; check: (n: number, step: string) => void}) {
   const whole = make();
@@ -354,6 +404,52 @@ test('C5: a withdrawal cut at any step leaves the note whole or withdrawn with i
       erased(f, FIRST, SECOND);
     }};
   });
+});
+
+test('C5: the withdrawal of an old version cut at any step: a no names what stays withheld and how to finish', {timeout: 600_000}, async t => {
+  let told = 0;
+  await cuts(() => {
+    const {f, ids} = chain(t);
+    const p = f.propose('revoke', revokeInput(ids[1], 'r', 2));
+    return {f, run: env => f.launch('accept', [p.proposal_id, '--hash', p.payload_hash, '--json'], {hook: true, env}), check: (n, label) => {
+      const step = `step ${n} ${label}`;
+      const read = texts(f, ids[2]);
+      const whole = read[0] !== null;
+      assert.deepEqual(read, whole ? [FIRST, SECOND, THIRD] : [null, null, THIRD], step);
+      const said = f.cli('reject', [p.proposal_id]);
+      assert.deepEqual(texts(f, ids[2]), read, step);
+      assert.equal(/No se ha cambiado ningún recuerdo/.test(said.stdout), whole, step);
+      const db = new DatabaseSync(f.database);
+      const {held} = db.prepare('SELECT count(*) AS held FROM superseded_texts').get() as {held: number};
+      db.close();
+      if (!whole && held > 0) {
+        told++;
+        assert.equal(said.status, 0, `${step}: ${said.stderr}`);
+        for (const id of ids.slice(0, 2)) assert.ok(said.stdout.includes(id), step);
+        assert.equal(said.stdout.includes(ids[2]), false, step);
+        assert.match(said.stdout, /expected_version 2/, step);
+        assert.match(said.stderr, /WITHDRAWN_BY_LEDGER.*expected_version 2/, step);
+        assert.doesNotMatch(said.stdout + said.stderr, /martes|jueves/, step);
+      }
+      if (whole || held > 0) f.main(store => store.execute(scope, 'revoke', revoke(ids[1], 2)));
+      assert.equal(current(f, ids[2]), THIRD, step);
+      erased(f, FIRST, SECOND);
+    }};
+  });
+  assert.ok(told > 0, 'no cut fell between the ledger and the commit');
+});
+
+test('C5: a no beside an older database names the note in force and its old versions, each with how to erase it', t => {
+  const {f, ids} = chain(t);
+  const other = f.propose('observe', observeInput('o', 'otra cosa'));
+  copyFileSync(f.database, join(f.dir, 'kept-copy'));
+  f.main(store => store.execute(scope, 'revoke', revoke(ids[2], 1)));
+  copyFileSync(join(f.dir, 'kept-copy'), f.database);
+  const run = f.cli('reject', [other.proposal_id, '--json']);
+  assert.deepEqual([...reply(run).withdrawn_by_ledger].sort(), [...ids].sort());
+  const warned = run.stderr.trim().split('\n').map(line => JSON.parse(line) as Json);
+  assert.deepEqual(warned.map(warning => [warning.record_ids, warning.detail.match(/expected_version \d/)[0]]),
+    [[[ids[2]], 'expected_version 1'], [[ids[0], ids[1]], 'expected_version 2']]);
 });
 
 test('C5: a batch cut at any step gives the same guarantee, and sending it again finishes it', {timeout: 600_000}, async t => {
