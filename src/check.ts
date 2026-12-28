@@ -48,6 +48,8 @@ const ACTIONS = {
     'or restored anything, read the note first: its text may have been changed outside Cortex',
   RELEVANCE_INDEX_OUT_OF_DATE: `find cannot answer a read-only caller: ${REPAIR}`,
   INDEX_DAMAGED: `a search index cannot be read: ${REPAIR}. If it stays, keep the file apart and ${RECOVER}`,
+  NAMESPACE_NUMBER_IMPOSSIBLE: 'the number the database gives this namespace is not one Cortex takes, so its two search ' +
+    'indexes can be neither compared nor built. Cortex does not repair it and has deleted nothing. ' + RECOVERY,
 };
 export type Code = keyof typeof ACTIONS;
 export type Problem = {code: Code; record_id: string | null; action: string};
@@ -169,6 +171,13 @@ const OTHER_INDEX_DAMAGED = 'a search index of another namespace cannot be read,
   'the namespace of the scope: run `cortex check <scope.json> <database> --repair-index` with the scope of each ' +
   'namespace of this database. If it stays, keep the file apart and ' + RECOVER;
 
+// The number of a namespace names its two index tables. One below 1 or past the safe integers of JavaScript stops
+// every read of them (fts.ts), so it is asked in SQL, without reading it.
+function impossibleNumber(db: DatabaseSync, namespace: string): boolean {
+  return fts.tableExists(db, 'namespaces') && db.prepare('SELECT 1 FROM namespaces WHERE name=? AND id NOT BETWEEN 1 AND ?')
+    .get(namespace, Number.MAX_SAFE_INTEGER) !== undefined;
+}
+
 // The quick check of SQLite, over the whole file. What it says of a search index can be repaired; anything else
 // is damage. Its messages are read and never repeated.
 function fileProblems(db: DatabaseSync, path: string, namespace: string): Problem[] {
@@ -180,7 +189,7 @@ function fileProblems(db: DatabaseSync, path: string, namespace: string): Proble
   if (said.length === 0) return [];
   const indexes = said.map(line => /^fts5: corruption [^\n]*"(?:fts|rel)_ns_(\d+)"$/.exec(line)?.[1]);
   if (indexes.includes(undefined)) return [problem('DATABASE_DAMAGED')];
-  const own = fts.namespaceId(db, namespace);
+  const own = impossibleNumber(db, namespace) ? undefined : fts.namespaceId(db, namespace);
   const other = indexes.some(id => Number(id) !== own);
   return [problem('INDEX_DAMAGED', null, other ? OTHER_INDEX_DAMAGED : undefined)];
 }
@@ -197,7 +206,9 @@ function inspect(db: DatabaseSync, path: string, namespace: string, named: Set<s
   if (file.some(found => found.code === 'DATABASE_DAMAGED')) return {notes: null, problems: file};
   const {notes, problems} = noteProblems(db, namespace, named);
   problems.push(...receiptProblems(db, namespace), ...file);
-  for (const compare of [literalProblems, relevanceProblems]) {
+  const unnamed = impossibleNumber(db, namespace);
+  if (unnamed) problems.push(problem('NAMESPACE_NUMBER_IMPOSSIBLE'));
+  for (const compare of unnamed ? [] : [literalProblems, relevanceProblems]) {
     try {
       for (const found of compare(db, namespace)) problems.push(found);
     } catch (error) {
@@ -250,6 +261,10 @@ function repair(db: DatabaseSync, path: string, namespace: string, waitMs: numbe
     if (fileProblems(db, path, namespace).some(found => found.code === 'DATABASE_DAMAGED')) {
       db.exec('ROLLBACK');
       return {done: false, reason: 'the database file is damaged: writing on it could lose more. Nothing was written'};
+    }
+    if (impossibleNumber(db, namespace)) {
+      db.exec('ROLLBACK');
+      return {done: false, reason: 'the number of the namespace names no index that can be built. Nothing was written'};
     }
     // The marks of the relevance index watch the claim tables. A database that no command that writes has opened
     // since claims exist lacks them: they are created empty, as any of those commands does.

@@ -249,6 +249,50 @@ for (const version of ['9007199254740992', '-9007199254740992', '922337203685477
   });
 }
 
+// The number of a namespace names its two index tables: one that Cortex does not take must be said, not stop the check.
+for (const number of ['0', '-1', '9007199254740992', '9223372036854775807']) {
+  test(`C2: a namespace with the number ${number} is said, and the repair writes nothing`, t => {
+    const w = workspace(t);
+    damage(w, `UPDATE namespaces SET id=${number} WHERE name=?`, scope.namespace);
+    damage(w, 'UPDATE records SET version=7 WHERE id=?', w.b);
+    const before = held(w.dir);
+    const report = check(w);
+    has(report, 'NAMESPACE_NUMBER_IMPOSSIBLE', null);
+    // The notes are still looked at: what is wrong with one of them is said too.
+    has(report, 'NOTE_VERSION_IMPOSSIBLE', w.b);
+    const repaired = check(w, '--repair-index');
+    has(repaired, 'NAMESPACE_NUMBER_IMPOSSIBLE', null);
+    assert.equal(repaired.repair?.done, false);
+    assert.deepEqual(held(w.dir), before);
+  });
+}
+
+test('C2: a namespace with an impossible number and a broken index is still answered', t => {
+  const w = workspace(t);
+  const db = new DatabaseSync(w.path);
+  db.enableDefensive?.(false);
+  db.exec('UPDATE fts_ns_1_data SET block=zeroblob(length(block)) WHERE id>10');
+  db.close();
+  damage(w, 'UPDATE namespaces SET id=9223372036854775807 WHERE name=?', scope.namespace);
+  const report = check(w);
+  has(report, 'NAMESPACE_NUMBER_IMPOSSIBLE', null);
+  has(report, 'INDEX_DAMAGED', null);
+});
+
+// With a rowid of 2^53 a clean check does not mean that saving works, and the guide must not let one think so.
+test('C5: the guide says that saving can fail with an enormous rowid', t => {
+  const w = workspace(t);
+  damage(w, 'UPDATE records SET rowid=9007199254740992 WHERE id=?', w.b);
+  assert.equal(check(w, '--repair-index').healthy, true);
+  const saved = cortex(w, 'observe', [], {source_ref: 'synthetic:late', observed_at: '2026-12-27T00:00:00Z',
+    text: `${MARKER} late`, idempotency_key: 'late'});
+  assert.equal(saved.status, 1, saved.stdout);
+  assert.equal(JSON.parse(saved.stderr.trim().split('\n').at(-1)!).error, 'UNAVAILABLE');
+  assert.deepEqual(check(w), {healthy: true, notes: 4, problem_count: 0, problems: []});
+  const guide = readFileSync(new URL('../docs/guides/check-memory.md', import.meta.url), 'utf8');
+  assert.match(guide, /saving a note can fail too/);
+});
+
 test('C1: an identifier that is not one is not repeated', t => {
   const w = workspace(t);
   damage(w, 'UPDATE records SET id=?, version=7 WHERE id=?', `${MARKER} ${'x'.repeat(200)}`, w.b);
@@ -382,4 +426,30 @@ test('C4: no other command runs the check', () => {
   const users = readdirSync(src).filter(file => file.endsWith('.ts') && /['"]\.\/check\.ts['"]/.test(readFileSync(join(src, file), 'utf8')));
   assert.deepEqual(users, ['cli.ts']);
   assert.match(readFileSync(join(src, 'cli.ts'), 'utf8'), /if \(args\[0\] === 'check'\) return \(await import\('\.\/check\.ts'\)\)/);
+});
+
+// COND C4: the times the guide gives are those of a recorded series that can be repeated. No time is asserted on.
+test('C4: scripts/measure_check.ts asks for a directory to work in', () => {
+  const script = fileURLToPath(new URL('../scripts/measure_check.ts', import.meta.url));
+  const run = spawnSync(process.execPath, [...NODE, script], {encoding: 'utf8', timeout: HANG_MS, killSignal: 'SIGKILL'});
+  assert.equal(run.status, 2, run.stderr);
+  assert.match(run.stderr, /^Usage: measure_check\.ts <workdir>/);
+});
+
+test('C4: the times of the guide are those of the recorded runs with 4000 notes', () => {
+  const read = (path: string) => readFileSync(new URL(`../docs/${path}`, import.meta.url), 'utf8');
+  const recorded = read('measurements/2026-12-28-tanda-m.md');
+  // The runs of the two series: number, check, load, repair, load.
+  const runs = [...recorded.matchAll(/^\| [1-5] \| ([\d.]+) s \| ([\d.]+) [\d. ]+\| ([\d.]+) s \| ([\d.]+) /gm)];
+  assert.equal(runs.length, 10, 'the ten runs that were printed');
+  const range = (columns: number[]) => {
+    const all = runs.flatMap(run => columns.map(column => Number(run[column])));
+    return [Math.min(...all), Math.max(...all)].map(Math.round);
+  };
+  const [[check, checkMax], [repair, repairMax], [load, loadMax]] = [range([1]), range([3]), range([2, 4])];
+  const guide = read('guides/check-memory.md');
+  assert.ok(guide.includes(`On 4000 invented notes a check took ${check} to ${checkMax} seconds and a repair ${repair} to ${repairMax} seconds`),
+    `the guide says ${[check, checkMax, repair, repairMax]}`);
+  // Times of a loaded machine are not read as those of an idle one.
+  assert.ok(guide.includes(`load ${load} to ${loadMax} on 12 cores`), `the guide says how busy it was: ${[load, loadMax]}`);
 });
