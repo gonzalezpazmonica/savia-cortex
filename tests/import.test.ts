@@ -453,7 +453,7 @@ function edited(t: TestContext, first: string, head: string, second: string) {
   if (/--confirm [0-9a-f]{16}/.test(plan)) ws.save();
   return {ws, plan, left};
 }
-const HELD = /Sin guardar por un apartado retirado: 1\n {2}- a\.md: .*--despite-withdrawal a\.md/;
+const HELD = /Sin guardar por un apartado retirado: 1\n {2}- a\.md: .*--despite-withdrawal 'a\.md'/;
 const holding = (ws: ReturnType<typeof setup>, word: string) =>
   ws.records().filter(record => record.text.includes(word));
 

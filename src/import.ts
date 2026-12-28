@@ -37,6 +37,8 @@ function importKey(key: string, id: string): 'import:' | typeof HEADER_KEY | und
 const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g;
 const shown = (value: string) => value.replace(CONTROL, '?');
 const bytes = (value: string) => Buffer.byteLength(value, 'utf8');
+// One word for a POSIX shell, whatever a file is called: the proposed command is meant to be copied.
+const quoted = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
 
 // --- What looks like a password or a key. It is left out and named by file and line, never printed. ---
 
@@ -402,7 +404,8 @@ function makePlan(folder: string, name: string, scope: Scope, database: string, 
     const adding = new Set(plan.adds.map(add => refFile(add.source_ref)));
     const files = new Set(byPerson.values());
     for (const file of adding) {
-      if (!files.has(file) || despite.has(file)) continue;
+      // A name with control characters is proposed with '?' in their place, and accepted so.
+      if (!files.has(file) || despite.has(file) || despite.has(shown(file))) continue;
       const here = carried(file);
       if ([...byPerson].some(([id, from]) => from === file && !here.has(id))) plan.held.push(file);
     }
@@ -541,7 +544,7 @@ function report(plan: Plan, folder: string, name: string, all: boolean): string 
   list('No vuelven', [...new Set(plan.withdrawn)].map(file => `${file}: tiene un apartado retirado antes`));
   list('Sin guardar por un apartado retirado', plan.held.map(file => `${file}: lo que retiraste ya no está como ` +
     'estaba y podría volver dentro de otro trozo; no se guarda ni se retira nada de este fichero. Si quieres ' +
-    `guardarlo, repite la orden añadiendo --despite-withdrawal ${file}`));
+    `guardarlo, repite la orden añadiendo --despite-withdrawal ${quoted(file)}`));
   out.push(`Copia de seguridad: quedará en ${records} de ${MAX_RECORDS} registros y unos ${mib(size)} de ` +
     `${mib(MAX_BUNDLE_BYTES)} MiB (caben unos ${left} trozos más). Los retirados siguen contando.`);
   return out.join('\n') + '\n';
