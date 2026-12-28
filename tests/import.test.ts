@@ -657,6 +657,16 @@ test('the command that is proposed can be copied whatever the file is called', t
   assert.doesNotMatch(ws.preview(...args), /Sin guardar/);
 });
 
+test('a held file with a control character in its name is released as it is proposed, with "?"', t => {
+  const file = 'mis\nnotas.md';
+  const ws = setup(t, {[file]: sections('Huerto', {Riego: RIEGO, Poda: PODA})});
+  ws.save();
+  revoke(ws, ws.records().find(record => record.text.startsWith('# Huerto › Riego'))!.id);
+  ws.write(file, sections('Huerta', {Riego: RIEGO, Poda: PODA}));
+  assert.match(ws.preview(), /--despite-withdrawal 'mis\?notas\.md'$/m);
+  assert.doesNotMatch(ws.preview('--despite-withdrawal', 'mis?notas.md'), /Sin guardar/);
+});
+
 // --- A withdrawn chunk that is nowhere as it was, while something enters: said, also if its file is there. ---
 
 const ALTERED = /AVISO: retiraste apartados que ya no están como estaban en: a\.md\./;
