@@ -3,6 +3,7 @@
 // stays where it is: the resource is an opaque text that nothing here opens, follows or repeats in an error.
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
+import * as claims from './claims.ts';
 import { CortexError } from './errors.ts';
 import { keyError } from './ledger.ts';
 import { keyedHash, readKeyring } from './marks.ts';
@@ -144,6 +145,121 @@ function link(source: string, revision: number, targets: Target[], key: string):
   };
 }
 
+// --- What `cortex import` keeps of each file (SC-025 annex A1). ---
+
+// Why a file of a folder was not taken whole. Closed codes, so that no reason can hold content.
+export type ImportReason = 'held' | 'withdrawn' | 'secret' | 'repeated' | 'interrupted' | 'empty' | 'hidden' | 'link' |
+  'not_markdown' | 'too_large' | 'binary' | 'path_too_long' | 'unreadable';
+export type ImportEntry = {resource: string; hash: string | null; state: State; reason: ImportReason | null; notes: string[]};
+
+const hasReasons = (db: DatabaseSync) =>
+  db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='source_reasons'").get() !== undefined;
+const reasonOf = (db: DatabaseSync, namespace: string, id: string, revision: number) => !hasReasons(db) ? null :
+  (db.prepare('SELECT reason FROM source_reasons WHERE namespace=? AND source_id=? AND revision=?')
+    .get(namespace, id, revision)?.reason ?? null) as ImportReason | null;
+
+// In the transaction of the notes: the revision of each file, why it is not whole and the notes it holds now.
+export function recordImport(db: DatabaseSync, namespace: string, domain: string, entries: ImportEntry[]): void {
+  db.exec(`CREATE TABLE IF NOT EXISTS source_reasons (namespace TEXT NOT NULL, source_id TEXT NOT NULL,
+    revision INTEGER NOT NULL, reason TEXT NOT NULL, PRIMARY KEY(namespace, source_id, revision)) STRICT`);
+  const held = db.prepare('SELECT version FROM records WHERE namespace=? AND id=? AND version=1');
+  for (const {resource, hash, state, reason, notes} of entries) {
+    const {source_id, revision} = register({domain, resource, hash, state, content_date: null, allowed_scope: null}, '')
+      .apply(db, namespace, {sql: '', bind: []}) as {source_id: string; revision: number};
+    const at = [namespace, source_id, revision] as const;
+    db.prepare('DELETE FROM source_reasons WHERE namespace=? AND source_id=? AND revision=?').run(...at);
+    if (reason !== null) db.prepare('INSERT INTO source_reasons VALUES(?,?,?,?)').run(...at, reason);
+    // A link to a note that has left stays: a withdrawal of it still has to reach the hash of this revision.
+    db.prepare(`DELETE FROM source_notes WHERE namespace=? AND source_id=? AND revision=? AND EXISTS (SELECT 1 FROM records
+      WHERE namespace=source_notes.namespace AND id=source_notes.record_id AND version=1)`).run(...at);
+    const insert = db.prepare('INSERT OR IGNORE INTO source_notes VALUES(?,?,?,?,1)');
+    for (const id of notes) if (held.get(namespace, id)) insert.run(...at, id);
+  }
+}
+
+// A file as the registry knows it. `same`: its last revision is this very content. `notes` are the ones in force that
+// the revision holds, and `lost` how many of them are no longer in force.
+export type ImportSource = {state: State; reason: ImportReason | null; same: boolean; hashed: boolean;
+  notes: string[]; lost: number};
+export type ImportView = {sources: Record<string, ImportSource>; replaced: string[]};
+
+// The key of an `observe` that `cortex import` writes.
+const IMPORTED = /^import:[0-9a-f]{16}:[0-9]+$/;
+
+// `files` maps each file that was read to its hash. `departed` are notes no longer in force; `replaced` says which of
+// them an import replaced, and are not therefore something the person withdrew. `retired` are the ids an import retired.
+function importView(db: DatabaseSync, data: Dict, namespace: string, rule: Current): ImportView {
+  const domain = bounded(data.domain, MAX_DOMAIN_BYTES);
+  const files = object(data.files);
+  const sources: Record<string, ImportSource> = Object.create(null);
+  if (hasSources(db)) {
+    const notes = db.prepare(`SELECT record_id, EXISTS (SELECT 1 FROM records WHERE namespace=source_notes.namespace
+      AND id=source_notes.record_id AND ${rule.sql}) AS live
+      FROM source_notes WHERE namespace=? AND source_id=? AND revision=? ORDER BY rowid`);
+    for (const row of db.prepare('SELECT id, resource FROM sources WHERE namespace=? AND domain=?').all(namespace, domain)) {
+      const id = String(row.id), resource = String(row.resource);
+      const {revision, content_hash, state} = latest(db, namespace, id)!;
+      let same = false;
+      const hash = Object.hasOwn(files, resource) ? files[resource] : undefined;
+      if (content_hash !== null && typeof hash === 'string') {
+        // Without the key that a keyed hash asks for, the file is read again.
+        try { same = keptForm(db, namespace, hash) === content_hash; } catch (error) {
+          if (!(error instanceof CortexError)) throw error;
+        }
+      }
+      const linked = notes.all(...rule.bind, namespace, id, revision);
+      sources[resource] = {state, reason: reasonOf(db, namespace, id, revision), same, hashed: content_hash !== null,
+        notes: linked.filter(note => note.live).map(note => String(note.record_id)),
+        lost: linked.filter(note => !note.live).length};
+    }
+  }
+  return {sources, replaced: replacedByImport(db, namespace, data.departed as string[], new Set(data.retired as string[]))};
+}
+
+// Of the notes that are not in force, those an import replaced. One whose successors end in a note that the person
+// withdrew is the person's withdrawal, as its text went with it.
+function replacedByImport(db: DatabaseSync, namespace: string, departed: string[], retired: Set<string>): string[] {
+  if (departed.length === 0 ||
+      !db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='supersessions'").get()) return [];
+  const imported = new Set(db.prepare(`SELECT json_extract(response,'$.record_id') AS id, request_key FROM receipts
+    WHERE namespace=? AND operation='observe' AND substr(request_key,1,7)='import:'`).all(namespace)
+    .filter(row => IMPORTED.test(String(row.request_key))).map(row => String(row.id)));
+  const next = db.prepare('SELECT new_id FROM supersessions WHERE namespace=? AND old_id=?');
+  const withdrawn = db.prepare("SELECT 1 FROM departures WHERE namespace=? AND id=? AND how='withdrawn'");
+  return departed.filter(id => {
+    let end = id;
+    for (let by = next.get(namespace, end)?.new_id; by !== undefined && imported.has(String(by));
+      by = next.get(namespace, end)?.new_id) end = String(by);
+    return end !== id && (retired.has(end) || !withdrawn.get(namespace, end));
+  });
+}
+
+// How many claims lose a support when these notes leave, with what derives from them, and how many of those stop being
+// given as a conclusion.
+export function claimsResting(db: DatabaseSync, namespace: string, leaving: string[]): {affected: number; unconcluded: number} {
+  let affected = 0, unconcluded = 0;
+  if (leaving.length === 0 || !claims.hasClaims(db)) return {affected, unconcluded};
+  const gone = new Set([...leaving, ...claims.descendants(db, namespace, leaving, Infinity)!]);
+  const hidden = claims.derivedFromWithdrawn(db, namespace);
+  const stated = db.prepare(`SELECT s.record_id, r.version FROM statement_sources AS s
+    JOIN records AS r ON r.namespace=s.namespace AND r.id=s.record_id WHERE s.namespace=? AND s.claim_id=?`);
+  for (const row of db.prepare('SELECT id, threshold, pending FROM claims WHERE namespace=?').all(namespace)) {
+    const refs = claims.refsOf(db, namespace, String(row.id), hidden);
+    const sources = stated.all(namespace, String(row.id));
+    const loses = refs.some(ref => ref.kind === 'support' && gone.has(ref.record_id) && !claims.cut(refs, ref)) ||
+      sources.some(source => gone.has(String(source.record_id)) && source.version === 1);
+    if (!loses) continue;
+    affected++;
+    const concluded = row.pending !== 1 && claims.evaluate(refs, Number(row.threshold)).state === 'current' &&
+      sources.every(source => source.version === 1 && !hidden.has(String(source.record_id)));
+    if (!concluded) continue;
+    const after = refs.map(ref => gone.has(ref.record_id) ? {...ref, version: 2} : ref);
+    if (claims.evaluate(after, Number(row.threshold)).state !== 'current' ||
+        sources.some(source => gone.has(String(source.record_id)))) unconcluded++;
+  }
+  return {affected, unconcluded};
+}
+
 // The input of `register` or `link`, checked whole before anything is opened.
 export function parseSourceWrite(operation: 'register' | 'link', input: unknown): SourceWrite {
   const data = object(input);
@@ -169,6 +285,17 @@ type ReadRules = {namespace: string; current: () => Current; gone: () => Set<str
 
 // `list` and `show`, of one snapshot. Only notes in force are named or counted.
 export function readSources(db: DatabaseSync, data: Dict, {namespace, current, gone}: ReadRules): object {
+  // The reads of `cortex import`, which no command of `cortex sources` reaches.
+  if (data.op === 'import' || data.op === 'resting') {
+    const rule = current();
+    db.exec('BEGIN');
+    try {
+      return data.op === 'import' ? importView(db, data, namespace, rule) :
+        claimsResting(db, namespace, data.leaving as string[]);
+    } finally {
+      db.exec('COMMIT');
+    }
+  }
   if (data.op !== 'list' && data.op !== 'show') throw new CortexError('INVALID_INPUT');
   only(data, data.op === 'list' ? ['op', 'limit', 'after'] :
     data.source_id === undefined ? ['op', 'domain', 'resource'] : ['op', 'source_id']);
@@ -197,9 +324,10 @@ export function readSources(db: DatabaseSync, data: Dict, {namespace, current, g
       const sources = rows.slice(0, limit).map(row => {
         const id = String(row.id);
         const {revision, state} = latest(db, namespace, id)!;
+        const reason = reasonOf(db, namespace, id, revision);
         const notes = notesOf(id);
         const now = notes.filter(note => note.revision === revision).length;
-        return {source_id: id, domain: row.domain, resource: row.resource, revision, state, notes: now,
+        return {source_id: id, domain: row.domain, resource: row.resource, revision, state, ...(reason && {reason}), notes: now,
           earlier_notes: notes.length - now};
       });
       return {sources, next: rows.length > limit ? sources.at(-1)!.source_id : null};
@@ -221,8 +349,9 @@ export function readSources(db: DatabaseSync, data: Dict, {namespace, current, g
       if (from.some(row => hidden.has(String(row.record_id)))) content_sha256 = null;
     }
     const notes = notesOf(id);
+    const reason = reasonOf(db, namespace, id, revision);
     return {source_id: id, domain: source.domain, resource: source.resource,
-      current_revision: {revision, content_sha256, content_date, allowed_scope, state, recorded_at},
+      current_revision: {revision, content_sha256, content_date, allowed_scope, state, ...(reason && {reason}), recorded_at},
       notes: notes.filter(note => note.revision === revision).map(({record_id, version}) => ({record_id, version})),
       earlier_notes: notes.filter(note => note.revision !== revision).map(note => ({...note}))};
   } finally {
@@ -235,6 +364,7 @@ export type SourceOperation = typeof SOURCE_OPERATIONS[number];
 
 export function runSources(store: Store, scope: Scope, operation: string, input: unknown): object {
   const data = object(input);
+  if (!SOURCE_OPERATIONS.some(name => name === operation)) throw new CortexError('INVALID_INPUT');
   if (data.namespace !== undefined && data.namespace !== scope.namespace) throw new CortexError('UNAUTHORIZED');
   if (operation === 'register' || operation === 'link') return store.inSources(scope, parseSourceWrite(operation, data));
   return store.reader(scope).sources({...data, op: operation});

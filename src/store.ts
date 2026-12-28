@@ -105,6 +105,8 @@ export type BatchSteps = {
   hidden(ids: string[]): Set<string>;
   // Appends the ledger and reports the watermark in force, as `revoke` does.
   watermark(): string;
+  // SC-025 annex A1: writes of the registry of sources in this same transaction.
+  sources(apply: (db: DatabaseSync, namespace: string) => void): void;
 };
 
 export type StoreOptions = {
@@ -685,6 +687,7 @@ export class Store {
         return this.ledger.pending.length + [...all].filter(id => this.erasable(namespace, id)).length;
       },
       settle: code => this.settleDerived(namespace, leaving(code)),
+      sources: apply => apply(this.db, namespace),
       hidden: ids => {
         const derived = claims.hasClaims(this.db) ? claims.derivedFromWithdrawn(this.db, namespace) : new Set<string>();
         const version = this.db.prepare('SELECT version FROM records WHERE namespace=? AND id=?');

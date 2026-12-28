@@ -301,7 +301,10 @@ test('C7: a cut at each step leaves the memory as before, or the notes with thei
       if (JSON.stringify(ws.written()) !== JSON.stringify(before)) together(ws);
       if (/--confirm/.test(ws.preview())) ws.save();
       together(ws);
-      assert.deepEqual(ws.records().map(record => record.text), ['La llave está en el tiesto rojo.', 'Nota c.']);
+      // What is served: a cut after the ledger took the retirement leaves the row, which no read gives.
+      const served = ws.inStore(store => store.reader(scope).batch({schema_version: 1, steps: [{op: 'list', limit: 10, text: true}]})
+        .steps[0]) as {records: Array<{text: string}>};
+      assert.deepEqual(served.records.map(record => record.text).sort(), ['La llave está en el tiesto rojo.', 'Nota c.']);
       assert.equal(ws.history(ws.note('rojo').id).length, 2);
       assert.match(ws.preview(), /No hay nada que guardar/);
     }

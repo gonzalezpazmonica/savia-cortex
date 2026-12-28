@@ -65,6 +65,21 @@ are linked or none. Reply: `{source_id, revision, linked}`, the number of links 
 `{sources: [{source_id, domain, resource, revision, state, notes, earlier_notes}], next}`, where `notes` and
 `earlier_notes` are counts of notes in force and `next` is the `after` of the next page, or `null`.
 
+## What `cortex import` writes
+
+[SC-025 annex A1](../specs/SC-025-A1-incremental-ingestion.md), PROPOSED. After its yes, `cortex import` registers each
+file of the folder, in the transaction of its notes: domain `import:<name of the folder>`, resource the path inside it.
+The revision holds the notes the file has now. `show` and `list` add `reason` to a revision that is not whole:
+
+| `state` | `reason` | |
+|---|---|---|
+| `received` | none, or `repeated` | read and held whole; `repeated`: a section is the same as another one and is kept once |
+| `partial` | `secret`, `withdrawn`, `held`, `interrupted` | something of the file is not in the memory, or the load stopped half way |
+| `rejected` | `secret`, `withdrawn`, `empty`, `hidden`, `link`, `not_markdown`, `too_large`, `binary`, `path_too_long` | nothing of it was taken |
+| `no_access` | `unreadable` | it could not be read; what came from it before stays |
+
+Only a `received` revision keeps the hash. A file that is gone keeps its last revision.
+
 ## Withdrawals
 
 - A withdrawn note is not named and not counted. Nor is one replaced by a correction: the link stays with the old note,

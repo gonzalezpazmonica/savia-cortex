@@ -48,13 +48,19 @@ Run the same two steps whenever the notes change.
 |---|---|
 | Nothing changed | Nothing |
 | A new file or section | It is added |
-| A changed section | The new chunk is added and the old one retired. If the new text had been withdrawn (you undid an edit), the old one is retired with nothing in its place, and the summary says so |
+| A changed section | The new chunk replaces the old one, which stays as its history. If it is not clear which replaces which, the old one is retired, the new one added, and the summary lists the file under "Sin correspondencia clara". If the new text had been withdrawn, the old one is retired with nothing in its place |
 | A deleted file | Its chunks are retired |
-| A renamed or moved file | Nothing is written: it is listed under "Cambian de sitio", and its memories keep the old file name as origin |
-| Only spaces or capitals changed | Nothing: the memory keeps the earlier writing, and the file is listed under "Solo cambian espacios o mayúsculas" |
+| A renamed or moved file | No note changes: it is listed under "Cambian de sitio", and its memories keep the old file name as origin |
+| Only spaces or capitals changed | No note changes: the memory keeps the earlier writing, and the file is listed under "Solo cambian espacios o mayúsculas" |
 | A file that can no longer be read | Its chunks stay |
 
-Nothing is retired without the same yes. `--keep-missing` keeps the chunks of files that are gone.
+Nothing is replaced or retired without the same yes. `--keep-missing` keeps the chunks of files that are gone.
+
+Only the files that changed are read again: the summary counts them ("Ficheros troceados") and those left alone because their content is the same ("Sin cambios por su huella"). After a rename or a change of spacing there may be no note to save and still a yes to give, which only records where each note comes from now.
+
+A claim that rested on a note that is replaced or retired loses that support, and is no longer given as a conclusion if what is left is not enough. The summary says how many before you say yes. The new note does not inherit the support: declare it if it still holds.
+
+`cortex read` shows the earlier texts of a replaced note with `history`. **Editing a text out of a note does not erase it**: to erase it, withdraw the note, which erases its history too.
 
 Memories imported by the first version of this command have the file name in their first line. The next import lists them and proposes to store them again without it; each one uses one more record. What you had withdrawn of them stays out. A memory you can still see is not dropped because a copy of it under another file name was withdrawn: it is the one stored again. If the text without the file name was itself withdrawn, the old memory stays as it is.
 
@@ -62,7 +68,7 @@ The folder is known by its name. If you move it, it is still the same. Two folde
 
 ## Limits
 
-- **What was withdrawn does not come back**, also if you rename or move the file. That includes a chunk an import replaced: if you undo an edit, the section is listed under "No vuelven" and stays out. Change its wording to save it.
+- **What was withdrawn does not come back**, also if you rename or move the file. A chunk an import retired counts as withdrawn: if it returns, it is listed under "No vuelven" and stays out. Change its wording to save it. A chunk that was replaced was not withdrawn: undoing an edit replaces it again.
 - **A withdrawn text is recognised only as it was stored**: same words, title, headings and cut. If a chunk you withdrew is no longer found like that in its file (the note was retitled, got longer or shorter, or you reworded or deleted that section) and the file has new text, the file is listed under "Sin guardar por un apartado retirado": nothing of it is written or retired. Read the note, and if it holds nothing you want to keep out, repeat the command with `--despite-withdrawal <file>` (once per file; the summary writes the name in quotes, ready to copy), then confirm the value it shows. That flag saves everything new in the file, also a withdrawn text inside another chunk. It is asked again at the next change.
 - **A withdrawn chunk that is nowhere in the folder as it was is warned about** whenever something new enters: "AVISO: retiraste apartados de ficheros que ya no están" (the file was renamed or deleted) or "AVISO: retiraste apartados que ya no están como estaban en" (the file is there). Renaming and retitling at once, moving a section or giving the old file name to another note can carry the withdrawn text back in: check what enters before you say yes. The line stays at every later import with something new while the chunk is missing.
 - **Some ways back give no warning.** Check what enters in these cases:
@@ -70,9 +76,9 @@ The folder is known by its name. If you move it, it is still the same. Two folde
   - The withdrawn section is still where it was and you also copy its text into another section: the copy enters.
   - You rename the folder, or use another `--name`, and retitle or re-cut the note: the withdrawals of the old name are only recognised word for word.
   - You had withdrawn a memory that did not come from an import (noted by you or your assistant), and a note holds the same sentence under a title: with the title it is another text.
-  - An edit made the import replace a section, and later the old wording returns under a new title.
+  - An import retired a section, and later the old wording returns under a new title.
 - **A section moved into a file that is held** leaves the memory: it is retired where it was and not stored where it went, until you name the held file. It is still in your note.
 - **A section moved out of a held file** into one that is saved stays twice: the old memory is not retired and the new one is stored, with the header of where it went. Until you name the held file, if you withdraw only one of them you still see the other.
 - **The summary can take minutes** if the memory holds withdrawn chunks of hundreds of files and hundreds of new chunks arrive at once.
-- **Retired chunks still count in a backup**, which holds 4,096 records or 8 MiB. Each edited section uses one more. The summary says how full it is.
+- **Retired and replaced chunks still count in a backup**, which holds 4,096 records or 8 MiB. Each edited section uses one more. The summary says how full it is.
 - Up to 500 changes are applied in one step. A larger load goes in several, additions first; if it stops half way, run it again.

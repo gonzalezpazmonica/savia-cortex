@@ -177,7 +177,7 @@ test('C3: again adds nothing; a changed file is replaced and a missing one retir
   assert.match(plan, /Desaparecidas: 1\b/);
   assert.match(plan, /llave\.md/);
   assert.deepEqual(ws.records(), first);
-  assert.match(ws.save(), /Guardado: 1 trozos? nuevos?, 2 retirados/);
+  assert.match(ws.save(), /Guardado: 1 trozos? nuevos?, 1 retirados/);
   const after = ws.records();
   assert.equal(after.length, 2);
   assert.ok(after.some(record => record.text.includes('en enero')));
@@ -570,8 +570,8 @@ test('a chunk retired with nothing in its place is said so', t => {
   ws.save();
   ws.write('a.md', '# Caldera\n\nEn marzo.\n');
   const plan = ws.preview();
-  assert.match(plan, /a\.md: se retiran 1 trozos sin nada en su lugar/);
-  assert.doesNotMatch(plan, /a\.md: se sustituyen/);
+  assert.match(plan, /a\.md: se sustituyen sus trozos cambiados/);
+  assert.doesNotMatch(plan, /sin nada en su lugar/);
 });
 
 test('what was migrated from the old header is not called withdrawn under another name', t => {
@@ -739,7 +739,7 @@ test('with more records than a backup holds, import still reads what was there a
   ws.write('a.md', 'La llave está en el tiesto rojo.\n');
   const out = ws.preview();
   assert.match(out.split('\n')[0], /^AVISO: .*NO CABE en una copia de seguridad/);
-  assert.match(out, /Trozos a guardar: 1\. Trozos a retirar: 1\./);
+  assert.match(out, /Trozos a guardar: 1\. Trozos a retirar: 0\./);
   assert.match(out, /quedará en 4102 de 4096 registros/);
 });
 
