@@ -105,14 +105,26 @@ test('C6: no measure of the two texts passes, whatever its threshold', async () 
 test('C6: the same subject and a clue that is seen without understanding do not pass either', async () => {
   const clues = ['numbers that change', 'numbers shared', 'negations in one only', 'negations', 'absolute words in one only',
     'difference of length', 'words not shared'];
-  for (const [topic, measure] of Object.entries(TOPIC)) {
+  // Thousands of readers look at the same few texts: each measure of a pair is taken once.
+  const kept = (measure: (a: string, b: string) => number) => {
+    const seen = new Map<string, number>();
+    return (a: string, b: string) => seen.get(`${a}|${b}`) ?? seen.set(`${a}|${b}`, measure(a, b)).get(`${a}|${b}`)!;
+  };
+  const clue = Object.fromEntries(clues.map(name => [name, kept(MEASURES[name])]));
+  for (const [topic, taken] of Object.entries(TOPIC)) {
+    const measure = kept(taken);
     for (const kind of KINDS) {
       const all = PAIRS[kind].flatMap(({yes, no}) => [yes, no]);
+      // Many readers answer every pair alike: each set of answers takes the exam once.
+      const examined = new Set<string>();
       for (const least of new Set(all.map(([a, b]) => measure(a, b)))) {
         for (const name of clues) {
-          for (const limit of new Set(all.map(([a, b]) => MEASURES[name](a, b)))) {
+          for (const limit of new Set(all.map(([a, b]) => clue[name](a, b)))) {
             for (const [sign, holds] of [['>=', (x: number) => x >= limit], ['<=', (x: number) => x <= limit]] as const) {
-              const reader: Reader = (a, b) => measure(a, b) >= least && holds(MEASURES[name](a, b));
+              const reader: Reader = (a, b) => measure(a, b) >= least && holds(clue[name](a, b));
+              const said = all.map(([a, b]) => `${+reader(a, b, kind)}${+reader(b, a, kind)}`).join('');
+              if (examined.has(said)) continue;
+              examined.add(said);
               assert.ok(!(await passes(reader)).includes(kind), `${kind}: ${topic} >= ${least} and ${name} ${sign} ${limit}`);
             }
           }

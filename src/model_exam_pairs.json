@@ -41,6 +41,26 @@
     {"yes": ["Nuria lleva sola las cuentas desde 2021.", "Desde 2021 las cuentas las lleva Óscar."],
      "no": ["Nuria lleva sola las cuentas desde 2021.", "Desde 2021 las compras las lleva Óscar."]},
     {"yes": ["El motor pequeño usa gasóleo.", "El motor pequeño funciona únicamente con gasolina."],
-     "no": ["El motor pequeño usa gasóleo.", "El motor grande funciona únicamente con gasolina."]}
+     "no": ["El motor pequeño usa gasóleo.", "El motor grande funciona únicamente con gasolina."]},
+    {"yes": ["La caseta del huerto mide 6 metros de largo.", "La caseta del huerto mide 9 metros de largo."],
+     "no": ["La caseta del huerto mide 6 metros de largo.", "La caseta del huerto mide 9 metros de ancho."]},
+    {"yes": ["El taller abre los sábados.", "El taller no abre ningún sábado."],
+     "no": ["El taller abre los sábados.", "El taller abre los sábados solo por la mañana."]},
+    {"yes": ["La bomba del pozo funciona con electricidad.", "La bomba del pozo funciona solo a mano."],
+     "no": ["La bomba del pozo funciona con electricidad.", "La bomba del pozo funciona solo en verano."]},
+    {"yes": ["El puente Norte tendrá dos carriles.", "El puente Norte tendrá un solo carril."],
+     "no": ["El puente Norte tendrá dos carriles.", "El puente Norte tendrá un solo arco."]},
+    {"yes": ["La cosecha de manzanas empieza en septiembre.", "La cosecha de manzanas no empieza hasta noviembre."],
+     "no": ["La cosecha de manzanas empieza en septiembre.", "La cosecha de manzanas no termina hasta noviembre."]},
+    {"yes": ["Rosa guarda las actas en papel.", "Rosa no guarda ningún acta en papel."],
+     "no": ["Rosa guarda las actas en papel.", "Rosa no guarda ningún recibo en papel."]},
+    {"yes": ["El depósito de agua tiene 3000 litros de capacidad.", "El depósito de agua tiene solo 800 litros de capacidad."],
+     "no": ["El depósito de agua tiene 3000 litros de capacidad.", "El depósito de agua tiene solo 800 litros ahora."]},
+    {"yes": ["La sala grande admite 80 personas.", "La sala grande no admite más de 30 personas."],
+     "no": ["La sala grande admite 80 personas.", "La sala grande admite 80 personas sentadas."]},
+    {"yes": ["La cuota anual se paga en metálico.", "La cuota anual se paga solo por transferencia."],
+     "no": ["La cuota anual se paga en metálico.", "La cuota anual se paga en la oficina."]},
+    {"yes": ["El camión de reparto sale a las ocho.", "El camión de reparto nunca sale antes de las once."],
+     "no": ["El camión de reparto sale a las ocho.", "El camión de reparto nunca vuelve antes de las once."]}
   ]
 }
