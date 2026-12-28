@@ -54,6 +54,8 @@ const STOPPED: Record<Stopped['state'], string> = {
   CANCELLED: 'se ha cancelado o ha pasado el plazo',
 };
 
+const ENDING = ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGQUIT'] as const;
+
 async function examinar() {
   const notice = examNotice(configPathFromEnv());
   process.stdout.write(`Examen del modelo ${oneLine(notice.model)}\nDestino: ${describeDestination(notice)}\n` +
@@ -69,7 +71,8 @@ async function examinar() {
   }
   const stop = new AbortController();
   const cancel = () => stop.abort();
-  process.once('SIGINT', cancel).once('SIGTERM', cancel);
+  // The program has a group of its own: whatever ends Cortex has to end it. Also a terminal that closes.
+  for (const signal of ENDING) process.once(signal, cancel);
   try {
     const done = await takeExam({configPath: configPathFromEnv(), yes: notice.fingerprint, signal: stop.signal,
       progress: n => { if (n % 20 === 0) process.stderr.write(`${n} de ${notice.calls}\n`); }});
@@ -81,7 +84,7 @@ async function examinar() {
     }
     process.stdout.write('\nResultado:\n' + KINDS.map(kind => describeResult(kind, done.results[kind])).join(''));
   } finally {
-    process.off('SIGINT', cancel).off('SIGTERM', cancel);
+    for (const signal of ENDING) process.off(signal, cancel);
   }
 }
 
