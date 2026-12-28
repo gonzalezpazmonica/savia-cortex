@@ -331,11 +331,10 @@ test('C5: the receipt is written before and after, beside the configuration, for
 test('C5: a delivery that fails or cannot be told apart is said so, and its error is not repeated', async t => {
   const f = fixture(t);
   f.save('primera');
-  const yes = f.notice().fingerprint;
-  await f.give(yes, [], {outcome: 'failed'});
-  await assert.rejects(deliver({...f.where, without: [], yes}, async () => { throw new Error('zz-error-canary'); }),
+  await f.give(f.notice().fingerprint, [], {outcome: 'failed'});
+  await assert.rejects(deliver({...f.where, without: [], yes: f.notice().fingerprint}, async () => { throw new Error('zz-error-canary'); }),
     (error: Json) => error.code === 'EGRESS_OUTCOME_UNKNOWN' && !/zz-/.test(`${error.message} ${error.detail}`));
-  await f.give(yes, [], {outcome: 'sent', usage: {input_tokens: -1, output_tokens: 1}});
+  await f.give(f.notice().fingerprint, [], {outcome: 'sent', usage: {input_tokens: -1, output_tokens: 1}});
   assert.deepEqual(f.lines().filter(line => line.event === 'ended').map(line => [line.outcome, line.usage]),
     [['failed', 'UNKNOWN'], ['unknown', 'UNKNOWN'], ['sent', 'UNKNOWN']]);
   assert.doesNotMatch(readFileSync(f.receiptsPath, 'utf8'), /zz-/);
@@ -631,7 +630,8 @@ test('C6: by a link to the configuration the month adds the same receipts', asyn
   const byLink = () => deliver({...f.where, configPath: link, without: [], yes}, f.send());
   // First by the link: what it spends is written where the file itself is read.
   await byLink();
-  for (const again of [() => f.give(yes), byLink]) await assert.rejects(again(), {code: 'EGRESS_CAP_EXCEEDED'});
+  for (const again of [() => f.give(f.notice().fingerprint),
+    () => deliver({...f.where, configPath: link, without: [], yes: f.notice().fingerprint}, f.send())]) await assert.rejects(again(), {code: 'EGRESS_CAP_EXCEEDED'});
   assert.equal(f.sent.length, 1);
   assert.equal(readReceipts(link).length, 1);
   assert.equal(f.lines().length, 2);
@@ -655,7 +655,7 @@ test('C5: when the second receipt cannot be written the reply is still given, an
   assert.equal(done.outcome, 'sent');
   assert.equal(done.receipt_incomplete, true);
   chmodSync(f.receiptsPath, 0o600);
-  await assert.rejects(deliver({...f.where, without: [], yes}, async () => {
+  await assert.rejects(deliver({...f.where, without: [], yes: f.notice().fingerprint}, async () => {
     chmodSync(f.receiptsPath, 0o400);
     throw new Error('broken off');
   }), {code: 'EGRESS_OUTCOME_UNKNOWN'});
@@ -721,4 +721,36 @@ test('C2: a database in WAL, where a read does not hold back a withdrawal, lets 
   await assert.rejects(f.give(yes), inWal);
   assert.equal(f.sent.length, 0);
   assert.deepEqual(f.lines(), []);
+});
+
+test('C4: a yes is good for one delivery, or for each call of its plan once and in order', async t => {
+  const f = fixture(t);
+  f.save('primera');
+  const used = {code: 'EGRESS_NOTICE_CHANGED'};
+  const yes = f.notice().fingerprint;
+  await f.give(yes);
+  await assert.rejects(f.give(yes), used);
+  // Another notice of the same notes is another yes.
+  assert.notEqual(f.notice().fingerprint, yes);
+
+  const where = {...f.where, without: [], plan: {calls: 3, overhead_bytes: 100}};
+  const pass = prepareNotice(where).fingerprint;
+  const call = (done: number) => deliver({...where, yes: pass, done}, f.send());
+  await assert.rejects(call(1), used);
+  await call(0);
+  await assert.rejects(call(0), used);
+  await assert.rejects(call(2), used);
+  await call(1);
+  await assert.rejects(call(1), used);
+  await call(2);
+  for (const done of [0, 1, 2]) await assert.rejects(call(done), used);
+  assert.equal(f.sent.length, 4);
+
+  // A call claimed with what other deliveries wrote is not of this pass either.
+  const old = prepareNotice(where).fingerprint;
+  await deliver({...where, yes: old}, f.send());
+  await f.give(f.notice().fingerprint);
+  await f.give(f.notice().fingerprint);
+  await assert.rejects(deliver({...where, yes: old, done: 2}, f.send()), used);
+  assert.equal(f.sent.length, 7);
 });

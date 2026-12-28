@@ -405,3 +405,11 @@ for (const signal of ['SIGHUP', 'SIGQUIT'] as const) {
     assert.match(stdout, /se ha parado \(CANCELLED\)/);
   });
 }
+
+test('C7: a yes to the exam is good for one exam', async t => {
+  const f = await configured(t, 'local', 'knows');
+  const {fingerprint} = examNotice(f.configPath);
+  await takeExam({configPath: f.configPath, yes: fingerprint});
+  await assert.rejects(takeExam({configPath: f.configPath, yes: fingerprint}), {code: 'EGRESS_NOTICE_CHANGED'});
+  assert.equal(f.prompts().length, CALLS);
+});
