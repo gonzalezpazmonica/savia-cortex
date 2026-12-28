@@ -21,6 +21,7 @@ The assistant could not ask for the context of a task or for what a claim rests 
 - A client that only accepts version `"3"` of `cortex_get` has to be updated.
 - Over MCP a claim that waits does not say what it waits for. The person reads it with `cortex depends`.
 - A call of `cortex_context` with several `kinds` counts a note once for each, so it reaches the work cap sooner.
+- The description of `cortex_get` no longer tells the assistant to say so when a note was withdrawn or replaced, nor that the id can be that of a cortex_find hit: both went so that it fits its length bound.
 - The descriptions published in `tools/list` grow, which every session pays in context.
 - A waiting note has its text over `cortex_get`. An assistant that ignores `status` may give it as current.
 - Whether an assistant calls these tools when their descriptions say has not been measured.
