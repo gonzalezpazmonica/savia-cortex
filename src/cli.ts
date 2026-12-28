@@ -6,7 +6,7 @@ import { isExpired, loadIdentity } from './identity.ts';
 import { parseRead, ReadError } from './read_batch.ts';
 import { ProposalStore, refuseMainDatabase } from './proposal_store.ts';
 import { runProposals } from './proposals_cli.ts';
-import { fts5Problem } from './runtime.ts';
+import { fts5Problem, refuseInsideModelCall } from './runtime.ts';
 import { checkInput, CortexError, MAX_BUNDLE_BYTES, Store } from './store.ts';
 
 const operations = ['observe', 'search', 'find', 'revoke', 'export', 'restore', 'batch', 'status'] as const;
@@ -46,6 +46,7 @@ function answerFlags(command: string | undefined, flags: string[]) {
 
 async function main() {
   process.umask(0o077);
+  refuseInsideModelCall();
   const args = process.argv.slice(2);
   // SC-008 acceptance has its own arguments and reads no standard input.
   if (args[0] === 'proposals') return runProposals(args.slice(1));
