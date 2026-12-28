@@ -18,7 +18,7 @@ The exit status is 0 when it is sound and 1 when it is not, or when the check co
 - After a power cut or a full disk.
 - When a note you know you saved does not come up in `search` or `find`.
 
-No other command runs it. On 4000 invented notes a check took 1.5 to 2 seconds and a repair 4 to 6 seconds, on a busy machine.
+No other command runs it. On 4000 invented notes a check took 2 to 4 seconds and a repair 3 to 8 seconds, on a very busy machine (load 40 to 50 on 12 cores; [measures](../measurements/2026-12-28-tanda-m.md)).
 
 ## Repairing the indexes
 
