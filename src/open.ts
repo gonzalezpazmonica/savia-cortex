@@ -1,9 +1,11 @@
 // What is checked of the database file before and after it is opened. A check that fails throws, and the store
 // closes what it had opened. A new check is one more entry of BEFORE_OPEN or AFTER_OPEN.
-import { existsSync, type Stats, statSync } from 'node:fs';
+import { existsSync, readlinkSync, type Stats, statSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
-import { CortexError, databaseError } from './errors.ts';
+import { CortexError, databaseError, RECOVER } from './errors.ts';
 import * as fts from './fts.ts';
+import { ledgerPaths, onDisk } from './ledger.ts';
 import { waitForRestore } from './restore_lock.ts';
 import { checkVersion } from './schema.ts';
 
@@ -33,14 +35,15 @@ export function checkRuntime(runtimeProblem: () => string | undefined) {
 // file is refused only if it is still lost once no restore holds the lock.
 function checkDatabaseFile(opening: Opening) {
   const {path, exclusive, waitMs} = opening;
+  const traces = tracesOf(opening);
   let file, loss;
   try {
     file = statSync(path, {throwIfNoEntry: false});
-    loss = exclusive ? undefined : lossOf(file, opening);
+    loss = exclusive ? undefined : lossOf(file, traces);
     if (loss !== undefined) {
       waitForRestore(path, waitMs);
       file = statSync(path, {throwIfNoEntry: false});
-      loss = lossOf(file, opening);
+      loss = lossOf(file, traces);
     }
   } catch (error) {
     if (error instanceof CortexError) throw error;
@@ -56,16 +59,38 @@ function checkDatabaseFile(opening: Opening) {
   }
 }
 
-const RECOVER = 'Put a copy of the database back in its place, or run restore with the latest export';
+// The ledger beside the database and all of its ledgers, the mirror included, that were there before the file is
+// looked at. Through a link they are also those of the file it leads to: once that file is gone, the name of the
+// link says nothing of them.
+type Traces = {siblings: string[]; all: string[]};
 
-function lossOf(file: Stats | undefined, {path, ledgersBefore}: Opening): string | undefined {
-  // A ledger that cannot be looked at (a closed state directory) is no trace of an earlier database.
-  if (file === undefined && ledgersBefore.some(ledger => existsSync(ledger))) {
-    return 'DATABASE_MISSING: there is no database at that path, but there was one: its withdrawal ledger, or the ' +
-      `mirror of it, is still there. Nothing was created. ${RECOVER}. To start an empty database, use another path`;
+function tracesOf({path, ledgersBefore}: Opening): Traces {
+  // An in-memory database has no ledger.
+  const own = ledgerPaths(path);
+  const target = own.length === 0 ? [] : ledgerPaths(linkTarget(path));
+  return {siblings: [...own.slice(0, 1), ...target.slice(0, 1)],
+    all: [...ledgersBefore, ...target.filter(file => onDisk(file))]};
+}
+
+// Where a chain of links ends, also when nothing is there. A circle ends anywhere: SQLite reports it.
+function linkTarget(path: string): string {
+  let current = resolve(path);
+  for (let hops = 0; hops < 40; hops++) {
+    try { current = resolve(dirname(current), readlinkSync(current)); } catch { break; }
   }
-  if (file?.isFile() && file.size === 0 && ledgersBefore.includes(path + '.withdrawn')) {
-    return `DATABASE_EMPTIED: the database file is empty but its withdrawal ledger exists. ${RECOVER}`;
+  return current;
+}
+
+const RECOVERY = RECOVER[0].toUpperCase() + RECOVER.slice(1);
+
+function lossOf(file: Stats | undefined, {siblings, all}: Traces): string | undefined {
+  // A ledger that cannot be looked at (a closed state directory) is no trace of an earlier database.
+  if (file === undefined && all.some(ledger => existsSync(ledger))) {
+    return 'DATABASE_MISSING: there is no database at that path, but there was one: its withdrawal ledger, or the ' +
+      `mirror of it, is still there. Nothing was created. ${RECOVERY}. To start an empty database, use another path`;
+  }
+  if (file?.isFile() && file.size === 0 && siblings.some(ledger => all.includes(ledger))) {
+    return `DATABASE_EMPTIED: the database file is empty but its withdrawal ledger exists. ${RECOVERY}`;
   }
   return undefined;
 }

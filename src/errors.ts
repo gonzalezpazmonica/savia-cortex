@@ -1,9 +1,13 @@
+// How to recover. The export first: a copy of the file does not know what was withdrawn after it was made.
+export const RECOVER = 'run restore with the latest export. Put a copy of the database file back only if nothing was ' +
+  'saved or withdrawn after it was made';
+
 // What an error of SQLite means to whoever has to act on it, by its primary code. Anything else has no detail.
 const BUSY = 'DATABASE_BUSY: another process is using the database file. Nothing is wrong with it. Wait a moment ' +
   'and run the command again';
 const DAMAGED = 'DATABASE_DAMAGED: the database file is incomplete, damaged or not a database. Running the command ' +
   'again does not help. Check that the path is the right one. If it is, keep the file apart under another name and ' +
-  'put a good copy in its place, or run restore with the latest export';
+  RECOVER;
 const SQLITE_DETAILS = new Map([[5, BUSY], [6, BUSY], [11, DAMAGED], [26, DAMAGED]]);
 
 function sqliteDetail(error: unknown): string | undefined {
@@ -31,6 +35,19 @@ export class CortexError extends Error {
 export function databaseError(error: unknown): unknown {
   return !(error instanceof CortexError) && sqliteDetail(error) !== undefined ?
     new CortexError('UNAVAILABLE', undefined, error) : error;
+}
+
+// Makes every method of an object throw what `databaseError` gives, so that a busy or damaged file met after the
+// open is said as one met by it, whichever method meets it.
+export function saying<T extends object>(methods: T): T {
+  for (const [name, property] of Object.entries(Object.getOwnPropertyDescriptors(methods))) {
+    const run: unknown = property.value;
+    if (typeof run !== 'function' || name === 'constructor') continue;
+    Object.defineProperty(methods, name, {...property, value(this: unknown, ...args: unknown[]) {
+      try { return run.apply(this, args); } catch (error) { throw databaseError(error); }
+    }});
+  }
+  return methods;
 }
 
 // SC-014: a text that was withdrawn is about to be stored again. It names record identifiers, never text.
