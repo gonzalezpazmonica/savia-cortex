@@ -22,7 +22,7 @@ No command creates a database. `list` and `explain` open it read-only and change
  "statement_from": ["…"]}
 ```
 
-It is the operation `claim_add` of [SC-007 annex A1](../specs/SC-007-A1-source-withdrawal-slice.md). `threshold` is the number of groups needed (default 1). `group` names the origin of a source: copies of one origin share it and count once. `derived_from` says that a source repeats another one of the same claim. A source with neither is `unknown` and adds no support. `statement_from` names the notes the sentence was taken from. Up to 64 sources per role, 4096 claims per namespace.
+It is the operation `claim_add` of [SC-007 annex A1](../specs/SC-007-A1-source-withdrawal-slice.md). `threshold` is the number of groups needed (default 1). `group` names the origin of a source: copies of one origin share it and count once. `derived_from` says that a source repeats another one of the same claim. A source with neither is `unknown` and adds no support. `statement_from` names the notes the sentence was taken from; one that was withdrawn is `ALREADY_REVOKED`, and one that a correction replaced is taken. Up to 64 sources per role, 4096 claims per namespace.
 
 The object is closed, also each source: an unknown key is `INVALID_INPUT`, and so is a group named `unknown`. Besides the errors of `claim_add` (`NOT_FOUND`, `ALREADY_REVOKED`, `CONFLICT` for a key used with other content, `LIMIT_EXCEEDED`), the command stops, writing nothing:
 

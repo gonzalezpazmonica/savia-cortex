@@ -201,6 +201,7 @@ export class Store {
       if (!options.exclusive) {
         this.syncLedgers();
         this.forgetOldReasons();
+        this.keyOldStatements();
       }
       updateIndexes(this.db, apply => this.transaction(apply));
     } catch (error) {
@@ -577,7 +578,7 @@ export class Store {
   // the proposal that saved it (version 1: it created the record), keep the keyed form of their hash. Without
   // a key they stay as they were, and `entry` has already said that no mark was left.
   private keyReceipts() {
-    if (this.erased.length === 0) return;
+    if (this.erased.length + this.unsaid.length === 0) return;
     const ring = readKeyring();
     if (ring.status !== 'ok') return;
     const key = ring.keys.get(ring.current)!;
@@ -631,7 +632,9 @@ export class Store {
     const named = this.hiddenByLedger(namespace);
     const before = claims.conditions(this.db, namespace, named, true);
     const receipt = apply();
-    return Object.assign(receipt, {rested_on_it: rested(before, claims.conditions(this.db, namespace, named, true), ids, receipt.record_id)});
+    // A link to a version before a correction is a declared one too.
+    const all = [...ids, ...history.replacedBy(this.db, namespace, ids)];
+    return Object.assign(receipt, {rested_on_it: rested(before, claims.conditions(this.db, namespace, named, true), all, receipt.record_id)});
   }
 
   private flushWithdrawn() {
@@ -877,6 +880,18 @@ export class Store {
     }
   }
 
+  // SC-007 annex A7, once per database: the receipts of the sentences that were erased when it was brought up to date
+  // (src/schema.ts), which has no key at hand. Without a key the next open tries again.
+  private keyOldStatements() {
+    const erased = () => this.db.prepare("SELECT 1 FROM cortex_meta WHERE key='statements_keyed'").get() !== undefined ? [] :
+      this.db.prepare("SELECT namespace, id FROM claims WHERE statement=''").all() as Array<{namespace: string; id: string}>;
+    if (erased().length === 0 || readKeyring().status !== 'ok') return;
+    this.transaction(() => {
+      this.unsaid = erased();
+      if (this.unsaid.length > 0) this.db.exec("INSERT INTO cortex_meta VALUES('statements_keyed', '1')");
+    });
+  }
+
   // Rule 5 at recomputation: whatever still derives from a withdrawn source, past the bound of the
   // withdrawal itself or through a plain revoke, is withdrawn now. Runs inside the caller's transaction.
   private settleDerived(namespace: string, why = leaving()) {
@@ -954,8 +969,11 @@ export class Store {
           // The conclusion text is derived from a source when the operator says so, or when it is that
           // source's text (exact comparison; nothing is inferred). Recorded now: a withdrawal erases the text.
           const derived = new Set(sources);
+          const withdrawn = this.withdrawnInLedger(namespace);
           for (const record of derived) {
             if (!this.db.prepare('SELECT 1 FROM records WHERE namespace=? AND id=?').get(namespace, record)) throw new CortexError('NOT_FOUND');
+            // Withdrawn already, no withdrawal to come would erase the sentence. One that was only corrected still can be.
+            if (!this.erasable(namespace, record) || withdrawn.has(record)) throw new CortexError('ALREADY_REVOKED');
           }
           // Compared in JS: SQLite folds only ASCII case and trims only ASCII blanks. Sources already
           // derived from a withdrawn one are not valid sources.

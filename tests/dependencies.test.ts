@@ -470,6 +470,14 @@ test('C5: a link to a version before a correction is a declared one, and depends
   const listed = (await depends(f.database, scope, 'list', {id: next})).depends as Dict;
   assert.deepEqual([listed.dependents, listed.waiting], [[], [{id: form, kind: 'note', group: null, condition_id: channel}]]);
   assert.match(listed.detail, /^LINKED_TO_EARLIER_VERSION/);
+  const dir = mkdtempSync(join(tmpdir(), 'cortex-depends-'));
+  t.after(() => rmSync(dir, {recursive: true, force: true}));
+  writeFileSync(join(dir, 'scope.json'), JSON.stringify(scope));
+  const shown = spawnSync(process.execPath, [...NODE_FLAGS, 'src/cli.ts', 'depends', 'list', join(dir, 'scope.json'), f.database, next],
+    {cwd: root, encoding: 'utf8', env: process.env});
+  assert.equal(shown.status, 0, shown.stderr);
+  assert.doesNotMatch(shown.stdout, /Nadie declaró/);
+  assert.ok(shown.stdout.includes(`- nota ${form}: enlazada con ${channel}`), shown.stdout);
   const p = f.propose('revoke', revokeInput(next)) as Dict;
   const run = f.cli('accept', [p.proposal_id, '--hash', p.payload_hash]);
   assert.equal(run.status, 0, run.stderr);
@@ -646,6 +654,19 @@ test('C6: nor from one that only the ledger knows as withdrawn', t => {
   assert.throws(() => store.execute(scope, 'claim_add', {statement: UNIQUE, support: [{record_id: live, group: 'g'}], statement_from: [gone],
     idempotency_key: 'a'}), {code: 'ALREADY_REVOKED'});
   assert.deepEqual(sql(path, 'SELECT id FROM claims'), []);
+});
+
+test('C6: nor from one that the database holds as withdrawn when its ledger is lost', t => {
+  const w = world(t);
+  const [gone, live] = [w.note('fuente inventada'), w.note('medida')];
+  w.revoke(gone);
+  const before = process.env.CORTEX_STATE_DIR;
+  t.after(() => { process.env.CORTEX_STATE_DIR = before; });
+  process.env.CORTEX_STATE_DIR = join(w.dir, 'empty');
+  rmSync(`${w.path}.withdrawn`);
+  assert.throws(() => w.run('claim_add', {statement: UNIQUE, support: [{record_id: live, group: 'g'}], statement_from: [gone],
+    idempotency_key: 'a'}), {code: 'ALREADY_REVOKED'});
+  assert.deepEqual(inBytes(w.dir, UNIQUE), []);
 });
 
 // ── C7 ─────────────────────────────────────────────────────────────────────

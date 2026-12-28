@@ -57,8 +57,8 @@ export type World = {
   claims: (ids: string[]) => Set<string>;
   // Whether the claim is a conclusion when these notes are not in force.
   concludes: (claim: string, lapsed: ReadonlySet<string>) => boolean;
-  // What each note of the namespace was declared to derive from.
-  origins: () => Map<string, string[]>;
+  // Where a note or a claim comes from, one step up: other identifiers, or a name of its own for a group of origin.
+  origins: (id: string) => string[];
 };
 
 export type Judged = {
@@ -85,15 +85,14 @@ function linksOf(db: DatabaseSync, namespace: string): Link[] {
     WHERE namespace=? ORDER BY rowid`).all(namespace) as Link[];
 }
 
-// The groups of alternatives. Two groups that meet in a declared origin are one, whatever they were called.
-function alternatives(named: Link[], origins: () => Map<string, string[]>): Link[][] {
+// The groups of alternatives. Two groups that meet in an origin that is written down are one, whatever they were called.
+function alternatives(named: Link[], origins: World['origins']): Link[][] {
   const groups = [...Map.groupBy(named, link => link.group_id).values()];
   if (groups.length < 2) return groups;
-  const from = origins();
   let merged: Array<{links: Link[]; roots: Set<string>}> = [];
   for (const links of groups) {
     const roots = new Set(links.map(link => link.condition_id));
-    for (const id of roots) for (const origin of from.get(id) ?? []) roots.add(origin);
+    for (const id of roots) for (const origin of origins(id)) roots.add(origin);
     const same = merged.filter(other => !other.roots.isDisjointFrom(roots));
     merged = [...merged.filter(other => !same.includes(other)),
       {links: [...same.flatMap(other => other.links), ...links], roots: new Set([...roots, ...same.flatMap(other => [...other.roots])])}];
@@ -174,8 +173,10 @@ export type Rested = {declared: number; no_longer_current: number; record_ids: s
 
 export const NONE_DECLARED = 'NONE_DECLARED: nobody declared that something kept here rests on this one. ' +
   'It does not say that nothing does';
+export const LINKED_TO_EARLIER = 'LINKED_TO_EARLIER_VERSION: what rests on it was linked with a version that a correction ' +
+  'replaced, and waits to be linked with this one';
 
-// `written` is what the write itself saved, which was not current before.
+// `ids` are what left and the versions before it. `written` is what the write itself saved, which was not current before.
 export function rested(before: Judged, after: Judged, ids: string[], written: string): Rested {
   const fell = [...after.lapsed.keys()].filter(id => id !== written && !before.lapsed.has(id));
   const declared = after.links.filter(link => ids.includes(link.condition_id)).length;

@@ -21,6 +21,7 @@
 // - Nothing here reads a record's text to decide anything. Text is only served for valid sources.
 import type { DatabaseSync } from 'node:sqlite';
 import * as dependencies from './dependencies.ts';
+import { replacedDirectly } from './history.ts';
 
 export const MAX_CLAIMS = 4096;
 export const MAX_REFS = 64;
@@ -310,6 +311,7 @@ export function facts(db: DatabaseSync, namespace: string, hidden: Set<string>, 
 // the claims that wait to be recomputed, to say what a withdrawal leaves once it has finished.
 export function conditions(db: DatabaseSync, namespace: string, named: ReadonlySet<string>, settled = false): dependencies.Judged {
   let left: Set<string> | undefined;
+  const from = new Map<string, string[]>();
   return dependencies.judge(db, namespace, {
     held: ids => {
       const rule = hiddenRow(db, named);
@@ -327,15 +329,26 @@ export function conditions(db: DatabaseSync, namespace: string, named: ReadonlyS
       const {state, statement} = facts(db, namespace, new Set([...left, ...lapsed]), row);
       return state === 'current' && statement !== null;
     },
-    origins: () => {
-      const from = new Map<string, string[]>();
-      for (const row of db.prepare('SELECT DISTINCT record_id, derived_from FROM claim_refs WHERE namespace=? AND derived_from IS NOT NULL')
-        .all(namespace)) {
-        from.set(String(row.record_id), [...(from.get(String(row.record_id)) ?? []), String(row.derived_from)]);
-      }
-      return from;
+    origins: id => {
+      let known = from.get(id);
+      if (known === undefined) from.set(id, known = originsOf(db, namespace, id));
+      return known;
     },
   });
+}
+
+// Every place where the database says that two things have one origin. Of a note: what it derives from and its group of
+// origin (rules 1 and 2), in any claim, and the notes it replaced, whose origin it keeps. Of a claim: the sources that
+// support it and those of its sentence; what contradicts it is not what it rests on.
+function originsOf(db: DatabaseSync, namespace: string, id: string): string[] {
+  if (db.prepare('SELECT 1 FROM records WHERE namespace=? AND id=?').get(namespace, id) === undefined) {
+    return [...statementSources(db, namespace, id), ...db.prepare(`SELECT record_id FROM claim_refs
+      WHERE namespace=? AND claim_id=? AND kind='support'`).all(namespace, id).map(row => String(row.record_id))];
+  }
+  const said = db.prepare('SELECT derived_from, group_id FROM claim_refs WHERE namespace=? AND record_id=?').all(namespace, id);
+  // No identifier holds a NUL, so a group is never taken for one.
+  return [...replacedDirectly(db, namespace, id), ...said.flatMap(row => [
+    ...(row.derived_from === null ? [] : [String(row.derived_from)]), ...(row.group_id === null ? [] : [`\0${row.group_id}`])])];
 }
 
 type Source = {record_id: string; source_ref: string; observed_at: string; text: string | null; group: string | null};

@@ -158,7 +158,11 @@ function describe({depends: said, relinked = []}: Reply): string {
       (item.reason === null ? 'se cumple' : `no se cumple, ${MISSING[item.reason]}`) +
       (item.current === null ? '' : `; ahora es ${shown(item.current)}, y hay que enlazar con ella`)))]),
     ...(missing ? [`No se da por cumplida: ${MISSING.not_accredited}.`] : []),
-    ...(said.dependents.length === 0 ? ['Nadie declaró que algo guardado dependa de ella. Eso no dice que nada dependa.',
+    ...(said.waiting === undefined ? [] : ['Dependen de una versión anterior, y hay que enlazarlas con esta:',
+      ...said.waiting.map(item => `- ${KINDS[item.kind as keyof typeof KINDS]} ${shown(item.id)}${group(item.group)}: ` +
+        `enlazada con ${shown(item.condition_id)}`)]),
+    ...(said.dependents.length === 0 && said.waiting !== undefined ? ['Los enlaces no viajan en una copia exportada.'] :
+      said.dependents.length === 0 ? ['Nadie declaró que algo guardado dependa de ella. Eso no dice que nada dependa.',
       'Los enlaces no viajan en una copia exportada.'] :
       ['Dependen de ella:', ...said.dependents.map(item => `- ${KINDS[item.kind as keyof typeof KINDS]} ${shown(item.id)}${group(item.group)}: ` +
         (item.met ? 'vigente' : 'guardada, no se presenta como vigente'))]),

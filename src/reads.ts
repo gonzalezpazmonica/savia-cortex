@@ -4,7 +4,7 @@
 // The lookup of `get` is still in src/store.ts: tests/mcp_get.test.ts reads it there. Its reply is `shown`.
 import type { DatabaseSync } from 'node:sqlite';
 import * as claims from './claims.ts';
-import { NONE_DECLARED } from './dependencies.ts';
+import { LINKED_TO_EARLIER, NONE_DECLARED, type Link } from './dependencies.ts';
 import { CortexError } from './errors.ts';
 import * as explanation from './explain.ts';
 import * as fts from './fts.ts';
@@ -428,11 +428,17 @@ function depends(context: ReadContext, data: Dict) {
         reason: reason === null ? null : explanation.missing(context, named, [{...link, reason}])[0].reason,
         current: reason === 'left' ? last(link.condition_id) : null};
     });
-    const dependents = judged.links.filter(link => link.condition_id === id).map(link => ({id: link.dependent_id,
-      kind: judged.claims.has(link.dependent_id) ? 'claim' : 'note', group: link.group_id, met: !judged.lapsed.has(link.dependent_id)}));
+    const dependent = (link: Link) => ({id: link.dependent_id, kind: judged.claims.has(link.dependent_id) ? 'claim' : 'note', group: link.group_id});
+    const dependents = judged.links.filter(link => link.condition_id === id)
+      .map(link => ({...dependent(link), met: !judged.lapsed.has(link.dependent_id)}));
+    // Linked with a version that this note replaced.
+    const before = new Set(history.replacedBy(db, namespace, [id]));
+    const waiting = judged.links.filter(link => before.has(link.condition_id) && link.dependent_id !== id)
+      .map(link => ({...dependent(link), condition_id: link.condition_id}));
     return {id, kind: note ? 'note' : 'claim', status, current: left ? last(id) : null, conditions, dependents,
       ...(judged.lapsed.has(id) && {conditions_not_met: explanation.missing(context, named, judged.lapsed.get(id)!)}),
-      ...(dependents.length === 0 && {detail: `${NONE_DECLARED}. Links do not travel in an exported copy`})};
+      ...(waiting.length > 0 && {waiting}),
+      ...(dependents.length === 0 && {detail: `${waiting.length > 0 ? LINKED_TO_EARLIER : NONE_DECLARED}. Links do not travel in an exported copy`})};
   });
 }
 
