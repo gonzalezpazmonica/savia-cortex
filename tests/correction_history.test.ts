@@ -462,6 +462,44 @@ test('C5: a no names only the old version that was withdrawn, not the history th
   assert.deepEqual(texts(f, ids[2]), [null, SECOND, THIRD]);
 });
 
+// More hidden notes than the 100 that the warning lists: an older database beside the ledger that names them all.
+function manyHidden(t: TestContext) {
+  const f = proposalsFixture(t);
+  const ids = f.main(store => Array.from({length: 105}, (_, i) =>
+    (store.execute(scope, 'observe', observe(`nota de prueba ${i}`, `many-${i}`)) as {record_id: string}).record_id));
+  copyFileSync(f.database, join(f.dir, 'kept-copy'));
+  f.main(store => { for (const id of ids) store.execute(scope, 'revoke', revoke(id, 1)); });
+  copyFileSync(join(f.dir, 'kept-copy'), f.database);
+  return {f, ids};
+}
+
+test('C5: a no counts every hidden note, also those that the warning leaves out of its list', t => {
+  const {f, ids} = manyHidden(t);
+  const [one, two] = ['one', 'two'].map(key => f.propose('observe', observeInput(key, `otra cosa ${key}`)));
+  const run = f.cli('reject', [one.proposal_id, '--json']);
+  assert.deepEqual([...reply(run).withdrawn_by_ledger].sort(), [...ids].sort());
+  // The warning keeps its bound and says the whole number.
+  const warning = JSON.parse(run.stderr.trim()) as Json;
+  assert.equal(warning.record_ids.length, 100);
+  assert.match(warning.detail, /names 105 record/);
+  const human = f.cli('reject', [two.proposal_id]).stdout;
+  assert.match(human, /hay 105 recuerdos/);
+  assert.match(human, /… y 95 más/);
+});
+
+test('C5: the view of a withdrawal says the same of a hidden note that the warning leaves out of its list', t => {
+  const {f, ids} = manyHidden(t);
+  const proposals = f.queue(store => ids.map(id => store.create(scope, 'revoke', revokeInput(id, `r-${id}`)) as Receipt));
+  const listed = (JSON.parse(f.cli('show', [proposals[0].proposal_id, '--json']).stderr.trim()) as Json).record_ids as string[];
+  const views = [ids.findIndex(id => listed.includes(id)), ids.findIndex(id => !listed.includes(id))].map(i => {
+    assert.ok(i >= 0);
+    const {target_changed, effect} = reply(f.cli('show', [proposals[i].proposal_id, '--json'])).proposal;
+    return {target_changed, code: effect.code};
+  });
+  assert.equal(views[0].target_changed, false);
+  assert.deepEqual(views[1], views[0]);
+});
+
 test('C5: a batch cut at any step gives the same guarantee, and sending it again finishes it', {timeout: 600_000}, async t => {
   await cuts(() => {
     const f = proposalsFixture(t);
