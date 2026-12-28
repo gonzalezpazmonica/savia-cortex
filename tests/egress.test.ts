@@ -749,8 +749,8 @@ test('C4: a yes is good for one delivery, or for each call of its plan once and 
   // A call claimed with what other deliveries wrote is not of this pass either.
   const old = prepareNotice(where).fingerprint;
   await deliver({...where, yes: old}, f.send());
-  await f.give(f.notice().fingerprint);
+  // One other delivery, and a claim of two calls made: the count fits and only the order of the calls tells.
   await f.give(f.notice().fingerprint);
   await assert.rejects(deliver({...where, yes: old, done: 2}, f.send()), used);
-  assert.equal(f.sent.length, 7);
+  assert.equal(f.sent.length, 6);
 });
