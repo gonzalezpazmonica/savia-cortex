@@ -163,31 +163,49 @@ test('C1: the reasons written before are erased if they repeat a withdrawn text;
   assert.doesNotMatch(JSON.stringify([exported(f.database, {history: true}), get(f.database, a, b)]), /proveedor|AMAPOLA/);
 });
 
-test('C1: another command can write while the reasons written before are compared', t => {
+// A database with a withdrawn text and three replaced notes, `reasons` beside their links as the version before left them.
+// `whenCompared` runs, with another connection that never waits, each time the next open makes a mark to compare one.
+function oldReasons(t: TestContext, reasons: Array<string | null>, whenCompared: (other: DatabaseSync, ids: string[]) => void) {
   const f = proposalsFixture(t);
-  const withdrawnText = 'la amapola azul se planta en marzo';
-  f.main(store => store.execute(scope, 'revoke', revoke((store.execute(scope, 'observe', note('g', withdrawnText)) as Json).record_id)));
-  const ids = ['a', 'b', 'c'].map(key => f.seed(key, `nota ${key}`));
+  f.main(store => store.execute(scope, 'revoke', revoke((store.execute(scope, 'observe', note('g', AZURE)) as Json).record_id)));
+  const ids = reasons.map((_, i) => f.seed(`o${i}`, `nota ${i}`));
   ids.forEach((id, i) => correct(f, id, `nota cambiada ${i}`, `c${i}`));
   const other = new DatabaseSync(f.database);
   t.after(() => other.close());
-  const put = other.prepare('UPDATE supersessions SET reason=? WHERE old_id=?');
-  ids.forEach((id, i) => put.run(i === 1 ? 'cambió el proveedor' : `antes ponía «${withdrawnText}», y no`, id));
+  ids.forEach((id, i) => other.prepare(PUT_REASON).run(reasons[i], id));
   other.exec("DELETE FROM cortex_meta WHERE key='reasons_checked'; PRAGMA busy_timeout = 0");
-  // Each comparison makes a mark: another connection asks for the write lock at that moment, without waiting.
   const hmac = Object.getPrototypeOf(createHmac('sha256', 'k'));
   const update = hmac.update;
-  let [compared, locked] = [0, 0];
   t.mock.method(hmac, 'update', function (this: unknown, ...given: unknown[]) {
-    compared += 1;
-    try { other.exec('BEGIN IMMEDIATE; ROLLBACK'); } catch { locked += 1; }
+    whenCompared(other, ids);
     return update.apply(this, given);
   });
   f.main(() => {});
   t.mock.restoreAll();
-  assert.ok(compared > ids.length, `${compared} marks were made`);
+  return f.main(store => store.supersessions(scope.namespace)).map(row => row.reason);
+}
+const AZURE = 'la amapola azul se planta en marzo';
+const PUT_REASON = 'UPDATE supersessions SET reason=? WHERE old_id=?';
+
+test('C1: another command can write while the reasons written before are compared', t => {
+  let [compared, locked] = [0, 0];
+  const left = oldReasons(t, [`antes ponía «${AZURE}», y no`, 'cambió el proveedor', `era ${AZURE}`], other => {
+    compared += 1;
+    try { other.exec('BEGIN IMMEDIATE; ROLLBACK'); } catch { locked += 1; }
+  });
+  assert.ok(compared > 3, `${compared} marks were made`);
   assert.equal(locked, 0, `${locked} of ${compared} comparisons kept the others from writing`);
-  assert.deepEqual(f.main(store => store.supersessions(scope.namespace)).map(row => row.reason), [null, 'cambió el proveedor', null]);
+  assert.deepEqual(left, [null, 'cambió el proveedor', null]);
+});
+
+test('C1: a reason that an older program writes while the others are compared is compared too', t => {
+  let written = false;
+  const left = oldReasons(t, ['cambió el proveedor', null], (other, ids) => {
+    if (!written) other.prepare(PUT_REASON).run(`era ${AZURE}`, ids[1]);
+    written = true;
+  });
+  assert.equal(written, true);
+  assert.deepEqual(left, ['cambió el proveedor', null]);
 });
 
 // ── C2: what get and the history say ───────────────────────────────────────
