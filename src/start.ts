@@ -168,23 +168,37 @@ function startStep(context: ReadContext, asked: Extract<StartStep, {op: 'start'}
     bytes: chosen.reduce((sum, held) => sum + held.size, 0), max_bytes, rest, notes: chosen.map(held => held.note)};
 }
 
-// How much of a text the section of `start` shows.
+// How much of a text and how many changes the section of `start` shows of one petition.
 const SHOWN = 200;
+const SHOWN_CHANGES = 3;
+// What is shown of them, less and less, until the first petition fits: one of them must not leave the section empty.
+const SHORTER = [[SHOWN_CHANGES, SHOWN], [1, SHOWN], [1, 40], [1, 0]] as const;
+
+function shortened(whole: attention.Item, changes: number, length: number): attention.Item {
+  const characters = Array.from(whole.untrusted_text ?? '');
+  if (characters.length <= length && whole.changes.length <= changes) return whole;
+  return {...whole, changes: whole.changes.slice(0, changes),
+    ...(whole.untrusted_text !== undefined && {untrusted_text: characters.slice(0, length).join('')}), cut: true};
+}
 
 const due = (context: ReadContext, named: ReadonlySet<string>, project: string) =>
   waitingFor(context, currentNotes(context.db, context.namespace, named, true), project);
 
-// How many wait, by kind, and the first of them that fit, with their texts cut short. The bytes are its own: it
+// How many wait, by kind, and the first of them that fit, cut short. The bytes are its own: it
 // takes nothing from those of the notes.
 function attentionSection(context: ReadContext, asked: Attention, project: string, named: ReadonlySet<string>, principal: string) {
   const {items: all, ...found} = due(context, named, project);
   const items: attention.Item[] = [];
   let bytes = 0;
   for (const whole of all) {
-    const characters = Array.from(whole.untrusted_text ?? '');
-    const item: attention.Item = characters.length <= SHOWN ? whole :
-      {...whole, untrusted_text: characters.slice(0, SHOWN).join(''), cut: true};
-    const size = Buffer.byteLength(JSON.stringify(item), 'utf8') + 1;
+    let item = whole;
+    let size = 0;
+    for (const [changes, length] of SHORTER) {
+      item = shortened(whole, changes, length);
+      size = Buffer.byteLength(JSON.stringify(item), 'utf8') + 1;
+      // Only the first one is cut further.
+      if (items.length > 0 || size <= asked.max_bytes) break;
+    }
     if (bytes + size > asked.max_bytes) break;
     bytes += size;
     items.push(item);

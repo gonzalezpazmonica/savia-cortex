@@ -96,7 +96,7 @@ A note is given whole, or with `"cut": true`, `text_bytes` (the bytes of the who
 
 `attention` is optional; without it the reply is as before. With it the step has one more field, `attention`, and the rest is unchanged: its `max_bytes`, from 1024 to 65536, is a budget of its own that takes nothing from that of the notes.
 
-It has the fields of [`cortex agenda due`](agenda-v0.md) for the project of the step: `authorizes_action` (`false`), `notice`, `intentions_checked`, `total`, `counts`, `deferred` and `items`, the first ones that fit, in the same order, with `untrusted_text` cut to 200 characters and `"cut": true`. Besides:
+It has the fields of [`cortex agenda due`](agenda-v0.md) for the project of the step: `authorizes_action` (`false`), `notice`, `intentions_checked`, `total`, `counts`, `deferred` and `items`, the first ones that fit, in the same order, each with at most 3 of its `changes` and its `untrusted_text` cut to 200 characters; one with something left out has `"cut": true`. If not even the first one fits, it is cut further, down to one change and no text, so that the section is not empty while something waits. Besides:
 
 | Field | Content |
 |---|---|
