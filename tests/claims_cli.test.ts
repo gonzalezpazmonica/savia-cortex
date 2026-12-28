@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
@@ -269,12 +269,22 @@ test('a note that derives from a withdrawn one and is not withdrawn yet does not
   const w = workspace(t);
   const origin = w.note('Invented origin report');
   const copy = w.note('forwarded figures of the invented origin');
-  const store = new Store(w.database, false, undefined, undefined, {traversalBound: 0});
+  const reason = w.note('Invented reason of a withdrawal');
+  // Cut off between the withdrawal and the recomputation: what derives from the origin still has its text.
+  const store = new Store(w.database, false, undefined, undefined,
+    {traversalBound: 0, afterWithdrawalRecorded: () => { throw new Error('interrupted'); }} as never);
   const scope = {principal: 'fixture', namespace: 'one'};
+  // A key that others can read is not used: the withdrawal leaves no mark, so only the note itself tells.
+  const keyFile = join(process.env.CORTEX_STATE_DIR!, 'withdrawal.key');
+  if (!existsSync(keyFile)) writeFileSync(keyFile, `${'1'.repeat(64)}\n`);
+  chmodSync(keyFile, 0o644);
+  t.after(() => chmodSync(keyFile, 0o600));
   store.execute(scope, 'claim_add', {idempotency_key: 'first', statement: SENTENCE,
     support: [{record_id: origin, group: 'g'}, {record_id: copy, derived_from: origin}]});
-  store.execute(scope, 'revoke', {record_id: origin, expected_version: 1, reason: 'invented', idempotency_key: 'r'});
+  assert.throws(() => store.execute(scope, 'withdraw', {record_ids: [origin], reason_record_id: reason,
+    idempotency_key: 'r'}), /interrupted/);
   store.close();
+  chmodSync(keyFile, 0o600);
   const said = refused(w.claims('add', [], {statement: 'B says: forwarded figures of the invented origin',
     idempotency_key: 'c'}), 'WITHDRAWN_BEFORE');
   assert.ok(!JSON.stringify(said).includes(copy));
