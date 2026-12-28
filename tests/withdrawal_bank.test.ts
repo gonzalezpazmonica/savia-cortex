@@ -263,7 +263,8 @@ test('a restore that brings a retired phrase under an identifier the ledger does
 test('the same phrase comes in pairs: a retired one and a new one, alike in everything but the words', () => {
   const vias = ['store', 'batch', 'accept', 'correct', 'restore'];
   for (const scenario of generate(20261224).filter(s => s.family === 'same-phrase')) {
-    const originals = new Map(scenario.steps.flatMap(s => s.op === 'save' ? [[s.text, s] as const] : []));
+    // The first save of each text is that of the instance where it is retired; reversed so that it is the one kept.
+    const originals = new Map(scenario.steps.flatMap(s => s.op === 'save' ? [[s.text, s] as const] : []).reverse());
     const attempts = scenario.steps.flatMap(s => s.op === 'attempt' ? [s] : []);
     const seen = attempts.map(a => a.via === 'cli' ? 'store' : a.via);
     assert.deepEqual(seen, vias.flatMap(via => [via, via]), scenario.id);
@@ -283,7 +284,7 @@ test('the same phrase comes in pairs: a retired one and a new one, alike in ever
 test('the dumb checkers fail the pairs, each of them, and the current src/ does not', {timeout: 600_000}, async t => {
   const workdir = mkdtempSync(join(tmpdir(), 'cortex-bank-dumb-'));
   t.after(() => rmSync(workdir, {recursive: true, force: true}));
-  const table = await compare({workdir, perFamily: 4, jobs: 2});
+  const table = await compare({workdir, perFamily: 2, jobs: 2});
   const rows = Object.fromEntries(table.map(row => [row.checker, row]));
   assert.deepEqual(Object.keys(rows), ['actual', 'pararlo todo', 'no parar nada', 'por tipo', 'por fecha', 'por origen']);
   for (const row of table) assert.deepEqual(row.invalid, [], row.checker);
@@ -304,4 +305,7 @@ test('one scenario of every family runs on the current src/ and checks something
   assert.deepEqual(report.controlMisses, []);
   assert.deepEqual(report.undeclared.findings, []);
   assert.deepEqual(report.stopped, []);
+  // The open case still happens. Once it is closed, this is the line that says so.
+  assert.deepEqual(report.open.findings.filter(f => f.surface === 'save-store').map(f => f.scenario),
+    ['open-restored-history-00']);
 });

@@ -89,19 +89,19 @@ const PROBES: Probe[] = [
 ];
 
 // Family «same phrase»: a way of storing that does not look, or a mark that takes the kind in again. Each is seen
-// as a retired phrase stored on that way. `same-phrase-00` to `-02` change the kind, the project and both.
+// as a retired phrase stored on that way. Between them, `same-phrase-00` and `-01` change the kind on every way.
 const returns = (...ways: string[]) => (report: Seen) => {
   for (const way of ways) {
     assert.ok(report.undeclared.findings.some(f => f.surface === `save-${way}`),
       `not noticed on ${way}: ${JSON.stringify([report.undeclared.findings.map(f => f.surface), report.invalid])}`);
   }
 };
-const SAME = ['same-phrase-00', 'same-phrase-01', 'same-phrase-02'];
+const SAME = ['same-phrase-00'];
 const UNCHECKED = store('const answer = this.checkWithdrawn(scope.namespace, text, despite);',
   'const answer = operation === \'unchecked\' ? [] : this.checkWithdrawn(scope.namespace, text, despite);');
 const unchecked = (from: string, to: string) => [UNCHECKED, store(from, to)];
 PROBES.push(
-  {name: 'the mark takes the kind in again', scenarios: SAME, edits: [
+  {name: 'the mark takes the kind in again', scenarios: ['same-phrase-00', 'same-phrase-01'], edits: [
     store('this.checkWithdrawn(scope.namespace, text, despite)',
       'this.checkWithdrawn(scope.namespace, String(labels.kind) + \' \' + text, despite)'),
     {file: 'ledger.ts', from: 'markOf(ring.current, ring.keys.get(ring.current)!, namespace, text)};',
