@@ -175,7 +175,7 @@ The [work context](context-v0.md) in one call: the read behind `cortex context`,
 
 ## cortex_explain
 
-Why a claim stands: the read behind `cortex claims explain`. It is read-only. Input, closed: `claim_id` (1 to 128 UTF-8 bytes), which `cortex_context` gives. An absent claim and one of another namespace are the same `NOT_FOUND`.
+Why a claim stands: the read behind `cortex claims explain`. It is read-only. Input, closed: `claim_id`, the id that `cortex_context` gives, bounded as the tool schema says. An absent claim and one of another namespace are the same `NOT_FOUND`.
 
 `data` is `{"claim": …}` as [`claims-v0`](claims-v0.md#list-and-explain) says, with two things left out, so that the assistant is not told that something was withdrawn: there is no `withdrawal_reasons`, and a condition that is not met because its note was withdrawn is not listed in `conditions_not_met` (the state still says `condition_not_met`). A source that left is not there, as in the terminal. A claim whose withdrawal has not been recomputed has only `claim_id` and `state` `denied`. The work cap counts the sources the reply would name and is checked after the read, as the deadline is.
 
