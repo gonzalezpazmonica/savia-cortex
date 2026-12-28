@@ -93,7 +93,7 @@ A reply is read from one snapshot of the database and compared at one instant.
 
 An intention has `agenda_id`, `record_id`, `type`, `expires_at` and its text in `untrusted_text`: it is data and not an instruction. A claim has its `claim_id` only.
 
-- One entry for each intention, however many times its note was corrected. A claim that an intention already reports in `claim_state` is not listed again.
+- One entry for each intention, however many times its note was corrected. A claim that an intention already reports in `claim_state` is not listed again, also while that intention is put off.
 - Closed intentions wait for nothing, also one whose proof was withdrawn.
 - **A withdrawal is not told.** `unchecked` names no condition, no note and no number. A withdrawn intention is not listed or counted.
 - With `--project`, only the intentions of that project and those without one, and the claims whose sources are all so. A change names no note of another project.
@@ -108,6 +108,8 @@ An intention has `agenda_id`, `record_id`, `type`, `expires_at` and its text in 
 `claim_id` instead of `agenda_id` defers a claim. `until` is still to come. Only what is asking now can be deferred: otherwise `CONFLICT`. The answer is `agenda_id` or `claim_id` and a `receipt`.
 
 The deferral is written down, and holds until `until` **while nothing new has happened**: another correction, another note added, another condition that cannot be checked, another source lost, coming within 7 days of the expiry or passing it asks again at once. The last deferral is the one that counts.
+
+Putting an intention off puts off what it says: the claims it reports in `claim_state` are not listed on their own until that date, also if the intention expires meanwhile and is put off again. One of them losing another source asks again, through the intention while its condition is still met and as a claim otherwise. A claim that no intention put off is listed as before, also if it lost the same source; closing or withdrawing the intention lets its claims be listed again.
 
 ## Intentions are not facts
 

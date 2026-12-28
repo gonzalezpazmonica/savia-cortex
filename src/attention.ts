@@ -22,7 +22,8 @@ type Change = {on: string; [field: string]: unknown};
 export type Item = {kind: Kind; agenda_id?: string; record_id?: string; type?: string; claim_id?: string; expires_at?: string;
   changes: Change[]; untrusted_text?: string; cut?: true};
 // `seen` stands for what has changed: a deferral holds while nothing is there that was not there when it was made.
-type Petition = {of: Of; id: string; rank: number; order: string; seen: string[]; item: Item};
+// `elsewhere` is a claim that is not listed for the project that was asked.
+type Petition = {of: Of; id: string; rank: number; order: string; seen: string[]; item: Item; elsewhere?: true};
 
 const exists = (db: DatabaseSync, name: string) =>
   db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?").get(name) !== undefined;
@@ -122,40 +123,56 @@ function unsupported(context: ReadContext, project: string | undefined): Petitio
     const id = String(row.id);
     const refs = claims.refsOf(db, namespace, id, hidden);
     const lost = refs.filter(ref => ref.kind === 'support' && claims.cut(refs, ref)).map(ref => ref.record_id).sort();
-    if (lost.length === 0 || refs.some(ref => note(ref.record_id) === undefined)) return [];
+    if (lost.length === 0) return [];
     const state = row.pending === 1 ? 'denied' : claims.evaluate(refs, Number(row.threshold)).state;
     if (state === 'current') return [];
-    return [{of: 'claim', id, rank: KINDS.indexOf('claim'), order: state === 'stale' ? '1' : '0', seen: [mark(state, lost)],
-      item: {kind: 'claim', claim_id: id, changes: [{on: 'claim_support', state}]}}];
+    // The mark names the claim: two that lost the same source are two things.
+    return [{of: 'claim', id, rank: KINDS.indexOf('claim'), order: state === 'stale' ? '1' : '0', seen: [mark(id, state, lost)],
+      item: {kind: 'claim', claim_id: id, changes: [{on: 'claim_support', state}]},
+      ...(refs.some(ref => note(ref.record_id) === undefined) && {elsewhere: true as const})}];
   });
 }
 
+// The claims that an intention reports: what they lost is part of what it says, so putting it off puts that off too.
+const reportedBy = (petition: Petition) =>
+  petition.item.changes.flatMap(change => change.on === 'claim_state' ? [String(change.claim_id)] : []);
+
 function petitions(agenda: Agenda, context: ReadContext, served: Rule, project: string | undefined) {
   const {checked, found} = intentions(agenda, context, served, project);
-  return {checked, found: [...found, ...unsupported(context, project)]};
+  const claimed = unsupported(context, project);
+  // Also of a claim of another project: the intention names it, and asks again when it loses more.
+  const losses = new Map(claimed.map(claim => [claim.id, claim.seen]));
+  for (const petition of found) petition.seen.push(...reportedBy(petition).flatMap(id => losses.get(id) ?? []));
+  return {checked, intentions: found, claims: claimed.filter(claim => !claim.elsewhere)};
 }
 
-// Whether the person put this one off and nothing new has happened to it.
-function deferred(context: ReadContext): (petition: Petition) => boolean {
+// What had changed when the person last put this one off, while that date has not come.
+function deferrals(context: ReadContext): (petition: Petition) => Set<string> | undefined {
   const {db, namespace} = context;
-  if (!exists(db, 'agenda_deferrals')) return () => false;
+  if (!exists(db, 'agenda_deferrals')) return () => undefined;
   const last = db.prepare('SELECT until, seen FROM agenda_deferrals WHERE namespace=? AND of=? AND id=? ORDER BY position DESC LIMIT 1');
   const now = context.clock();
-  return ({of, id, seen}) => {
+  return ({of, id}) => {
     const row = last.get(namespace, of, id);
-    if (!row || !(now < Date.parse(String(row.until)))) return false;
-    const before = new Set(JSON.parse(String(row.seen)) as string[]);
-    return seen.every(one => before.has(one));
+    return row && now < Date.parse(String(row.until)) ? new Set(JSON.parse(String(row.seen)) as string[]) : undefined;
   };
 }
 
+// Whether all of this was already there in one of those.
+const within = (petition: Petition, before: Set<string> | undefined) =>
+  before !== undefined && petition.seen.every(one => before.has(one));
+
 // What waits, once each, the most urgent first. `project` leaves out what is of another one.
 export function report(agenda: Agenda, context: ReadContext, served: Rule, project?: string) {
-  const {checked, found} = petitions(agenda, context, served, project);
-  const putOff = deferred(context);
-  const open = found.filter(petition => !putOff(petition));
-  const reported = new Set(open.flatMap(petition => petition.item.changes.map(change => change.on === 'claim_state' ? change.claim_id : undefined)));
-  const shown = open.filter(petition => petition.of !== 'claim' || !reported.has(petition.id))
+  const {checked, intentions: own, claims: lost} = petitions(agenda, context, served, project);
+  const found = [...own, ...lost];
+  const saved = deferrals(context);
+  const open = found.filter(petition => !within(petition, saved(petition)));
+  const reported = new Set(open.flatMap(reportedBy));
+  // A claim is not said again while an intention says it, or was put off when it had lost the same.
+  const putOff = own.map(saved);
+  const said = (claim: Petition) => reported.has(claim.id) || putOff.some(before => within(claim, before));
+  const shown = open.filter(petition => petition.of !== 'claim' || !said(petition))
     .sort((a, b) => a.rank - b.rank || (a.order < b.order ? -1 : a.order > b.order ? 1 : a.id < b.id ? -1 : 1));
   const counts = Object.fromEntries(KINDS.map(kind => [kind, shown.filter(petition => petition.item.kind === kind).length]));
   return {intentions_checked: checked, total: shown.length, counts, deferred: found.length - open.length,
@@ -166,7 +183,12 @@ export function report(agenda: Agenda, context: ReadContext, served: Rule, proje
 
 // What is asking now, to be written down with a deferral of it; null when nothing is.
 export function seenNow(agenda: Agenda, context: ReadContext, served: Rule, of: Of, id: string): string[] | null {
-  return petitions(agenda, context, served, undefined).found.find(petition => petition.of === of && petition.id === id)?.seen ?? null;
+  const {intentions: own, claims: lost} = petitions(agenda, context, served, undefined);
+  const petition = (of === 'claim' ? lost : own).find(one => one.id === id);
+  if (!petition) return null;
+  // What an earlier deferral of it covered stays covered, although it no longer says it (it has expired, say).
+  const before = of === 'intention' ? deferrals(context)(petition) : undefined;
+  return [...new Set([...petition.seen, ...lost.filter(claim => within(claim, before)).flatMap(claim => claim.seen)])];
 }
 
 // The table is made by the first deferral, inside its transaction. A program that does not know it defers nothing.
