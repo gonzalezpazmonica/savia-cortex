@@ -1,11 +1,12 @@
 // SC-008 annex A3: a corrected text is kept as history, only a withdrawal erases it, and neither is left halfway
 // by a cut. Invented data only.
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { appendFileSync, copyFileSync, existsSync, linkSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test, type TestContext } from 'node:test';
+import { ProposalStore } from '../src/proposal_store.ts';
 import { Store } from '../src/store.ts';
 import { NODE_FLAGS, OBSERVED, observeInput, proposalsFixture, revokeInput, root, scope, type Json } from './support/proposals.ts';
 
@@ -500,6 +501,24 @@ test('C5: the view of a withdrawal says the same of a hidden note that the warni
   assert.deepEqual(views[1], views[0]);
 });
 
+test('C5: list --json gives every hidden note the effect that show gives, also past the list of the warning', t => {
+  const {f, ids} = manyHidden(t);
+  const proposals = f.queue(store => ids.map(id => store.create(scope, 'revoke', revokeInput(id, `r-${id}`)) as Receipt));
+  const run = f.cli('list', ['--json']);
+  const listed = reply(run).proposals as Json[];
+  const warned = (JSON.parse(run.stderr.trim()) as Json).record_ids as string[];
+  assert.equal(warned.length, 100);
+  assert.deepEqual(listed.map(entry => entry.record_id).sort(), [...ids].sort());
+  const seen = (entry: Json) => [entry.target_changed, entry.effect.code, entry.effects.if_accepted, entry.previous_versions];
+  const shown = (record: string) =>
+    seen(reply(f.cli('show', [proposals[ids.indexOf(record)].proposal_id, '--json'])).proposal);
+  const inside = ids.find(id => warned.includes(id))!;
+  const outside = ids.find(id => !warned.includes(id))!;
+  for (const id of [inside, outside]) assert.deepEqual(seen(listed.find(entry => entry.record_id === id)!), shown(id));
+  // The five the warning leaves out are answered like the other hundred.
+  for (const entry of listed) assert.deepEqual([entry.target_changed, entry.effect.code], [false, 'erases'], entry.record_id);
+});
+
 test('C5: a batch cut at any step gives the same guarantee, and sending it again finishes it', {timeout: 600_000}, async t => {
   await cuts(() => {
     const f = proposalsFixture(t);
@@ -560,3 +579,58 @@ test('C5: a no, when nothing was cut, says that no note changed', t => {
   assert.match(run.stdout, /No se ha cambiado ningún recuerdo/);
   assert.equal(existsSync(f.database + '.withdrawing'), false);
 });
+
+
+// Two commands, each with its own proposal store or both on one, correct the same note at once.
+for (const [name, stores] of [['one proposal store', 1], ['two proposal stores', 2]] as const) {
+  test(`C1: two corrections of one note at once, from ${name}: one is saved, the other is told of the newer version`,
+    {timeout: 600_000}, async t => {
+    for (let round = 0; round < 6; round++) {
+      const f = proposalsFixture(t);
+      const second = correct(f, f.seed('first', FIRST), SECOND);
+      const texts2 = [THIRD, 'El invernadero de prueba se riega los sábados'];
+      const paths = texts2.map((_, i) => stores === 1 ? f.proposals : join(f.dir, `queue-${i}.sqlite`));
+      const sent = texts2.map((text, i) => {
+        const store = new ProposalStore(paths[i], {mainPath: f.database});
+        try { return store.create(scope, 'correct', correction(second, text, `both-${i}`)) as Receipt; } finally { store.close(); }
+      });
+      const args = (i: number) => ['proposals', 'accept', f.scopePath, f.database, paths[i], sent[i].proposal_id,
+        '--hash', sent[i].payload_hash, '--json'];
+      const run = (i: number) => new Promise<Ended>(resolve => {
+        const child = spawn(process.execPath, [...NODE_FLAGS, 'src/cli.ts', ...args(i)], {cwd: root, timeout: 120_000});
+        let stdout = '', stderr = '';
+        child.stdout.setEncoding('utf8').on('data', chunk => { stdout += chunk; });
+        child.stderr.setEncoding('utf8').on('data', chunk => { stderr += chunk; });
+        child.on('close', status => resolve({status, stdout, stderr}));
+      });
+      // Both commands are started while another writer holds the database, so that they meet on it.
+      const gate = new DatabaseSync(f.database);
+      gate.exec('PRAGMA busy_timeout = 10000; BEGIN IMMEDIATE');
+      const both = [run(0), run(1)];
+      await new Promise(resolve => setTimeout(resolve, 500));
+      gate.exec('COMMIT');
+      gate.close();
+      const ended = await Promise.all(both);
+      // A command that could not get its turn says so and leaves its proposal waiting: it is sent again.
+      const answered = ended.map((end, i) => {
+        if (end.stdout !== '') return end;
+        assert.equal(end.status, 1, end.stderr);
+        assert.match(end.stderr, /"error":"UNAVAILABLE"/);
+        return spawnSync(process.execPath, [...NODE_FLAGS, 'src/cli.ts', ...args(i)], {cwd: root, encoding: 'utf8', timeout: 120_000});
+      });
+      const step = `round ${round}: ${JSON.stringify(answered)}`;
+      const replies = answered.map(end => JSON.parse(end.stdout) as Json);
+      const winner = replies.findIndex(said => said.state === 'ACCEPTED');
+      assert.ok(winner >= 0, step);
+      const loser = 1 - winner;
+      assert.deepEqual([answered[winner].status, answered[loser].status, replies[loser].state, replies[loser].error,
+        replies[loser].applied], [0, 1, 'FAILED', 'STALE_VERSION', null], step);
+      const saved = replies[winner].applied.record_id;
+      assert.deepEqual([current(f, second), current(f, saved)], [null, texts2[winner]], step);
+      assert.deepEqual(texts2.map(text => reading(f, store => store.sameText(scope.namespace, text).identical.length)),
+        winner === 0 ? [1, 0] : [0, 1], step);
+      assert.deepEqual(withText(f, saved).map(version => version.text.exact), [FIRST, SECOND, texts2[winner]], step);
+      f.main(store => assert.equal(store.supersessions(scope.namespace).length, 2, step));
+    }
+  });
+}

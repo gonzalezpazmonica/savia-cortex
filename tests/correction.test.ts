@@ -400,6 +400,83 @@ for (const when of ['CORTEX_KILL_AT', 'CORTEX_KILL_AFTER']) {
   });
 }
 
+// The old note is in force, alone, its text never left it and the yes that comes late saves nothing.
+function stillOld(f: Fixture, old: string, receipt: {proposal_id: string; payload_hash: string}, step: string) {
+  assert.deepEqual(served(f.database, old), {old: OLD, saved: 0}, step);
+  const late = f.cli('accept', [receipt.proposal_id, '--hash', receipt.payload_hash, '--json']);
+  assert.equal(late.status, 1, `${step}: ${late.stderr}`);
+  const said = JSON.parse(late.stdout) as Json;
+  assert.deepEqual([said.state, said.applied], ['EXPIRED', null], step);
+  assert.deepEqual(live(f), [OLD], step);
+  f.main(store => {
+    assert.deepEqual(store.history(scope.namespace, old).map(entry => [entry.state, entry.text]), [['current', OLD]], step);
+    assert.deepEqual(store.supersessions(scope.namespace), [], step);
+  });
+}
+
+// Runs the yes of a correction killed at each step in turn, until it runs to its end.
+async function killedYes(t: TestContext, when: string, make: () => ReturnType<typeof corrected>,
+                         check: (one: ReturnType<typeof corrected>, n: number) => void) {
+  let next = 1, ended = false;
+  await Promise.all(Array.from({length: 4}, async () => {
+    while (!ended) {
+      const n = next++;
+      const one = make();
+      const run = await one.f.launch('accept', [one.receipt.proposal_id, '--hash', one.receipt.payload_hash, '--json'],
+        {hook: true, env: {[when]: String(n)}});
+      if (run.signal !== 'SIGKILL') { ended = true; assert.ok(n > 3, run.stderr); break; }
+      check(one, n);
+    }
+  }));
+}
+
+for (const when of ['CORTEX_KILL_AT', 'CORTEX_KILL_AFTER']) {
+  const side = when === 'CORTEX_KILL_AT' ? 'before' : 'after';
+  test(`C1: a yes killed ${side} any step, whose proposal then expires, leaves the old note in force`,
+    {timeout: 600_000}, async t => {
+    let expired = 0;
+    await killedYes(t, when, () => corrected(t), ({f, old, receipt}, n) => {
+      // Past the commit the correction is done: there is nothing left to expire.
+      if (served(f.database, old).saved === 1) return;
+      expired++;
+      f.queue(store => store.list(), {now: () => Date.now() + 8 * 86_400_000});
+      stillOld(f, old, receipt, `step ${n}`);
+    });
+    assert.ok(expired > 0);
+  });
+
+  test(`C1: a yes that comes after the proposal expired, killed ${side} any step, leaves the old note in force`,
+    {timeout: 600_000}, async t => {
+    // Proposed eight days ago: the command finds it expired and is the one that records it.
+    const late = () => {
+      const f = proposalsFixture(t);
+      const old = f.seed('old', OLD);
+      const receipt = f.propose('correct', correction(old), {now: () => Date.now() - 8 * 86_400_000});
+      return {f, old, receipt};
+    };
+    await killedYes(t, when, late, ({f, old, receipt}, n) => stillOld(f, old, receipt, `step ${n}`));
+  });
+}
+
+test('C1: a proposal that expires while the yes is being applied leaves the old note in force', t => {
+  const {f, old, receipt} = corrected(t);
+  // The clock jumps once the change has begun: the check inside its transaction is the one that sees it.
+  const main = new Store(f.database);
+  let jumped = 0;
+  const accept = main.acceptProposal.bind(main);
+  main.acceptProposal = ((...args: Parameters<typeof accept>) => {
+    jumped = 8 * 86_400_000;
+    return accept(...args);
+  }) as typeof accept;
+  try {
+    const outcome = f.queue(store => store.accept(receipt.proposal_id, receipt.payload_hash, scope,
+      {main, identityExpired: () => false}), {now: () => Date.now() + jumped});
+    assert.ok(jumped > 0);
+    assert.deepEqual([outcome.state, outcome.applied], ['EXPIRED', null]);
+  } finally { main.close(); }
+  stillOld(f, old, receipt, 'expired inside');
+});
+
 test('C2: a copy of the new text that derives from the corrected note is not announced as kept', t => {
   const f = proposalsFixture(t);
   const old = f.seed('old', OLD);
