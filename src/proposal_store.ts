@@ -46,7 +46,7 @@ export type ApplyReceipt = {record_id: string; version: number; receipt: string;
 export type AcceptOutcome = {
   proposal: ProposalView; state: ProposalState; failure_code: string | null;
   applied: ApplyReceipt | null; repeated: boolean;
-  // The text was already kept: no note was created (SC-008 annex A2).
+  // The text was already kept: no note was created (SC-008 annex A3).
   alreadySaved: boolean;
 };
 export type ProposalStatus = {
@@ -188,7 +188,7 @@ export function checkProposal(tool: unknown, input: unknown): {payload: Record<s
       reason: bounded(data.reason, 1024), provenance: provenance(data.provenance)};
     return {payload, key: bounded(data.idempotency_key, 256)};
   }
-  // SC-008 annex A2: the note, the version the person saw, its new text and why.
+  // SC-008 annex A3: the note, the version the person saw, its new text and why.
   if (tool === 'correct') {
     only(data, ['record_id', 'expected_version', 'text', 'reason', 'provenance', 'idempotency_key']);
     const payload = {operation: 'correct', record_id: bounded(data.record_id, 128),
@@ -334,7 +334,7 @@ export class ProposalStore {
 
   // G1, G2 and G3: a store written by S5 gets the result columns and the new trigger, and loses the
   // text it kept in proposals that had already ended.
-  // Annex A2: the table is rebuilt so that it admits corrections; SQLite cannot change a CHECK in place.
+  // Annex A3: the table is rebuilt so that it admits corrections; SQLite cannot change a CHECK in place.
   private migrate() {
     const version = () => Number(this.db.prepare('PRAGMA user_version').get()?.user_version);
     if (version() >= SCHEMA_VERSION) return;
@@ -672,7 +672,7 @@ const SCHEMA = `
   ) STRICT;
 `;
 
-// Raised by the first write of a new store and by the migration of an older one: 1 is S7, 2 annex A2.
+// Raised by the first write of a new store and by the migration of an older one: 1 is S7, 2 annex A3.
 const SCHEMA_VERSION = 2;
 
 // A proposal changes only on its way out of PENDING, and no final state keeps the text.

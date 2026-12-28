@@ -4,6 +4,7 @@ import { backupStatus, type BackupStatus, checkRestored, exportBundle, readBundl
 import * as claims from './claims.ts';
 import { CortexError, SimilarExists, WithdrawnBefore } from './errors.ts';
 import * as fts from './fts.ts';
+import * as history from './history.ts';
 import * as ledgers from './ledger.ts';
 import { gateError, keyError, type Ledger, reaches, WATERMARK } from './ledger.ts';
 import { keyedHash, normalise, readKeyring } from './marks.ts';
@@ -23,8 +24,6 @@ export { bounded, integer, object, scopeFrom, timestamp } from './schema.ts';
 
 // `existing`: the text was already kept, so no note was created and `record_id` is the one that holds it.
 type Receipt = { record_id: string; version: number; receipt: string; existing?: true };
-// SC-008 annex A2: which note replaced which, and why. It never holds the text of either.
-export type Supersession = {old_id: string; new_id: string; reason: string | null; recorded_at: string};
 export type SameText = {identical: string[]; similar: string[]};
 type Command = 'observe' | 'search' | 'find' | 'get' | 'revoke' | 'export' | 'restore' |
   'claim_add' | 'claim_group' | 'claim_view' | 'withdraw' | 'recompute' | 'status';
@@ -177,6 +176,7 @@ export class Store {
     // builds the relevance index again (SC-009). The price is memory: every changed page until COMMIT.
     this.db.exec('PRAGMA cache_spill=OFF');
     createTables(this.db);
+    this.db.exec(history.SCHEMA);
     try {
       ensureRestoreMark(this.db);
       // Every withdrawal the base, its ledger or the state-dir mirror knows is written to all of
@@ -287,27 +287,35 @@ export class Store {
     return this.write(scope, 'accept', proposalId, payload, () => { check(this.restoreMark()); return change(); });
   }
 
-  // SC-008 annex A2: retires one note and saves its replacement, inside the caller's transaction, so that
-  // both happen or neither does. The reason is not called `reason` in the payload on purpose: a version that
-  // does not know corrections reads every unknown proposal as a withdrawal, and refuses one without it.
+  // SC-008 annex A3: replaces one note, whose text stays as history, and saves the new one, inside the caller's
+  // transaction, so that both happen or neither does. It is not a withdrawal: the old text gets no mark, and its
+  // ledger line is written after COMMIT. What derives from the old note is withdrawn. The reason is not called
+  // `reason` in the payload on purpose: a version that does not know corrections reads every unknown proposal as a
+  // withdrawal, and refuses one without it.
   private correct(scope: Scope, proposalId: string, payload: Record<string, unknown>, save: () => Receipt): Receipt {
     const namespace = scope.namespace;
     const {record_id: id, expected_version: version, reason} = revokeFields(
       {...payload, reason: payload.change_reason, idempotency_key: proposalId});
     const text = bounded(payload.text, 65536);
-    const current = this.db.prepare('SELECT rowid, version, text FROM records WHERE namespace=? AND id=?').get(namespace, id);
+    const current = this.db.prepare('SELECT version, text FROM records WHERE namespace=? AND id=?').get(namespace, id);
     if (!current) throw new CortexError('NOT_FOUND');
     if (current.version !== version) throw new CortexError('STALE_VERSION');
     if (version !== 1) throw new CortexError('ALREADY_REVOKED');
     const old = String(current.text);
     if (old.normalize('NFC') === text.normalize('NFC')) throw new CortexError('SAME_TEXT');
-    // Where the new text has the mark of the old one (capitals, spaces), a mark would withdraw the new note too.
-    this.withdrawRecord(namespace, id, current.rowid as number, normalise(old) !== normalise(text));
+    // In a database older than its ledger the note may be withdrawn already: then its text is not kept.
+    const kept = this.keepsText(namespace, id);
+    if (kept) this.hideRecord(namespace, id, old);
+    else this.withdrawRecord(namespace, id);
     this.settleDerived(namespace);
     const receipt = save();
-    const kept = loose(reason).includes(loose(old)) ? null : reason;
-    this.db.prepare('INSERT INTO supersessions VALUES(?,?,?,?,?)')
-      .run(namespace, id, receipt.record_id, kept, new Date().toISOString());
+    if (kept) {
+      history.keep(this.db, namespace, id, old);
+      this.ledger.superseded.push({namespace, id, superseded_by: receipt.record_id});
+    }
+    // The history without texts shows the reasons: none repeats the old text.
+    this.db.prepare('INSERT INTO supersessions VALUES(?,?,?,?,?)').run(namespace, id, receipt.record_id,
+      loose(reason).includes(loose(old)) ? null : reason, new Date().toISOString());
     return receipt;
   }
 
@@ -316,10 +324,12 @@ export class Store {
     const rule = claims.hiddenRow(this.db, this.hiddenByLedger(namespace));
     const exact = text.normalize('NFC');
     const near = loose(text);
+    // A note that derives from the one being corrected is withdrawn with the correction.
+    const leaving = new Set(except === undefined ? [] : [except, ...this.derivedFrom(namespace, except)]);
     const found: SameText = {identical: [], similar: []};
     for (const row of this.db.prepare(`SELECT id, text FROM records WHERE namespace=? AND version=1 AND text IS NOT NULL
       AND NOT ${rule.sql} ORDER BY recorded_at, id`).iterate(namespace, ...rule.bind(namespace))) {
-      if (row.id === except) continue;
+      if (leaving.has(String(row.id))) continue;
       if (String(row.text).normalize('NFC') === exact) found.identical.push(String(row.id));
       else if (loose(String(row.text)) === near) found.similar.push(String(row.id));
     }
@@ -327,17 +337,43 @@ export class Store {
   }
 
   // What replaced what, oldest first; with `id`, only the chain of corrections that note belongs to.
-  supersessions(namespace: string, id?: string): Supersession[] {
-    if (!this.db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='supersessions'").get()) return [];
-    const all = this.db.prepare('SELECT old_id, new_id, reason, recorded_at FROM supersessions WHERE namespace=? ORDER BY rowid')
-      .all(namespace).map(row => ({...row})) as Supersession[];
-    if (id === undefined) return all;
-    const chain = new Set([id]);
-    for (let size = 0; size !== chain.size;) {
-      size = chain.size;
-      for (const {old_id, new_id} of all) if (chain.has(old_id) || chain.has(new_id)) chain.add(old_id).add(new_id);
-    }
-    return all.filter(row => chain.has(row.old_id));
+  supersessions(namespace: string, id?: string): history.Supersession[] {
+    return history.supersessions(this.db, namespace, id);
+  }
+
+  // The one read that gives a replaced text: every version of a note, from the oldest to the one in force.
+  history(namespace: string, id: string): history.Version[] {
+    const byLedger = this.hiddenByLedger(namespace);
+    const rule = claims.hiddenRow(this.db, byLedger);
+    const live = this.db.prepare(`SELECT text FROM records WHERE namespace=? AND id=? AND NOT ${rule.sql}`);
+    const derived = claims.hasClaims(this.db) ? claims.derivedFromWithdrawn(this.db, namespace) : [];
+    const {versions, withheld} = history.versions(this.db, namespace, id,
+      new Set([...this.withdrawnInLedger(namespace), ...derived]), name => {
+        const text = live.get(namespace, name, ...rule.bind(namespace))?.text;
+        return typeof text === 'string' ? text : null;
+      });
+    ledgers.warnWithheld(this.ledger, withheld);
+    return versions;
+  }
+
+  // Whether a replaced text of this note is there to be withdrawn.
+  isHistory(namespace: string, id: string): boolean {
+    return history.textOf(this.db, namespace, id) !== undefined;
+  }
+
+  // Whether correcting this note would keep its text: not when the ledger says it was withdrawn.
+  keepsText(namespace: string, id: string): boolean {
+    return !this.withdrawnInLedger(namespace).has(id);
+  }
+
+  // How many replaced texts a withdrawal of this note erases besides its own: those it replaced, and those of
+  // the notes derived from it.
+  earlierVersions(namespace: string, id: string): {own: number; derived: number} {
+    const held = (ids: string[]) => ids.filter(name => this.isHistory(namespace, name));
+    const own = new Set(held(history.replacedBy(this.db, namespace, [id])));
+    const below = this.derivedFrom(namespace, id);
+    const derived = held([...new Set([...below, ...history.replacedBy(this.db, namespace, below)])]);
+    return {own: own.size, derived: derived.filter(name => name !== id && !own.has(name)).length};
   }
 
   // The watermark in force, for a reply that repeats a revocation.
@@ -378,6 +414,7 @@ export class Store {
     if (!this.lock && !this.restoring) waitForRestore(this.path, this.waitMs);
     this.db.exec('BEGIN IMMEDIATE');
     this.ledger.pending = [];
+    this.ledger.superseded = [];
     this.ledger.marks = undefined;
     this.erased = [];
     try {
@@ -385,7 +422,9 @@ export class Store {
       this.keyReceipts();
       this.recordWithdrawn();
       this.ledger.pending = [];
+      ledgers.checkSuperseded(this.ledger);
       this.db.exec('COMMIT');
+      ledgers.recordSuperseded(this.ledger);
       return value;
     } catch (error) {
       try { this.db.exec('ROLLBACK'); } catch { /* the original error is the one to report */ }
@@ -501,8 +540,9 @@ export class Store {
       const current = this.db.prepare('SELECT rowid, version FROM records WHERE namespace=? AND id=?').get(scope.namespace, id);
       if (!current) throw new CortexError('NOT_FOUND');
       if (current.version !== version) throw new CortexError('STALE_VERSION');
-      if (version !== 1) throw new CortexError('ALREADY_REVOKED');
-      this.withdrawRecord(scope.namespace, id, current.rowid as number);
+      // A corrected note is at version 2, and its replaced text can still be withdrawn.
+      if (!this.erasable(scope.namespace, id)) throw new CortexError('ALREADY_REVOKED');
+      this.withdrawRecord(scope.namespace, id);
       after();
       return {record_id: id, version: 2, receipt: randomUUID()};
     }] as const;
@@ -518,9 +558,9 @@ export class Store {
       observe: item => this.keyed(...this.observeItem(scope, item)),
       retire: item => this.keyed(...this.revokeItem(scope, item, () => {})),
       withdrawnCount: () => {
-        const derived = claims.hasClaims(this.db) ? claims.derivedFromWithdrawn(this.db, namespace) : new Set<string>();
-        const version = this.db.prepare('SELECT version FROM records WHERE namespace=? AND id=?');
-        return this.ledger.pending.length + [...derived].filter(id => version.get(namespace, id)?.version === 1).length;
+        const derived = claims.hasClaims(this.db) ? [...claims.derivedFromWithdrawn(this.db, namespace)] : [];
+        const all = new Set([...derived, ...history.replacedBy(this.db, namespace, derived)]);
+        return this.ledger.pending.length + [...all].filter(id => this.erasable(namespace, id)).length;
       },
       settle: () => this.settleDerived(namespace),
       hidden: ids => {
@@ -571,6 +611,12 @@ export class Store {
     return ledgers.hiddenByLedger(this.db, this.ledger, namespace, () => this.writeInProgress());
   }
 
+  // The ids the ledger names as withdrawn, not only as replaced by a correction.
+  private withdrawnInLedger(namespace: string): Set<string> {
+    ledgers.checkDamage(this.ledger, false);
+    return ledgers.withdrawnIds(this.ledger, namespace, () => this.writeInProgress());
+  }
+
   // SC-014 rules 4 and 6, before a text is stored: stops at a withdrawn one unless every record that held
   // it was named, or the check was skipped by name. Returns what there is to record about the answer.
   private checkWithdrawn(namespace: string, text: string, despite: string[]): Array<[string, string]> {
@@ -603,24 +649,44 @@ export class Store {
     return new Set([...read.values()].flat());
   }
 
-  // SC-006 revocation: the text is erased and unindexed in the caller's transaction.
-  private withdrawRecord(namespace: string, id: string, rowid: number, marked = true) {
-    const entry = marked ? ledgers.entry(this.db, this.ledger, namespace, id) : {namespace, id};
-    this.forgetInReasons(namespace, id);
-    fts.unindexRecord(this.db, fts.ensureIndex(this.db, namespace), rowid);
+  // SC-006 revocation: the text is erased and unindexed in the caller's transaction, and so is that of every note
+  // it replaced. The note itself goes first to the ledger: a line of it hides those before it (src/history.ts).
+  private withdrawRecord(namespace: string, id: string) {
+    for (const name of [id, ...history.replacedBy(this.db, namespace, [id])]) {
+      if (!this.erasable(namespace, name)) continue;
+      this.ledger.pending.push(ledgers.entry(this.db, this.ledger, namespace, name));
+      const replaced = history.textOf(this.db, namespace, name);
+      this.hideRecord(namespace, name, replaced);
+      if (replaced !== undefined) history.erase(this.db, namespace, name);
+      this.erased.push({namespace, id: name});
+    }
+  }
+
+  // Whether this database still holds a text of the note, its own or the one a correction replaced.
+  private erasable(namespace: string, id: string): boolean {
+    return this.db.prepare('SELECT version FROM records WHERE namespace=? AND id=?').get(namespace, id)?.version === 1 ||
+      this.isHistory(namespace, id);
+  }
+
+  // Leaves the record as every read shows a withdrawn or corrected one: without text and out of the index.
+  private hideRecord(namespace: string, id: string, replaced?: string) {
+    const row = this.db.prepare('SELECT rowid, version, text FROM records WHERE namespace=? AND id=?').get(namespace, id)!;
+    this.forgetInReasons(namespace, row.text ?? replaced);
+    if (row.version === 1) fts.unindexRecord(this.db, fts.ensureIndex(this.db, namespace), row.rowid as number);
     this.db.prepare(`
       UPDATE records SET version=2, text=NULL, withdrawn_at=? WHERE namespace=? AND id=?
     `).run(new Date().toISOString(), namespace, id);
-    this.ledger.pending.push(entry);
-    this.erased.push({namespace, id});
   }
 
-  // No reason of a correction keeps a copy of a text that is being withdrawn.
-  private forgetInReasons(namespace: string, id: string) {
+  // The notes derived from this one, at any depth. Reads only.
+  private derivedFrom(namespace: string, id: string): string[] {
+    return claims.hasClaims(this.db) ? claims.descendants(this.db, namespace, [id], Infinity)! : [];
+  }
+
+  // No reason of a correction keeps a copy of a text that no read gives any more.
+  private forgetInReasons(namespace: string, text: unknown) {
     const reasons = this.db.prepare('SELECT old_id, reason FROM supersessions WHERE namespace=? AND reason IS NOT NULL').all(namespace);
-    if (reasons.length === 0) return;
-    const text = this.db.prepare('SELECT text FROM records WHERE namespace=? AND id=?').get(namespace, id)?.text;
-    if (typeof text !== 'string') return;
+    if (reasons.length === 0 || typeof text !== 'string') return;
     const gone = loose(text);
     const forget = this.db.prepare('UPDATE supersessions SET reason=NULL WHERE namespace=? AND old_id=?');
     for (const row of reasons) if (loose(String(row.reason)).includes(gone)) forget.run(namespace, String(row.old_id));
@@ -630,10 +696,8 @@ export class Store {
   // withdrawal itself or through a plain revoke, is withdrawn now. Runs inside the caller's transaction.
   private settleDerived(namespace: string) {
     if (!claims.hasClaims(this.db)) return;
-    const row = this.db.prepare('SELECT rowid, version FROM records WHERE namespace=? AND id=?');
     for (const id of claims.derivedFromWithdrawn(this.db, namespace)) {
-      const record = row.get(namespace, id);
-      if (record?.version === 1) this.withdrawRecord(namespace, id, record.rowid as number);
+      if (this.erasable(namespace, id)) this.withdrawRecord(namespace, id);
     }
   }
 
@@ -773,9 +837,8 @@ export class Store {
           if (targets.includes(reason) || asEvidence) throw new CortexError('INVALID_INPUT');
           const live: string[] = [];
           for (const id of targets) {
-            const row = this.db.prepare('SELECT rowid, version FROM records WHERE namespace=? AND id=?').get(namespace, id);
-            if (!row) throw new CortexError('NOT_FOUND');
-            if (row.version === 1) { this.withdrawRecord(namespace, id, row.rowid as number); live.push(id); }
+            if (!this.db.prepare('SELECT 1 FROM records WHERE namespace=? AND id=?').get(namespace, id)) throw new CortexError('NOT_FOUND');
+            if (this.erasable(namespace, id)) { this.withdrawRecord(namespace, id); live.push(id); }
           }
           const withdrawal = randomUUID();
           this.db.prepare('INSERT INTO withdrawals VALUES(?,?,?,?)').run(namespace, withdrawal, reason, new Date().toISOString());

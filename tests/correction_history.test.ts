@@ -25,7 +25,8 @@ const accept = (f: Fixture, p: Receipt, extra: string[] = []) =>
   f.cli('accept', [p.proposal_id, '--hash', p.payload_hash, '--json', ...extra]);
 const correction = (record_id: string, text: string, key: string): Json => ({record_id, expected_version: 1, text,
   reason: 'cambió el turno', provenance: {source_ref: 'fixture:client', observed_at: OBSERVED}, idempotency_key: key});
-const correct = (f: Fixture, id: string, text: string, key = text): string =>
+// The key is kept with the proposal, so it never repeats the text.
+const correct = (f: Fixture, id: string, text: string, key = `c-${id}`): string =>
   reply(accept(f, f.propose('correct' as 'observe', correction(id, text, key)))).applied.record_id;
 const observe = (text: string, key: string) => ({source_ref: 'fixture:again', observed_at: OBSERVED, text, idempotency_key: key});
 const revoke = (id: string, version: number, key = `r-${id}`) =>
@@ -195,7 +196,7 @@ test('C3: long texts leave no bytes behind either', t => {
   const f = proposalsFixture(t);
   const long = (word: string) => Array.from({length: 900}, (_, i) => `${word}${i}`).join(' ');
   for (let i = 0; i < 40; i++) f.seed(`fill-${i}`, `relleno ${i} ${'x'.repeat(i * 40)}`);
-  const second = correct(f, f.seed('first', long('martes')), long('jueves'));
+  const second = correct(f, f.seed('first', long('martes')), long('jueves'), 'long');
   f.main(store => store.execute(scope, 'revoke', revoke(second, 1)));
   erased(f, ...['martes', 'jueves'].flatMap(word => [0, 450, 899].map(i => `${word}${i}`)));
 });
@@ -381,6 +382,31 @@ test('C5: a batch cut at any step gives the same guarantee, and sending it again
       erased(f, FIRST, SECOND);
     }};
   });
+});
+
+test('C5: a correction cut at any step serves one of the two; a derived note it had listed is told by the no', {timeout: 600_000}, async t => {
+  let told = 0;
+  await cuts(() => {
+    const f = proposalsFixture(t);
+    const first = f.seed('first', FIRST);
+    const derived = f.seed('derived', 'resumen del riego');
+    f.main(store => store.execute(scope, 'claim_add', {idempotency_key: 'k', statement: 'riego',
+      support: [{record_id: first, group: 'g'}, {record_id: derived, derived_from: first}]}));
+    const p = f.propose('correct' as 'observe', correction(first, SECOND, 'c'));
+    return {f, run: env => f.launch('accept', [p.proposal_id, '--hash', p.payload_hash, '--json'], {hook: true, env}), check: (n, label) => {
+      const step = `step ${n} ${label}`;
+      const saved = reading(f, store => store.sameText(scope.namespace, SECOND).identical.length);
+      assert.equal(Number(current(f, first) !== null) + saved, 1, step);
+      const kept = current(f, derived) !== null;
+      const said = f.cli('reject', [p.proposal_id]);
+      if (saved === 1) return;
+      assert.equal(said.status, 0, `${step}: ${said.stderr}`);
+      assert.equal(/No se ha cambiado ningún recuerdo/.test(said.stdout), kept, step);
+      if (!kept) { told++; assert.ok(said.stdout.includes(derived), step); }
+      assert.equal(current(f, first), FIRST, step);
+    }};
+  });
+  assert.ok(told > 0, 'no cut fell between the ledger and the commit');
 });
 
 test('C5: a no, when nothing was cut, says that no note changed', t => {

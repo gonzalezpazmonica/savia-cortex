@@ -7,7 +7,8 @@ import { warnBackup } from './backup_warning.ts';
 import { CortexError, SimilarExists, WithdrawnBefore } from './errors.ts';
 import { isExpired, loadIdentity } from './identity.ts';
 import { ProposalStore, type ProposalView } from './proposal_store.ts';
-import { describe, describeHistory, describeList, describeOutcome, explain, shellQuote, type Same } from './proposal_view.ts';
+import { describe, describeHistory, describeList, describeOutcome, describeRejection, describeVersions, explain, shellQuote,
+  type Same } from './proposal_view.ts';
 import { Store } from './store.ts';
 
 export const PROPOSALS_USAGE = `Usage: cortex proposals list <scope.json> <database> <proposal-store> [--all] [--json]
@@ -16,16 +17,17 @@ export const PROPOSALS_USAGE = `Usage: cortex proposals list <scope.json> <datab
                                [--despite-withdrawal <record_id>]... [--skip-withdrawal-check] [--keep-both]
        cortex proposals reject <scope.json> <database> <proposal-store> <id> [--json]
        cortex proposals history <scope.json> <database> <proposal-store> [<record_id>] [--json]
+       cortex proposals history <scope.json> <database> <proposal-store> <record_id> --with-text [--json]
 `;
 
 const VERBS = ['list', 'show', 'accept', 'reject', 'history'] as const;
 type Verb = typeof VERBS[number];
 type Args = {verb: Verb; scopePath: string; database: string; proposalStore: string; id: string; hash: string; json: boolean; all: boolean;
-  despite: string[]; skip: boolean; keepBoth: boolean};
+  despite: string[]; skip: boolean; keepBoth: boolean; withText: boolean};
 
 function parse(argv: string[]): Args | undefined {
   const positional: string[] = [];
-  let json = false, all = false, hash: string | undefined, skip = false, keepBoth = false;
+  let json = false, all = false, hash: string | undefined, skip = false, keepBoth = false, withText = false;
   const despite: string[] = [];
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
@@ -35,16 +37,17 @@ function parse(argv: string[]): Args | undefined {
     else if (arg === '--despite-withdrawal' && i + 1 < argv.length) despite.push(argv[++i]);
     else if (arg === '--skip-withdrawal-check' && !skip) skip = true;
     else if (arg === '--keep-both' && !keepBoth) keepBoth = true;
+    else if (arg === '--with-text' && !withText) withText = true;
     else if (arg.startsWith('--')) return undefined;
     else positional.push(arg);
   }
   const verb = VERBS.find(value => value === positional[0]);
-  const counts = verb === 'list' ? [4] : verb === 'history' ? [4, 5] : [5];
+  const counts = verb === 'list' ? [4] : verb === 'history' && !withText ? [4, 5] : [5];
   if (!verb || !counts.includes(positional.length) || positional.some(value => !value) ||
-      (hash !== undefined) !== (verb === 'accept') || (all && verb !== 'list') ||
+      (hash !== undefined) !== (verb === 'accept') || (all && verb !== 'list') || (withText && verb !== 'history') ||
       ((despite.length > 0 || skip || keepBoth) && verb !== 'accept')) return undefined;
   const [, scopePath, database, proposalStore, id = ''] = positional;
-  return {verb, scopePath, database, proposalStore, id, hash: hash ?? '', json, all, despite, skip, keepBoth};
+  return {verb, scopePath, database, proposalStore, id, hash: hash ?? '', json, all, despite, skip, keepBoth, withText};
 }
 
 // The command the person can copy to decide, with the same files this one was given.
@@ -94,7 +97,9 @@ function run(args: Args): number {
           // Hidden by the ledger alone (SC-014 rule 8): still live here, so accepting would erase it.
           const byLedger = main.warnings.some(warning => warning.warning === 'WITHDRAWN_BY_LEDGER' &&
             warning.record_ids?.includes(String(id)));
-          return {...record, ...(byLedger ? {version: 1} : {}), dependents: main.dependents(scope.namespace, String(id))};
+          return {...record, ...(byLedger ? {version: 1} : {}), dependents: main.dependents(scope.namespace, String(id)),
+            replaced: main.isHistory(scope.namespace, String(id)), keepsText: main.keepsText(scope.namespace, String(id)),
+            earlier: main.earlierVersions(scope.namespace, String(id))};
         } catch (error) {
           if (error instanceof CortexError && error.code === 'NOT_FOUND') return undefined;
           throw error;
@@ -161,6 +166,11 @@ function run(args: Args): number {
         }, process.stdout.columns));
         return 0;
       }
+      if (args.verb === 'history' && args.withText) {
+        const {data, text} = describeVersions(main.history(scope.namespace, args.id));
+        print({supersessions: main.supersessions(scope.namespace, args.id), versions: data}, () => text(process.stdout.columns));
+        return 0;
+      }
       if (args.verb === 'history') {
         const found = main.supersessions(scope.namespace, args.id || undefined).map(row => ({...row,
           text: (main.execute(scope, 'get', {record_id: row.new_id}) as {text: string | null}).text}));
@@ -170,15 +180,17 @@ function run(args: Args): number {
       }
       if (args.verb === 'reject') {
         proposals.reject(args.id, scope, main);
-        print({outcome: 'rejected', proposal_id: args.id},
-          () => 'Rechazada. No se ha cambiado ningún recuerdo y el texto propuesto se ha borrado de la cola.\n');
+        // `checkLedger` above has said which ones: a no after a cut withdrawal does not bring its note back.
+        const hidden = main.warnings.flatMap(warning => warning.warning === 'WITHDRAWN_BY_LEDGER' ? warning.record_ids ?? [] : []);
+        print({outcome: 'rejected', proposal_id: args.id, ...(hidden.length === 0 ? {} : {withdrawn_by_ledger: hidden})},
+          () => describeRejection(hidden));
         return 0;
       }
       const outcome = proposals.accept(args.id, args.hash, scope,
         {main, identityExpired: () => isExpired(identity), despite: args.despite, keepBoth: args.keepBoth});
       let watermark: string | undefined;
       let watermarkProblem: string | undefined;
-      // A correction retires a note too.
+      // A correction names the replaced note in the ledger too, so the code changes with it.
       if (outcome.applied && outcome.proposal.operation !== 'observe') {
         // The change stands either way; what may fail is only the code the operator has to keep.
         try { watermark = main.watermark(scope.namespace); } catch (error) {
@@ -186,13 +198,15 @@ function run(args: Args): number {
         }
       }
       const accepted = outcome.state === 'ACCEPTED';
+      const corrected = outcome.proposal.operation === 'correct' ? outcome.proposal.payload?.record_id : undefined;
+      const kept = accepted && typeof corrected === 'string' ? main.isHistory(scope.namespace, corrected) : undefined;
       if (main.mirrorLinked) process.stderr.write(JSON.stringify({warning: 'WITHDRAWAL_MIRROR_NOT_WRITTEN'}) + '\n');
       print({
         outcome: accepted ? 'accepted' : 'not_accepted', proposal_id: outcome.proposal.proposal_id, state: outcome.state,
         operation: outcome.proposal.operation, already_decided: outcome.repeated, error: outcome.failure_code,
         applied: outcome.applied, ...(outcome.alreadySaved ? {already_saved: true} : {}), ...(watermark === undefined ? {} : {watermark}),
         ...(watermarkProblem === undefined ? {} : {watermark_problem: watermarkProblem}),
-      }, () => describeOutcome(outcome, watermark, watermarkProblem));
+      }, () => describeOutcome(outcome, watermark, watermarkProblem, kept));
       // Only an accepted note takes room in a backup, as with observe; a withdrawal saves no record.
       if (accepted && outcome.proposal.operation !== 'revoke' && !outcome.alreadySaved) warnBackup(main, scope);
       return accepted ? 0 : 1;
