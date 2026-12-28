@@ -62,6 +62,9 @@ function check(w: Workspace, ...flags: string[]): Report {
 // its own fault and not only that something else wrote.
 function damage(w: Workspace, sql: string, ...params: Array<string | number | null>) {
   const db = new DatabaseSync(w.path);
+  // The guards of SC-006 annex A4 refuse these states. A file that already held them, or a hand that drops
+  // the guards, is what `check` is for.
+  for (const guard of ['insert', 'update', 'delete']) db.exec(`DROP TRIGGER IF EXISTS guard_records_${guard}`);
   db.prepare(sql).run(...params);
   db.prepare('INSERT OR IGNORE INTO relevance_synced VALUES(?)').run(scope.namespace);
   db.close();
