@@ -382,3 +382,9 @@ export function restoredCheck(db: DatabaseSync, ledger: Ledger, namespace: strin
     },
   };
 }
+
+export function checkRestored(db: DatabaseSync, ledger: Ledger, namespace: string, records: RecordRow[], options: Answers) {
+  const check = restoredCheck(db, ledger, namespace, options);
+  for (const record of records) check.look(record.id, record.text!);
+  check.finish();
+}

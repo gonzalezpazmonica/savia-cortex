@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
-import { backupStatus, type BackupStatus, exportBundle, planRestore, readBundle, restoredCheck } from './bundle.ts';
+import { backupStatus, type BackupStatus, checkRestored, exportBundle, planRestore, readBundle } from './bundle.ts';
 import { exportSet, openSet, restoreSet, type SetStep } from './bundle_set.ts';
 import type { BatchNote, Replacing } from './batch.ts';
 import * as claims from './claims.ts';
@@ -1062,12 +1062,13 @@ export class Store {
           transaction: apply => this.transaction(apply), lockMs: this.options.setLockMs, onStep: this.options.onSetStep}, data);
       case 'restore': {
         const bundle = readBundle(namespace, data);
-        return this.locked(() => this.restoreLocked(namespace, bundle, bundle.version === 1 ? undefined : data.watermark as string));
+        return this.locked(() => {
+          return this.restoreLocked(namespace, bundle, bundle.version === 1 ? undefined : data.watermark as string);
+        });
       }
       case 'restore-set': {
         const set = openSet(scope, data);
-        return this.locked(() => this.spilling(() => this.restoreAll(namespace, set.manifest.watermark, named => restoreSet({db: this.db,
-          ledger: this.ledger, namespace, named, insert: row => { this.insert(namespace, row); }, answers: this.options, onStep: this.options.onSetStep}, set))));
+        return this.locked(() => this.spilling(() => this.restoreSetLocked(namespace, set)));
       }
       case 'status':
         return {backup: this.backupStatus(scope)};
@@ -1095,29 +1096,35 @@ export class Store {
     try { return apply(); } finally { this.db.exec(`PRAGMA cache_spill=OFF; PRAGMA cache_size=${usual}`); }
   }
 
-  // What every restore keeps to, in one transaction: an empty target, the gate before the first write, and at the end the
-  // ledgers and the mark. `write` puts everything in, the search indexes included.
-  private restoreAll<T>(namespace: string, carried: string | undefined, write: (named: ledgers.Named) => T): T {
+  // How every restore begins: over an empty target and past the gate. Gives what the ledgers say of each note.
+  private beginRestore(namespace: string, carried: string | undefined): ledgers.Named {
+    if (['records', 'receipts', 'claims'].some(table => this.db.prepare(`SELECT 1 FROM ${table} LIMIT 1`).get())) {
+      throw new CortexError('TARGET_NOT_EMPTY');
+    }
+    return this.gate(namespace, carried);
+  }
+
+  private endRestore() {
+    // SC-008 A1 (G7): in the same transaction as the records, so no proposal store can miss the restore.
+    this.db.prepare("INSERT OR REPLACE INTO cortex_meta VALUES('restore_mark', ?)").run(randomUUID());
+    this.pause?.();
+  }
+
+  private restoreSetLocked(namespace: string, set: ReturnType<typeof openSet>) {
     return this.transaction(() => {
-      if (['records', 'receipts', 'claims'].some(table => this.db.prepare(`SELECT 1 FROM ${table} LIMIT 1`).get())) {
-        throw new CortexError('TARGET_NOT_EMPTY');
-      }
-      const reply = write(this.gate(namespace, carried));
+      const named = this.beginRestore(namespace, set.manifest.watermark);
+      const reply = restoreSet({db: this.db, ledger: this.ledger, namespace, named, insert: row => { this.insert(namespace, row); },
+        answers: this.options, onStep: this.options.onSetStep}, set);
       this.syncLedgers();
-      // SC-008 A1 (G7): in the same transaction as the records, so no proposal store can miss the restore.
-      this.db.prepare("INSERT OR REPLACE INTO cortex_meta VALUES('restore_mark', ?)").run(randomUUID());
-      this.pause?.();
+      this.endRestore();
       return reply;
     });
   }
 
   private restoreLocked(namespace: string, bundle: ReturnType<typeof readBundle>, carried: string | undefined) {
-    return this.restoreAll(namespace, carried, named => {
-      const {rows, left, texts} = planRestore(bundle, named, new Date().toISOString());
-      const check = restoredCheck(this.db, this.ledger, namespace, this.options);
-      // A replaced text that comes back as history is still in its row here.
-      for (const {id, version, text} of rows) if (version === 1) check.look(id, text!);
-      check.finish();
+    return this.transaction(() => {
+      const {rows, left, texts} = planRestore(bundle, this.beginRestore(namespace, carried), new Date().toISOString());
+      checkRestored(this.db, this.ledger, namespace, rows.filter(row => row.version === 1), this.options);
       for (const row of rows) this.insert(namespace, row);
       // An old version is written as the note it was and leaves the current ones here, before anything is indexed.
       for (const {record_id: id, replaced_by, at} of left) {
@@ -1129,6 +1136,8 @@ export class Store {
       for (const {record_id, ...way} of left) history.depart(this.db, namespace, record_id, way);
       fts.rebuild(this.db, namespace);
       relevance.rebuild(this.db, namespace);
+      this.syncLedgers();
+      this.endRestore();
       return {restored: rows.length, ...(bundle.old.length > 0 && {history: texts.size})};
     });
   }
