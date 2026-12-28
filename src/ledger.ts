@@ -10,7 +10,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import * as claims from './claims.ts';
 import { CortexError } from './errors.ts';
 import * as history from './history.ts';
-import { createKeyring, MARK, markOf, readKeyring, stateDir } from './marks.ts';
+import { createKeyring, type Keyring, MARK, markOf, readKeyring, stateDir } from './marks.ts';
 import { object } from './schema.ts';
 
 // Says which write is putting lines into the ledgers and how long they were before it (SC-014 rule 8).
@@ -27,7 +27,11 @@ const APPEND_NO_FOLLOW = constants.O_WRONLY | constants.O_APPEND | constants.O_C
 // One line of the withdrawal ledger. `mark` (SC-014) recognises the erased text; older lines have none.
 // `superseded_by` (SC-008 annex A3) says that a correction replaced the note: it is not a withdrawal and has no
 // mark. It is there to recognise a database from before the correction. A later line without it is a withdrawal.
-export type Entry = {namespace: string; id: string; mark?: string; superseded_by?: string};
+// `mark_namespace` (SC-006 annex A6): the mark came from another database that was joined to this one, and was made with
+// the name of that namespace.
+export type Entry = {namespace: string; id: string; mark?: string; mark_namespace?: string; superseded_by?: string};
+// A mark, the withdrawn note it is of and the namespace it was made for.
+export type Mark = {id: string; mark: string; namespace: string};
 export type StoreWarning = {warning: string; detail?: string; record_ids?: string[]};
 
 const MAX_WARNED_IDS = 100;
@@ -50,7 +54,7 @@ export type Ledger = {
   // Notes replaced inside the open transaction; written after COMMIT.
   superseded: Entry[];
   // The marks of one namespace in both ledgers, for the open transaction.
-  marks?: {namespace: string; byMark: Map<string, Set<string>>; keyIds: Set<string>};
+  marks?: {namespace: string; held: Mark[]};
   announced: boolean;
   warnedByLedger: boolean;
   warnedDamaged: boolean;
@@ -75,6 +79,9 @@ function processBirth(pid: number): string | undefined {
   }
 }
 const entryKey = (entry: Entry) => JSON.stringify([entry.namespace, entry.id]);
+// One note may have a mark of its own and those of the databases that were joined: each of these is a line to keep.
+const lineKey = (entry: Entry) => entry.mark_namespace === undefined ? entryKey(entry) :
+  JSON.stringify([entry.namespace, entry.id, entry.mark, entry.mark_namespace]);
 // How much a line says of its record: that it was replaced, that it was withdrawn, or also by which mark its text
 // is recognised.
 const weight = (entry: Entry) => entry.superseded_by !== undefined ? 1 : entry.mark === undefined ? 2 : 3;
@@ -239,12 +246,13 @@ function parseLedger(content: string): {entries: Entry[]; broken: string[]; unfi
     const known = broken.length;
     let completes = false;
     try {
-      const {namespace, id, mark, superseded_by} = object(JSON.parse(line));
-      const marked = typeof mark === 'string' && MARK.test(mark);
+      const {namespace, id, mark, mark_namespace, superseded_by} = object(JSON.parse(line));
+      const marked = typeof mark === 'string' && MARK.test(mark) && (mark_namespace === undefined || typeof mark_namespace === 'string');
       const named = typeof namespace === 'string' && typeof id === 'string';
       // In doubt it is a withdrawal, which hides more.
       const replaced = typeof superseded_by === 'string' && mark === undefined;
-      if (named) entries.push({namespace, id, ...(marked ? {mark} : {}), ...(replaced ? {superseded_by} : {})});
+      const from = marked && typeof mark_namespace === 'string' ? {mark_namespace} : {};
+      if (named) entries.push({namespace, id, ...(marked ? {mark} : {}), ...from, ...(replaced ? {superseded_by} : {})});
       if (!named || (mark !== undefined && !marked)) broken.push(line);
       completes = named && replaced && before !== undefined && !namesNothing(before) && line.startsWith(before);
     } catch {
@@ -328,9 +336,11 @@ export function syncLedgers(db: DatabaseSync, ledger: Ledger) {
   if (files.length === 0) return;
   // Each id once, with the line that says most of it in any file.
   const known = new Map<string, Entry>();
+  const named = new Set<string>();
   const learn = (entry: Entry) => {
-    const held = known.get(entryKey(entry));
-    if (held === undefined || weight(entry) > weight(held)) known.set(entryKey(entry), entry);
+    const held = known.get(lineKey(entry));
+    named.add(entryKey(entry));
+    if (held === undefined || weight(entry) > weight(held)) known.set(lineKey(entry), entry);
   };
   // Per file: the ids it holds, and how much it says of them.
   const per = files.map(file => {
@@ -338,7 +348,7 @@ export function syncLedgers(db: DatabaseSync, ledger: Ledger) {
     try {
       if (existsSync(file)) {
         for (const entry of readLedger(ledger, file, false)) {
-          have.set(entryKey(entry), Math.max(have.get(entryKey(entry)) ?? 0, weight(entry)));
+          have.set(lineKey(entry), Math.max(have.get(lineKey(entry)) ?? 0, weight(entry)));
           learn(entry);
         }
       }
@@ -349,10 +359,10 @@ export function syncLedgers(db: DatabaseSync, ledger: Ledger) {
   // has not been settled yet.
   // What a file already says stands: the database adds only the ids that none names. One of those that was replaced
   // and not withdrawn is the line of a correction cut before it was written.
-  const add = (entry: Entry) => { if (!known.has(entryKey(entry))) known.set(entryKey(entry), entry); };
+  const add = (entry: Entry) => { if (!named.has(entryKey(entry))) learn(entry); };
   for (const r of db.prepare(`SELECT namespace, id FROM records WHERE ${claims.WITHDRAWN_ROW}`).all()) {
     const entry = {namespace: String(r.namespace), id: String(r.id)};
-    if (known.has(entryKey(entry))) continue;
+    if (named.has(entryKey(entry))) continue;
     const by = !history.isReplaced(db, entry.namespace, entry.id) ? undefined :
       db.prepare('SELECT new_id FROM supersessions WHERE namespace=? AND old_id=?').get(entry.namespace, entry.id)?.new_id;
     add(by === undefined ? entry : {...entry, superseded_by: String(by)});
@@ -551,6 +561,18 @@ export function withdrawnIds(ledger: Ledger, namespace: string, noted: () => num
   }));
 }
 
+// The notes the ledger or its mirror names only as replaced by a correction. The caller runs `checkDamage` first.
+export function correctedIds(ledger: Ledger, namespace: string): Set<string> {
+  const entries = ledgerPaths(ledger.path).flatMap(file => {
+    try { return existsSync(file) ? readLedger(ledger, file, false) : []; } catch {
+      if (!isMirror(ledger, file)) throw gateError('WITHDRAWAL_LEDGER_UNREADABLE');
+      return [];
+    }
+  }).filter(entry => entry.namespace === namespace);
+  const withdrawn = new Set(entries.filter(entry => weight(entry) > 1).map(entry => entry.id));
+  return new Set(entries.map(entry => entry.id).filter(id => !withdrawn.has(id)));
+}
+
 // The replaced texts this database holds although the ledger names them as withdrawn.
 export function warnWithheld(ledger: Ledger, ids: string[]) {
   if (ids.length === 0) return;
@@ -562,22 +584,22 @@ export function warnWithheld(ledger: Ledger, ids: string[]) {
 function marksOf(ledger: Ledger, namespace: string) {
   if (ledger.marks?.namespace === namespace) return ledger.marks;
   checkDamage(ledger, true);
-  const byMark = new Map<string, Set<string>>();
-  const keyIds = new Set<string>();
+  const found = new Map<string, Mark>();
   for (const file of ledgerPaths(ledger.path)) {
     let entries: Entry[];
     try { entries = existsSync(file) ? readLedger(ledger, file, false) : []; } catch (error) {
       if (!isMirror(ledger, file)) throw gateError('WITHDRAWAL_LEDGER_UNREADABLE');
       continue;
     }
-    for (const {namespace: held, id, mark} of entries) {
-      if (held !== namespace || mark === undefined) continue;
-      keyIds.add(mark.slice(0, mark.indexOf(':')));
-      byMark.set(mark, (byMark.get(mark) ?? new Set()).add(id));
+    for (const {namespace: held, id, mark, mark_namespace = held} of entries) {
+      if (held === namespace && mark !== undefined) found.set(`${mark} ${id}`, {id, mark, namespace: mark_namespace});
     }
   }
-  return ledger.marks = {namespace, byMark, keyIds};
+  return ledger.marks = {namespace, held: [...found.values()]};
 }
+
+// Every mark of the namespace in both ledgers.
+export const allMarks = (ledger: Ledger, namespace: string): Mark[] => marksOf(ledger, namespace).held;
 
 // The withdrawn records of the namespace that held this text, by their marks. Fails closed when there
 // are marks and no key to compare with.
@@ -587,19 +609,29 @@ export function matching(ledger: Ledger, namespace: string, text: string): strin
 
 // The same for many texts: the key is read once.
 function matcher(ledger: Ledger, namespace: string): (text: string) => string[] {
-  const {byMark, keyIds} = marksOf(ledger, namespace);
-  if (byMark.size === 0) return () => [];
-  const ring = readKeyring();
+  const find = recognise(marksOf(ledger, namespace).held).find;
+  return text => [...new Set(find(text).map(mark => mark.id))];
+}
+
+// Which of these marks are of a text, and the keys that made them. Each is compared with its own key and namespace.
+export function recognise(marks: Mark[]): {find: (text: string) => Mark[]; keys: Map<string, Buffer>} {
+  if (marks.length === 0) return {find: () => [], keys: new Map()};
+  const ring: Keyring = readKeyring();
   if (ring.status === 'absent') throw keyError('WITHDRAWAL_KEY_MISSING');
   if (ring.status === 'unreadable') throw keyError('WITHDRAWAL_KEY_UNREADABLE');
-  if ([...keyIds].some(id => !ring.keys.has(id))) throw keyError('WITHDRAWAL_KEY_CHANGED');
-  return text => {
-    const found = new Set<string>();
-    for (const keyId of keyIds) {
-      for (const id of byMark.get(markOf(keyId, ring.keys.get(keyId)!, namespace, text)) ?? []) found.add(id);
-    }
-    return [...found];
-  };
+  const byMark = new Map<string, Mark[]>();
+  const makers = new Map<string, {keyId: string; namespace: string}>();
+  const keys = new Map<string, Buffer>();
+  for (const mark of marks) {
+    const keyId = mark.mark.slice(0, mark.mark.indexOf(':'));
+    const key = ring.keys.get(keyId);
+    if (key === undefined) throw keyError('WITHDRAWAL_KEY_CHANGED');
+    keys.set(keyId, key);
+    makers.set(`${keyId} ${mark.namespace}`, {keyId, namespace: mark.namespace});
+    byMark.set(mark.mark, [...byMark.get(mark.mark) ?? [], mark]);
+  }
+  return {keys, find: text => [...makers.values()].flatMap(({keyId, namespace}) =>
+    byMark.get(markOf(keyId, keys.get(keyId)!, namespace, text)) ?? [])};
 }
 
 // Whether a phrase holds a withdrawn text whole, between any two of its words and whatever punctuation touches them. A
@@ -619,7 +651,7 @@ export function repeatsWithdrawn(ledger: Ledger, namespace: string, phrase: stri
 
 // SC-014 rule 6: the check was skipped by name. What there is to record about it, and the operator is told.
 export function skippedCheck(ledger: Ledger, namespace: string): Array<[string, string]> {
-  if (marksOf(ledger, namespace).byMark.size === 0) return [];
+  if (marksOf(ledger, namespace).held.length === 0) return [];
   if (!ledger.warnings.some(warning => warning.warning === 'WITHDRAWAL_CHECK_SKIPPED')) {
     ledger.warnings.push({warning: 'WITHDRAWAL_CHECK_SKIPPED',
       detail: 'this command did not check for withdrawn text, as asked; the database records it'});

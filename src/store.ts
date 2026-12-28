@@ -1,6 +1,6 @@
-import { randomUUID } from 'node:crypto';
-import { DatabaseSync } from 'node:sqlite';
-import { backupStatus, type BackupStatus, checkRestored, exportBundle, planRestore, readBundle } from './bundle.ts';
+import { createHash, randomUUID } from 'node:crypto';
+import { backup, DatabaseSync } from 'node:sqlite';
+import { backupStatus, type BackupStatus, checkRestored, exportBundle, type JoinAnswers, type JoinSide, planJoin, type JoinPlan, planRestore, readBundle, readSide } from './bundle.ts';
 import type { BatchNote, Replacing } from './batch.ts';
 import * as claims from './claims.ts';
 import { CortexError, saying, SimilarExists, WithdrawnBefore } from './errors.ts';
@@ -8,7 +8,7 @@ import * as fts from './fts.ts';
 import * as history from './history.ts';
 import * as ledgers from './ledger.ts';
 import { gateError, keyError, type Ledger, reaches, WATERMARK } from './ledger.ts';
-import { keyedHash, normalise, readKeyring } from './marks.ts';
+import { addKeys, keyedHash, loose, readKeyring } from './marks.ts';
 import type { Budget } from './mcp_budget.ts';
 import { afterOpen, beforeOpen, checkRuntime, type Opening } from './open.ts';
 import { type Compared, reader, type Reader, shown } from './reads.ts';
@@ -18,7 +18,7 @@ import { fts5Problem } from './runtime.ts';
 import { bounded, correctedLabels, createTables, type Dict, type Door, ensureRestoreMark, fieldColumns, integer, type LabelFilter, type Labels, labelsFrom, NO_FIELDS, type NoteFields, object, OBSERVE_KEYS, reasonCode, type RecordRow, restoreMark, type Scope, sha, sharedLabels, type Target, targetsFrom, timestamp, updateIndexes } from './schema.ts';
 
 // What the other files of the store give is imported from here.
-export { CortexError, SimilarExists, WithdrawnBefore };
+export { CortexError, loose, SimilarExists, WithdrawnBefore };
 export { backupWarning, type BackupStatus, MAX_BUNDLE_BYTES } from './bundle.ts';
 export type { StoreWarning } from './ledger.ts';
 export { bounded, integer, object, scopeFrom, timestamp } from './schema.ts';
@@ -40,10 +40,6 @@ export const BUSY_TIMEOUT_MS = 10_000;
 // a tool call may take by default, since a later answer would be refused. It was 3 s until the
 // COMMIT of a large retirement, which zeroes what it frees (SC-009), outlasted it (SC-010 B12).
 export const READ_BUSY_TIMEOUT_MS = 5_000;
-
-// Two texts are the same note when they differ only in how the characters are encoded; they are similar when
-// they differ only in spaces, capitals or accents. The tilde of «ñ» is a letter and is kept.
-export const loose = (text: string) => normalise(text).normalize('NFD').replace(/(?<!n)\u0303|(?!\u0303)\p{M}/gu, '').normalize('NFC');
 
 // The fields of one `observe` and one `revoke`, checked in this order. A batch item (SC-010) takes the same.
 export function observeFields(data: Dict) {
@@ -128,6 +124,13 @@ export type StoreOptions = {
   afterWithdrawalRecorded?: () => void;
   traversalBound?: number;
 };
+
+// What a copy of a database has to hold as the database does. The search indexes are built from it.
+const COPIED = ['records', 'receipts', 'proposal_outcomes', 'supersessions', 'superseded_texts', 'departures',
+  'withdrawal_overrides', 'claims', 'claim_refs', 'statement_sources', 'withdrawals', 'withdrawal_sources'];
+const JOIN_CHANGED = 'one of the two databases, or an answer, is not as it was in the summary that was confirmed. ' +
+  'Nothing was joined. Ask for the summary again and confirm the new one';
+const JOIN_NEEDS_CHOICE = 'some notes need a person to choose. Nothing was joined. The summary names them';
 
 export class Store {
   private readonly db: DatabaseSync;
@@ -484,6 +487,100 @@ export class Store {
     const below = claims.descendants(this.db, namespace, [notes].flat(), this.options.traversalBound ?? claims.DEFAULT_TRAVERSAL_BOUND);
     const version = this.db.prepare('SELECT version FROM records WHERE namespace=? AND id=?');
     return below?.filter(child => version.get(namespace, child)?.version === 1).length;
+  }
+
+  // SC-006 annex A6. What this database holds, for a join, while no other program can change it. Writes nothing.
+  joining<T>(scope: Scope, use: (side: JoinSide) => T): T {
+    this.db.exec('BEGIN');
+    try { return use(this.side(scope.namespace)); } finally { this.db.exec('ROLLBACK'); }
+  }
+
+  private side(namespace: string): JoinSide {
+    this.checkDamage(true);
+    this.ledger.marks = undefined;
+    return readSide(this.db, this.ledger, namespace, this.hidden(namespace));
+  }
+
+  // What joining `from` would do here. Writes nothing.
+  joinPlan(scope: Scope, from: JoinSide, answers: JoinAnswers): JoinPlan {
+    return this.joining(scope, to => planJoin(from, to, answers));
+  }
+
+  // The whole database in a new file, as it is now.
+  async copyTo(file: string): Promise<void> {
+    try { await backup(this.db, file); } catch (error) { throw new CortexError('UNAVAILABLE', undefined, error); }
+  }
+
+  // Whether the file is a sound copy of what this database holds now, in every namespace.
+  private isCopy(file: string): boolean {
+    const copy = new DatabaseSync(file, {readOnly: true});
+    try {
+      if (copy.prepare('PRAGMA integrity_check').get()!.integrity_check !== 'ok') return false;
+      return COPIED.every(table => {
+        // The free reasons of before SC-008 annex A5 are looked at again by an open, so they may be fewer here.
+        const columns = copy.prepare('SELECT name FROM pragma_table_info(?)').all(table).map(row => String(row.name))
+          .filter(name => name !== 'reason');
+        if (columns.length === 0) return true;
+        const digest = (db: DatabaseSync) => {
+          const hash = createHash('sha256');
+          for (const row of db.prepare(`SELECT ${columns.join(',')} FROM ${table} ORDER BY rowid`).iterate()) {
+            hash.update(JSON.stringify(Object.values(row)) + '\n');
+          }
+          return hash.digest('hex');
+        };
+        return digest(copy) === digest(this.db);
+      });
+    } finally {
+      copy.close();
+    }
+  }
+
+  // Joins `from` in one transaction: all of it or nothing. `confirmed` is the fingerprint of the summary that a person
+  // saw and `copy` a copy of this database made for this join. Both are compared under the write lock.
+  join(scope: Scope, from: JoinSide, answers: JoinAnswers, confirmed: string, copy: string): JoinPlan['summary'] {
+    const namespace = scope.namespace;
+    return this.transaction(() => {
+      const {work, summary} = planJoin(from, this.side(namespace), answers);
+      if (summary.fingerprint !== confirmed || !this.isCopy(copy)) throw new CortexError('JOIN_CHANGED', JOIN_CHANGED);
+      if (summary.needs_choice > 0) throw new CortexError('JOIN_NEEDS_CHOICE', JOIN_NEEDS_CHOICE);
+      const now = new Date().toISOString();
+      const why = leaving('other', 'terminal');
+      for (const id of [...work.withdraw, ...work.finish]) this.withdrawRecord(namespace, id, why);
+      for (const note of work.enter) this.insert(namespace, {...note, version: 1, withdrawn_at: null});
+      for (const {note, id, there} of work.versions) {
+        if (there) continue;
+        this.insert(namespace, note.text === null ? {...note, id, version: 2, withdrawn_at: note.withdrawn_at ?? now} :
+          {...note, id, version: 1, withdrawn_at: null});
+      }
+      // In the order they were replaced in the source, which is the order of the versions.
+      for (const {note, id, by, there} of work.versions) {
+        const {at, reason_code, via} = note.left!;
+        const text = there ? String(this.db.prepare('SELECT text FROM records WHERE namespace=? AND id=?').get(namespace, id)!.text) : note.text;
+        history.link(this.db, namespace, id, by, at ?? note.withdrawn_at ?? now);
+        if (there) this.unindex(namespace, id, text!);
+        if (text !== null) history.keep(this.db, namespace, id, text);
+        history.depart(this.db, namespace, id, {how: 'replaced', reason_code, via, at});
+        this.ledger.superseded.push({namespace, id, superseded_by: by});
+      }
+      this.settleDerived(namespace, why);
+      const update = this.db.prepare(`UPDATE records SET source_ref=?, observed_at=?, recorded_at=?, kind=?, project=?, entered_via=?,
+        principal=? WHERE namespace=? AND id=? AND version=1`);
+      for (const {id, note} of work.update) {
+        update.run(note.source_ref, note.observed_at, note.recorded_at, note.kind, note.project, note.entered_via, note.principal, namespace, id);
+      }
+      for (const {id, withdrawn} of work.kept) ledgers.recordAnswer(this.db, namespace, id, 'join', withdrawn.map(name => [name, 'kept']));
+      const remember = this.db.prepare('INSERT OR REPLACE INTO cortex_meta VALUES(?,?)');
+      for (const [choice, answer] of work.answered) remember.run(`join:${choice}`, answer);
+      fts.rebuild(this.db, namespace);
+      relevance.rebuild(this.db, namespace);
+      // The keys before the marks they made: a mark without its key stops every later write.
+      if (work.lines.some(line => line.mark !== undefined)) {
+        const ring = addKeys(work.keys);
+        if (ring.status !== 'ok') throw keyError('WITHDRAWAL_KEY_UNREADABLE');
+      }
+      this.ledger.pending.push(...work.lines);
+      return summary;
+    });
   }
 
   // Rebuild one namespace index from the canonical records table; returns the indexed count.

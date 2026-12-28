@@ -1,10 +1,12 @@
 // The bundle: how much of it is used, writing one (`export`) and checking one before `restore` writes anything. The
-// transaction of `restore` and its gate are in src/store.ts.
+// transaction of `restore` and its gate are in src/store.ts. At the end, what joining two databases would do.
+import { resolve } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import * as claims from './claims.ts';
 import { CortexError, WithdrawnBefore } from './errors.ts';
 import * as history from './history.ts';
-import { currentWatermark, type Ledger, matching, type Named, RECOVERY, recordAnswer, skippedCheck, syncLedgers, WATERMARK } from './ledger.ts';
+import { allMarks, correctedIds, currentWatermark, type Entry, type Ledger, type Mark, matching, type Named, recognise, RECOVERY, recordAnswer, skippedCheck, syncLedgers, WATERMARK } from './ledger.ts';
+import { loose, normalise, unlabelled } from './marks.ts';
 import { redact } from './reads.ts';
 import { bounded, type Dict, DOORS, fieldColumns, fieldsFrom, integer, NO_FIELDS, object, reasonCode, type RecordRow, sha, timestamp } from './schema.ts';
 
@@ -375,3 +377,321 @@ export function checkRestored(db: DatabaseSync, ledger: Ledger, namespace: strin
       '--keep <record_id> for each one in record_ids');
   }
 }
+
+// SC-006 annex A6: joining another database to this one. `readSide` says what one of them holds, `planJoin` decides from
+// both, without writing, what would be done, and src/store.ts does it. It is not a restore and shares none of its checks.
+export type JoinNote = RecordRow & {
+  state: 'current' | 'replaced' | 'withdrawn';
+  // What replaced it, when that is known, and how it left.
+  replaced_by: string | null; left: Pick<Left, 'reason_code' | 'via' | 'at'> | null;
+};
+export type JoinSide = {
+  namespace: string; path: string;
+  // Every note of the namespace, as its readers see it. `links` are the replaced ones in the order they were replaced.
+  notes: JoinNote[]; links: string[];
+  // What is known as withdrawn, also by the ledger alone, and the marks of the texts.
+  withdrawn: string[]; marks: Mark[]; find: (text: string) => Mark[]; keys: Map<string, Buffer>;
+  // What only the ledger knows as replaced: a note corrected after the copy that this database was put back from.
+  corrected: string[];
+  // Texts that the database still holds although its ledger says they were withdrawn: a withdrawal that was cut.
+  unfinished: Array<{id: string; text: string}>;
+  // Which note derives from which, and what a person answered in earlier joins.
+  derived: Array<{id: string; from: string}>; answers: Map<string, string>;
+  // What a join leaves where it is: claims, and the notes of other namespaces.
+  claims: number; elsewhere: number;
+};
+
+export function readSide(db: DatabaseSync, ledger: Ledger, namespace: string, hidden: Hidden): JoinSide {
+  const named = hidden.hiddenByLedger();
+  const gone = hidden.gone();
+  const left = history.departures(db, namespace, gone, named);
+  const rows = db.prepare(`SELECT id,version,source_ref,observed_at,recorded_at,text,withdrawn_at,${fieldColumns(db).all}
+    FROM records WHERE namespace=? ORDER BY id`).all(namespace) as RecordRow[];
+  const unfinished: JoinSide['unfinished'] = [];
+  const notes = rows.map((row): JoinNote => {
+    const why = left(row).at(-1);
+    const held = row.text ?? history.textOf(db, namespace, row.id) ?? null;
+    if (why?.how === 'withdrawn' && held !== null) unfinished.push({id: row.id, text: held});
+    return {...row, text: why?.how === 'withdrawn' ? null : held, state: why?.how ?? 'current',
+      replaced_by: why?.replaced_by ?? null, left: why ? {reason_code: why.reason_code, via: why.via, at: why.at} : null};
+  });
+  const marks = allMarks(ledger, namespace);
+  const held = new Set(notes.map(note => note.id));
+  const has = (table: string) => db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?").get(table) !== undefined;
+  const count = (sql: string) => Number(db.prepare(sql).get(namespace)!.n);
+  return {
+    namespace, path: ledger.path, notes, links: history.supersessions(db, namespace).map(row => row.old_id),
+    withdrawn: [...new Set([...notes.filter(note => note.state === 'withdrawn').map(note => note.id), ...gone])].sort(),
+    marks, ...recognise(marks), unfinished,
+    corrected: [...correctedIds(ledger, namespace)].filter(id => !held.has(id)).sort(),
+    derived: claims.hasClaims(db) ? db.prepare(`SELECT DISTINCT record_id AS id, derived_from AS "from" FROM claim_refs
+      WHERE namespace=? AND derived_from IS NOT NULL ORDER BY 1, 2`).all(namespace).map(row => ({...row})) as JoinSide['derived'] : [],
+    answers: new Map(has('cortex_meta') ? db.prepare("SELECT key, value FROM cortex_meta WHERE key LIKE 'join:%' ORDER BY key").all()
+      .map(row => [String(row.key).slice('join:'.length), String(row.value)]) : []),
+    claims: has('claims') ? count('SELECT COUNT(*) AS n FROM claims WHERE namespace=?') : 0,
+    elsewhere: count('SELECT COUNT(*) AS n FROM records WHERE namespace<>?'),
+  };
+}
+
+const JOIN_CHOICES = {
+  // One identifier, two texts. Never settled alone.
+  same_id_other_text: ['destination', 'both'],
+  // A note of the destination that the source withdrew, by identifier or by text.
+  withdrawn_in_source: ['keep', 'withdraw'],
+  // A current note of the source whose text the source itself withdrew under another identifier.
+  withdrawn_and_saved_again: ['leave_out', 'enter'],
+  // Current in the destination, and replaced by another note in the source.
+  replaced_in_source: ['keep', 'replace'],
+  // The same text with other fields or dates: the destination stands unless the person says otherwise.
+  other_fields: ['destination', 'source'],
+} as const;
+type JoinKind = keyof typeof JOIN_CHOICES;
+export type JoinChoice = {
+  choice: string; kind: JoinKind; source_id: string | null; destination_id: string | null; options: readonly string[];
+  // What was answered; null while a person has to. Only `other_fields` has a default.
+  answer: string | null;
+  fields?: Record<string, {source: unknown; destination: unknown}>; withdrawn_ids?: string[]; replaced_by?: string;
+  // How many other notes of the destination would be withdrawn with it.
+  also_withdraws?: number;
+};
+const COMPARED = ['source_ref', 'observed_at', 'recorded_at', 'kind', 'project', 'entered_via', 'principal'] as const;
+export type JoinAnswers = Record<string, string>;
+type OldVersion = {note: JoinNote; id: string; by: string; there: boolean};
+
+const nfc = (text: string) => text.normalize('NFC');
+const alike = (text: string) => loose(unlabelled(text));
+
+export function planJoin(from: JoinSide, to: JoinSide, given: JoinAnswers) {
+  const there = new Map(to.notes.map(note => [note.id, note]));
+  const here = new Map(from.notes.map(note => [note.id, note]));
+  // The mark of a note that stays in the destination goes under another name: its own would hide it.
+  const aside = (id: string) => 'joined-' + sha([from.namespace, id]).slice(0, 32);
+  const goneHere = new Set(from.withdrawn);
+  // What the destination withdrew itself. What it knows only from this source, after a cut or an earlier join, is told
+  // apart, so that the same summary holds before and after them.
+  const fromHere = new Set(from.withdrawn.flatMap(id => [id, aside(id)]));
+  const marksHere = new Set(from.marks.flatMap(({id, mark}) => [`${mark} ${id}`, `${mark} ${aside(id)}`]));
+  const goneThere = new Set(to.withdrawn.filter(id => !fromHere.has(id)));
+  const marksThere = to.marks.filter(({id, mark}) => !marksHere.has(`${mark} ${id}`));
+  // A withdrawal without a mark is recognised by its text while the other database still holds it.
+  const textsOf = (notes: JoinNote[], gone: Set<string>) =>
+    new Set(notes.filter(note => note.text !== null && gone.has(note.id)).map(note => normalise(note.text!)));
+  const textsHere = textsOf(to.notes, goneHere);
+  const textsThere = textsOf(from.notes, goneThere);
+  const idsHere = (text: string) => [...new Set(from.find(text).map(mark => mark.id))].sort();
+  const withdrawnHere = (text: string) => idsHere(text).length > 0 || textsHere.has(normalise(text));
+  const withdrawnThere = (text: string) => textsThere.has(normalise(text)) ||
+    to.find(text).some(({id, mark}) => !marksHere.has(`${mark} ${id}`));
+
+  const choices: JoinChoice[] = [];
+  const answered = new Map<string, string>();
+  // The name of a question, the same in a later join while the notes it is about say the same.
+  const named = (kind: JoinKind, source: JoinNote | null, destination: JoinNote | null, {withdrawn_ids = [], replaced_by}: Partial<JoinChoice> = {}) => {
+    const said = (note: JoinNote | null) => note && [note.id, note.text];
+    return sha([kind, from.namespace, to.namespace, said(source), said(destination), withdrawn_ids, replaced_by ?? null,
+      kind === 'other_fields' ? COMPARED.map(name => source![name]) : null]).slice(0, 16);
+  };
+  const ask = (kind: JoinKind, source: JoinNote | null, destination: JoinNote | null, more: Partial<JoinChoice> = {}): string | undefined => {
+    const choice = named(kind, source, destination, more);
+    const before = to.answers.get(choice);
+    if (before !== undefined) return before;
+    const options: readonly string[] = JOIN_CHOICES[kind];
+    const answer = Object.hasOwn(given, choice) ? given[choice] : kind === 'other_fields' ? 'destination' : null;
+    if (answer !== null && !options.includes(answer)) throw new CortexError('INVALID_INPUT', `JOIN_ANSWER: ${choice} takes ${options.join(' or ')}`);
+    if (!answered.has(choice)) choices.push({choice, kind, source_id: source?.id ?? null, destination_id: destination?.id ?? null, options, answer, ...more});
+    if (answer !== null) answered.set(choice, answer);
+    return answer ?? undefined;
+  };
+
+  // First the destination alone: which of its notes leave.
+  const linked = (notes: Array<[string, string]>) => {
+    const map = new Map<string, string[]>();
+    for (const [key, id] of notes) map.set(key, [...map.get(key) ?? [], id]);
+    return map;
+  };
+  const beforeThere = linked(to.notes.filter(note => note.replaced_by !== null).map(note => [note.replaced_by!, note.id]));
+  const belowThere = linked(to.derived.map(({id, from: origin}) => [origin, id]));
+  // Withdrawing a note takes with it what it replaced and what derives from it.
+  const withThem = (ids: string[], own = true) => {
+    const all = new Set(ids);
+    for (const id of all) for (const next of [...own || !ids.includes(id) ? beforeThere.get(id) ?? [] : [], ...belowThere.get(id) ?? []]) {
+      if (there.get(next)?.state !== 'withdrawn') all.add(next);
+    }
+    return all;
+  };
+  const kept: Array<{id: string; withdrawn: string[]}> = [];
+  const withdraw: string[] = [];
+  for (const note of to.notes) {
+    if (note.text === null || !(goneHere.has(note.id) || withdrawnHere(note.text))) continue;
+    const ids = [...new Set([...goneHere.has(note.id) ? [note.id] : [], ...idsHere(note.text)])].sort();
+    const answer = ask('withdrawn_in_source', null, note, {withdrawn_ids: ids, also_withdraws: withThem([note.id]).size - 1});
+    if (answer === 'withdraw') withdraw.push(note.id);
+    if (answer === 'keep') kept.push({id: note.id, withdrawn: ids});
+  }
+  const finish = to.unfinished.filter(({id, text}) => goneHere.has(id) || withdrawnHere(text)).map(({id}) => id);
+  const leaving = withThem([...withdraw, ...finish]);
+  for (const id of leaving) {
+    const text = there.get(id)?.text;
+    if (typeof text === 'string') textsThere.add(normalise(text));
+  }
+
+  // Then each current note of the source, and after it what it replaced.
+  const live = to.notes.filter(note => note.state === 'current' && !leaving.has(note.id))
+    .sort((a, b) => a.recorded_at < b.recorded_at ? -1 : a.recorded_at > b.recorded_at ? 1 : 0);
+  const byText = new Map<string, JoinNote[]>();
+  for (const note of live) byText.set(nfc(note.text!), [...byText.get(nfc(note.text!)) ?? [], note]);
+  const place = new Map<string, string>();
+  const enter: JoinNote[] = [];
+  const update: Array<{id: string; note: JoinNote}> = [];
+  const already: string[] = [];
+  const replacedThere: string[] = [];
+  const leftOut: string[] = [];
+  const leftOutVersions: string[] = [];
+  const setAside: string[] = [];
+  const correctedSince: string[] = [];
+  const correctedThere = new Set(to.corrected);
+  const undecided: string[] = [];
+  const isGone = (id: string) => goneThere.has(id) || leaving.has(id);
+  // The identifier a note has in the destination, and the note that is there under it; undefined when it does not enter.
+  const placed = (note: JoinNote): {id: string; held?: JoinNote} | undefined => {
+    const held = there.get(note.id);
+    if (!held || held.text === null || note.text === null || nfc(held.text) === nfc(note.text)) return {id: note.id, held};
+    const answer = ask('same_id_other_text', note, held);
+    if (answer !== 'both') {
+      (answer === undefined ? undecided : setAside).push(note.id);
+      return undefined;
+    }
+    const hash = sha([from.namespace, note.id, nfc(note.text)]);
+    const id = `${hash.slice(0, 8)}-${hash.slice(8, 12)}-8${hash.slice(13, 16)}-a${hash.slice(17, 20)}-${hash.slice(20, 32)}`;
+    return {id, held: there.get(id)};
+  };
+  const compare = (note: JoinNote, held: JoinNote) => {
+    const fields = Object.fromEntries(COMPARED.filter(name => note[name] !== held[name])
+      .map(name => [name, {source: note[name], destination: held[name]}]));
+    if (Object.keys(fields).length > 0 && ask('other_fields', note, held, {fields}) === 'source') update.push({id: held.id, note});
+  };
+  const current = from.notes.filter(note => note.state === 'current');
+  for (const note of current) {
+    if (isGone(note.id)) { leftOut.push(note.id); continue; }
+    const spot = placed(note);
+    if (!spot) continue;
+    const same = byText.get(nfc(note.text!)) ?? [];
+    const held = spot.held ?? same.find(other => other.kind === note.kind && other.project === note.project) ?? same[0];
+    if (held) {
+      place.set(note.id, held.id);
+      already.push(note.id);
+      if (held.state === 'current') compare(note, held);
+      else replacedThere.push(note.id);
+      continue;
+    }
+    if (withdrawnThere(note.text!)) { leftOut.push(note.id); continue; }
+    // The ledger of the destination would hide it, and rightly: a person corrected it there.
+    if (correctedThere.has(spot.id)) { correctedSince.push(note.id); continue; }
+    if (withdrawnHere(note.text!)) {
+      const ids = idsHere(note.text!);
+      const answer = ask('withdrawn_and_saved_again', note, null, {withdrawn_ids: ids});
+      if (answer !== 'enter') {
+        (answer === undefined ? undecided : leftOut).push(note.id);
+        continue;
+      }
+      kept.push({id: spot.id, withdrawn: ids});
+      // The next join finds it in the destination with a text that the source withdrew: that is answered here too.
+      answered.set(named('withdrawn_in_source', null, {...note, id: spot.id}, {withdrawn_ids: ids}), 'keep');
+    }
+    place.set(note.id, spot.id);
+    enter.push({...note, id: spot.id});
+  }
+
+  const beforeHere = linked(from.notes.filter(note => note.replaced_by !== null).map(note => [note.replaced_by!, note.id]));
+  const old = new Map<string, OldVersion>();
+  const notFilled: string[] = [];
+  const visited = new Set<string>();
+  const leadsTo = (start: string, end: string) => {
+    const seen = new Set<string>();
+    for (let at: string | null = start; at !== null && !seen.has(at); at = there.get(at)?.replaced_by ?? null) {
+      if (at === end) return true;
+      seen.add(at);
+    }
+    return false;
+  };
+  for (const next = current.map(note => note.id); next.length > 0;) {
+    const parent = next.pop()!;
+    for (const id of beforeHere.get(parent) ?? []) {
+      const note = here.get(id)!;
+      if (note.state !== 'replaced' || visited.has(id)) continue;
+      visited.add(id);
+      next.push(id);
+      if (isGone(id)) { leftOutVersions.push(id); continue; }
+      const spot = placed(note);
+      if (!spot) continue;
+      const by = place.get(parent);
+      if (spot.held) {
+        place.set(id, spot.id);
+        if (spot.held.state === 'replaced' && spot.held.text === null && note.text !== null) notFilled.push(id);
+        if (spot.held.state !== 'current' || by === undefined || leadsTo(by, spot.id)) continue;
+        if (ask('replaced_in_source', note, spot.held, {replaced_by: by, also_withdraws: withThem([spot.id], false).size - 1}) === 'replace') {
+          old.set(id, {note, id: spot.id, by, there: true});
+        }
+        continue;
+      }
+      // What a note that stays out replaced stays out with it, as a withdrawal takes the whole history.
+      if (by === undefined || (note.text !== null && (withdrawnThere(note.text) || withdrawnHere(note.text)))) {
+        leftOutVersions.push(id);
+        continue;
+      }
+      place.set(id, spot.id);
+      old.set(id, {note, id: spot.id, by, there: false});
+    }
+  }
+  // An old version that nothing leads to: the source does not know what replaced it, so it has no place in any history.
+  const loose_ends = from.notes.filter(note => note.state === 'replaced' && !visited.has(note.id)).map(note => note.id);
+
+  const looks = new Map<string, string[]>();
+  for (const {id, text} of [...live, ...enter]) looks.set(alike(text!), [...looks.get(alike(text!)) ?? [], id]);
+  const similar = enter.flatMap(({id, text}) => {
+    const like = looks.get(alike(text!))!.filter(other => other !== id);
+    const bare = unlabelled(text!);
+    const like_withdrawn = bare !== text && (withdrawnThere(bare) || withdrawnHere(bare));
+    return like.length > 0 || like_withdrawn ? [{record_id: id, like, like_withdrawn}] : [];
+  });
+
+  // What the ledger of the destination has to learn. Both names of a mark count as held.
+  const heldMarks = new Set(to.marks.map(({id, mark}) => `${mark} ${id}`));
+  const heldIds = new Set(to.withdrawn);
+  const stays = (id: string) => there.has(id) && there.get(id)!.state !== 'withdrawn' && !leaving.has(id);
+  const marked = new Set(from.marks.map(({id}) => id));
+  const lines: Entry[] = [
+    ...from.marks.filter(({id, mark}) => !heldMarks.has(`${mark} ${id}`) && !heldMarks.has(`${mark} ${aside(id)}`))
+      .map(({id, mark, namespace}) => ({namespace: to.namespace, id: stays(id) ? aside(id) : id, mark, mark_namespace: namespace})),
+    ...from.withdrawn.filter(id => !marked.has(id) && !heldIds.has(id) && !stays(id)).map(id => ({namespace: to.namespace, id})),
+  ];
+
+  const missing = Object.keys(given).filter(key => !answered.has(key) && !to.answers.has(key));
+  if (missing.length > 0) throw new CortexError('INVALID_INPUT', `JOIN_ANSWER: nothing asks for ${missing.map(key => JSON.stringify(key.slice(0, 32))).join(', ')}`);
+  const versions = from.links.filter(id => old.has(id)).map(id => old.get(id)!);
+  const pending = choices.filter(choice => choice.answer === null).length;
+  const seen = ({namespace, path, notes, links, unfinished, derived}: JoinSide) => ({namespace, path: resolve(path), notes, links, unfinished, derived});
+  const fingerprint = sha([
+    {...seen(from), withdrawn: from.withdrawn, marks: from.marks.map(mark => JSON.stringify(mark)).sort()},
+    {...seen(to), withdrawn: [...goneThere], marks: marksThere.map(mark => JSON.stringify(mark)).sort(), answers: [...to.answers]},
+    [...answered].sort(([a], [b]) => a < b ? -1 : 1),
+  ]);
+  return {
+    // What is written, for src/store.ts.
+    work: {enter, versions, update, withdraw, finish, kept, lines, answered, keys: from.keys},
+    summary: {
+      fingerprint, needs_choice: pending,
+      changes: enter.length + versions.length + update.length + withdraw.length + finish.length + lines.length + answered.size,
+      source: {current: current.length, old_versions: from.links.length, withdrawn: from.withdrawn.length},
+      enter: enter.map(note => note.id), enter_old_versions: versions.filter(version => !version.there).map(version => version.id),
+      already, already_replaced: replacedThere,
+      left_out: {withdrawn_in_source: from.withdrawn, withdrawn_text_or_id: leftOut, old_versions: leftOutVersions, by_choice: setAside, corrected_since: correctedSince},
+      choices, similar, finish_withdrawals: finish,
+      not_joined: {claims: from.claims, notes_of_other_namespaces: from.elsewhere, old_versions_without_replacement: loose_ends,
+        old_texts_missing_in_destination: notFilled, withdrawn_without_mark: from.withdrawn.filter(id => !marked.has(id)).length},
+      destination_after: to.notes.length + enter.length + versions.filter(version => !version.there).length,
+      export_limit: MAX_BUNDLE_RECORDS,
+    },
+  };
+}
+export type JoinPlan = ReturnType<typeof planJoin>;
