@@ -718,6 +718,118 @@ test('C2: what the view says does not depend on the union having been made by th
   assert.deepEqual(status(f.database, old, fixed, b), ['withdrawn', 'current', 'current']);
 });
 
+// ── A batch that joins or corrects notes and withdraws one ─────────────────
+
+// `old`, corrected to `fixed`, and `b`: what the orders below join. A note says what it derives from while it is in force.
+function corrected(f: Fixture, meanwhile: (old: string, b: string) => void = () => {}) {
+  const [old, b] = [f.seed('a', PHONE.join(' ')), f.seed('b', WATERING)];
+  meanwhile(old, b);
+  return {old, b, fixed: join1(f, [old], FENCE, 'c1')};
+}
+const derives = (f: Fixture, child: string, from: string, key = 'k') => f.main(store => store.execute(scope, 'claim_add',
+  {idempotency_key: key, statement: `afirmación ${key}`, support: [{record_id: from, group: 'g'}, {record_id: child, derived_from: from}]}));
+
+test('C5: one batch that joins notes and withdraws an old version of one leaves the same as two batches', t => {
+  // The whole old text, and only a sentence of it.
+  for (const text of [`${JOINED} ${FENCE}`, `${WATERING} ${PHONE[1]} ${FENCE}`]) {
+    for (const together of [false, true]) {
+      const f = proposalsFixture(t);
+      const {old, b, fixed} = corrected(f);
+      const full = exported(f.database, {history: true});
+      const join = note('m', text, {replaces: targets([fixed, b])});
+      const warnings: Json[] = [];
+      const united = f.main(store => {
+        const [first, ...rest] = together ? [batchOf([join], [revoke(old, 2)])] : [batchOf([join]), batchOf([], [revoke(old, 2)])];
+        const done = runBatch(store, scope, first);
+        for (const batch of rest) runBatch(store, scope, batch);
+        warnings.push(...store.warnings.filter(warning => warning.warning === 'UNION_UNDONE'));
+        if (together) assert.deepEqual([done.observe[0].state, done.retire[0].state], ['withdrawn', 'withdrawn']);
+        return done.observe[0].record_id;
+      });
+      const all = [old, fixed, b, united];
+      const label = `${together ? 'one batch' : 'two'}: ${text}`;
+      assert.deepEqual(get(f.database, ...all).map(row => row.text ?? null), [null, FENCE, WATERING, null], label);
+      assert.deepEqual(warnings.map(warning => [warning.record_ids, warning.withdrawn_ids]), [[[fixed, b], [united]]], label);
+      silent(f.database, all, PHONE, label);
+      absent(f, ['555 0101']);
+      for (const [name, bundle] of [['before', full], ['after', exported(f.database, {history: true})]] as const) {
+        const path = restored(f, name, bundle);
+        silent(path, [old, fixed, b], PHONE, `${label}, ${name}`);
+        assert.deepEqual(status(path, old, fixed, b), ['withdrawn', 'current', 'current'], `${label}, ${name}`);
+      }
+      f.main(() => {});
+      assert.deepEqual(status(f.database, ...all), ['withdrawn', 'current', 'current', 'withdrawn'], label);
+    }
+  }
+});
+
+test('C5: it is the same when the old version goes because it derives from what the batch withdraws', t => {
+  for (const levels of [1, 2]) {
+    const f = proposalsFixture(t);
+    const [source, middle] = [f.seed('s', GATE), f.seed('n', 'Nota de en medio.')];
+    const {old, b, fixed} = corrected(f, (old, b) => {
+      if (levels === 1) derives(f, old, source);
+      else { derives(f, middle, source, 'k1'); derives(f, old, middle, 'k2'); }
+      // It derives from one of the joined notes too: that alone would not undo it.
+      derives(f, old, b, 'k3');
+    });
+    const done = f.main(store => runBatch(store, scope, batchOf([note('m', `${JOINED} ${FENCE}`, {replaces: targets([fixed, b])})], [revoke(source)])));
+    const all = [source, old, fixed, b, done.observe[0].record_id];
+    assert.deepEqual(status(f.database, ...all), ['withdrawn', 'withdrawn', 'current', 'current', 'withdrawn'], String(levels));
+    silent(f.database, all, PHONE, String(levels));
+  }
+});
+
+test('C5: and when it derives from a note that another item of the batch replaces', t => {
+  const f = proposalsFixture(t);
+  const source = f.seed('s', GATE);
+  const {old, b, fixed} = corrected(f, old => derives(f, old, source));
+  const done = f.main(store => runBatch(store, scope, batchOf([note('m', `${JOINED} ${FENCE}`, {replaces: targets([fixed, b])}),
+    note('n', 'La puerta norte se cierra a las siete.', {replaces: targets([source])})])));
+  const [united, next] = done.observe.map(row => row.record_id);
+  assert.deepEqual(status(f.database, source, old, fixed, b, united, next), ['replaced', 'withdrawn', 'current', 'current', 'withdrawn', 'current']);
+  silent(f.database, [source, old, fixed, b, united, next], PHONE);
+});
+
+test('C2: a union is not undone by an old version that goes only because of the union itself', t => {
+  for (const door of ['proposal', 'batch', 'batch that withdraws another']) {
+    const f = proposalsFixture(t);
+    const {old, b, fixed} = corrected(f, (old, b) => derives(f, old, b));
+    const [text, other] = [`${JOINED} ${FENCE}`, f.seed('o', GATE)];
+    const united = door === 'proposal' ? reply(accept(f, propose(f, 'correct', joining([fixed, b], text, 'm')))).applied.record_id :
+      f.main(store => runBatch(store, scope, batchOf([note('m', text, {replaces: targets([fixed, b])})],
+        door === 'batch' ? [] : [revoke(other)]))).observe[0].record_id;
+    assert.deepEqual(status(f.database, old, fixed, b, united), ['withdrawn', 'replaced', 'replaced', 'current'], door);
+  }
+});
+
+test('C4: a batch that joins notes and withdraws an old version, cut at any step, and the same order ends it', {timeout: 600_000}, async t => {
+  await cuts(() => {
+    const f = proposalsFixture(t);
+    const {old, b, fixed} = corrected(f);
+    const input = JSON.stringify({schema_version: 1, observe: [note('m', `${JOINED} ${FENCE}`, {replaces: targets([fixed, b])})], retire: [revoke(old, 2)]});
+    const run = (env: Json) => new Promise<{signal: NodeJS.Signals | null; stderr: string}>(resolve => {
+      const child = spawn(process.execPath, [...NODE_FLAGS, '--import', './tests/support/accept_hook.ts', 'src/cli.ts', 'batch',
+        f.scopePath, f.database], {cwd: root, env: {...process.env, ...env}, timeout: 120_000});
+      let stderr = '';
+      child.stdout.resume();
+      child.stderr.setEncoding('utf8').on('data', chunk => { stderr += chunk; });
+      child.on('close', (_, signal) => resolve({signal, stderr}));
+      child.stdin.on('error', () => {}).end(input);
+    });
+    const ids = [old, fixed, b];
+    return {f, run, check: label => {
+      // Not begun, or withdrawn; the union is served in neither.
+      if (status(f.database, old)[0] === 'withdrawn') silent(f.database, ids, PHONE, label);
+      else assert.deepEqual(status(f.database, ...ids), ['replaced', 'current', 'current'], label);
+      const {observe} = f.main(store => runBatch(store, scope, parseBatch(JSON.parse(input))));
+      assert.deepEqual(status(f.database, ...ids, observe[0].record_id), ['withdrawn', 'current', 'current', 'withdrawn'], label);
+      silent(f.database, [...ids, observe[0].record_id], PHONE, `${label}, ended`);
+      absent(f, ['555 0101'], 'cortex');
+    }};
+  });
+});
+
 // ── The schema ─────────────────────────────────────────────────────────────
 
 test('the tables let a replaced note come back only with its own text and once what replaced it is withdrawn', t => {
