@@ -525,10 +525,11 @@ export function describeVersions(versions: Version[]) {
     text: version.text === null ? null : {shown: visible(version.text).shown, exact: version.text}}));
   const text = (screen?: number) => versions.length === 0 ? 'No hay ningún recuerdo con ese número.\n' : data.map((version, i) => [
     `${i + 1}. Recuerdo ${visible(version.record_id, true).shown}: ` +
-      {replaced: 'versión anterior', current: 'es el vigente', withdrawn: 'retirado'}[version.state],
-    version.text !== null ? block(version.text.shown, screen) : version.state === 'replaced' ?
+      {replaced: 'versión anterior', current: 'es el vigente', withdrawn: 'retirado', set_aside: 'apartado'}[version.state],
+    version.text !== null ? block(version.text.shown, screen) : version.state === 'set_aside' ?
+      '  (está apartado: se ve con «cortex set-aside» y --list)' : version.state === 'replaced' ?
       '  (su texto no está en esta base o no se muestra)' : '  (su texto se borró o no se muestra porque se retiró)',
-    ...(version.state === 'current' ? [] : [`  Motivo: ${why(version.reason_code)}.`]),
+    ...(version.state === 'current' || version.state === 'set_aside' ? [] : [`  Motivo: ${why(version.reason_code)}.`]),
     `  Visto el ${when(version.observed_at)} y guardado el ${when(version.recorded_at)}. Venía de:`, block(version.source_ref, screen),
     ...(version.kind === null ? [] : [block(`Tipo: ${version.kind}`, screen)]),
     ...(version.project === null ? [] : [block(`Proyecto: ${version.project}`, screen)]),

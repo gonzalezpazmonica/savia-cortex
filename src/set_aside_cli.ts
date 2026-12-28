@@ -1,0 +1,79 @@
+// SC-017: `cortex set-aside` and `cortex recover`. Without --yes each says what it would do and changes nothing.
+import { existsSync } from 'node:fs';
+import { CortexError } from './errors.ts';
+import { isExpired, loadIdentity } from './identity.ts';
+import { Store } from './store.ts';
+
+export const SET_ASIDE_USAGE = `Usage: cortex set-aside <scope.json> <database> <record_id> --version <n> [--yes]
+       cortex set-aside <scope.json> <database> --list [--skip <n>]
+       cortex recover <scope.json> <database> <record_id> --version <n> [--yes]
+`;
+
+type Args = {action: 'set_aside' | 'recover'; scopePath: string; database: string; id?: string; version?: number;
+  yes: boolean; list: boolean; skip?: number};
+
+function parse([verb, ...argv]: string[]): Args | undefined {
+  const positional: string[] = [];
+  const numbers: {'--version'?: number; '--skip'?: number} = {};
+  let yes = false, list = false;
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === '--yes' && !yes) yes = true;
+    else if (arg === '--list' && !list) list = true;
+    else if ((arg === '--version' || arg === '--skip') && numbers[arg] === undefined && /^\d{1,15}$/.test(argv[i + 1] ?? '')) {
+      numbers[arg] = Number(argv[++i]);
+    } else if (arg.startsWith('--')) return undefined;
+    else positional.push(arg);
+  }
+  const [scopePath, database, id] = positional;
+  const {'--version': version, '--skip': skip} = numbers;
+  const fits = list ? verb === 'set-aside' && positional.length === 2 && version === undefined && !yes :
+    positional.length === 3 && version !== undefined && skip === undefined;
+  if (!fits || positional.some(value => !value)) return undefined;
+  return {action: verb === 'recover' ? 'recover' : 'set_aside', scopePath, database, id, version, yes, list, skip};
+}
+
+// What the person is told before and after, besides the note itself.
+function detail(action: Args['action'], already: boolean, applied: boolean, affected: number): string {
+  const aside = action === 'set_aside';
+  if (already) return aside ? 'The note is already set aside. Nothing was changed.' : 'The note is not set aside. Nothing was changed.';
+  const others = affected === 0 ? '' : ` ${affected} note(s) that derive from it (also_affected) ` +
+    `${aside ? (applied ? 'are no longer served until it is recovered.' : 'would not be served until it is recovered.') :
+      (applied ? 'are served again.' : 'would be served again.')}`;
+  const what = aside ?
+    (applied ? 'The note is set aside: it is not used, it is kept and it can be recovered.' :
+      'The note would stop being used: searches and lists would not give it. It is kept and can be recovered.') :
+    (applied ? 'The note is in use again, as it was.' : 'The note would be in use again, as it was.');
+  return what + others + (applied ? '' : ' Nothing was changed. To do it, repeat the command adding --yes.');
+}
+
+// Characters that could reorder or hide what a terminal shows are escaped; the value parses the same.
+const safeJson = (value: unknown) => JSON.stringify(value).replace(/[\u007f-\u009f\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/gu,
+  found => [...Array(found.length).keys()].map(i => '\\u' + found.charCodeAt(i).toString(16).padStart(4, '0')).join(''));
+
+export function setAsideCommand(argv: string[]) {
+  const args = parse(argv);
+  if (!args) {
+    process.stderr.write(SET_ASIDE_USAGE);
+    process.exitCode = 2;
+    return;
+  }
+  const identity = loadIdentity(args.scopePath);
+  if (isExpired(identity)) throw new CortexError('IDENTITY_EXPIRED');
+  const {scope} = identity;
+  // A mistyped path must not create a database.
+  if (!existsSync(args.database)) throw new CortexError('UNAVAILABLE', 'there is no database at that path');
+  const store = new Store(args.database, args.list || !args.yes);
+  try {
+    let reply;
+    if (args.list) reply = store.reader(scope).set_aside(args.skip === undefined ? {} : {skip: args.skip});
+    else {
+      const done = store.setAside(scope, args.action, {record_id: args.id, expected_version: args.version}, args.yes);
+      reply = {applied: args.yes, ...done, detail: detail(args.action, done.already, args.yes, done.also_affected.length)};
+    }
+    process.stdout.write(safeJson(reply) + '\n');
+  } finally {
+    for (const warning of store.warnings) process.stderr.write(JSON.stringify(warning) + '\n');
+    store.close();
+  }
+}

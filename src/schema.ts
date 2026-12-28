@@ -94,6 +94,15 @@ export const TABLES = [
       ) STRICT;
   `,
   claims.SCHEMA,
+  `
+      -- SC-017: the notes set aside. The note stays in \`records\` as it was. \`root\` is the note that was set aside: \`id\`
+      -- itself, or the one it derives from in a database restored from a copy.
+      CREATE TABLE IF NOT EXISTS set_aside (
+        namespace TEXT NOT NULL, id TEXT NOT NULL, root TEXT NOT NULL,
+        via TEXT NOT NULL CHECK (via IN (${DOORS.map(door => `'${door}'`).join(',')})), recorded_at TEXT NOT NULL,
+        PRIMARY KEY(namespace, id, root)
+      ) STRICT;
+  `,
 ];
 
 const VALID_STATE = `((NEW.version=1 AND NEW.text IS NOT NULL AND NEW.withdrawn_at IS NULL) OR
@@ -120,14 +129,25 @@ export const GUARDS = [
       BEGIN SELECT RAISE(ABORT, 'impossible state of a note'); END;
   `,
   ...history.GUARDS,
+  // SC-017: only a note in force is set aside, and one that leaves, by any way, is no longer so.
+  `
+      CREATE TRIGGER IF NOT EXISTS guard_set_aside_insert BEFORE INSERT ON set_aside
+      WHEN NOT EXISTS (SELECT 1 FROM records WHERE namespace=NEW.namespace AND id=NEW.id AND version=1)
+      BEGIN SELECT RAISE(ABORT, 'impossible state of a note'); END;
+  `,
+  `
+      CREATE TRIGGER IF NOT EXISTS guard_set_aside_leaves AFTER UPDATE OF version ON records WHEN NEW.version<>1
+      BEGIN DELETE FROM set_aside WHERE namespace=NEW.namespace AND id=NEW.id; END;
+  `,
 ];
 
 // SC-006 A3: the number a database carries (`user_version`). It goes up when an older program must not open the
 // database any more; a table that an older program can ignore does not need it. 0 is a database without a number.
 // 1 was the first number; 2 is annex A4, whose notes an older program would copy without their fields; 3 is SC-008 annex
 // A5: an older program would withdraw a replaced note without saying so, and copy no reason and no link; 4 is SC-008 annex
-// A6: an older program would withdraw a note of a union and leave its text inside it.
-export const SCHEMA_VERSION = 4;
+// A6: an older program would withdraw a note of a union and leave its text inside it; 5 is SC-017: an older program would
+// serve the notes set aside.
+export const SCHEMA_VERSION = 5;
 // Their condition changed with number 4: an older database has them as they were.
 const CHANGED_GUARDS = ['guard_records_update', 'guard_replacement_delete', 'guard_departure_delete'];
 const SQLITE_READONLY = 8;
@@ -258,7 +278,8 @@ export function timestamp(value: unknown): string {
 }
 
 // The input of one `observe`, alone or in a batch. It has no way to say its door or its principal.
-export const OBSERVE_KEYS = ['source_ref', 'observed_at', 'text', 'kind', 'project', 'idempotency_key', 'despite_withdrawal'];
+export const OBSERVE_KEYS = ['source_ref', 'observed_at', 'text', 'kind', 'project', 'idempotency_key', 'despite_withdrawal',
+  'despite_set_aside'];
 
 // `kind` and `project` of an input, only those it gives.
 export function labelsFrom(data: Dict): LabelFilter {

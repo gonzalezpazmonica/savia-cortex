@@ -237,7 +237,7 @@ test('C4: a union set aside does not bring its originals back, withdrawn or not'
     .observe[0].record_id;
   aside(f, united);
   assert.deepEqual(status(f.database, a, b, united), ['replaced', 'replaced', 'set_aside']);
-  assert.ok(!/555 0101|macetas/.test(used(f.database, [a, b, united])));
+  assert.ok(!/555 0101|se riegan/.test(used(f.database, [a, b, united])));
   f.main(store => store.execute(scope, 'revoke', revoke(united)));
   assert.deepEqual(status(f.database, a, b, united), ['withdrawn', 'withdrawn', 'withdrawn']);
   for (const text of ['555 0101', 'en agosto, también']) assert.ok(!bytes(f).toLowerCase().includes(text), text);
@@ -255,7 +255,7 @@ test('C4: withdrawing an original of a union set aside undoes it, and the others
   });
   assert.deepEqual(status(f.database, a, b, c, united), ['withdrawn', 'set_aside', 'set_aside', 'withdrawn']);
   const seen = used(f.database, [a, b, c, united]);
-  for (const text of ['555 0101', 'macetas', 'cobertizo']) assert.ok(!seen.includes(text), text);
+  for (const text of ['555 0101', 'se riegan', 'cobertizo']) assert.ok(!seen.includes(text), text);
   assert.deepEqual(listed(f).notes.map((row: Json) => [row.record_id, row.text]).toSorted(), [[b, WATERING], [c, FENCE]].toSorted());
   assert.ok(!bytes(f).includes('555 0101'));
   recover(f, b);
@@ -456,7 +456,7 @@ test('C6: withdrawing an original of a union set aside, cut at any step, never s
       provenance: {source_ref: 'fixture:client', observed_at: OBSERVED}, idempotency_key: 'r'});
     return {f, args: ['proposals', 'accept', f.scopePath, f.database, f.proposals, p.proposal_id, '--hash', p.payload_hash, '--json'],
       check: label => {
-        assert.ok(!/555 0101|macetas/.test(used(f.database, [a, b, united])), label);
+        assert.ok(!/555 0101|se riegan/.test(used(f.database, [a, b, united])), label);
         const db = new DatabaseSync(f.database, {readOnly: true});
         try {
           const kept = db.prepare('SELECT count(*) AS n FROM records WHERE id=? AND text IS NOT NULL').get(b)!.n as number +

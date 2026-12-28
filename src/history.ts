@@ -60,7 +60,7 @@ export const GUARDS = [
 export type Supersession = {old_id: string; new_id: string; reason: string | null; recorded_at: string;
   reason_code: ReasonCode | null; via: Door};
 export type Version = {
-  record_id: string; state: 'replaced' | 'current' | 'withdrawn'; text: string | null;
+  record_id: string; state: 'replaced' | 'current' | 'withdrawn' | 'set_aside'; text: string | null;
   source_ref: string; observed_at: string; recorded_at: string; replaced_by: string | null; replaced_at: string | null;
   kind: string | null; project: string | null; entered_via: string; principal: string | null;
   reason_code: ReasonCode | null; via: Door | null;
@@ -244,10 +244,12 @@ export function withheld(db: DatabaseSync, namespace: string, withdrawn: Readonl
 }
 
 // The versions `from` to `to` of one note, from the oldest to the one in force, and how many there are. `gone` and `named`
-// are those of `departures`: the text of a note that is gone is not given although this database still holds it. `live`
+// are those of `departures`: the text of a note that is gone is not given although this database still holds it. `aside` are
+// the notes set aside (SC-017), in force and without text. `live`
 // answers the text a reader is served for a note, and `fields` are the columns of the fields of a note.
 export function versions(db: DatabaseSync, namespace: string, id: string, [from, to]: [number, number], gone: ReadonlySet<string>,
-    named: ReadonlySet<string>, fields: string, live: (id: string) => string | null): {total: number; versions: Version[]; withheld: string[]} {
+    named: ReadonlySet<string>, fields: string, live: (id: string) => string | null,
+    aside: ReadonlySet<string> = new Set()): {total: number; versions: Version[]; withheld: string[]} {
   const row = db.prepare(`SELECT id, version, withdrawn_at, source_ref, observed_at, recorded_at, ${fields} FROM records WHERE namespace=? AND id=?`);
   const ids = chain(db, namespace, id);
   if (ids.length === 1 && row.get(namespace, ids[0]) === undefined) return {total: 0, versions: [], withheld: []};
@@ -263,7 +265,7 @@ export function versions(db: DatabaseSync, namespace: string, id: string, [from,
     if (kept !== undefined && why?.how === 'withdrawn') withheld.push(name);
     const text = why === undefined ? live(name) : why.how === 'replaced' ? kept ?? null : null;
     const by = ways.find(way => way.how === 'replaced');
-    return {record_id, state: why?.how ?? 'current', text, ...record, replaced_by: by?.replaced_by ?? null,
+    return {record_id, state: why?.how ?? (aside.has(record_id) ? 'set_aside' : 'current'), text, ...record, replaced_by: by?.replaced_by ?? null,
       replaced_at: by?.at ?? null, reason_code: why?.reason_code ?? null, via: why?.via ?? null};
   });
   return {total: ids.length, versions: found, withheld};

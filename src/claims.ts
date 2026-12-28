@@ -76,34 +76,67 @@ export const DERIVED_FROM_WITHDRAWN = `
 // a query uses it only when the condition is written the same way.
 export const WITHDRAWN_ROW = 'withdrawn_at IS NOT NULL OR version<>1';
 
+// SC-017: a note set aside is stored as it was and is not served, and neither is what derives from it. `root` is the
+// note that was set aside: the id itself, or for a note restored from a copy, which keeps no claim, the one it derives from.
+export type Aside = {id: string; root: string; via: string; at: string};
+
+const hasSetAside = (db: DatabaseSync) =>
+  db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='set_aside'").get() !== undefined;
+
+const asideQuery = (derived: boolean) => `WITH RECURSIVE aside(id, root, via, at) AS (
+    SELECT id, root, via, recorded_at FROM set_aside WHERE namespace=?${derived ? `
+    UNION
+    SELECT c.record_id, a.root, a.via, a.at FROM claim_refs c JOIN aside a ON c.derived_from=a.id WHERE c.namespace=?` : ''}
+  )`;
+const asideBind = (derived: boolean, namespace: string) => derived ? [namespace, namespace] : [namespace];
+
+// Every id that is not served because a note was set aside, with each note it is so for.
+export function setAside(db: DatabaseSync, namespace: string): Aside[] {
+  if (!hasSetAside(db)) return [];
+  const claimed = hasClaims(db);
+  return db.prepare(`${asideQuery(claimed)} SELECT id, root, via, at FROM aside ORDER BY at, id, root`)
+    .all(...asideBind(claimed, namespace)).map(row => ({id: String(row.id), root: String(row.root), via: String(row.via), at: String(row.at)}));
+}
+
+export const setAsideIds = (db: DatabaseSync, namespace: string) => new Set(setAside(db, namespace).map(row => row.id));
+
 // The one visibility rule for a record's text, as a SQL expression over a `records` row: hidden when
 // the record is withdrawn, or when it belongs to the cut set (derived, at any depth, from a withdrawn
-// source), whether or not the withdrawal has been settled yet. Every read of record text (search, get,
+// source), whether or not the withdrawal has been settled yet, or set aside (SC-017). Only a copy, and who has to
+// tell the two apart, asks for the rule `withAside`, which does not hide what is set aside. Every read of record text (search, get,
 // export, claim views) goes through here; nothing else decides it. `bind` gives its parameters.
 // `named` adds the ids a ledger names although this database does not hold them as withdrawn (SC-014 rule
 // 8): the database is older than the ledger.
-export function hiddenRow(db: DatabaseSync, named: ReadonlySet<string> = new Set()):
+export function hiddenRow(db: DatabaseSync, named: ReadonlySet<string> = new Set(), withAside = false):
     {sql: string; bind: (namespace: string) => string[]} {
   const derived = hasClaims(db);
   const also = named.size === 0 ? '' : ' OR id IN (SELECT value FROM json_each(?))';
   const list = named.size === 0 ? [] : [JSON.stringify([...named])];
+  const aside = !withAside && hasSetAside(db);
+  const set = aside ? ` OR id IN (${asideQuery(derived)} SELECT id FROM aside)` : '';
+  const bound = (ns: string) => aside ? asideBind(derived, ns) : [];
   return derived ?
-    {sql: `(${WITHDRAWN_ROW} OR id IN (${DERIVED_FROM_WITHDRAWN})${also})`, bind: ns => [ns, ns, ...list]} :
-    {sql: `(${WITHDRAWN_ROW}${also})`, bind: () => list};
+    {sql: `(${WITHDRAWN_ROW} OR id IN (${DERIVED_FROM_WITHDRAWN})${set}${also})`, bind: ns => [ns, ns, ...bound(ns), ...list]} :
+    {sql: `(${WITHDRAWN_ROW}${set}${also})`, bind: ns => [...bound(ns), ...list]};
 }
 
-// The ids of one namespace that the rule above hides, in the order the records were written. Its two
-// halves are read apart, each through an index: joined by OR they walk the whole namespace.
+// The ids of one namespace that the ledger counts as withdrawn, in the order the records were written: what is set
+// aside is not among them.
 export function hiddenIds(db: DatabaseSync, namespace: string): string[] {
-  return hiddenRows(db, namespace).map(row => row.id);
+  return hiddenRows(db, namespace, true).map(row => row.id);
 }
 
-export function hiddenRows(db: DatabaseSync, namespace: string): {rowid: number; id: string}[] {
+// The rows that the rule above hides. Its parts are read apart, each through an index: joined by OR they walk the
+// whole namespace.
+export function hiddenRows(db: DatabaseSync, namespace: string, withAside = false): {rowid: number; id: string}[] {
   const derived = hasClaims(db) ?
     `UNION SELECT rowid, id FROM records WHERE namespace=? AND id IN (${DERIVED_FROM_WITHDRAWN})` : '';
+  const aside = withAside ? [] : [...setAsideIds(db, namespace)];
+  const set = aside.length === 0 ? '' :
+    'UNION SELECT rowid, id FROM records WHERE namespace=? AND id IN (SELECT value FROM json_each(?))';
   return db.prepare(`
-    SELECT rowid AS position, id FROM records WHERE namespace=? AND (${WITHDRAWN_ROW}) ${derived} ORDER BY 1
-  `).all(namespace, ...(derived ? [namespace, namespace, namespace] : []))
+    SELECT rowid AS position, id FROM records WHERE namespace=? AND (${WITHDRAWN_ROW}) ${derived} ${set} ORDER BY 1
+  `).all(namespace, ...(derived ? [namespace, namespace, namespace] : []), ...(set ? [namespace, JSON.stringify(aside)] : []))
     .map(row => ({rowid: Number(row.position), id: String(row.id)}));
 }
 
@@ -251,7 +284,8 @@ export function view(db: DatabaseSync, namespace: string, claim: string, which: 
   if (!row) return undefined;
   // Rule 4: until recomputation succeeds the claim is denied and nothing about it is served.
   if (row.pending === 1) return {claim_id: claim, state: 'denied'};
-  const refs = refsOf(db, namespace, claim, new Set([...derivedFromWithdrawn(db, namespace), ...named]));
+  const aside = setAsideIds(db, namespace);
+  const refs = refsOf(db, namespace, claim, new Set([...derivedFromWithdrawn(db, namespace), ...named, ...aside]));
   const ev = evaluate(refs, Number(row.threshold));
   const rule = hiddenRow(db, named);
   const text = db.prepare(`SELECT source_ref, observed_at, CASE WHEN ${rule.sql} THEN NULL ELSE text END AS text
@@ -269,13 +303,15 @@ export function view(db: DatabaseSync, namespace: string, claim: string, which: 
   const hidden = derived.length > 0 ? new Set([...derivedFromWithdrawn(db, namespace), ...named]) : new Set<string>();
   const version = db.prepare('SELECT version FROM records WHERE namespace=? AND id=?');
   const statementCut = derived.some(r => hidden.has(String(r.record_id)) || version.get(namespace, String(r.record_id))?.version !== 1);
+  // SC-017: never said to be withdrawn when it is only set aside.
+  const withheld = statementCut || derived.some(r => aside.has(String(r.record_id)));
   const strip = (s: Source) => ({record_id: s.record_id, source_ref: s.source_ref, observed_at: s.observed_at, group: s.group});
   switch (which) {
     case 'status': {
       return {
         ...base, threshold: Number(row.threshold),
-        ...(ev.state === 'current' && !statementCut ? {conclusion: String(row.statement)} : {}),
-        ...(statementCut ? {conclusion_withheld: 'derived from a withdrawn source'} : {}),
+        ...(ev.state === 'current' && !withheld ? {conclusion: String(row.statement)} : {}),
+        ...(withheld ? {conclusion_withheld: `derived from a ${statementCut ? 'withdrawn' : 'set-aside'} source`} : {}),
         support: {count: ev.groups.length, groups: ev.groups},
         unknown_independence: ev.unknown,
         contradiction_count: contradiction.length,
