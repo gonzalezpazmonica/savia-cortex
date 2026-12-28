@@ -821,3 +821,106 @@ test('testigo C5: the daily task of the guide runs copiar and estado and shows a
   for (const line of lines) assert.equal(run(line).status, 0, line);
   assert.ok(existsSync(join(h.dest, readdirSync(h.dest)[0], 'bundle.json')));
 });
+
+// ── The history of what was corrected (SC-008 annex A5) ───────────────────
+
+const TUESDAY = 'El invernadero inventado se riega los martes.';
+const THURSDAY = 'El invernadero inventado se riega los jueves.';
+
+// Corrects a note as `batch` does: the new one takes its place and the old text stays as history.
+const correct = (w: ReturnType<typeof world>, id: string, text: string) => w.cli('batch', {schema_version: 1, observe: [
+  {source_ref: 'nota.md', observed_at: '2026-01-02T00:00:00Z', text, idempotency_key: `c-${id}`,
+    replaces: [{record_id: id, expected_version: 1}]}]}).observe[0].record_id as string;
+// Every version of a note, as its history gives them, and every byte of the replies that do not ask for it.
+const versions = (w: ReturnType<typeof world>, id: string, database = w.db) =>
+  w.cli('read', {schema_version: 1, steps: [{op: 'history', record_id: id}]}, database).steps[0];
+const unasked = (w: ReturnType<typeof world>, database: string) => JSON.stringify([w.cli('export', {}, database),
+  w.cli('search', {query: 'invernadero', limit: 50}, database), w.cli('find', {query: 'invernadero martes', limit: 5}, database),
+  w.cli('read', {schema_version: 1, steps: [{op: 'list', limit: 50, text: true}]}, database)]);
+const recover = (w: ReturnType<typeof world>, database: string, extra: string[] = []) =>
+  w.node([script, 'recuperar', w.scope, database, '--destino', w.dest, ...extra]);
+
+test('historia: the copy carries the corrected text, and it comes back as history and only as history', t => {
+  const w = world(t);
+  const first = w.note(TUESDAY);
+  const current = correct(w, first, THURSDAY);
+  const before = versions(w, current);
+  assert.deepEqual(before.versions.map((v: {text: string}) => v.text), [TUESDAY, THURSDAY]);
+  const bundle = JSON.parse(readFileSync(join(w.dest, w.good(), 'bundle.json'), 'utf8'));
+  assert.deepEqual(bundle.history, [{record_id: first, text: TUESDAY}]);
+  assert.equal(bundle.history_left_out, 0);
+  const fresh = join(w.dir, 'nueva.sqlite');
+  const out = recover(w, fresh);
+  assert.equal(out.status, 0, out.stderr);
+  assert.deepEqual(versions(w, current, fresh), before, 'the same versions, with why, by which door and when');
+  assert.doesNotMatch(unasked(w, fresh), /martes\./);
+  assert.match(unasked(w, fresh), /jueves\./);
+});
+
+test('historia: a copy that comes back without a corrected text is not kept', t => {
+  const w = world(t);
+  correct(w, w.note(TUESDAY), THURSDAY);
+  const plain = JSON.stringify(w.cli('export', {}));
+  const out = w.copy(`const real = fs.writeFileSync;
+    fs.writeFileSync = (file, data, ...rest) => real(file,
+      String(data).startsWith('{"schema_version"') ? ${JSON.stringify(plain)} : data, ...rest);`);
+  assert.notEqual(out.status, 0);
+  assert.match(out.stderr, /AVISO.*no cuadra.*falta 1 texto de la historia/);
+  assert.doesNotMatch(out.stderr, /martes/);
+  assert.deepEqual(w.copies(), []);
+});
+
+test('historia: a withdrawal after the copy leaves out the note and every text it had, if its ledger survives', t => {
+  const w = world(t);
+  const current = correct(w, w.note(TUESDAY), THURSDAY);
+  w.note('Otra nota inventada.');
+  w.good();
+  w.cli('revoke', {record_id: current, expected_version: 1, reason: 'prueba', idempotency_key: 'r1'});
+  const fresh = join(w.dir, 'nueva.sqlite');
+  copyFileSync(w.db + '.withdrawn', fresh + '.withdrawn');
+  const out = recover(w, fresh);
+  assert.equal(out.status, 0, out.stderr);
+  assert.match(out.stdout, /1 recuerdos retirados después de la copia siguen retirados/);
+  assert.equal(versions(w, current, fresh).status, 'withdrawn');
+  assert.doesNotMatch(unasked(w, fresh) + JSON.stringify(w.cli('export', {history: true}, fresh)), /riega los/);
+  for (const file of readdirSync(w.dir).filter(name => name.startsWith('nueva.sqlite'))) {
+    assert.doesNotMatch(readFileSync(join(w.dir, file), 'latin1'), /riega los (martes|jueves)/, file);
+  }
+});
+
+test('historia: a note only corrected after the copy is not said to be withdrawn', t => {
+  const w = world(t);
+  const first = w.note(TUESDAY);
+  w.good();
+  correct(w, first, THURSDAY);
+  const fresh = join(w.dir, 'nueva.sqlite');
+  copyFileSync(w.db + '.withdrawn', fresh + '.withdrawn');
+  const out = recover(w, fresh);
+  assert.equal(out.status, 0, out.stderr);
+  assert.doesNotMatch(out.stdout, /retirados después/);
+  assert.match(out.stdout, /1 recuerdos corregidos después de la copia: no vuelve el texto de antes, y el nuevo no está en ella/);
+});
+
+test('historia: when it does not fit, the copy is made without it and says so', t => {
+  const w = world(t);
+  const long = (i: number, day: string) => `Nota inventada ${i}, ${day}. ${'x'.repeat(62_000)}`;
+  const batch = (observe: unknown[]) => w.cli('batch', {schema_version: 1, observe}).observe
+    .map((item: {record_id: string}) => item.record_id) as string[];
+  const item = (i: number, day: string) =>
+    ({source_ref: 'nota.md', observed_at: '2026-01-01T00:00:00Z', text: long(i, day), idempotency_key: `${day}-${i}`});
+  const some = (from: number) => Array.from({length: 25}, (_, k) => from + k);
+  for (const from of [0, 25, 50]) {
+    const old = batch(some(from).map(i => item(i, 'martes')));
+    batch(some(from).map((i, k) => ({...item(i, 'jueves'), replaces: [{record_id: old[k], expected_version: 1}]})));
+  }
+  const out = w.copy();
+  assert.equal(out.status, 0, out.stderr);
+  assert.match(out.stderr, /AVISO: .*75 textos de la historia.*no caben/);
+  assert.equal(recover(w, join(w.dir, 'nueva.sqlite')).status, 0);
+});
+
+test('historia: the guide says that the copies keep the corrected texts, and until when', () => {
+  const guide = guideText();
+  assert.match(guide, /\*\*Corregir guarda el texto anterior/);
+  assert.match(guide, /con su historia/);
+});
