@@ -83,6 +83,47 @@ test('real test files started by hand write nothing in the default directory, in
   }
 });
 
+// The example of the guide, whose store is in memory: it has no ledger, so reading the key is its only use of
+// the state directory, and a failure to read a key is something the store lives with.
+test('the example file of the contribution guide fails without --import, although its store is in memory', t => {
+  const s = setup(t);
+  const guide = readFileSync(join(root, 'CONTRIBUTING.md'), 'utf8');
+  const file = /--import=\.\/tests\/support\/state_dir\.ts --test (tests\/\S+\.test\.ts)/.exec(guide)?.[1];
+  assert.ok(file, 'the guide has an example');
+  const {status, output} = s.run(['--test', file]);
+  assert.notEqual(status, 0, output);
+  assert.match(output, MESSAGE);
+  assert.deepEqual(s.files(), []);
+});
+
+test('a test that only sees the CLI fail still shows which variable is missing', t => {
+  const s = setup(t);
+  const {status, output} = s.run(['--test', 'tests/sc009_cli.test.ts']);
+  assert.notEqual(status, 0, output);
+  assert.match(output, MESSAGE);
+  assert.deepEqual(s.files(), []);
+});
+
+// Without --test Node does not say that it is a test, so the guard cannot act: the file isolates itself.
+test('the test files that scripts/ starts with node alone pass and write nothing in the default directory', t => {
+  const dir = join(root, 'scripts');
+  const commands = new Map<string, string[]>();
+  for (const name of readdirSync(dir).filter(file => file.endsWith('.sh'))) {
+    for (const [, args] of readFileSync(join(dir, name), 'utf8').matchAll(/\bnode ((?:--\S+ (?:\.\S+ )?)*tests\/\S+\.ts)/g)) {
+      // The ones with --test are in hermetic_state.test.ts.
+      if (!/--test\b/.test(args)) commands.set(name, args.split(' '));
+    }
+  }
+  assert.deepEqual([...commands.keys()].toSorted(), ['offline_check.sh', 'test_offline.sh']);
+  for (const [name, args] of commands) {
+    const s = setup(t);
+    const {status, output} = s.run(args);
+    assert.equal(status, 0, output);
+    assert.deepEqual(s.files(), [], name);
+    assert.deepEqual(readdirSync(s.temporary), [], `${name}: nothing is left behind`);
+  }
+});
+
 test('node --test FILE runs when CORTEX_STATE_DIR names a temporary directory', t => {
   const s = setup(t);
   const state = join(s.temporary, 'mine');
@@ -140,6 +181,11 @@ test('outside a test run the default directory is still the one of the person', 
     `import {stateDir} from ${JSON.stringify(join(root, 'src', 'marks.ts'))}; console.log(stateDir())`]);
   assert.equal(status, 0, output);
   assert.equal(output.trim(), usual(s.home));
+});
+
+test('the README says which CORTEX_STATE_DIR of the caller npm test keeps', () => {
+  assert.match(readFileSync(join(root, 'README.md'), 'utf8'),
+    /unless the caller already set a non-empty `CORTEX_STATE_DIR` under the temporary directory/);
 });
 
 test('the contribution guide says how to run tests without touching real data', () => {

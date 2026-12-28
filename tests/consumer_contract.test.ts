@@ -101,6 +101,17 @@ promise('P01', 'the command line runs from src/cli.ts with a small environment a
   assert.ok(statSync(join(c.dir, 'state', 'withdrawal.key')).isFile());
   assert.ok(statSync(join(c.dir, 'state', 'withdrawn')).isDirectory());
   assert.equal(existsSync(join(c.dir, '.local')), false);
+  // Inside the `node --test` of the consumer that folder has to be chosen: the default one is refused, with the
+  // reason in a line that is not JSON.
+  const inTest = {NODE_TEST_CONTEXT: 'child-v8'};
+  reply(c.cli('search', {query: 'alpha', limit: 1}, inTest));
+  const refused = c.cli('search', {query: 'alpha', limit: 1}, {...inTest, CORTEX_STATE_DIR: ''});
+  assert.deepEqual([refused.status, refused.stdout], [1, '']);
+  const [why, error] = refused.stderr.trim().split('\n');
+  assert.match(why, /^CORTEX_STATE_DIR is not set to a temporary directory.* Set it to one/);
+  assert.deepEqual(JSON.parse(error), {error: 'UNAVAILABLE'});
+  assert.equal(existsSync(join(c.dir, '.local')), false);
+  assert.match(said('P01'), /`node --test`.*`CORTEX_STATE_DIR`.*`UNAVAILABLE`/);
   // A scope may run out: before that it works, after that every command is refused (P21).
   writeFileSync(c.scope, JSON.stringify({principal: 'fixture-consumer', namespace: 'fixture',
     expires_at: '2999-01-01T00:00:00Z'}));
