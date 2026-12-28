@@ -76,12 +76,16 @@ function fault(namespace: string, row: Row): Code | undefined {
   if (stored.version === 1 && stored.withdrawn_at !== null && stored.text !== null) return 'RETIRED_NOTE_WITH_TEXT';
   const record = redact(stored, true);
   if (record.version !== 1 && record.version !== 2) return 'NOTE_VERSION_IMPOSSIBLE';
-  const dates = [record.observed_at, record.recorded_at, ...(record.withdrawn_at === null ? [] : [record.withdrawn_at])];
-  if (!dates.every(date => passes(() => timestamp(date)))) return 'NOTE_DATE_INVALID';
+  // The copy takes a date without milliseconds and writes it in full, so the seal is made over that form.
+  let dated: typeof record;
+  try {
+    dated = {...record, observed_at: timestamp(record.observed_at), recorded_at: timestamp(record.recorded_at),
+      withdrawn_at: record.withdrawn_at === null ? null : timestamp(record.withdrawn_at)};
+  } catch { return 'NOTE_DATE_INVALID'; }
   if (record.version === 1 && record.text === null) return 'LIVE_NOTE_WITHOUT_TEXT';
   if (record.version === 2 && record.text !== null) return 'RETIRED_NOTE_WITH_TEXT';
   // The rules themselves have the last word: a bundle of this one record, sealed as `export` seals it.
-  const bundle = {schema_version: 1, namespace, records: [record], record_hashes: [sha(record)]};
+  const bundle = {schema_version: 1, namespace, records: [dated], record_hashes: [sha(dated)]};
   return passes(() => readBundle(namespace, {...bundle, sha256: sha(bundle)})) ? undefined : 'NOTE_INVALID';
 }
 
