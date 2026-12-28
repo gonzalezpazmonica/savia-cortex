@@ -4,13 +4,29 @@
 import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { closeSync, constants, fstatSync, fsyncSync, linkSync, mkdirSync, openSync, readFileSync, unlinkSync, writeSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, isAbsolute, join } from 'node:path';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
 
-export function stateDir(): string {
+function defaultStateDir(): string {
   // XDG spec: a relative XDG_STATE_HOME is invalid and must be ignored.
   const xdg = process.env.XDG_STATE_HOME;
   const base = xdg && isAbsolute(xdg) ? xdg : join(homedir(), '.local', 'state');
-  return process.env.CORTEX_STATE_DIR || join(base, 'savia-cortex');
+  return join(base, 'savia-cortex');
+}
+
+// `node --test` sets NODE_TEST_CONTEXT and what a test starts inherits it. A test that begins without a state
+// directory of its own never gets to the one of the person: it stops at the first use, before opening anything.
+const usesDefault = () => !process.env.CORTEX_STATE_DIR || resolve(process.env.CORTEX_STATE_DIR) === resolve(defaultStateDir());
+const refused = Boolean(process.env.NODE_TEST_CONTEXT) && usesDefault();
+
+export function stateDir(): string {
+  if (refused && usesDefault()) {
+    const message = 'CORTEX_STATE_DIR is not set to a temporary directory: this test would use your real Cortex ' +
+      'state. Run `npm test`, or add `--import ./tests/support/state_dir.ts` before `--test`.';
+    // The command line answers UNAVAILABLE and nothing else: the reason goes to stderr too.
+    console.error(message);
+    throw new Error(message);
+  }
+  return process.env.CORTEX_STATE_DIR || defaultStateDir();
 }
 
 const keyFile = () => join(stateDir(), 'withdrawal.key');
