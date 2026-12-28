@@ -56,8 +56,8 @@ const HIT = ['observed_at', 'record_id', 'source_ref', 'version'];
 const RECORD = ['entered_via', 'id', 'kind', 'observed_at', 'principal', 'project', 'recorded_at', 'source_ref', 'text',
   'version', 'withdrawn_at'];
 const GOT = ['observed_at', 'record_id', 'recorded_at', 'source_ref', 'text', 'version', 'withdrawn_at'];
-const BUNDLE = ['namespace', 'record_hashes', 'records', 'schema_version', 'sha256', 'watermark',
-  'withdrawal_hashes', 'withdrawals'];
+const BUNDLE = ['departures', 'history', 'history_left_out', 'namespace', 'record_hashes', 'records', 'schema_version',
+  'sha256', 'watermark', 'withdrawal_hashes', 'withdrawals'];
 const INSTANT = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/;
 const WATERMARK = /^\d+:[0-9a-f]{64}$/;
 
@@ -126,6 +126,14 @@ promise('P02', 'batch: its input, and one row per item in the order asked', t =>
   assert.deepEqual(answer.observe.map((row: {record_id: string}) => get(c, row.record_id).text), ['alpha a', 'alpha b']);
   assert.deepEqual([answer.retire[0].record_id, answer.retire[0].state], [old, 'withdrawn']);
   for (const row of [...answer.observe, ...answer.retire]) assert.equal(row.version, get(c, row.record_id).version);
+  // One note for several: they leave with it, and the reply gives the code to keep.
+  const [a, b] = answer.observe.map((row: {record_id: string}) => row.record_id);
+  const linked = reply(c.cli('batch', batchOf([{...note('ab', 'alpha a and b'), reason_code: 'duplicate',
+    replaces: [a, b].map(record_id => ({record_id, expected_version: 1}))}])));
+  assert.match(linked.watermark, WATERMARK);
+  assert.deepEqual(found(c, 'alpha'), [linked.observe[0].record_id]);
+  assert.equal(refusal(c.cli('batch', batchOf([], [{...retirement(linked.observe[0].record_id), reason_code: 'because'}]))), 'INVALID_INPUT');
+  assert.match(said('P02'), /`wrong`, `outdated`, `duplicate`, `private` or `other`/);
 });
 
 promise('P03', 'batch: the same request again gives the same receipts and saves nothing more', t => {
@@ -195,13 +203,13 @@ promise('P06', 'observe: its input, and a record that reads back exactly as sent
   assert.equal(refusal(c.cli('observe', {...labelled, idempotency_key: 'fixture-long', kind: 'k'.repeat(129)})), 'INVALID_INPUT');
 });
 
-promise('P07', 'export: schema_version 3, records, watermark and a sha256 over the rest as written', t => {
+promise('P07', 'export: schema_version 4, records, watermark and a sha256 over the rest as written', t => {
   const c = consumer(t);
   const [live, gone] = save(c, note('live', 'alpha «ñ» 🙂'), note('gone', 'alpha gone'));
   retire(c, gone);
   const {bundle} = exported(c);
   assert.deepEqual(fields(bundle), BUNDLE);
-  assert.equal(bundle.schema_version, 3);
+  assert.equal(bundle.schema_version, 4);
   assert.match(bundle.watermark, WATERMARK);
   const {sha256, ...rest} = bundle;
   assert.equal(sha256, createHash('sha256').update(JSON.stringify(rest)).digest('hex'));
@@ -484,6 +492,37 @@ promise('P31', 'a database copied by file holds one row per record in the table 
   } finally {
     db.close();
   }
+});
+
+promise('P32', 'read get: a note in force, one that was replaced and one that was withdrawn, each with why', t => {
+  const c = consumer(t);
+  const [old, gone] = save(c, note('old', 'alpha old'), note('gone', 'alpha gone'));
+  reply(c.cli('batch', batchOf([], [{...retirement(gone), reason_code: 'private'}])));
+  const [now] = save(c, {...note('now', 'alpha now'), reason_code: 'outdated', replaces: [{record_id: old, expected_version: 1}]});
+  const [step] = reply(c.cli('read', {schema_version: 1, steps: [{op: 'get', record_ids: [now, old, gone, 'none']}]})).steps;
+  const [live, replaced, withdrawn, none] = step.records;
+  assert.deepEqual([live.status, live.text, live.replaces, live.earlier_versions], ['current', 'alpha now', [old], 1]);
+  const {at, ...why} = replaced;
+  assert.match(at, INSTANT);
+  assert.deepEqual(why, {record_id: old, status: 'replaced', reason_code: 'outdated', via: 'direct', replaced_by: now, current: now});
+  assert.deepEqual({...withdrawn, at: null}, {record_id: gone, status: 'withdrawn', reason_code: 'private', via: 'direct', at: null,
+    replaced_by: null, current: null});
+  assert.deepEqual(none, {record_id: 'none', status: 'not_found'});
+});
+
+promise('P33', 'export with the history asked for carries the replaced texts, and restore gives them back as history', t => {
+  const c = consumer(t);
+  const [old] = save(c, note('old', 'alpha old'));
+  save(c, {...note('now', 'alpha now'), replaces: [{record_id: old, expected_version: 1}]});
+  const {bundle: plain, env} = exported(c);
+  assert.deepEqual([plain.history, plain.history_left_out], [[], 1]);
+  assert.doesNotMatch(JSON.stringify(plain), /alpha old/);
+  const full = reply(c.cli('export', {history: true}));
+  assert.deepEqual([full.history, full.history_left_out], [[{record_id: old, text: 'alpha old'}], 0]);
+  drop(c);
+  assert.deepEqual(reply(c.cli('restore', full, env)), {restored: 2, history: 1});
+  assert.deepEqual(found(c, 'alpha old'), []);
+  assert.deepEqual(reply(c.cli('export', {history: true})).history, full.history);
 });
 
 // ── The page and this file ─────────────────────────────────────────────────
