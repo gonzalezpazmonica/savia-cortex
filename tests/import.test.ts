@@ -625,6 +625,12 @@ test('a retirement keyed import:x is the person\'s', t => withdrawnUnder(t, () =
 test('a key shaped like the command\'s that names another record is the person\'s', t =>
   withdrawnUnder(t, (_own, other) => `import:0123456789abcdef:${other}`));
 
+test('a key with no 16 hex digits is the person\'s, also when it names its own record', t => {
+  for (const digits of ['algo', '0123456789abcde', '0123456789abcdef0', '0123456789ABCDEF']) {
+    withdrawnUnder(t, own => `import:${digits}:${own}`);
+  }
+});
+
 test('a retirement keyed import-header:x does not let the same section back', t => {
   const ws = setup(t, {'a.md': `# Caldera\n\n${BOILER}\n`});
   ws.save();
