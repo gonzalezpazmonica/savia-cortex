@@ -10,7 +10,7 @@ Una carpeta `copia-<fecha en UTC>` con:
 
 | Fichero | Qué es |
 |---|---|
-| `bundle.json` | los recuerdos, tal como los da `export` |
+| `bundle.json` | los recuerdos con su historia, tal como los da `export` con `{"history": true}` |
 | `retiradas.jsonl` | el registro de retiradas (`<base>.withdrawn`) |
 | `marca.txt` | la marca de agua de esas retiradas |
 | `resumen.json` | principal, namespace, recuento y huellas de los tres ficheros |
@@ -29,6 +29,8 @@ salida=$(node --experimental-strip-types scripts/copia_diaria.ts copiar <scope.j
 ```
 
 Si tienes copias de esta carpeta en otro sitio, bórralas también.
+
+**Corregir guarda el texto anterior, también en las copias.** Al recuperar vuelve como historia: solo sale si la pides, nunca en una búsqueda. Si la historia no cabe en el límite de abajo, la copia se hace sin ella y un `AVISO` dice cuántos textos faltan. Para que un texto anterior deje de estar, retira la nota y limpia las copias como arriba. Una nota corregida después de la copia no recupera ninguno de los dos textos si sobrevive el registro: el de antes ya no está vigente y el nuevo no llegó a la copia.
 
 **No entran** las propuestas sin aprobar, las conclusiones ligadas a fuentes (`claim_*`) ni los recuerdos de otros namespaces (de estos se avisa).
 

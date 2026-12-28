@@ -34,7 +34,9 @@ const USAGE = 'Uso: copia_diaria.ts copiar <scope.json> <base> --destino DIR\n' 
   '     copia_diaria.ts confirmar-clave\n';
 
 type Scope = {principal: string; namespace: string};
-type Bundle = {namespace: string; records: {id: string; version: number}[]; record_hashes: string[]; watermark: string};
+type Bundle = {namespace: string; records: {id: string; version: number}[]; record_hashes: string[]; watermark: string;
+  // Copies of before the history lack these (SC-008 annex A5).
+  history?: {record_id: string; text: string}[]; history_left_out?: number; departures?: {record_id: string; how: string}[]};
 
 const sha = (path: string) => createHash('sha256').update(readFileSync(path)).digest('hex');
 const copiesIn = (destination: string) => readdirSync(destination).filter(name => COPY.test(name)).sort();
@@ -91,6 +93,16 @@ function lock(destination: string): () => void {
   };
 }
 
+// The export with the texts that a correction replaced. When they are what does not fit, the notes are still copied.
+function exportAll(store: Store, scope: Scope): {bundle: Bundle; fits: boolean} {
+  try {
+    return {bundle: store.execute(scope, 'export', {history: true}) as Bundle, fits: true};
+  } catch (error) {
+    if ((error as CortexError).code !== 'LIMIT_EXCEEDED') throw error;
+    return {bundle: store.execute(scope, 'export', {}) as Bundle, fits: false};
+  }
+}
+
 // The one way back, for the person (`recuperar`) and for the check of every copy: the ledger of the copy next
 // to the empty database, its watermark, and the `restore` of Cortex with its check of withdrawn text.
 function recover(copy: string, scope: Scope, database: string, keep: string[]): {copied: Bundle; restored: Bundle} {
@@ -106,24 +118,34 @@ function recover(copy: string, scope: Scope, database: string, keep: string[]): 
   const store = new Store(database, false, undefined, undefined, {exclusive: true, keep});
   try {
     store.execute(scope, 'restore', copied);
-    return {copied, restored: store.execute(scope, 'export', {}) as Bundle};
+    return {copied, restored: exportAll(store, scope).bundle};
   } finally {
     store.close();
   }
 }
 
-// How many notes came back otherwise than expected; `later` lets through those withdrawn after the copy.
-function compare(expected: Bundle, restored: Bundle, later = false): number {
+// How many notes left after the copy, by how; `later` lets them through. Anything else that came back otherwise is a fault.
+function compare(expected: Bundle, restored: Bundle, later = false): {withdrawn: number; corrected: number} {
+  const left = new Set(expected.records.filter((_, i) => leftLater(expected, restored, i)).map(record => record.id));
+  const withdrawn = new Set((restored.departures ?? []).filter(way => way.how === 'withdrawn').map(way => way.record_id));
   const different = expected.record_hashes.filter((hash, i) => restored.record_hashes[i] !== hash &&
-    !(later && withdrawnLater(expected, restored, i))).length;
+    !(later && left.has(expected.records[i].id))).length;
   if (restored.records.length !== expected.records.length || different > 0) {
     throw new Error(`la copia restaurada no cuadra: recuento ${restored.records.length} de ${expected.records.length}, ` +
       `${different} huellas distintas`);
   }
-  return expected.records.filter((_, i) => withdrawnLater(expected, restored, i)).length;
+  // An old text can only be missing because its note was withdrawn after the copy.
+  const texts = new Map((restored.history ?? []).map(old => [old.record_id, old.text]));
+  const missing = (expected.history ?? []).filter(old => texts.get(old.record_id) !== old.text &&
+    !(later && withdrawn.has(old.record_id))).length;
+  if (missing > 0) {
+    throw new Error(`la copia restaurada no cuadra: ${missing === 1 ? 'falta 1 texto' : `faltan ${missing} textos`} de la historia`);
+  }
+  const gone = [...left].filter(id => withdrawn.has(id)).length;
+  return {withdrawn: gone, corrected: left.size - gone};
 }
 
-const withdrawnLater = (expected: Bundle, restored: Bundle, i: number) => expected.records[i].version === 1 &&
+const leftLater = (expected: Bundle, restored: Bundle, i: number) => expected.records[i].version === 1 &&
   restored.records[i]?.id === expected.records[i].id && restored.records[i].version === 2;
 
 // Recovers the files as they are on disk with the key of this installation, all in a temporary folder of its
@@ -300,8 +322,9 @@ function keep(scope: Scope, database: string, destination: string) {
     newestIntact(destination, present.filter(other => other <= name))]);
   const store = new Store(database);
   let bundle: Bundle;
+  let fits: boolean;
   try {
-    bundle = store.execute(scope, 'export', {}) as Bundle;
+    ({bundle, fits} = exportAll(store, scope));
     for (const warning of store.warnings) process.stderr.write(JSON.stringify(warning) + '\n');
   } finally {
     store.close();
@@ -341,6 +364,10 @@ function keep(scope: Scope, database: string, destination: string) {
       rmSync(join(destination, old), {recursive: true, force: true});
     }
     process.stdout.write(`copia buena: ${name}, ${bundle.records.length} recuerdos restaurados y comparados\n`);
+    if (!fits) {
+      warn(`${bundle.history_left_out} textos de la historia (los de antes de cada corrección) no caben en la copia y no ` +
+        'están en ella. Los recuerdos vigentes están todos');
+    }
     if (keep.length > 0) {
       warn(`${keep.length} recuerdos tienen un texto que también se retiró con otro identificador: al recuperar esta ` +
         `copia habrá que añadir ${keepFlags(keep)}`);
@@ -401,7 +428,7 @@ function comeBack(scopePath: string, database: string, destination: string, keep
       target.close();
     }
   }
-  let later: number;
+  let later: ReturnType<typeof compare>;
   let count: number;
   try {
     const {copied, restored} = recover(path, identity.scope, database, keep);
@@ -413,7 +440,9 @@ function comeBack(scopePath: string, database: string, destination: string, keep
       `recuperado nada todavía. Para conservarlos, repite la orden añadiendo ${keepFlags([...new Set([...keep, ...error.recordIds])])}`);
   }
   process.stdout.write(`recuperados y comparados ${count} recuerdos, contando los retirados\n` +
-    (later > 0 ? `${later} recuerdos retirados después de la copia siguen retirados\n` : '') +
+    (later.withdrawn > 0 ? `${later.withdrawn} recuerdos retirados después de la copia siguen retirados\n` : '') +
+    (later.corrected > 0 ? `${later.corrected} recuerdos corregidos después de la copia: no vuelve el texto de antes, ` +
+      'y el nuevo no está en ella\n' : '') +
     `la copia es del ${localTime(name)} (${name}): lo guardado después de esa hora se ha perdido\n`);
 }
 
