@@ -405,8 +405,8 @@ function makePlan(folder: string, name: string, scope: Scope, database: string, 
     for (const record of before) if (holding.has(refFile(record.source_ref))) kept.add(record.id);
     // Nor is an old copy of another file whose replacement is held.
     for (const [item, records] of earlier) if (holding.has(item.note.file)) records.forEach(keep);
-    // A file that is gone may be one of the new ones under another name: that can only be said.
-    if (chunks.some(item => adding.has(item.note.file) && !known.has(item.source_ref))) {
+    // A file that is gone may be one that has new text under another name: that can only be said.
+    if (plan.adds.length > 0) {
       plan.lost = [...new Set([...byPerson].filter(([id, file]) => !read.has(prefix + file) && !recognised.has(id))
         .map(([, file]) => file))].sort();
     }
