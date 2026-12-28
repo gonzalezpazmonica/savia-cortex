@@ -51,7 +51,7 @@ node --experimental-strip-types scripts/join_stores.ts apply \
 
 It first copies the destination to `copies/before-join-<date>/` and checks the copy against the database. Then it writes everything in one transaction. If either database or an answer changed since the summary, it says `JOIN_CHANGED` and joins nothing: read the summary again.
 
-If it is cut, the destination is as before or complete, with one exception: a note that you chose to withdraw, and what goes with it, may be hidden already. Run the same command again, with the same answers: it finishes, or says that there is nothing to join. If it says `JOIN_CHANGED`, something else changed: ask for a new summary.
+If it is cut, the destination is as before or complete, with one exception: a note that you chose to withdraw, with what goes with it, and the notes derived from one that you chose to replace, may be hidden already. Run the same command again, with the same answers: it finishes, or says that there is nothing to join. If it says `JOIN_CHANGED`, something else changed: ask for a new summary.
 
 Run the summary once more at the end: it must say `No hay nada que juntar.` Then point each program at the joined database, with its state directory. Keep the old one, unused, until you are sure.
 

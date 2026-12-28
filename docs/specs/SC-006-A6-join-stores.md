@@ -13,7 +13,7 @@ The operator decided on 2026-12-27 that every consumer uses one database. The on
 - What either database withdrew stays out, by identifier or by text, current or old, with what it had replaced. A current note of the destination that the source withdrew is named and the person decides.
 - The marks of the source go to the destination's ledger with one more field, `mark_namespace`, and the keys that made them are added to its `withdrawal.key`. Each mark is compared with its own key and namespace. If a key is missing, the join stops.
 - The mark of a note that the person keeps goes under a name of its own (`joined-…`), because its identifier would hide the note.
-- An answer that another answer leaves without its question is accepted and named in the summary. One that nothing ever asked stops the join.
+- An answer that another answer leaves without its question, or without effect, is accepted and named in the summary. One that nothing ever asked stops the join.
 - `apply` copies the destination first and compares the copy with it. All the changes are one transaction. The answers are kept in `cortex_meta`, so a second join of the same source proposes nothing.
 
 ## What is lost, and limits
@@ -23,8 +23,8 @@ The operator decided on 2026-12-27 that every consumer uses one database. The on
 - A withdrawal without a mark is recognised by identifier, and by text only while the other database still holds that text.
 - Claims, proposals, receipts, notes of other namespaces and free reasons of old corrections stay in the source. The summary counts the claims and the notes of other namespaces.
 - An old version that the destination holds without its text does not get it from the source. The summary counts them.
-- After a cut that falls between the ledger and the commit, the added keys and ledger lines stay. They only recognise more withdrawn texts. If the person had chosen to withdraw a note, it and what goes with it are already hidden, while the rest is as before. So this one state is neither "as before" nor "whole": a withdrawal reaches the ledger before the database, and this annex does not change that order. The same command with the same answers finishes, and so does a new summary.
-- A note that the person wants replaced by one that derives from it stays: the replacement would leave with it. The summary names it.
+- After a cut that falls between the ledger and the commit, the added keys and ledger lines stay. They only recognise more withdrawn texts. If the person had chosen to withdraw a note, it and what goes with it are already hidden, while the rest is as before; so are the notes derived from one that the person chose to replace. So this one state is neither "as before" nor "whole": a withdrawal reaches the ledger before the database, and this annex does not change that order. The same command with the same answers finishes, and so does a new summary with them. A summary without them no longer counts those derived notes among what a replacement takes, because they are already withdrawn.
+- A note that the person wants replaced by one that derives from it stays: the replacement would leave with it. The summary names it, and it is kept as an answer to keep the note, so a later join does not replace it either.
 - A note of the source with a text that the destination has already replaced enters as current. The summary names it.
 - The joined database can pass the limits of `export`; the summary warns about the number of notes, not about the 8 MiB.
 - The confirmation proves that somebody passed that fingerprint, not that a person read the summary.

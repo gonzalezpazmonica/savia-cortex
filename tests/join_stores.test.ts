@@ -784,6 +784,31 @@ test('C4: a cut replacement that takes derived notes is finished by the same com
   }
 });
 
+test('C4: the same holds for a note that entered an earlier join under another identifier', t => {
+  const w = workspace(t);
+  const from = w.base('two');
+  const id = from.save('La campana inventada suena a las ocho');
+  const to = w.base('main', 'two');
+  copyFileSync(from.database, to.database);
+  rewrite(from, id, 'La campana inventada suena a las diez');
+  w.joined(to, from, () => 'both');
+  const entered = to.current().find(note => note.id !== id)!.id;
+  const text = 'Resumen inventado de la campana';
+  const below = to.save(text);
+  to.use(store => store.execute(to.scope, 'claim_add', {statement: 'Conclusión inventada', idempotency_key: 'claim',
+    support: [{record_id: entered, group: 'g'}, {record_id: below, derived_from: entered}]}));
+  const now = from.correct(id, 'La campana inventada suena a las once');
+  const [choice, ...others] = w.summary(to, from).choices;
+  assert.deepEqual([choice.kind, choice.destination_id, choice.also_withdraws, others], ['replaced_in_source', entered, 1, []]);
+  const answers = {[choice.choice]: 'replace'};
+  const {fingerprint} = w.summary(to, from, answers);
+  cutBeforeCommit(w, to, from, answers, fingerprint);
+  assert.equal(to.holds(text), true);
+  w.ok(w.apply(to, from, fingerprint, answers));
+  assert.deepEqual([to.holds(text), to.current().map(note => note.id).sort()], [false, [id, now].sort()]);
+  w.settled(to, from);
+});
+
 test('C4: a note withdrawn before the join does not count as there because a replacement that is not done would have taken it', t => {
   const w = workspace(t);
   const text = 'El vivero inventado abre los jueves';
