@@ -62,26 +62,26 @@ const code = (file: string, name: string, pattern: RegExp): Target =>
   ({name: `${name} in ${file}`, value: () => codeValue(file, pattern, name)});
 
 const SEARCH_MAX = [
-  code('src/store.ts', 'integer(data.limit, 1, max) in search', /integer\(data\.limit,\s*\d+,\s*([^)]+)\)/),
+  code('src/reads.ts', 'integer(data.limit, 1, max) in search', /integer\(data\.limit,\s*\d+,\s*([^)]+)\)/),
   code('src/mcp_schema.ts', 'cortex_search inputSchema limit.maximum', /limit:\s*\{[^}]*maximum:\s*([\d* ]+?)\s*[,}]/),
 ];
 const SEARCH_MIN = [
-  code('src/store.ts', 'integer(data.limit, min, 50) in search', /integer\(data\.limit,\s*(\d+),/),
+  code('src/reads.ts', 'integer(data.limit, min, 50) in search', /integer\(data\.limit,\s*(\d+),/),
   code('src/mcp_schema.ts', 'cortex_search inputSchema limit.minimum', /limit:\s*\{[^}]*minimum:\s*([\d* ]+?)\s*[,}]/),
 ];
 const QUERY_BYTES = [
-  code('src/store.ts', 'bounded(data.query, n) in search', /bounded\(data\.query,\s*([^)]+)\)/),
+  code('src/reads.ts', 'bounded(data.query, n) in search', /bounded\(data\.query,\s*([^)]+)\)/),
   code('src/mcp_schema.ts', 'cortex_search inputSchema query.maxLength', /query:\s*\{[^}]*maxLength:\s*([\d* ]+?)\s*[,}]/),
   code('src/mcp_schema.ts', 'cortex_search inputSchema query.description', /up to (\d+) UTF-8 bytes/),
 ];
 const TEXT_BYTES = [
   code('src/store.ts', 'bounded(data.text, n) in observe', /bounded\(data\.text,\s*([^)]+)\)/),
-  code('src/store.ts', 'bounded(row.text, n) in record reads', /bounded\(row\.text,\s*([^)]+)\)/),
+  code('src/bundle.ts', 'bounded(row.text, n) in record reads', /bounded\(row\.text,\s*([^)]+)\)/),
 ];
-const BUNDLE_RECORDS = [code('src/store.ts', 'MAX_BUNDLE_RECORDS', /const MAX_BUNDLE_RECORDS = (\d+);/)];
+const BUNDLE_RECORDS = [code('src/bundle.ts', 'MAX_BUNDLE_RECORDS', /const MAX_BUNDLE_RECORDS = (\d+);/)];
 const BUNDLE_BYTES = [
   {name: 'MAX_BUNDLE_BYTES exported by src/store.ts', value: () => MAX_BUNDLE_BYTES},
-  code('src/store.ts', 'MAX_BUNDLE_BYTES', /export const MAX_BUNDLE_BYTES = ([^;]+);/),
+  code('src/bundle.ts', 'MAX_BUNDLE_BYTES', /export const MAX_BUNDLE_BYTES = ([^;]+);/),
   code('src/cli.ts', 'stdin cap in readInput (size > ...)', /if \(size > ([^)]+)\) throw new CortexError\('LIMIT_EXCEEDED'\)/),
 ];
 

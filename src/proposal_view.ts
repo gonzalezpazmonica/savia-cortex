@@ -2,6 +2,7 @@
 // it comes from and what each answer does. Everything a client wrote is data: hidden characters are
 // escaped and said so, and every line of it is marked so it cannot pass for a line of this program.
 import type { AcceptOutcome, ProposalView } from './proposal_store.ts';
+import { loose } from './store.ts';
 
 // Controls (line feed and tab aside), format and direction characters, line separators, private use,
 // unpaired surrogates and whatever else renders as nothing.
@@ -36,12 +37,16 @@ const REASONS: Record<string, string> = {
   STALE_VERSION: 'el recuerdo cambió después de que se propusiera',
   ALREADY_REVOKED: 'ese recuerdo ya estaba retirado',
   NOT_FOUND: 'ese recuerdo ya no existe',
+  SAME_TEXT: 'el texto nuevo es el mismo que ya tenía el recuerdo',
   IDENTITY_EXPIRED: 'el permiso de quien lo propuso ha caducado',
   NAMESPACE_RESTORED: 'los recuerdos se restauraron desde una copia después de proponerlo',
 };
 
 const EXPLANATIONS: Record<string, string> = {
   NOT_FOUND: 'No hay ninguna propuesta con ese número para este permiso.',
+  SIMILAR_EXISTS: 'Ya hay un recuerdo que solo se distingue de este texto en espacios, mayúsculas o acentos. No se ha ' +
+    'hecho nada y la propuesta sigue pendiente. Míralo con «proposals show»: si quieres tener los dos, copia la línea ' +
+    'para decir que sí que aparece allí.',
   NOT_PENDING: 'Esa propuesta ya está decidida y no se puede rechazar. Si se aceptó, para quitar la nota hay que retirarla.',
   HASH_MISMATCH: 'La huella no coincide con la de la propuesta. No se ha hecho nada. Vuelve a mirarla con «proposals show».',
   IDENTITY_EXPIRED: 'El permiso del fichero que has indicado ha caducado.',
@@ -100,21 +105,66 @@ function block(text: string, screen = WIDTH) {
 }
 
 type Target = {version: number; text: string | null; source_ref: string; dependents: number | undefined};
+// The notes that already hold the proposed text, and those that differ only in spaces, capitals or accents.
+export type Same = {identical: string[]; similar: Array<{record_id: string; text: string}>};
+export type Change = {removed: string; added: string};
+
+// Words taken out and put in, in reading order. The words both ends share are set aside first; a middle too
+// large to compare word by word is reported as one change.
+export function changes(before: string, after: string): Change[] {
+  const a = before.split(/\s+/u).filter(Boolean), b = after.split(/\s+/u).filter(Boolean);
+  let head = 0, tail = 0;
+  while (head < a.length && head < b.length && a[head] === b[head]) head++;
+  while (tail < a.length - head && tail < b.length - head && a[a.length - 1 - tail] === b[b.length - 1 - tail]) tail++;
+  const x = a.slice(head, a.length - tail), y = b.slice(head, b.length - tail);
+  const whole = (removed: string[], added: string[]) => ({removed: removed.join(' '), added: added.join(' ')});
+  if (x.length * y.length > 1_000_000) return [whole(x, y)];
+  // Longest common subsequence, from the end.
+  const common = Array.from({length: x.length + 1}, () => new Uint32Array(y.length + 1));
+  for (let i = x.length - 1; i >= 0; i--) {
+    for (let j = y.length - 1; j >= 0; j--) {
+      common[i][j] = x[i] === y[j] ? common[i + 1][j + 1] + 1 : Math.max(common[i + 1][j], common[i][j + 1]);
+    }
+  }
+  const found: Change[] = [];
+  let removed: string[] = [], added: string[] = [];
+  const flush = () => {
+    if (removed.length + added.length > 0) found.push(whole(removed, added));
+    removed = [];
+    added = [];
+  };
+  for (let i = 0, j = 0; i < x.length || j < y.length;) {
+    if (i < x.length && j < y.length && x[i] === y[j]) { flush(); i++; j++; }
+    else if (j === y.length || (i < x.length && common[i + 1][j] >= common[i][j + 1])) removed.push(x[i++]);
+    else added.push(y[j++]);
+  }
+  flush();
+  return found;
+}
+
+const MAX_CHANGES = 10;
+const KINDS = {observe: 'guardar un recuerdo nuevo', revoke: 'retirar un recuerdo', correct: 'corregir un recuerdo'} as const;
+const SHORT_KINDS = {observe: 'guardar un recuerdo', revoke: 'retirar un recuerdo', correct: 'corregir un recuerdo'} as const;
+
 type Payload = {
-  text?: string; record_id?: string; reason?: string; expected_version?: number;
+  text?: string; record_id?: string; reason?: string; change_reason?: string; expected_version?: number;
   provenance?: {source_ref: string; observed_at: string};
 };
 export type Commands = {accept: string; reject: string};
 
 export function describe(view: ProposalView, target: (id: unknown) => Target | undefined,
-                         withdrawn: Array<{record_id: string; withdrawn_at: string | null}> = [], checkProblem?: string) {
+                         withdrawn: Array<{record_id: string; withdrawn_at: string | null}> = [], checkProblem?: string,
+                         same: Same = {identical: [], similar: []}) {
   const payload = (view.payload ?? {}) as Payload;
   const pending = view.state === 'PENDING';
   const revoke = view.operation === 'revoke';
-  const record = revoke && pending ? target(payload.record_id) : undefined;
-  const changed = revoke && pending && record?.version !== payload.expected_version;
+  const correct = view.operation === 'correct';
+  // Both act on a note that is there, at the version the person was shown.
+  const onRecord = (revoke || correct) && pending;
+  const record = onRecord ? target(payload.record_id) : undefined;
+  const changed = onRecord && record?.version !== payload.expected_version;
   // A record at another version than the first is already withdrawn, and acceptance will refuse it.
-  const gone = revoke && pending && !changed && record?.version !== 1;
+  const gone = onRecord && !changed && record?.version !== 1;
   let escaped = 0;
   const safe = (value: string, singleLine = false) => {
     const result = visible(value, singleLine);
@@ -131,18 +181,32 @@ export function describe(view: ProposalView, target: (id: unknown) => Target | u
     principal: safe(view.principal, true), namespace: safe(view.namespace, true),
     client_name: optional(view.client?.name, true), client_version: optional(view.client?.version, true),
     source_ref: optional(payload.provenance?.source_ref, true), observed_at: payload.provenance?.observed_at ?? null,
-    text: field(revoke ? record?.text : payload.text), reason: field(payload.reason),
+    text: field(revoke ? record?.text : payload.text), previous_text: field(correct ? record?.text : null),
+    reason: field(correct ? payload.change_reason : payload.reason),
     record_source_ref: optional(record?.source_ref, true),
   };
-  const dependents = revoke && pending && !changed && !gone ? record?.dependents ?? null : null;
+  const dependents = onRecord && !changed && !gone ? record?.dependents ?? null : null;
+  const unchanged = correct && typeof record?.text === 'string' && record.text.normalize('NFC') === payload.text?.normalize('NFC');
+  const edits = correct && typeof record?.text === 'string' ? changes(record.text, payload.text ?? '') : [];
+  const held = same.identical.length > 0 ? visible(same.identical[0], true).shown : undefined;
+  const derived = () => record?.dependents === undefined ?
+    ' También se retiran los recuerdos derivados de él; son demasiados para contarlos aquí.' :
+    record.dependents === 1 ? ' También se retira 1 recuerdo derivado de él.' :
+    record.dependents > 0 ? ` También se retiran ${record.dependents} recuerdos derivados de él.` : '';
+  const stale = (verb: string) => changed ?
+    `No se ${verb} nada: el recuerdo cambió después de proponerlo y la propuesta se cerrará como no aplicada.` :
+    gone ? `No se ${verb} nada: ese recuerdo ya estaba retirado y la propuesta se cerrará como no aplicada.` : undefined;
+  const saves = () => held !== undefined ?
+    `No se guarda otra copia: ese texto ya está guardado (recuerdo ${held}) y no se crea otro.` :
+    'Se guarda este texto como un recuerdo nuevo, que aparecerá al buscar en este espacio.' +
+      (same.similar.length > 0 ? ' Quedará además del que ya hay casi igual.' : '');
   const effects = {
-    if_accepted: !revoke ? 'Se guarda este texto como un recuerdo nuevo, que aparecerá al buscar en este espacio.' :
-      changed ? 'No se retirará nada: el recuerdo cambió después de proponerlo y la propuesta se cerrará como no aplicada.' :
-      gone ? 'No se retirará nada: ese recuerdo ya estaba retirado y la propuesta se cerrará como no aplicada.' :
-      'Se borra el texto de ese recuerdo y deja de aparecer al buscar. No se puede deshacer.' +
-        (record?.dependents === undefined ? ' También se retiran los recuerdos derivados de él; son demasiados para contarlos aquí.' :
-          record.dependents === 1 ? ' También se retira 1 recuerdo derivado de él.' :
-          record.dependents > 0 ? ` También se retiran ${record.dependents} recuerdos derivados de él.` : ''),
+    if_accepted: view.operation === 'observe' ? saves() :
+      revoke ? stale('retirará') ?? 'Se borra el texto de ese recuerdo y deja de aparecer al buscar. No se puede deshacer.' + derived() :
+      stale('cambiará') ?? (unchanged ?
+        'No se cambiará nada: el texto nuevo es el mismo que el actual y la propuesta se cerrará como no aplicada.' :
+        'Se borra el texto viejo y se guarda el nuevo, las dos cosas a la vez o ninguna. El viejo deja de aparecer al ' +
+          'buscar y no se puede recuperar.' + (held === undefined && same.similar.length === 0 ? '' : ' ' + saves()) + derived()),
     if_rejected: 'No cambia ningún recuerdo. El texto de la propuesta se borra de la cola.',
     if_nothing: `No cambia ningún recuerdo. La propuesta caduca el ${when(view.expires_at)} y su texto se borra.`,
   };
@@ -155,6 +219,10 @@ export function describe(view: ProposalView, target: (id: unknown) => Target | u
     provenance: view.payload === null ? null : {source_ref: shown.source_ref, observed_at: shown.observed_at, verified: false},
     record_id: payload.record_id ?? null, expected_version: payload.expected_version ?? null,
     text: shown.text, reason: shown.reason, record_source_ref: shown.record_source_ref,
+    ...(correct ? {previous_text: shown.previous_text,
+      changes: edits.map(edit => ({removed: visible(edit.removed).shown, added: visible(edit.added).shown}))} : {}),
+    ...(same.identical.length + same.similar.length === 0 ? {} : {already_saved: {identical: same.identical,
+      similar: same.similar.map(note => ({record_id: note.record_id, text: visible(note.text).shown}))}}),
     target_changed: changed, dependents, hidden_characters: escaped,
     effects: pending ? effects : null,
     withdrawn_before: withdrawn,
@@ -166,14 +234,28 @@ export function describe(view: ProposalView, target: (id: unknown) => Target | u
     const out = [
       `Propuesta ${view.proposal_id}`,
       `Estado: ${STATES[view.state]}` + (view.failure_code ? ` (${REASONS[view.failure_code] ?? view.failure_code})` : ''),
-      `Qué pide: ${revoke ? 'retirar un recuerdo' : 'guardar un recuerdo nuevo'}`, '',
+      `Qué pide: ${KINDS[view.operation]}`, '',
     ];
     if (view.payload === null) {
       out.push('El texto propuesto ya se borró de la cola. Solo queda su huella:', `  ${view.payload_hash}`);
       return out.join('\n') + '\n';
     }
-    if (!revoke) out.push('Lo que se va a recordar:', quoted(shown.text!.shown));
-    else {
+    if (view.operation === 'observe') out.push('Lo que se va a recordar:', quoted(shown.text!.shown));
+    else if (correct) {
+      out.push('Ahora pone:', shown.previous_text === null ? '  (su texto ya no está disponible)' : quoted(shown.previous_text.shown),
+        '', 'Pasaría a poner:', quoted(shown.text!.shown), '');
+      if (edits.length > 0 || (shown.previous_text !== null && !unchanged)) {
+        out.push('Qué cambia:');
+        if (loose(record!.text!) === loose(payload.text!)) out.push('  Solo cambian espacios, mayúsculas o acentos.');
+        for (const {removed, added} of edits.slice(0, MAX_CHANGES)) {
+          const [from, to] = [visible(removed).shown, visible(added).shown];
+          out.push(quoted(removed === '' ? `se añade «${to}»` : added === '' ? `se quita «${from}»` : `«${from}» pasa a ser «${to}»`));
+        }
+        if (edits.length > MAX_CHANGES) out.push(`  … y ${edits.length - MAX_CHANGES} cambios más: compara los dos textos.`);
+        out.push('');
+      }
+      out.push('Por qué, según quien lo propone:', quoted(shown.reason!.shown));
+    } else {
       out.push('El recuerdo que se va a olvidar:',
         shown.text === null ? '  (su texto ya no está disponible)' : quoted(shown.text.shown), '',
         'Motivo que da quien lo propone:', quoted(shown.reason!.shown));
@@ -186,6 +268,15 @@ export function describe(view: ProposalView, target: (id: unknown) => Target | u
       'De dónde dice que sale (no está comprobado):', quoted(`${shown.source_ref}, visto el ${when(shown.observed_at!)}`));
     if (shown.record_source_ref !== null) {
       out.push('  El recuerdo que se retiraría venía de:', quoted(shown.record_source_ref));
+    }
+    if (pending && held !== undefined) {
+      out.push('', `Atención: ese texto ya está guardado, en el recuerdo ${held}. Si dices que sí, no se crea otro.`);
+    } else if (pending && same.similar.length > 0) {
+      out.push('', 'Atención: ya hay un recuerdo casi igual (solo cambian espacios, mayúsculas o acentos):');
+      for (const note of same.similar.slice(0, 3)) {
+        out.push(`  Recuerdo ${visible(note.record_id, true).shown}:`, quoted(visible(note.text).shown));
+      }
+      out.push('  Tú decides: con un sí quedan los dos (la línea lo indica con --keep-both); con un no, solo el que ya está.');
     }
     if (escaped > 0) {
       out.push('', `Atención: hay ${escaped} carácter(es) invisibles o que cambian el orden de lectura.`,
@@ -221,8 +312,7 @@ export function describeList(views: Listed[], command: (verb: 'show' | 'reject',
   return views.map(view => {
     if (view.withheld) {
       return [
-        `${view.proposal_id}: ${view.operation === 'revoke' ? 'retirar un recuerdo' : 'guardar un recuerdo'}, ` +
-          STATES[view.state],
+        `${view.proposal_id}: ${SHORT_KINDS[view.operation]}, ` + STATES[view.state],
         block('Texto retenido: el reloj de este ordenador va por detrás de la fecha de la propuesta. ' +
           'Ponlo en hora para verla.', screen),
         `  Para rechazarla: ${command('reject', view.proposal_id)}`,
@@ -232,12 +322,23 @@ export function describeList(views: Listed[], command: (verb: 'show' | 'reject',
     const content = payload === null ? '(texto ya borrado)' : visible(payload.text ?? payload.reason ?? '', true).shown;
     const start = [...content];
     return [
-      `${view.proposal_id}: ${view.operation === 'revoke' ? 'retirar un recuerdo' : 'guardar un recuerdo'}, ` +
+      `${view.proposal_id}: ${SHORT_KINDS[view.operation]}, ` +
         `${STATES[view.state]}` + (view.state === 'PENDING' ? `, caduca el ${when(view.expires_at)}` : ''),
-      block(`${view.operation === 'revoke' && payload ? 'Motivo: ' : ''}${start.slice(0, 80).join('')}${start.length > 80 ? '…' : ''}`, screen),
+      block(`${view.operation === 'revoke' && payload ? 'Motivo: ' : view.operation === 'correct' && payload ? 'Texto nuevo: ' : ''}${start.slice(0, 80).join('')}${start.length > 80 ? '…' : ''}`, screen),
       `  Para verla entera: ${command('show', view.proposal_id)}`,
     ].join('\n');
   }).join('\n\n') + '\n';
+}
+
+export type Replaced = {old_id: string; new_id: string; reason: string | null; recorded_at: string; text: string | null};
+
+export function describeHistory(rows_: Replaced[], screen?: number): string {
+  if (rows_.length === 0) return 'No hay correcciones registradas.\n';
+  return rows_.map(row => [
+    `${visible(row.old_id, true).shown} se sustituyó por ${visible(row.new_id, true).shown} el ${when(row.recorded_at)}.`,
+    ...(row.reason === null ? ['  Repetía el texto retirado: no se guarda el motivo.'] : ['  Motivo:', block(visible(row.reason).shown, screen)]),
+    ...(row.text === null ? ['  El que lo sustituyó tampoco está ya vigente.'] : ['  Ahora pone:', block(visible(row.text).shown, screen)]),
+  ].join('\n')).join('\n\n') + '\n';
 }
 
 export function describeOutcome(outcome: AcceptOutcome, watermark?: string, watermarkProblem?: string): string {
@@ -245,9 +346,13 @@ export function describeOutcome(outcome: AcceptOutcome, watermark?: string, wate
     const why = outcome.failure_code ? `: ${REASONS[outcome.failure_code] ?? outcome.failure_code}` : '';
     return `No se ha aceptado: la propuesta ${OUTCOMES[outcome.state]}${why}. No se ha cambiado ningún recuerdo por esta orden.\n`;
   }
+  const operation = outcome.proposal.operation;
+  const done = operation === 'revoke' ? 'El recuerdo queda retirado.' :
+    outcome.alreadySaved ? 'Ese texto ya estaba guardado: no se ha creado otro recuerdo.' +
+      (operation === 'correct' ? ' El viejo queda retirado.' : '') :
+    operation === 'correct' ? 'El recuerdo queda corregido: el texto viejo está retirado.' : 'El recuerdo queda guardado.';
   const out = [
-    (outcome.repeated ? 'Esta propuesta ya estaba aceptada; no se ha vuelto a aplicar. ' : 'Aceptada. ') +
-      (outcome.proposal.operation === 'revoke' ? 'El recuerdo queda retirado.' : 'El recuerdo queda guardado.'),
+    (outcome.repeated ? 'Esta propuesta ya estaba aceptada; no se ha vuelto a aplicar. ' : 'Aceptada. ') + done,
     `Recuerdo: ${outcome.applied!.record_id} (versión ${outcome.applied!.version})`,
   ];
   if (watermark !== undefined) out.push('Guarda este código: lo necesitarás para restaurar una copia.', `  ${watermark}`);
