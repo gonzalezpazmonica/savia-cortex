@@ -238,6 +238,9 @@ function repair(db: DatabaseSync, path: string, namespace: string, waitMs: numbe
       db.exec('ROLLBACK');
       return {done: false, reason: 'the database file is damaged: writing on it could lose more. Nothing was written'};
     }
+    // The marks of the relevance index watch the claim tables. A database that no command that writes has opened
+    // since claims exist lacks them: they are created empty, as any of those commands does.
+    db.exec(claims.SCHEMA);
     const before = digest(db, path);
     fts.createSchema(db);
     relevance.rebuild(db, namespace);

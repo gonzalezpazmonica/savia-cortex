@@ -26,7 +26,7 @@ No other command runs it. On 4000 invented notes a check took 1.5 to 2 seconds a
 npm run cortex -- check <scope.json> <database> --repair-index
 ```
 
-It builds the two search indexes of the namespace again from the notes, then checks again. It does not touch notes, receipts or the withdrawal ledger: it compares them before and after, in the same transaction, and keeps the rebuild only if they are the same. It never deletes a note. Problems it cannot repair stay in the list, and on a damaged file it writes nothing.
+It builds the two search indexes of the namespace again from the notes, then checks again. It does not touch notes, receipts or the withdrawal ledger: it compares them before and after, in the same transaction, and keeps the rebuild only if they are the same. On an old database that lacks the tables of claims, it first creates them empty, as any command that writes does. It never deletes a note. Problems it cannot repair stay in the list, and on a damaged file it writes nothing.
 
 ## Codes
 
