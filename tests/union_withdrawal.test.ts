@@ -466,6 +466,32 @@ test('C4: the same with a batch, which a second order ends too', {timeout: 600_0
   });
 });
 
+test('C4: the same with a batch when the notes were replaced one after the other', {timeout: 600_000}, async t => {
+  await cuts(() => {
+    const f = proposalsFixture(t);
+    const [a, b] = [f.seed('a', PHONE.join(' ')), f.seed('b', WATERING)];
+    const ids = [a, b, join1(f, [a], JOINED, 'm')];
+    f.main(store => store.acceptProposal(scope, 'later', {operation: 'correct', record_id: b, expected_version: 1, text: JOINED,
+      change_reason: 'se repiten', provenance: {source_ref: 'fixture:client', observed_at: OBSERVED}}, () => {}));
+    const input = JSON.stringify({schema_version: 1, retire: [revoke(a, 2)]});
+    const run = (env: Json) => new Promise<{signal: NodeJS.Signals | null; stderr: string}>(resolve => {
+      const child = spawn(process.execPath, [...NODE_FLAGS, '--import', './tests/support/accept_hook.ts', 'src/cli.ts', 'batch',
+        f.scopePath, f.database], {cwd: root, env: {...process.env, ...env}, timeout: 120_000});
+      let stderr = '';
+      child.stdout.resume();
+      child.stderr.setEncoding('utf8').on('data', chunk => { stderr += chunk; });
+      child.on('close', (_, signal) => resolve({signal, stderr}));
+      child.stdin.on('error', () => {}).end(input);
+    });
+    return {f, run, check: label => {
+      wholeOrWithdrawn(f.database, ids, label);
+      f.main(store => runBatch(store, scope, parseBatch(JSON.parse(input))));
+      assert.deepEqual(status(f.database, ...ids), ['withdrawn', 'current', 'withdrawn'], label);
+      silent(f.database, ids, PHONE, `${label}, ended`);
+    }};
+  });
+});
+
 test('C4: old files put back, from before the union and from inside it, and a mirror that missed a line', t => {
   const f = proposalsFixture(t);
   const [a, b] = [f.seed('a', PHONE.join(' ')), f.seed('b', WATERING)];
