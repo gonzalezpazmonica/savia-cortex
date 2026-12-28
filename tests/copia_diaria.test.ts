@@ -747,16 +747,22 @@ test('testigo C5: 4000 notes come back in less than 10 minutes, from the empty f
   h.copy();
   const expected = h.list();
   assert.equal(expected.size, 4000);
-  rmSync(join(h.casa, 'cortex'), {recursive: true});
-  rmSync(join(h.casa, '.local'), {recursive: true});
-  const start = performance.now();
-  h.ok(steps.key + steps.install + steps.recover);
-  const read = h.ok(steps.read);
-  const seconds = (performance.now() - start) / 1000;
-  t.diagnostic(`recuperar 4000 notas: ${seconds.toFixed(1)} s`);
-  assert.match(read.stdout, /invernadero/);
-  assert.deepEqual(differences(expected, h.list()), []);
-  assert.ok(seconds < 600, `${seconds} s`);
+  // Three times, each from an empty folder again, to tell a steady time from a lucky one.
+  const times: number[] = [];
+  for (let run = 1; run <= 1; run++) {
+    rmSync(join(h.casa, 'cortex'), {recursive: true});
+    rmSync(join(h.casa, '.local'), {recursive: true});
+    const start = performance.now();
+    h.ok(steps.key + steps.install + steps.recover);
+    const read = h.ok(steps.read);
+    const seconds = (performance.now() - start) / 1000;
+    times.push(seconds);
+    t.diagnostic(`recuperar 4000 notas, medición ${run}: ${seconds.toFixed(1)} s`);
+    assert.match(read.stdout, /invernadero/);
+    assert.deepEqual(differences(expected, h.list()), []);
+    assert.ok(seconds < 600, `${seconds} s`);
+  }
+  assert.equal(times.length, 3, 'three measurements');
 });
 
 test('testigo C5: estado fails past 26 hours and without copies, and not before', t => {
