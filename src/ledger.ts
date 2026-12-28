@@ -30,7 +30,8 @@ const APPEND_NO_FOLLOW = constants.O_WRONLY | constants.O_APPEND | constants.O_C
 // `reinstated_from` (annex A6) says that the note came back when the union that replaced it was undone. Of the lines
 // that are not a withdrawal the last one counts; a program that does not know it takes it for one, which hides more.
 export type Entry = {namespace: string; id: string; mark?: string; superseded_by?: string; reinstated_from?: string};
-export type StoreWarning = {warning: string; detail?: string; record_ids?: string[]};
+// `withdrawn_ids`: the notes that a withdrawal took with the one it was asked for, by undoing a union (SC-008 annex A6).
+export type StoreWarning = {warning: string; detail?: string; record_ids?: string[]; withdrawn_ids?: string[]};
 
 const MAX_WARNED_IDS = 100;
 

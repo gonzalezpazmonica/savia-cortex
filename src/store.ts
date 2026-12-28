@@ -150,8 +150,8 @@ export class Store {
   // Records whose text the open transaction erased, for their receipts (SC-014 rule 7).
   private erased: Array<{namespace: string; id: string}> = [];
   // SC-008 annex A6: the unions that the open transaction undid, what it withdrew because it was asked to, and the notes that
-  // are to come back at its end; and the unions it made.
-  private undone = {unions: new Set<string>(), texts: [] as string[], back: new Set<string>()};
+  // are to come back at its end, and `also`, those of them, or old versions of theirs, that were withdrawn; and the unions it made.
+  private undone = {unions: new Set<string>(), texts: [] as string[], back: new Set<string>(), also: new Set<string>()};
   private made = new Set<string>();
   private readonly options: StoreOptions;
   // Held for the life of the store as defence in depth: before the engines floor
@@ -532,7 +532,7 @@ export class Store {
     this.ledger.superseded = [];
     this.ledger.marks = undefined;
     this.erased = [];
-    this.undone = {unions: new Set(), texts: [], back: new Set()};
+    this.undone = {unions: new Set(), texts: [], back: new Set(), also: new Set()};
     this.made = new Set();
     try {
       const value = apply();
@@ -903,23 +903,29 @@ export class Store {
   // Annex A6, at the end of a withdrawal: the notes that were joined with a withdrawn one are in force again as they were.
   // Answers whether it had to withdraw any instead.
   private returnJoined(namespace: string, why: Leaving): boolean {
-    const {unions, texts, back} = this.undone;
+    const {unions, texts, back, also} = this.undone;
     const waiting = () => [...back].filter(id => this.erasable(namespace, id));
     for (let again = true, any = false;; any = true) {
       again = false;
       for (const id of waiting()) {
         const text = this.textHere(namespace, id);
         if (text === undefined || this.mayComeBack(namespace, id, text, texts, unions)) continue;
+        for (const name of [id, ...this.before(namespace, [id])]) if (this.erasable(namespace, name)) also.add(name);
         this.withdrawRecord(namespace, id, why);
         again = true;
       }
       if (again) continue;
       const ids = waiting();
-      for (const id of ids) if (this.isHistory(namespace, id)) this.eraseRecords(namespace, this.repeating(namespace, id, texts), why);
+      for (const id of ids) {
+        if (!this.isHistory(namespace, id)) continue;
+        const old = this.repeating(namespace, id, texts);
+        this.eraseRecords(namespace, old, why);
+        for (const name of old) also.add(name);
+      }
       if (ids.length > 0) relevance.purge(this.db, namespace);
       for (const id of ids) this.comeBack(namespace, id);
-      if (unions.size > 0) this.sayUndone(ids.filter(id => !this.isReplaced(namespace, id)), unions.size);
-      this.undone = {unions: new Set(), texts: [], back: new Set()};
+      if (unions.size > 0) this.sayUndone(ids.filter(id => !this.isReplaced(namespace, id)), [...unions], [...also]);
+      this.undone = {unions: new Set(), texts: [], back: new Set(), also: new Set()};
       return any;
     }
   }
@@ -942,9 +948,11 @@ export class Store {
     relevance.add(this.db, relevance.indexTable(this.db, namespace)!, rowid as number, id, String(source_ref), text);
   }
 
-  private sayUndone(record_ids: string[], unions: number) {
-    this.ledger.warnings.push({warning: 'UNION_UNDONE', record_ids, detail: `a withdrawn note had been joined with others: ${unions} ` +
-      `note(s) that replaced them were withdrawn with it, and ${record_ids.length} of the others are in force again`});
+  private sayUndone(record_ids: string[], unions: string[], also: string[]) {
+    this.ledger.warnings.push({warning: 'UNION_UNDONE', record_ids, withdrawn_ids: [...unions, ...also],
+      detail: `a withdrawn note had been joined with others: ${unions.length} note(s) that replaced them were withdrawn with it, and ` +
+        `${record_ids.length} of the others are in force again (record_ids)` + (also.length === 0 ? '' :
+        `. ${also.length} more that repeat a withdrawn text, or go with one that does, were withdrawn too`) + '. withdrawn_ids names all that went'});
   }
 
   private eraseRecords(namespace: string, names: string[], why: Leaving) {

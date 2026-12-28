@@ -12,7 +12,7 @@ One note can replace up to 20. Its text may repeat any of them, so withdrawing o
 - A note corrected before it was joined keeps annex A3: withdrawing its old version undoes the union, and the corrected note comes back.
 - **Withdrawing the union itself** withdraws all that it replaced. Nothing comes back.
 - An original does not come back, and is withdrawn too, if it repeats a whole withdrawn text or derives from a withdrawn note. An earlier version of a note that comes back goes too if it repeats that text.
-- **Before the yes** the view says that the note is in a union, shows each note that goes or comes back, and warns of one that comes back and shares a sentence with the withdrawn one. `proposals show --json` has it in `union`. Any command that undoes a union warns `UNION_UNDONE`, with identifiers only.
+- **Before the yes** the view says that the note is in a union, shows each note that goes or comes back, and warns of one that comes back and shares a sentence with the withdrawn one. `proposals show --json` has it in `union`. Any command that undoes a union warns `UNION_UNDONE`, with identifiers only: `record_ids` came back and `withdrawn_ids` went with the note.
 - **A note that replaces others**, by a proposal or in a batch, stops with `WITHDRAWN_BEFORE` if a withdrawn text is inside it, whatever the spaces, capitals and punctuation around it. Naming the record still lets it in. No MCP tool says so.
 - The ledger has one more line, `reinstated_from`: the note came back from that union. The last line about a note counts, and a withdrawal always wins. `restore` and old database files read it: an original comes back wherever its text is.
 - The database gets number 4. Its guards let a replaced note come back only with its own text, once what replaced it is withdrawn.
@@ -23,6 +23,7 @@ The ledger is written before the commit. Cut before it, nothing has changed. Cut
 
 ## What is lost, and limits
 
+- `cortex revoke` and a batch have no view: they say it afterwards, in that warning. With a short text it matters: withdrawing «Tuesday» takes every other original that has that word. To see it before, propose the withdrawal.
 - What was written only in the union, or in a correction of it, goes with it. Undoing cannot be undone.
 - What derived from the originals was withdrawn when they were joined, and does not come back. If the note that stays had replaced one of those before, only that one goes: the text that stays has just been said yes to.
 - If the note that stays already existed on its own, it is a union like any other: withdrawing one of the notes it replaced withdraws it, even if it says nothing of that one. The view shows it before the yes.
