@@ -4,6 +4,8 @@ import { copyFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { cli, revocation, saved, scope, withdrawn, workspace, type Workspace } from './support/sc014.ts';
+import { MAX_OUTPUT_BYTES, ReadError } from '../src/read_batch.ts';
+import { readRequest } from '../src/start.ts';
 import type { Store } from '../src/store.ts';
 
 type Note = {number: number; record_id: string; recorded_at: string; observed_at: string; kind: string | null;
@@ -240,6 +242,49 @@ test('C4: an earlier text the ledger keeps from history is not counted as one it
   const alone = answered(w, {op: 'start', project: 'alpha', kinds: ['rule'], max_bytes: 100_000});
   assert.equal(alone.steps[0].with_earlier_versions, 1);
   assert.equal(alone.warnings[0].warning, 'WITHDRAWN_BY_LEDGER');
+});
+
+test('the warnings of the database count for the byte limit of the reply', t => {
+  const w = workspace(t);
+  const weigh = (part: unknown) => Buffer.byteLength(JSON.stringify(part)) + 1;
+  let gone = '', big = '', probe = '';
+  using(w, store => {
+    gone = saved(store, 'g', 'invented retired note');
+    big = saved(store, 'b', 'x'.repeat(65536));
+    probe = saved(store, 'f1', 'y');
+  });
+  const ask = (ids: string[]) => {
+    const store = w.open();
+    try {
+      return readRequest(store, scope, request({op: 'get', record_ids: ids}, {op: 'history', record_id: 'absent'})) as
+        {steps: Array<{records?: object[]}>; warnings: Array<{warning: string}>};
+    } finally {
+      store.close();
+    }
+  };
+  // Two fillers of chosen length bring the steps to 100 bytes under the limit.
+  const measured = ask([big, probe]);
+  const [large, small] = measured.steps[0].records!.map(weigh);
+  // Records are joined by one comma less than their weights count.
+  const rest = MAX_OUTPUT_BYTES - 100 - 64 - weigh(measured.steps[1]) - weigh({...measured.steps[0], records: []}) + 1;
+  const copies = Math.floor((rest - 40_000) / large);
+  const fillers = rest - copies * large;
+  const lengths = [Math.floor(fillers / 2), Math.ceil(fillers / 2)].map(bytes => bytes - small + 1);
+  const ids = Array<string>(copies).fill(big);
+  using(w, store => { lengths.forEach((length, i) => ids.push(saved(store, `f${i + 2}`, 'y'.repeat(length)))); });
+  const within = ask(ids);
+  assert.deepEqual(within.warnings, []);
+  assert.equal(64 + within.steps.reduce((sum, step) => sum + weigh(step), 0), MAX_OUTPUT_BYTES - 100);
+  // The same steps over an older copy of the database, which has something to warn of.
+  copyFileSync(w.db, join(w.dir, 'old.sqlite'));
+  using(w, store => { withdrawn(store, 'r', gone); });
+  copyFileSync(join(w.dir, 'old.sqlite'), w.db);
+  assert.equal(ask([big]).warnings[0].warning, 'WITHDRAWN_BY_LEDGER');
+  assert.throws(() => ask(ids), (error: unknown) => {
+    assert.ok(error instanceof ReadError, String(error));
+    assert.deepEqual([error.code, error.context], ['LIMIT_EXCEEDED', {step: 1, limit: 'output_bytes', max: 8388608}]);
+    return true;
+  });
 });
 
 test('start and history share a request with other steps; a bad step names itself and reads nothing', t => {
