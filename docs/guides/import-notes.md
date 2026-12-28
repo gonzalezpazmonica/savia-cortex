@@ -19,7 +19,7 @@ Long lists stop at 30 lines and say how many are missing; `--all` shows them.
 
 ## 2. Say yes
 
-At a terminal the command asks, and only `sí` saves. Without a terminal (an assistant running it, a script) it prints a value to repeat:
+At a terminal the command asks, and only `sí` saves; if a note or the memory changed while it was waiting, nothing is saved and you run it again. Without a terminal (an assistant running it, a script) it prints a value to repeat:
 
 ```sh
 npm run cortex -- import ~/notes ~/cortex-home/scope.json ~/cortex-home/cortex.sqlite --confirm 0123456789abcdef

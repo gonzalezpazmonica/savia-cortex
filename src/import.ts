@@ -649,6 +649,13 @@ export async function importCommand(args: string[], io: Io = terminal()) {
       io.out('No se ha guardado nada.\n');
       return;
     }
+    // The question may have waited a long time: the yes holds only if the plan is still the one that was shown.
+    if (hashOf(name, makePlan(root, name, scope, database, keepMissing, despite)) !== hash) {
+      io.err('La carpeta o la memoria han cambiado mientras contestabas. No se ha guardado nada. Repite la orden para ' +
+        'ver el resumen de ahora.\n');
+      process.exitCode = 1;
+      return;
+    }
   }
   const watermark = apply(plan, hash, scope, database, io.err);
   io.out(`Guardado: ${plan.adds.length} trozos nuevos, ${plan.retires.length} retirados.\n`);
