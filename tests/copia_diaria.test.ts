@@ -749,7 +749,7 @@ test('testigo C5: 4000 notes come back in less than 10 minutes, from the empty f
   assert.equal(expected.size, 4000);
   // Three times, each from an empty folder again, to tell a steady time from a lucky one.
   const times: number[] = [];
-  for (let run = 1; run <= 1; run++) {
+  for (let run = 1; run <= 3; run++) {
     rmSync(join(h.casa, 'cortex'), {recursive: true});
     rmSync(join(h.casa, '.local'), {recursive: true});
     const start = performance.now();
