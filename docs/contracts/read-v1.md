@@ -1,6 +1,6 @@
 # `cortex read`, version 1
 
-**Status:** PROPOSED with [SC-010 annex A2](../specs/SC-010-A2-batch-read.md); `kind`, `project`, `entered_via` and `principal` with [SC-006 annex A4](../specs/SC-006-A4-record-fields.md); why a note left and what replaced it with [SC-008 annex A5](../specs/SC-008-A5-replacement-history.md); the `start` and `history` steps with [SC-010 annex A3](../specs/SC-010-A3-start-read.md). Implementation: `src/read_batch.ts`, `src/reads.ts`, `src/start.ts`.
+**Status:** PROPOSED with [SC-010 annex A2](../specs/SC-010-A2-batch-read.md); `kind`, `project`, `entered_via` and `principal` with [SC-006 annex A4](../specs/SC-006-A4-record-fields.md); why a note left and what replaced it with [SC-008 annex A5](../specs/SC-008-A5-replacement-history.md); the `start` and `history` steps with [SC-010 annex A3](../specs/SC-010-A3-start-read.md); `attention` and the `due` step with [SC-027 annex A1](../specs/SC-027-A1-attention.md). Implementation: `src/read_batch.ts`, `src/reads.ts`, `src/start.ts`, `src/attention.ts`.
 
 ```
 cortex read <scope.json> <database> < request.json
@@ -17,7 +17,8 @@ The pair of `cortex batch`: one JSON object on stdin, one on stdout. Every step 
   {"op": "find", "query": "…", "limit": 10, "project": "…"},
   {"op": "list", "limit": 100, "text": true, "source_ref": "…", "kind": "…", "project": "…", "cursor": "…"},
   {"op": "start", "project": "…", "kinds": ["…", "…"], "max_bytes": 32768},
-  {"op": "history", "record_id": "…"}
+  {"op": "history", "record_id": "…"},
+  {"op": "due", "project": "…"}
 ]}
 ```
 
@@ -43,7 +44,7 @@ A record of `get` is one of:
 - `{"record_id", "status": "withdrawn", …}`, with the same fields: its text is gone. `replaced_by` is not `null` if it had been replaced before
 - `{"record_id", "status": "not_found"}`: no such note here. A note of another namespace and one that does not exist are answered alike.
 
-`start` and `history` are described below. A request that has either of them also carries `warnings` next to `steps`: the warnings of the database, as written to stderr, or `[]`.
+`start`, `history` and `due` are described below. A request that has any of them also carries `warnings` next to `steps`: the warnings of the database, as written to stderr, or `[]`.
 
 A record of `list` has the fields of a current one without `status`, and `text` only when asked. `source_ref` matches exactly.
 
@@ -87,6 +88,27 @@ A note is given whole, or with `"cut": true`, `text_bytes` (the bytes of the who
 
 **The rest.** `rest` is the same step with `"all": true`. It gives every note in scope in the order of saving, also those already given, as many whole ones as fit in `max_bytes`; one larger than that comes cut. Its own `rest` carries a `cursor` and is `null` at the end. There `omitted` counts the notes of the scope that are not in that reply. A note that stays current is given once; notes saved meanwhile are added at the end. The cursor fails as that of `list` does.
 
+## What waits for attention
+
+```json
+{"op": "start", "project": "alpha", "kinds": ["rule"], "max_bytes": 32768, "attention": {"max_bytes": 4096, "proposals": "…"}}
+```
+
+`attention` is optional; without it the reply is as before. With it the step has one more field, `attention`, and the rest is unchanged: its `max_bytes`, from 1024 to 65536, is a budget of its own that takes nothing from that of the notes.
+
+It has the fields of [`cortex agenda due`](agenda-v0.md) for the project of the step: `authorizes_action` (`false`), `notice`, `intentions_checked`, `total`, `counts`, `deferred` and `items`, the first ones that fit, in the same order, with `untrusted_text` cut to 200 characters and `"cut": true`. Besides:
+
+| Field | Content |
+|---|---|
+| `omitted` | how many of `total` are not in `items` |
+| `bytes`, `max_bytes` | what `items` takes, each as its JSON in UTF-8 plus one byte, and what was asked |
+| `rest` | `{"op": "due", "project"}` when something was omitted or cut, else `null` |
+| `proposals` | `{"counted": true, "waiting"}` or `{"counted": false}` |
+
+`proposals` in the request is the path of the person's proposal store. `waiting` counts the proposals of this principal and namespace that still wait for a yes: a number and nothing else. The file is opened to read and nothing is written. Without a path, or when it cannot be known without writing (no such file, a file open to others, not a proposal store, one of another database or from before the last restore), `counted` is `false`; `waiting: 0` means that it was looked at.
+
+The `due` step, `{"op": "due", "project": "…"}`, answers with all of it, texts whole.
+
 ## `history`: the earlier versions of one note
 
 ```json
@@ -113,8 +135,9 @@ A note is given whole, or with `"cut": true`, `text_bytes` (the bytes of the who
 | `hits` | 50 | `limit` of one `search` or `find` |
 | `output_bytes` | 8388608 | the reply, warnings and newline included |
 | `start_bytes` | 4194304 | `max_bytes` of one `start` |
+| `attention_bytes` | 65536 | `attention.max_bytes` of one `start` |
 
-`start` and `history` do not count as `rows`: their bytes bound them.
+`start`, `history` and `due` do not count as `rows`: their bytes bound them.
 
 The request itself is at most 8 MiB, as for every command. Past a limit the whole request is refused and nothing is written to stdout: no list is ever cut and given as complete. stderr names the step (from 0) and the limit:
 
