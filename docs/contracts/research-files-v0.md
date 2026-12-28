@@ -32,7 +32,7 @@ Objects are closed, and every write takes an `idempotency_key`. The same key wit
 | `refutation` | `record_id`, `about`; optional `test` |
 | `pending` | `agenda_id` |
 
-What is named has to be there and in force: otherwise `NOT_FOUND`, the same for something withdrawn, of another namespace, or that never was. A note of the agenda is not a fact and is not a test, result or refutation. A `statement` that was withdrawn before is `WITHDRAWN_BEFORE`. A file takes at most 256 links. A link is never rewritten.
+What is named has to be there and in force, so a note that was corrected is named by the one in force: otherwise `NOT_FOUND`, the same for something withdrawn, of another namespace, or that never was. A note of the agenda is not a fact and is not a test, result or refutation. A `statement` that was withdrawn before is `WITHDRAWN_BEFORE`. A file takes at most 256 links. A link is never rewritten.
 
 `open` also answers `similar`: up to 5 other files whose question has words like these, found as [`find`](read-v1.md) finds notes, each with `refuted`: `all`, `some` or `none` of its hypotheses. It only says so; the file is opened.
 
@@ -53,7 +53,7 @@ What is named has to be there and in force: otherwise `NOT_FOUND`, the same for 
 
 ## Reopening
 
-The note has to be in force and saved after the refutations of that hypothesis. `CONFLICT` if it only corrects an earlier note, has the source, words or group of one already weighed for that hypothesis (what was linked about it or supports its claim from before the refutation, what refuted it, and what reopened it before), is an `unclear` result, or is linked as the result of a test that already had one. Linking the note that reopened afterwards, as an `unclear` result or as the result of a test that had run before the reopening, is `CONFLICT` too. Give a note that brings something new its own `source_ref`.
+The note has to be in force and saved after the refutations of that hypothesis. `CONFLICT` if it only corrects an earlier note, has the source, words or group of one already weighed for that hypothesis (what was linked about it or supports its claim from before the refutation, what refuted it, and what reopened it before), is an `unclear` result, or is linked as the result of a test that already had one. Linking the note that reopened afterwards is `CONFLICT` too: as an `unclear` result about that hypothesis, or, about any hypothesis, as the result or the refutation of a test that had run before the reopening. Give a note that brings something new its own `source_ref`.
 
 ## The cap
 
@@ -61,13 +61,13 @@ The note has to be in force and saved after the refutations of that hypothesis. 
 
 ## Withdrawn and corrected notes
 
-A corrected note is followed to the one in force. A withdrawn one is not given, named or counted, and what rested on it is worked out again. Withdrawing the question closes the file to reading; nothing else is erased, and a `list --cursor` with its identifier is `INVALID_INPUT`, as with one that never was.
+A corrected note is followed to the one in force, and it is still the same note: for `results` and for `reopen`, its source, words and claim group are those of every version that was not withdrawn, and it dates from the first one. A correction that joins notes gives the result once. So a source or words corrected because they were wrong are still weighed. A withdrawn one is not given, named or counted, and what rested on it is worked out again. Withdrawing the question closes the file to reading; nothing else is erased, and a `list --cursor` with its identifier is `INVALID_INPUT`, as with one that never was.
 
 The `statement` of a claim and the group of a source are not notes. On every read they are compared with the withdrawn texts, as a new note is (spaces and capitals aside, the whole text), and one that matches is not given: `statement` and `conclusion` are `null`, and linking that claim by `claim_id` is `NOT_FOUND`. This holds also when the same words were saved again with `despite_withdrawal`. Without the key that makes that comparison, what has to give such a text is refused.
 
 ## Limits
 
 - **`export` does not carry the files.** After a `restore` the notes and claims are there as `export` carries them, and the links are lost.
-- A claim added by `link` stays if the link is then refused.
+- A claim added by `link` stays if the link is then refused or the command is cut before it; repeating it ends the work.
 - A `statement` or group that holds a withdrawn text inside a longer one, or that differs from it in accents or punctuation, is not recognised.
 - Origins are compared as written. Two sources that are one in fact, under different names and words, count twice.
