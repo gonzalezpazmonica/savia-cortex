@@ -431,6 +431,19 @@ test('C4: two sources of one origin come out together and count once', t => {
   assert.deepEqual(ids(checked(w.ask('cisterna Boj')).notes).sort(), [x, y].sort());
 });
 
+test('C4: the origin and the date of a claim are those of its latest support, not of what objects to it', t => {
+  const w = world(t);
+  const a = w.note('El faro Mirto gira', {source_ref: 'parte:a'});
+  const b = w.note('Gira, dice otro', {source_ref: 'parte:b', observed_at: '2026-12-21T10:00:00.000Z'});
+  const against = w.note('No gira', {source_ref: 'parte:c', observed_at: '2026-12-22T10:00:00.000Z'});
+  const contradiction = [{record_id: against, group: 'c'}];
+  const id = w.claim({statement: 'Gira siempre', support: [{record_id: b, group: 'b'}, {record_id: a, group: 'a'}], contradiction});
+  const bare = w.claim({statement: 'Sin apoyo', contradiction});
+  const reply = checked(w.ask('faro Mirto gira'));
+  assert.deepEqual([...reply.claims, ...reply.gaps].map((item: Dict) => [item.id, item.source_ref, item.observed_at]),
+    [[id, 'parte:b', '2026-12-21T10:00:00.000Z'], [bare, 'parte:c', '2026-12-22T10:00:00.000Z']]);
+});
+
 // ── C5 ─────────────────────────────────────────────────────────────────────
 
 test('C5: the whole reply never goes over the cap', async t => {
