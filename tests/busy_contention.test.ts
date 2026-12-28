@@ -143,8 +143,11 @@ test('the wait is bounded: a lock held past the limit fails explicitly, with its
     }
   });
   const waited = Date.now() - started;
-  // The CLI maps this raw SQLite error to UNAVAILABLE and, with CORTEX_DIAGNOSE=1, names it.
-  assert.equal((error as {errcode?: number}).errcode, 5, 'SQLITE_BUSY is the named cause');
+  // The code and the detail are for the operator; with CORTEX_DIAGNOSE=1 the CLI names the raw cause.
+  assert.ok(error instanceof CortexError);
+  assert.equal(error.code, 'UNAVAILABLE');
+  assert.match(error.detail ?? '', /^DATABASE_BUSY: /);
+  assert.equal((error.cause as {errcode?: number} | undefined)?.errcode, 5, 'SQLITE_BUSY is the named cause');
   assert.ok(waited >= 250, `waited ${waited} ms: it did not wait for the limit`);
   // Bounded by the limit, not by the writer, without timing it: the writer has not let go, SQLite
   // was given this limit and no other, and the write lock was asked for once, with no retry around it.
