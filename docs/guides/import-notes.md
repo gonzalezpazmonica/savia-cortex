@@ -52,11 +52,11 @@ Run the same two steps whenever the notes change.
 | A deleted file | Its chunks are retired |
 | A renamed or moved file | No note changes: it is listed under "Cambian de sitio", and its memories keep the old file name as origin |
 | Only spaces or capitals changed | No note changes: the memory keeps the earlier writing, and the file is listed under "Solo cambian espacios o mayúsculas" |
-| A file that can no longer be read | Its chunks stay |
+| A file that can no longer be read | Its chunks stay, also after a rename, a move or with a copy of it elsewhere |
 
 Nothing is replaced or retired without the same yes. `--keep-missing` keeps the chunks of files that are gone.
 
-Only the files that changed are read again: the summary counts them ("Ficheros troceados") and those left alone because their content is the same ("Sin cambios por su huella"). After a rename or a change of spacing there may be no note to save and still a yes to give, which only records where each note comes from now.
+Only the files that changed are read again: the summary counts them ("Ficheros troceados") and those left alone because their content is the same ("Sin cambios por su huella"). A file with something left out is recognised too, without keeping its hash in plain: a second key, `import.key`, is kept beside the withdrawal key, and if it is lost those files are just read again. After a rename or a change of spacing there may be no note to save and still a yes to give, which only records where each note comes from now.
 
 A claim that rested on a note that is replaced or retired loses that support, and is no longer given as a conclusion if what is left is not enough. The summary says how many before you say yes. The new note does not inherit the support: declare it if it still holds.
 

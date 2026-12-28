@@ -76,9 +76,15 @@ The revision holds the notes the file has now. `show` and `list` add `reason` to
 | `received` | none, or `repeated` | read and held whole; `repeated`: a section is the same as another one and is kept once |
 | `partial` | `secret`, `withdrawn`, `held`, `interrupted` | something of the file is not in the memory, or the load stopped half way |
 | `rejected` | `secret`, `withdrawn`, `empty`, `hidden`, `link`, `not_markdown`, `too_large`, `binary`, `path_too_long` | nothing of it was taken |
+| `rejected` | `gone` | the file is no longer in the folder: it holds no note from then on. Earlier revisions keep their links |
 | `no_access` | `unreadable` | it could not be read; what came from it before stays |
 
-Only a `received` revision keeps the hash. A file that is gone keeps its last revision.
+A file that is there and cannot be taken (`unreadable`, `too_large`, `binary` and the like) makes and takes no link:
+what it gave before is in `earlier_notes`, and the next import still counts it as that file's.
+
+Only a `received` revision keeps the hash. A `partial` or `rejected` file that was read is recognised by a seal, the hash
+keyed with `import.key` of the state directory, kept with what the summary says of it (line and kind of what looked like
+a secret, and which withdrawn notes were found). No text. Without that key the file is read again.
 
 ## Withdrawals
 

@@ -14,7 +14,7 @@ import { MAX_BATCH_ITEMS, parseBatch, runBatch } from './batch.ts';
 import { isExpired, loadIdentity } from './identity.ts';
 import { normalise } from './marks.ts';
 import { MAX_PAGE_ROWS, ReadError } from './read_batch.ts';
-import { type ImportEntry, type ImportReason, type ImportView, recordImport } from './sources.ts';
+import { type ImportEntry, type ImportReason, type ImportTold, type ImportView, recordImport, UNREAD } from './sources.ts';
 import { CortexError, MAX_BUNDLE_BYTES, Store } from './store.ts';
 
 const USAGE = 'Usage: cortex import <folder> <scope.json> <database> [--confirm <hash>] [--keep-missing] ' +
@@ -127,6 +127,35 @@ function pieces(text: string): string[] {
   }
   if (current) out.push(current);
   return out;
+}
+
+// What some chunks say under each path of headings, however they were cut: the titles, and the words under each
+// path. Spacing that only moves the cut gives the same.
+function said(texts: string[]): string {
+  const part = (text: string) => Number(/, parte (\d+) de \d+$/.exec(text.split('\n', 1)[0])?.[1] ?? 0);
+  const titles = new Set<string>();
+  const under = new Map<string, string[]>();
+  for (const text of [...texts].sort((a, b) => part(a) - part(b))) {
+    const lines = text.split('\n');
+    const header = lines[0].startsWith('# ') ? lines.shift()!.slice(2).replace(/, parte \d+ de \d+$/, '').split(' › ') : [];
+    header.forEach(title => titles.add(normalise(title)));
+    const open: Array<{level: number; title: string}> = [];
+    let fence: string | undefined;
+    for (const line of lines) {
+      const mark = /^ {0,3}(```|~~~)/.exec(line)?.[1];
+      if (mark) fence = fence === undefined ? mark : fence === mark ? undefined : fence;
+      const heading = fence === undefined ? /^ {0,3}(#{1,6})[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$/.exec(line) : null;
+      if (heading?.[2]) {
+        while (open.length > 0 && open.at(-1)!.level >= heading[1].length) open.pop();
+        open.push({level: heading[1].length, title: heading[2]});
+        titles.add(normalise(heading[2]));
+      } else if (line.trim()) {
+        const path = normalise([...header, ...open.map(item => item.title)].join(' › '));
+        under.set(path, [...(under.get(path) ?? []), line]);
+      }
+    }
+  }
+  return JSON.stringify([[...titles].sort(), [...under].map(([path, lines]) => [path, normalise(lines.join(' '))]).sort()]);
 }
 
 // `text` is what is stored. `before` is what the first version stored for the same chunk of a note in `file`:
@@ -257,7 +286,7 @@ function readFolder(folder: string): {notes: Note[]; skipped: Skipped[]} {
 type Add = {source_ref: string; observed_at: string; text: string; replaces?: {id: string; file: string; text: string}};
 // What the registry is told of a file. `uses` are the notes it holds, or the additions that will be them.
 type Write = {resource: string; state: ImportEntry['state']; reason: ImportReason | null; hash: string | null;
-  content: string | null; uses: Array<string | Add>};
+  content: string | null; uses: Array<string | Add>; told?: ImportTold; unread?: true};
 type Retire = {record_id: string; file: string; text: string; header: boolean};
 // Records of one file whose content is now in another: kept as they are, or written again without the old
 // header. `from` and `to` are file names.
@@ -327,10 +356,12 @@ function imported(store: Store, scope: Scope, prefix: string, domain: string, fi
   const view = store.reader(scope).sources({op: 'import', domain, files,
     departed: records.map(record => record.record_id).filter(id => !byImport.has(id)), retired: [...byImport]}) as ImportView;
   const replaced = new Set(view.replaced);
+  // What the person corrected before withdrawing it is not asked for again: the withdrawn note stands for it.
+  const earlier = new Set(view.earlier);
   for (const {record_id, source_ref} of records) {
     const file = source_ref.slice(prefix.length);
     withdrawn.add(file);
-    if (!byImport.has(record_id) && !replaced.has(record_id)) byPerson.set(record_id, file);
+    if (!byImport.has(record_id) && !replaced.has(record_id) && !earlier.has(record_id)) byPerson.set(record_id, file);
   }
   return {live, withdrawn, byPerson, migrated, notCurrent, sources: view.sources};
 }
@@ -389,6 +420,7 @@ function makePlan(folder: string, name: string, scope: Scope, database: string, 
     const cut: Cut[] = [];
     // Files whose content the registry already holds, with every note it gave still in force: not cut again.
     const same: Note[] = [];
+    const recognised = new Set<string>();
     const visible = new Set(before.map(record => record.id));
     const chunks: Array<{note: Cut; source_ref: string; chunk: Chunk; done?: boolean}> = [];
     for (const note of notes) {
@@ -396,8 +428,22 @@ function makePlan(folder: string, name: string, scope: Scope, database: string, 
       if (bytes(source_ref) > 1024) { skipped.push({file: note.file, why: 'path_too_long'}); continue; }
       read.add(source_ref);
       const last = source(note.file);
-      if (last && last.state === 'received' && !last.reason && last.same && last.lost === 0 && last.notes.length > 0 &&
-          last.notes.every(id => visible.has(id))) { same.push(note); continue; }
+      const whole = last?.state === 'received' && (!last.reason || last.reason === 'repeated') && last.same &&
+        last.lost === 0 && last.notes.length > 0 && last.notes.every(id => visible.has(id));
+      // One with something left out is known by its seal, and what was said of it is said again.
+      const told = last?.told?.notes.every(id => visible.has(id)) &&
+        !(last.reason === 'held' && (despite.has(note.file) || despite.has(shown(note.file)))) ? last.told : undefined;
+      if (whole || told) {
+        same.push(note);
+        plan.outcome[last!.state === 'no_access' ? 'unreadable' : last!.state]++;
+        if (last!.reason === 'repeated' || told?.flags.includes('repeated')) plan.repeated.push(note.file);
+        if (told?.flags.includes('withdrawn')) plan.withdrawn.push(note.file);
+        if (told?.flags.includes('held')) plan.held.push(note.file);
+        if (last!.reason === 'empty') skipped.push({file: note.file, why: 'empty'});
+        plan.secrets.push(...(told?.secrets ?? []).map(secret => ({...secret, file: note.file})));
+        told?.recognised.forEach(id => recognised.add(id));
+        continue;
+      }
       const done = {...note, ...chunkNote(note.source.replace(/\r\n?/g, '\n'), note.file)};
       cut.push(done);
       if (done.chunks.length === 0 && done.secrets.length === 0) skipped.push({file: note.file, why: 'empty'});
@@ -433,15 +479,35 @@ function makePlan(folder: string, name: string, scope: Scope, database: string, 
       use(file, record.id);
       if (record.text !== chunk.text) plan.rewritten.push(file);
     };
+    // Which files hold a record: those the registry says, else the one its source_ref names, which a rename or a
+    // twin file leaves behind.
+    const refFile = (source_ref: string) => source_ref.slice(prefix.length);
+    const holders = new Map<string, string[]>();
+    for (const [file, {notes}] of Object.entries(sources)) {
+      for (const id of notes) holders.set(id, [...(holders.get(id) ?? []), file]);
+    }
+    const filesOf = (record: {id: string; source_ref: string}) => holders.get(record.id) ?? [refFile(record.source_ref)];
+    // A file that says the same as its records, cut in another way: they stay.
+    const recut = new Set<string>();
+    for (const note of cut) {
+      const old = before.filter(record => filesOf(record).includes(note.file));
+      const mine = chunks.filter(item => item.note === note);
+      const texts = new Set(old.map(record => normalise(record.text)));
+      if (old.length === 0 || mine.every(item => texts.has(normalise(item.chunk.text))) ||
+          said(old.map(record => record.text)) !== said(mine.map(item => item.chunk.text))) continue;
+      for (const record of old) { keep(record); use(note.file, record.id); recut.add(record.id); }
+      for (const item of mine) { item.done = true; held.add(normalise(item.chunk.text)); holder.set(normalise(item.chunk.text), old[0].id); }
+      plan.rewritten.push(note.file);
+    }
     // First every chunk that is where it was, so that no other takes its record.
     const free = new Map<string, typeof before>();
     const reserved = new Set(same.flatMap(note => source(note.file)!.notes));
     for (const record of before) {
-      if (reserved.has(record.id)) { keep(record); continue; }
+      if (reserved.has(record.id) || recut.has(record.id)) { keep(record); continue; }
       const key = normalise(record.text);
       free.set(key, [...(free.get(key) ?? []), record]);
     }
-    for (const item of chunks) {
+    for (const item of chunks.filter(item => !item.done)) {
       const list = free.get(normalise(item.chunk.text));
       const at = list?.findIndex(record => record.source_ref === item.source_ref) ?? -1;
       if (at >= 0) { stays(list!.splice(at, 1)[0], item.chunk, item.note.file); item.done = true; }
@@ -465,7 +531,7 @@ function makePlan(folder: string, name: string, scope: Scope, database: string, 
       }
     }
     const added = new Map<Note, string[]>();
-    const recognised = new Set<string>();
+    const found = new Map<string, Set<string>>();
     // A chunk goes first under the file its visible record names.
     for (const item of [...chunks].sort((a, b) => Number(own.has(b)) - Number(own.has(a)))) {
       const {note, source_ref, chunk, done} = item;
@@ -491,7 +557,10 @@ function makePlan(folder: string, name: string, scope: Scope, database: string, 
       // A record that only lost its old header was not withdrawn.
       const matched = !store ? [] : asked.flatMap(text => store.withdrawnBefore(scope.namespace, text))
         .filter(({record_id}) => !migrated.has(record_id));
-      matched.forEach(({record_id}) => recognised.add(record_id));
+      matched.forEach(({record_id}) => {
+        recognised.add(record_id);
+        found.set(note.file, (found.get(note.file) ?? new Set()).add(record_id));
+      });
       if (matched.length > 0) {
         plan.withdrawn.push(note.file);
         flag(note.file, 'withdrawn');
@@ -509,7 +578,6 @@ function makePlan(folder: string, name: string, scope: Scope, database: string, 
     // A withdrawn text is recognised only whole. When a chunk the person withdrew is no longer found in its file
     // as it was, the note was retitled, cut in another way or reworded, and a new chunk may carry it: nothing of
     // that file is written or retired until the person says so.
-    const refFile = (source_ref: string) => source_ref.slice(prefix.length);
     const carried = (file: string) => new Set(chunks.filter(item => item.note.file === file).flatMap(({chunk}) =>
       [chunk.text, chunk.before(file)]
         .flatMap(text => store!.withdrawnBefore(scope.namespace, text).map(({record_id}) => record_id))));
@@ -530,10 +598,10 @@ function makePlan(folder: string, name: string, scope: Scope, database: string, 
       uses.set(note.file, new Set(source(note.file)?.notes.filter(id => visible.has(id))));
     }
     for (const record of before) {
-      const file = refFile(record.source_ref);
-      if (!holding.has(file)) continue;
-      kept.add(record.id);
-      use(file, record.id);
+      for (const file of filesOf(record).filter(file => holding.has(file))) {
+        kept.add(record.id);
+        use(file, record.id);
+      }
     }
     // Nor is an old copy of another file whose replacement is held.
     for (const [item, records] of earlier) if (holding.has(item.note.file)) records.forEach(keep);
@@ -555,31 +623,32 @@ function makePlan(folder: string, name: string, scope: Scope, database: string, 
     const pending = before.filter(record => !kept.has(record.id));
     // A file that is there but could not be read says nothing about its records: they stay.
     const unread = skipped.filter(entry => entry.why !== 'empty');
-    const present = (source_ref: string) => unread.some(entry => source_ref === prefix + entry.file ||
-      (entry.directory === true && source_ref.startsWith(prefix + entry.file + '/')));
+    const unreadable = (file: string) => unread.some(entry => file === entry.file ||
+      (entry.directory === true && file.startsWith(entry.file + '/')));
+    const present = (record: {id: string; source_ref: string}) => filesOf(record).some(unreadable);
     const changedRefs = new Set<string>();
     const missing = new Set<string>();
-    // A record is of the file it names or, once that one is gone, of a file that the registry says held it.
-    const holderFile = new Map(cut.flatMap(note => (source(note.file)?.notes ?? []).map(id => [id, note.file])));
+    // The file a record is told and paired under: one that holds it and is there, its own name first.
     const owner = (record: {id: string; source_ref: string}) => {
-      const file = refFile(record.source_ref);
-      return read.has(record.source_ref) ? file : holderFile.get(record.id) ?? file;
+      const files = filesOf(record).filter(file => read.has(prefix + file));
+      return files.find(file => file === refFile(record.source_ref)) ?? files[0] ?? filesOf(record)[0];
     };
     const replacingTexts = new Set([...replacements.values()].map(({text}) => text));
     // What a file that cannot be read gave is not touched, also when another one held the same text.
-    pair(pending.filter(record => !replacements.has(record.id) && !present(record.source_ref))
+    pair(pending.filter(record => !replacements.has(record.id) && !present(record))
       .map(record => ({id: record.id, file: owner(record), text: record.text})),
       plan.adds.filter(add => !replacingTexts.has(add.text)).map(add => ({file: refFile(add.source_ref), add})));
     const paired = new Set(plan.adds.flatMap(add => add.replaces ? [add.replaces.id] : []));
     for (const add of plan.adds) if (add.replaces) changedRefs.add(prefix + refFile(add.source_ref));
     for (const record of pending) {
       if (paired.has(record.id)) continue;
-      const file = record.source_ref.slice(prefix.length);
+      const file = owner(record);
       const to = replacements.get(record.id)?.file;
       if (to !== undefined) plan.headers++;
-      if (read.has(record.source_ref)) changedRefs.add(record.source_ref);
+      else if (present(record)) continue;
+      if (read.has(prefix + file)) changedRefs.add(prefix + file);
       else if (to !== undefined) move(file, to, 'replaced');
-      else if (present(record.source_ref) || keepMissing) continue;
+      else if (keepMissing) continue;
       else missing.add(file);
       plan.retires.push({record_id: record.id, file, text: record.text, header: to !== undefined});
     }
@@ -603,10 +672,17 @@ function makePlan(folder: string, name: string, scope: Scope, database: string, 
     plan.gone = [...missing].sort();
     plan.rewritten = [...new Set(plan.rewritten)].sort();
     const rewritten = new Set(plan.rewritten.map(file => prefix + file));
-    const untouched = new Set(same.map(note => prefix + note.file));
+    const untouched = new Set(same.filter(note => !source(note.file)!.reason).map(note => prefix + note.file));
     plan.same = [...read].filter(ref => (known.has(ref) || untouched.has(ref)) && !changedRefs.has(ref) &&
       !rewritten.has(ref) && !holding.has(refFile(ref)));
-    describe(plan, cut, same.length, skipped, uses, flags, source);
+    describe(plan, cut, skipped, uses, flags, found, source);
+    // A file that is no longer there holds nothing from now on: its name may come back with another note.
+    const listed = new Set(notes.map(note => note.file));
+    for (const [resource, {notes: had}] of Object.entries(sources)) {
+      if (had.length === 0 || listed.has(resource) || skipped.some(entry => resource === entry.file ||
+          (entry.directory === true && resource.startsWith(entry.file + '/')))) continue;
+      plan.writes.push({resource, state: 'rejected', reason: 'gone', hash: null, content: null, uses: []});
+    }
     const leaving = [...plan.retires.map(retire => retire.record_id), ...paired];
     if (store && leaving.length > 0) {
       plan.claims = store.reader(scope).sources({op: 'resting', leaving}) as Plan['claims'];
@@ -623,31 +699,39 @@ function makePlan(folder: string, name: string, scope: Scope, database: string, 
 }
 
 // What the registry is told of each file that was looked at, and only where it differs from what it holds.
-function describe(plan: Plan, cut: Cut[], unchanged: number, skipped: Skipped[], uses: Map<string, Set<string | Add>>,
-  flags: Map<string, Set<ImportReason>>, source: (file: string) => ImportView['sources'][string] | undefined) {
+function describe(plan: Plan, cut: Cut[], skipped: Skipped[], uses: Map<string, Set<string | Add>>,
+  flags: Map<string, Set<ImportReason>>, found: Map<string, Set<string>>,
+  source: (file: string) => ImportView['sources'][string] | undefined) {
   const entering = new Set(plan.adds);
-  plan.outcome.received = unchanged;
   const tell = (resource: string, state: Write['state'], reason: ImportReason | null, content: string | null,
-    held: Array<string | Add>) => {
+    held: Array<string | Add>, told?: ImportTold) => {
     plan.outcome[state === 'no_access' ? 'unreadable' : state]++;
+    const unread = reason !== null && UNREAD.has(reason);
     // Only a file taken whole keeps its hash: that of one with something left out would let its text be guessed.
     const hash = state === 'received' ? content : null;
     const last = source(resource);
     const notes = new Set(last?.notes);
-    if (last && last.state === state && last.reason === reason && (hash === null ? !last.hashed : last.same) &&
-        held.length === notes.size && held.every(note => typeof note === 'string' && notes.has(note))) return;
-    if (bytes(resource) <= 2048) plan.writes.push({resource, state, reason, hash, content, uses: held});
+    if (last && last.state === state && last.reason === reason && (hash === null ? !last.hashed && !last.unsealed : last.same) &&
+        (unread || (held.length === notes.size && held.every(note => typeof note === 'string' && notes.has(note))))) return;
+    if (bytes(resource) <= 2048) plan.writes.push({resource, state, reason, hash, content, uses: held, ...(state !== 'received' && {told}), ...(unread && {unread: true as const})});
   };
   for (const {file, hash, chunks, secrets} of cut) {
-    if (chunks.length === 0 && secrets.length === 0) continue;
+    if (chunks.length === 0 && secrets.length === 0) {
+      tell(file, 'rejected', 'empty', hash, [], {secrets: [], flags: [], recognised: []});
+      continue;
+    }
     const held = [...uses.get(file) ?? []].filter(note => typeof note === 'string' || entering.has(note));
     const flagged = flags.get(file);
     const left = (['held', 'withdrawn', 'secret'] as const).find(reason =>
       reason === 'secret' ? secrets.length > 0 : flagged?.has(reason));
     tell(file, !left ? 'received' : left === 'held' || held.length > 0 ? 'partial' : 'rejected',
-      left ?? (flagged?.has('repeated') ? 'repeated' : null), hash, held);
+      left ?? (flagged?.has('repeated') ? 'repeated' : null), hash, held,
+      {secrets: secrets.map(({line, kind}) => ({line, kind})), flags: [...flagged ?? []], recognised: [...found.get(file) ?? []]});
   }
-  for (const {file, why} of skipped) tell(file, why === 'unreadable' ? 'no_access' : 'rejected', why, null, []);
+  // The empty ones were told above.
+  for (const {file, why} of skipped) {
+    if (why !== 'empty') tell(file, why === 'unreadable' ? 'no_access' : 'rejected', why, null, []);
+  }
 }
 
 const hashOf = (name: string, plan: Plan) => createHash('sha256').update(JSON.stringify([name,
@@ -781,18 +865,23 @@ function apply(plan: Plan, hash: string, name: string, scope: Scope, database: s
       // A batch of nothing writes only the registry.
       const parsed = batch.observe.length + batch.retire.length > 0 ?
         parseBatch({schema_version: 1, observe: batch.observe, retire: batch.retire}) : {observe: [], retire: []};
-      watermark = runBatch(store, scope, parsed, (steps, observed) => {
+      const done = runBatch(store, scope, parsed, (steps, observed) => {
         observed.forEach((id, at) => ids.set(plan.adds[batch.from + at], id));
-        const entries: ImportEntry[] = plan.writes.flatMap(({resource, state, reason, hash, uses}) => {
+        const entries: ImportEntry[] = plan.writes.flatMap(({resource, state, reason, hash, content, told, unread, uses}) => {
           const last = batchOf.get(resource) ?? batches.length - 1;
           const notes = uses.flatMap(note => typeof note === 'string' ? [note] : ids.get(note) ?? []);
-          if (index === last) return [{resource, state, reason, hash, notes}];
+          if (index === last) return [{resource, state, reason, hash, content, told, unread, notes}];
           // Before that, what is stored already says that it is not whole, so it is read again.
           const started = index < last && uses.some(note => typeof note !== 'string' && ids.has(note));
           return started ? [{resource, state: 'partial' as const, reason: 'interrupted' as const, hash: null, notes}] : [];
         });
         steps.sources((db, namespace) => recordImport(db, namespace, domainOf(name), entries));
-      }).watermark ?? watermark;
+      });
+      if ('watermark_problem' in done) {
+        warn('AVISO: se ha guardado, pero no se ha podido leer la marca de agua de las retiradas ' +
+          `(${done.watermark_problem}). No guardes la anterior como si fuera la de ahora.\n`);
+        watermark = undefined;
+      } else watermark = done.watermark ?? watermark;
     });
     for (const warning of store.warnings) warn(JSON.stringify(warning) + '\n');
     if (observe.length > 0) warnBackup(store, scope, 'the import was saved');
