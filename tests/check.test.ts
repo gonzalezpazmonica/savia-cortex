@@ -233,6 +233,18 @@ test('C2: a broken note with an enormous rowid is named', t => {
   has(check(w), 'NOTE_VERSION_IMPOSSIBLE', w.b);
 });
 
+// A version past what a number of JavaScript holds must not leave the check without an answer.
+for (const version of ['9007199254740992', '-9007199254740992', '9223372036854775807']) {
+  test(`C2: a note with the version ${version} is named, also by the repair`, t => {
+    const w = workspace(t);
+    damage(w, `UPDATE records SET version=${version} WHERE id=?`, w.b);
+    has(check(w), 'NOTE_VERSION_IMPOSSIBLE', w.b);
+    const report = check(w, '--repair-index');
+    has(report, 'NOTE_VERSION_IMPOSSIBLE', w.b);
+    assert.equal(report.repair?.done, true);
+  });
+}
+
 test('C1: an identifier that is not one is not repeated', t => {
   const w = workspace(t);
   damage(w, 'UPDATE records SET id=?, version=7 WHERE id=?', `${MARKER} ${'x'.repeat(200)}`, w.b);
