@@ -854,6 +854,50 @@ test('C4: when both share the key and a note, what stays out because the person 
   assert.deepEqual(w.settled(to, from).left_out.withdrawn_text_or_id, [again]);
 });
 
+// Each of the two withdraws the note they share, and the source saves its text again.
+test('C3: what both withdrew on their own stays out also when they share the key and the identifier, and nothing is asked', t => {
+  const text = 'El invernadero inventado tiene goteras';
+  for (const [how, again] of [['whole', text], ['whole', 'el INVERNADERO inventado tiene goteras'], ['without a mark', text], ['put back', text]]) {
+    const w = workspace(t);
+    const {to, from, shared, again: saved} = sharedKey(w, text, again);
+    const copy = join(w.dir, 'before-revoke.sqlite');
+    copyFileSync(to.database, copy);
+    to.revoke(shared);
+    // The line of an older Cortex, which made no marks; and a database from before the withdrawal, which only the ledger knows.
+    if (how === 'without a mark') {
+      for (const file of [to.database + '.withdrawn', ...readdirSync(join(to.state, 'withdrawn')).map(name => join(to.state, 'withdrawn', name))]) {
+        writeFileSync(file, readFileSync(file, 'utf8').trim().split('\n').map(line => JSON.stringify({...JSON.parse(line), mark: undefined}) + '\n').join(''));
+      }
+    }
+    if (how === 'put back') copyFileSync(copy, to.database);
+    const enters = from.save('El invernadero inventado es de cristal');
+    const seen = w.summary(to, from);
+    assert.deepEqual([seen.choices, seen.enter, seen.left_out.withdrawn_text_or_id], [[], [enters], [saved]], how);
+    cutBeforeCommit(w, to, from, {}, seen.fingerprint);
+    assert.equal(w.summary(to, from).fingerprint, seen.fingerprint, how);
+    w.ok(w.apply(to, from, seen.fingerprint));
+    assert.deepEqual(to.current().map(note => note.id), [enters], how);
+    assert.deepEqual(w.settled(to, from).left_out.withdrawn_text_or_id, [saved], how);
+  }
+});
+
+test('C3: what the destination knows as withdrawn only from an earlier join is still asked, and the question says that it knows it', t => {
+  const w = workspace(t);
+  const [to, from] = [w.base('main'), w.base('two')];
+  const text = 'El granero inventado tiene ratones';
+  const gone = from.save(text);
+  from.revoke(gone);
+  w.joined(to, from);
+  const again = from.save(text, {despite: [gone]});
+  const [choice, ...others] = w.summary(to, from).choices;
+  assert.deepEqual([choice.kind, choice.source_id, choice.known_in_destination, others], ['withdrawn_and_saved_again', again, true, []]);
+  const plain = w.run(w.argv('summary', to, from).filter(arg => arg !== '--json'));
+  assert.match(plain.stdout, /el destino también lo recuerda como retirado/);
+  w.joined(to, from, () => 'enter');
+  assert.deepEqual(to.current().map(note => note.id), [again]);
+  w.settled(to, from);
+});
+
 test('C4: an answer that lets a text enter does nothing when another withdraws it, the summary names it, and it does not enter later', t => {
   const w = workspace(t);
   const {to, from, again} = sharedKey(w, 'El invernadero inventado tiene goteras', 'el INVERNADERO inventado tiene goteras');
