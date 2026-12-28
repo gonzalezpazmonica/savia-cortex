@@ -558,3 +558,25 @@ test('C6: a command of one namespace is not told the ids of another', t => {
   const own = cli(['episodes', 'record', other, w.database, w.episodes], JSON.stringify({idempotency_key: 'again'}));
   assert.ok(own.stderr.includes(record_id), own.stderr);
 });
+
+// Review r2
+
+// What can stand right before a text without being a letter or a digit, although part of it is a mark or a letter for
+// Unicode: an emoji with its variation selector, a keycap, the pictograph that is a letter, a mark with no letter.
+const SIGNS = ['\u2764\uFE0F', '\u26A0\uFE0F', '- \u26A0\uFE0F', '\u2139\uFE0F', '\u2139', '1\uFE0F\u20E3', '#\uFE0F\u20E3',
+  '*\uFE0F\u20E3', '\u0301', '-\u0301', '\u2705'];
+
+for (const [name, text] of [['one word', WORD], ['a phrase', INVENTED]] as const) {
+  test(`C6: ${name} withdrawn and glued behind an emoji or a loose mark is recognised`, t => {
+    const w = workspace(t);
+    const note = observe(w, 'n', text);
+    const glued = SIGNS.map(sign => sign + text);
+    glued.forEach((said, i) => record(w, {idempotency_key: `k${i}`, observed: said}));
+    // A mark or a selector that follows a letter belongs to its word.
+    const kept = [`e\u0301${text}`, `\u845B\u{E0100}${text}`, `\u0915\u093E${text}`, `a\uFE0F${text}`].map((said, i) =>
+      record(w, {idempotency_key: `kept${i}`, observed: said}).episode_id);
+    withdraw(w, note);
+    assert.deepEqual(listed(w).map(episode => episode.episode_id), kept);
+    for (const said of glued) refused(episodesCli(w, 'record', [], {idempotency_key: 'new', observed: said}), 'WITHDRAWN_BEFORE');
+  });
+}
