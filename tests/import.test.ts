@@ -494,6 +494,8 @@ test('a withdrawn section that is still found as it was holds nothing else back'
 test('--despite-withdrawal saves a held file, and only with the value shown for it', t => {
   const {ws} = edited(t, sections('Huerto', {Riego: RIEGO, Poda: PODA}), '# Huerto › Riego',
     sections('Huerto', {Poda: 'Poda corta.'}));
+  // Another note enters either way, so there is something to confirm also without the flag.
+  ws.write('b.md', `${BOOTS}\n`);
   const held = ws.records();
   assert.match(ws.preview(), HELD);
   const other = ws.preview('--despite-withdrawal', 'otro.md');
@@ -503,7 +505,7 @@ test('--despite-withdrawal saves a held file, and only with the value shown for 
   assert.equal(ws.run('--confirm', ws.hashOf(plan)).status, 1);
   assert.deepEqual(ws.records(), held);
   ws.save('--despite-withdrawal', 'a.md');
-  assert.deepEqual(ws.records().map(record => record.text), ['# Huerto\n\n## Poda\n\nPoda corta.']);
+  assert.deepEqual(ws.records().map(record => record.text), ['# Huerto\n\n## Poda\n\nPoda corta.', BOOTS]);
 });
 
 test('what an import replaced itself holds nothing back', t => {
@@ -549,4 +551,37 @@ test('what was migrated from the old header is not called withdrawn under anothe
   const plan = ws.preview('--name', 'otra');
   assert.doesNotMatch(plan, /No vuelven/);
   assert.match(plan, /Trozos a guardar: 1\. Trozos a retirar: 0\./);
+});
+
+test('an old copy of another file is not retired when its replacement is held', t => {
+  const ws = setup(t, {'a.md': `# Caldera\n\n${BOILER}\n`});
+  ws.save();
+  revoke(ws, ws.records()[0].id);
+  before(ws, 'viejo.md', 'Caldera', BOOTS);
+  ws.write('a.md', `# Caldera\n\n${BOOTS}\n`);
+  const plan = ws.preview();
+  assert.match(plan, HELD);
+  assert.match(plan, /Trozos a guardar: 0\. Trozos a retirar: 0\./);
+  assert.deepEqual(copies(ws), [['md:notas/viejo.md', `# Caldera (viejo.md)\n\n${BOOTS}`]]);
+});
+
+test('what was withdrawn with the old header and is still found holds nothing back', t => {
+  const ws = setup(t, {'a.md': sections('Caldera', {Uno: RIEGO, Dos: PODA})});
+  revoke(ws, id(before(ws, 'a.md', 'Caldera › Uno', RIEGO)));
+  const plan = ws.preview();
+  assert.doesNotMatch(plan, /Sin guardar/);
+  assert.match(plan, /No vuelven: 1\b/);
+  assert.match(plan, /Trozos a guardar: 1\./);
+});
+
+test('a withdrawn file that is only renamed is not warned about', t => {
+  const ws = setup(t, {'a.md': `# Caldera\n\n${BOILER}\n`});
+  ws.save();
+  revoke(ws, ws.records()[0].id);
+  rmSync(join(ws.folder, 'a.md'));
+  ws.write('b.md', `# Caldera\n\n${BOILER}\n`);
+  ws.write('c.md', `${BOOTS}\n`);
+  const plan = ws.preview();
+  assert.match(plan, /No vuelven: 1\b/);
+  assert.doesNotMatch(plan, /AVISO: retiraste/);
 });
