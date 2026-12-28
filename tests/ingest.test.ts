@@ -712,3 +712,63 @@ test('C2: a note that says under one heading less than is there is not kept for 
   }
   assert.match(ws.preview(), /Trozos a guardar: 1\./);
 });
+
+// The order in which things are said, and the section each one is said in, are part of what a note says.
+// `after` has to be saved: it is stored as written, and nothing is left to do.
+function savedAnew(t: TestContext, before: string, after: string) {
+  const ws = setup(t, {'a.md': before});
+  ws.save();
+  ws.write('a.md', after);
+  const plan = ws.preview();
+  assert.doesNotMatch(plan, NOTHING, plan);
+  assert.doesNotMatch(plan, /Solo cambian/, plan);
+  ws.save();
+  assert.match(ws.preview(), /No hay nada que guardar/);
+  return ws;
+}
+const flat = (text: string) => text.replace(/\s+/g, ' ');
+const inOrder = (text: string, words: string[]) =>
+  assert.deepEqual([...words].sort((a, b) => flat(text).indexOf(a) - flat(text).indexOf(b)), words, text);
+
+test('C2: sections of a short note in another order are saved in the new one', t => {
+  const ws = savedAnew(t, '# Casa\n\n## Huerto\n\nRegar.\n\n## Cocina\n\nFregar.\n', '# Casa\n\n## Cocina\n\nFregar.\n\n## Huerto\n\nRegar.\n');
+  inOrder(ws.note('Regar').text, ['Cocina', 'Fregar', 'Huerto', 'Regar']);
+});
+
+test('C2: a list of headings with no text in another order is saved in the new one', t => {
+  const ws = savedAnew(t, '# Turnos\n\n## Ana\n\n## Berto\n\n## Clara\n', '# Turnos\n\n## Clara\n\n## Ana\n\n## Berto\n');
+  inOrder(ws.note('Ana').text, ['Clara', 'Ana', 'Berto']);
+});
+
+test('C2: text moved between two headings of the same name is saved', t => {
+  const day = (first: string, second: string) => `# Semana\n\n## Lunes\n\n${first}\n\n## Martes\n\nBarrer.\n\n## Lunes\n\n${second}\n`;
+  const ws = savedAnew(t, day('Regar.', 'Podar.'), '# Semana\n\n## Lunes\n\nRegar.\n\nPodar.\n\n## Martes\n\nBarrer.\n');
+  inOrder(ws.note('Barrer').text, ['Regar', 'Podar', 'Barrer']);
+});
+
+test('C2: two headings of the same name made into one are saved', t => {
+  savedAnew(t, '# Semana\n\n## Lunes\n\nRegar.\n\n## Lunes\n\nPodar.\n', '# Semana\n\n## Lunes\n\nRegar.\n\nPodar.\n');
+});
+
+test('C2: two long blocks under one heading in another order are saved in the new one', t => {
+  const one = 'Primero se cierra la llave. '.repeat(100).trim(), other = 'Luego se enciende la bomba. '.repeat(100).trim();
+  const note = (...blocks: string[]) => `# Pasos\n\n## Arranque\n\n${blocks.join('\n\n')}\n`;
+  for (const after of [note(other, one), note(spaced(other), spaced(one))]) {
+    const ws = savedAnew(t, note(one, other), after);
+    assert.match(ws.note('parte 1 de 2').text, /bomba/);
+    assert.match(ws.note('parte 2 de 2').text, /llave/);
+  }
+});
+
+test('C4: a note with the same sections in another order is not a repetition of another', t => {
+  const a = '# Casa\n\n## Huerto\n\nRegar.\n\n## Cocina\n\nFregar.\n', b = '# Casa\n\n## Cocina\n\nFregar.\n\n## Huerto\n\nRegar.\n';
+  for (const together of [true, false]) {
+    const ws = setup(t, {'a.md': a, ...(together && {'b.md': b})});
+    if (!together) { ws.save(); ws.write('b.md', b); }
+    const plan = ws.preview();
+    assert.match(plan, together ? /Trozos a guardar: 2\./ : /Trozos a guardar: 1\./, plan);
+    ws.save();
+    assert.equal(ws.records().length, 2, String(together));
+    assert.match(ws.preview(), /No hay nada que guardar/);
+  }
+});
