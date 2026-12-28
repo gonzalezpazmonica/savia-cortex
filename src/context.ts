@@ -1,0 +1,467 @@
+// SC-011 annex A1, docs/contracts/context-v0.md: what somebody who starts a task needs, in one call. Code only: it
+// copies and cites, it writes no sentence of its own and it changes nothing. Each reply comes from one snapshot.
+//
+// - What is relevant is what `find` gives (SC-009), all of it. Its order is not used: it counts the notes that a newer
+//   ledger hides, and those would be noticed. The order here is worked out from what is given to the reader only.
+// - Nothing says that something was withdrawn or left out for being of another project: such a note is not there, and a
+//   claim that needs it to be told whole is not there either.
+// - A claim with objections, those objections and every other text that takes part in it are one unit: all or none.
+import type { DatabaseSync } from 'node:sqlite';
+import * as claims from './claims.ts';
+import type { Link } from './dependencies.ts';
+import { CortexError } from './errors.ts';
+import { departure } from './explain.ts';
+import * as history from './history.ts';
+import type { Budget } from './mcp_budget.ts';
+import type { ReadContext } from './reads.ts';
+import * as relevance from './relevance.ts';
+import { bounded, type Dict, fieldColumns, integer, type LabelFilter, labelsFrom, restoreMark, sha } from './schema.ts';
+
+export const MIN_BYTES = 4096;
+export const DEFAULT_BYTES = 8192;
+export const MAX_BYTES = 32768;
+// The longest text of a note, 64 KiB, takes six times as much when every byte of it has to be escaped.
+export const MAX_SOURCE_BYTES = 409_600;
+export const MAX_KINDS = 8;
+const FIRST_LINE = 160;
+const FRAGMENT_BYTES = 600;
+// After this many units in a row that do not fit, no more are tried: they count as left out.
+const MAX_MISSES = 32;
+
+const LAYERS = ['card', 'summary', 'source'] as const;
+type Request = {layer: 'card' | 'summary'; intent: string; project?: string; kinds?: string[]; max_bytes: number} |
+  {layer: 'source'; record_id: string; version: number; max_bytes: number};
+
+// Every shape and limit, before the database is opened.
+export function parseRequest(data: Dict): Request {
+  const layer = data.layer === undefined ? 'summary' : LAYERS.find(name => name === data.layer);
+  const keys = layer === 'source' ? ['record_id', 'version'] : ['intent', 'project', 'kinds'];
+  if (!layer || Object.keys(data).some(key => !['namespace', 'layer', 'max_bytes', ...keys].includes(key))) throw new CortexError('INVALID_INPUT');
+  const cap = (factory: number, max: number) => data.max_bytes === undefined ? factory : integer(data.max_bytes, MIN_BYTES, max);
+  if (layer === 'source') {
+    return {layer, record_id: bounded(data.record_id, 128), version: integer(data.version, 1, Number.MAX_SAFE_INTEGER),
+      max_bytes: cap(MAX_SOURCE_BYTES, MAX_SOURCE_BYTES)};
+  }
+  const {kinds} = data;
+  if (kinds !== undefined && (!Array.isArray(kinds) || kinds.length < 1 || kinds.length > MAX_KINDS || new Set(kinds).size !== kinds.length)) {
+    throw new CortexError('INVALID_INPUT');
+  }
+  return {layer, intent: bounded(data.intent, 1024), ...(data.project !== undefined && {project: labelsFrom({project: data.project}).project!}),
+    ...(kinds !== undefined && {kinds: kinds.map(kind => labelsFrom({kind: kind ?? ''}).kind!)}), max_bytes: cap(DEFAULT_BYTES, MAX_BYTES)};
+}
+
+// How a reply is written, and what the cap measures: direction and invisible characters are escaped, so that the value
+// is the same and a terminal is not. Written without escaping them it is never longer.
+export function serialize(reply: unknown): string {
+  return JSON.stringify(reply).replace(/[\u007f-\u009f\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/gu,
+    found => [...Array(found.length).keys()].map(i => '\\u' + found.charCodeAt(i).toString(16).padStart(4, '0')).join(''));
+}
+const size = (value: unknown) => Buffer.byteLength(serialize(value));
+
+export type Source = {id: string; version: number; source_ref: string; observed_at: string};
+type Head = Source & {recorded_at: string};
+export type Fragment = {text: string; start_byte: number; end_byte: number};
+export type Rests = {id: string; kind: 'note' | 'claim'; version: number; group: string | null; met: boolean};
+export type Group = {group: string | null; sources: Source[]};
+type State = 'current' | 'stale' | 'abstain' | 'condition_not_met';
+// What a card and a summary say of an element: a field that is optional here is always there in its layer and place.
+export type Item = Head & {kind?: 'note' | 'claim'; state: State; first_line?: string | null; text_bytes?: number; fragments?: Fragment[];
+  same_origin_count?: number; same_origin?: Source[]; disputes?: string[]; group?: string | null; objections?: string[];
+  support_groups?: number; threshold?: number; support?: Group[]; rests_on?: Rests[]};
+type Section = 'claims' | 'notes' | 'objections' | 'pending' | 'gaps';
+type Reason = 'objection_in_force' | 'no_searchable_terms' | 'nothing_relevant' | 'only_unmet_conditions' | 'did_not_fit';
+export type Packet = {schema_version: 1; layer: 'card' | 'summary'; content_role: 'untrusted_data'; grants: 'none'; snapshot: string;
+  state: 'sufficient' | 'insufficient' | 'disputed'; reasons: Reason[]} & Record<Section, Item[]> &
+  {coverage: {terms: Array<{term: string; found: boolean}>; terms_not_searched: number; included: number; left_out: number}};
+export type SourceReply = {schema_version: 1; layer: 'source'; content_role: 'untrusted_data'; grants: 'none'; snapshot: string;
+  outcome: 'given' | 'not_current' | 'condition_not_met' | 'too_large' | 'not_found';
+  record: (Head & {text: string}) | null; current: {id: string; version: number} | null; needed_bytes: number | null};
+
+type Words = {searched: string[]; ignored: string[]};
+// `find` of src/reads.ts inside the snapshot of its caller, undefined when the index is not the one of these records.
+export type Find = (context: ReadContext, words: Words, filter: LabelFilter, limit: number, inTime: () => void, workCap?: number) =>
+  {hits: Array<Record<string, unknown>>} | undefined;
+
+type Row = {position: number; id: string; version: number; source_ref: string; observed_at: string; recorded_at: string; project: string | null;
+  kind: string | null; held: number};
+// A claim as this reader may be told of it.
+type View = {id: string; position: number; section: 'claims' | 'gaps' | 'pending'; state: State; statement: string; threshold: number;
+  support: Array<{group: string | null; ids: string[]}>; against: Array<{group: string | null; ids: string[]}>; origins: Map<string, string>};
+
+// What this reader may know of the namespace, in one snapshot. With `project`, a note of any other one is not there.
+function sight(context: ReadContext, project: string | undefined) {
+  const {db, namespace} = context;
+  const named = context.hiddenByLedger();
+  const known = claims.hasClaims(db);
+  const left = new Set([...(known ? claims.derivedFromWithdrawn(db, namespace) : []), ...named]);
+  const judged = claims.conditions(db, namespace, named);
+  const away = new Set([...left, ...judged.lapsed.keys()]);
+  const how = departure(context, named);
+
+  const read = db.prepare(`SELECT rowid AS position, id, version, source_ref, observed_at, recorded_at, ${fieldColumns(db).labels},
+    text IS NOT NULL AS held FROM records WHERE namespace=? AND id=?`);
+  const rows = new Map<string, Row | undefined>();
+  const row = (id: string) => {
+    if (!rows.has(id)) rows.set(id, read.get(namespace, id) as Row | undefined);
+    return rows.get(id);
+  };
+  const kept = (id: string) => row(id)?.version === 1 && row(id)!.held === 1 && !left.has(id);
+  const seen = (id: string) => kept(id) && (project === undefined || row(id)!.project === project);
+  const texts = db.prepare('SELECT text FROM records WHERE namespace=? AND id=?');
+  const text = (id: string) => String(texts.get(namespace, id)!.text);
+
+  const views = new Map<string, View | undefined>();
+  const view = (id: string) => {
+    if (!views.has(id)) views.set(id, known ? look(claims.claimRow(db, namespace, id)) : undefined);
+    return views.get(id);
+  };
+  // Undefined for one that waits to be recomputed, one whose sentence was taken from what left, and one with something of
+  // another project: it is there whole or it is not there.
+  const look = (claim: claims.ClaimRow | undefined): View | undefined => {
+    if (!claim || claim.pending === 1 || !claims.statementSources(db, namespace, claim.id).every(seen)) return undefined;
+    const facts = claims.facts(db, namespace, away, claim);
+    if (!facts.valid.every(ref => seen(ref.record_id))) return undefined;
+    const origins = new Map(facts.valid.map(ref => [ref.record_id, originOf(facts.refs, ref)]));
+    const grouped = (kind: claims.Ref['kind']) => [...Map.groupBy(facts.valid.filter(ref => ref.kind === kind),
+      ref => claims.groupOf(facts.refs, ref) ?? `\0${ref.record_id}`).values()]
+      .map(refs => ({group: claims.groupOf(facts.refs, refs[0]), ids: refs.map(ref => ref.record_id)}));
+    const lapsed = judged.lapsed.has(claim.id) || facts.taken;
+    return {id: claim.id, position: claim.position, statement: claim.statement, threshold: claim.threshold,
+      section: lapsed ? 'pending' : facts.state === 'current' ? 'claims' : 'gaps', state: lapsed ? 'condition_not_met' : facts.state,
+      support: grouped('support'), against: grouped('contradiction'), origins};
+  };
+
+  const using = known ? db.prepare('SELECT claim_id FROM claim_refs WHERE namespace=? AND record_id=?') : undefined;
+  // The claims that a note takes part in, in the order they were entered.
+  const uses = new Map<string, View[]>();
+  const claimsOf = (id: string): View[] => {
+    if (!uses.has(id)) uses.set(id, (using?.all(namespace, id) ?? []).map(found => view(String(found.claim_id)))
+      .filter(found => found !== undefined && found.origins.has(id)).sort((a, b) => a!.position - b!.position) as View[]);
+    return uses.get(id)!;
+  };
+
+  const links = Map.groupBy(judged.links, link => link.dependent_id);
+  // What it was declared to rest on. A corrected condition is named by the note in force now, which it is not linked with
+  // yet. One that this reader may not be told of is not named, and nothing says so.
+  const restsOn = (id: string): Rests[] => (links.get(id) ?? []).flatMap((link: Link) => {
+    const reason = judged.reason(link);
+    const target = reason === 'left' && how(link.condition_id) === 'replaced' ? history.lastOf(db, namespace, link.condition_id) : link.condition_id;
+    const claim = judged.claims.has(target);
+    if (claim ? view(target) === undefined : !seen(target)) return [];
+    return [{id: target, kind: claim ? 'claim' as const : 'note' as const, version: claim ? 1 : row(target)!.version, group: link.group_id, met: reason === null}];
+  });
+  return {row, kept, seen, text, view, claimsOf, restsOn, how, lapsed: judged.lapsed, claimIds: judged.claims};
+}
+
+// The name of an origin: its group, or the first note that it says it comes from. No identifier holds a NUL.
+function originOf(refs: claims.Ref[], ref: claims.Ref): string {
+  const group = claims.groupOf(refs, ref);
+  if (group !== null) return `\0${group}`;
+  const byId = new Map(refs.map(other => [other.record_id, other]));
+  const walked = new Set<string>();
+  let id = ref.record_id;
+  while (!walked.has(id)) {
+    walked.add(id);
+    id = byId.get(id)?.derived_from ?? id;
+  }
+  return id;
+}
+
+// ── texts ──────────────────────────────────────────────────────────────────
+
+function firstLine(text: string): string {
+  const line = text.split(/\r\n|\r|\n/).find(part => part.trim() !== '') ?? '';
+  return [...line.trim()].slice(0, FIRST_LINE).join('');
+}
+
+// The stretches of a text that can be given: parted at blank lines and at headings, which go with what follows them, and
+// one that is too long at the end of a line, else of a sentence, else at a space, else between two characters.
+function stretches(text: string): Array<[number, number]> {
+  const blocks: Array<[number, number]> = [];
+  let from = -1, to = 0, onlyHeading = false;
+  const close = () => { if (from >= 0) blocks.push([from, to]); from = -1; };
+  for (const {0: line, index} of text.matchAll(/[^\r\n]+/g)) {
+    if (line.trim() === '') continue;
+    // More than one end of line since the last one with something in it.
+    const gap = from >= 0 && text.slice(to, index).match(/\r\n|\r|\n/g)!.length > 1;
+    const heading = /^#{1,6}\s/.test(line);
+    if (from >= 0 && !onlyHeading && (gap || heading)) close();
+    if (from < 0) { from = index; onlyHeading = heading; } else onlyHeading &&= heading;
+    to = index + line.length;
+  }
+  close();
+  return blocks.flatMap(([start, end]) => {
+    const parts: Array<[number, number]> = [];
+    while (start < end) {
+      let stop = start, used = 0;
+      for (const char of text.slice(start, Math.min(end, start + FRAGMENT_BYTES + 1))) {
+        used += /[ !#-[\]-~]/.test(char) ? 1 : size(char) - 2;
+        if (used > FRAGMENT_BYTES) break;
+        stop += char.length;
+      }
+      if (stop < end) {
+        const part = text.slice(start, stop);
+        const last = (pattern: RegExp) => [...part.matchAll(pattern)].map(found => found.index + found[0].length).at(-1);
+        stop = start + (last(/[\r\n]+/g) ?? last(/[.!?…][»”"')\]]*\s+/g) ?? last(/\s+/g) ?? part.length);
+      }
+      const part = text.slice(start, stop);
+      if (part.trim() !== '') parts.push([start + part.length - part.trimStart().length, start + part.trimEnd().length]);
+      start = stop;
+    }
+    return parts;
+  });
+}
+
+// Whether a word of a text is the searched term, as the index decides it (relevance.expression).
+function matcher(terms: string[]) {
+  const asked = terms.map(term => {
+    const expression = relevance.expression(term);
+    return {term, word: expression.slice(1, expression.lastIndexOf('"')), start: expression.endsWith('*')};
+  });
+  return (words: string[]) => {
+    const held = new Set(words);
+    return asked.filter(({word, start}) => held.has(word) || (start && words.some(other => other.startsWith(word)))).map(({term}) => term);
+  };
+}
+
+// The two passages of a note that hold most of the terms, the best one first. The second only if it holds one.
+function passages(text: string, held: (words: string[]) => string[]): Fragment[] {
+  const at = (offset: number) => Buffer.byteLength(text.slice(0, offset));
+  return stretches(text).map(([from, to]) => ({from, to, count: held(relevance.terms(text.slice(from, to))).length}))
+    .sort((a, b) => b.count - a.count || a.from - b.from).slice(0, 2).filter(({count}, i) => i === 0 || count > 0)
+    .map(({from, to}) => ({text: text.slice(from, to), start_byte: at(from), end_byte: at(to)}));
+}
+
+// ── the reply ──────────────────────────────────────────────────────────────
+
+const HEAD = {schema_version: 1, content_role: 'untrusted_data', grants: 'none'} as const;
+const SNAPSHOT = '0'.repeat(32);
+
+export function work(context: ReadContext, data: Dict, find: Find, budget?: Budget): Packet | SourceReply {
+  const asked = parseRequest(data);
+  const started = performance.now();
+  const inTime = () => {
+    if (budget && performance.now() - started > budget.deadlineMs) throw new CortexError('DEADLINE_EXCEEDED');
+  };
+  context.db.exec('BEGIN');
+  try {
+    const reply = asked.layer === 'source' ? source(context, asked) : packet(context, asked, find, inTime, budget?.workCap);
+    inTime();
+    return reply;
+  } finally {
+    context.db.exec('COMMIT');
+  }
+}
+
+// It names what was given, and moves only with it: a change that is not seen here would be told by it. It is made from
+// identifiers and positions and never from a text, with a value of this database that is not given.
+const snapshotOf = (db: DatabaseSync, parts: unknown) => sha([restoreMark(db) ?? '', parts]).slice(0, SNAPSHOT.length);
+
+function source(context: ReadContext, asked: Extract<Request, {layer: 'source'}>): SourceReply {
+  const {db, namespace} = context;
+  const {row, kept, text, lapsed, how} = sight(context, undefined);
+  const answer = (outcome: SourceReply['outcome'], said: Partial<SourceReply> = {}): SourceReply => ({...HEAD, layer: 'source',
+    snapshot: snapshotOf(db, [asked, outcome, said.current ?? null]), outcome, record: null, current: null, needed_bytes: null, ...said});
+  const {record_id: id, version, max_bytes} = asked;
+  if (!kept(id)) {
+    const last = row(id) && how(id) === 'replaced' ? history.lastOf(db, namespace, id) : id;
+    return last !== id && kept(last) ? answer('not_current', {current: {id: last, version: row(last)!.version}}) : answer('not_found');
+  }
+  const {source_ref, observed_at, recorded_at, version: held} = row(id)!;
+  if (held !== version) return answer('not_current', {current: {id, version: held}});
+  if (lapsed.has(id)) return answer('condition_not_met');
+  const given = answer('given', {record: {id, version, source_ref, observed_at, recorded_at, text: text(id)}});
+  const needed_bytes = size(given) + 1;
+  return needed_bytes <= max_bytes ? given : answer('too_large', {needed_bytes});
+}
+
+function packet(context: ReadContext, asked: Exclude<Request, {layer: 'source'}>, find: Find, inTime: () => void, workCap?: number): Packet {
+  const {db, namespace} = context;
+  const {layer, intent, project, kinds, max_bytes} = asked;
+  const full = layer === 'summary';
+  const {row, seen, text, view, claimsOf, restsOn, lapsed, claimIds} = sight(context, project);
+  const {searched, ignored} = relevance.queryTerms(intent);
+  const terms = searched.slice(0, relevance.RULES.maxTerms);
+  const required = relevance.requiredMatches(terms.length);
+  const held = matcher(terms);
+
+  // The notes in force that `find` gives, all of them, with the terms each one holds.
+  const hits = new Map<string, relevance.Matched[]>();
+  for (const kind of kinds ?? [undefined]) {
+    const found = find(context, {searched: terms, ignored}, {project, kind}, Number.MAX_SAFE_INTEGER, inTime, workCap);
+    if (found === undefined) throw new CortexError('UNAVAILABLE');
+    for (const hit of found.hits) hits.set(String(hit.record_id), hit.matched_terms as relevance.Matched[]);
+  }
+  // A term counts for more the fewer of those notes hold it.
+  const holding = new Map(terms.map(term => [term, 0]));
+  for (const matched of hits.values()) for (const {term} of matched) holding.set(term, holding.get(term)! + 1);
+  const worth = (matched: relevance.Matched[]) => matched.reduce((sum, {term, fields}) => sum +
+    Math.log(1 + (hits.size + 1) / (holding.get(term)! + 1)) * (fields.includes('title') ? relevance.RULES.titleWeight : relevance.RULES.bodyWeight), 0);
+  const scores = new Map([...hits].map(([id, matched]) => [id, worth(matched)]));
+
+  // Best first, then the latest observed, then the last one saved. Never by identifier, which says nothing of a note.
+  const byWorth = (a: string, b: string) => (scores.get(b) ?? -1) - (scores.get(a) ?? -1) || later(row(a)!, row(b)!);
+  const later = (a: Pick<Row, 'observed_at' | 'position'>, b: typeof a) =>
+    a.observed_at === b.observed_at ? b.position - a.position : a.observed_at < b.observed_at ? 1 : -1;
+  const ranked = [...hits.keys()].sort(byWorth);
+  inTime();
+
+  // The notes that some claim says to be of one origin, together. The best of each is the one that is told.
+  const origins = new Map<string, Set<string>>();
+  const member = new Map<string, Set<string>>();
+  for (const id of ranked) {
+    const names = [id, ...claimsOf(id).map(claim => claim.origins.get(id)!)];
+    const met = [...new Set(names.flatMap(name => origins.get(name) ?? []))];
+    const joined = met[0] ?? new Set<string>();
+    joined.add(id);
+    for (const other of met.slice(1)) for (const note of other) joined.add(note);
+    if (met.length > 1) for (const [name, group] of origins) if (met.includes(group)) origins.set(name, joined);
+    if (met.length > 1) for (const note of joined) member.set(note, joined);
+    member.set(id, joined);
+    for (const name of names) origins.set(name, joined);
+  }
+  const told = new Set([...new Set(member.values())].map(group => [...group].sort(byWorth)[0]));
+  inTime();
+
+  // The claims in force whose sentence is about it, and every one that a note given by `find` takes part in.
+  const about = new Map<string, number>();
+  if (terms.length > 0 && claims.hasClaims(db)) {
+    for (const claim of claims.claimRows(db, namespace, undefined, 0, claims.MAX_CLAIMS)) {
+      const matched = held(relevance.terms(claim.statement));
+      if (matched.length >= required && view(claim.id)?.section === 'claims') about.set(claim.id, worth(matched.map(term => ({term, fields: ['body']}))));
+    }
+    for (const id of ranked) for (const claim of claimsOf(id)) about.set(claim.id, Math.max(about.get(claim.id) ?? 0, scores.get(id)!));
+  }
+  inTime();
+
+  // `find` leaves out what waits for a condition, so it is looked for here, under the same floor.
+  const waiting = [...lapsed.keys()].filter(id => !claimIds.has(id) && seen(id) && (kinds === undefined || kinds.includes(row(id)!.kind!)));
+  const places = new Map(waiting.map(id => [row(id)!.position, id]));
+  const matched = new Map<number, relevance.Matched[]>();
+  for (const [position, id] of terms.length > 0 ? places : []) {
+    inTime();
+    const {title, body} = relevance.fields(row(id)!.source_ref, text(id));
+    const [inTitle, inBody] = [title, body].map(words => held(words.split(' ')));
+    const found = terms.flatMap(term => {
+      const fields = [...(inTitle.includes(term) ? ['title' as const] : []), ...(inBody.includes(term) ? ['body' as const] : [])];
+      return fields.length === 0 ? [] : [{term, fields}];
+    });
+    if (found.length > 0) matched.set(position, found);
+  }
+  for (const [position, found] of relevance.aboveFloor(matched, new Map(waiting.map(id => [row(id)!.position, row(id)!.source_ref])), required)) {
+    scores.set(places.get(position)!, worth(found));
+  }
+  const pending = waiting.filter(id => scores.has(id)).sort(byWorth);
+
+  // ── the elements ──
+
+  const cite = (id: string): Source => {
+    const {version, source_ref, observed_at} = row(id)!;
+    return {id, version, source_ref, observed_at};
+  };
+  const head = (id: string): Head => ({...cite(id), recorded_at: row(id)!.recorded_at});
+  // Of the notes that object for one origin, the one that is told.
+  const best = (ids: string[]) => ids.toSorted(byWorth)[0];
+  const objectionsOf = (claim: View) => claim.against.map(group => best(group.ids));
+  const disputed = (id: string) => claimsOf(id).filter(claim => claim.against.length > 0);
+  // What was kept back of an element that is in the reply, for when there is room.
+  const more = new Map<string, {copies: Source[]; second?: Fragment}>();
+
+  const noteItem = (id: string): [Section, Item] => {
+    const against = disputed(id).flatMap(claim => claim.against.filter(group => best(group.ids) === id).map(group => ({claim: claim.id, ...group})));
+    const same = new Set([...against.flatMap(group => group.ids), ...(told.has(id) ? member.get(id)! : [])]);
+    same.delete(id);
+    const body = text(id);
+    const [first, second] = full ? passages(body, held) : [];
+    more.set(id, {copies: full ? [...same].sort(byWorth).map(cite) : [], second});
+    return [against.length > 0 ? 'objections' : 'notes', {...head(id), state: 'current',
+      ...(full ? {text_bytes: Buffer.byteLength(body), fragments: [first]} : {first_line: firstLine(body)}), same_origin_count: same.size,
+      ...(against.length > 0 && {disputes: [...new Set(against.map(group => group.claim))], group: against[0].group}),
+      ...(full && {same_origin: [], rests_on: restsOn(id)})}];
+  };
+  // A claim has no origin or date of its own: those of the latest of its sources.
+  const claimHead = (claim: View): Head => ({...head([...claim.origins.keys()].sort((a, b) => later(row(a)!, row(b)!))[0]), id: claim.id, version: 1});
+  const claimItem = (claim: View): [Section, Item] => {
+    const {section, state, statement, threshold} = claim;
+    const said = {...claimHead(claim), state, objections: objectionsOf(claim)};
+    if (section === 'pending') return [section, {...said, kind: 'claim', first_line: null, ...(full && {rests_on: restsOn(claim.id)})}];
+    const length = Buffer.byteLength(statement);
+    return [section, {...said,
+      ...(section === 'claims' && (full ? {text_bytes: length, fragments: [{text: statement, start_byte: 0, end_byte: length}]} : {first_line: firstLine(statement)})),
+      ...(full && {support_groups: claim.support.filter(group => group.group !== null).length, threshold,
+        support: claim.support.map(({group, ids}) => ({group, sources: ids.map(cite)})), rests_on: restsOn(claim.id)})}];
+  };
+  const waitingItem = (id: string): [Section, Item] => ['pending', {...head(id), kind: 'note', state: 'condition_not_met', first_line: firstLine(text(id)),
+    objections: [], ...(full && {rests_on: restsOn(id)})}];
+
+  // ── what fits ──
+
+  const found = terms.map(term => ({term, found: holding.get(term)! > 0}));
+  const reply: Packet = {...HEAD, layer, snapshot: SNAPSHOT, state: 'insufficient', reasons: [], claims: [], notes: [], objections: [], pending: [], gaps: [],
+    coverage: {terms: found, terms_not_searched: searched.length - terms.length, included: 0, left_out: 0}};
+  const most = Number.MAX_SAFE_INTEGER;
+  // The rest of the reply at its longest, and the end of the line.
+  let room = max_bytes - 1 - size({...reply, reasons: ['objection_in_force', 'no_searchable_terms', 'nothing_relevant', 'only_unmet_conditions', 'did_not_fit'],
+    coverage: {...reply.coverage, included: most, left_out: most}});
+  const given = new Map<string, Item>();
+  // One element with everything it cannot be told without.
+  const give = (start: string): boolean => {
+    const unit = new Map<string, [Section, Item]>();
+    const next = new Set([start]);
+    let used = 0;
+    for (const id of next) {
+      if (given.has(id)) continue;
+      inTime();
+      const claim = row(id) ? undefined : view(id);
+      const [section, item] = claim ? claimItem(claim) : lapsed.has(id) ? waitingItem(id) : noteItem(id);
+      used += size(item) + 1;
+      if (used > room) return false;
+      unit.set(id, [section, item]);
+      for (const other of claim ? objectionsOf(claim) : disputed(id).map(one => one.id)) next.add(other);
+    }
+    room -= used;
+    for (const [id, [section, item]] of unit) {
+      given.set(id, item);
+      reply[section].push(item);
+    }
+    return true;
+  };
+  // The best claim, the best note, the next claim and so on, so that many of one kind leave room for the other. Then the
+  // claims that are not a conclusion, and last what waits for a condition.
+  const ranks = [...about].map(([id, score]) => ({id, score, at: {...claimHead(view(id)!), position: view(id)!.position}}))
+    .sort((a, b) => b.score - a.score || later(a.at, b.at)).map(({id}) => id);
+  const [standing, short] = [true, false].map(stands => ranks.filter(id => (view(id)!.section === 'claims') === stands));
+  const toldNotes = ranked.filter(id => told.has(id));
+  const order = [...Array(Math.max(standing.length, toldNotes.length)).keys()].flatMap(i => [standing[i], toldNotes[i]])
+    .filter(id => id !== undefined).concat(short);
+  const relevant = [...order, ...pending];
+  let misses = 0;
+  for (const id of relevant) {
+    if (misses === MAX_MISSES) break;
+    misses = give(id) ? 0 : misses + 1;
+  }
+  const extra = <T>(list: T[], value: T) => {
+    const used = size(value) + 1;
+    if (used > room) return;
+    room -= used;
+    list.push(value);
+  };
+  if (full) {
+    for (const [id, {copies}] of more) if (given.has(id)) for (const copy of copies) extra(given.get(id)!.same_origin!, copy);
+    for (const [id, {second}] of more) if (given.has(id) && second) extra(given.get(id)!.fragments!, second);
+  }
+
+  // The table of the contract.
+  const left_out = relevant.filter(id => !given.has(id)).length;
+  const objected = reply.objections.length > 0;
+  reply.reasons = [...(objected ? ['objection_in_force' as const] : []),
+    ...(terms.length === 0 ? ['no_searchable_terms' as const] : relevant.length === 0 ? ['nothing_relevant' as const] : []),
+    ...(order.length === 0 && pending.length > 0 ? ['only_unmet_conditions' as const] : []), ...(left_out > 0 ? ['did_not_fit' as const] : [])];
+  reply.state = objected ? 'disputed' : reply.reasons.length > 0 ? 'insufficient' : 'sufficient';
+  reply.coverage = {...reply.coverage, included: given.size, left_out};
+  reply.snapshot = snapshotOf(db, [asked, reply.state, reply.reasons, reply.coverage, (['claims', 'notes', 'objections', 'pending', 'gaps'] as const)
+    .map(section => reply[section].map(item => [item.id, item.version, item.state, item.objections, item.disputes, item.support_groups, item.rests_on,
+      item.support?.map(group => group.sources.map(ref => ref.id)), item.same_origin_count, item.same_origin?.map(ref => ref.id),
+      item.fragments?.map(part => [part.start_byte, part.end_byte])]))]);
+  return reply;
+}

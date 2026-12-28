@@ -4,6 +4,7 @@
 // The lookup of `get` is still in src/store.ts: tests/mcp_get.test.ts reads it there. Its reply is `shown`.
 import type { DatabaseSync } from 'node:sqlite';
 import * as claims from './claims.ts';
+import { work } from './context.ts';
 import { LINKED_TO_EARLIER, NONE_DECLARED, type Link } from './dependencies.ts';
 import { CortexError } from './errors.ts';
 import * as explanation from './explain.ts';
@@ -451,6 +452,7 @@ export const READS = {
   claims: explanation.list,
   explain: explanation.explain,
   depends,
+  context: (context: ReadContext, data: Dict, budget?: Budget) => work(context, data, findInSnapshot, budget),
 };
 
 type Reads = typeof READS;

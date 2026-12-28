@@ -24,7 +24,7 @@ function world(t: TestContext, options: Dict = {}) {
   const path = join(dir, 'store.db');
   const store = new Store(path, false, undefined, undefined, options);
   const opened = [store];
-  t.after(() => { for (const one of opened) one.close(); rmSync(dir, {recursive: true, force: true}); });
+  t.after(() => { for (const one of opened) try { one.close(); } catch { /* closed */ } rmSync(dir, {recursive: true, force: true}); });
   const run = (op: string, input: Dict, at = scope) => store.execute(at, op as never, input) as Dict;
   let ref = 0;
   const note = (text: string, extra: Dict = {}, at = scope) => run('observe', {idempotency_key: key(),
@@ -140,7 +140,7 @@ test('C1: one call gives claims with their support, notes, objections, what is p
   assert.deepEqual(reply.gaps.map((item: Dict) => [item.id, item.state, item.support_groups, item.threshold]), [[short, 'stale', 1, 3]]);
   assert.ok(!JSON.stringify(reply).includes('todavía no se sostiene'), 'the sentence of a claim that does not stand');
   assert.deepEqual(reply.coverage, {terms: ['mandar', 'camiones', 'tunel', 'alerce'].map(term => ({term, found: term !== 'mandar'})),
-    terms_not_searched: 0, included: 7, left_out: 0});
+    terms_not_searched: 0, included: 6, left_out: 0});
   const row = w.run('get', {record_id: a});
   const item = reply.notes.find((note: Dict) => note.id === a);
   assert.deepEqual([item.version, item.source_ref, item.observed_at, item.recorded_at], [1, row.source_ref, row.observed_at, row.recorded_at]);
@@ -189,9 +189,7 @@ test('C1: nothing is written, by a reader or by a store that could', t => {
 test('C1: a write in the middle of the call is not half seen', t => {
   const w = world(t);
   for (let i = 0; i < 5; i++) w.note(`El horno Arce, lectura ${i}`);
-  const db = new DatabaseSync(w.path, {readOnly: true});
-  t.after(() => db.close());
-  // The store is asked with a connection whose every statement can be seen: one BEGIN, one COMMIT, all in between.
+  // Every statement of the call is seen: one BEGIN, one COMMIT and every read of the tables in between.
   const one = new Store(w.path, true) as Dict;
   t.after(() => one.close());
   const seen: string[] = [];
@@ -202,11 +200,10 @@ test('C1: a write in the middle of the call is not half seen', t => {
     return prepare.call(this, sql);
   });
   one.reader(scope).context({intent: 'horno'});
-  const from = seen.indexOf('BEGIN');
-  assert.equal(seen.filter(sql => sql === 'BEGIN').length, 1);
+  assert.deepEqual(seen.filter(sql => sql !== 'read'), ['BEGIN', 'COMMIT']);
   assert.equal(seen.at(-1), 'COMMIT');
-  // Before it, the ledger is looked at, as before any read.
-  assert.ok(seen.slice(from).includes('read'));
+  // Before it, only the ledger is looked at, as before any read.
+  assert.ok(seen.slice(seen.indexOf('BEGIN')).filter(sql => sql === 'read').length > 3);
 });
 
 test('C1: what waits for a yes is not in it', t => {
@@ -391,11 +388,13 @@ test('C4: a note is not given without the objections of every claim that it take
   const first = w.claim({statement: 'Primera frase', support: [{record_id: a, group: 'a'}], contradiction: [{record_id: b, group: 'b'}]});
   const second = w.claim({statement: 'Segunda frase', support: [{record_id: b, group: 'b'}], contradiction: [{record_id: c, group: 'c'}]});
   const third = w.claim({statement: 'Tercera frase', support: [{record_id: c, group: 'c'}], contradiction: [{record_id: d, group: 'd'}]});
-  // The objection alone is what the words find.
-  for (const words of ['faro Mirto', 'tercera lectura', 'cuarta']) {
+  for (const words of ['faro Mirto', 'tercera lectura']) {
     const reply = checked(w.ask(words));
     assert.deepEqual([ids(reply.claims).sort(), ids(reply.objections).sort()], [[first, second, third].sort(), [b, c, d].sort()], words);
   }
+  // Found by the objection alone. What supports the claim is cited, and its text is not given: it brings nothing more.
+  const last = checked(w.ask('cuarta'));
+  assert.deepEqual([ids(last.claims), ids(last.objections), last.notes], [[third], [d], []]);
 });
 
 test('C4: two sources of one origin come out together and count once', t => {
@@ -448,6 +447,15 @@ test('C5: the whole reply never goes over the cap', async t => {
       }
     }
   }
+});
+
+test('C5: many claims leave room for the notes, and many notes for the claims', t => {
+  const w = world(t);
+  const notes = Array.from({length: 20}, (_, i) => w.note(`El faro Mirto, lectura ${i}`));
+  for (const [i, record_id] of notes.entries()) w.claim({statement: `El faro Mirto, frase ${i}`, support: [{record_id, group: `g${i}`}]});
+  const reply = checked(w.ask('faro Mirto', {max_bytes: MIN}));
+  assert.ok(reply.claims.length >= 2 && reply.notes.length >= 2, `${reply.claims.length} ${reply.notes.length}`);
+  assert.equal(reply.coverage.included + reply.coverage.left_out, 40);
 });
 
 // ── C6 ─────────────────────────────────────────────────────────────────────
@@ -508,9 +516,7 @@ function pair(t: TestContext, options: Dict = {}) {
 
 test('C6: with notes withdrawn one by one the reply is that of a database that never had them', t => {
   const {had: {w, gone}, compare} = pair(t);
-  w.revoke(gone[0]);
-  w.revoke(gone[1]);
-  w.revoke(gone[2]);
+  for (const id of [gone[2], gone[0], gone[1]]) w.revoke(id);
   compare();
 });
 

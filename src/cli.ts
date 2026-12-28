@@ -51,6 +51,7 @@ async function main() {
   if (args[0] === 'proposals') return runProposals(args.slice(1));
   if (args[0] === 'claims') return (await import('./claims_cli.ts')).runClaims(args.slice(1));
   if (args[0] === 'depends') return (await import('./dependencies_cli.ts')).runDepends(args.slice(1));
+  if (args[0] === 'context') return (await import('./context_cli.ts')).runContext(args.slice(1));
   // SC-012: the phone page takes no scope file or database, and only this command loads it.
   if (args[0] === 'phone') return (await import('./phone.ts')).phoneCommand(args.slice(1));
   const [operation, configPath, databasePath, ...flags] = args;
