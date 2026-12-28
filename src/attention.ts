@@ -22,8 +22,10 @@ type Change = {on: string; [field: string]: unknown};
 export type Item = {kind: Kind; agenda_id?: string; record_id?: string; type?: string; claim_id?: string; expires_at?: string;
   changes: Change[]; untrusted_text?: string; cut?: true};
 // `seen` stands for what has changed: a deferral holds while nothing is there that was not there when it was made.
-// `elsewhere` is a claim that is not listed for the project that was asked.
-type Petition = {of: Of; id: string; rank: number; order: string; seen: string[]; item: Item; elsewhere?: true};
+// `elsewhere` is a claim that is not listed for the project that was asked. `also` is what is there as well without
+// being said, and only a deferral writes it down.
+type Petition = {of: Of; id: string; rank: number; order: string; seen: string[]; item: Item; elsewhere?: true;
+  also?: () => string[]};
 
 const exists = (db: DatabaseSync, name: string) =>
   db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?").get(name) !== undefined;
@@ -42,9 +44,11 @@ const inProject = (db: DatabaseSync, namespace: string, project: string | undefi
 type Row = {agenda_id: string; record_id: string; type: string; match_by: 'all' | 'any'; conditions: string; expires_at: string;
   text: string};
 
-function intentions(agenda: Agenda, context: ReadContext, served: Rule, project: string | undefined): {checked: boolean; found: Petition[]} {
+// `open` names every intention that is open and served, whether or not it asks now or can be compared at all.
+function intentions(agenda: Agenda, context: ReadContext, served: Rule, project: string | undefined):
+  {checked: boolean; open: string[]; found: Petition[]} {
   const {db, namespace} = context;
-  if (!agenda.present(db)) return {checked: true, found: []};
+  if (!agenda.present(db)) return {checked: true, open: [], found: []};
   const labels = fieldColumns(db).labels;
   const rows = db.prepare(`WITH held AS MATERIALIZED (SELECT id AS note_id, text, ${labels} FROM records
       WHERE namespace=? AND id IN (SELECT record_id FROM agenda WHERE namespace=?) AND ${served.sql})
@@ -52,10 +56,11 @@ function intentions(agenda: Agenda, context: ReadContext, served: Rule, project:
     FROM agenda a JOIN held ON note_id=a.record_id
     WHERE a.namespace=? AND ${agenda.state}='open' AND (? IS NULL OR held.project IS NULL OR held.project=?)`)
     .all(namespace, namespace, ...served.bind, namespace, project ?? null, project ?? null) as Row[];
-  if (rows.length === 0) return {checked: true, found: []};
+  const open = rows.map(row => row.agenda_id);
+  if (rows.length === 0) return {checked: true, open, found: []};
   const {sound, reached, compare, entered} = agenda.comparing(context);
   // With a clock that decides nothing, nothing is said of the intentions, and the reply says so.
-  if (!sound) return {checked: false, found: []};
+  if (!sound) return {checked: false, open, found: []};
   const now = context.clock();
   const note = inProject(db, namespace, project);
   const current = db.prepare(`SELECT 1 FROM records WHERE namespace=? AND id=? AND ${served.sql}`);
@@ -84,7 +89,7 @@ function intentions(agenda: Agenda, context: ReadContext, served: Rule, project:
     const conditions = JSON.parse(row.conditions) as Condition[];
     const soon = Date.parse(row.expires_at) - now <= SOON_MS;
     const expiry: Change = {on: 'expiry', at: row.expires_at};
-    let kind: Kind, changes: Change[], seen: string[];
+    let kind: Kind, changes: Change[], seen: string[], also: Petition['also'];
     if (reached(row.expires_at) === 'due') {
       [kind, changes, seen] = ['expired', [expiry], ['expired']];
     } else {
@@ -97,17 +102,24 @@ function intentions(agenda: Agenda, context: ReadContext, served: Rule, project:
       } else if (row.match_by === 'all' ? met.length === conditions.length : met.length > 0) {
         const said = met.map(item => change(item, row.agenda_id));
         [kind, changes, seen] = ['due', said.map(one => one.change), said.map(one => one.seen)];
+        // Only the last note that entered is said: the earlier ones were there too, should that one be withdrawn.
+        also = () => met.flatMap(item => {
+          if (item.on !== 'note_added') return [];
+          const all: string[] = [];
+          entered(item, row.agenda_id, all);
+          return all.map(id => mark(item.on, id));
+        });
       } else if (soon) {
         [kind, changes, seen] = ['expiring', [expiry], []];
       } else continue;
       // Coming close to its expiry is one more change.
       if (soon) seen.push('expiring');
     }
-    found.push({of: 'intention', id: row.agenda_id, rank: KINDS.indexOf(kind), order: row.expires_at, seen,
+    found.push({of: 'intention', id: row.agenda_id, rank: KINDS.indexOf(kind), order: row.expires_at, seen, also,
       item: {kind, agenda_id: row.agenda_id, record_id: row.record_id, type: row.type, expires_at: row.expires_at, changes,
         untrusted_text: row.text}});
   }
-  return {checked: true, found};
+  return {checked: true, open, found};
 }
 
 // The conclusions that lost a source that held them, and are left below what they ask for. One that never had enough
@@ -138,23 +150,24 @@ const reportedBy = (petition: Petition) =>
   petition.item.changes.flatMap(change => change.on === 'claim_state' ? [String(change.claim_id)] : []);
 
 function petitions(agenda: Agenda, context: ReadContext, served: Rule, project: string | undefined) {
-  const {checked, found} = intentions(agenda, context, served, project);
+  const {checked, open, found} = intentions(agenda, context, served, project);
   const claimed = unsupported(context, project);
   // Also of a claim of another project: the intention names it, and asks again when it loses more.
   const losses = new Map(claimed.map(claim => [claim.id, claim.seen]));
   for (const petition of found) petition.seen.push(...reportedBy(petition).flatMap(id => losses.get(id) ?? []));
-  return {checked, intentions: found, claims: claimed.filter(claim => !claim.elsewhere)};
+  return {checked, open, intentions: found, claims: claimed.filter(claim => !claim.elsewhere)};
 }
 
-// What had changed when the person last put this one off, while that date has not come.
-function deferrals(context: ReadContext): (petition: Petition) => Set<string> | undefined {
+// What had changed when the person last put this one off, while that date has not come. A clock that gives no date
+// does not say that it has.
+function deferrals(context: ReadContext): (petition: Pick<Petition, 'of' | 'id'>) => Set<string> | undefined {
   const {db, namespace} = context;
   if (!exists(db, 'agenda_deferrals')) return () => undefined;
   const last = db.prepare('SELECT until, seen FROM agenda_deferrals WHERE namespace=? AND of=? AND id=? ORDER BY position DESC LIMIT 1');
   const now = context.clock();
   return ({of, id}) => {
     const row = last.get(namespace, of, id);
-    return row && now < Date.parse(String(row.until)) ? new Set(JSON.parse(String(row.seen)) as string[]) : undefined;
+    return row && !(now >= Date.parse(String(row.until))) ? new Set(JSON.parse(String(row.seen)) as string[]) : undefined;
   };
 }
 
@@ -164,13 +177,14 @@ const within = (petition: Petition, before: Set<string> | undefined) =>
 
 // What waits, once each, the most urgent first. `project` leaves out what is of another one.
 export function report(agenda: Agenda, context: ReadContext, served: Rule, project?: string) {
-  const {checked, intentions: own, claims: lost} = petitions(agenda, context, served, project);
+  const {checked, open: held, intentions: own, claims: lost} = petitions(agenda, context, served, project);
   const found = [...own, ...lost];
   const saved = deferrals(context);
   const open = found.filter(petition => !within(petition, saved(petition)));
   const reported = new Set(open.flatMap(reportedBy));
-  // A claim is not said again while an intention says it, or was put off when it had lost the same.
-  const putOff = own.map(saved);
+  // A claim is not said again while an intention says it, or was put off when it had lost the same: what was put off
+  // is what is written down, not what that intention asks today.
+  const putOff = held.map(id => saved({of: 'intention', id}));
   const said = (claim: Petition) => reported.has(claim.id) || putOff.some(before => within(claim, before));
   const shown = open.filter(petition => petition.of !== 'claim' || !said(petition))
     .sort((a, b) => a.rank - b.rank || (a.order < b.order ? -1 : a.order > b.order ? 1 : a.id < b.id ? -1 : 1));
@@ -186,9 +200,8 @@ export function seenNow(agenda: Agenda, context: ReadContext, served: Rule, of: 
   const {intentions: own, claims: lost} = petitions(agenda, context, served, undefined);
   const petition = (of === 'claim' ? lost : own).find(one => one.id === id);
   if (!petition) return null;
-  // What an earlier deferral of it covered stays covered, although it no longer says it (it has expired, say).
-  const before = of === 'intention' ? deferrals(context)(petition) : undefined;
-  return [...new Set([...petition.seen, ...lost.filter(claim => within(claim, before)).flatMap(claim => claim.seen)])];
+  // What an earlier deferral still in force covered stays covered, although it no longer says it (it has expired, say).
+  return [...new Set([...petition.seen, ...petition.also?.() ?? [], ...deferrals(context)(petition) ?? []])];
 }
 
 // The table is made by the first deferral, inside its transaction. A program that does not know it defers nothing.

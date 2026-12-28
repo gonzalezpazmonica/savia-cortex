@@ -221,7 +221,8 @@ export function comparing(context: ReadContext) {
   // The notes of intentions, with their earlier texts: none of them is a note that enters.
   let intentions: Set<string> | undefined;
   // By the order in which notes are saved. A note that corrects one from before is a change and not an entry.
-  const entered = ({project, kind}: {project: string; kind: string}, since: string): {result: Result; id?: string} => {
+  // The last one that is in force, or with `all` every one that is, added to it.
+  const entered = ({project, kind}: {project: string; kind: string}, since: string, all?: string[]): {result: Result; id?: string} => {
     const start = find(since)?.place;
     if (start === undefined || fieldColumns(db).labels.startsWith('NULL')) return {result: 'unknown'};
     intentions ??= history.withThoseBefore(db, namespace,
@@ -230,8 +231,9 @@ export function comparing(context: ReadContext) {
     for (const row of db.prepare(`SELECT rowid AS place, id, version, withdrawn_at FROM records
       WHERE namespace=? AND rowid>? AND project=? AND kind=? ORDER BY rowid DESC`).iterate(namespace, start, project, kind) as Iterable<Held>) {
       if (intentions.has(row.id) || history.replacedBy(db, namespace, [row.id]).some(id => (find(id)?.place ?? 0) <= start)) continue;
-      if (leaving(row) !== 'withdrawn') return {result: 'due', id: row.id};
-      result = 'unknown';
+      if (leaving(row) === 'withdrawn') result = 'unknown';
+      else if (all) all.push(row.id);
+      else return {result: 'due', id: row.id};
     }
     return {result};
   };
