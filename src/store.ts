@@ -768,7 +768,7 @@ export class Store {
 
   // SC-006 revocation: the text is erased and unindexed in the caller's transaction, and so is that of every note
   // it replaced. The note itself goes first to the ledger: a line of it hides those before it (src/history.ts).
-  private withdrawRecord(namespace: string, id: string, why: Leaving) {
+  private withdrawRecord(namespace: string, id: string, why = leaving()) {
     for (const name of [id, ...history.replacedBy(this.db, namespace, [id])]) {
       if (!this.erasable(namespace, name)) continue;
       this.ledger.pending.push(ledgers.entry(this.db, this.ledger, namespace, name));

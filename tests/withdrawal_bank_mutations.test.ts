@@ -38,7 +38,13 @@ const store = (from: string, to: string): Edit => ({file: 'store.ts', from, to})
 // restore has to remove both, or nothing leaks and there is nothing to notice.
 const NO_LEDGER_READS = {file: 'store.ts', from: 'this.checkDamage(false);',
   to: 'this.checkDamage(false); if (namespace) return new Set<string>();'};
-const RESTORE = 'return this.restoreLocked(namespace, records, named, version === 1 ? undefined : data.watermark as string);';
+const RESTORE = 'return this.restoreLocked(namespace, bundle, bundle.version === 1 ? undefined : data.watermark as string);';
+// Since SC-008 A5 the plan of a restore is made in bundle.ts, and what it writes with a text is checked against the
+// marks, also under its own identifier: a mutation of restore has to remove both.
+const RESTORE_PLAN: Edit[] = [
+  {file: 'bundle.ts', from: '...[...named].filter(id => !replacedHere.has(id))]);',
+    to: '...[...named].filter(id => !replacedHere.has(id))].slice(0, 0));'},
+  store('rows.filter(row => row.version === 1), this.options);', '[], this.options);')];
 const REVOKED = 'return {record_id: id, version: 2, receipt: randomUUID()};';
 const READ_TEXT = store('const current = this.db.prepare(\'SELECT rowid, version FROM',
   'const current = this.db.prepare(\'SELECT rowid, version, text FROM');
@@ -48,18 +54,18 @@ const leaks = (report: Seen) =>
 
 const PROBES: Probe[] = [
   {name: 'restore ignores the ledger and the manifest', scenarios: ['old-copy-05'],
-    edits: [store('record.version === 1 && withdrawn.has(record.id) ?', 'false ?'), NO_LEDGER_READS], expect: leaks},
+    edits: [...RESTORE_PLAN, NO_LEDGER_READS], expect: leaks},
   {name: 'a withdrawn text can be stored again', scenarios: ['limit-resave-00'],
     edits: [store('if (found.some(id => !named.has(id))) {', 'if (found.length < 0) {')], expect: leaks},
   {name: 'an old database shows what its ledger names', scenarios: ['limit-file-copy-00'],
     edits: [NO_LEDGER_READS], expect: leaks},
   {name: 'a refused restore leaves the records written', scenarios: ['refused-restore-00', 'refused-restore-03'],
     edits: [store(RESTORE, `try { ${RESTORE} } catch (error) {
-      this.transaction(() => { for (const r of records) this.insert(namespace, r); fts.rebuild(this.db, namespace); });
+      this.transaction(() => { for (const r of bundle.records) this.insert(namespace, r); fts.rebuild(this.db, namespace); });
       throw error; }`)],
     expect: reappears('get', 'b', 'refused-restore-00', 'refused-restore-03')},
   {name: 'a cut restore leaves the records written', scenarios: ['old-copy-03'],
-    edits: [store('record.version === 1 && withdrawn.has(record.id) ?', 'false ?'), NO_LEDGER_READS,
+    edits: [...RESTORE_PLAN, NO_LEDGER_READS,
       store('relevance.rebuild(this.db, namespace);\n      this.syncLedgers();',
         'relevance.rebuild(this.db, namespace);\n      this.db.exec(\'COMMIT\'); this.db.exec(\'BEGIN IMMEDIATE\');\n      this.syncLedgers();')],
     expect: reappears('get', 'b', 'old-copy-03')},
