@@ -1,0 +1,341 @@
+// SC-025 annex A1: `cortex import` reads again only what changed, keeps what it replaces as history and takes the
+// support away from what rested on it (docs/specs/SC-025-A1-incremental-ingestion.md). Invented notes, offline.
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { chmodSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { test, type TestContext } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { importCommand } from '../src/import.ts';
+import { runSources } from '../src/sources.ts';
+import { Store } from '../src/store.ts';
+import { workspace } from './support/batch.ts';
+
+const CLI = fileURLToPath(new URL('../src/cli.ts', import.meta.url));
+const FLAGS = ['--disable-warning=ExperimentalWarning', '--experimental-strip-types'];
+const scope = {principal: 'fixture', namespace: 'one'};
+
+function setup(t: TestContext, files: Record<string, string | Buffer>) {
+  const ws = workspace(t);
+  const folder = join(ws.dir, 'notas');
+  mkdirSync(folder);
+  const write = (name: string, content: string | Buffer) => {
+    mkdirSync(dirname(join(folder, name)), {recursive: true});
+    writeFileSync(join(folder, name), content);
+  };
+  for (const [name, content] of Object.entries(files)) write(name, content);
+  const remove = (name: string) => rmSync(join(folder, name));
+  const command = (flags: string[], node: string[] = [], env: Record<string, string> = {}) => {
+    const done = spawnSync(process.execPath, [...FLAGS, ...node, CLI, 'import', folder, ws.scope, ws.database, ...flags],
+      {encoding: 'utf8', input: '', env: {...process.env, ...env}, timeout: 120_000, maxBuffer: 1 << 26});
+    assert.ifError(done.error);
+    return done;
+  };
+  const preview = (...flags: string[]) => {
+    const done = command(flags);
+    assert.equal(done.status, 0, done.stderr);
+    return done.stdout;
+  };
+  const hashOf = (out: string) => {
+    const match = /--confirm ([0-9a-f]{16})/.exec(out);
+    assert.ok(match, out);
+    return match[1];
+  };
+  const save = (...flags: string[]) => preview(...flags, '--confirm', hashOf(preview(...flags)));
+  const query = (sql: string) => {
+    if (!existsSync(ws.database)) return [];
+    const db = new DatabaseSync(ws.database, {readOnly: true});
+    try {
+      return db.prepare(sql).all().map(row => ({...row}));
+    } finally {
+      db.close();
+    }
+  };
+  const records = () => query('SELECT id, source_ref, text FROM records WHERE version=1 ORDER BY source_ref, text') as
+    Array<{id: string; source_ref: string; text: string}>;
+  const note = (head: string) => {
+    const found = records().find(record => record.text.includes(head));
+    assert.ok(found, head);
+    return found;
+  };
+  // Everything an import may write.
+  const written = () => ['records', 'receipts', 'sources', 'source_revisions', 'source_notes', 'superseded_texts']
+    .map(table => query(`SELECT * FROM ${table} ORDER BY rowid`));
+  const inStore = <T>(use: (store: Store) => T): T => {
+    const store = new Store(ws.database);
+    try {
+      return use(store);
+    } finally {
+      store.close();
+    }
+  };
+  const history = (id: string) => inStore(store => store.history('one', id)).map(version => [version.state, version.text]);
+  const source = (resource: string) => inStore(store => runSources(store, scope, 'show', {domain: 'import:notas', resource})) as
+    {current_revision: {revision: number; state: string; reason?: string; content_sha256: string | null};
+      notes: Array<{record_id: string}>; earlier_notes: Array<{record_id: string}>};
+  const claim = (statement: string, ids: string[], threshold = 1) => inStore(store => (store.execute(scope, 'claim_add',
+    {statement, threshold, support: ids.map((record_id, i) => ({record_id, group: `g${i}`})), idempotency_key: statement}) as
+    {claim_id: string}).claim_id);
+  const status = (claim_id: string) => inStore(store => store.execute(scope, 'claim_view', {claim_id, view: 'status'})) as
+    {state: string; conclusion?: string; support: {count: number}};
+  return {...ws, folder, write, remove, command, preview, hashOf, save, records, note, written, inStore, history, source,
+    claim, status};
+}
+
+const two = (riego: string, poda: string) => `# Huerto\n\n## Riego\n\n${riego}\n\n## Poda\n\n${poda}\n`;
+const RIEGO = 'El limonero se riega los lunes. '.repeat(80).trim();
+const PODA = 'La poda se hace en enero. '.repeat(100).trim();
+const processed = (out: string) => Number(/Ficheros troceados: (\d+)/.exec(out)?.[1]);
+
+test('C1: a folder that did not change stores nothing, makes no revision and cuts no file', t => {
+  const files = Object.fromEntries(Array.from({length: 300}, (_, i) => [`n${i}.md`, `Apunte inventado ${i}.\n`]));
+  const ws = setup(t, files);
+  assert.equal(processed(ws.save()), 300);
+  const before = ws.written();
+  const again = ws.preview();
+  assert.equal(processed(again), 0, again);
+  assert.match(again, /Sin cambios por su huella: 300\./);
+  assert.match(again, /Notas sin cambios: 300\./);
+  assert.match(again, /No hay nada que guardar/);
+  assert.doesNotMatch(again, /--confirm/);
+  assert.deepEqual(ws.written(), before);
+
+  for (const i of [3, 150, 299]) ws.write(`n${i}.md`, `Apunte inventado ${i}, corregido.\n`);
+  const plan = ws.preview();
+  assert.equal(processed(plan), 3, plan);
+  assert.equal(processed(ws.save()), 3);
+  assert.equal(processed(ws.preview()), 0);
+});
+
+test('C2: a chunk that changed replaces the old one, whose text stays as history', t => {
+  const ws = setup(t, {'huerto.md': two(RIEGO, PODA), 'llave.md': 'La llave está en el tiesto azul.\n'});
+  ws.save();
+  ws.write('huerto.md', two(RIEGO, `${PODA} Y en febrero.`));
+  ws.write('llave.md', 'La llave está en el tiesto rojo.\n');
+  const plan = ws.preview();
+  assert.match(plan, /Sustituyen a otro trozo, que queda como historia: 2\b/);
+  assert.match(plan, /Trozos a retirar: 0\./);
+  assert.match(ws.save(), /Sustituidos.*: 2\./);
+  assert.deepEqual(ws.history(ws.note('tiesto rojo').id),
+    [['replaced', 'La llave está en el tiesto azul.'], ['current', 'La llave está en el tiesto rojo.']]);
+  assert.equal(ws.history(ws.note('febrero').id).length, 2);
+  assert.match(ws.preview(), /No hay nada que guardar/);
+  // Going back replaces again: a replaced text was not withdrawn.
+  ws.write('llave.md', 'La llave está en el tiesto azul.\n');
+  ws.save();
+  assert.equal(ws.history(ws.note('tiesto azul').id).length, 3);
+});
+
+test('C2: a file renamed and later edited keeps the history of its note', t => {
+  const ws = setup(t, {'a.md': 'La llave está en el tiesto azul.\n'});
+  ws.save();
+  ws.remove('a.md');
+  ws.write('b.md', 'La llave está en el tiesto azul.\n');
+  ws.save();
+  ws.write('b.md', 'La llave está en el tiesto rojo.\n');
+  ws.save();
+  assert.equal(ws.history(ws.note('tiesto rojo').id).length, 2);
+});
+
+test('C2: when it is not clear which replaces which, or a chunk is gone, it is retired as before', t => {
+  const long = 'Frase de relleno. '.repeat(300).trim();
+  const ws = setup(t, {'a.md': `# Diario\n\n## Uno\n\nPrimera.\n\n## Uno\n\nSegunda.\n\n## Largo\n\n${long}\n`,
+    'b.md': two(RIEGO, PODA)});
+  ws.save();
+  ws.write('a.md', `# Diario\n\n## Uno\n\nPrimera bis.\n\n## Uno\n\nSegunda bis.\n\n## Largo\n\n${long}\n`);
+  ws.write('b.md', `# Huerto\n\n## Riego\n\n${RIEGO}\n\n## Abono\n\n${PODA.replaceAll('poda', 'mezcla')}\n`);
+  const plan = ws.preview();
+  assert.match(plan, /Sin correspondencia clara.*: 2\b/);
+  assert.match(plan, /Trozos a retirar: 3\./);
+  assert.doesNotMatch(plan, /Sustituyen/);
+  ws.save();
+  assert.deepEqual(ws.written().at(-1), []);
+});
+
+test('C3: what rested on a replaced note loses that support, and the summary says how many before the yes', t => {
+  const ws = setup(t, {'a.md': 'La caldera se revisa en marzo.\n', 'b.md': 'El técnico viene en marzo.\n',
+    'c.md': 'La llave está en el tiesto.\n'});
+  ws.save();
+  const a = ws.note('caldera').id, b = ws.note('técnico').id;
+  const alone = ws.claim('Toca revisión en marzo', [a]);
+  const backed = ws.claim('En marzo hay visita', [a, b]);
+  const other = ws.claim('Hay llave', [ws.note('llave').id]);
+  ws.write('a.md', 'La caldera se revisa en abril.\n');
+  const plan = ws.preview();
+  assert.match(plan, /Afirmaciones que pierden un apoyo: 2; dejan de darse como conclusión: 1\./);
+  assert.equal(ws.status(alone).conclusion, 'Toca revisión en marzo');
+  ws.save();
+  assert.equal(ws.status(alone).conclusion, undefined);
+  assert.equal(ws.status(alone).support.count, 0);
+  assert.equal(ws.status(backed).conclusion, 'En marzo hay visita');
+  assert.equal(ws.status(backed).support.count, 1);
+  assert.equal(ws.status(other).conclusion, 'Hay llave');
+});
+
+test('C3: a claim added after the summary voids the yes', t => {
+  const ws = setup(t, {'a.md': 'La caldera se revisa en marzo.\n'});
+  ws.save();
+  ws.write('a.md', 'La caldera se revisa en abril.\n');
+  const hash = ws.hashOf(ws.preview());
+  ws.claim('Toca revisión en marzo', [ws.note('caldera').id]);
+  const before = ws.written();
+  assert.equal(ws.command(['--confirm', hash]).status, 1);
+  assert.deepEqual(ws.written(), before);
+});
+
+test('C4: spaces, line ends, order and names create nothing, and the same text twice is one support', t => {
+  const ws = setup(t, {'a.md': '# Caldera\n\nSe revisa en marzo.\n', 'b.md': 'La llave está en el tiesto.\n'});
+  ws.save();
+  const first = ws.records();
+  ws.write('a.md', '# Caldera\r\n\r\n\r\nSe   revisa en marzo.  \r\n');
+  ws.remove('b.md');
+  ws.write('0-primero/z.md', 'La llave está en el tiesto.\n');
+  ws.write('copia.md', 'La llave está en el tiesto.\n');
+  const plan = ws.preview();
+  assert.match(plan, /Trozos a guardar: 0\. Trozos a retirar: 0\./);
+  assert.doesNotMatch(plan, /Sustituyen/);
+  ws.save();
+  assert.deepEqual(ws.records(), first);
+  const keys = ws.source('copia.md').notes;
+  assert.deepEqual(keys, ws.source('0-primero/z.md').notes);
+  assert.equal(keys.length, 1);
+});
+
+test('C5: what was received, rejected, unreadable and left half is said and kept, without content', t => {
+  const word = 'tulipan' + '-4417';
+  const ws = setup(t, {'bien.md': 'La caldera se revisa en marzo.\n', 'foto.png': Buffer.from([1, 2]),
+    'medias.md': `# Casa\n\n## Luz\n\nContador en el portal.\n\n## Wifi\n\nContraseña: ${word}\n`, 'cerrada.md': 'Nota cerrada.\n'});
+  ws.save();
+  const id = ws.note('Nota cerrada').id;
+  const rests = ws.claim('Hay una nota', [id]);
+  chmodSync(join(ws.folder, 'cerrada.md'), 0o000);
+  t.after(() => { if (existsSync(join(ws.folder, 'cerrada.md'))) chmodSync(join(ws.folder, 'cerrada.md'), 0o600); });
+  const plan = ws.preview();
+  assert.match(plan, /Recibidos: 1\. Rechazados: 1\. Sin poder leer: 1\. A medias: 1\./);
+  assert.match(plan, /cerrada\.md: no se puede leer/);
+  assert.match(plan, /Trozos a retirar: 0\./);
+  assert.doesNotMatch(plan, /Afirmaciones que pierden/);
+  ws.save();
+  assert.equal(ws.note('Nota cerrada').id, id);
+  assert.equal(ws.status(rests).conclusion, 'Hay una nota');
+  const said = (resource: string) => {
+    const {state, reason, content_sha256} = ws.source(resource).current_revision;
+    return [state, reason ?? null, content_sha256 === null ? null : 'hash'];
+  };
+  assert.deepEqual(said('bien.md'), ['received', null, 'hash']);
+  assert.deepEqual(said('foto.png'), ['rejected', 'not_markdown', null]);
+  assert.deepEqual(said('medias.md'), ['partial', 'secret', null]);
+  assert.deepEqual(said('cerrada.md'), ['no_access', 'unreadable', null]);
+  assert.equal(ws.source('cerrada.md').earlier_notes.length, 1);
+  assert.ok(!JSON.stringify(ws.written()).includes(word));
+});
+
+test('C6: what was withdrawn does not come back: same file, renamed, an earlier version, or as history', t => {
+  const ws = setup(t, {'a.md': 'El código del trastero es el del portal.\n'});
+  ws.save();
+  ws.write('a.md', 'El código del trastero es el del garaje.\n');
+  ws.save();
+  const current = ws.note('garaje').id;
+  ws.inStore(store => store.execute(scope, 'revoke',
+    {record_id: current, expected_version: 1, reason: 'no', idempotency_key: 'fuera'}));
+  assert.ok(!JSON.stringify(ws.written()).includes('trastero'));
+  assert.deepEqual(ws.history(current).map(([, text]) => text).filter(Boolean), []);
+  assert.deepEqual(ws.source('a.md').notes, []);
+  assert.deepEqual(ws.source('a.md').earlier_notes, []);
+  for (const [file, text] of [['a.md', 'garaje'], ['a.md', 'portal'], ['otro.md', 'portal'], ['otro.md', 'garaje']]) {
+    rmSync(ws.folder, {recursive: true});
+    ws.write(file, `El código del trastero es el del ${text}.\n`);
+    const plan = ws.preview();
+    assert.match(plan, /No vuelven: 1\b/, `${file} ${text}`);
+    assert.match(plan, /Trozos a guardar: 0\./);
+    if (/--confirm/.test(plan)) ws.save();
+    assert.deepEqual(ws.records(), []);
+    assert.equal(ws.source(file).current_revision.content_sha256, null);
+  }
+});
+
+// Kills the import at the `CUT`th write transaction: before its COMMIT, or just after it.
+const CUTTER = 'data:text/javascript,' + encodeURIComponent(`
+  import { DatabaseSync } from 'node:sqlite';
+  const [at, when] = process.env.CUT.split(':');
+  const exec = DatabaseSync.prototype.exec;
+  let writing = false, done = 0;
+  DatabaseSync.prototype.exec = function (sql) {
+    if (sql === 'BEGIN IMMEDIATE') writing = true;
+    const commit = writing && sql === 'COMMIT';
+    if (commit) { writing = false; done++; }
+    const die = () => { process.kill(process.pid, 'SIGKILL'); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5000); };
+    if (commit && done === Number(at) && when === 'before') die();
+    exec.call(this, sql);
+    if (commit && done === Number(at) && when === 'after') die();
+  };
+`);
+
+// Each note in force that came from the folder is linked to the source of its file, and nothing is there twice.
+function together(ws: ReturnType<typeof setup>) {
+  const [records, , , , links] = ws.written();
+  const linked = new Set(links.map(link => link.record_id));
+  const live = records.filter(record => record.version === 1);
+  for (const record of live) assert.ok(linked.has(record.id), String(record.source_ref));
+  assert.equal(new Set(live.map(record => record.text)).size, live.length);
+}
+
+test('C7: a cut at each step leaves the memory as before, or the notes with their revision; again finishes', t => {
+  const cuts: string[] = [];
+  // The open of a database that is there may write before the import does: those transactions are cut too.
+  for (let at = 1; ; at++) {
+    let reached = false;
+    for (const when of ['before', 'after']) {
+      const ws = setup(t, {'a.md': 'La llave está en el tiesto azul.\n', 'b.md': 'Nota b.\n'});
+      ws.save();
+      ws.write('a.md', 'La llave está en el tiesto rojo.\n');
+      ws.write('c.md', 'Nota c.\n');
+      ws.remove('b.md');
+      const hash = ws.hashOf(ws.preview());
+      const before = ws.written();
+      const done = ws.command(['--confirm', hash], ['--import', CUTTER], {CUT: `${at}:${when}`});
+      if (done.signal !== 'SIGKILL') { assert.equal(done.status, 0, done.stderr); continue; }
+      reached = true;
+      cuts.push(`${at}:${when}`);
+      if (JSON.stringify(ws.written()) !== JSON.stringify(before)) together(ws);
+      if (/--confirm/.test(ws.preview())) ws.save();
+      together(ws);
+      assert.deepEqual(ws.records().map(record => record.text), ['La llave está en el tiesto rojo.', 'Nota c.']);
+      assert.equal(ws.history(ws.note('rojo').id).length, 2);
+      assert.match(ws.preview(), /No hay nada que guardar/);
+    }
+    if (!reached) break;
+  }
+  assert.ok(cuts.length >= 2, cuts.join(' '));
+});
+
+test('C7: a load of several transactions cut after the first one is finished by running it again', t => {
+  const files = Object.fromEntries(Array.from({length: 520}, (_, i) => [`n${i}.md`, `Apunte inventado ${i}.\n`]));
+  const ws = setup(t, files);
+  ws.save();
+  for (let i = 0; i < 520; i++) ws.write(`n${i}.md`, `Apunte inventado ${i}, corregido.\n`);
+  const hash = ws.hashOf(ws.preview());
+  const done = ws.command(['--confirm', hash], ['--import', CUTTER], {CUT: '1:after'});
+  assert.equal(done.signal, 'SIGKILL', done.stderr);
+  assert.equal(ws.records().filter(record => record.text.includes('corregido')).length, 500);
+  together(ws);
+  ws.save();
+  assert.equal(ws.records().filter(record => record.text.includes('corregido')).length, 520);
+  together(ws);
+});
+
+test('C7: at a terminal, a file that changes while the question waits saves nothing', async t => {
+  const ws = setup(t, {'a.md': '# Caldera\n\nEn marzo.\n'});
+  ws.save();
+  ws.write('a.md', '# Caldera\n\nEn abril.\n');
+  const before = ws.written();
+  let err = '';
+  await importCommand([ws.folder, ws.scope, ws.database], {out: () => {}, err: text => { err += text; },
+    ask: async () => { ws.write('a.md', '# Caldera\n\nEn  abril.\n'); return 'sí'; }});
+  const code = process.exitCode;
+  process.exitCode = 0;
+  assert.equal(code, 1);
+  assert.match(err, /No se ha guardado nada/);
+  assert.deepEqual(ws.written(), before);
+});
