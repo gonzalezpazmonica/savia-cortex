@@ -674,3 +674,93 @@ test('C11: --skip-withdrawal-check recovers without asking, says so and is recor
   assert.match(run.stderr, /WITHDRAWAL_CHECK_SKIPPED/);
   assert.ok(answers(f.database).some(row => JSON.stringify(row) === JSON.stringify([a, '', 'recover', 'check_skipped'])));
 });
+
+// ── What a derived note is decides what is said to be served ────────────────
+
+// `derived` derives from `source`. All are written at once; `more` are further texts.
+function derivedPair(f: Fixture, ...more: string[]) {
+  const [source, derived, ...rest] = f.main(store => runBatch(store, scope, batchOf([SIGNING, WATERING, ...more]
+    .map((text, at) => note(`p${at}`, text))))).observe.map(row => row.record_id);
+  f.main(store => store.execute(scope, 'claim_add', {statement: 'x', idempotency_key: 'c',
+    support: [{record_id: source, group: 'g'}, {record_id: derived, derived_from: source}]}));
+  return {source, derived, rest};
+}
+
+test('C2: a derived note that was withdrawn is not said to be served again', t => {
+  const f = proposalsFixture(t);
+  const {source, derived} = derivedPair(f);
+  f.main(store => store.execute(scope, 'revoke', revoke(derived)));
+  aside(f, source);
+  for (const more of [[], ['--yes']]) {
+    const reply = ok(order(f, 'recover', source, more));
+    assert.deepEqual([reply.also_affected, reply.also_claims.length], [[], 1]);
+    assert.doesNotMatch(reply.detail, /served again/);
+  }
+  assert.deepEqual(status(f.database, source, derived), ['current', 'withdrawn']);
+});
+
+test('C11: a derived note replaced in a union is not asked for, and undoing the union does not serve a withdrawn text', t => {
+  const f = proposalsFixture(t);
+  const {source, derived, rest: [other, twin]} = derivedPair(f, FENCE, WATERING);
+  const united = f.main(store => runBatch(store, scope, batchOf([note('u', `${WATERING} ${FENCE}`, {replaces: targets([derived, other])})])))
+    .observe[0].record_id;
+  assert.deepEqual(ok(order(f, 'set-aside', source, [])).also_affected, []);
+  aside(f, source);
+  f.main(store => store.execute(scope, 'revoke', revoke(twin)));
+  const preview = ok(order(f, 'recover', source, []));
+  assert.deepEqual([preview.also_affected, 'withdrawn_before' in preview], [[], false]);
+  assert.equal(recover(f, source).applied, true);
+  assert.deepEqual(answers(f.database).filter(row => row[0] === derived), []);
+  f.main(store => store.execute(scope, 'revoke', revoke(other, 2)));
+  assert.deepEqual(status(f.database, derived, united), ['withdrawn', 'withdrawn']);
+  assert.deepEqual(found(f.database, 'macetas riegan'), []);
+});
+
+test('C2: recovering a derived note set aside on its own says that its source still keeps it aside', t => {
+  const f = proposalsFixture(t);
+  const {source, derived, rest: [twin]} = derivedPair(f, WATERING);
+  aside(f, derived);
+  aside(f, source);
+  f.main(store => store.execute(scope, 'revoke', revoke(twin)));
+  for (const more of [[], ['--yes']]) {
+    const reply = ok(order(f, 'recover', derived, more));
+    assert.deepEqual([reply.held_by, reply.also_affected, reply.also_claims, 'withdrawn_before' in reply], [[source], [], [], false]);
+    assert.doesNotMatch(reply.detail, /in use again|served again/);
+    assert.match(reply.detail, /still not in use.*held_by/);
+  }
+  assert.deepEqual(status(f.database, derived), ['set_aside']);
+  assert.deepEqual(answers(f.database), []);
+  // The yes is asked for when it does come back.
+  const stopped = refused(order(f, 'recover', source)) as {error: string; record_ids?: string[]};
+  assert.deepEqual([stopped.error, stopped.record_ids], ['WITHDRAWN_BEFORE', [twin]]);
+});
+
+test('C2: setting aside a note that its source already keeps aside says that it was not in use', t => {
+  const f = proposalsFixture(t);
+  const {source, derived} = derivedPair(f);
+  aside(f, source);
+  for (const more of [[], ['--yes']]) {
+    const reply = ok(order(f, 'set-aside', derived, more));
+    assert.deepEqual([reply.held_by, reply.also_affected, reply.also_claims], [[source], [], []]);
+    assert.doesNotMatch(reply.detail, /would stop being used/);
+    assert.match(reply.detail, /already not in use.*held_by/);
+  }
+});
+
+test('C4: a note that comes back from a union while its source is set aside is not said to be in force', t => {
+  const f = proposalsFixture(t);
+  const {source, derived, rest: [other]} = derivedPair(f, FENCE);
+  f.main(store => runBatch(store, scope, batchOf([note('u', `${WATERING} ${FENCE}`, {replaces: targets([derived, other])})])));
+  aside(f, source);
+  const p = f.propose('revoke', gesture(other, 'r'));
+  const data = ok(f.cli('show', [p.proposal_id, '--json'])).proposal;
+  assert.deepEqual([data.union.returns, data.union.set_aside], [[derived], [derived]]);
+  assert.doesNotMatch(data.effects.if_accepted, /vigente/);
+  const warnings = f.main(store => {
+    store.execute(scope, 'revoke', revoke(other, 2));
+    return store.warnings.filter(warning => warning.warning === 'UNION_UNDONE');
+  });
+  assert.doesNotMatch(warnings[0].detail!, /in force/);
+  assert.ok(warnings[0].detail!.includes(derived) && /set aside/.test(warnings[0].detail!), warnings[0].detail);
+  assert.deepEqual(status(f.database, derived), ['set_aside']);
+});
