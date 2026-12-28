@@ -135,7 +135,7 @@ test('a CLI write blocked by a held lock fails in bounded time with a redacted t
   assert.equal(blocked.signal, null, `CLI still waiting after ${blocked.elapsed} ms`);
   assert.equal(blocked.status, 1, blocked.stderr);
   assert.equal(blocked.stdout, '');
-  assert.match(blocked.stderr, /^\{"error":"[A-Z_]+"\}\n$/);
+  assert.match(blocked.stderr, /^\{"error":"UNAVAILABLE","detail":"DATABASE_BUSY: [^"\\]+"\}\n$/);
   for (const secret of [TEXT, dir]) assert.ok(!blocked.stderr.includes(secret), secret);
 
   const exported = cli(scope, database, 'export', {});

@@ -149,7 +149,12 @@ test('r2-P2-1: a COMMIT that fails without a crash leaves the ledger ahead, and 
     {record_id, expected_version: 1, reason: 'replaced', idempotency_key: 'retire'}) as {version: number};
   reader.exec('BEGIN');
   reader.prepare('SELECT count(*) FROM records').get();
-  assert.throws(revoke, /database is locked/);
+  assert.throws(revoke, (error: {code?: string; detail?: string; cause?: Error}) => {
+    assert.equal(error.code, 'UNAVAILABLE');
+    assert.match(error.detail ?? '', /^DATABASE_BUSY: /);
+    assert.match(error.cause?.message ?? '', /database is locked/);
+    return true;
+  });
   reader.exec('COMMIT');
   // Not committed: the row is as it was. The ledger names it, so readers hide it (SC-014 rule 8).
   assert.equal(reader.prepare('SELECT version FROM records WHERE id=?').get(record_id)!.version, 1);
