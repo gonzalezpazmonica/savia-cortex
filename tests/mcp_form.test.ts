@@ -313,6 +313,86 @@ test('C4: where no form can be shown, a text withdrawn before is answered exactl
     said(data(await plain.call('cortex_propose_observe', observe('fresh-plain', NOTE)))));
 });
 
+const longNote = (word: string) => `${word} `.repeat(60).trim();
+// Each pair: a text withdrawn before, and one never seen.
+const PAIRS = [['short', SEEDED, NOTE], ['long', longNote('cobertizo'), longNote('invernadero')]] as const;
+
+/** A store where the first text of every pair has been stored and then withdrawn. */
+function withdrawnFixture(t: TestContext): Fixture {
+  const f = fixture(t);
+  const store = new Store(f.database);
+  const id = (store.execute(scope, 'observe', {source_ref: 'fixture:long', observed_at: OBSERVED, text: longNote('cobertizo'),
+    idempotency_key: 'long'}) as {record_id: string}).record_id;
+  for (const gone of [id, f.own]) {
+    store.execute(scope, 'revoke', {record_id: gone, expected_version: 1, reason: 'inventado', idempotency_key: `gone-${gone}`});
+  }
+  store.close();
+  return f;
+}
+
+/** The control: the terminal does know that this proposal carries a withdrawn text. */
+function terminalShows(f: Fixture, id: string): string {
+  return execFileSync(process.execPath, [...FLAGS, 'src/cli.ts', 'proposals', 'show', f.scopePath, f.database, f.proposals, id],
+    {cwd: root, encoding: 'utf8', stdio: 'pipe'});
+}
+
+/** A whole reply without what is each proposal's own: identifiers, hashes, dates and paths. */
+function masked(reply: Json, proposed: Json, f: Fixture): string {
+  let out = JSON.stringify(reply).replaceAll(f.dir, '<dir>').replaceAll(root, '<root>/');
+  for (const field of ['proposal_id', 'payload_hash', 'receipt', 'proposed_at', 'expires_at']) {
+    assert.equal(typeof proposed[field], 'string', field);
+    out = out.replaceAll(proposed[field], `<${field}>`);
+  }
+  return out;
+}
+
+for (const [label, form, answer] of [
+  ['with --proposals and no --form', false, say('guardar')],
+  ['with --form and a client without forms', true, undefined],
+] as const) {
+  test(`SC-014 rule 5, ${label}: a withdrawn text and a new one get the same replies`, {timeout: 90_000}, async t => {
+    const f = withdrawnFixture(t);
+    const s = await connect(t, f, {form, answer});
+    for (const [size, gone, unseen] of PAIRS) {
+      const replies = async (kind: string, text: string) => {
+        const args = observe(`${kind}-${size}`, text);
+        const first = await s.call('cortex_propose_observe', args);
+        const out = data(first);
+        const again = await s.call('cortex_propose_observe', args);
+        const status = await s.call('cortex_proposal_status', {proposal_id: out.proposal_id});
+        assert.equal(data(again).proposal_id, out.proposal_id);
+        assert.equal(data(status).state, 'PENDING');
+        return {out, first: masked(first, out, f), again: masked(again, out, f), status: masked(status, out, f)};
+      };
+      const known = await replies('known', gone);
+      const fresh = await replies('fresh', unseen);
+      for (const step of ['first', 'again', 'status'] as const) assert.equal(known[step], fresh[step], `${size}: ${step}`);
+      assert.match(terminalShows(f, known.out.proposal_id), /este mismo texto se retiró antes/, size);
+      assert.doesNotMatch(terminalShows(f, fresh.out.proposal_id), /se retiró antes/, size);
+      assert.equal(found(f, unseen), 0, size);
+    }
+    assert.equal(s.asked.length, 0);
+  });
+}
+
+// How many forms are shown here is left open: see «What the form still gives away» in SC-008-A2.
+test('SC-014 rule 5, with a form client: a short withdrawn text stays pending and no reply names it', {timeout: 90_000}, async t => {
+  const f = withdrawnFixture(t);
+  const s = await connect(t, f, {answer: say('guardar')});
+  const first = await s.call('cortex_propose_observe', observe('known', SEEDED));
+  const id = data(first).proposal_id;
+  const again = await s.call('cortex_propose_observe', observe('known', SEEDED));
+  const status = await s.call('cortex_proposal_status', {proposal_id: id});
+  for (const [step, reply] of Object.entries({first, again, status})) {
+    assert.doesNotMatch(JSON.stringify(reply), /retir|withdr/i, step);
+  }
+  assert.equal(data(first).approval.state, 'PENDING');
+  assert.equal(data(again).approval.state, 'PENDING');
+  assert.equal(data(status).state, 'PENDING');
+  assert.match(terminalShows(f, id), /este mismo texto se retiró antes/);
+  assert.equal(found(f, SEEDED), 0);
+});
+
 test('C3: if asking fails, the receipt comes without approval and the description says what to do then', {timeout: 60_000}, async t => {
   const f = fixture(t);
   const records = new Store(f.database, true);
