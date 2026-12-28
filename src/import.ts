@@ -129,17 +129,19 @@ function pieces(text: string): string[] {
   return out;
 }
 
-// What a chunk says under each path of headings. Where a note is cut depends on its spacing, what it says under a
-// heading does not. A heading with nothing under it says ''.
-type Said = Map<string, string>;
+// What a chunk says, in the order it says it: a run of words for each heading, with the path of headings above it.
+// Where a note is cut depends on its spacing, this does not. A run `opens` unless it is a later part of a long
+// section, numbered `part`, and goes on from the part before. A heading with nothing under it says ''.
+type Run = {path: string; words: string; opens: boolean};
+type Said = {part: number; runs: Run[]};
 function saidBy(text: string): Said {
   const lines = text.split('\n');
-  const header = lines[0].startsWith('# ') ?
-    lines.shift()!.slice(2).replace(/, parte \d+ de \d+$/, '').split(' › ').filter(Boolean) : [];
+  const first = lines[0].startsWith('# ') ? lines.shift()!.slice(2) : '';
+  const part = Number(/, parte (\d+) de \d+$/.exec(first)?.[1] ?? 0);
+  const header = first.replace(/, parte \d+ de \d+$/, '').split(' › ').filter(Boolean);
   const open: Array<{level: number; title: string}> = [];
   const path = () => normalise([...header, ...open.map(item => item.title)].join(' › '));
-  const paths = new Set([path()]);
-  const under = new Map<string, string[]>();
+  const found: Array<{path: string; lines: string[]; opens: boolean}> = [{path: path(), lines: [], opens: part < 2}];
   let fence: string | undefined;
   for (const line of lines) {
     const mark = /^ {0,3}(```|~~~)/.exec(line)?.[1];
@@ -148,80 +150,94 @@ function saidBy(text: string): Said {
     if (heading?.[2]) {
       while (open.length > 0 && open.at(-1)!.level >= heading[1].length) open.pop();
       open.push({level: heading[1].length, title: heading[2]});
-      paths.add(path());
-    } else if (line.trim()) under.set(path(), [...(under.get(path()) ?? []), line]);
+      found.push({path: path(), lines: [], opens: true});
+    } else if (line.trim()) found.at(-1)!.lines.push(line);
   }
-  const said: Said = new Map([...under].map(([at, words]) => [at, normalise(words.join(' '))]));
-  const all = [...paths];
-  for (const at of all) {
-    if (!said.has(at) && !all.some(other => other !== at && (at === '' || other.startsWith(`${at} › `)))) said.set(at, '');
+  return {part, runs: found.map(run => ({path: run.path, words: normalise(run.lines.join(' ')), opens: run.opens}))};
+}
+
+// The runs of chunks one after another, with where the words of each chunk are. A heading with no words of its own
+// and subsections right after it is left out: a note cut at its sections says it only in their paths.
+type Spans = Array<[number, number, number]>; // run, from, to
+function flow<I extends {said: Said}>(items: I[]) {
+  const all: Array<{path: string; words: string; of: Array<{item: I; from: number; to: number}>}> = [];
+  for (const item of items) {
+    for (const {path, words, opens} of item.said.runs) {
+      let run = all.at(-1);
+      if (!run || opens || run.path !== path) all.push(run = {path, words: '', of: []});
+      run.words = [run.words, words].filter(Boolean).join(' ');
+      run.of.push({item, from: run.words.length - words.length, to: run.words.length});
+    }
   }
-  return said;
+  return all.filter((run, i) => {
+    const next = all[i + 1]?.path;
+    return run.words !== '' || next === undefined || next === run.path || !(run.path === '' || next.startsWith(`${run.path} › `));
+  });
 }
 
 // The `items` and `records` that say the same between them, however each side was cut. They are grouped by the
-// paths they share, and under each path the words of the items have to be made up of whole records, each one used
-// wherever it says something. Records are tried in the order given. `of` gives the records that say an item's words.
+// paths they share, and what the items of a group say, in their order, has to be made up of whole records, one after
+// another and each used once. So each record is there as it was, the parts of a section keep their order, and
+// nothing changes heading. Between records that are not parts of one section there is no order to keep: the memory
+// holds none. Records are tried in the order given. `of` gives the records that say an item's words.
 function sameSaid<I extends {said: Said}, R extends {said: Said}>(items: I[], records: R[]) {
-  // What the items say under each path, and where in it the words of each one are.
-  type Spans = Map<string, [number, number]>;
-  const target = new Map<string, string>();
-  const spans = new Map<I, Spans>();
-  for (const item of items) {
-    const own: Spans = new Map();
-    for (const [at, words] of item.said) {
-      const whole = [target.get(at), words].filter(Boolean).join(' ');
-      target.set(at, whole);
-      own.set(at, [whole.length - words.length, whole.length]);
-    }
-    spans.set(item, own);
-  }
-  const within = records.filter(({said}) => [...said].every(([at, words]) => {
-    const whole = target.get(at);
-    return whole !== undefined && (words ? whole.includes(words) : whole === '');
-  }));
+  const target = flow(items);
+  const said = records.map(record => ({record, runs: flow([record])}));
+  const within = said.filter(({runs}) => runs.length > 0 && runs.every(({path, words}) =>
+    target.some(run => run.path === path && (words ? run.words.includes(words) : run.words === ''))));
   const root = new Map<string, string>();
   const find = (at: string): string => (root.get(at) ?? at) === at ? at : find(root.get(at)!);
-  for (const {said} of [...items, ...within]) {
-    const [first, ...rest] = [...said.keys()];
+  for (const paths of [...items.map(item => item.said.runs), ...within.map(({runs}) => runs)]) {
+    const [first, ...rest] = paths.map(run => run.path);
     for (const at of rest) root.set(find(at), find(first));
   }
-  const groups = new Map<string, {items: I[]; records: R[]; paths: Set<string>}>();
-  for (const item of items) {
-    const [first] = item.said.keys();
-    if (first === undefined) continue;
-    const key = find(first);
-    if (!groups.has(key)) groups.set(key, {items: [], records: [], paths: new Set()});
-    groups.get(key)!.items.push(item);
-    for (const at of item.said.keys()) groups.get(key)!.paths.add(at);
-  }
-  for (const record of within) {
-    const [first] = record.said.keys();
-    if (first !== undefined) groups.get(find(first))?.records.push(record);
-  }
-  return [...groups.values()].flatMap(group => {
+  const groups = new Map<string, {items: I[]; records: typeof within; runs: typeof target}>();
+  const group = (path: string) => {
+    const key = find(path);
+    if (!groups.has(key)) groups.set(key, {items: [], records: [], runs: []});
+    return groups.get(key)!;
+  };
+  for (const item of items) group(item.said.runs[0].path).items.push(item);
+  for (const run of target) group(run.path).runs.push(run);
+  for (const record of within) group(record.runs[0].path).records.push(record);
+  return [...groups.values()].flatMap(({items, records, runs}) => {
     const used = new Map<R, Spans>();
-    for (const at of group.paths) {
-      let rest = target.get(at)!;
-      do {
-        let best: R | undefined;
-        for (const record of group.records) {
-          const words = record.said.get(at);
-          if (words === undefined || used.get(record)?.has(at) || (rest !== words && !(words && rest.startsWith(`${words} `)))) continue;
-          if (!best || words.length > best.said.get(at)!.length) best = record;
-        }
-        if (!best) return [];
-        const from = target.get(at)!.length - rest.length, size = best.said.get(at)!.length;
-        used.set(best, (used.get(best) ?? new Map()).set(at, [from, from + size]));
-        rest = rest.slice(size + 1);
-      } while (rest);
+    const parts = new Map<number, number>(); // the last part used in each run
+    // Where a record ends if it is there from `at`, a place in the run `from`.
+    const fits = (record: typeof within[number], from: number, at: number): Spans | undefined => {
+      const spans: Spans = [];
+      for (const [i, {path, words}] of record.runs.entries()) {
+        const run = runs[from + i], start = i === 0 ? at : 0;
+        if (run?.path !== path) return undefined;
+        const rest = run.words.slice(start);
+        const last = i === record.runs.length - 1;
+        if (rest !== words && !(last && words && rest.startsWith(`${words} `))) return undefined;
+        spans.push([from + i, start, start + words.length]);
+      }
+      return spans;
+    };
+    let from = 0, at = 0;
+    while (from < runs.length) {
+      let best: {record: R; spans: Spans; part: number; size: number} | undefined;
+      for (const candidate of records) {
+        const {record} = candidate, {part} = record.said;
+        if (used.has(record) || (part > 0 && part <= (parts.get(from) ?? 0))) continue;
+        const spans = fits(candidate, from, at);
+        if (!spans) continue;
+        const size = candidate.runs.reduce((sum, run) => sum + run.words.length, 0);
+        // The longest one and, of parts that say the same, the earliest.
+        if (!best || size > best.size || (size === best.size && part < best.part)) best = {record, spans, part, size};
+      }
+      if (!best) return [];
+      used.set(best.record, best.spans);
+      const [run, , end] = best.spans.at(-1)!;
+      if (best.part > 0) parts.set(run, best.part);
+      [from, at] = end === runs[run].words.length ? [run + 1, 0] : [run, end + 1];
     }
-    if ([...used].some(([record, at]) => at.size !== record.said.size)) return [];
-    const of = (item: I) => [...used].filter(([, taken]) => [...spans.get(item)!].some(([at, [start, end]]) => {
-      const there = taken.get(at);
-      return there !== undefined && (start === end || (there[0] < end && start < there[1]));
-    })).map(([record]) => record);
-    return [{items: group.items, records: [...used.keys()], of}];
+    if (used.size === 0) return [];
+    const of = (item: I) => [...used].filter(([, spans]) => spans.some(([run, start, end]) => runs[run].of.some(own =>
+      own.item === item && (own.from === own.to || (start < own.to && own.from < end))))).map(([record]) => record);
+    return [{items, records: [...used.keys()], of}];
   });
 }
 

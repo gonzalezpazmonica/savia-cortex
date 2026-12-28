@@ -51,7 +51,8 @@ Run the same two steps whenever the notes change.
 | A changed section | The new chunk replaces the old one, which stays as its history. If it is not clear which replaces which, the old one is retired, the new one added, and the summary lists the file under "Sin correspondencia clara". If the new text had been withdrawn, the old one is retired with nothing in its place |
 | A deleted file | Its chunks are retired |
 | A renamed or moved file | No note changes: it is listed under "Cambian de sitio", and its memories keep the old file name as origin |
-| Only spaces, line breaks or capitals changed | No note changes, also when a long note would now be cut elsewhere or the file was renamed too: the memory keeps the earlier writing, and the file is listed under "Solo cambian espacios o mayúsculas" |
+| Only spaces, line breaks or capitals changed | No note changes, also when a long note would now be cut elsewhere or the file was renamed too: the memory keeps the earlier writing, and the file is listed under "Solo cambian espacios o mayúsculas". Indentation counts as spaces |
+| Sections, list items or paragraphs in another order | It is a change and the new order is stored. The exception: whole sections of a long file that are kept as separate memories, between which no order is kept |
 | A file that can no longer be read | Its chunks stay, also after a rename, a move or with a copy of it elsewhere |
 
 Nothing is replaced or retired without the same yes. `--keep-missing` keeps the chunks of files that are gone.
