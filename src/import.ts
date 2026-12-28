@@ -69,10 +69,17 @@ type Line = {text: string; number: number};
 type Section = {level: number; title: string; heading?: Line; own: Line[]; children: Section[]};
 type Secret = {line: number; kind: string};
 
-function outline(source: string): {title?: string; titleLine?: number; root: Section} {
+// The markup of a note, read the same way when it is cut and when what it says is compared.
+const fenceIn = (line: string) => /^ {0,3}(```|~~~)/.exec(line)?.[1];
+const headingIn = (line: string) => /^ {0,3}(#{1,6})[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$/.exec(line);
+
+// `plain`: lines that look like headings or fences and are text of this note, for being in its front matter or too
+// long to be a heading.
+function outline(source: string): {title?: string; titleLine?: number; root: Section; plain: Set<string>} {
   const lines = source.split('\n').map((text, index) => ({text, number: index + 1}));
   const root: Section = {level: 0, title: '', own: [], children: []};
   let title: string | undefined, titleLine: number | undefined, start = 0;
+  const plain = new Set<string>();
   // Front matter: its title names the note, the rest of it is kept as ordinary text.
   if (lines[0]?.text.trim() === '---') {
     const end = lines.findIndex((line, index) => index > 0 && /^(---|\.\.\.)\s*$/.test(line.text));
@@ -80,7 +87,10 @@ function outline(source: string): {title?: string; titleLine?: number; root: Sec
       for (const line of lines.slice(1, end)) {
         const match = title === undefined ? /^title\s*:\s*(.+?)\s*$/i.exec(line.text) : null;
         if (match) { title = match[1].replace(/^(["'])(.*)\1$/, '$2'); titleLine = line.number; }
-        else root.own.push(line);
+        else {
+          root.own.push(line);
+          if (fenceIn(line.text) || headingIn(line.text)) plain.add(line.text.trimEnd());
+        }
       }
       start = end + 1;
     }
@@ -88,16 +98,17 @@ function outline(source: string): {title?: string; titleLine?: number; root: Sec
   const open = [root];
   let fence: string | undefined;
   for (const line of lines.slice(start)) {
-    const mark = /^ {0,3}(```|~~~)/.exec(line.text)?.[1];
+    const mark = fenceIn(line.text);
     if (mark) fence = fence === undefined ? mark : fence === mark ? undefined : fence;
-    const heading = fence === undefined ? /^ {0,3}(#{1,6})[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$/.exec(line.text) : null;
+    const heading = fence === undefined ? headingIn(line.text) : null;
+    if (heading && heading[2].length > MAX_HEADING) plain.add(line.text.trimEnd());
     if (!heading || !heading[2] || heading[2].length > MAX_HEADING) { open.at(-1)!.own.push(line); continue; }
     const section: Section = {level: heading[1].length, title: heading[2], heading: line, own: [], children: []};
     while (open.at(-1)!.level >= section.level) open.pop();
     open.at(-1)!.children.push(section);
     open.push(section);
   }
-  return {title, titleLine, root};
+  return {title, titleLine, root, plain};
 }
 
 const allLines = (section: Section): Line[] =>
@@ -131,30 +142,53 @@ function pieces(text: string): string[] {
 
 // What a chunk says, in the order it says it: a run of words for each heading, with the path of headings above it.
 // Where a note is cut depends on its spacing, this does not. A run `opens` unless it is a later part of a long
-// section, numbered `part`, and goes on from the part before. A heading with nothing under it says ''.
+// section. A part, number `part` out of `of` and with `size` bytes of text, is cut from a section's own text, so
+// nothing in it is a heading: the cut may fall inside a block of code.
 type Run = {path: string; words: string; opens: boolean};
-type Said = {part: number; runs: Run[]};
-function saidBy(text: string): Said {
+type Said = {part: number; of: number; size: number; runs: Run[]};
+type Label = {part: number; of: number};
+const PART = /, parte (\d+) de (\d+)$/;
+// `plain` are the lines that are text in the note that is compared, whatever they look like (see `outline`).
+function saidBy(text: string, plain: Set<string>, label?: Label): Said {
   const lines = text.split('\n');
-  const first = lines[0].startsWith('# ') ? lines.shift()!.slice(2) : '';
-  const part = Number(/, parte (\d+) de \d+$/.exec(first)?.[1] ?? 0);
-  const header = first.replace(/, parte \d+ de \d+$/, '').split(' › ').filter(Boolean);
+  const first = lines[0].startsWith('# ') && !plain.has(lines[0].trimEnd()) ? lines.shift()!.slice(2) : '';
+  const part = label?.part ?? 0;
+  const header = (label ? first.replace(PART, '') : first).split(' › ').filter(Boolean);
+  const size = bytes(lines.join('\n').replace(/^\n/, ''));
   const open: Array<{level: number; title: string}> = [];
   const path = () => normalise([...header, ...open.map(item => item.title)].join(' › '));
   const found: Array<{path: string; lines: string[]; opens: boolean}> = [{path: path(), lines: [], opens: part < 2}];
   let fence: string | undefined;
   for (const line of lines) {
-    const mark = /^ {0,3}(```|~~~)/.exec(line)?.[1];
-    if (mark) fence = fence === undefined ? mark : fence === mark ? undefined : fence;
-    const heading = fence === undefined ? /^ {0,3}(#{1,6})[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$/.exec(line) : null;
+    let heading: RegExpExecArray | null = null;
+    if (!label && !plain.has(line.trimEnd())) {
+      const mark = fenceIn(line);
+      if (mark) fence = fence === undefined ? mark : fence === mark ? undefined : fence;
+      if (fence === undefined) heading = headingIn(line);
+    }
     if (heading?.[2]) {
       while (open.length > 0 && open.at(-1)!.level >= heading[1].length) open.pop();
       open.push({level: heading[1].length, title: heading[2]});
       found.push({path: path(), lines: [], opens: true});
     } else if (line.trim()) found.at(-1)!.lines.push(line);
   }
-  return {part, runs: found.map(run => ({path: run.path, words: normalise(run.lines.join(' ')), opens: run.opens}))};
+  return {part, of: label?.of ?? 0, size,
+    runs: found.map(run => ({path: run.path, words: normalise(run.lines.join(' ')), opens: run.opens}))};
 }
+
+// A record does not say whether ", parte N de M" at the end of its header was put there by the import that cut it
+// or written by the person in a title. It is read both ways; as a part, it only counts with all the others
+// (`wholeSplits`).
+function readings(text: string, plain: Set<string>): Said[] {
+  const title = saidBy(text, plain);
+  const found = text.startsWith('# ') ? PART.exec(text.split('\n', 1)[0]) : null;
+  const part = Number(found?.[1]), of = Number(found?.[2]);
+  return found && part >= 1 && part <= of && of > 1 ? [title, saidBy(text, plain, {part, of})] : [title];
+}
+
+// Parts are what an import cuts a long text into: all of them, and no two in a row that would have fitted in one.
+const wholeSplits = (splits: Said[][]) => splits.every(parts => parts.length === parts[0].of &&
+  parts.every((said, i) => said.part === i + 1 && (i === 0 || parts[i - 1].size + said.size + 2 > CHUNK_BYTES)));
 
 // The runs of chunks one after another, with where the words of each chunk are. A heading with no words of its own
 // and subsections right after it is left out: a note cut at its sections says it only in their paths.
@@ -177,10 +211,11 @@ function flow<I extends {said: Said}>(items: I[]) {
 
 // The `items` and `records` that say the same between them, however each side was cut. They are grouped by the
 // paths they share, and what the items of a group say, in their order, has to be made up of whole records, one after
-// another and each used once. So each record is there as it was, the parts of a section keep their order, and
-// nothing changes heading. Between records that are not parts of one section there is no order to keep: the memory
-// holds none. Records are tried in the order given. `of` gives the records that say an item's words.
-function sameSaid<I extends {said: Said}, R extends {said: Said}>(items: I[], records: R[]) {
+// another and each used once. So each record is there as it was, the parts of a section are all there in their
+// order, and nothing changes heading. Between records that are not parts of one section there is no order to keep: the memory
+// holds none. Records are tried in the order given; two readings of one `record` are not used both. `of` gives the
+// records that say an item's words.
+function sameSaid<I extends {said: Said}, R extends {said: Said; record: unknown}>(items: I[], records: R[]) {
   const target = flow(items);
   const said = records.map(record => ({record, runs: flow([record])}));
   const within = said.filter(({runs}) => runs.length > 0 && runs.every(({path, words}) =>
@@ -202,7 +237,8 @@ function sameSaid<I extends {said: Said}, R extends {said: Said}>(items: I[], re
   for (const record of within) group(record.runs[0].path).records.push(record);
   return [...groups.values()].flatMap(({items, records, runs}) => {
     const used = new Map<R, Spans>();
-    const parts = new Map<number, number>(); // the last part used in each run
+    const taken = new Set<unknown>();
+    const splits = new Map<number, Said[]>(); // the parts used in each run, in the order used
     // Where a record ends if it is there from `at`, a place in the run `from`.
     const fits = (record: typeof within[number], from: number, at: number): Spans | undefined => {
       const spans: Spans = [];
@@ -221,7 +257,8 @@ function sameSaid<I extends {said: Said}, R extends {said: Said}>(items: I[], re
       let best: {record: R; spans: Spans; part: number; size: number} | undefined;
       for (const candidate of records) {
         const {record} = candidate, {part} = record.said;
-        if (used.has(record) || (part > 0 && part <= (parts.get(from) ?? 0))) continue;
+        const before = splits.get(from)?.at(-1);
+        if (taken.has(record.record) || (part > 0 && before && (part <= before.part || record.said.of !== before.of))) continue;
         const spans = fits(candidate, from, at);
         if (!spans) continue;
         const size = candidate.runs.reduce((sum, run) => sum + run.words.length, 0);
@@ -230,11 +267,12 @@ function sameSaid<I extends {said: Said}, R extends {said: Said}>(items: I[], re
       }
       if (!best) return [];
       used.set(best.record, best.spans);
+      taken.add(best.record.record);
       const [run, , end] = best.spans.at(-1)!;
-      if (best.part > 0) parts.set(run, best.part);
+      if (best.part > 0) splits.set(run, [...splits.get(run) ?? [], best.record.said]);
       [from, at] = end === runs[run].words.length ? [run + 1, 0] : [run, end + 1];
     }
-    if (used.size === 0) return [];
+    if (used.size === 0 || !wholeSplits([...splits.values()])) return [];
     const of = (item: I) => [...used].filter(([, spans]) => spans.some(([run, start, end]) => runs[run].of.some(own =>
       own.item === item && (own.from === own.to || (start < own.to && own.from < end))))).map(([record]) => record);
     return [{items, records: [...used.keys()], of}];
@@ -243,11 +281,11 @@ function sameSaid<I extends {said: Said}, R extends {said: Said}>(items: I[], re
 
 // `text` is what is stored. `before` is what the first version stored for the same chunk of a note in `file`:
 // it closed the header with the file name, which also stood in for a missing title.
-export type Chunk = {text: string; body: string; before: (file: string) => string};
+export type Chunk = {text: string; body: string; label?: {part: number; of: number}; before: (file: string) => string};
 const stem = (file: string) => basename(file).replace(/\.(md|markdown)$/i, '');
 
-export function chunkNote(source: string, file: string): {chunks: Chunk[]; secrets: Secret[]} {
-  const {title: named, titleLine, root} = outline(source);
+export function chunkNote(source: string, file: string): {chunks: Chunk[]; secrets: Secret[]; plain: Set<string>} {
+  const {title: named, titleLine, root, plain} = outline(source);
   const first = root.children.find(child => child.level === 1);
   const own = named ?? first?.title;
   const chunks: Chunk[] = [];
@@ -258,7 +296,7 @@ export function chunkNote(source: string, file: string): {chunks: Chunk[]; secre
   });
   // A title that holds a secret would go into every chunk. A file name stands for a missing title.
   const titleSecret = secretIn(own ?? stem(file));
-  if (titleSecret) return {chunks, secrets: [{line: titleLine ?? first?.heading?.number ?? 1, kind: titleSecret}]};
+  if (titleSecret) return {chunks, secrets: [{line: titleLine ?? first?.heading?.number ?? 1, kind: titleSecret}], plain};
   // `path` holds the headings above the chunk, the title of the note not yet taken out.
   const emit = (path: string[], body: string) => {
     const parts = bytes(body) <= CHUNK_BYTES ? [body] : pieces(body);
@@ -269,7 +307,7 @@ export function chunkNote(source: string, file: string): {chunks: Chunk[]; secre
       const titles = [...(own === undefined ? [] : [own]), ...path.filter(entry => entry !== own)];
       const text = under(titles.length > 0 || label ? header(titles, '') : '');
       if (!text) return;
-      chunks.push({text, body: part, before: old => {
+      chunks.push({text, body: part, ...(parts.length > 1 && {label: {part: index + 1, of: parts.length}}), before: old => {
         const title = own ?? stem(old);
         return under(header([title, ...path.filter(entry => entry !== title)], ` (${shown(old)})`));
       }});
@@ -295,7 +333,7 @@ export function chunkNote(source: string, file: string): {chunks: Chunk[]; secre
     for (const child of section.children) visit(child, inside);
   };
   visit(root, []);
-  return {chunks, secrets};
+  return {chunks, secrets, plain};
 }
 
 // --- The folder. Links are not followed; hidden and binary files stay out. ---
@@ -533,7 +571,8 @@ function makePlan(folder: string, name: string, scope: Scope, database: string, 
       cut.push(done);
       if (done.chunks.length === 0 && done.secrets.length === 0) skipped.push({file: note.file, why: 'empty'});
       plan.secrets.push(...done.secrets.map(secret => ({...secret, file: note.file})));
-      chunks.push(...done.chunks.map(chunk => ({note: done, source_ref, chunk, said: saidBy(chunk.text)})));
+      chunks.push(...done.chunks.map(chunk =>
+        ({note: done, source_ref, chunk, said: saidBy(chunk.text, done.plain, chunk.label)})));
     }
     plan.processed = cut.length;
     plan.unchanged = same.length;
@@ -586,8 +625,11 @@ function makePlan(folder: string, name: string, scope: Scope, database: string, 
       free.set(key, [...(free.get(key) ?? []), record]);
     }
     const texts = new Set(before.map(record => normalise(record.text)));
-    const saying = before.map(record => ({record, said: saidBy(record.text)}));
-    const recut = (note: Cut, records: typeof saying) => {
+    const readAs = (plain: Set<string>) =>
+      before.flatMap(record => readings(record.text, plain).map(said => ({record, said})));
+    const usual = readAs(new Set());
+    const saying = (note: Cut) => note.plain.size > 0 ? readAs(note.plain) : usual;
+    const recut = (note: Cut, records: typeof usual) => {
       const mine = chunks.filter(item => item.note === note);
       for (const group of sameSaid(mine, records)) {
         // What is written as it was is left to the passes that compare texts.
@@ -614,23 +656,23 @@ function makePlan(folder: string, name: string, scope: Scope, database: string, 
         plan.rewritten.push(note.file);
       }
     };
-    for (const note of cut) recut(note, saying.filter(({record}) => filesOf(record).includes(note.file)));
+    for (const note of cut) recut(note, saying(note).filter(({record}) => filesOf(record).includes(note.file)));
     for (const item of chunks.filter(item => !item.done)) {
       const list = free.get(normalise(item.chunk.text));
       const at = list?.findIndex(record => record.source_ref === item.source_ref) ?? -1;
       if (at >= 0) { stays(list!.splice(at, 1)[0], item.chunk, item.note.file); item.done = true; }
     }
     for (const note of cut) {
-      if (chunks.some(item => item.note === note && !item.done)) recut(note, saying);
+      if (chunks.some(item => item.note === note && !item.done)) recut(note, saying(note));
     }
     // Two files that say the same, neither of them known: what one adds stands for the other.
     const earlierNew: Item[] = [];
     for (const note of cut) {
       const mine = chunks.filter(item => item.note === note && !item.done && !texts.has(normalise(item.chunk.text)));
-      for (const group of sameSaid(mine, earlierNew)) {
-        const written = new Set(group.records.map(item => normalise(item.chunk.text)));
+      for (const group of sameSaid(mine, earlierNew.map(item => ({record: item, said: item.said})))) {
+        const written = new Set(group.records.map(({record}) => normalise(record.chunk.text)));
         if (group.items.every(item => written.has(normalise(item.chunk.text)))) continue;
-        for (const item of group.items) item.twin = group.of(item);
+        for (const item of group.items) item.twin = group.of(item).map(({record}) => record);
       }
       earlierNew.push(...mine.filter(item => !item.twin));
     }
