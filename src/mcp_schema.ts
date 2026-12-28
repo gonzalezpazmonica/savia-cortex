@@ -32,9 +32,9 @@ export type ErrorForm = 'jsonrpc' | 'tool-result' | 'protocol';
 export type ErrorRow = {code: string, form: ErrorForm, effect: string};
 
 /**
- * The closed set of codes the server emits. `jsonrpc`: a JSON-RPC error, code -32602, with `error.data = {code}`.
+ * The closed set of codes the server emits. `jsonrpc`: a JSON-RPC error, code -32602, with `error.data = {code, action}`; INVALID_INPUT adds `field` and `rule`.
  * `protocol`: a JSON-RPC error whose code is the standard one (-32601) and whose body is the fixed text "Method not found".
- * `tool-result`: a tool result with `isError: true`, one text item holding the code, and no `structuredContent`.
+ * `tool-result`: a tool result with `isError: true` and two text items: the code, then what to do about it. No `structuredContent`, except `{error}` from the proposal tools.
  * No body carries payload text, paths, other namespaces or storage detail.
  */
 export const ERROR_TABLE: readonly ErrorRow[] = [
@@ -101,6 +101,7 @@ const ADVICE: Record<string, [Action, string]> = {
   WORK_CAP_EXCEEDED: ['change', 'too many notes match. Use fewer or rarer words.'],
   CONFLICT: ['change', 'this idempotency_key was used with other content. Send another one, or none.'],
   LIMIT_EXCEEDED: ['repair', 'no more proposals fit. The person must decide some of the pending ones in the terminal.'],
+  ATTEMPTS_EXCEEDED: ['change', 'this same call has been proposed too many times. Propose it again only with a new idempotency_key.'],
   STALE_VERSION: ['change', 'the record has changed. Read it with cortex_get and use its version.'],
 };
 const BUSY: [Action, string] = ['retry', 'another program is using the database. Try again in a few seconds.'];
@@ -122,7 +123,8 @@ function unavailable(error: unknown): [Action, string] {
 
 /** The text that says what to do about a tool result error. `error` is only read to tell the causes apart. */
 export function advice(code: string, error?: unknown): {type: 'text', text: string} {
-  const [action, what] = ADVICE[code] ?? unavailable(error);
+  const kind = (error as {detail?: unknown} | undefined)?.detail === 'ATTEMPTS' ? 'ATTEMPTS_EXCEEDED' : code;
+  const [action, what] = ADVICE[kind] ?? unavailable(error);
   return {type: 'text', text: `${action}: ${what}`};
 }
 
