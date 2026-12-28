@@ -9,11 +9,11 @@ import { createHash } from 'node:crypto';
 import { closeSync, constants, fstatSync, openSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { createInterface } from 'node:readline/promises';
-import { DatabaseSync } from 'node:sqlite';
 import { warnBackup } from './backup_warning.ts';
 import { MAX_BATCH_ITEMS, parseBatch, runBatch } from './batch.ts';
 import { isExpired, loadIdentity } from './identity.ts';
 import { normalise } from './marks.ts';
+import { MAX_PAGE_ROWS, ReadError } from './read_batch.ts';
 import { CortexError, MAX_BUNDLE_BYTES, Store } from './store.ts';
 
 const USAGE = 'Usage: cortex import <folder> <scope.json> <database> [--confirm <hash>] [--keep-missing] ' +
@@ -264,33 +264,46 @@ type Plan = {
 
 type Scope = Parameters<Store['inBatch']>[0];
 
+// The current notes under `prefix`, oldest first, in pages of the batch read. A page too large for one reply is
+// asked again with half the notes.
+function current(store: Store, scope: Scope, prefix: string) {
+  const reader = store.reader(scope);
+  const notes: Array<{id: string; source_ref: string; text: string}> = [];
+  let cursor: string | undefined, limit = MAX_PAGE_ROWS;
+  for (;;) {
+    let page;
+    try {
+      page = reader.batch({schema_version: 1, steps: [{op: 'list', limit, text: true, ...(cursor && {cursor})}]}).steps[0] as
+        {records: Array<{record_id: string; source_ref: string; text: string}>; next_cursor: string | null};
+    } catch (error) {
+      if (!(error instanceof ReadError) || error.context.limit !== 'output_bytes' || limit === 1) throw error;
+      limit = Math.ceil(limit / 2);
+      continue;
+    }
+    for (const {record_id, source_ref, text} of page.records) {
+      if (source_ref.startsWith(prefix)) notes.push({id: record_id, source_ref, text});
+    }
+    if (page.next_cursor === null) return notes;
+    cursor = page.next_cursor;
+  }
+}
+
 // The records imported under this name: the visible ones, the files of those withdrawn, which of them the person
 // withdrew (and not an import, known by the exact key of its receipt) and which an import replaced only to take the old
-// header out. Read from the tables; `get` hides what the store hides.
-function imported(store: Store, scope: Scope, database: string, prefix: string) {
-  const db = new DatabaseSync(database, {readOnly: true});
-  let rows, retired;
-  try {
-    rows = db.prepare(`SELECT id, source_ref FROM records WHERE namespace=?
-      AND substr(source_ref,1,length(?))=? ORDER BY rowid`).all(scope.namespace, prefix, prefix);
-    // Of every name: a text migrated under one name is asked about under another.
-    retired = db.prepare(`SELECT json_extract(response,'$.record_id') AS id, request_key FROM receipts
-      WHERE namespace=? AND operation='revoke' AND request_key GLOB 'import*'`).all(scope.namespace);
-  } finally {
-    db.close();
-  }
-  const live: Array<{id: string; source_ref: string; text: string}> = [];
-  const withdrawn = new Set<string>();
-  const own = retired.map(row => ({id: String(row.id), prefix: importKey(String(row.request_key), String(row.id))}));
+// header out. Read through the public reads of the store, which leave out what it hides.
+function imported(store: Store, scope: Scope, prefix: string) {
+  const live = current(store, scope, prefix);
+  // The retirements of every name: a text migrated under one name is asked about under another.
+  const {records, retirements} = store.reader(scope).retired({source_prefix: prefix, key_prefix: 'import'});
+  const own = retirements.map(row => ({id: row.record_id, prefix: importKey(row.request_key, row.record_id)}));
   const byImport = new Set(own.filter(row => row.prefix).map(row => row.id));
   const migrated = new Set(own.filter(row => row.prefix === HEADER_KEY).map(row => row.id));
+  const withdrawn = new Set<string>();
   const byPerson = new Map<string, string>();
-  for (const row of rows) {
-    const id = String(row.id), file = String(row.source_ref).slice(prefix.length);
-    const {text} = store.execute(scope, 'get', {record_id: id}) as {text: string | null};
-    if (text !== null) { live.push({id, source_ref: String(row.source_ref), text}); continue; }
+  for (const {record_id, source_ref} of records) {
+    const file = source_ref.slice(prefix.length);
     withdrawn.add(file);
-    if (!byImport.has(id)) byPerson.set(id, file);
+    if (!byImport.has(record_id)) byPerson.set(record_id, file);
   }
   return {live, withdrawn, byPerson, migrated};
 }
@@ -302,7 +315,7 @@ function makePlan(folder: string, name: string, scope: Scope, database: string, 
   // Nothing is created before the yes, so a database that is not there stays that way.
   const store = statSync(database, {throwIfNoEntry: false})?.size ? new Store(database, true) : undefined;
   try {
-    const {live: before, withdrawn, byPerson, migrated} = store ? imported(store, scope, database, prefix) :
+    const {live: before, withdrawn, byPerson, migrated} = store ? imported(store, scope, prefix) :
       {live: [], withdrawn: new Set<string>(), byPerson: new Map<string, string>(), migrated: new Set<string>()};
     const known = new Set(before.map(record => record.source_ref));
     const plan: Plan = {adds: [], retires: [], fresh: [], changed: [], same: [], gone: [], split: [], withdrawn: [],
