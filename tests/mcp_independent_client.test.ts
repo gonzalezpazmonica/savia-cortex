@@ -212,13 +212,16 @@ test('an MCP stdio client written without the SDK completes initialize, discover
   assert.equal(truncated, false);
   assert.deepEqual(hits.map(hit => hit.record_id), [kept.record_id],
     `expected only the active alpha record; foreign=${foreign.record_id} revoked=${revoked.record_id}`);
+  const firstLine = `${PHRASE} kept in alpha`;
   for (const hit of hits) {
     assert.deepEqual(Object.keys(hit).sort(), ['kind', 'observed_at', 'project', 'record_id', 'source_ref', 'untrusted_first_line', 'version']);
     assert.equal(hit.source_ref, 'fixture:alpha-kept');
     assert.equal(hit.version, 1);
+    assert.equal(hit.untrusted_first_line, firstLine);
   }
-  const wire = JSON.stringify(search.result);
-  for (const leaked of [PHRASE, 'kept in', 'beta', foreign.record_id as string, revoked.record_id as string]) {
+  // The first line of the note that was found travels; apart from it, no text of any note does.
+  const wire = JSON.stringify(search.result).replaceAll(firstLine, '');
+  for (const leaked of [PHRASE, 'kept in', 'revoked in', 'beta', foreign.record_id as string, revoked.record_id as string]) {
     assert.equal(wire.includes(leaked), false, `search reply leaks ${leaked}: ${wire}`);
   }
 
