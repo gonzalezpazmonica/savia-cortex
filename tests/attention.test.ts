@@ -43,7 +43,7 @@ function replace(store: Store, key: string, id: string, text: string, extra: Jso
 }
 function conclude(store: Store, key: string, threshold: number, sources: string[]): string {
   return (store.execute(scope, 'claim_add', {statement: `invented conclusion ${key}`, threshold, idempotency_key: key,
-    support: sources.map((record_id, i) => ({record_id, group_id: `g${i}`}))}) as {claim_id: string}).claim_id;
+    support: sources.map((record_id, i) => ({record_id, group: `g${i}`}))}) as {claim_id: string}).claim_id;
 }
 // A claim with one source that holds it.
 function claim(store: Store, key: string, extra: Json = {}) {
@@ -274,4 +274,53 @@ test('C7: no output invites to act or brings a command, and the command says it 
   const deferred = cli(w, ['agenda', 'defer', w.scope, w.db], {agenda_id: id, until: '2040-01-01T00:00:00Z', idempotency_key: 'k'});
   assert.equal(deferred.status, 0, deferred.stderr);
   assert.match(deferred.stdout, /^Aplazada: /);
+});
+
+test('C5: deferring an intention also puts off the claim that it reports, and only that one', t => {
+  const {store} = clocked(workspace(t));
+  const lost = claim(store, 'c');
+  const twin = conclude(store, 'twin', 1, [lost.source]);
+  const id = add(store, 'a', [{on: 'claim_state', claim_id: lost.id, state: 'abstain'}]);
+  revoke(store, 'gone', lost.source);
+  assert.deepEqual(kinds(due(store)), [['due', id], ['claim', twin]]);
+  run(store, 'defer', {agenda_id: id, until: at(NOW + 5 * DAY), idempotency_key: 'd1'});
+  // The other claim lost the same source and no intention speaks of it.
+  for (const reply of [due(store), attention(store)]) {
+    assert.deepEqual(kinds(reply), [['claim', twin]]);
+    assert.equal(reply.deferred, 1);
+  }
+  run(store, 'abandon', {agenda_id: id, reason_code: 'no_longer_needed', idempotency_key: 'a1'});
+  assert.deepEqual(due(store).items.map((item: Json) => item.claim_id).sort(), [lost.id, twin].sort());
+});
+
+test('C5: a deferred intention asks again when its claim loses more, also seen from its project', t => {
+  const {store} = clocked(workspace(t));
+  const sources = [1, 2, 3].map(i => saved(store, `s${i}`, `invented evidence ${i}`, {project: 'beta'}));
+  const c = conclude(store, 'c', 3, sources);
+  revoke(store, 'r1', sources[0]);
+  const id = add(store, 'a', [{on: 'claim_state', claim_id: c, state: 'stale'}], {project: 'alpha'});
+  run(store, 'defer', {agenda_id: id, until: at(NOW + 80 * DAY), idempotency_key: 'd1'});
+  assert.deepEqual([due(store).total, due(store, {project: 'alpha'}).total], [0, 0]);
+  revoke(store, 'r2', sources[1]);
+  // Still stale: it is the intention that says it, once.
+  assert.deepEqual(kinds(due(store)), [['due', id]]);
+  assert.deepEqual(kinds(due(store, {project: 'alpha'})), [['due', id]]);
+  run(store, 'defer', {agenda_id: id, until: at(NOW + 80 * DAY), idempotency_key: 'd2'});
+  assert.equal(due(store).total, 0);
+  revoke(store, 'r3', sources[2]);
+  assert.deepEqual(kinds(due(store)), [['claim', c]]);
+});
+
+test('C5: a claim stays put off when the intention that reported it expires and is deferred again', t => {
+  const {store, time} = clocked(workspace(t));
+  const lost = claim(store, 'c');
+  const id = add(store, 'a', [{on: 'claim_state', claim_id: lost.id, state: 'abstain'}], {expires_at: at(NOW + 10 * DAY)});
+  revoke(store, 'gone', lost.source);
+  run(store, 'defer', {agenda_id: id, until: at(NOW + 80 * DAY), idempotency_key: 'd1'});
+  time.now = NOW + 11 * DAY;
+  assert.deepEqual(kinds(due(store)), [['expired', id]]);
+  run(store, 'defer', {agenda_id: id, until: at(NOW + 80 * DAY), idempotency_key: 'd2'});
+  assert.equal(due(store).total, 0);
+  time.now = NOW + 80 * DAY;
+  assert.deepEqual(kinds(due(store)), [['expired', id], ['claim', lost.id]]);
 });
