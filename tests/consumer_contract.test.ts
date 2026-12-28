@@ -374,6 +374,7 @@ promise('P22', 'the withdrawal ledger is the file <database>.withdrawn', t => {
   const c = consumer(t);
   const [gone] = save(c, note('gone', 'alpha gone'));
   retire(c, gone);
+  assert.ok(existsSync(c.database + '.withdrawn'), 'no ledger beside the database');
   assert.ok(readFileSync(c.database + '.withdrawn', 'utf8').includes(gone));
 });
 
