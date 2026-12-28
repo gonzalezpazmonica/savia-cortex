@@ -51,6 +51,8 @@ async function main() {
   if (args[0] === 'proposals') return runProposals(args.slice(1));
   // SC-012: the phone page takes no scope file or database, and only this command loads it.
   if (args[0] === 'phone') return (await import('./phone.ts')).phoneCommand(args.slice(1));
+  // SC-018: what may leave for a language model, shown to the person. It sends nothing.
+  if (args[0] === 'salida') return (await import('./egress_cli.ts')).salidaCommand(args.slice(1));
   const [operation, configPath, databasePath, ...flags] = args;
   // SC-010 annex A2: `read`, the pair of `batch`, with a usage line of its own.
   const command = operation === 'read' ? 'read' : operations.find(value => value === operation);

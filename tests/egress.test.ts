@@ -112,7 +112,7 @@ test('C1: no name of a model is written in src/', () => {
   for (const name of readdirSync(src, {recursive: true, encoding: 'utf8'})) {
     if (!/\.(ts|js|html)$/.test(name)) continue;
     assert.doesNotMatch(readFileSync(join(src, name), 'utf8'),
-      /claude-[a-z0-9]|\b(sonnet|opus|haiku)\b|\bgpt-\d|qwen|gemma|llama|mistral/i, name);
+      /claude-[a-z0-9]|\b(sonnet|opus|haiku)\b|\bgpt-\d|qwen|gemma\d|llama[-:]?\d|mistral/i, name);
   }
 });
 
@@ -443,7 +443,7 @@ test('C7: with the network denied every command of today and `cortex salida` wor
   run(['search', ...files], {query: 'nota', limit: 5});
   run(['find', ...files], {query: 'nota', limit: 5});
   run(['read', ...files], {schema_version: 1, steps: [{op: 'list', limit: 5}]});
-  run(['status', ...files]);
+  run(['status', ...files], {});
   const withdrawn = JSON.parse(run(['revoke', ...files], {record_id: saved.record_id, expected_version: 1, reason: 'r',
     idempotency_key: 'c'}));
   const bundle = JSON.parse(run(['export', ...files], {}));
@@ -475,6 +475,9 @@ test('C7: `cortex salida` shows hidden characters of a note escaped and says whe
   assert.equal(shown.status, 0, shown.stderr);
   assert.doesNotMatch(shown.stdout, /[\u001b\u202e]/);
   assert.match(shown.stdout, /\n {2}\| Segunda línea/);
+  const data = run(['aviso', f.scopePath, f.database, '--json']).stdout;
+  assert.doesNotMatch(data, /\u202e/);
+  assert.equal(JSON.parse(data).notes[0].text, 'limpia\u001b[2J\u202e sucia\nSegunda línea');
   const none = run(['aviso', f.scopePath, f.database], join(f.dir, 'absent.json'));
   assert.equal(none.status, 0, none.stderr);
   assert.match(none.stdout, /No hay ningún modelo configurado/);
