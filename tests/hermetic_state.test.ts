@@ -20,7 +20,8 @@ test('every script that runs node --test keeps the mirror in a temporary directo
   for (const name of readdirSync(dir)) {
     const text = readFileSync(join(dir, name), 'utf8');
     if (!/--test\b/.test(text)) continue;
-    if (!/--import[ =]\S*tests\/support\/state_dir\.ts/.test(text) && !/CORTEX_STATE_DIR=/.test(text)) offenders.push(name);
+    // Only the preload gives the run a home of its own: fixing CORTEX_STATE_DIR leaves the real one.
+    if (!/--import[ =]\S*tests\/support\/state_dir\.ts/.test(text)) offenders.push(name);
   }
   assert.deepEqual(offenders, []);
 });

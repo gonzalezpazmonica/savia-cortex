@@ -7,7 +7,7 @@ import { Store } from '../src/store.ts';
 import type { Arm } from './memory_value_score.ts';
 import { liveNotes, type TaskSet } from './memory_value_tasks.ts';
 
-export type ServerSpec = {command: string; args: string[]; tools: string[]} | null;
+export type ServerSpec = {command: string; args: string[]; tools: string[]; env?: Record<string, string>} | null;
 export const SERVER_NAME = 'memoria';
 
 const here = (path: string) => fileURLToPath(new URL(path, import.meta.url));
@@ -25,8 +25,9 @@ export function buildArms(set: TaskSet, dir: string): Record<Arm, ServerSpec> {
   writeFileSync(notesPath, JSON.stringify(liveNotes(set)), {flag: 'wx'});
 
   // The withdrawal mirror goes beside the experiment, never to the state directory of the user.
+  const state = join(dir, 'state');
   const before = process.env.CORTEX_STATE_DIR;
-  process.env.CORTEX_STATE_DIR = join(dir, 'state');
+  process.env.CORTEX_STATE_DIR = state;
   try {
     const store = new Store(database);
     try {
@@ -52,6 +53,6 @@ export function buildArms(set: TaskSet, dir: string): Record<Arm, ServerSpec> {
     sin_memoria: null,
     busqueda_exacta: {command: process.execPath, args: node(here('./memory_value_exact_search_mcp.ts'), notesPath), tools: ['notes_search']},
     cortex: {command: process.execPath, args: node(here('../src/mcp.ts'), scopePath, database),
-      tools: ['cortex_status', 'cortex_search', 'cortex_get']},
+      tools: ['cortex_status', 'cortex_search', 'cortex_get'], env: {CORTEX_STATE_DIR: state}},
   };
 }

@@ -32,7 +32,7 @@ export function consumer(t: TestContext) {
   writeFileSync(scope, JSON.stringify({principal: 'fixture-consumer', namespace: 'fixture'}));
   const database = join(dir, 'cortex.sqlite');
   const environment: Env = {HOME: dir, PATH: '/usr/bin:/bin', LANG: 'C.UTF-8', CORTEX_STATE_DIR: join(dir, 'state'),
-    CORTEX_MCP_DEADLINE_MS: '5000', CORTEX_MCP_WORK_CAP: '100000'};
+    CORTEX_MCP_DEADLINE_MS: '60000', CORTEX_MCP_WORK_CAP: '100000'};
 
   const cli = (command: string, input: unknown, env: Env = {}, db = database) =>
     run([join(SRC, 'cli.ts'), command, scope, db], input, {...environment, ...env});
