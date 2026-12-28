@@ -8,6 +8,7 @@ import {
 } from '@modelcontextprotocol/sdk/types.js';
 import { hiddenRow } from './claims.ts';
 import { isExpired, loadIdentity } from './identity.ts';
+import { requireDefault } from './location.ts';
 import { readBudget } from './mcp_budget.ts';
 import { historyData, withNotes } from './mcp_notes.ts';
 import { openProposals, PROPOSAL_MAX_BUFFER } from './mcp_propose.ts';
@@ -119,12 +120,19 @@ async function main() {
   process.umask(0o077);
   // --form, last, asks the person in the client for each proposal (SC-008 A2). Off unless given.
   const argv = process.argv.slice(2);
+  // SC-006 annex A7: --default stands for the two paths, and --proposals after it for the queue of that memory.
+  if (argv[0] === '--default') {
+    const found = requireDefault();
+    const queue = argv[1] === '--proposals' ? [found.proposals.path] : [];
+    argv.splice(0, 1, found.identity.path, found.database.path);
+    argv.splice(3, 0, ...queue);
+  }
   const form = argv.length === 5 && argv[4] === '--form';
   if (form) argv.pop();
   const [scopePath, databasePath, flag, proposalsPath] = argv;
   // The proposal tools exist only when the launch names a proposal store (docs/contracts/mcp-v0-proposals.md).
   const proposing = argv.length === 4 && flag === '--proposals' && !!proposalsPath;
-  if (!(argv.length === 2 && process.argv.length === 4 || proposing) || !scopePath || !databasePath) {
+  if (!(argv.length === 2 || proposing) || !scopePath || !databasePath) {
     process.stderr.write('Usage: node --experimental-strip-types src/mcp.ts <scope.json> <database> [--proposals <proposal-store> [--form]]\n');
     process.exitCode = 2;
     return;

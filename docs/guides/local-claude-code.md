@@ -75,6 +75,27 @@ Output:
 
 You write the Claude Code settings yourself in step 6. There is also a script, `bash scripts/install_local.sh --home DIR --principal P --namespace N`, that creates the home, an empty database and an `mcp.json` in one go (it names the server `savia-cortex`). This guide does the steps by hand.
 
+### One memory for all your programs
+
+If more than one program is to use your memory, do not give each one its own folder: what one saves the others would not find. Cortex has a default place for it, `CORTEX_HOME` if set to an absolute path, else `savia-cortex` in the XDG data directory (normally `~/.local/share`). See the [location contract](../contracts/location-v1.md), a proposal not yet approved.
+
+```sh
+cd ~/savia-cortex
+bash scripts/install_local.sh --principal demo-operator --namespace demo
+npm run --silent cortex -- where
+```
+
+The first command creates it, or connects to the one already there; run it again with no names to connect. `where` says where each file is and whether it exists, and changes nothing. From then on `--default` takes the place of the two paths:
+
+```sh
+printf '%s\n' '{"query":"greenhouse","limit":10}' |
+  npm run --silent cortex -- search --default
+```
+
+For Claude Code, the server command of step 6 is then `node --experimental-strip-types "$HOME/savia-cortex/src/mcp.ts" --default`; add `--proposals` to let it propose, with no path. A program that should be told apart in the notes keeps its own scope file, with the same namespace and another principal, and names the database that `where` prints.
+
+**The default memory does not separate confidentiality levels:** every connected consumer can read all of it. Use it only for work data. What must not be mixed goes in another database with explicit paths, as in the rest of this guide.
+
 ## 4. Add a made-up observation
 
 The command-line tool reads one JSON object from standard input and prints one JSON object. The fields are:
@@ -441,6 +462,7 @@ The command-line tool prints errors as JSON on standard error, for example `{"er
 
 | You see | What it means | What to do |
 |---|---|---|
+| `{"error":"UNAVAILABLE","detail":"NO_DEFAULT_MEMORY: ..."}` | `--default` was given and there is no default memory. Nothing was created. | Create it with `install_local.sh` without `--home`, or pass the two paths. |
 | `Usage: cortex <observe\|search\|find\|revoke\|export\|restore\|batch\|status> <scope.json> <database>` | An argument is missing. | Pass the operation, the scope file and the database, in that order. |
 | `{"error":"INVALID_INPUT"}` | The JSON is broken, a field is missing or empty, the date is not in UTC with `Z`, or `limit` is outside 1 to 50. | Compare your input with the examples above. |
 | `{"error":"IDENTITY_EXPIRED"}` | `scope.json` has an `expires_at` that has already passed. Claude Code shows the same word as the tool result. | Set a later `expires_at` in UTC with `Z` (for example `"2027-01-31T00:00:00Z"`), or remove the field to have no expiry. |
