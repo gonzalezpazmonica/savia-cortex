@@ -8,7 +8,7 @@ import { stateDir } from '../../src/marks.ts';
 const out = process.argv[2];
 const report = `import {writeFileSync} from 'node:fs';
 import {stateDir} from ${JSON.stringify(new URL('../../src/marks.ts', import.meta.url).href)};
-writeFileSync(process.argv[1], JSON.stringify({state: stateDir(), deadline: process.env.CORTEX_MCP_DEADLINE_MS ?? null}));`;
+writeFileSync(process.argv[1], JSON.stringify({state: stateDir(), deadline: process.env.CORTEX_MCP_DEADLINE_MS ?? null, xdg: process.env.XDG_STATE_HOME ?? null}));`;
 const args = (name: string) =>
   ['--disable-warning=ExperimentalWarning', '--experimental-strip-types', '--input-type=module', '-e', report, `${out}.${name}`];
 

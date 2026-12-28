@@ -39,7 +39,7 @@ function node(args: string[], env: NodeJS.ProcessEnv) {
   assert.equal(run.status, 0, run.stdout + run.stderr);
 }
 
-type Child = {state: string; deadline: string | null};
+type Child = {state: string; deadline: string | null; xdg: string | null};
 function probe(t: TestContext, env: NodeJS.ProcessEnv) {
   const out = join(temporary(t, 'cortex-probe-'), 'probe.json');
   node([...PRELOAD, 'tests/support/isolation_probe.ts', out], env);
@@ -52,6 +52,16 @@ test('every child a test starts keeps its state where the test does, never in th
   assert.ok(!own.startsWith(home), own);
   for (const [how, child] of Object.entries(children)) assert.equal(child.state, own, how);
   assert.deepEqual(readdirSync(home), []);
+});
+
+// A test that drops CORTEX_STATE_DIR from a child leaves it XDG_STATE_HOME: not the caller's either.
+test('the state home of the caller does not reach the tests', t => {
+  const {home, env} = caller(t);
+  const {children} = probe(t, {...env, XDG_STATE_HOME: join(home, 'xdg')});
+  for (const how of ['sdkBare', 'sdkOwnEnv', 'inherited']) {
+    const {xdg} = children[how];
+    assert.ok(xdg !== null && !xdg.startsWith(home), `${how}: ${xdg}`);
+  }
 });
 
 test('a state directory chosen by the caller reaches the servers the SDK starts too', t => {
