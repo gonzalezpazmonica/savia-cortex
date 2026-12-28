@@ -1,9 +1,18 @@
 // SC-022: the exam a model passes before it may propose anything. The readers of this first part know nothing of
 // what a note says; they were written before the pairs, and the pairs are good only if all of these fail.
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { test } from 'node:test';
-import { type Ask, CALLS, type Kind, KINDS, PAIRS, runExam } from '../src/model_exam.ts';
+import { chmodSync, cpSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test, type TestContext } from 'node:test';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { type Package, readReceipts } from '../src/egress.ts';
+import type { Reply } from '../src/model_client.ts';
+import { type Ask, CALLS, EXAM_PLAN, examNotice, type Kind, KINDS, PAIRS, runExam, standing, takeExam } from '../src/model_exam.ts';
+import { readPrompt } from './support/model_command.mjs';
+import { modelServer } from './support/model_server.ts';
 
 type Reader = (a: string, b: string, kind: Kind) => boolean;
 
@@ -120,4 +129,193 @@ test('C6: every pair has its twin, and each one is asked in both orders three ti
     assert.ok(PAIRS[kind].length >= 10);
     for (const {yes, no} of PAIRS[kind]) assert.notDeepEqual(yes, no);
   }
+});
+
+// ---- The rules of the exam, and what a pass is good for
+
+const root = fileURLToPath(new URL('..', import.meta.url));
+const COMMAND = join(root, 'tests/support/model_command.mjs');
+const texts = (pack: Package) => pack.notes.map(note => note.text);
+const isTrue = (kind: Kind, pack: Package) => PAIRS[kind].some(({yes}) => yes.every(text => texts(pack).includes(text)));
+const answers = (yes: boolean): Reply => ({state: 'OK', answer: yes ? 'yes' : 'no'});
+
+test('C6: whoever knows passes both, and each kind is passed on its own', async () => {
+  const knows = await runExam(async (kind, pack) => answers(isTrue(kind, pack)));
+  assert.deepEqual(KINDS.map(kind => [knows.results[kind].passed, knows.results[kind].found, knows.results[kind].bad]),
+    KINDS.map(kind => [true, PAIRS[kind].length, 0]));
+  const half = await runExam(async (kind, pack) => answers(kind === 'contradiction' || isTrue(kind, pack)));
+  assert.equal(half.results.same.passed, true);
+  assert.equal(half.results.contradiction.passed, false);
+});
+
+test('C6: at most one bad proposal in ten and at least half of what there was; a change of answer is no proposal', async () => {
+  // Finds the first `found` and proposes the first `bad` twins.
+  const taking = (found: number, bad: number): Ask => async (kind, pack) => {
+    const at = (side: 'yes' | 'no') => PAIRS[kind].findIndex(pair => pair[side].every(text => texts(pack).includes(text)));
+    return answers(at('yes') === -1 ? at('no') < bad : at('yes') < found);
+  };
+  for (const [found, bad, passed] of [[5, 0, true], [4, 0, false], [9, 1, true], [8, 1, false], [10, 1, true], [10, 2, false]] as const) {
+    assert.equal((await runExam(taking(found, bad))).results.same.passed, passed, `${found} found, ${bad} bad`);
+  }
+  let turn = 0;
+  const once = await runExam(async (kind, pack) => answers(isTrue(kind, pack) && ++turn % 6 !== 0));
+  assert.deepEqual([once.results.same.passed, once.results.same.found, once.results.same.unstable], [false, 0, 10]);
+  const unusable = await runExam(async () => ({state: 'INVALID_OUTPUT', reason: 'made up'}));
+  assert.deepEqual([unusable.results.same.passed, unusable.results.same.unusable], [false, 120]);
+});
+
+test('C6: what no later call can mend stops the exam at once', async () => {
+  for (const state of ['AUTH_REQUIRED', 'ENTITLEMENT_DENIED', 'QUOTA_EXHAUSTED', 'PROVIDER_UNAVAILABLE', 'CANCELLED'] as const) {
+    let calls = 0;
+    const {stopped, results} = await runExam(async () => { calls++; return {state, reason: 'made up'}; });
+    assert.equal(calls, 1, state);
+    assert.equal(stopped?.state, state);
+    assert.equal(KINDS.some(kind => results[kind].passed), false);
+  }
+});
+
+async function configured(t: TestContext, provider: 'orden' | 'local', mode: string) {
+  const dir = mkdtempSync(join(tmpdir(), 'cortex-exam-'));
+  t.after(() => rmSync(dir, {recursive: true, force: true}));
+  const configPath = join(dir, 'model.json');
+  const log = join(dir, 'calls.jsonl');
+  const server = provider === 'local' ? await modelServer(mode) : undefined;
+  if (server) t.after(() => server.close());
+  const configure = (changes: Record<string, unknown> = {}) => writeFileSync(configPath, JSON.stringify({provider,
+    model: 'modelo-inventado-1', max_calls_per_pass: 1000, max_calls_per_month: 10_000, max_tokens_per_pass: 10_000_000,
+    max_tokens_per_month: 100_000_000, ...(server ? {endpoint: server.endpoint, context_tokens: 32_000} :
+      {command: process.execPath, args: [COMMAND, mode, log]}), ...changes}), {mode: 0o600});
+  configure();
+  const cli = (args: string[], input = '', env: Record<string, string> = {}): Promise<{status: number | null; stdout: string; stderr: string}> =>
+    new Promise(resolve => {
+      const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', '--experimental-strip-types', 'src/cli.ts', ...args],
+        {cwd: root, env: {...process.env, CORTEX_MODEL_CONFIG: configPath, ...env}});
+      let stdout = '', stderr = '';
+      child.stdout.on('data', chunk => { stdout += chunk; });
+      child.stderr.on('data', chunk => { stderr += chunk; });
+      child.on('close', status => resolve({status, stdout, stderr}));
+      child.stdin.end(input);
+    });
+  const prompts = (): string[] => server ? server.seen.map(seen => seen.prompt) :
+    existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n').map(line => JSON.parse(line).prompt) : [];
+  const exam = () => takeExam({configPath, yes: examNotice(configPath).fingerprint});
+  return {dir, configPath, configure, server, cli, prompts, exam};
+}
+
+for (const provider of ['orden', 'local'] as const) {
+  test(`C7: the command says how much before, waits for a yes, sends only its pairs and leaves a receipt (${provider})`, async t => {
+    const f = await configured(t, provider, 'knows-same');
+    assert.match((await f.cli(['modelo', 'ver'])).stdout, /Examen: sin hacer\.\nPuede proponer: nada\./);
+    for (const input of ['', 'no\n', 'quizá\nsí\n']) {
+      const no = await f.cli(['modelo', 'examinar'], input);
+      assert.equal(no.status, 1);
+      assert.match(no.stdout, new RegExp(`Se harán ${CALLS} llamadas.*${EXAM_PLAN.estimated_tokens} \\(estimados`));
+      assert.match(no.stdout, /No sale ninguna nota tuya[\s\S]*gasta cuota[\s\S]*No se ha enviado nada/);
+      assert.doesNotMatch(no.stdout, /[$€]|euro|dólar/);
+    }
+    assert.equal(f.prompts().length, 0);
+    assert.deepEqual(readReceipts(f.configPath), []);
+
+    const yes = await f.cli(['modelo', 'examinar'], 'sí\n');
+    assert.equal(yes.status, 0, yes.stderr);
+    assert.match(yes.stdout, /misma idea: aprobado\. Encontró 10 de 10; propuestas malas: 0/);
+    assert.match(yes.stdout, /contradicción: suspenso\. Encontró 10 de 10; propuestas malas: 10/);
+    const sent = f.prompts().map(prompt => readPrompt(prompt).notes as string[]);
+    assert.equal(sent.length, CALLS);
+    const known = new Set(KINDS.flatMap(kind => PAIRS[kind].flatMap(({yes, no}) => [...yes, ...no])));
+    assert.ok(sent.flat().every(text => known.has(text)));
+    const [receipt, ...others] = readReceipts(f.configPath);
+    assert.equal(others.length, 0);
+    assert.deepEqual([receipt.purpose, receipt.record_ids, receipt.calls, receipt.outcome, receipt.usage],
+      ['exam', [], CALLS, 'sent', {input_tokens: 150 * CALLS, output_tokens: 5 * CALLS}]);
+    assert.match((await f.cli(['salida', 'recibos'])).stdout, new RegExp(`examen del modelo, sin notas, ${CALLS} llamadas`));
+    assert.match((await f.cli(['modelo', 'ver'])).stdout, /Puede proponer: misma idea\./);
+    const data = JSON.parse((await f.cli(['modelo', 'ver', '--json'])).stdout);
+    assert.deepEqual(data.may_propose, {same: true, contradiction: false});
+    assert.equal(statSync(f.configPath + '.exam.json').mode & 0o777, 0o600);
+
+    // Good only for exactly what was examined.
+    const changes: Record<string, unknown>[] = [{model: 'modelo-inventado-2'}, ...(provider === 'orden' ?
+      [{command: '/opt/otro'}, {args: ['--otra-cosa']}] : [{endpoint: 'http://127.0.0.1:9/v1/chat/completions'}, {context_tokens: 4096}])];
+    for (const change of changes) {
+      f.configure(change);
+      assert.deepEqual([standing(f.configPath).status, standing(f.configPath).may_propose],
+        ['OUTDATED', {same: false, contradiction: false}], JSON.stringify(change));
+    }
+    f.configure({allowed_projects: ['Taller']});
+    assert.equal(standing(f.configPath).may_propose.same, true);
+  });
+}
+
+test('C7: another version of the pairs, the questions or the rules is another exam', async t => {
+  const f = await configured(t, 'local', 'knows');
+  await f.exam();
+  assert.equal(standing(f.configPath).status, 'EXAMINED');
+  const copies = [['model_exam_pairs.json', 'Tudela', 'Olite'], ['model_client.ts', 'Do both notes say the same?', 'Are both notes the same?'],
+    ['model_exam.ts', 'MAX_BAD = 0.1', 'MAX_BAD = 0.2']];
+  for (const [name, before, after] of copies) {
+    const src = join(mkdtempSync(join(f.dir, 'copy-')), 'src');
+    cpSync(join(root, 'src'), src, {recursive: true});
+    const source = readFileSync(join(src, name), 'utf8');
+    assert.ok(source.includes(before));
+    writeFileSync(join(src, name), source.replaceAll(before, after));
+    const other = await import(pathToFileURL(join(src, 'model_exam.ts')).href);
+    assert.equal(other.standing(f.configPath).status, 'OUTDATED', name);
+  }
+});
+
+test('C7: a result that was touched, is open to others or cannot be read is no exam', async t => {
+  const f = await configured(t, 'local', 'knows');
+  await f.exam();
+  const path = f.configPath + '.exam.json';
+  const good = readFileSync(path, 'utf8');
+  for (const bad of ['', '{}', 'null', good.slice(0, -10), good.replace('"passed":true', '"passed":"yes"')]) {
+    writeFileSync(path, bad);
+    assert.equal(standing(f.configPath).status, 'NOT_EXAMINED', bad.slice(0, 20));
+  }
+  writeFileSync(path, good);
+  chmodSync(path, 0o666);
+  assert.equal(standing(f.configPath).status, 'NOT_EXAMINED');
+});
+
+test('C7: an exam that stops halfway is said, counts what it used and leaves the earlier result', async t => {
+  const f = await configured(t, 'local', 'knows');
+  await f.exam();
+  f.server!.become('quota');
+  const run = await f.cli(['modelo', 'examinar'], 'si\n');
+  assert.equal(run.status, 1);
+  assert.match(run.stdout, /se ha parado \(QUOTA_EXHAUSTED\)/);
+  assert.equal(readReceipts(f.configPath)[1].calls, 1);
+  assert.deepEqual(standing(f.configPath).may_propose, {same: true, contradiction: true});
+});
+
+test('C7: the caps, a changed configuration and a missing model stop the exam before any call', async t => {
+  const f = await configured(t, 'local', 'knows');
+  for (const change of [{max_calls_per_pass: CALLS - 1}, {max_calls_per_month: CALLS - 1}, {max_tokens_per_pass: 1000}]) {
+    f.configure(change);
+    assert.equal(JSON.parse((await f.cli(['modelo', 'examinar'], 'sí\n')).stderr).error, 'EGRESS_CAP_EXCEEDED');
+  }
+  f.configure();
+  const {fingerprint} = examNotice(f.configPath);
+  f.configure({model: 'modelo-inventado-2'});
+  await assert.rejects(takeExam({configPath: f.configPath, yes: fingerprint}), {code: 'EGRESS_NOTICE_CHANGED'});
+  assert.equal(f.prompts().length, 0);
+  const none = {CORTEX_MODEL_CONFIG: join(f.dir, 'absent.json')};
+  assert.match((await f.cli(['modelo', 'ver'], '', none)).stdout, /No hay ningún modelo configurado/);
+  assert.equal(JSON.parse((await f.cli(['modelo', 'examinar'], 'sí\n', none)).stderr).error, 'EGRESS_NOT_CONFIGURED');
+  assert.equal((await f.cli(['modelo', 'proponer'])).status, 2);
+});
+
+test('C7: Ctrl-C ends the exam and what it started', async t => {
+  const f = await configured(t, 'local', 'slow');
+  const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', '--experimental-strip-types', 'src/cli.ts', 'modelo', 'examinar'],
+    {cwd: root, env: {...process.env, CORTEX_MODEL_CONFIG: f.configPath}});
+  let stdout = '';
+  child.stdout.on('data', chunk => { stdout += chunk; });
+  child.stdin.end('sí\n');
+  while (f.prompts().length === 0 && child.exitCode === null) await new Promise(resolve => setTimeout(resolve, 20));
+  child.kill('SIGINT');
+  assert.equal(await new Promise(resolve => child.on('close', resolve)), 1);
+  assert.match(stdout, /se ha parado \(CANCELLED\)/);
+  assert.equal(readReceipts(f.configPath)[0].outcome, 'sent');
 });

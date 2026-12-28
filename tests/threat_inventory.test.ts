@@ -492,9 +492,10 @@ test('retries: a repeated write is one record, and the same key with other conte
   assert.equal(JSON.parse(cli(w, 'observe', observation('a', 'different')).stderr).error, 'CONFLICT');
 });
 
-// No provider exists; the control is that the sources hold nothing that can open a connection to one. The
-// phone page (SC-012) is the one exception. The exact lines that may listen are listed here, file by file;
-// the script of the page asks only /api/ of the server it came from.
+// The control is that the sources hold nothing that can open a connection, with two exceptions: the phone page
+// (SC-012), which listens, and the one file that reaches the model a person configured (SC-022), which asks only
+// this machine. The exact lines are listed here, file by file; the script of the page asks only /api/ of the
+// server it came from.
 const NET = '(?:node:)?(?:http|https|http2|net|tls|dgram|dns)(?:/\\w+)?';
 const OUTBOUND = new RegExp(`(?:\\bfrom|\\bimport\\b|\\brequire\\s*\\()\\s*\\(?\\s*['"\`]${NET}['"\`]|\\bimport\\(\\s*['"\`]node:|` +
   `\\b(?:getBuiltinModule|XMLHttpRequest|EventSource|sendBeacon|WebSocket)\\b|\\bfetch\\(`);
@@ -505,9 +506,13 @@ const LISTENER: Record<string, string[]> = {
     "import { BlockList, isIP, type Socket } from 'node:net';",
   ],
   'phone_page/app.js': ['await fetch(path, '],
+  'model_client.ts': [
+    "import { Agent as HttpAgent, request as httpRequest } from 'node:http';",
+    "import { Agent as HttpsAgent, request as httpsRequest } from 'node:https';",
+  ],
 };
 
-test('provider fallback: no source file can open an outbound connection; only the phone page listens', () => {
+test('provider fallback: only the model client opens a connection; only the phone page listens', () => {
   const src = join(root, 'src');
   const files = readdirSync(src, {recursive: true, withFileTypes: true}).filter(entry => entry.isFile());
   const listed = new Set<string>();

@@ -24,9 +24,11 @@ const FLAGS = ['--disable-warning=ExperimentalWarning', '--experimental-strip-ty
 const scope = {principal: 'zz-principal-canary', namespace: 'zz-namespace-canary'};
 const AT = '2026-12-20T09:00:00Z';
 const PROJECT = 'Taller';
-const CONFIG = {provider: 'anthropic', model: 'modelo-inventado-1', endpoint: 'https://modelo.example.invalid/v1',
-  allowed_projects: [PROJECT], max_tokens_per_pass: 100_000, max_tokens_per_month: 1_000_000,
-  key_env: 'ZZ_SYNTHETIC_KEY'};
+const CONFIG = {provider: 'orden', model: 'modelo-inventado-1', command: '/opt/modelo-inventado/bin/modelo',
+  args: ['--una-respuesta', '--modelo', '{model}', ''], allowed_projects: [PROJECT], max_calls_per_pass: 10,
+  max_calls_per_month: 1000, max_tokens_per_pass: 100_000, max_tokens_per_month: 1_000_000};
+const LOCAL = {...CONFIG, provider: 'local', command: undefined, args: undefined, endpoint: 'http://127.0.0.1:11434/v1/chat/completions',
+  context_tokens: 8192};
 
 type Json = Record<string, any>;
 
@@ -95,20 +97,29 @@ test('C1: an unknown key, a wrong value or a file others can read is refused wit
   refused({...CONFIG, api_key: secret});
   refused(`{"provider": ${secret}`);
   refused({...CONFIG, provider: secret});
-  refused({...CONFIG, key_env: `sk-${secret}`});
+  // No key is named either: these two keys, and the provider with a key, are gone.
+  refused({...CONFIG, key_env: 'ZZ_CONTENT'});
   refused({...CONFIG, key_file: '/x/' + secret});
-  refused({...CONFIG, endpoint: `https://user:${secret}@modelo.example.invalid/`});
-  refused({...CONFIG, endpoint: `https://modelo.example.invalid/?key=${secret}`});
-  refused({...CONFIG, endpoint: `http://${secret}.example.invalid/`});
-  refused({...CONFIG, provider: 'local', endpoint: `http://${secret}.example.invalid/`});
+  refused({...CONFIG, provider: 'anthropic'});
+  refused({...LOCAL, endpoint: `https://user:${secret}@127.0.0.1/`});
+  refused({...LOCAL, endpoint: `https://127.0.0.1/?key=${secret}`});
+  for (const protocol of ['http', 'https']) refused({...LOCAL, endpoint: `${protocol}://${secret}.example.invalid/`});
+  refused({...LOCAL, endpoint: `http://127.0.0.1.${secret}.example.invalid/`});
+  refused({...LOCAL, context_tokens: undefined});
+  refused({...LOCAL, command: '/x/' + secret});
+  refused({...CONFIG, endpoint: LOCAL.endpoint});
+  for (const command of [undefined, secret, `./${secret}`, `/x/${secret}\n`]) refused({...CONFIG, command});
+  for (const args of [undefined, `--key ${secret}`, [secret, 1], [`${secret}\u0000`], Array(65).fill(secret)]) refused({...CONFIG, args});
+  refused({...CONFIG, max_calls_per_pass: undefined});
+  refused({...CONFIG, max_calls_per_month: -1});
+  for (const deadline_seconds of [0, 3601, secret]) refused({...CONFIG, deadline_seconds});
   refused({...CONFIG, model: undefined, note: secret});
   refused({...CONFIG, max_tokens_per_month: undefined});
   refused({...CONFIG, allowed_projects: secret});
   refused({principal: secret, namespace: 'alpha'});
   for (const mode of [0o640, 0o604, 0o620]) refused({...CONFIG, model: secret}, mode, 'EGRESS_CONFIG_OPEN_TO_OTHERS');
   chmodSync(f.configPath, 0o600);
-  writeFileSync(f.configPath, JSON.stringify({...CONFIG, provider: 'local', endpoint: 'http://127.0.0.1:11434/v1',
-    key_env: undefined}));
+  writeFileSync(f.configPath, JSON.stringify(LOCAL));
   assert.equal(loadModelConfig(f.configPath).provider, 'local');
 });
 
@@ -235,8 +246,10 @@ test('C4: the notice says where to, which model, which projects, how much and gi
   const second = f.save('segunda');
   for (let i = 0; i < 45; i++) f.save(`nota ${i}`);
   const notice = f.notice();
-  assert.equal(notice.provider, 'anthropic');
-  assert.equal(notice.endpoint, CONFIG.endpoint);
+  assert.equal(notice.provider, 'orden');
+  assert.equal(notice.destination, CONFIG.command);
+  assert.deepEqual(notice.args, CONFIG.args);
+  assert.equal(notice.calls, 1);
   assert.equal(notice.model, CONFIG.model);
   assert.deepEqual(notice.projects, [PROJECT]);
   assert.equal(notice.notes.length, 47);
@@ -259,8 +272,9 @@ test('C4: a yes does not hold once a note, the destination, the model or a cap c
   const {fingerprint} = f.notice();
   const stale = async () => assert.rejects(f.give(fingerprint), {code: 'EGRESS_NOTICE_CHANGED'});
   await assert.rejects(f.give(''), {code: 'EGRESS_NOTICE_CHANGED'});
-  for (const changes of [{endpoint: 'https://otro.example.invalid/v1'}, {model: 'modelo-inventado-2'},
-    {max_tokens_per_pass: 99_999}, {max_tokens_per_month: 999_999}, {key_env: 'ZZ_OTHER_KEY'},
+  for (const changes of [{command: '/opt/otro/modelo'}, LOCAL, {model: 'modelo-inventado-2'},
+    {max_tokens_per_pass: 99_999}, {max_tokens_per_month: 999_999}, {max_calls_per_pass: 9}, {max_calls_per_month: 999},
+    {args: ['--otra-cosa']}, {deadline_seconds: 5},
     {allowed_projects: [PROJECT, 'Huerta']}]) {
     f.configure(changes);
     await stale();
@@ -284,8 +298,7 @@ test('C5: the receipt is written before and after, beside the configuration, for
   const f = fixture(t);
   const text = 'zz-text-canary: el riego es los martes';
   const id = f.save(text);
-  process.env.ZZ_SYNTHETIC_KEY = 'zz-secret-canary';
-  t.after(() => { delete process.env.ZZ_SYNTHETIC_KEY; });
+  f.configure({args: ['zz-argument-canary']});
   const {fingerprint} = f.notice();
   let during: Json[] = [];
   const done = await deliver({...f.where, without: [], yes: fingerprint}, async () => {
@@ -297,9 +310,10 @@ test('C5: the receipt is written before and after, beside the configuration, for
   assert.equal(during[0].event, 'going');
   const [going, ended] = f.lines();
   assert.deepEqual(going.record_ids, [id]);
-  assert.equal(going.destination, CONFIG.endpoint);
+  assert.equal(going.destination, CONFIG.command);
   assert.equal(going.model, CONFIG.model);
-  assert.equal(going.provider, 'anthropic');
+  assert.equal(going.provider, 'orden');
+  assert.equal(going.calls, 1);
   assert.ok(Date.parse(going.at) > 0);
   assert.equal(ended.id, going.id);
   assert.equal(ended.outcome, 'sent');
@@ -402,17 +416,18 @@ test('C6: a delivery that another one is writing about waits for no one and send
   assert.equal(f.sent.length, 0);
 });
 
-// ---- C7: the key and the network
+// ---- C7: the program and the network
 
-test('C7: the key is named by reference and never read', async t => {
+test('C7: the sender gets the program, its arguments as a list and the model, and nothing of a key', async t => {
   const f = fixture(t);
   f.save('primera');
-  const keyPath = join(f.dir, 'key');
-  writeFileSync(keyPath, 'zz-secret-canary', {mode: 0o000});
-  f.configure({key_env: undefined, key_file: keyPath});
   await f.give(f.notice().fingerprint);
-  assert.equal(f.sent[0].route.key_file, keyPath);
-  assert.doesNotMatch(JSON.stringify([f.sent[0], f.notice()]), /zz-secret/);
+  assert.deepEqual(f.sent[0].route, {provider: 'orden', model: CONFIG.model, deadline_ms: 120_000, command: CONFIG.command,
+    args: ['--una-respuesta', '--modelo', CONFIG.model, '']});
+  f.configure({...LOCAL, deadline_seconds: 7});
+  await f.give(f.notice().fingerprint);
+  assert.deepEqual(f.sent[1].route, {provider: 'local', model: CONFIG.model, deadline_ms: 7000, endpoint: LOCAL.endpoint,
+    context_tokens: 8192});
 });
 
 test('C7: with the network denied every command of today and `cortex salida` work the same', t => {
@@ -460,7 +475,7 @@ test('C7: with the network denied every command of today and `cortex salida` wor
   assert.match(run(['salida', 'aviso', ...files]), /No sale ninguna nota/);
   f.save('para salir');
   const shown = run(['salida', 'aviso', ...files]);
-  for (const part of ['1 nota', PROJECT, CONFIG.model, CONFIG.endpoint, 'para salir', 'tokens']) {
+  for (const part of ['1 nota', PROJECT, CONFIG.model, CONFIG.command, '1 llamada', 'para salir', 'tokens']) {
     assert.ok(shown.includes(part), part);
   }
   const data = JSON.parse(run(['salida', 'aviso', ...files, '--json']));
@@ -658,6 +673,35 @@ test('C5: a lock that cannot be let go after the handover does not hide the repl
 
 test('C1: a provider needs no access key: no part of Cortex asks for one', t => {
   const f = fixture(t);
-  f.configure({key_env: undefined});
-  assert.equal(loadModelConfig(f.configPath).provider, 'anthropic');
+  assert.equal(loadModelConfig(f.configPath).provider, 'orden');
+  for (const name of readdirSync(join(root, 'src')).filter(name => /^(egress|model)/.test(name))) {
+    assert.doesNotMatch(readFileSync(join(root, 'src', name), 'utf8'), /key_env|key_file|api.?key/i, name);
+  }
+});
+
+// ---- SC-022: calls are counted as well as size
+
+test('C6: the calls of a pass and of a month have their own caps', async t => {
+  const f = fixture(t);
+  f.save('primera');
+  const pass = (calls: number) => ({...f.where, without: [], plan: {calls, overhead_bytes: 300}});
+  const single = f.notice();
+  const six = prepareNotice(pass(6));
+  assert.equal(six.calls, 6);
+  assert.equal(six.estimated_tokens % 6, 0);
+  assert.ok(six.estimated_tokens >= 6 * (single.estimated_tokens + 99));
+  assert.notEqual(six.fingerprint, single.fingerprint);
+  // The yes to one call is not a yes to six.
+  await assert.rejects(deliver({...pass(6), yes: single.fingerprint}, f.send()), {code: 'EGRESS_NOTICE_CHANGED'});
+  for (const done of [6, -1, 0.5]) await assert.rejects(deliver({...pass(6), yes: six.fingerprint, done}, f.send()), {code: 'INVALID_INPUT'});
+  f.configure({max_calls_per_pass: 5});
+  await assert.rejects(deliver({...pass(6), yes: prepareNotice(pass(6)).fingerprint}, f.send()),
+    (error: Json) => error.code === 'EGRESS_CAP_EXCEEDED' && /^max_calls_per_pass/.test(error.detail));
+  f.configure({max_calls_per_month: 7});
+  await f.give(f.notice().fingerprint);
+  const {fingerprint} = prepareNotice(pass(6));
+  for (let done = 0; done < 6; done++) await deliver({...pass(6), yes: fingerprint, done}, f.send());
+  assert.equal(f.sent.length, 7);
+  await assert.rejects(f.give(f.notice().fingerprint),
+    (error: Json) => error.code === 'EGRESS_CAP_EXCEEDED' && /^max_calls_per_month/.test(error.detail));
 });

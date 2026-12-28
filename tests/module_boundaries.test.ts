@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -132,3 +132,47 @@ for (const list of ['BEFORE_OPEN', 'AFTER_OPEN']) {
     assert.throws(() => new Store(database, false, undefined, undefined, {exclusive: true}), {detail: 'SYNTHETIC_CHECK'});
   });
 }
+
+// SC-022: one file reaches a model. `reaches` finds what starts a program or opens a connection, however it is loaded.
+const reaches = (source: string) => /(?:\bfrom|\bimport|\brequire|\bgetBuiltinModule)\s*\(?\s*['"`](?:node:)?(?:child_process|cluster|worker_threads|https?|http2|net|tls|dgram|dns)(?:\/\w+)?['"`]|\bfetch\s*\(|\b(?:WebSocket|EventSource|XMLHttpRequest)\b/.test(source);
+const sources = () => readdirSync(SRC, {recursive: true, encoding: 'utf8'}).filter(name => /\.(ts|js|mjs)$/.test(name));
+// Every local module that a file loads, also when it is loaded only on demand, and what those load. Types load nothing.
+function loads(name: string, onDemand: boolean, done = new Set<string>()): Set<string> {
+  const source = readFileSync(join(SRC, name), 'utf8');
+  const found = [...source.matchAll(/^(?:import|export)\s+(?!type\s)(?:[^;]*?from\s+)?'\.\/([\w/]+\.ts)';/gm),
+    ...onDemand ? source.matchAll(/\bimport\(\s*['"`]\.\/([\w/]+\.ts)['"`]/g) : []];
+  for (const [, other] of found) {
+    if (done.has(other)) continue;
+    done.add(other);
+    loads(other, onDemand, done);
+  }
+  return done;
+}
+
+test('SC-022: only model_client.ts starts a program or opens a connection; the phone page, which serves itself, is the exception', () => {
+  assert.deepEqual(sources().filter(name => reaches(readFileSync(join(SRC, name), 'utf8'))).sort(),
+    ['model_client.ts', 'phone.ts', 'phone_page/app.js']);
+  for (const line of ["import { spawn } from 'node:child_process';", "import { get } from 'https';", "await import('node:net')",
+    "require('child_process')", "process.getBuiltinModule('node:http')", 'await fetch(url)']) assert.ok(reaches(line), line);
+});
+
+test('SC-022: nothing that opens, finds, saves, withdraws or serves by MCP loads what reaches a model', () => {
+  assert.deepEqual(sources().filter(name => /['"`]\.\/model_client\.ts['"`]/.test(readFileSync(join(SRC, name), 'utf8'))), ['model_exam.ts']);
+  const apart = ['model_client.ts', 'model_exam.ts', 'model_cli.ts'];
+  for (const name of sources().filter(name => name.endsWith('.ts') && !apart.includes(name))) {
+    // cli.ts loads the command only when it is asked for.
+    const loaded = loads(name, name !== 'cli.ts');
+    assert.deepEqual(apart.filter(other => loaded.has(other)), [], name);
+  }
+  assert.ok(loads('cli.ts', true).has('model_client.ts'));
+});
+
+test('SC-022: what reaches a model cannot write in the memory: it loads nothing that opens it', () => {
+  assert.deepEqual([...loads('model_client.ts', true)].sort(), ['egress_config.ts', 'errors.ts', 'runtime.ts']);
+  const source = readFileSync(join(SRC, 'model_client.ts'), 'utf8');
+  assert.deepEqual([...source.matchAll(/^import (?!type )(.*?) from '(node:[\w/]+)';$/gm)].map(found => found[2]).sort(),
+    ['node:child_process', 'node:crypto', 'node:fs', 'node:http', 'node:https', 'node:os', 'node:path']);
+  // Of the files, only the empty folder where the program runs.
+  assert.match(source, /^import \{ mkdtempSync, rmSync \} from 'node:fs';$/m);
+  assert.doesNotMatch(source, /sqlite|shell:\s*true|\bexec(File)?(Sync)?\(/);
+});
