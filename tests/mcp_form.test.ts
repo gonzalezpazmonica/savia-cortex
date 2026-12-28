@@ -606,3 +606,48 @@ test('the contract, the usage line and the changelog tell the truth about --form
   assert.doesNotMatch(entry, /, tests written failing first:/);
   assert.match(entry, /not every test was seen failing before its code/);
 });
+
+// SC-014 rule 5 with --form (operator's decision, 2026-12-28): the form is shown for a withdrawn text too,
+// so that its absence says nothing. The yes is refused afterwards and only the terminal says why.
+for (const [label, decision, expected] of [
+  ['closed without choosing', undefined, 'PENDING'], ['descartar', 'descartar', 'REJECTED'],
+] as const) {
+  test(`SC-014 rule 5, form ${label}: a short withdrawn note and a new one get the same replies`, {timeout: 90_000}, async t => {
+    const f = withdrawnFixture(t);
+    const s = await connect(t, f, {answer: () => decision ? {action: 'accept', content: {decision}} : {action: 'cancel'}});
+    const replies = async (key: string, text: string) => {
+      const args = observe(key, text);
+      const first = await s.call('cortex_propose_observe', args);
+      const out = data(first);
+      const again = await s.call('cortex_propose_observe', args);
+      const status = await s.call('cortex_proposal_status', {proposal_id: out.proposal_id});
+      assert.equal(data(status).state, expected, key);
+      return [first, again, status].map(reply => masked(reply, out, f));
+    };
+    const known = await replies('known', SEEDED);
+    const shownForKnown = s.asked.length;
+    const fresh = await replies('fresh', NOTE);
+    assert.ok(shownForKnown > 0, 'the withdrawn text is asked about');
+    assert.equal(s.asked.length, shownForKnown * 2);
+    assert.deepEqual(known, fresh);
+    assert.deepEqual(s.asked[0]!.requestedSchema, s.asked.at(-1)!.requestedSchema);
+    assert.equal(s.asked[0]!.message, SEEDED);
+  });
+}
+
+test('SC-014 rule 5, a yes over a withdrawn text is refused, and nothing over MCP says why', {timeout: 90_000}, async t => {
+  const f = withdrawnFixture(t);
+  let answer: Answer = say('guardar');
+  const s = await connect(t, f, {answer: asked => answer(asked)});
+  const refused = await s.call('cortex_propose_observe', observe('known', SEEDED));
+  assert.equal(s.asked.length, 1);
+  assert.equal(data(refused).approval.state, 'PENDING');
+  assert.equal(found(f, SEEDED), 0);
+  answer = () => ({action: 'cancel'});
+  const closed = await s.call('cortex_propose_observe', observe('fresh', NOTE));
+  // The same reply as a new note whose form was closed: a refused yes cannot be told apart from no answer.
+  assert.equal(masked(refused, data(refused), f), masked(closed, data(closed), f));
+  assert.doesNotMatch(JSON.stringify(refused), /retir|withdr/i);
+  assert.doesNotMatch(s.stderr(), /retir|withdr/i);
+  assert.match(terminalShows(f, data(refused).proposal_id), /este mismo texto se retiró antes/);
+});
