@@ -577,3 +577,100 @@ test('C2: the preview names the conclusions that rest on the note or are taken f
   aside(f, source);
   assert.deepEqual(ok(order(f, 'recover', source, [])).also_claims.toSorted(), [rests, taken].toSorted());
 });
+
+// ── Recovering a note whose text was withdrawn in another one ──────────────
+
+const answers = (path: string) => reading(path, store => store.answers(scope.namespace))
+  .map(row => [row.record_id, row.withdrawn_id, row.operation, row.answer]);
+
+// Recovering stops until the person names what was withdrawn, and says it before and at the refusal.
+function asksBeforeRecovering(f: Fixture, id: string, gone: string, text: string) {
+  const preview = ok(order(f, 'recover', id, []));
+  assert.deepEqual([preview.applied, (preview.withdrawn_before ?? []).map((entry: Json) => entry.record_id)], [false, [gone]]);
+  assert.match(preview.withdrawn_before[0].withdrawn_at, /^\d{4}-\d\d-\d\dT/);
+  assert.match(preview.detail, /withdrawn before/);
+  assert.ok(preview.detail.includes(`--despite-withdrawal ${gone} --yes`), preview.detail);
+  for (const more of [['--yes'], ['--despite-withdrawal', 'none', '--yes']]) {
+    const stopped = refused(order(f, 'recover', id, more)) as {error: string; detail?: string; record_ids?: string[]};
+    assert.deepEqual([stopped.error, stopped.record_ids], ['WITHDRAWN_BEFORE', [gone]]);
+    assert.match(stopped.detail!, /set aside.*--despite-withdrawal/);
+    assert.ok(!stopped.detail!.includes(text), stopped.detail);
+  }
+  assert.deepEqual(status(f.database, id), ['set_aside']);
+  assert.ok(!used(f.database, [id]).includes(text));
+  assert.equal(ok(order(f, 'recover', id, ['--despite-withdrawal', gone, '--yes'])).applied, true);
+  assert.deepEqual(status(f.database, id), ['current']);
+  assert.ok(answers(f.database).some(row => JSON.stringify(row) === JSON.stringify([id, gone, 'recover', 'despite_withdrawal'])));
+  assert.equal(recover(f, id).already, true);
+}
+
+for (const how of ['before the note was set aside', 'saying that both are kept'] as const) {
+  test(`C11: recovering does not bring back a text withdrawn in a twin saved ${how} without an express yes`, t => {
+    const f = proposalsFixture(t);
+    let a: string, b: string;
+    if (how === 'saying that both are kept') {
+      a = f.seed('a', SIGNING);
+      aside(f, a);
+      b = ok(cortex(f, ['observe', f.scopePath, f.database], note('b', SIGNING, {despite_set_aside: [a]}))).record_id;
+    } else {
+      [a, b] = f.main(store => runBatch(store, scope, batchOf([note('a', SIGNING), note('b', SIGNING)]))).observe.map(row => row.record_id);
+      aside(f, a);
+    }
+    f.main(store => store.execute(scope, 'revoke', revoke(b)));
+    assert.deepEqual(found(f.database, 'firma pedidos'), []);
+    asksBeforeRecovering(f, a, b, 'firma Luis');
+    assert.deepEqual(found(f.database, 'firma pedidos'), [a]);
+  });
+}
+
+test('C11: recovering a source asks for a text withdrawn elsewhere that only a note derived from it says', t => {
+  const f = proposalsFixture(t);
+  const [source, derived, twin] = f.main(store => runBatch(store, scope, batchOf([note('s', SIGNING), note('d', FENCE), note('t', FENCE)])))
+    .observe.map(row => row.record_id);
+  f.main(store => store.execute(scope, 'claim_add', {statement: 'x', idempotency_key: 'c',
+    support: [{record_id: source, group: 'g'}, {record_id: derived, derived_from: source}]}));
+  aside(f, source);
+  f.main(store => store.execute(scope, 'revoke', revoke(twin)));
+  const stopped = refused(order(f, 'recover', source)) as {error: string; record_ids?: string[]};
+  assert.deepEqual([stopped.error, stopped.record_ids], ['WITHDRAWN_BEFORE', [twin]]);
+  assert.deepEqual(status(f.database, source, derived), ['set_aside', 'set_aside']);
+  assert.ok(!used(f.database, [source, derived]).includes('cobertizo'));
+  assert.equal(ok(order(f, 'recover', source, ['--despite-withdrawal', twin, '--yes'])).applied, true);
+  assert.deepEqual(status(f.database, source, derived), ['current', 'current']);
+  assert.ok(answers(f.database).some(row => row[0] === derived && row[1] === twin && row[2] === 'recover'));
+});
+
+test('C11: recovering a union asks for a text withdrawn since that is inside it', t => {
+  const f = proposalsFixture(t);
+  const [a, b] = [f.seed('a', PHONE), f.seed('b', WATERING)];
+  const united = f.main(store => runBatch(store, scope, batchOf([note('u', `${PHONE} ${WATERING}`, {replaces: targets([a, b])})])))
+    .observe[0].record_id;
+  aside(f, united);
+  const again = f.seed('again', PHONE);
+  f.main(store => store.execute(scope, 'revoke', revoke(again)));
+  asksBeforeRecovering(f, united, again, '555 0101');
+});
+
+test('C11: a yes already given for that note is not asked for again when recovering it', t => {
+  const f = proposalsFixture(t);
+  const gone = f.seed('g', SIGNING);
+  f.main(store => store.execute(scope, 'revoke', revoke(gone)));
+  const id = ok(cortex(f, ['observe', f.scopePath, f.database], note('n', SIGNING, {despite_withdrawal: [gone]}))).record_id;
+  aside(f, id);
+  assert.equal('withdrawn_before' in ok(order(f, 'recover', id, [])), false);
+  assert.equal(recover(f, id).applied, true);
+});
+
+test('C11: --skip-withdrawal-check recovers without asking, says so and is recorded; set-aside takes neither option', t => {
+  const f = proposalsFixture(t);
+  const [a, b] = f.main(store => runBatch(store, scope, batchOf([note('a', SIGNING), note('b', SIGNING)]))).observe.map(row => row.record_id);
+  for (const option of [['--despite-withdrawal', b], ['--skip-withdrawal-check']]) {
+    assert.equal(order(f, 'set-aside', a, [...option, '--yes']).status, 2, option[0]);
+  }
+  aside(f, a);
+  f.main(store => store.execute(scope, 'revoke', revoke(b)));
+  const run = order(f, 'recover', a, ['--skip-withdrawal-check', '--yes']);
+  assert.equal(ok(run).applied, true);
+  assert.match(run.stderr, /WITHDRAWAL_CHECK_SKIPPED/);
+  assert.ok(answers(f.database).some(row => JSON.stringify(row) === JSON.stringify([a, '', 'recover', 'check_skipped'])));
+});
