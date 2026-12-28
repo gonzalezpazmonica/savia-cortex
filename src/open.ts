@@ -1,7 +1,7 @@
 // What is checked of the database file before and after it is opened. A check that fails throws, and the store
 // closes what it had opened. A new check is one more entry of BEFORE_OPEN or AFTER_OPEN.
-import { existsSync, readlinkSync, type Stats, statSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
+import { existsSync, readlinkSync, realpathSync, type Stats, statSync } from 'node:fs';
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { CortexError, databaseError, RECOVER } from './errors.ts';
 import * as fts from './fts.ts';
@@ -73,12 +73,19 @@ function tracesOf({path, ledgersBefore}: Opening): Traces {
 }
 
 // Where a chain of links ends, also when nothing is there. A circle ends anywhere: SQLite reports it.
+// A «..» goes up from the folder that a link leads to, so the system resolves each folder, from a path that is
+// not simplified before: `resolve`, `join` and the plain `realpathSync` take «..» away by the text alone.
 function linkTarget(path: string): string {
-  let current = resolve(path);
+  let current = path;
   for (let hops = 0; hops < 40; hops++) {
-    try { current = resolve(dirname(current), readlinkSync(current)); } catch { break; }
+    let folder;
+    try { folder = realpathSync.native(dirname(current)); } catch { break; }
+    current = join(folder, basename(current));
+    let link;
+    try { link = readlinkSync(current); } catch { break; }
+    current = isAbsolute(link) ? link : `${folder}/${link}`;
   }
-  return current;
+  return resolve(current);
 }
 
 const RECOVERY = RECOVER[0].toUpperCase() + RECOVER.slice(1);

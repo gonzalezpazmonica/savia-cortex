@@ -10,8 +10,13 @@ const DAMAGED = 'DATABASE_DAMAGED: the database file is incomplete, damaged or n
   RECOVER;
 const SQLITE_DETAILS = new Map([[5, BUSY], [6, BUSY], [11, DAMAGED], [26, DAMAGED]]);
 
+// FTS5 reports a text index whose version it cannot read, as when the end of the file is missing, with the code
+// of any wrong statement (1). Only the message tells it.
+const INDEX_DAMAGED = /^invalid fts5 file format\b/;
+
 function sqliteDetail(error: unknown): string | undefined {
-  const {errcode} = (error ?? {}) as {errcode?: unknown};
+  const {errcode, message} = (error ?? {}) as {errcode?: unknown; message?: unknown};
+  if (errcode === 1 && INDEX_DAMAGED.test(String(message))) return DAMAGED;
   // The extended codes of SQLite keep the primary one in their low byte.
   return typeof errcode === 'number' ? SQLITE_DETAILS.get(errcode & 0xff) : undefined;
 }
