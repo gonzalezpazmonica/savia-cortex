@@ -247,6 +247,19 @@ export class Store {
     });
   }
 
+  // SC-026: of what another file keeps in this namespace, what may no longer be shown: the notes among `ids` that were
+  // withdrawn, or derived from one that was, and the texts that hold a withdrawn text whole. A corrected note that was
+  // not withdrawn is neither. Reads only; without the key that made the marks it fails, as a write would.
+  withdrawnAmong(namespace: string, ids: string[], texts: string[]): {notes: Set<string>; texts: Set<string>} {
+    this.ledger.marks = undefined;
+    const gone = new Set([...this.hidden(namespace).gone(), ...this.hiddenByLedger(namespace)]);
+    const version = this.db.prepare('SELECT version FROM records WHERE namespace=? AND id=?');
+    const withdrawn = (id: string) => gone.has(id) ||
+      (version.get(namespace, id)?.version === 2 && !this.isReplaced(namespace, id));
+    return {notes: new Set(ids.filter(withdrawn)),
+      texts: new Set([...new Set(texts)].filter(text => ledgers.repeatsWithdrawn(this.ledger, namespace, text)))};
+  }
+
   // For a command that reads no record itself: says that the database is older than its ledger (rule 8).
   // Gives every id it hides; the warning lists only the first ones.
   checkLedger(namespace: string): string[] {

@@ -185,10 +185,37 @@ test('C1: wrong arguments print the usage and touch nothing', t => {
 
 // C2
 
+// The server leaves when its input ends, so the input stays open until every request is answered.
+function mcpReplies(w: Space, requests: Array<{id: number}>): Promise<string> {
+  const child = spawn(process.execPath, [...NODE_FLAGS, 'src/mcp.ts', w.scope, w.database], {cwd: root});
+  const send = (message: unknown) => child.stdin.write(JSON.stringify(message) + '\n');
+  return new Promise((resolve, reject) => {
+    let out = '';
+    const replies: Json[] = [];
+    child.on('error', reject);
+    child.on('close', () => replies.length === requests.length + 1 ?
+      resolve(JSON.stringify(replies.sort((a, b) => a.id - b.id))) : reject(new Error(`unanswered: ${out}`)));
+    child.stdout.on('data', chunk => {
+      out += chunk;
+      for (let at = out.indexOf('\n'); at >= 0; at = out.indexOf('\n')) {
+        replies.push(JSON.parse(out.slice(0, at)));
+        out = out.slice(at + 1);
+        if (replies.length === 1) {
+          send({jsonrpc: '2.0', method: 'notifications/initialized'});
+          requests.forEach(send);
+        }
+        if (replies.length === requests.length + 1) child.stdin.end();
+      }
+    });
+    send({jsonrpc: '2.0', id: 1, method: 'initialize', params: {protocolVersion: '2025-11-25', capabilities: {},
+      clientInfo: {name: 'episodes-test', version: '1'}}});
+  });
+}
+
 test('C2: every public read gives the same bytes with the file full as without it', async t => {
   const w = workspace(t);
   const note = observe(w, 'n', 'synthetic lantern in the harbor');
-  const reads = () => {
+  const reads = async () => {
     const outputs = [
       cli(['search', w.scope, w.database], JSON.stringify({query: 'lantern', limit: 5})),
       cli(['find', w.scope, w.database], JSON.stringify({query: 'where is the lantern', limit: 5})),
@@ -198,25 +225,18 @@ test('C2: every public read gives the same bytes with the file full as without i
       cli(['status', w.scope, w.database], '{}'),
     ];
     for (const run of outputs) assert.equal(run.status, 0, run.stderr);
-    const mcp = spawnSync(process.execPath, [...NODE_FLAGS, 'src/mcp.ts', w.scope, w.database], {cwd: root, encoding: 'utf8',
-      input: [
-        {jsonrpc: '2.0', id: 1, method: 'initialize', params: {protocolVersion: '2025-11-25', capabilities: {},
-          clientInfo: {name: 'episodes-test', version: '1'}}},
-        {jsonrpc: '2.0', method: 'notifications/initialized'},
-        {jsonrpc: '2.0', id: 2, method: 'tools/list'},
-        {jsonrpc: '2.0', id: 3, method: 'tools/call', params: {name: 'cortex_find', arguments: {query: 'zebrafish', limit: 5}}},
-        {jsonrpc: '2.0', id: 4, method: 'tools/call', params: {name: 'cortex_get', arguments: {record_id: note}}},
-      ].map(message => JSON.stringify(message) + '\n').join('')});
-    assert.ifError(mcp.error);
-    const replies = mcp.stdout.split('\n').filter(Boolean).map(line => JSON.parse(line)).sort((a, b) => a.id - b.id);
-    assert.equal(replies.length, 4, mcp.stderr);
+    const replies = await mcpReplies(w, [
+      {jsonrpc: '2.0', id: 2, method: 'tools/list'},
+      {jsonrpc: '2.0', id: 3, method: 'tools/call', params: {name: 'cortex_find', arguments: {query: 'zebrafish', limit: 5}}},
+      {jsonrpc: '2.0', id: 4, method: 'tools/call', params: {name: 'cortex_get', arguments: {record_id: note}}},
+    ]);
     return {cli: outputs.map(run => run.stdout), mcp: JSON.stringify(replies), database: readFileSync(w.database)};
   };
-  const without = reads();
+  const without = await reads();
   record(w, {idempotency_key: 'k1', intent: 'find the zebrafish', observed: 'the zebrafish swam by the lantern',
     verdict: 'good', notes: [{record_id: note, version: 1}]});
   assert.equal(listed(w).length, 1);
-  assert.deepEqual(reads(), without);
+  assert.deepEqual(await reads(), without);
 });
 
 // C3
@@ -289,22 +309,22 @@ test('C4: a process killed before the commit leaves no episode, and the next rec
 test('C5: each field has a small ceiling', t => {
   const w = workspace(t);
   const long = (size: number) => 'x'.repeat(size);
-  for (const input of [{intent: long(401)}, {observed: long(401)}, {uncertainty: long(401)}, {reporter: long(129)},
+  for (const input of [{intent: long(281)}, {observed: long(281)}, {uncertainty: long(281)}, {reporter: long(129)},
     {project: long(129)}, {idempotency_key: long(257)}, {evidence: Array(6).fill({kind: 'run', id: 'r'})},
     {evidence: [{kind: 'run', id: long(129)}]}, {evidence: [{kind: 'file', name: long(201), sha256: SHA}]},
     {notes: Array(11).fill({record_id: 'x', version: 1})}]) {
     refused(episodesCli(w, 'record', [], {idempotency_key: 'k', ...input}), 'INVALID_INPUT');
   }
   refused(cli(['episodes', 'record', w.scope, w.database, w.episodes], ' '.repeat(65 * 1024)), 'LIMIT_EXCEEDED');
-  record(w, {idempotency_key: 'k', intent: long(400)});
+  record(w, {idempotency_key: 'k', intent: long(280)});
 });
 
 test('C5: a full file refuses, says so and keeps every episode', async t => {
   const w = workspace(t);
   const {EpisodeStore, MAX_EPISODES} = await import('../src/episode_store.ts');
-  assert.equal(MAX_EPISODES, 200);
+  assert.equal(MAX_EPISODES, 100);
   const main = new Store(w.database, true);
-  const store = new EpisodeStore(w.episodes, {mainPath: w.database, main, maxEpisodes: 2});
+  const store = new EpisodeStore(w.episodes, {mainPath: w.database, main, create: true, maxEpisodes: 2});
   t.after(() => { store.close(); main.close(); });
   const first = store.record(SCOPE, {idempotency_key: 'a'});
   store.record(SCOPE, {idempotency_key: 'b'});
@@ -312,7 +332,7 @@ test('C5: a full file refuses, says so and keeps every episode', async t => {
   assert.throws(() => store.record({...SCOPE, namespace: 'two'}, {idempotency_key: 'c'}), {code: 'LIMIT_EXCEEDED'});
   assert.deepEqual(store.record(SCOPE, {idempotency_key: 'a'}), first);
   assert.equal(store.list(SCOPE).length, 2);
-  assert.throws(() => new EpisodeStore(w.episodes, {mainPath: w.database, main, maxEpisodes: 201}), {code: 'INVALID_INPUT'});
+  assert.throws(() => new EpisodeStore(w.episodes, {mainPath: w.database, main, maxEpisodes: 101}), {code: 'INVALID_INPUT'});
 });
 
 test('C5: nothing is recorded by any other command', t => {
