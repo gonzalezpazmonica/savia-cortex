@@ -479,6 +479,24 @@ test('C6: a condition or a proof that is withdrawn leaves it not known, unnamed 
   await assert.rejects(add(store, 'g', [changed(watched)]), refused('NOT_FOUND'));
 });
 
+test('C6: a claim that loses a source meets a condition about the claim, and the reply names no note', async t => {
+  const {store, time} = clocked(workspace(t));
+  const [one, two] = ['x', 'y'].map(key => saved(store, key, `medida inventada ${key}`));
+  const claim_id = (store.execute(scope, 'claim_add', {statement: 'el horno gasta menos', threshold: 2, idempotency_key: 'c',
+    support: [{record_id: one, group: 'g1'}, {record_id: two, group: 'g2'}]}) as Json).claim_id;
+  const id = await add(store, 'a', [{on: 'claim_state', claim_id, state: 'stale'}]);
+  assert.equal(await attention(store, id), 'not_yet');
+  revoke(store, 'r', one);
+  assert.equal(await attention(store, id), 'due');
+  assert.ok(!JSON.stringify(await item(store, id)).includes(one));
+  // While the claim waits to be recomputed, nothing is known of it.
+  const {db} = store as unknown as {db: DatabaseSync};
+  db.exec('UPDATE claims SET pending=1');
+  assert.equal(await attention(store, id), 'unknown');
+  time.now = NOW + 100 * HOUR;
+  assert.equal(await attention(store, id), 'expired');
+});
+
 // ── C7 ─────────────────────────────────────────────────────────────────────
 
 const number = (path: string, sql = 'PRAGMA user_version') => {

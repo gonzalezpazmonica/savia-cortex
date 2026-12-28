@@ -440,7 +440,7 @@ test('C5: cut at each step, the database is the one of before or the new one, an
   const whole = await run(0, log);
   assert.equal(whole.signal, null, whole.stderr);
   const after = shape(whole.path);
-  assert.deepEqual([after.number, after.fields], [3, 4]);
+  assert.deepEqual([after.number, after.fields], [4, 4]);
   assert.ok(Number(after.guards) > 0);
   const steps = readFileSync(log, 'utf8').trim().split('\n');
   const commit = steps.indexOf('exec COMMIT') + 1;
