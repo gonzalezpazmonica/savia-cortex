@@ -120,9 +120,10 @@ const NOT_FOUND_TEXT = {isError: true, content: [{type: 'text', text: 'NOT_FOUND
 test('own record: the envelope carries the record, closed, and the text content mirrors it', {timeout: 60_000}, async t => {
   const {rpc, own} = await server(t);
   const {frame} = await rpc.get(2, own);
-  assert.deepEqual(frame.result.structuredContent, {schema_version: '2', status: 'ok', warnings: [], data: {
+  assert.deepEqual(frame.result.structuredContent, {schema_version: '3', status: 'ok', warnings: [], data: {
     record_id: own, version: 1, source_ref: 'fixture:own', observed_at: '2026-12-01T10:00:00.000Z',
-    recorded_at: frame.result.structuredContent.data.recorded_at, text: OWN_TEXT, withdrawn_at: null}});
+    recorded_at: frame.result.structuredContent.data.recorded_at, text: OWN_TEXT, withdrawn_at: null,
+    kind: null, project: null, entered_via: 'direct', principal: 'fixture'}});
   assert.match(frame.result.structuredContent.data.recorded_at, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/);
   assert.deepEqual(frame.result.content, [{type: 'text', text: JSON.stringify(frame.result.structuredContent)}]);
   assert.equal(frame.result.isError, undefined);
@@ -181,7 +182,8 @@ test('a withdrawn record comes back redacted, as in exports: version 2, no text,
   assert.equal(data.text, null);
   assert.match(data.withdrawn_at, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/);
   assert.ok(!line.includes('alpha-withdrawn-secret') && !line.includes('falcon'), 'withdrawn text must not come back');
-  assert.deepEqual(Object.keys(data).sort(), ['observed_at', 'record_id', 'recorded_at', 'source_ref', 'text', 'version', 'withdrawn_at']);
+  assert.deepEqual(Object.keys(data).sort(), ['entered_via', 'kind', 'observed_at', 'principal', 'project', 'record_id', 'recorded_at',
+    'source_ref', 'text', 'version', 'withdrawn_at']);
 });
 
 test('A3: a forged namespace or principal argument is INVALID_INPUT with no lookup, for any id', {timeout: 60_000}, async t => {
@@ -262,10 +264,10 @@ test('the published tool is closed, read-only and versioned, and its bounds are 
   const {rpc} = await server(t);
   const {frame} = await (async () => { rpc.write({jsonrpc: '2.0', id: 2, method: 'tools/list'}); return rpc.reply(2); })();
   const tools = frame.result.tools as Json[];
-  assert.deepEqual(tools.map(tool => tool.name).sort(), ['cortex_find', 'cortex_get', 'cortex_search', 'cortex_status']);
+  assert.deepEqual(tools.map(tool => tool.name).sort(), ['cortex_find', 'cortex_get', 'cortex_history', 'cortex_search', 'cortex_status']);
   const get = tools.find(tool => tool.name === 'cortex_get')!;
   assert.equal(get.annotations.readOnlyHint, true);
-  assert.deepEqual(get._meta, {schema_version: '2'});
+  assert.deepEqual(get._meta, {schema_version: '3'});
   assert.equal(get.inputSchema.additionalProperties, false);
   assert.deepEqual(Object.keys(get.inputSchema.properties), ['record_id']);
   assert.deepEqual(get.inputSchema.required, ['record_id']);
@@ -279,10 +281,11 @@ test('the published tool is closed, read-only and versioned, and its bounds are 
   assert.doesNotMatch(Object.keys(get.inputSchema.properties).join(' '), /namespace|principal/i);
   const out = get.outputSchema;
   assert.equal(out.additionalProperties, false);
-  assert.deepEqual(out.properties.schema_version, {const: '2'});
+  assert.deepEqual(out.properties.schema_version, {const: '3'});
   const data = out.properties.data;
   assert.equal(data.additionalProperties, false);
-  assert.deepEqual([...data.required].sort(), ['observed_at', 'record_id', 'recorded_at', 'source_ref', 'text', 'version', 'withdrawn_at']);
+  assert.deepEqual([...data.required].sort(), ['entered_via', 'kind', 'observed_at', 'principal', 'project', 'record_id', 'recorded_at',
+    'source_ref', 'text', 'version', 'withdrawn_at']);
 });
 
 test('the server answers a get after every kind of denial, and a session leaves the database bytes unchanged', {timeout: 60_000}, async t => {

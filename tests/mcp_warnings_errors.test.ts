@@ -341,15 +341,15 @@ test('C4: a note saved and then withdrawn is proposed again, like a new one', {t
 
 // --- C5 ---
 
-const VERSIONS = {cortex_status: '2', cortex_search: '2', cortex_find: '2', cortex_get: '2',
-  cortex_propose_observe: '2', cortex_propose_correct: '2', cortex_propose_revoke: '2', cortex_proposal_status: '1'};
+const VERSIONS = {cortex_status: '2', cortex_search: '3', cortex_find: '3', cortex_get: '3', cortex_history: '2',
+  cortex_propose_observe: '3', cortex_propose_correct: '3', cortex_propose_revoke: '2', cortex_proposal_status: '1'};
 
 test('C5: each tool has its own schema version, and only the ones that changed moved', {timeout: 60_000}, async t => {
   const f = fixture(t);
   const s = await connect(t, f, {proposing: true});
   assert.deepEqual(Object.fromEntries(s.tools.map(tool => [tool.name, tool._meta.schema_version])), VERSIONS);
   for (const [name, args] of READS(f)) {
-    assert.equal((await s.data(name, args)).schema_version, '2', name);
+    assert.equal((await s.data(name, args)).schema_version, VERSIONS[name as keyof typeof VERSIONS], name);
   }
   const {data} = await s.data('cortex_propose_observe', {text: 'x'});
   assert.equal((await s.data('cortex_proposal_status', {proposal_id: data.proposal_id})).schema_version, '1');

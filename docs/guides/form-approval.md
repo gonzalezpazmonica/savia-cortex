@@ -16,7 +16,7 @@ Add `--form` at the end of the server arguments, after `--proposals <store>`, fo
 
 ## In the form
 
-The message is what Cortex has stored, not what the assistant says: the text that will be remembered, the one that will be withdrawn or, for a correction, the old text and the new one.
+The message is what Cortex has stored, not what the assistant says: the text that will be remembered, the one that will be withdrawn or, for a correction, the old text and the new one. The kind and the project of a note you are asked to save or correct are shown with it.
 
 **Correct or withdraw?** Read the question before you answer:
 
@@ -39,11 +39,11 @@ One yes to a correction changes both things, the new text in and the old one out
 
 ## Something you already have
 
-If the text is already kept, the assistant is told which note holds it and you are not asked. If a note differs only in spaces, capitals or accents, the form shows both and you choose `guardar las dos` or `descartar`.
+If the text is already kept, the assistant is told which note holds it and you are not asked. If a note differs only in spaces, capitals, accents, kind or project, the form shows both and you choose `guardar las dos` or `descartar`.
 
 ## When there is no form
 
-The assistant gets a terminal command to give you instead. This happens when not everything fits in four lines (about 250 characters; for a correction, both texts together, with no line breaks), when the note changed meanwhile, or when the client cannot show forms. A text that was withdrawn before is asked about like any other, but your yes in the form does not save it: it stays pending, the assistant is not told why, and `proposals show` in your terminal tells you. If your terminal is narrower than 80 columns and you see `… (+N more lines)`, press Esc and use the terminal command.
+The assistant gets a terminal command to give you instead. This happens when not everything fits in four lines (about 250 characters; for a correction, both texts together, with no line breaks), when the kind and the project do not fit either, when the note changed meanwhile, or when the client cannot show forms. A text that was withdrawn before is asked about like any other, but your yes in the form does not save it: it stays pending, the assistant is not told why, and `proposals show` in your terminal tells you. If your terminal is narrower than 80 columns and you see `… (+N more lines)`, press Esc and use the terminal command.
 
 ## The limit
 

@@ -2,11 +2,12 @@ import { createHash } from 'node:crypto';
 import type { CallToolResult, Tool } from '@modelcontextprotocol/sdk/types.js';
 import { isExpired, type Clock, type Identity } from './identity.ts';
 import {
-  MAX_LISTED_PENDING, TOOL_VERSIONS, advice, checkArguments, envelope, envelopeSchema, invalidInput, type Pending,
+  MAX_LABEL_BYTES, MAX_LISTED_PENDING, TOOL_VERSIONS, advice, checkArguments, envelope, envelopeSchema, invalidInput, type Pending,
   type Warning,
 } from './mcp_schema.ts';
 import { APPROVAL_SCHEMA, formApproval, type Approval, type FormClient } from './mcp_form.ts';
 import { checkProposal, ProposalStore, refuseMainDatabase } from './proposal_store.ts';
+import { correctedLabels, type Labels, NO_FIELDS } from './schema.ts';
 import { bounded, CortexError, Store } from './store.ts';
 
 // G2 slices S6 and S7: the proposal tools of SC-008 over MCP (contract: docs/contracts/mcp-v0-proposals.md).
@@ -58,6 +59,11 @@ const PROVENANCE = {
   additionalProperties: false,
 };
 const KEY = text(256, 'Optional.');
+// SC-006 annex A4: fields of the note, never labels inside its text.
+const label = (what: string) => ({type: 'string', minLength: 1, maxLength: MAX_LABEL_BYTES, description: what});
+const KIND = label('Optional, such as decision or rule. Not in the text.');
+const PROJECT = label('Optional, the project it is about.');
+const kept = (what: string) => ({...label(what), type: ['string', 'null']});
 
 // SC-008 refusals carry structuredContent, and the SDK client validates it on errors too: the
 // published schema declares both closed forms.
@@ -115,6 +121,8 @@ export const PROPOSAL_TOOLS: Tool[] = [
   tool('cortex_propose_observe', 'Use when the person decides something or asks you to remember it: one fact per note. ' +
     'If it changes a note: cortex_propose_correct.', ['text'], {
     text: text(65536, 'Observation text.'),
+    kind: KIND,
+    project: PROJECT,
     provenance: PROVENANCE,
     idempotency_key: KEY,
     expected_version: {type: 'integer', const: 0, description: 'Not needed.'},
@@ -125,6 +133,8 @@ export const PROPOSAL_TOOLS: Tool[] = [
     record_id: text(128, 'Record to correct.'),
     expected_version: {type: 'integer', minimum: 1, maximum: Number.MAX_SAFE_INTEGER},
     text: text(65536, 'The whole new text.'),
+    kind: kept('Kept if missing; null removes it.'),
+    project: kept('As kind.'),
     reason: text(1024, 'Why it changes.'),
     provenance: PROVENANCE,
     idempotency_key: KEY,
@@ -176,7 +186,7 @@ type Call = Record<string, unknown>;
 type ClientInfo = {name?: unknown; version?: unknown} | undefined;
 export type ProposalDependencies = {
   identity: Identity;
-  records: Pick<Store, 'execute' | 'sameText'>;
+  records: Pick<Store, 'execute' | 'note' | 'sameText'>;
   proposals: Pick<ProposalStore, 'create' | 'status' | 'list'>;
   clientInfo: () => ClientInfo;
   diagnostic: (code: string) => void;
@@ -237,25 +247,39 @@ export function proposalHandler(deps: ProposalDependencies): (call: Call, signal
 
   // The notes a reader is served that already hold the text of this call, or almost. A text withdrawn before is
   // not among them, and nothing here says so (SC-014 rule 5).
-  const notesLike = (operation: Operation, input: Record<string, unknown>) => operation === 'revoke' ? undefined :
-    records.sameText(scope.namespace, input.text as string, operation === 'correct' ? input.record_id as string : undefined);
+  const notesLike = (operation: Operation, input: Record<string, unknown>) => {
+    if (operation === 'revoke') return undefined;
+    const replaced = operation === 'correct' ? input.record_id as string : undefined;
+    let before: Labels = NO_FIELDS;
+    // A note that is not there is refused later, in the order of SC-008.
+    if (replaced !== undefined) {
+      try { before = records.note(scope, replaced); } catch (error) {
+        if (!(error instanceof CortexError && error.code === 'NOT_FOUND')) throw error;
+      }
+    }
+    return records.sameText(scope.namespace, input.text as string, replaced, correctedLabels(input, before));
+  };
 
   // Creates the proposal of one call, filling in what the caller did not say.
   const create = (operation: Operation, input: Record<string, unknown>, holder: string | undefined) => {
     const origin = (input.provenance ?? {}) as {source_ref?: string; observed_at?: string};
     const source_ref = origin.source_ref ?? UNDECLARED;
-    const change = operation === 'observe' ? {text: input.text, expected_version: 0} :
+    // Only what was given, so that a call without kind and project is the one it always was.
+    const labels = Object.fromEntries(['kind', 'project'].filter(key => input[key] !== undefined).map(key => [key, input[key]]));
+    const change = operation === 'observe' ? {text: input.text, expected_version: 0, ...labels} :
       {record_id: input.record_id, expected_version: input.expected_version,
-        ...(operation === 'correct' ? {text: input.text} : {}), reason: input.reason};
+        ...(operation === 'correct' ? {text: input.text, ...labels} : {}), reason: input.reason};
     // 5: advisory, read-only, in the launch namespace. Acceptance rechecks it.
     const admit = () => {
       if (operation === 'observe') {
         if (holder !== undefined) throw new AlreadySaved(holder);
         return;
       }
-      const record = records.execute(scope, 'get', {record_id: input.record_id}) as {version: number; text: string | null};
+      const record = records.note(scope, input.record_id as string);
       if (record.version !== input.expected_version) throw new CortexError('STALE_VERSION');
-      if (operation === 'correct' && record.text?.normalize('NFC') === (input.text as string).normalize('NFC')) {
+      const after = correctedLabels(input, record);
+      if (operation === 'correct' && record.text?.normalize('NFC') === (input.text as string).normalize('NFC') &&
+          after.kind === record.kind && after.project === record.project) {
         throw new AlreadySaved(input.record_id as string);
       }
     };
@@ -312,7 +336,7 @@ export function proposalHandler(deps: ProposalDependencies): (call: Call, signal
       // Read now, as the warnings are: a replay repeats the receipt, not this.
       const receipt = {...created,
         ...(notes && !holder && notes.similar.length > 0 ? {similar: notes.similar.slice(0, MAX_SIMILAR),
-          message: 'Ya hay algún recuerdo casi igual: solo cambian espacios, mayúsculas o acentos. Díselo a la persona, que elige.'} : {}),
+          message: 'Ya hay algún recuerdo casi igual: solo cambian espacios, mayúsculas, acentos, tipo o proyecto. Díselo a la persona, que elige.'} : {}),
         // The note to correct is not the one that holds the new text: the correction still replaces it.
         ...(operation === 'correct' && holder ? {already_saved: holder, message: 'El texto nuevo ya está guardado en el recuerdo ' +
           `${holder}. Si la persona dice que sí, no se crea otro y el corregido pasa a la historia.`} : {})};

@@ -85,6 +85,12 @@ const BUNDLE_BYTES = [
   code('src/cli.ts', 'stdin cap in readInput (size > ...)', /if \(size > ([^)]+)\) throw new CortexError\('LIMIT_EXCEEDED'\)/),
 ];
 
+const LABEL_BYTES = [
+  code('src/mcp_schema.ts', 'MAX_LABEL_BYTES', /export const MAX_LABEL_BYTES = ([^;]+);/),
+  code('src/schema.ts', 'MAX_LABEL_BYTES', /const MAX_LABEL_BYTES = ([^;]+);/),
+];
+const HISTORY_BYTES = [code('src/mcp_schema.ts', 'MAX_HISTORY_BYTES', /export const MAX_HISTORY_BYTES = ([^;]+);/)];
+
 type Check = {
   doc: string;
   claim: string;
@@ -112,6 +118,10 @@ const CHECKS: Check[] = [
     pattern: /Bound input text to ([\d.,]+ ?(?:[KMG]iB|bytes))/, targets: TEXT_BYTES},
   {doc: 'docs/specs/SC-006-deterministic-first-slice.md', claim: 'query size',
     pattern: /queries to ([\d.,]+ ?(?:[KMG]iB|bytes)) in UTF-8/, targets: QUERY_BYTES},
+  {doc: 'docs/contracts/mcp-v0.md', claim: 'kind and project size',
+    pattern: /`kind` and `project`, both optional \(1 to ([\d,]+ UTF-8 bytes)\)/, targets: LABEL_BYTES},
+  {doc: 'docs/contracts/mcp-v0.md', claim: 'text of one cortex_history reply',
+    pattern: /at most \d+ versions and ([\d,]+ KiB) of text/, targets: HISTORY_BYTES},
 ];
 
 for (const check of CHECKS) {

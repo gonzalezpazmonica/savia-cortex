@@ -154,7 +154,7 @@ function codeOf(frame: Json): {code: string, form: string} {
 }
 
 test('the error table is a closed set: every row has a unique code, a known form and an effect', () => {
-  assert.equal(TOOL_VERSIONS.cortex_search, '2');
+  assert.equal(TOOL_VERSIONS.cortex_search, '3');
   const codes = ERROR_TABLE.map(row => row.code);
   assert.deepEqual(codes, [...new Set(codes)], 'codes are unique');
   assert.deepEqual([...codes].sort(), ['DEADLINE_EXCEEDED', 'IDENTITY_EXPIRED', 'INVALID_INPUT', 'METHOD_NOT_FOUND', 'NOT_FOUND', 'UNAVAILABLE', 'UNKNOWN_TOOL', 'WORK_CAP_EXCEEDED']);

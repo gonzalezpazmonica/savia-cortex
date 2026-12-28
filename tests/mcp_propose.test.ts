@@ -23,7 +23,7 @@ import {advice} from '../src/mcp_schema.ts';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const NODE_FLAGS = ['--disable-warning=ExperimentalWarning', '--experimental-strip-types'];
-const READ_TOOLS = ['cortex_find', 'cortex_get', 'cortex_search', 'cortex_status'];
+const READ_TOOLS = ['cortex_find', 'cortex_get', 'cortex_history', 'cortex_search', 'cortex_status'];
 const PROPOSE = ['cortex_propose_correct', 'cortex_propose_observe', 'cortex_propose_revoke'];
 // S7 adds the status tool; it proposes nothing and decides nothing (tests/sc008_s7_mcp.test.ts).
 const ALL_TOOLS = [...READ_TOOLS, ...PROPOSE, 'cortex_proposal_status'].sort();
@@ -201,7 +201,7 @@ test('discovery: closed and versioned schemas, no identity or decision argument,
     assert.deepEqual(Object.keys(refused.properties), ['error'], tool.name);
     assert.equal(tool.annotations.readOnlyHint, false, tool.name);
     assert.equal(tool.annotations.destructiveHint, false, tool.name);
-    assert.equal(tool._meta.schema_version, '2', tool.name);
+    assert.equal(tool._meta.schema_version, tool.name === 'cortex_propose_revoke' ? '2' : '3', tool.name);
   }
   for (const name of ['cortex_accept_proposal', 'cortex_reject_proposal', 'cortex_proposals_accept',
     'cortex_proposals_list', 'cortex_observe', 'cortex_revoke']) {

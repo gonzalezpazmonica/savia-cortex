@@ -9,7 +9,8 @@ import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { ElicitRequestSchema } from '@modelcontextprotocol/sdk/types.js';
-import * as schema from '../src/mcp_schema.ts';
+import * as notes from '../src/mcp_notes.ts';
+import { TOOL_VERSIONS } from '../src/mcp_schema.ts';
 import { ProposalStore } from '../src/proposal_store.ts';
 import { Store } from '../src/store.ts';
 
@@ -270,7 +271,7 @@ test('C2: a hit carries the first line of its text, cut at 160 characters and wi
   // Neither an escape nor a pair of surrogates is cut in half.
   for (const [filler, unit] of [['\u200B', '\\u{200B}'], ['😀', '😀']]) {
     for (let head = 0; head < 9; head++) {
-      const line = schema.firstLine('a'.repeat(head) + filler.repeat(100));
+      const line = notes.firstLine('a'.repeat(head) + filler.repeat(100));
       assert.ok(line.length <= 160 && line.isWellFormed());
       assert.equal(line.slice(head, -1).replaceAll(unit, ''), '');
     }
@@ -293,8 +294,8 @@ test('C2: no hit is a replaced or a withdrawn note, not even one that left betwe
   const hit = (record_id: string) => ({record_id, version: 1});
   const found = {outcome: 'matches', hits: [hit(first)], truncated: false};
   const read = (id: string) => main(f, store => store.note(scope, id));
-  assert.deepEqual(schema.withNotes(found, read), {outcome: 'nothing_relevant', hits: [], truncated: false});
-  assert.deepEqual((schema.withNotes({hits: [hit(gone), hit(now)], truncated: true}, read).hits as Json[]).map(row => row.record_id), [now]);
+  assert.deepEqual(notes.withNotes(found, read), {outcome: 'nothing_relevant', hits: [], truncated: false});
+  assert.deepEqual((notes.withNotes({hits: [hit(gone), hit(now)], truncated: true}, read).hits as Json[]).map(row => row.record_id), [now]);
 });
 
 // --- C3 ---
@@ -422,7 +423,7 @@ test('C4: the history has a written limit and says when there is more; no text i
     source_ref: 's', observed_at: OBSERVED, recorded_at: OBSERVED, replaced_by: last ? null : `v${index + 1}`,
     replaced_at: last ? null : OBSERVED, kind: null, project: null, entered_via: 'form', principal: 'p'}) as any;
   const chain = (count: number, text = 'x') => Array.from({length: count}, (_, i) => version(i, text, i === count - 1));
-  const at = (versions: any[]) => schema.historyData(versions, versions.at(-1).record_id) as Json;
+  const at = (versions: any[]) => notes.historyData(versions, versions.at(-1).record_id) as Json;
   assert.deepEqual([at(chain(20)).versions.length, at(chain(20)).truncated], [20, false]);
   const over = at(chain(23));
   assert.deepEqual([over.versions.length, over.truncated, over.versions[0].record_id, over.versions.at(-1).validity], [20, true, 'v3', 'vigente']);
@@ -430,8 +431,8 @@ test('C4: the history has a written limit and says when there is more; no text i
   const big = at(chain(5, 'ñ'.repeat(32768)));
   assert.deepEqual([big.versions.length, big.truncated], [2, true]);
   assert.ok(big.versions.every((v: Json) => v.text.length === 32768));
-  assert.throws(() => schema.historyData([], 'x'), /NOT_FOUND/);
-  assert.throws(() => schema.historyData([version(0, 'x')], 'v0'), /NOT_FOUND/, 'no version in force');
+  assert.throws(() => notes.historyData([], 'x'), /NOT_FOUND/);
+  assert.throws(() => notes.historyData([version(0, 'x')], 'v0'), /NOT_FOUND/, 'no version in force');
   const contract = readFileSync(join(root, 'docs/contracts/mcp-v0.md'), 'utf8').split('\n## cortex_history\n')[1]!.split('\n## ')[0]!;
   assert.match(contract, /20 versions[^.]*128 KiB/);
 });
@@ -451,7 +452,7 @@ test('C4: cortex_history takes one id and nothing else, and refuses an expired i
 // --- C5 ---
 
 test('C5: only the tools that change move their version', () => {
-  assert.deepEqual(schema.TOOL_VERSIONS, {
+  assert.deepEqual(TOOL_VERSIONS, {
     cortex_status: '2', cortex_search: '3', cortex_find: '3', cortex_get: '3', cortex_history: '2',
     cortex_propose_observe: '3', cortex_propose_correct: '3', cortex_propose_revoke: '2', cortex_proposal_status: '1',
   });

@@ -197,23 +197,23 @@ test('an MCP stdio client written without the SDK completes initialize, discover
   ]);
   assert.equal(list.error, undefined, JSON.stringify(list.error));
   const tools = (list.result as {tools: Array<{name: string, inputSchema?: {type?: unknown}}>}).tools;
-  assert.deepEqual(tools.map(tool => tool.name).sort(), ['cortex_find', 'cortex_get', 'cortex_search', 'cortex_status']);
+  assert.deepEqual(tools.map(tool => tool.name).sort(), ['cortex_find', 'cortex_get', 'cortex_history', 'cortex_search', 'cortex_status']);
   for (const tool of tools) assert.equal(tool.inputSchema?.type, 'object', `${tool.name} inputSchema`);
 
-  // 3. cortex_search over the CLI-written store: only alpha, never text, never the revoked record.
+  // 3. cortex_search over the CLI-written store: only alpha, never the revoked record. Of the text, its first line.
   const search = await client.request('search-1', 'tools/call',
     {name: 'cortex_search', arguments: {query: PHRASE.toUpperCase(), limit: 50}});
   assert.equal(search.error, undefined, JSON.stringify(search.error));
   const searchResult = search.result as {isError?: boolean, structuredContent: {schema_version: string, status: string, data: {hits: Json[], truncated: boolean}}, content: Array<{type: string, text: string}>};
   assert.notEqual(searchResult.isError, true, JSON.stringify(searchResult));
-  assert.equal(searchResult.structuredContent.schema_version, '2');
+  assert.equal(searchResult.structuredContent.schema_version, '3');
   assert.equal(searchResult.structuredContent.status, 'ok');
   const {hits, truncated} = searchResult.structuredContent.data;
   assert.equal(truncated, false);
   assert.deepEqual(hits.map(hit => hit.record_id), [kept.record_id],
     `expected only the active alpha record; foreign=${foreign.record_id} revoked=${revoked.record_id}`);
   for (const hit of hits) {
-    assert.deepEqual(Object.keys(hit).sort(), ['observed_at', 'record_id', 'source_ref', 'version']);
+    assert.deepEqual(Object.keys(hit).sort(), ['kind', 'observed_at', 'project', 'record_id', 'source_ref', 'untrusted_first_line', 'version']);
     assert.equal(hit.source_ref, 'fixture:alpha-kept');
     assert.equal(hit.version, 1);
   }

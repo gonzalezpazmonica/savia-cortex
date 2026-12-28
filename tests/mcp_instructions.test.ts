@@ -17,7 +17,7 @@ import { ERROR_TABLE, TOOL_VERSIONS } from '../src/mcp_schema.ts';
 import { Store } from '../src/store.ts';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
-const READ = ['cortex_find', 'cortex_get', 'cortex_search', 'cortex_status'];
+const READ = ['cortex_find', 'cortex_get', 'cortex_history', 'cortex_search', 'cortex_status'];
 const PROPOSE = ['cortex_proposal_status', 'cortex_propose_correct', 'cortex_propose_observe', 'cortex_propose_revoke'];
 type Mode = 'read' | 'proposals' | 'form';
 const MODES: Mode[] = ['read', 'proposals', 'form'];
@@ -132,11 +132,16 @@ test('C4: no description carries exam figures, and the total is at most 15 % ove
     const {tools, instructions, description} = await launch(t, mode);
     for (const text of [instructions, ...descriptions(tools)]) assert.doesNotMatch(text, /%|\d+ of \d+|threshold|\bexam\b/i, mode);
     assert.match(description('cortex_find'), /PROVISIONAL, not accepted/, mode);
-    // The merge had no tool to correct: the limit holds for the tools it measured, and the new one has its own.
-    const measured = tools.filter(tool => tool.name !== 'cortex_propose_correct');
-    const own = measured.reduce((sum, tool) => sum + tool.description!.length, 0);
-    const all = descriptions(measured).reduce((sum, text) => sum + text.length, 0);
-    const added = descriptions(tools).reduce((sum, text) => sum + text.length, 0) - all;
+    // The merge had no tool to correct and none for the history: the limit holds for the tools it measured. The first has its
+    // own here, and what the second adds is counted in tests/mcp_fields.test.ts.
+    const older = tools.filter(tool => tool.name !== 'cortex_history');
+    const measured = older.filter(tool => tool.name !== 'cortex_propose_correct');
+    // The sentence of SC-003-A3 about the door is counted there too: the limit here is for the rest.
+    const door = /entered_via and principal[^.]*\. /.exec(description('cortex_get'))![0].length;
+    const own = measured.reduce((sum, tool) => sum + tool.description!.length, 0) - door;
+    const every = descriptions(measured).reduce((sum, text) => sum + text.length, 0);
+    const all = every - door;
+    const added = descriptions(older).reduce((sum, text) => sum + text.length, 0) - every;
     assert.ok(added <= (mode === 'read' ? 0 : mode === 'proposals' ? 850 : 1150), `${mode} cortex_propose_correct: ${added}`);
     const [ownBefore, allBefore] = UNION[mode];
     t.diagnostic(`${mode}: tools ${own} (was ${ownBefore}), all ${all} (was ${allBefore}), instructions ${instructions.length}`);
@@ -146,11 +151,11 @@ test('C4: no description carries exam figures, and the total is at most 15 % ove
 });
 
 // SHA-256 of tools/list without its descriptions, recorded with SC-003-A2 (warnings, optional inputs, state) and SC-008-A4
-// (the correction, texts already kept).
+// (the correction, texts already kept), and again with SC-003-A3 (kind, project, door, history).
 const SCHEMAS: Record<Mode, string> = {
-  read: 'f59223801cffdede252755143597773e51eaa1245ed0864d989f5108c5639a50',
-  proposals: '5f819134c2ab78c66ac09333e92418d9242141380810580320455a16fe7a3a2d',
-  form: '895521b678877617e312e4d34aebfca6ea0d7c2a206a9af0cc38617b15ea2774',
+  read: '15372f03e9f2c8a4d5d40c47b466ecf9642523f05613893dee36b019ac8a99c8',
+  proposals: 'e9a27f5c11118e7af90b5d1ae459279d5710150c8f62421ab1a95e2de42ea586',
+  form: 'bae10134fd627fd6b1caab9c8b3d9c41112d304bb1682ae97109c8f391ab0015',
 };
 const ERRORS = 'f713bbc73793ff2d619e2f82a4a485a8e765781309f933cb470dc154e2ca3b69';
 

@@ -9,6 +9,7 @@ import {
 import { hiddenRow } from './claims.ts';
 import { isExpired, loadIdentity } from './identity.ts';
 import { readBudget } from './mcp_budget.ts';
+import { historyData, withNotes } from './mcp_notes.ts';
 import { openProposals, PROPOSAL_MAX_BUFFER } from './mcp_propose.ts';
 import {
   DEFAULT_LIMIT, TOOLS, TOOL_VERSIONS, VERSION, checkArguments, envelope, instructions, invalidInput, readTools, statusData,
@@ -22,7 +23,7 @@ const cortexCallSchema = CallToolRequestSchema.extend({params: RequestSchema.sha
 type Params = Record<string, unknown> | undefined;
 type Scope = {principal: string, namespace: string};
 
-type ReadTool = 'cortex_status' | 'cortex_search' | 'cortex_find' | 'cortex_get';
+type ReadTool = 'cortex_status' | 'cortex_search' | 'cortex_find' | 'cortex_get' | 'cortex_history';
 
 // The store says a warning once in its life, and this server lives long: each call asks a store of its own.
 // It is asked after the read, and never waits long for a lock: the reply already has its data.
@@ -228,14 +229,18 @@ async function main() {
         }, () => found);
       }
       case 'cortex_search':
-        return read(name, () => store.execute(scope, 'search',
-          {query: args.query, limit: args.limit ?? DEFAULT_LIMIT}, budget) as Record<string, unknown>, warnings);
       case 'cortex_find':
-        return read(name, () => store.execute(scope, 'find',
-          {query: args.query, limit: args.limit ?? DEFAULT_LIMIT}, budget) as Record<string, unknown>, warnings);
+        return read(name, () => {
+          const {query, kind, project} = args;
+          const found = store.execute(scope, name === 'cortex_find' ? 'find' : 'search',
+            {query, limit: args.limit ?? DEFAULT_LIMIT, kind, project}, budget) as Record<string, unknown>;
+          return withNotes(found, id => store.note(scope, id));
+        }, warnings);
       case 'cortex_get':
         // Closed input: record_id alone. A namespace or principal argument is refused before any lookup.
-        return read(name, () => store.execute(scope, 'get', {record_id: args.record_id}) as Record<string, unknown>, warnings);
+        return read(name, () => store.note(scope, args.record_id as string), warnings);
+      case 'cortex_history':
+        return read(name, () => historyData(store.history(scope.namespace, args.record_id as string), args.record_id as string), warnings);
     }
   });
 

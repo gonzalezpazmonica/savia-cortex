@@ -441,7 +441,7 @@ test('C4: a yes for a record that changed while the form was open applies nothin
 });
 
 test('C4: the MCP process keeps the main database read-only', () => {
-  for (const file of ['src/mcp_form.ts', 'src/mcp_propose.ts', 'src/mcp.ts']) {
+  for (const file of ['src/mcp_form.ts', 'src/mcp_propose.ts', 'src/mcp_notes.ts', 'src/mcp.ts']) {
     const source = readFileSync(join(root, file), 'utf8');
     assert.doesNotMatch(source, /new Store\([^)\n]*, false/, file);
     assert.doesNotMatch(source, /acceptProposal|recordOutcome|\.accept\(|\.reject\(/, file);
@@ -456,16 +456,17 @@ test('C5: without --form nothing changes, also for a client that could show one'
   assert.equal(s.asked.length, 0);
   assert.equal(out.approval, undefined);
   assert.equal(state(f, out.proposal_id), 'PENDING');
-  const tools = JSON.stringify((await s.client.listTools()).tools);
+  // `form` is also one of the doors that cortex_get can name, with or without the flag.
+  const tools = JSON.stringify((await s.client.listTools()).tools).replace('"enum":["form","terminal","direct","unknown"]', '');
   assert.doesNotMatch(tools, /approval|form/);
-  // The published surface without the flag is the recorded one of SC-003-A2 and SC-008-A4, but for the descriptions (SC-003-A1).
+  // The published surface without the flag is the recorded one of SC-003-A2, SC-008-A4 and SC-003-A3, but for the descriptions (SC-003-A1).
   const bare = (value: unknown): unknown => Array.isArray(value) ? value.map(bare) : !value || typeof value !== 'object' ? value :
     Object.fromEntries(Object.entries(value).filter(([key, entry]) => !(key === 'description' && typeof entry === 'string'))
       .map(([key, entry]) => [key, bare(entry)]));
   const propose = (await s.client.listTools()).tools.filter(tool => tool.name.startsWith('cortex_propos'));
   assert.equal(createHash('sha256').update(JSON.stringify(bare(propose))).digest('hex'), MAIN_TOOLS_SHA);
 });
-const MAIN_TOOLS_SHA = '47b56433bf56616939e15ae6e19e80413ab34310d4041d73b70109c247866c1e';
+const MAIN_TOOLS_SHA = '092f8c92257f3559eca7d245e6e969992ad5451d35b75fef589a3bb626e9d8a5';
 
 test('C5: --form without --proposals does not start', () => {
   const run = spawnSync(process.execPath, [...FLAGS, 'src/mcp.ts', 'a', 'b', '--form'], {cwd: root, encoding: 'utf8'});

@@ -226,7 +226,7 @@ Start Claude Code in your project and type:
 /mcp
 ```
 
-The list should show `cortex` as connected, with four tools: `cortex_status`, `cortex_search`, `cortex_find` and `cortex_get`. If it shows *failed* or *pending approval*, see [If something fails](#if-something-fails).
+The list should show `cortex` as connected, with five tools: `cortex_status`, `cortex_search`, `cortex_find`, `cortex_get` and `cortex_history`. If it shows *failed* or *pending approval*, see [If something fails](#if-something-fails).
 
 You can also ask:
 
@@ -250,19 +250,19 @@ Ask in plain words, and name the tool to make it clear:
 Use cortex_search to look for "greenhouse" with a limit of 5. List the source and date of each hit.
 ```
 
-Claude Code may ask for permission before the first tool call. The `data` of the answer has the same shape as step 5:
+Claude Code may ask for permission before the first tool call. The `data` of the answer has the shape of step 5, and each hit adds its kind, its project and the first line of its text:
 
 ```text
-{"schema_version":"2","status":"ok","data":{"hits":[{"record_id":"a9338c92-…","version":1,"source_ref":"fixture:weather-note","observed_at":"2026-11-28T12:00:00.000Z"}],"truncated":false},"warnings":[]}
+{"schema_version":"3","status":"ok","data":{"hits":[{"record_id":"a9338c92-…","version":1,"source_ref":"fixture:weather-note","observed_at":"2026-11-28T12:00:00.000Z","kind":null,"project":null,"untrusted_first_line":"…"}],"truncated":false},"warnings":[]}
 ```
 
-Search hits carry no text. To read a note, ask for it by its id:
+A search hit carries only the first line of the text. To read a note, ask for it by its id:
 
 ```text
 Use cortex_get on the record_id of that hit and show me the text.
 ```
 
-`data` then holds `record_id`, `version`, `source_ref`, `observed_at`, `recorded_at`, `text` and `withdrawn_at`. An id that does not exist, or that belongs to another namespace, answers `NOT_FOUND`.
+`data` then holds `record_id`, `version`, `source_ref`, `observed_at`, `recorded_at`, `text`, `withdrawn_at`, `kind`, `project`, and how and by which identity it was saved (`entered_via`, `principal`). An id that does not exist, or that belongs to another namespace, answers `NOT_FOUND`.
 
 Claude Code sees only records in the namespace from `scope.json` and cannot pick another one. The text it reads with `cortex_get` goes into your Claude Code conversation, so it reaches the model provider. This is one more reason to use made-up data only.
 
@@ -428,9 +428,9 @@ Each proposal file serves one database. If you move or copy the database, start 
 
 ## What Cortex does not do yet
 
-- **No writes through Claude Code.** Started as this guide shows, without `--proposals`, the MCP server only reads: `cortex_status`, `cortex_search`, `cortex_find` and `cortex_get`. Claude Code cannot add, withdraw or propose changes. Use the command-line tool.
+- **No writes through Claude Code.** Started as this guide shows, without `--proposals`, the MCP server only reads: `cortex_status`, `cortex_search`, `cortex_find`, `cortex_get` and `cortex_history`. Claude Code cannot add, withdraw or propose changes. Use the command-line tool.
 - **No meaning-based search.** `search` returns matching records newest first, at most 50; `find` ranks by shared words only.
-- **No text in search results.** Hits point to records; `cortex_get` returns the text of one.
+- **Little text in search results.** On the command line hits carry none, and in Claude Code only the first line; `cortex_get` returns the whole text of one.
 - **No network service in this setup.** The MCP server and the command-line tool open no port: Claude Code starts Cortex as a local process. The phone page is a separate server, parked and off, with made-up data, that only runs if you start it by hand ([on your own computer](phone-demo.md), or [with encryption and pairing](phone-vpn.md) on one private address). It does not open your memory.
 - **Exports have limits.** At most 4,096 records and 8 MiB per export, for the whole namespace. Saving is not stopped by them. Withdrawn records still count. From 80% of either limit, `observe`, a `batch` with observations and `proposals accept` of a new note also write a warning on standard error (`BACKUP_NEAR_LIMIT`, later `BACKUP_OVER_LIMIT`) with `notes_left`, and `printf '{}\n' | npm run --silent cortex -- status <scope.json> <database>` reports the same at any time. `cortex_status` in Claude Code does not report it yet.
 - **Preview only.** Use made-up data. Data formats may change between versions.
@@ -472,8 +472,8 @@ In Claude Code:
 
   `{"error":"UNAVAILABLE"}` usually means the database does not exist yet or a path is wrong. Add an observation first (step 4) and use absolute paths. `{"error":"INVALID_INPUT"}` means `scope.json` is not valid. A warning that SQLite is an experimental feature is normal, and so is the line `{"event":"SHUTDOWN","store":"closed"}`. If that is all you see and the command ends, the server command works, and the problem is in the Claude Code settings.
 - **`/mcp` shows pending approval.** Approve the `.mcp.json` server when Claude Code asks, or restart Claude Code in the project.
-- **A tool call fails with invalid arguments (`INVALID_INPUT`).** `cortex_search` accepts only `query` (1 to 1,024 bytes) and `limit` (1 to 50), both required. `cortex_get` accepts only `record_id` (1 to 128 characters of `A-Z a-z 0-9 . _ : -`).
-- **`UNKNOWN_TOOL`.** With the server started as this guide shows, without `--proposals`, only `cortex_status`, `cortex_search`, `cortex_find` and `cortex_get` exist. Writes go through the command-line tool.
+- **A tool call fails with invalid arguments (`INVALID_INPUT`).** `cortex_search` accepts only `query` (1 to 1,024 bytes, required), `limit` (1 to 50), `kind` and `project`. `cortex_get` accepts only `record_id` (1 to 128 characters of `A-Z a-z 0-9 . _ : -`).
+- **`UNKNOWN_TOOL`.** With the server started as this guide shows, without `--proposals`, only `cortex_status`, `cortex_search`, `cortex_find`, `cortex_get` and `cortex_history` exist. Writes go through the command-line tool.
 - **`cortex_get` says `NOT_FOUND`.** No record with that id in your namespace. Copy the `record_id` from a search hit.
 - **A tool result says `UNAVAILABLE`.** The database could not be read. Check that the file still exists and that no other program has locked it for long.
 

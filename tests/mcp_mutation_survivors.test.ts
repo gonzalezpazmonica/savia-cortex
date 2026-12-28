@@ -108,12 +108,12 @@ test('published tool schemas are closed, read-only and match the bounds the serv
   const {client} = await connect(t, scopePath, database);
   const {tools} = await client.listTools();
   const byName = Object.fromEntries(tools.map(tool => [tool.name, tool]));
-  assert.deepEqual(Object.keys(byName).sort(), ['cortex_find', 'cortex_get', 'cortex_search', 'cortex_status']);
+  assert.deepEqual(Object.keys(byName).sort(), ['cortex_find', 'cortex_get', 'cortex_history', 'cortex_search', 'cortex_status']);
 
   for (const tool of tools) {
     assert.equal(tool.annotations?.readOnlyHint, true, `${tool.name} is published as read-only`);
     assert.ok(tool.outputSchema, `${tool.name} publishes an output schema`);
-    assertClosed(tool.inputSchema as Schema, `${tool.name}.input`, ['cortex_search', 'cortex_find'].includes(tool.name) ? ['limit'] : []);
+    assertClosed(tool.inputSchema as Schema, `${tool.name}.input`, ['cortex_search', 'cortex_find'].includes(tool.name) ? ['limit', 'kind', 'project'] : []);
     assertClosed(tool.outputSchema as Schema, `${tool.name}.output`);
   }
 

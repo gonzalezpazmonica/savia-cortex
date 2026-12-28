@@ -1,6 +1,7 @@
 // The yes given in the conversation (docs/specs/SC-008-A2-form-approval.md): after a proposal is stored,
 // the person is asked through an MCP elicitation form, and their answer is applied by the same
-// `cortex proposals` commands they would type, run as a child process. This process never opens the main
+// `cortex proposals` commands they would type, run as a child process (a yes, by src/mcp_accept.ts, which only adds that
+// it was given in the form). This process never opens the main
 // database for writing. Off unless the launch says --form.
 import { execFile } from 'node:child_process';
 import { resolve } from 'node:path';
@@ -35,15 +36,18 @@ const ROW = 72;
 const DEFAULT_TIMEOUT_MS = 300_000;
 const COMMAND_TIMEOUT_MS = 30_000;
 const CLI = fileURLToPath(new URL('./cli.ts', import.meta.url));
+const ACCEPT = fileURLToPath(new URL('./mcp_accept.ts', import.meta.url));
 const FLAGS = ['--disable-warning=ExperimentalWarning', '--experimental-strip-types'];
 
 function timeoutFromEnv(raw = process.env.CORTEX_FORM_TIMEOUT_MS): number {
   return raw && /^[1-9]\d{2,6}$/.test(raw) ? Number(raw) : DEFAULT_TIMEOUT_MS;
 }
 
-// Screen rows the text takes, wrapping by words; a character from U+0300 on counts double, as in proposals show.
+// Columns of the screen; a character from U+0300 on counts double, as in proposals show.
+const width = (part: string) => [...part].reduce((n, c) => n + (c.codePointAt(0)! < 0x300 ? 1 : 2), 0);
+
+// Screen rows the text takes, wrapping by words.
 function rowsOf(text: string): number {
-  const width = (part: string) => [...part].reduce((n, c) => n + (c.codePointAt(0)! < 0x300 ? 1 : 2), 0);
   return text.split('\n').reduce((total, line) => {
     let rows = 1, used = 0;
     for (const word of line.match(/[^ ]+ ?| /g) ?? []) {
@@ -60,11 +64,14 @@ function rowsOf(text: string): number {
 const FIELD_ROW = 68;
 
 type Operation = 'observe' | 'revoke' | 'correct';
+type Label = {shown: string} | null | undefined;
+type Labelled = {kind?: Label; project?: Label};
 // What this server reads of `cortex proposals show --json`.
-type Shown = {
+type Shown = Labelled & {
   operation: Operation; state: ProposalState; payload_hash: string; effect: {code?: unknown} | null;
   text: {shown: string} | null; previous_text?: {shown: string} | null;
-  already_saved?: {identical: string[]; similar: Array<{record_id: string; text: string}>};
+  previous_kind?: Label; previous_project?: Label;
+  already_saved?: {identical: string[]; similar: Array<Labelled & {record_id: string; text: string}>};
   dependents: number | null; previous_versions?: number; hidden_characters: number;
 };
 
@@ -83,8 +90,11 @@ const NOT_ASKED: Record<string, string> = {
 
 type Form = {params: ElicitRequestFormParams; yes: string; no: string; accept: string[]};
 
-// The form of a proposal, or why there is none, in words for the person. The message is made of stored texts
-// alone, so that all four rows are theirs; what an answer does goes in the one field.
+const NAMES = [['kind', 'tipo'], ['project', 'proyecto']] as const;
+
+// The form of a proposal, or why there is none, in words for the person. The message is made of stored texts, so that
+// the four rows are theirs; what an answer does goes in the one field. The kind and project of the only text go there
+// too, where no line of the text can pass for them; of several, before each one.
 function form(shown: Shown): Form | string {
   const code = shown.effect?.code;
   if (typeof code !== 'string' || !ASKED[shown.operation]?.includes(code)) {
@@ -97,15 +107,23 @@ function form(shown: Shown): Form | string {
   // With the very text already in a note, no other one is created and there is nothing to choose.
   const near = kept ? [] : shown.already_saved?.similar ?? [];
   // Each text with its name, unless there is only one.
-  const texts: Array<[string, string]> = [
-    ...(correct ? [['Ahora pone', shown.previous_text!.shown]] as Array<[string, string]> : []),
-    ...near.map((note): [string, string] => ['Ya guardada', note.text]),
-    [correct ? 'Pasará a poner' : 'Nueva, casi igual', shown.text.shown],
+  const texts: Array<[string, string, Labelled]> = [
+    ...(correct ? [['Ahora pone', shown.previous_text!.shown, {kind: shown.previous_kind, project: shown.previous_project}]] as
+      Array<[string, string, Labelled]> : []),
+    ...near.map((note): [string, string, Labelled] => ['Ya guardada', note.text, note]),
+    [correct ? 'Pasará a poner' : 'Nueva, casi igual', shown.text.shown, shown],
   ];
+  // Those that any of the texts has are said of every one.
+  const used = shown.operation === 'revoke' ? [] : NAMES.filter(([key]) => texts.some(([, , labels]) => labels[key]));
+  if (texts.some(([, , labels]) => used.some(([key]) => /[«»]/.test(labels[key]?.shown ?? '')))) {
+    return 'El tipo o el proyecto lleva comillas «» y en el formulario no se distinguiría del texto.';
+  }
+  const named = (labels: Labelled) => used.map(([key, name]) => labels[key] ? `${name} «${labels[key].shown}»` : `sin ${name}`).join(', ');
   if (texts.length > 1 && texts.some(([, text]) => text.includes('\n'))) {
     return 'Son varios textos con saltos de línea y en el formulario no se distinguiría dónde acaba cada uno.';
   }
-  const message = texts.length === 1 ? tabs(shown.text.shown) : texts.map(([name, text]) => `${name}: «${tabs(text)}»`).join('\n');
+  const message = texts.length === 1 ? tabs(shown.text.shown) : texts.map(([name, text, labels]) =>
+    `${name}${used.length > 0 ? ` (${named(labels)})` : ''}: «${tabs(text)}»`).join('\n');
   if (rowsOf(message) > MAX_ROWS) return 'El texto no cabe entero en el formulario, que solo enseña cuatro líneas.';
 
   const versions = shown.previous_versions ?? 0;
@@ -122,9 +140,10 @@ function form(shown: Shown): Form | string {
       `¿Retirar este recuerdo y sus ${versions} versiones anteriores?`, 'retirar', 'conservar',
       ['Se borra su texto. No se puede deshacer.', ...derived]],
   }[shown.operation] as [string, string, string, string[]];
-  const said = [...(shown.hidden_characters > 0 ? ['Ojo: signos ocultos \\u{…}.'] : []), ...effect].join(' ');
-  if (title.length > FIELD_ROW || said.length > FIELD_ROW) return 'Lo que haría un sí no cabe entero en el formulario.';
-  const description = [`${said} Esc: pendiente.`, said].find(text => said !== '' && text.length <= FIELD_ROW) ?? 'Esc: queda pendiente.';
+  const own = texts.length > 1 ? [] : used.map(([key, name]) => `${name[0]!.toUpperCase()}${name.slice(1)}: «${shown[key]!.shown}».`);
+  const said = [...(shown.hidden_characters > 0 ? ['Ojo: signos ocultos \\u{…}.'] : []), ...own, ...effect].join(' ');
+  if (title.length > FIELD_ROW || width(said) > FIELD_ROW) return own.length > 0 ? 'El tipo y el proyecto no caben enteros en el formulario.' : 'Lo que haría un sí no cabe entero en el formulario.';
+  const description = [`${said} Esc: pendiente.`, said].find(text => said !== '' && width(text) <= FIELD_ROW) ?? 'Esc: queda pendiente.';
   return {yes, no, accept: near.length > 0 ? ['--keep-both'] : [], params: {mode: 'form', message, requestedSchema: {
     type: 'object',
     properties: {decision: {type: 'string', title, description, enum: [yes, no]}},
@@ -148,7 +167,7 @@ export function formApproval(options: FormOptions) {
   // state of the proposal afterwards says what happened.
   const cli = (verb: 'show' | 'accept' | 'reject', id: string, extra: string[] = []) =>
     new Promise<Record<string, any>>(done => {
-      execFile(process.execPath, [...FLAGS, CLI, 'proposals', verb, ...files, id, ...extra, '--json'],
+      execFile(process.execPath, [...FLAGS, ...(verb === 'accept' ? [ACCEPT] : [CLI, 'proposals']), verb, ...files, id, ...extra, '--json'],
         {timeout: COMMAND_TIMEOUT_MS, maxBuffer: 4 * 1024 * 1024, encoding: 'utf8'}, (_error, stdout, stderr) => {
           // Codes and warnings of the command (no payload text) go on to this server's log.
           for (const line of stderr.split('\n')) {

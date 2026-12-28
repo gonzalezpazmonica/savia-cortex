@@ -55,22 +55,22 @@ test('cortex_search answers in the envelope; hits and truncated move under data'
   const reply = await client.callTool({name: 'cortex_search', arguments: {query: 'harbor lantern', limit: 2}}) as Json;
   const body = reply.structuredContent;
   assert.deepEqual(Object.keys(body).sort(), ['data', 'schema_version', 'status', 'warnings']);
-  assert.equal(body.schema_version, '2');
+  assert.equal(body.schema_version, '3');
   assert.equal(body.status, 'ok');
   assert.deepEqual(body.warnings, []);
   assert.deepEqual(Object.keys(body.data).sort(), ['hits', 'truncated']);
   assert.equal(body.data.hits.length, 2);
   assert.equal(body.data.truncated, true);
-  for (const hit of body.data.hits) assert.deepEqual(Object.keys(hit).sort(), ['observed_at', 'record_id', 'source_ref', 'version']);
+  for (const hit of body.data.hits) assert.deepEqual(Object.keys(hit).sort(), ['kind', 'observed_at', 'project', 'record_id', 'source_ref', 'untrusted_first_line', 'version']);
   assert.deepEqual(reply.content, [{type: 'text', text: JSON.stringify(body)}]);
   const empty = await client.callTool({name: 'cortex_search', arguments: {query: 'nothingmatches', limit: 2}}) as Json;
-  assert.deepEqual(empty.structuredContent, {schema_version: '2', status: 'ok', warnings: [], data: {hits: [], truncated: false}});
+  assert.deepEqual(empty.structuredContent, {schema_version: '3', status: 'ok', warnings: [], data: {hits: [], truncated: false}});
 });
 
 test('published schemas are versioned and closed: output schemas require the envelope keys and pin the version', async t => {
   const client = await connect(t);
   const {tools} = await client.listTools();
-  assert.deepEqual(tools.map(tool => tool.name).sort(), ['cortex_find', 'cortex_get', 'cortex_search', 'cortex_status']);
+  assert.deepEqual(tools.map(tool => tool.name).sort(), ['cortex_find', 'cortex_get', 'cortex_history', 'cortex_search', 'cortex_status']);
   for (const tool of tools) {
     const out = tool.outputSchema as Json;
     assert.equal(out.additionalProperties, false, `${tool.name} output closed`);
@@ -83,7 +83,7 @@ test('published schemas are versioned and closed: output schemas require the env
     assert.equal(out.properties.warnings.items.additionalProperties, false);
     assert.equal(out.properties.data.additionalProperties, false, `${tool.name} data closed`);
     assert.equal((tool.inputSchema as Json).additionalProperties, false, `${tool.name} input closed`);
-    assert.equal((tool._meta as Json)?.schema_version, '2', `${tool.name} declares its schema version in _meta`);
+    assert.equal((tool._meta as Json)?.schema_version, TOOL_VERSIONS[tool.name as keyof typeof TOOL_VERSIONS], `${tool.name} declares its schema version in _meta`);
   }
   const search = tools.find(tool => tool.name === 'cortex_search')!;
   assert.equal((search.outputSchema as Json).properties.data.properties.hits.maxItems, 50);

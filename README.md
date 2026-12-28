@@ -15,6 +15,7 @@ TypeScript on Node.js with its own SQLite store ([ADR-003](docs/adr/ADR-003-sqli
 | Find by words or a question | `find` | `cortex_find` |
 | Find an exact piece of text | `search` | `cortex_search` |
 | Read one note | — | `cortex_get` |
+| See what a corrected note said before | `proposals` (`history`) | `cortex_history` |
 | Correct a note, keeping the old text as history | — | `cortex_propose_correct` |
 | Withdraw a note, erasing its text and its history | `revoke`, or `batch` | `cortex_propose_revoke` |
 | Say yes or no to a proposal | `proposals` (`list`, `show`, `accept`, `reject`) | None. `cortex_proposal_status` only reports the outcome |
@@ -49,7 +50,7 @@ printf '%s\n' '{"query":"when is the greenhouse watered?","limit":5}' |
   npm run --silent cortex -- find ~/cortex-demo/scope.json ~/cortex-demo/cortex.sqlite
 ```
 
-The answer to `find` has one hit with its `record_id` and no text: an assistant reads the text with `cortex_get`.
+The answer to `find` has one hit with its `record_id` and no text: an assistant sees its first line and reads the text with `cortex_get`.
 
 To use it from Claude Code, run the `claude mcp add` line that the install script printed, then ask: *When is the demo greenhouse watered?* Ask it to remember something and it leaves a proposal. See and decide it in your terminal with `proposals list`, `show` and `accept`. The install script printed the full `proposals list` line; the proposal store appears the first time Claude Code starts the server.
 
