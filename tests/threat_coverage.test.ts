@@ -73,9 +73,12 @@ test('export fails closed on a withdrawn row whose text survived in storage', t 
   const {record_id} = store.execute(alice, 'observe', observation('stale-1')) as {record_id: string};
   store.execute(alice, 'revoke', {record_id, expected_version: 1, reason: REASON,
     idempotency_key: 'stale-revoke'});
-  // Test-only direct write: a state the public API cannot produce.
-  (store as unknown as {db: DatabaseSync}).db
-    .prepare('UPDATE records SET text=? WHERE id=?').run(TEXT, record_id);
+  // Test-only direct write: a state the public API cannot produce, and that the database refuses (SC-006 A4).
+  const {db} = store as unknown as {db: DatabaseSync};
+  const survive = () => db.prepare('UPDATE records SET text=? WHERE id=?').run(TEXT, record_id);
+  assert.throws(survive, /impossible state/);
+  db.exec('DROP TRIGGER guard_records_update');
+  survive();
 
   let exported: unknown;
   assert.throws(() => { exported = store.execute(alice, 'export', {}); }, error =>
@@ -135,7 +138,7 @@ test('a CLI write blocked by a held lock fails in bounded time with a redacted t
   assert.equal(blocked.signal, null, `CLI still waiting after ${blocked.elapsed} ms`);
   assert.equal(blocked.status, 1, blocked.stderr);
   assert.equal(blocked.stdout, '');
-  assert.match(blocked.stderr, /^\{"error":"[A-Z_]+"\}\n$/);
+  assert.match(blocked.stderr, /^\{"error":"UNAVAILABLE","detail":"DATABASE_BUSY: [^"\\]+"\}\n$/);
   for (const secret of [TEXT, dir]) assert.ok(!blocked.stderr.includes(secret), secret);
 
   const exported = cli(scope, database, 'export', {});

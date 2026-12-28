@@ -475,9 +475,13 @@ test('revoked content: it does not come back through search, get, export or a re
 test('forgery: a caller cannot choose namespace, id or version', t => {
   const w = workspace(t);
   assert.notEqual(cli(w, 'observe', {...observation('a', 'x'), namespace: 'other'}).status, 0);
-  const made = ok(w, 'observe', {...observation('b', 'y'), record_id: 'chosen', version: 7, principal: 'root'});
-  assert.notEqual(made.record_id, 'chosen');
-  assert.equal(made.version, 1);
+  // SC-006 A4: a field that observe does not know is refused; it was left out in silence before.
+  for (const forged of [{record_id: 'chosen'}, {id: 'chosen'}, {version: 7}, {principal: 'root'}, {entered_via: 'form'}]) {
+    const refused = cli(w, 'observe', {...observation('b', 'y'), ...forged});
+    assert.deepEqual([refused.status, JSON.parse(refused.stderr).error], [1, 'INVALID_INPUT']);
+  }
+  assert.equal(found(w, 'y'), 0);
+  assert.equal(ok(w, 'observe', observation('b', 'y')).version, 1);
 });
 
 test('retries: a repeated write is one record, and the same key with other content is refused', t => {
@@ -606,12 +610,23 @@ test('permissions: a main database that another group can write is refused', t =
   assert.match(JSON.parse(run.stderr).detail, /^DATABASE_OPEN_TO_OTHERS:/);
 });
 
-test('truncation: a database deleted on purpose can be started again beside its ledger', t => {
+// Until SC-006 annex A3 an ordinary command started an empty database here.
+test('truncation: a deleted database is not started again beside its ledger, and restore recovers it', t => {
   const w = workspace(t);
   const id = ok(w, 'observe', observation('a', 'text')).record_id;
-  ok(w, 'revoke', revocation('r', id));
+  ok(w, 'observe', observation('b', 'kept'));
+  const revoked = ok(w, 'revoke', revocation('r', id));
+  const bundle = ok(w, 'export', {});
   rmSync(w.db);
-  assert.deepEqual(ok(w, 'export', {}).records, []);
+  const lost = cli(w, 'export', {});
+  assert.equal(lost.status, 1, lost.stdout);
+  assert.match(JSON.parse(lost.stderr).detail, /^DATABASE_MISSING:/);
+  assert.equal(existsSync(w.db), false);
+  const run = spawnSync(process.execPath, [...NODE, join(root, 'src', 'cli.ts'), 'restore', w.scope, w.db],
+    {input: JSON.stringify(bundle), encoding: 'utf8', timeout: 30_000, killSignal: 'SIGKILL',
+      env: {...process.env, CORTEX_WITHDRAWAL_WATERMARK: revoked.watermark}});
+  assert.equal(run.status, 0, run.stderr);
+  assert.deepEqual(ok(w, 'export', {}).records, bundle.records);
 });
 
 test('links: a withdrawal ledger with a second hard link writes nothing into the shared file', t => {

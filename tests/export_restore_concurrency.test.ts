@@ -11,7 +11,7 @@ import { Store } from '../src/store.ts';
 import {
   CHILD_TIMEOUT_MS, EXPORT_RACE_TIMEOUT_MS, RACE_ROUNDS, RACE_TIMEOUT_MS, roundBudget, STARTUP_MS,
 } from './race_budget.ts';
-import { carryLedger, ledgeredTarget } from './support/restore_gate.ts';
+import { carryLedger, ledgeredTarget, startTarget } from './support/restore_gate.ts';
 
 // Races between real CLI processes on one SQLite file for restore and export.
 // Concurrent observe/revoke writers alone are covered by concurrent_writes.test.ts.
@@ -100,8 +100,8 @@ function failed(run: Run, code: string) {
 function rows(database: string): Row[] {
   const db = new DatabaseSync(database, {readOnly: true});
   try {
-    return db.prepare(`SELECT namespace,id,version,source_ref,observed_at,recorded_at,text,withdrawn_at
-      FROM records ORDER BY namespace, id`).all().map(row => ({...row}));
+    return db.prepare(`SELECT namespace,id,version,source_ref,observed_at,recorded_at,text,withdrawn_at,
+      kind,project,entered_via,principal FROM records ORDER BY namespace, id`).all().map(row => ({...row}));
   } finally {
     db.close();
   }
@@ -179,7 +179,7 @@ test('restore racing observe on an empty store: either order, never a partial bu
   const observation = {source_ref: 'fixture:racer', observed_at: '2026-11-28T13:00:00Z',
     text: 'observation racing a restore', idempotency_key: 'racer'};
   for (let round = 0; round < ROUNDS; round++) {
-    const targets = Array.from({length: TARGETS}, () => carryLedger(h.database(), origin));
+    const targets = Array.from({length: TARGETS}, () => startTarget(h.database(), origin));
     // Restore spends a few ms verifying the bundle before it opens its write
     // transaction, so the observes are fed with growing lags to land on both
     // sides of it; the store alone decides the real order.
@@ -198,6 +198,7 @@ test('restore racing observe on an empty store: either order, never a partial bu
         id: receipt.record_id, version: 1, source_ref: observation.source_ref,
         observed_at: '2026-11-28T13:00:00.000Z', recorded_at: null,
         text: observation.text, withdrawn_at: null,
+        kind: null, project: null, entered_via: 'direct', principal: one.principal,
       });
       const rest = stored.filter(row => row.id !== receipt.record_id);
       if (restore.status === 0) {
@@ -232,7 +233,7 @@ test('export racing revokes yields self-consistent bundles and touches no other 
     // Namespace two holds rows with the same ids, so a write or read that
     // loses its namespace filter shows up here.
     const raw = new DatabaseSync(database);
-    raw.prepare(`INSERT INTO records SELECT 'two', id, version, source_ref, observed_at, recorded_at,
+    raw.prepare(`INSERT INTO records(namespace,id,version,source_ref,observed_at,recorded_at,text,withdrawn_at) SELECT 'two', id, version, source_ref, observed_at, recorded_at,
       'other namespace text', withdrawn_at FROM records WHERE namespace='one'`).run();
     raw.close();
     const other = () => rows(database).filter(row => row.namespace !== 'one');

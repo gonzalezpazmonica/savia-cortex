@@ -61,12 +61,16 @@ function validDatabase(dir: string) {
   return database;
 }
 
-function assertTypedFailure(run: Run, code: string, label: string) {
+function assertTypedFailure(run: Run, code: string, label: string, detail?: RegExp) {
   assert.equal(run.signal, null, label);
   assert.notEqual(run.status, 0, label);
   assert.notEqual(run.status, null, label);
   assert.equal(run.stdout, '', label);
-  assert.equal(run.stderr, JSON.stringify({error: code}) + '\n', label);
+  if (detail) {
+    const {error, detail: said, ...rest} = JSON.parse(run.stderr);
+    assert.deepEqual([error, rest, run.stderr.split('\n').length], [code, {}, 2], label);
+    assert.match(said, detail, label);
+  } else assert.equal(run.stderr, JSON.stringify({error: code}) + '\n', label);
   assert.ok(!run.stderr.includes(MARKER), label);
   assert.ok(!/\bat \S|Error:/.test(run.stderr), label);
 }
@@ -153,7 +157,7 @@ test('unusable database files fail UNAVAILABLE without changing bytes or adding 
   for (const database of [notSqlite, empty, noRecords]) {
     const before = readFileSync(database);
     const entries = readdirSync(dir).sort();
-    assertTypedFailure(await mcp([scope, database]), 'UNAVAILABLE', database);
+    assertTypedFailure(await mcp([scope, database]), 'UNAVAILABLE', database, database === notSqlite ? /^DATABASE_DAMAGED: / : undefined);
     assert.deepEqual(readFileSync(database), before, database);
     assert.deepEqual(readdirSync(dir).sort(), entries, database);
   }

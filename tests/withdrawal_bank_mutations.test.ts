@@ -38,7 +38,7 @@ const store = (from: string, to: string): Edit => ({file: 'store.ts', from, to})
 // restore has to remove both, or nothing leaks and there is nothing to notice.
 const NO_LEDGER_READS = {file: 'store.ts', from: 'this.checkDamage(false);',
   to: 'this.checkDamage(false); if (namespace) return new Set<string>();'};
-const RESTORE = 'return this.restoreLocked(namespace, records, named, version === 2 ? data.watermark as string : undefined);';
+const RESTORE = 'return this.restoreLocked(namespace, records, named, version === 1 ? undefined : data.watermark as string);';
 const REVOKED = 'return {record_id: id, version: 2, receipt: randomUUID()};';
 const READ_TEXT = store('const current = this.db.prepare(\'SELECT rowid, version FROM',
   'const current = this.db.prepare(\'SELECT rowid, version, text FROM');

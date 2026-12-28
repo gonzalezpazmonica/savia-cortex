@@ -14,7 +14,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { Store } from '../src/store.ts';
-import { carryLedger } from './support/restore_gate.ts';
+import { startTarget } from './support/restore_gate.ts';
 
 type Row = Record<string, unknown>;
 type Scope = { principal: string; namespace: string };
@@ -133,7 +133,7 @@ function seed(database: string) {
     store.execute(other, 'revoke', {record_id, expected_version: 1, reason: 'fixture', idempotency_key: 'seed-rev'});
     const db = new DatabaseSync(database);
     try {
-      db.prepare(`INSERT INTO records SELECT 'other',id,version,'fixture:twin',observed_at,recorded_at,
+      db.prepare(`INSERT INTO records(namespace,id,version,source_ref,observed_at,recorded_at,text,withdrawn_at) SELECT 'other',id,version,'fixture:twin',observed_at,recorded_at,
         'crash fixture twin',withdrawn_at FROM records WHERE namespace='main' AND id=?`).run(target.record_id);
     } finally {
       db.close();
@@ -215,7 +215,7 @@ test('restore killed at COMMIT leaves an empty target and its retry restores the
   });
   const N = bundle.records.length;
   // TARGET_NOT_EMPTY looks at the whole file (D1, open), so the target base holds no other namespace.
-  const database = carryLedger(join(dir, 'target.db'), source);
+  const database = startTarget(join(dir, 'target.db'), source);
 
   const pending = crashAtCommit(database, main, 'restore', bundle);
   assert.equal(pending.records.length, N, 'the kill must land after every restored row');

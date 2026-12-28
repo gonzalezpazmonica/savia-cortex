@@ -22,6 +22,8 @@ function fresh(): string {
 function wipe(path: string) {
   for (const suffix of ['', '-wal', '-shm', '-journal']) rmSync(path + suffix, {force: true});
 }
+// The open that the `restore` command makes: a lost database is recovered through it and through no other (SC-006 A3).
+const reopenToRestore = (path: string) => new Store(path, false, undefined, undefined, {exclusive: true});
 const observe = (s: Store, k: string, text: string) => (s.execute(scope, 'observe', {
   idempotency_key: k, source_ref: 'fixture:' + k, observed_at: AT, text}) as {record_id: string}).record_id;
 
@@ -34,7 +36,7 @@ test('restore of a bundle exported before a revoke does not resurrect the text',
   store.execute(scope, 'revoke', {idempotency_key: 'r', record_id: gone, expected_version: 1, reason: 'x'});
   store.close();
   wipe(path);
-  store = new Store(path);
+  store = reopenToRestore(path);
   try {
     assert.deepEqual(store.execute(scope, 'restore', bundle), {restored: 2});
     const row = store.execute(scope, 'get', {record_id: gone}) as Record<string, unknown>;
@@ -88,7 +90,7 @@ test('a base with withdrawals that loses its ledger rebuilds it from the records
   store.execute(scope, 'revoke', {idempotency_key: 'r2', record_id: second, expected_version: 1, reason: 'x'});
   store.close();
   wipe(path);
-  store = new Store(path);
+  store = reopenToRestore(path);
   try {
     store.execute(scope, 'restore', bundle);
     for (const id of [first, second]) {
@@ -109,7 +111,7 @@ test('a base created before the ledger existed gets its withdrawals written into
   store.close();
   assert.match(readFileSync(path + '.withdrawn', 'utf8'), new RegExp(id));
   wipe(path);
-  store = new Store(path);
+  store = reopenToRestore(path);
   try {
     store.execute(scope, 'restore', bundle);
     assert.equal((store.execute(scope, 'get', {record_id: id}) as Record<string, unknown>).text, null);
@@ -141,7 +143,7 @@ test('P1: a base lost together with its sibling ledger still redacts a pre-withd
   store.close();
   wipe(path);
   rmSync(path + '.withdrawn');
-  store = new Store(path);
+  store = reopenToRestore(path);
   try {
     store.execute(scope, 'restore', bundle);
     const row = store.execute(scope, 'get', {record_id: id}) as Record<string, unknown>;
@@ -173,7 +175,7 @@ test('P2: the mirror is keyed by the real path, so a symlinked path finds the sa
   store.close();
   wipe(real);
   rmSync(real + '.withdrawn');
-  store = new Store(join(link, 'a.db'));
+  store = reopenToRestore(join(link, 'a.db'));
   try {
     store.execute(scope, 'restore', bundle);
     assert.equal((store.execute(scope, 'get', {record_id: id}) as Record<string, unknown>).text, null);
@@ -246,7 +248,7 @@ test('r1 P2-2 (round 3): restore with an unreadable mirror fails closed as UNAVA
   // a directory in place of the mirror is unreadable (EISDIR) whatever the user, root included
   rmSync(join(mirrors, mine));
   mkdirSync(join(mirrors, mine));
-  store = new Store(path);
+  store = reopenToRestore(path);
   try {
     assert.throws(() => store.execute(scope, 'restore', bundle), {code: 'UNAVAILABLE'});
   } finally { store.close(); }
@@ -359,7 +361,7 @@ test('P2: the mirror is keyed by the real file, so a symlink to the database fin
   wipe(target);
   rmSync(link + '.withdrawn', {force: true});
   rmSync(target + '.withdrawn', {force: true});
-  store = new Store(target);
+  store = reopenToRestore(target);
   try {
     store.execute(scope, 'restore', bundle);
     assert.equal((store.execute(scope, 'get', {record_id: id}) as Record<string, unknown>).text, null);

@@ -34,10 +34,11 @@ function bundle(namespace: string, records: Row[]) {
   return {...body, sha256: sha(body)};
 }
 
-// What export writes for these records when nothing is withdrawn (SC-007 A5: v2, empty manifest).
+// What export writes for these records when nothing is withdrawn (SC-007 A5: empty manifest; SC-006 A4: v3, with the fields that a v1 bundle does not say).
 function exported(namespace: string, records: Row[]) {
-  const {sha256, schema_version, ...rest} = bundle(namespace, records);
-  const body = {schema_version: 2, ...rest, withdrawals: [], withdrawal_hashes: [],
+  const {sha256, schema_version, ...rest} = bundle(namespace, records.map(record =>
+    ({...record, kind: null, project: null, entered_via: 'unknown', principal: null})));
+  const body = {schema_version: 3, ...rest, withdrawals: [], withdrawal_hashes: [],
     watermark: process.env.CORTEX_WITHDRAWAL_WATERMARK};
   return {...body, sha256: sha(body)};
 }
@@ -142,7 +143,11 @@ test('search excludes withdrawn records', t => {
   // The public API always redacts on withdrawal, so a NULL text alone would
   // hide the row. Keep the withdrawn_at filter honest against a row whose
   // text survived withdrawal (defence in depth; test-only direct write).
-  raw(store).prepare("UPDATE records SET text='shared term' WHERE id=?").run('gone');
+  // The database refuses it itself since SC-006 A4, so its guard is taken away first.
+  const survive = () => raw(store).prepare("UPDATE records SET text='shared term' WHERE id=?").run('gone');
+  assert.throws(survive, /impossible state/);
+  raw(store).exec('DROP TRIGGER guard_records_update');
+  survive();
   assert.deepEqual(ids(store, 'shared'), ['live']);
 });
 

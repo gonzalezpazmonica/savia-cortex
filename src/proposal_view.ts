@@ -3,6 +3,7 @@
 // escaped and said so, and every line of it is marked so it cannot pass for a line of this program.
 import type { Version } from './history.ts';
 import type { AcceptOutcome, ProposalView } from './proposal_store.ts';
+import { correctedLabels, type Labels } from './schema.ts';
 import { loose } from './store.ts';
 
 // Controls (line feed and tab aside), format and direction characters, line separators, private use,
@@ -45,14 +46,14 @@ const REASONS: Record<string, string> = {
   STALE_VERSION: 'el recuerdo cambió después de que se propusiera',
   ALREADY_REVOKED: 'ese recuerdo ya estaba retirado o corregido',
   NOT_FOUND: 'ese recuerdo ya no existe',
-  SAME_TEXT: 'el texto nuevo es el mismo que ya tenía el recuerdo',
+  SAME_TEXT: 'el recuerdo ya tenía ese mismo texto, tipo y proyecto',
   IDENTITY_EXPIRED: 'el permiso de quien lo propuso ha caducado',
   NAMESPACE_RESTORED: 'los recuerdos se restauraron desde una copia después de proponerlo',
 };
 
 const EXPLANATIONS: Record<string, string> = {
   NOT_FOUND: 'No hay ninguna propuesta con ese número para este permiso.',
-  SIMILAR_EXISTS: 'Ya hay un recuerdo que solo se distingue de este texto en espacios, mayúsculas o acentos. No se ha ' +
+  SIMILAR_EXISTS: 'Ya hay un recuerdo que solo se distingue de este en espacios, mayúsculas, acentos, tipo o proyecto. No se ha ' +
     'hecho nada y la propuesta sigue pendiente. Míralo con «proposals show»: si quieres tener los dos, copia la línea ' +
     'para decir que sí que aparece allí.',
   NOT_PENDING: 'Esa propuesta ya está decidida y no se puede rechazar. Si se aceptó, para quitar la nota hay que retirarla.',
@@ -114,10 +115,11 @@ function block(text: string, screen = WIDTH) {
 
 // `replaced`: a correction already replaced this note, and its text is still kept. `keepsText`: correcting it would
 // keep the text; it does not when the ledger says it was withdrawn. `earlier`: replaced texts that go with it.
-type Target = {version: number; text: string | null; source_ref: string; dependents: number | undefined;
+type Target = Partial<Labels> & {version: number; text: string | null; source_ref: string; dependents: number | undefined;
   replaced?: boolean; keepsText?: boolean; earlier?: {own: number; derived: number}};
-// The notes that already hold the proposed text, and those that differ only in spaces, capitals or accents.
-export type Same = {identical: string[]; similar: Array<{record_id: string; text: string}>};
+// The notes that already hold the proposed text, kind and project, and those that differ only in spaces, capitals,
+// accents, kind or project.
+export type Same = {identical: string[]; similar: Array<Partial<Labels> & {record_id: string; text: string}>};
 export type Change = {removed: string; added: string};
 
 // Words taken out and put in, in reading order. The words both ends share are set aside first; a middle too
@@ -158,7 +160,7 @@ const KINDS = {observe: 'guardar un recuerdo nuevo', revoke: 'retirar un recuerd
 const SHORT_KINDS = {observe: 'guardar un recuerdo', revoke: 'retirar un recuerdo', correct: 'corregir un recuerdo'} as const;
 
 type Payload = {
-  text?: string; record_id?: string; reason?: string; change_reason?: string; expected_version?: number;
+  kind?: string | null; project?: string | null; text?: string; record_id?: string; reason?: string; change_reason?: string; expected_version?: number;
   provenance?: {source_ref: string; observed_at: string};
 };
 export type Commands = {accept: string; reject: string};
@@ -196,9 +198,12 @@ export const EFFECT_PHRASES: Record<EffectCode, (told: Told) => string> = {
     (told.operation === 'correct' ? swapped(told) : added(told.similar)),
   nothing_changed: told => nothing(told, 'el recuerdo cambió después de proponerlo'),
   nothing_gone: told => nothing(told, told.replaced ? 'ese recuerdo ya se corrigió antes' : 'ese recuerdo ya estaba retirado'),
-  nothing_same: told => nothing(told, 'el texto nuevo es el mismo que el actual'),
+  nothing_same: told => nothing(told, 'el texto nuevo es el mismo que el actual, con el mismo tipo y proyecto'),
   unknown: () => 'No se ha podido comprobar qué pasaría. Mientras siga así, decir que sí fallará sin cambiar nada.',
 };
+
+const visibleLabel = (value: string | null | undefined) =>
+  value === null || value === undefined ? null : {shown: visible(value, true).shown, exact: value};
 
 export function describe(view: ProposalView, target: (id: unknown) => Target | undefined,
                          withdrawn: Array<{record_id: string; withdrawn_at: string | null}> = [], checkProblem?: string,
@@ -227,7 +232,14 @@ export function describe(view: ProposalView, target: (id: unknown) => Target | u
   const field = (value: string | null | undefined) =>
     value === null || value === undefined ? null : {shown: safe(value), exact: value};
 
+  // The kind and project a yes would leave the note with; of a withdrawal, those of the note it takes away.
+  const before: Labels = {kind: record?.kind ?? null, project: record?.project ?? null};
+  const labels = revoke ? before : correctedLabels(payload, before);
+  const single = (value: string | null) => value === null ? null : {shown: safe(value, true), exact: value};
   const shown = {
+    kind: single(labels.kind), project: single(labels.project),
+    previous_kind: single(correct && labels.kind !== before.kind ? before.kind : null),
+    previous_project: single(correct && labels.project !== before.project ? before.project : null),
     principal: safe(view.principal, true), namespace: safe(view.namespace, true),
     client_name: optional(view.client?.name, true), client_version: optional(view.client?.version, true),
     source_ref: optional(payload.provenance?.source_ref, true), observed_at: payload.provenance?.observed_at ?? null,
@@ -236,7 +248,9 @@ export function describe(view: ProposalView, target: (id: unknown) => Target | u
     record_source_ref: optional(record?.source_ref, true),
   };
   const dependents = onRecord && !changed && !gone ? record?.dependents ?? null : null;
-  const unchanged = correct && typeof record?.text === 'string' && record.text.normalize('NFC') === payload.text?.normalize('NFC');
+  const relabelled = labels.kind !== before.kind || labels.project !== before.project;
+  const sameWords = correct && typeof record?.text === 'string' && record.text.normalize('NFC') === payload.text?.normalize('NFC');
+  const unchanged = sameWords && !relabelled;
   const edits = correct && typeof record?.text === 'string' ? changes(record.text, payload.text ?? '') : [];
   const held = same.identical.length > 0 ? visible(same.identical[0], true).shown : undefined;
   const derived = () => record?.dependents === undefined ?
@@ -278,11 +292,14 @@ export function describe(view: ProposalView, target: (id: unknown) => Target | u
       client_version: shown.client_version, client_verified: false},
     provenance: view.payload === null ? null : {source_ref: shown.source_ref, observed_at: shown.observed_at, verified: false},
     record_id: payload.record_id ?? null, expected_version: payload.expected_version ?? null,
+    kind: shown.kind, project: shown.project,
     text: shown.text, reason: shown.reason, record_source_ref: shown.record_source_ref,
     ...(correct ? {previous_text: shown.previous_text,
+      previous_kind: visibleLabel(before.kind), previous_project: visibleLabel(before.project),
       changes: edits.map(edit => ({removed: visible(edit.removed).shown, added: visible(edit.added).shown}))} : {}),
     ...(same.identical.length + same.similar.length === 0 ? {} : {already_saved: {identical: same.identical,
-      similar: same.similar.map(note => ({record_id: note.record_id, text: visible(note.text).shown}))}}),
+      similar: same.similar.map(note => ({record_id: note.record_id, kind: visibleLabel(note.kind), project: visibleLabel(note.project),
+        text: visible(note.text).shown}))}}),
     target_changed: changed, dependents, ...(onRecord ? {previous_versions: earlier} : {}), hidden_characters: escaped,
     effects: pending ? effects : null,
     effect: code === null ? null : {code},
@@ -292,6 +309,15 @@ export function describe(view: ProposalView, target: (id: unknown) => Target | u
 
   const text = (commands: Commands, screen?: number) => {
     const quoted = (value: string) => block(value, screen);
+    // «Tipo» and «Proyecto», one line of the margin each, only when there is something to say.
+    const label = (name: string, now: string | undefined, was: string | undefined, changes: boolean) => now === undefined && !changes ? [] :
+      [quoted(changes ? `${name}: ${was ?? `(sin ${name.toLowerCase()})`} → ${now ?? `(sin ${name.toLowerCase()})`}` : `${name}: ${now}`)];
+    const labelled = () => {
+      const changes = correct && record !== undefined;
+      const lines = [...label('Tipo', shown.kind?.shown, shown.previous_kind?.shown, changes && labels.kind !== before.kind),
+        ...label('Proyecto', shown.project?.shown, shown.previous_project?.shown, changes && labels.project !== before.project)];
+      return lines.length === 0 ? [] : ['', 'Con qué tipo y proyecto (también entran en la huella):', ...lines];
+    };
     const out = [
       `Propuesta ${view.proposal_id}`,
       `Estado: ${STATES[view.state]}` + (view.failure_code ? ` (${REASONS[view.failure_code] ?? view.failure_code})` : ''),
@@ -301,13 +327,14 @@ export function describe(view: ProposalView, target: (id: unknown) => Target | u
       out.push('El texto propuesto ya se borró de la cola. Solo queda su huella:', `  ${view.payload_hash}`);
       return out.join('\n') + '\n';
     }
-    if (view.operation === 'observe') out.push('Lo que se va a recordar:', quoted(shown.text!.shown));
+    if (view.operation === 'observe') out.push('Lo que se va a recordar:', quoted(shown.text!.shown), ...labelled());
     else if (correct) {
       out.push('Ahora pone:', shown.previous_text === null ? '  (su texto ya no está disponible)' : quoted(shown.previous_text.shown),
-        '', 'Pasaría a poner:', quoted(shown.text!.shown), '');
+        '', 'Pasaría a poner:', quoted(shown.text!.shown), ...labelled(), '');
       if (edits.length > 0 || (shown.previous_text !== null && !unchanged)) {
         out.push('Qué cambia:');
-        if (loose(record!.text!) === loose(payload.text!)) out.push('  Solo cambian espacios, mayúsculas o acentos.');
+        if (sameWords) out.push('  El texto no cambia: solo el tipo o el proyecto.');
+        else if (loose(record!.text!) === loose(payload.text!)) out.push('  Solo cambian espacios, mayúsculas o acentos.');
         for (const {removed, added} of edits.slice(0, MAX_CHANGES)) {
           const [from, to] = [visible(removed).shown, visible(added).shown];
           out.push(quoted(removed === '' ? `se añade «${to}»` : added === '' ? `se quita «${from}»` : `«${from}» pasa a ser «${to}»`));
@@ -321,7 +348,7 @@ export function describe(view: ProposalView, target: (id: unknown) => Target | u
         shown.text !== null ? quoted(shown.text.shown) : replaced ?
           '  (una versión anterior: su texto se ve con «proposals history», este número de recuerdo y --with-text)' :
           '  (su texto ya no está disponible)',
-        ...(replaced ? [`  Recuerdo ${visible(String(payload.record_id), true).shown}`] : []), '',
+        ...(replaced ? [`  Recuerdo ${visible(String(payload.record_id), true).shown}`] : []), ...labelled(), '',
         'Motivo que da quien lo propone:', quoted(shown.reason!.shown));
     }
     const client = shown.client_name === null ? '  No dice cómo se llama.' :
@@ -336,9 +363,13 @@ export function describe(view: ProposalView, target: (id: unknown) => Target | u
     if (pending && held !== undefined) {
       out.push('', `Atención: ese texto ya está guardado, en el recuerdo ${held}. Si dices que sí, no se crea otro.`);
     } else if (pending && same.similar.length > 0) {
-      out.push('', 'Atención: ya hay un recuerdo casi igual (solo cambian espacios, mayúsculas o acentos):');
+      const exact = (note: Same['similar'][number]) => note.text.normalize('NFC') === payload.text?.normalize('NFC');
+      out.push('', same.similar.every(exact) ? 'Atención: ya hay un recuerdo con este mismo texto con otro tipo o proyecto:' :
+        'Atención: ya hay un recuerdo casi igual (solo cambian espacios, mayúsculas o acentos' +
+          (same.similar.some(exact) ? ', o el tipo o proyecto):' : '):'));
       for (const note of same.similar.slice(0, 3)) {
-        out.push(`  Recuerdo ${visible(note.record_id, true).shown}:`, quoted(visible(note.text).shown));
+        out.push(`  Recuerdo ${visible(note.record_id, true).shown}:`, quoted(visible(note.text).shown),
+          ...label('Tipo', visibleLabel(note.kind)?.shown, undefined, false), ...label('Proyecto', visibleLabel(note.project)?.shown, undefined, false));
       }
       out.push('  Tú decides: con un sí quedan los dos (la línea lo indica con --keep-both); con un no, solo el que ya está.');
     }
@@ -409,12 +440,16 @@ export function describeHistory(rows_: Replaced[], screen?: number): string {
 // to put on a screen and `exact` is what is kept.
 export function describeVersions(versions: Version[]) {
   const data = versions.map(version => ({...version, source_ref: visible(version.source_ref, true).shown,
+    kind: version.kind === null ? null : visible(version.kind, true).shown,
+    project: version.project === null ? null : visible(version.project, true).shown,
     text: version.text === null ? null : {shown: visible(version.text).shown, exact: version.text}}));
   const text = (screen?: number) => versions.length === 0 ? 'No hay ningún recuerdo con ese número.\n' : data.map((version, i) => [
     `${i + 1}. Recuerdo ${visible(version.record_id, true).shown}: ` +
       {replaced: 'versión anterior', current: 'es el vigente', withdrawn: 'retirado'}[version.state],
     version.text === null ? '  (su texto se borró o no se muestra porque se retiró)' : block(version.text.shown, screen),
     `  Visto el ${when(version.observed_at)} y guardado el ${when(version.recorded_at)}. Venía de:`, block(version.source_ref, screen),
+    ...(version.kind === null ? [] : [block(`Tipo: ${version.kind}`, screen)]),
+    ...(version.project === null ? [] : [block(`Proyecto: ${version.project}`, screen)]),
     ...(version.replaced_by === null ? [] :
       [`  Se sustituyó el ${when(version.replaced_at!)} por ${visible(version.replaced_by, true).shown}.`]),
   ].join('\n')).join('\n\n') + '\n';

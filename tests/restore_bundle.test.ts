@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { CortexError, Store } from '../src/store.ts';
-import { carryLedger, ledgeredTarget } from './support/restore_gate.ts';
+import { ledgeredTarget, startTarget } from './support/restore_gate.ts';
 
 type Bundle = {
   schema_version: unknown; namespace: unknown; records: any;
@@ -24,7 +24,7 @@ function sha(value: unknown): string {
 // the one reached instead of an earlier hash mismatch.
 function reseal(bundle: Bundle): Bundle {
   const record_hashes = bundle.records.map(sha);
-  // Everything the bundle carries besides these is sealed too (v2: manifest and watermark).
+  // Everything the bundle carries besides these is sealed too (manifest and watermark, since v2).
   const {schema_version, namespace, records, record_hashes: _old, sha256: _seal, ...rest} = bundle;
   return {...bundle, record_hashes, sha256: sha({schema_version, namespace, records, record_hashes, ...rest})};
 }
@@ -75,9 +75,10 @@ test('malformed manifests are INVALID_BUNDLE and leave the target empty and usab
   const clone = () => structuredClone(bundle);
   const cases: Array<[string, unknown]> = [];
 
-  // A v2 bundle relabelled as v1: its seal covers the v2 fields and it still carries a manifest.
-  cases.push(['schema_version 1 on a v2 bundle', {...clone(), schema_version: 1}]);
-  cases.push(['schema_version 3', {...clone(), schema_version: 3}]);
+  // A v3 bundle relabelled as an earlier one: its seal covers the fields that version does not have.
+  cases.push(['schema_version 1 on a v3 bundle', {...clone(), schema_version: 1}]);
+  cases.push(['schema_version 2 on a v3 bundle', {...clone(), schema_version: 2}]);
+  cases.push(['schema_version 4', {...clone(), schema_version: 4}]);
   cases.push(['schema_version 0', {...clone(), schema_version: 0}]);
   cases.push(['schema_version "1"', {...clone(), schema_version: '1'}]);
   cases.push(['schema_version absent', (() => { const b: any = clone(); delete b.schema_version; return b; })()]);
@@ -165,7 +166,7 @@ test('a target holding only receipts is TARGET_NOT_EMPTY and keeps its state', t
   const dir = mkdtempSync(join(tmpdir(), 'cortex-restore-'));
   t.after(() => rmSync(dir, {recursive: true, force: true}));
   const path = join(dir, 'target.db');
-  new Store(carryLedger(path)).close();
+  new Store(startTarget(path)).close();
   const raw = new DatabaseSync(path);
   raw.prepare('INSERT INTO receipts VALUES(?, ?, ?, ?, ?, ?)').run(
     'fixture', 'one', 'observe', 'orphan', sha('x'), JSON.stringify({record_id: 'x', version: 1, receipt: 'y'}));

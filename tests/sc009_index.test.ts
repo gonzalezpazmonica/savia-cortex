@@ -92,7 +92,8 @@ test('R-1: growing, shrinking and deleting another namespace leaves find byte-id
   assert.equal(JSON.stringify(find(store, A, 'harbor lantern')), before);
   sql(path, db => {
     db.exec(`DROP TABLE ${tableOf(db, 'beta')}`);
-    db.exec("DELETE FROM records WHERE namespace='beta'");
+    // The database keeps the row of every withdrawal (SC-006 A4); this test deletes the whole namespace.
+    db.exec("DROP TRIGGER guard_records_delete; DELETE FROM records WHERE namespace='beta'");
   });
   assert.equal(JSON.stringify(find(store, A, 'harbor lantern')), before);
   assert.deepEqual(scores(path, 'alpha', 'harbor OR lantern'), scoresBefore);
@@ -218,7 +219,7 @@ const served = (path: string) => {
 
 const DAMAGE: Array<[string, (db: DatabaseSync) => void, number]> = [
   ['the index is dropped', db => db.exec(`DROP TABLE ${tableOf(db, 'alpha')}`), 4],
-  ['a record is inserted without maintaining it', db => db.prepare(`INSERT INTO records VALUES
+  ['a record is inserted without maintaining it', db => db.prepare(`INSERT INTO records(namespace,id,version,source_ref,observed_at,recorded_at,text,withdrawn_at) VALUES
     ('alpha','old-1',1,'doc:old','2026-12-01T10:00:00Z','2026-12-01T10:00:00.000Z','harbor lantern old',NULL)`).run(), 5],
   ['a record is revoked without maintaining it', db => db.exec(`UPDATE records SET version=2, text=NULL,
     withdrawn_at='2026-12-02T00:00:00.000Z' WHERE source_ref='doc:pier'`), 3],

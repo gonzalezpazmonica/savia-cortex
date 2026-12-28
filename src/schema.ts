@@ -3,8 +3,9 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import * as claims from './claims.ts';
-import { CortexError } from './errors.ts';
+import { CortexError, databaseError } from './errors.ts';
 import * as fts from './fts.ts';
+import * as history from './history.ts';
 import * as relevance from './relevance.ts';
 
 export type Dict = Record<string, unknown>;
@@ -12,7 +13,24 @@ export type Scope = { principal: string; namespace: string };
 export type RecordRow = {
   id: string; version: number; source_ref: string; observed_at: string;
   recorded_at: string; text: string | null; withdrawn_at: string | null;
-};
+} & NoteFields;
+
+// SC-006 annex A4: what a note says of itself besides its text. Cortex gives `kind` and `project` no meaning. The
+// door is how the note came in: a yes in the form or in the terminal, a direct write that Cortex asked nobody about,
+// or not known. `principal` is the identity it was saved with.
+export const DOORS = ['form', 'terminal', 'direct', 'unknown'] as const;
+export type Door = typeof DOORS[number];
+export type Labels = {kind: string | null; project: string | null};
+export type NoteFields = Labels & {entered_via: Door; principal: string | null};
+export const NO_FIELDS: NoteFields = {kind: null, project: null, entered_via: 'unknown', principal: null};
+const MAX_LABEL_BYTES = 128;
+
+const FIELD_COLUMNS = [
+  ['kind', 'TEXT'],
+  ['project', 'TEXT'],
+  ['entered_via', `TEXT NOT NULL DEFAULT 'unknown' CHECK (entered_via IN (${DOORS.map(door => `'${door}'`).join(',')}))`],
+  ['principal', 'TEXT'],
+];
 
 // Run in this order, in one go, at every open for writing.
 export const TABLES = [
@@ -20,7 +38,9 @@ export const TABLES = [
       CREATE TABLE IF NOT EXISTS records (
         namespace TEXT NOT NULL, id TEXT NOT NULL, version INTEGER NOT NULL,
         source_ref TEXT NOT NULL, observed_at TEXT NOT NULL, recorded_at TEXT NOT NULL,
-        text TEXT, withdrawn_at TEXT, PRIMARY KEY(namespace, id)
+        text TEXT, withdrawn_at TEXT,
+        ${FIELD_COLUMNS.map(column => column.join(' ')).join(',\n        ')},
+        PRIMARY KEY(namespace, id)
       ) STRICT;
       -- Only the withdrawn rows: every open and every revoke reads them without walking the rest.
       CREATE INDEX IF NOT EXISTS records_withdrawn ON records(namespace, id) WHERE ${claims.WITHDRAWN_ROW};
@@ -52,6 +72,7 @@ export const TABLES = [
         PRIMARY KEY(namespace, old_id)
       ) STRICT;
   `,
+  history.SCHEMA,
   `
       CREATE TABLE IF NOT EXISTS cortex_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;
   `,
@@ -66,8 +87,93 @@ export const TABLES = [
   claims.SCHEMA,
 ];
 
+const VALID_STATE = `((NEW.version=1 AND NEW.text IS NOT NULL AND NEW.withdrawn_at IS NULL) OR
+  (NEW.version=2 AND NEW.text IS NULL AND NEW.withdrawn_at IS NOT NULL))`;
+
+// SC-006 annex A4: the states a note cannot be in, refused by the database whoever writes. They are triggers and not
+// constraints of the table so that a database made before keeps every row where it is, also one that was already wrong.
+export const GUARDS = [
+  `
+      CREATE TRIGGER IF NOT EXISTS guard_records_insert BEFORE INSERT ON records
+      WHEN NOT ${VALID_STATE} OR EXISTS (SELECT 1 FROM records WHERE namespace=NEW.namespace AND id=NEW.id AND version<>1)
+      BEGIN SELECT RAISE(ABORT, 'impossible state of a note'); END;
+  `,
+  `
+      CREATE TRIGGER IF NOT EXISTS guard_records_update BEFORE UPDATE ON records
+      WHEN NOT ${VALID_STATE} OR (OLD.version<>1 AND NEW.version=1) OR NEW.namespace<>OLD.namespace OR NEW.id<>OLD.id
+      BEGIN SELECT RAISE(ABORT, 'impossible state of a note'); END;
+  `,
+  // A withdrawal is remembered by its row, and a history by the note that replaced it.
+  `
+      CREATE TRIGGER IF NOT EXISTS guard_records_delete BEFORE DELETE ON records
+      WHEN OLD.version<>1 OR EXISTS (SELECT 1 FROM supersessions WHERE namespace=OLD.namespace AND new_id=OLD.id)
+      BEGIN SELECT RAISE(ABORT, 'impossible state of a note'); END;
+  `,
+  ...history.GUARDS,
+];
+
+// SC-006 A3: the number a database carries (`user_version`). It goes up when an older program must not open the
+// database any more; a table that an older program can ignore does not need it. 0 is a database without a number.
+// 1 was the first number; 2 is annex A4, whose notes an older program would copy without their fields.
+export const SCHEMA_VERSION = 2;
+const SQLITE_READONLY = 8;
+
+// Refuses a database of a later version, and answers whether this one still lacks the current number.
+export function checkVersion(db: DatabaseSync): boolean {
+  const version = Number(db.prepare('PRAGMA user_version').get()!.user_version);
+  if (version > SCHEMA_VERSION) {
+    throw new CortexError('UNAVAILABLE', 'DATABASE_NEWER: the database was written by a later version of Cortex, or ' +
+      'is not a main database of Cortex. It was not changed. Update this Cortex and run the command again');
+  }
+  return version < SCHEMA_VERSION;
+}
+
 export function createTables(db: DatabaseSync) {
-  db.exec(TABLES.join('\n'));
+  try {
+    if (checkVersion(db)) bringUpToDate(db);
+    else db.exec([...TABLES, ...GUARDS].join('\n'));
+  } catch (error) {
+    throw databaseError(error);
+  }
+}
+
+// The tables, the columns they lack, the guards and the number, in one transaction: a cut leaves the database as it
+// was. No row is moved or written again. The number and the columns are looked at under the write lock: another
+// program may have brought the database up to date in between.
+function bringUpToDate(db: DatabaseSync) {
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    checkVersion(db);
+    for (const table of TABLES) db.exec(table);
+    const held = new Set(db.prepare("SELECT name FROM pragma_table_info('records')").all().map(row => row.name));
+    for (const [name, type] of FIELD_COLUMNS) if (!held.has(name)) db.exec(`ALTER TABLE records ADD COLUMN ${name} ${type}`);
+    for (const guard of GUARDS) db.exec(guard);
+    db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
+    db.exec('COMMIT');
+  } catch (error) {
+    try { db.exec('ROLLBACK'); } catch { /* the original error is the one to report */ }
+    if (((error as {errcode?: number}).errcode ?? 0) % 256 !== SQLITE_READONLY) throw error;
+    // A file that cannot be written goes without the number, and serves if it has the tables.
+    db.exec(TABLES.join('\n'));
+  }
+}
+
+// The fields of a note as columns of a query over `records`. A reader may meet a database made before them.
+export function fieldColumns(db: DatabaseSync): {labels: string; all: string} {
+  const labels = hasFields(db) ? 'kind, project' : 'NULL AS kind, NULL AS project';
+  return {labels, all: `${labels}, ${hasFields(db) ? 'entered_via, principal' : "'unknown' AS entered_via, NULL AS principal"}`};
+}
+
+const hasFields = (db: DatabaseSync) =>
+  db.prepare("SELECT 1 FROM pragma_table_info('records') WHERE name='entered_via'").get() !== undefined;
+
+export type LabelFilter = {kind?: string; project?: string};
+
+// As a SQL condition over a `records` row, empty without a filter. The value has to be the very same one.
+export function labelFilter(db: DatabaseSync, filter: LabelFilter): {sql: string; bind: string[]} {
+  const asked = (['kind', 'project'] as const).filter(name => filter[name] !== undefined);
+  if (asked.length > 0 && !hasFields(db)) return {sql: ' AND 0', bind: []};
+  return {sql: asked.map(name => ` AND ${name}=?`).join(''), bind: asked.map(name => filter[name]!)};
 }
 
 // SC-008 A1: the random value that says which restore of the database this is. It is never exported.
@@ -134,6 +240,30 @@ export function timestamp(value: unknown): string {
     throw new CortexError('INVALID_INPUT');
   }
   return canonical;
+}
+
+// The input of one `observe`, alone or in a batch. It has no way to say its door or its principal.
+export const OBSERVE_KEYS = ['source_ref', 'observed_at', 'text', 'kind', 'project', 'idempotency_key', 'despite_withdrawal'];
+
+// `kind` and `project` of an input, only those it gives.
+export function labelsFrom(data: Dict): LabelFilter {
+  return {...(data.kind !== undefined && {kind: bounded(data.kind, MAX_LABEL_BYTES)}),
+    ...(data.project !== undefined && {project: bounded(data.project, MAX_LABEL_BYTES)})};
+}
+
+// The kind and project a corrected note is left with: those of the note it replaces unless the correction gives others,
+// and none where it gives null.
+export function correctedLabels(payload: Dict, before: Labels): Labels {
+  const {kind = before.kind, project = before.project} = payload as Partial<Labels>;
+  return {kind, project};
+}
+
+// The fields as a bundle carries them: every one of them, with null for what is not there.
+export function fieldsFrom(data: Dict): NoteFields {
+  const label = (value: unknown) => value === null ? null : bounded(value, MAX_LABEL_BYTES);
+  const door = DOORS.find(name => name === data.entered_via);
+  if (door === undefined) throw new CortexError('INVALID_INPUT');
+  return {kind: label(data.kind), project: label(data.project), entered_via: door, principal: label(data.principal)};
 }
 
 export function sha(value: unknown): string {

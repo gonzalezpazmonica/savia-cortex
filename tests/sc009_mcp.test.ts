@@ -24,7 +24,8 @@ function fixture(t: TestContext, records = 5) {
   new Store(database).close();
   const db = new DatabaseSync(database);
   try {
-    const insert = db.prepare(`INSERT INTO records VALUES('one',?,1,?,'2026-12-01T10:00:00Z',?,?,NULL)`);
+    const insert = db.prepare(`INSERT INTO records(namespace,id,version,source_ref,observed_at,recorded_at,text,withdrawn_at)
+      VALUES('one',?,1,?,'2026-12-01T10:00:00Z',?,?,NULL)`);
     db.exec('BEGIN');
     for (let i = 0; i < records; i++) {
       insert.run(`id-${i}`, `fixture:${i}`, new Date(Date.UTC(2026, 0, 1, 0, 0, 0, i)).toISOString(),

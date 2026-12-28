@@ -5,7 +5,7 @@ import * as claims from './claims.ts';
 import { CortexError, WithdrawnBefore } from './errors.ts';
 import { currentWatermark, type Ledger, matching, RECOVERY, recordAnswer, skippedCheck, syncLedgers, WATERMARK } from './ledger.ts';
 import { redact } from './reads.ts';
-import { bounded, type Dict, integer, object, type RecordRow, sha, timestamp } from './schema.ts';
+import { bounded, type Dict, fieldColumns, fieldsFrom, integer, NO_FIELDS, object, type RecordRow, sha, timestamp } from './schema.ts';
 
 const MAX_BUNDLE_RECORDS = 4096;
 export const MAX_BUNDLE_BYTES = 8 * 1024 * 1024;
@@ -52,9 +52,9 @@ function exportLimit(records: number): CortexError {
     'a new database');
 }
 
-// Rules 1 to 3: the manifest of a v2 bundle. Returns the ids it names; a bundle whose manifest or
+// Rules 1 to 3: the manifest of a bundle, from version 2 on. Returns the ids it names; a bundle whose manifest or
 // embedded watermark does not fit its records is INVALID_BUNDLE.
-function manifestIds(data: Dict, records: RecordRow[]): Set<string> {
+function manifestIds(data: Dict, records: Core[]): Set<string> {
   const entries = data.withdrawals;
   const hashes = data.withdrawal_hashes;
   if (!Array.isArray(entries) || entries.length > records.length || !Array.isArray(hashes) ||
@@ -75,7 +75,10 @@ function manifestIds(data: Dict, records: RecordRow[]): Set<string> {
   return named;
 }
 
-function validateRecord(value: unknown): RecordRow {
+// The part of a record that every version of the bundle has.
+type Core = Omit<RecordRow, keyof typeof NO_FIELDS>;
+
+function validateRecord(value: unknown): Core {
   const row = object(value);
   const record = {
     id: bounded(row.id, 128),
@@ -93,6 +96,11 @@ function validateRecord(value: unknown): RecordRow {
   return record;
 }
 
+// SC-006 annex A4: a record of version 3 carries its fields too, in this order, which its hash covers.
+function validateNote(value: unknown): RecordRow {
+  return {...validateRecord(value), ...fieldsFrom(object(value))};
+}
+
 // Size of the export without writing it, so it can be asked after every save. Reads only.
 export function backupStatus(db: DatabaseSync, namespace: string, hiddenByLedger: () => Set<string>): BackupStatus {
   const records = Number(db.prepare('SELECT COUNT(*) AS n FROM records WHERE namespace=?').get(namespace)!.n);
@@ -101,7 +109,7 @@ export function backupStatus(db: DatabaseSync, namespace: string, hiddenByLedger
   if (records > MAX_BUNDLE_RECORDS) return over;
   const rule = claims.hiddenRow(db, hiddenByLedger());
   const rows = db.prepare(`
-    SELECT id,version,source_ref,observed_at,recorded_at,text,withdrawn_at,${rule.sql} AS hidden
+    SELECT id,version,source_ref,observed_at,recorded_at,text,withdrawn_at,${fieldColumns(db).all},${rule.sql} AS hidden
     FROM records WHERE namespace=?
   `).iterate(...rule.bind(namespace), namespace) as Iterable<RecordRow & {hidden: number}>;
   const HASH = 66; // a quoted sha256 in record_hashes or withdrawal_hashes
@@ -118,7 +126,7 @@ export function backupStatus(db: DatabaseSync, namespace: string, hiddenByLedger
     if (notes + manifest >= MAX_BUNDLE_BYTES) return over;
   }
   const blank = '0'.repeat(64);
-  const empty = Buffer.byteLength(JSON.stringify({schema_version: 2, namespace, records: [], record_hashes: [],
+  const empty = Buffer.byteLength(JSON.stringify({schema_version: 3, namespace, records: [], record_hashes: [],
     withdrawals: [], withdrawal_hashes: [], watermark: `${withdrawn}:${blank}`, sha256: blank}), 'utf8');
   // A list of n entries has n-1 commas, not n.
   const bytes = empty + notes - (records ? 2 : 0) + manifest - (withdrawn ? 2 : 0);
@@ -135,11 +143,11 @@ export function exportBundle(db: DatabaseSync, ledger: Ledger, namespace: string
   let bytes = 0;
   const rule = claims.hiddenRow(db, hiddenByLedger());
   const rows = db.prepare(`
-    SELECT id,version,source_ref,observed_at,recorded_at,text,withdrawn_at,${rule.sql} AS hidden
+    SELECT id,version,source_ref,observed_at,recorded_at,text,withdrawn_at,${fieldColumns(db).all},${rule.sql} AS hidden
     FROM records WHERE namespace=? ORDER BY id LIMIT ?
   `).iterate(...rule.bind(namespace), namespace, MAX_BUNDLE_RECORDS + 1) as Iterable<RecordRow & {hidden: number}>;
   for (const row of rows) {
-    const record = validateRecord(redact(row, true));
+    const record = validateNote(redact(row, true));
     bytes += Buffer.byteLength(JSON.stringify(record), 'utf8');
     if (records.length === MAX_BUNDLE_RECORDS || bytes > MAX_BUNDLE_BYTES) throw exportRefusal(db, namespace);
     records.push(record);
@@ -155,7 +163,7 @@ export function exportBundle(db: DatabaseSync, ledger: Ledger, namespace: string
       throw new CortexError('UNAVAILABLE', `WITHDRAWAL_LEDGER_UNREADABLE: ${RECOVERY.WITHDRAWAL_LEDGER_UNREADABLE}`, error);
     }
   }
-  const bundle = {schema_version: 2, namespace, records, record_hashes: records.map(sha),
+  const bundle = {schema_version: 3, namespace, records, record_hashes: records.map(sha),
     withdrawals, withdrawal_hashes: withdrawals.map(sha), watermark: currentWatermark(db, ledger, namespace)};
   const result = {...bundle, sha256: sha(bundle)};
   if (Buffer.byteLength(JSON.stringify(result), 'utf8') >= MAX_BUNDLE_BYTES) throw exportRefusal(db, namespace);
@@ -167,35 +175,36 @@ function exportRefusal(db: DatabaseSync, namespace: string): CortexError {
   return exportLimit(Number(row.n));
 }
 
-// The records of a bundle whose seal, records and manifest are right, and the ids the manifest names withdrawn.
+// The records of a bundle whose seal, records and manifest are right, and the ids the manifest names withdrawn. The
+// fields of the notes of versions 1 and 2, which do not say them, are not known.
 export function readBundle(namespace: string, data: Dict) {
   const version = data.schema_version;
-  if ((version !== 1 && version !== 2) || data.namespace !== namespace ||
+  if ((version !== 1 && version !== 2 && version !== 3) || data.namespace !== namespace ||
       !Array.isArray(data.records) || data.records.length > MAX_BUNDLE_RECORDS) {
     throw new CortexError('INVALID_BUNDLE');
   }
-  let records: RecordRow[];
+  let records: Core[];
   try {
-    records = data.records.map(validateRecord);
+    records = data.records.map(version === 3 ? validateNote : validateRecord);
   } catch (error) {
     if (!(error instanceof CortexError)) throw error;
     throw new CortexError('INVALID_BUNDLE');
   }
   const record_hashes = records.map(sha);
   const sealed = version === 1 ? {schema_version: 1, namespace, records, record_hashes} :
-    {schema_version: 2, namespace, records, record_hashes, withdrawals: data.withdrawals,
+    {schema_version: version, namespace, records, record_hashes, withdrawals: data.withdrawals,
       withdrawal_hashes: data.withdrawal_hashes, watermark: data.watermark};
   if (!Array.isArray(data.record_hashes) ||
       data.record_hashes.length !== record_hashes.length ||
       record_hashes.some((hash, index) => hash !== (data.record_hashes as unknown[])[index]) ||
       data.sha256 !== sha(sealed) ||
       new Set(records.map(row => row.id)).size !== records.length ||
-      // A bundle with a manifest is v2; a v1 one that carries a manifest would have it ignored.
+      // A bundle with a manifest is v2 or later; a v1 one that carries a manifest would have it ignored.
       (version === 1 && data.withdrawals !== undefined)) {
     throw new CortexError('INVALID_BUNDLE');
   }
-  const named = version === 2 ? manifestIds(data, records) : new Set<string>();
-  return {version, records, named};
+  const named = version !== 1 ? manifestIds(data, records) : new Set<string>();
+  return {version, records: records.map((record): RecordRow => ({...NO_FIELDS, ...record})), named};
 }
 
 // SC-014 on `restore`: a record that would come back with a text withdrawn under another identifier, one

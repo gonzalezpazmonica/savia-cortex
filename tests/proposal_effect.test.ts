@@ -202,14 +202,17 @@ test('the sentence is chosen from the code: other words, same code', t => {
   assert.match(described.text({accept: 'a', reject: 'r'}), /Si dices que SÍ: Otras palabras\./);
 });
 
-test('the fields that were there stay, and only the effect is added', t => {
+// SC-006 annex A4 adds these.
+const FIELDS = ['kind', 'project'];
+test('the fields that were there stay, and only the effect, the kind and the project are added', t => {
   const f = proposalsFixture(t);
   const p = f.propose('observe', observeInput());
   const before = ['proposal_id', 'operation', 'state', 'state_text', 'failure_code', 'payload_hash', 'proposed_at',
     'expires_at', 'decided_at', 'proposer', 'provenance', 'record_id', 'expected_version', 'text', 'reason',
     'record_source_ref', 'target_changed', 'dependents', 'hidden_characters', 'effects', 'withdrawn_before'];
   for (const entry of [shown(f, p), listed(f, p)]) {
-    assert.deepEqual(Object.keys(entry).filter(key => key !== 'effect'), before);
+    assert.deepEqual(Object.keys(entry).filter(key => key !== 'effect' && !FIELDS.includes(key)), before);
+    for (const key of FIELDS) assert.ok(key in entry, key);
     assert.match(entry.effects.if_accepted, /^Se guarda este texto como un recuerdo nuevo/);
   }
 });

@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test, type TestContext } from 'node:test';
 import { CortexError, MAX_BUNDLE_BYTES, Store } from '../src/store.ts';
-import { carryLedger, ledgeredTarget } from './support/restore_gate.ts';
+import { ledgeredTarget, startTarget } from './support/restore_gate.ts';
 
 // Each test kills a mutant of src/store.ts that survived the union of the main
 // suite and the test-only PRs #14-#21. Mutant ids refer to
@@ -93,7 +93,7 @@ test('restore is atomic: a failed second insert leaves the target empty', t => {
   observe(source, 'first note', 'a');
   observe(source, 'second note', 'b');
   const bundle = source.execute(scope, 'export', {}) as Bundle;
-  const path = carryLedger(fileStore(t));
+  const path = startTarget(fileStore(t));
   new Store(path).close();
   exec(path, `CREATE TRIGGER fail_second BEFORE INSERT ON records
     WHEN (SELECT count(*) FROM records) >= 1 BEGIN SELECT RAISE(ABORT, 'injected'); END`);
