@@ -430,3 +430,123 @@ test('an old copy that moves is said to go to the file its replacement names', t
   ws.save();
   assert.deepEqual(copies(ws), [['md:notas/a.md', `# Caldera\n\n${BOILER}`]]);
 });
+
+// --- A withdrawn chunk that cannot be found as it was: the note was retitled or is cut in another way. ---
+
+const sections = (title: string, bodies: Record<string, string>) =>
+  `# ${title}\n\n` + Object.entries(bodies).map(([name, body]) => `## ${name}\n\n${body}\n`).join('\n');
+const RIEGO = 'El riego del limonero es los lunes. '.repeat(70).trim();
+const PODA = 'La poda se hace en enero. '.repeat(90).trim();
+const paragraphs = (from: number, to: number) =>
+  Array.from({length: to - from}, (_, i) => `Entrada ${from + i} del diario. `.repeat(45).trim()).join('\n\n');
+
+// Imports one note, withdraws the chunk that starts with `head`, writes the note again and saves what is proposed.
+function edited(t: TestContext, first: string, head: string, second: string) {
+  const ws = setup(t, {'a.md': first});
+  ws.save();
+  const chunk = ws.records().find(record => record.text.startsWith(head));
+  assert.ok(chunk, head);
+  revoke(ws, chunk.id);
+  const left = ws.records();
+  ws.write('a.md', second);
+  const plan = ws.preview();
+  if (/--confirm [0-9a-f]{16}/.test(plan)) ws.save();
+  return {ws, plan, left};
+}
+const HELD = /Sin guardar por un apartado retirado: 1\n {2}- a\.md: .*--despite-withdrawal a\.md/;
+const holding = (ws: ReturnType<typeof setup>, word: string) =>
+  ws.records().filter(record => record.text.includes(word));
+
+test('a withdrawn section does not come back when the title of its note changes', t => {
+  const {ws, plan, left} = edited(t, sections('Huerto', {Riego: RIEGO, Poda: PODA}), '# Huerto › Riego',
+    sections('Huerta', {Riego: RIEGO, Poda: PODA}));
+  assert.equal(holding(ws, 'limonero').length, 0);
+  assert.match(plan, HELD);
+  // Nothing of the file is touched, so what is visible stays visible.
+  assert.deepEqual(ws.records(), left);
+});
+
+test('a withdrawn section does not come back when its note is no longer split', t => {
+  const {ws, plan, left} = edited(t, sections('Huerto', {Riego: RIEGO, Poda: PODA}), '# Huerto › Riego',
+    sections('Huerto', {Riego: RIEGO, Poda: 'Poda corta.'}));
+  assert.equal(holding(ws, 'limonero').length, 0);
+  assert.match(plan, HELD);
+  assert.deepEqual(ws.records(), left);
+});
+
+test('a withdrawn part does not come back when the number of parts changes', t => {
+  const {ws, plan, left} = edited(t, `# Diario\n\n${paragraphs(0, 6)}\n`, '# Diario, parte 1 de ',
+    `# Diario\n\n${paragraphs(0, 12)}\n`);
+  assert.equal(holding(ws, 'Entrada 0 ').length, 0);
+  assert.match(plan, HELD);
+  assert.deepEqual(ws.records(), left);
+});
+
+test('a withdrawn section that is still found as it was holds nothing else back', t => {
+  const {ws, plan} = edited(t, sections('Huerto', {Riego: RIEGO, Poda: PODA}), '# Huerto › Riego',
+    sections('Huerto', {Riego: RIEGO, Poda: `${PODA} Y en febrero.`}));
+  assert.doesNotMatch(plan, /Sin guardar/);
+  assert.match(plan, /No vuelven: 1\b/);
+  assert.equal(holding(ws, 'limonero').length, 0);
+  assert.equal(holding(ws, 'febrero').length, 1);
+});
+
+test('--despite-withdrawal saves a held file, and only with the value shown for it', t => {
+  const {ws} = edited(t, sections('Huerto', {Riego: RIEGO, Poda: PODA}), '# Huerto › Riego',
+    sections('Huerto', {Poda: 'Poda corta.'}));
+  const held = ws.records();
+  assert.match(ws.preview(), HELD);
+  const other = ws.preview('--despite-withdrawal', 'otro.md');
+  assert.match(other, HELD);
+  const plan = ws.preview('--despite-withdrawal', 'a.md');
+  assert.doesNotMatch(plan, /Sin guardar/);
+  assert.equal(ws.run('--confirm', ws.hashOf(plan)).status, 1);
+  assert.deepEqual(ws.records(), held);
+  ws.save('--despite-withdrawal', 'a.md');
+  assert.deepEqual(ws.records().map(record => record.text), ['# Huerto\n\n## Poda\n\nPoda corta.']);
+});
+
+test('what an import replaced itself holds nothing back', t => {
+  const ws = setup(t, {'a.md': `# Caldera\n\n${BOILER}\n`});
+  ws.save();
+  ws.write('a.md', `# Caldera\n\n${BOOTS}\n`);
+  ws.save();
+  ws.write('a.md', '# Caldera\n\nTercera redacción.\n');
+  assert.doesNotMatch(ws.preview(), /Sin guardar/);
+  ws.save();
+  assert.deepEqual(ws.records().map(record => record.text), ['# Caldera\n\nTercera redacción.']);
+});
+
+test('a file renamed and retitled at once is warned about before the yes', t => {
+  const ws = setup(t, {'a.md': `# Caldera\n\n${BOILER}\n`});
+  ws.save();
+  revoke(ws, ws.records()[0].id);
+  rmSync(join(ws.folder, 'a.md'));
+  ws.write('b.md', `# Calderas\n\n${BOILER}\n`);
+  const plan = ws.preview();
+  assert.match(plan, /AVISO: retiraste apartados de ficheros que ya no están: a\.md\./);
+  // The same file name under its new title is not warned about once nothing new enters.
+  rmSync(join(ws.folder, 'b.md'));
+  assert.doesNotMatch(ws.preview(), /AVISO: retiraste/);
+});
+
+test('a chunk retired with nothing in its place is said so', t => {
+  const ws = setup(t, {'a.md': '# Caldera\n\nEn marzo.\n'});
+  ws.save();
+  ws.write('a.md', '# Caldera\n\nEn abril.\n');
+  assert.match(ws.preview(), /a\.md: se sustituyen sus trozos cambiados/);
+  ws.save();
+  ws.write('a.md', '# Caldera\n\nEn marzo.\n');
+  const plan = ws.preview();
+  assert.match(plan, /a\.md: se retiran 1 trozos sin nada en su lugar/);
+  assert.doesNotMatch(plan, /a\.md: se sustituyen/);
+});
+
+test('what was migrated from the old header is not called withdrawn under another name', t => {
+  const ws = setup(t, {'a.md': `# Caldera\n\n${BOILER}\n`});
+  before(ws, 'a.md', 'Caldera', BOILER);
+  ws.save();
+  const plan = ws.preview('--name', 'otra');
+  assert.doesNotMatch(plan, /No vuelven/);
+  assert.match(plan, /Trozos a guardar: 1\. Trozos a retirar: 0\./);
+});
