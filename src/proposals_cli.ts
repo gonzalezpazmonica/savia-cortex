@@ -90,14 +90,14 @@ function run(args: Args): number {
     try {
       const print = (data: Record<string, unknown>, human: () => string) =>
         process.stdout.write(args.json ? safeJson({schema_version: 1, ...data}) + '\n' : human());
+      // Accepting reads the ledger on its way; the others say it here (SC-014 rule 8).
+      const byLedger = new Set(args.verb === 'accept' ? [] : main.checkLedger(scope.namespace));
       // What a revocation would take away, read from the database as it is now.
       const target = (id: unknown) => {
         try {
           const record = main.execute(scope, 'get', {record_id: id}) as {version: number; text: string | null; source_ref: string};
           // Hidden by the ledger alone (SC-014 rule 8): still live here, so accepting would erase it.
-          const byLedger = main.warnings.some(warning => warning.warning === 'WITHDRAWN_BY_LEDGER' &&
-            warning.record_ids?.includes(String(id)));
-          return {...record, ...(byLedger ? {version: 1} : {}), dependents: main.dependents(scope.namespace, String(id)),
+          return {...record, ...(byLedger.has(String(id)) ? {version: 1} : {}), dependents: main.dependents(scope.namespace, String(id)),
             replaced: main.isHistory(scope.namespace, String(id)), keepsText: main.keepsText(scope.namespace, String(id)),
             earlier: main.earlierVersions(scope.namespace, String(id))};
         } catch (error) {
@@ -105,8 +105,6 @@ function run(args: Args): number {
           throw error;
         }
       };
-      // Accepting reads the ledger on its way; the others say it here (SC-014 rule 8).
-      if (args.verb !== 'accept') main.checkLedger(scope.namespace);
       // What the proposed text meets in the database: the notes that hold it and, if none does, whether it was
       // withdrawn before. What a yes would do depends on both.
       const check = (view: ProposalView) => {
@@ -180,8 +178,8 @@ function run(args: Args): number {
       }
       if (args.verb === 'reject') {
         proposals.reject(args.id, scope, main);
-        // `checkLedger` above has said which ones: a no after a cut withdrawal does not bring its note back.
-        const hidden = main.warnings.flatMap(warning => warning.warning === 'WITHDRAWN_BY_LEDGER' ? warning.record_ids ?? [] : []);
+        // A no after a cut withdrawal does not bring its note back. All of them, not the ones the warning lists.
+        const hidden = main.checkLedger(scope.namespace);
         // Nor does it bring back the old versions that the withdrawal had already named.
         const versions = main.withheldVersions(scope.namespace);
         const named = [...hidden, ...versions];

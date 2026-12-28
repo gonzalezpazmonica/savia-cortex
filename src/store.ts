@@ -234,8 +234,9 @@ export class Store {
   }
 
   // For a command that reads no record itself: says that the database is older than its ledger (rule 8).
-  checkLedger(namespace: string): void {
-    this.hiddenByLedger(namespace);
+  // Gives every id it hides; the warning lists only the first ones.
+  checkLedger(namespace: string): string[] {
+    return [...this.hiddenByLedger(namespace)];
   }
 
   // The express answers recorded in this database (SC-014 rule 4).
