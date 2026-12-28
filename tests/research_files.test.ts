@@ -179,6 +179,16 @@ test('C2: what does not fit under the cap is said, and the cap is kept', async t
   assert.equal(cli(w, ['research', 'show', w.scope, w.db, b.research_id, '--max-bytes', '100'], {}).status, 1);
 });
 
+test('C6: a hypothesis cannot bring back a withdrawn text, and the refusal names no note', async t => {
+  const store = workspace(t).open();
+  const {research_id} = await open(store);
+  const gone = note(store, `la masa ${'xilófono-retirado-91ab'} no sube`);
+  revoke(store, gone);
+  await assert.rejects(link(store, research_id, 'hypothesis', {statement: 'la masa xilófono-retirado-91ab no sube'}),
+    (error: CortexError) => error.code === 'WITHDRAWN_BEFORE' && !String(error.detail).includes(gone));
+  assert.deepEqual((await show(store, research_id)).hypotheses, []);
+});
+
 // ── C3 ─────────────────────────────────────────────────────────────────────
 
 test('C3: a refuted hypothesis is reopened only with a note saved after the refutation, of another source', async t => {
@@ -389,6 +399,19 @@ async function cuts(t: TestContext, w: Workspace, input: Json) {
   }
   assert.deepEqual([seen[0], seen.at(-1)], [0, 1]);
 }
+
+test('C3: a refuted hypothesis stays refuted when the test of an unrelated note was withdrawn', async t => {
+  const store = workspace(t).open();
+  const b = await bakery(store);
+  const other = note(store, 'otra prueba');
+  await link(store, b.research_id, 'test', {record_id: other, about: b.mill});
+  const fresh = note(store, 'un informe posterior del molino');
+  await link(store, b.research_id, 'result', {record_id: fresh, about: b.mill, says: 'for', test: other});
+  revoke(store, other);
+  revoke(store, b.plan);
+  await reopen(store, b.research_id, b.mill, fresh);
+  assert.equal(of(await show(store, b.research_id), b.mill).status, 'reopened');
+});
 
 test('C7: a cut at any step leaves a link whole or absent, and repeating it ends the work', async t => {
   const w = workspace(t);
