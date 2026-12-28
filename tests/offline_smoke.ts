@@ -1,3 +1,5 @@
+// First: scripts/ starts this file with `node` alone, where nothing else keeps it off the real state directory.
+import './support/state_dir.ts';
 import assert from 'node:assert/strict';
 import { copyFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';

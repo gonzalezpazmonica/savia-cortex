@@ -4,7 +4,7 @@
 import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { closeSync, constants, fstatSync, fsyncSync, linkSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, unlinkSync, writeSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, isAbsolute, join } from 'node:path';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
 
 // The state directory of the database in use, when a command uses two (SC-006 annex A6).
 let chosen: string | undefined;
@@ -14,12 +14,31 @@ export function withStateDir<T>(directory: string, use: () => T): T {
   try { return use(); } finally { chosen = before; }
 }
 
-export function stateDir(): string {
-  if (chosen !== undefined) return chosen;
+function defaultStateDir(): string {
   // XDG spec: a relative XDG_STATE_HOME is invalid and must be ignored.
   const xdg = process.env.XDG_STATE_HOME;
   const base = xdg && isAbsolute(xdg) ? xdg : join(homedir(), '.local', 'state');
-  return process.env.CORTEX_STATE_DIR || join(base, 'savia-cortex');
+  return join(base, 'savia-cortex');
+}
+
+// `node --test` sets NODE_TEST_CONTEXT and what a test starts inherits it. A test that begins without a state
+// directory of its own never gets to the one of the person: it stops at the first use, before opening anything.
+const usesDefault = () => {
+  const named = chosen ?? process.env.CORTEX_STATE_DIR;
+  return !named || resolve(named) === resolve(defaultStateDir());
+};
+const refused = Boolean(process.env.NODE_TEST_CONTEXT) && usesDefault();
+
+export function stateDir(): string {
+  if (refused && usesDefault()) {
+    const message = 'CORTEX_STATE_DIR is not set to a temporary directory: this test would use your real Cortex ' +
+      'state. Set it to one. In the Cortex repository, run `npm test` or add ' +
+      '`--import ./tests/support/state_dir.ts` before `--test`.';
+    // The command line answers UNAVAILABLE and nothing else: the reason goes to stderr too.
+    console.error(message);
+    throw new Error(message);
+  }
+  return chosen ?? (process.env.CORTEX_STATE_DIR || defaultStateDir());
 }
 
 const keyFile = () => join(stateDir(), 'withdrawal.key');
@@ -34,13 +53,15 @@ const hmac = (key: Buffer, value: string) => createHmac('sha256', key).update(va
 const idOf = (key: Buffer) => hmac(key, 'cortex withdrawal key id').slice(0, 16);
 
 export function readKeyring(): Keyring {
+  // Outside the `try`: the refusal of stateDir() is not a key that cannot be read.
+  const file = keyFile();
   let content: string;
   try {
-    const fd = openSync(keyFile(), constants.O_RDONLY | constants.O_NONBLOCK);
+    const fd = openSync(file, constants.O_RDONLY | constants.O_NONBLOCK);
     try {
-      const file = fstatSync(fd);
+      const stat = fstatSync(fd);
       // A key that others can read protects nothing: it is refused, not tightened.
-      if (!file.isFile() || (file.mode & 0o077) !== 0) return {status: 'unreadable'};
+      if (!stat.isFile() || (stat.mode & 0o077) !== 0) return {status: 'unreadable'};
       content = readFileSync(fd, 'utf8');
     } finally {
       closeSync(fd);

@@ -193,7 +193,8 @@ function home(t: TestContext) {
   const key = join(casa, '.local/state/savia-cortex/withdrawal.key');
   mkdirSync(dest, {recursive: true, mode: 0o700});
   const env: NodeJS.ProcessEnv = {...process.env, HOME: casa, PATH: dirname(process.execPath) + ':' + process.env.PATH};
-  for (const name of ['CORTEX_STATE_DIR', 'XDG_STATE_HOME', 'CORTEX_WITHDRAWAL_WATERMARK']) delete env[name];
+  // NODE_TEST_CONTEXT: what runs here is the command of a person in an invented home, not a test of Cortex.
+  for (const name of ['CORTEX_STATE_DIR', 'XDG_STATE_HOME', 'CORTEX_WITHDRAWAL_WATERMARK', 'NODE_TEST_CONTEXT']) delete env[name];
   const sh = (block: string, extra: Record<string, string> = {}) => spawnSync('bash', ['-ec', block
     .replaceAll('<clave-guardada>', custody).replaceAll('<principal>', 'fixture').replaceAll('<namespace>', 'synthetic')
     .replaceAll('<una-palabra>', 'invernadero')], {cwd: root, encoding: 'utf8', timeout: 600_000, maxBuffer: 2 ** 26, env: {...env, ...extra}});
