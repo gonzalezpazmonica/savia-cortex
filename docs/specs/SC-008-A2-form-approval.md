@@ -1,6 +1,6 @@
 # SC-008 annex A2 — the yes given in the conversation, through an MCP form
 
-**Status:** PROPOSED · **Amends:** [SC-008](SC-008-mcp-proposals.md) (user scenario step 6, decision 2 and criterion 1) and, with `--form`, rule 5 of [SC-014](SC-014-withdrawn-content-seen-again.md) ([what remains](#what-the-form-still-gives-away)) · **Implementation:** `src/mcp_form.ts`, behind `--form`, off by default · **Guide:** [form-approval](../guides/form-approval.md)
+**Status:** PROPOSED · **Amends:** [SC-008](SC-008-mcp-proposals.md) (user scenario step 6, decision 2 and criterion 1) · **Keeps:** rule 5 of [SC-014](SC-014-withdrawn-content-seen-again.md), also with `--form` ([how](#a-withdrawn-text-in-the-form)) · **Implementation:** `src/mcp_form.ts`, behind `--form`, off by default · **Guide:** [form-approval](../guides/form-approval.md)
 
 Merging this annex is the operator's decision. It marks no acceptance criterion as met.
 
@@ -23,17 +23,20 @@ Measured on Claude Code 2.1.354, with a scripted local model and no real one: a 
 
 - the message is the stored text and nothing else; the question and the effect of the answer are the title and description of the one field;
 - a text that needs more than 4 rows of 72 columns (about 250 characters) gets **no form**; the tool description asks the assistant to keep one fact per note;
-- a text withdrawn before (SC-014), or a record that changed or is already gone, gets no form either.
+- a record that changed or is already gone gets no form either.
 
 The count assumes a terminal of 80 columns or more. **In a narrower one Claude Code may fold part of the text**; it says so with `… (+N more lines)`, and the person should press Esc.
 
 Not shown in the form, for lack of room: the claimed source, the reason for a withdrawal, the proposal id and the hash. `proposals show` has them.
 
-## What the form still gives away
+## A withdrawn text in the form
 
-Rule 5 of SC-014 says that the MCP proposal tools answer a withdrawn text exactly as any other, so that they cannot be used to test guesses. `approval.message` never says that a text was withdrawn, nor that this could not be checked: it says that the proposal is decided in the terminal, where `proposals show` tells the person. A text too long for the form, or a client without forms, gets the same answer whether it was withdrawn or not.
+Rule 5 of SC-014 says that the MCP proposal tools answer a withdrawn text exactly as any other, so that they cannot be used to test guesses. A missing form would give it away, so **a withdrawn text is asked about like any other** (operator's decision, 2026-12-28), also when the check cannot be made:
 
-**One difference remains, only with `--form` and a client that shows forms: a short text that gets no form can still tell the assistant that it was withdrawn** (or that the withdrawal key is missing). Closing it means showing the form also for that text and refusing the person's yes afterwards, with the reason only in the terminal. Accepting this difference or closing it that way is the operator's decision.
+- `descartar`, closing the form, a timeout or an error answer exactly as for a new text;
+- `guardar` is refused by `proposals accept`, which needs a flag this server never passes. The proposal stays `PENDING` and the reply is the one of a form that decided nothing. Only `proposals show`, in the person's terminal, says why; the server does not log the refusal either.
+
+A new text that gets a yes is saved, so a person who says yes and sees the note stay pending can tell the assistant; the assistant alone cannot tell that reply from a form closed without a choice. Response times are not equalized.
 
 ## How a yes is applied: two designs compared
 

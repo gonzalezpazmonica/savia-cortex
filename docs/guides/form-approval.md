@@ -29,7 +29,7 @@ The message is exactly what will be remembered, or what will be withdrawn.
 
 ## When there is no form
 
-The assistant gets a terminal command to give you instead. This happens when the note does not fit in four lines (about 250 characters), the same text was withdrawn before, or the client cannot show forms. When the text was withdrawn before, the assistant is not told: the terminal command tells you. If your terminal is narrower than 80 columns and you see `… (+N more lines)`, press Esc and use the terminal command.
+The assistant gets a terminal command to give you instead. This happens when the note does not fit in four lines (about 250 characters) or the client cannot show forms. A text that was withdrawn before is asked about like any other, but your yes in the form does not save it: it stays pending, the assistant is not told why, and `proposals show` in your terminal tells you. If your terminal is narrower than 80 columns and you see `… (+N more lines)`, press Esc and use the terminal command.
 
 ## The limit
 

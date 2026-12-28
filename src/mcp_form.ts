@@ -59,7 +59,7 @@ function rowsOf(text: string): number {
 type Shown = {
   operation: 'observe' | 'revoke'; state: ProposalState; payload_hash: string;
   text: {shown: string} | null; target_changed: boolean; dependents: number | null; hidden_characters: number;
-  effects: {if_accepted: string} | null; withdrawn_before: unknown[]; withdrawn_check_problem?: string;
+  effects: {if_accepted: string} | null;
 };
 
 // Why this proposal is not put in a form, in words for the person; undefined if it can be.
@@ -71,11 +71,8 @@ function unfit(shown: Shown): string | undefined {
   if (rowsOf(shown.text.shown.replaceAll('\t', '    ')) > MAX_ROWS) {
     return 'El texto no cabe entero en el formulario, que solo enseña cuatro líneas.';
   }
-  // The assistant reads this: SC-014 rule 5 forbids telling it that a text was withdrawn, or that it could not
-  // be checked. `proposals show` tells the person. Last, so that any other reason answers as for a new text.
-  if (shown.withdrawn_before.length > 0 || shown.withdrawn_check_problem !== undefined) {
-    return 'Esta propuesta se decide en la terminal, no en un formulario.';
-  }
+  // A text withdrawn before is asked about like any other (SC-014 rule 5): a missing form would give it away.
+  // `accept` refuses that yes, and `proposals show` tells the person why.
   return undefined;
 }
 
@@ -116,7 +113,8 @@ export function formApproval(options: FormOptions) {
         {timeout: COMMAND_TIMEOUT_MS, maxBuffer: 4 * 1024 * 1024, encoding: 'utf8'}, (_error, stdout, stderr) => {
           // Codes and warnings of the command (no payload text) go on to this server's log.
           for (const line of stderr.split('\n')) {
-            if (line.startsWith('{')) process.stderr.write(line + '\n');
+            // Why a yes over a withdrawn text is refused is for the person's terminal, not for this log.
+            if (line.startsWith('{') && !/"WITHDRAW(N_BEFORE|AL_KEY)/.test(line)) process.stderr.write(line + '\n');
           }
           try { done(JSON.parse(stdout) as Record<string, any>); } catch { done({}); }
         });
@@ -126,6 +124,8 @@ export function formApproval(options: FormOptions) {
   const terminal = (id: string) => 'Para decidirlo, ejecuta esto en tu terminal; al final salen las líneas para decir ' +
     `que sí o que no:\n  ${commandLine([process.execPath, ...FLAGS, CLI, 'proposals', 'show', ...files, id])}`;
 
+  // Also what a yes over a withdrawn text answers, so that it cannot be told apart from no answer.
+  const UNDECIDED = 'El formulario no ha aplicado ningún cambio.';
   const waiting = (id: string, why: string): Approval =>
     ({state: 'PENDING', message: `Pendiente: no se ha cambiado ningún recuerdo. ${why}\n${terminal(id)}`});
 
@@ -182,12 +182,12 @@ export function formApproval(options: FormOptions) {
       const decision = reply.action === 'accept' ? reply.content?.decision : undefined;
       if (request.signal?.aborted || (decision !== yes && decision !== no)) {
         const now = options.status(id);
-        return now.state === 'PENDING' ? waiting(id, 'El formulario se cerró sin elegir.') : elsewhere(now);
+        return now.state === 'PENDING' ? waiting(id, UNDECIDED) : elsewhere(now);
       }
       // The hash is the one of what was shown: `accept` refuses any other content.
       const done = decision === yes ? await cli('accept', id, ['--hash', shown.payload_hash]) : await cli('reject', id);
       const after = options.status(id);
-      if (after.state === 'PENDING') return waiting(id, 'La respuesta no se ha podido aplicar.');
+      if (after.state === 'PENDING') return waiting(id, UNDECIDED);
       return ended(after, shown.operation === 'revoke', decision === yes, done);
     } finally {
       open.delete(id);

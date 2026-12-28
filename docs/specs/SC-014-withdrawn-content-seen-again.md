@@ -1,6 +1,6 @@
 # SC-014 — Withdrawn content that comes back
 
-**Status:** APPROVED (2026-12-24, interactive question; [receipt](../contracts/receipts/SC-014-approval.md)), with the recommended option of each of the five decisions. The approval is not evidence that any criterion is met; what is built is under [Implementation](#implementation). · **Depends on:** SC-006, [SC-007 A5](SC-007-A5-withdrawal-manifest-restore.md), [SC-008](SC-008-mcp-proposals.md), [SC-010](SC-010-batch-load.md) · **Amendment PROPOSED:** with `--form`, one exception to rule 5, in [SC-008-A2](SC-008-A2-form-approval.md#what-the-form-still-gives-away)
+**Status:** APPROVED (2026-12-24, interactive question; [receipt](../contracts/receipts/SC-014-approval.md)), with the recommended option of each of the five decisions. The approval is not evidence that any criterion is met; what is built is under [Implementation](#implementation). · **Depends on:** SC-006, [SC-007 A5](SC-007-A5-withdrawal-manifest-restore.md), [SC-008](SC-008-mcp-proposals.md), [SC-010](SC-010-batch-load.md)
 
 ## Problem
 
@@ -136,7 +136,7 @@ Cost: [measured](../research/withdrawal-cost.md) with 10,000 and 100,000 invente
 
 **How the rules were read.**
 
-- The MCP tools answer a withdrawn text exactly as a new one (rule 5, criterion 6). They return no code of their own: it would let a client test guesses. `WITHDRAWN_BEFORE` is what the local commands say. With `--form`, a short text that gets no form can still give it away: [SC-008-A2](SC-008-A2-form-approval.md#what-the-form-still-gives-away), PROPOSED.
+- The MCP tools answer a withdrawn text exactly as a new one (rule 5, criterion 6). They return no code of their own: it would let a client test guesses. `WITHDRAWN_BEFORE` is what the local commands say. With `--form`, the form is shown for a withdrawn text too and its yes is refused: [SC-008-A2](SC-008-A2-form-approval.md#a-withdrawn-text-in-the-form), PROPOSED.
 - Express answers are recorded in the table `withdrawal_overrides` of the database: who was stored, which withdrawn record was named, by which command and how (`despite_withdrawal`, `kept`, `check_skipped`). An export does not carry them.
 - The named option of rule 6 is `--skip-withdrawal-check`, for `observe`, `batch`, `restore` and `proposals accept`. It writes without the check, warns and records it.
 - A withdrawal is never held back for want of the key: it applies without a mark and warns `WITHDRAWAL_NOT_MARKED`. A key is created only when there is none and no mark exists yet.

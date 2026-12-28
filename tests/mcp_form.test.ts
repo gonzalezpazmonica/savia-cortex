@@ -253,14 +253,14 @@ test('C3: a client without the capability gets today\'s receipt and the terminal
   assert.equal(state(f, out.proposal_id), 'PENDING');
 });
 
-test('C4: a text withdrawn before is not offered, and nothing skips that check', {timeout: 90_000}, async t => {
+test('C4: a text withdrawn before is asked about, its yes is refused and nothing skips that check', {timeout: 90_000}, async t => {
   const f = fixture(t);
   const store = new Store(f.database);
   store.execute(scope, 'revoke', {record_id: f.own, expected_version: 1, reason: 'inventado', idempotency_key: 'gone'});
   store.close();
   const s = await connect(t, f, {answer: say('guardar')});
   const out = data(await s.call('cortex_propose_observe', observe('again', SEEDED)));
-  assert.equal(s.asked.length, 0);
+  assert.equal(s.asked.length, 1);
   assert.equal(out.approval.state, 'PENDING');
   // SC-014 rule 5: over MCP nobody says that the text was withdrawn. The person reads it in the terminal.
   assert.doesNotMatch(JSON.stringify(out), /retir|withdr/i);
@@ -283,7 +283,7 @@ test('C4: a check of withdrawals that cannot be made is not named, and reads as 
   renameSync(key, `${key}.away`);
   t.after(() => renameSync(`${key}.away`, key));
   const unchecked = data(await s.call('cortex_propose_observe', observe('fresh', NOTE)));
-  assert.equal(s.asked.length, 0);
+  assert.equal(s.asked.length, 2);
   assert.equal(unchecked.approval.state, 'PENDING');
   assert.doesNotMatch(JSON.stringify(unchecked), /retir|withdr/i);
   assert.equal(said(unchecked), said(withdrawn));
@@ -375,7 +375,6 @@ for (const [label, form, answer] of [
   });
 }
 
-// How many forms are shown here is left open: see «What the form still gives away» in SC-008-A2.
 test('SC-014 rule 5, with a form client: a short withdrawn text stays pending and no reply names it', {timeout: 90_000}, async t => {
   const f = withdrawnFixture(t);
   const s = await connect(t, f, {answer: say('guardar')});
@@ -413,7 +412,7 @@ test('C3: if asking fails, the receipt comes without approval and the descriptio
   }
 });
 
-test('the annexes that SC-003-A1 corrects point to it, and A2 says what the form still gives away', () => {
+test('the annexes that SC-003-A1 corrects point to it, and A2 leaves no exception to rule 5 of SC-014', () => {
   const read = (file: string) => readFileSync(join(root, file), 'utf8');
   const line = (file: string, start: string) => read(file).split('\n').find(row => row.startsWith(start))!;
   const find = line('docs/specs/SC-009-A1-find-first.md', '2. **Figures in the description.**');
@@ -423,7 +422,9 @@ test('the annexes that SC-003-A1 corrects point to it, and A2 says what the form
   assert.doesNotMatch(form, /byte for byte/);
   const annex = read('docs/specs/SC-008-A2-form-approval.md');
   assert.match(line('docs/specs/SC-008-A2-form-approval.md', '**Status:**'), /SC-014-withdrawn-content-seen-again\.md/);
-  assert.match(annex, /a short text that gets no form can still tell the assistant that it was withdrawn/);
+  assert.match(annex, /a withdrawn text is asked about like any other/);
+  assert.doesNotMatch(annex, /One difference remains|can still tell the assistant/);
+  assert.doesNotMatch(read('docs/specs/SC-014-withdrawn-content-seen-again.md'), /exception to rule 5|can still give it away/);
   assert.match(read('docs/guides/form-approval.md'), /the assistant is not told/);
 });
 
