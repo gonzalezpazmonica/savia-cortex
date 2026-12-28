@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
   chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync,
@@ -277,4 +277,100 @@ test('--proposals names the proposal store in mcp.json and in the printed comman
   assert.match(result.stderr, /proposals list/);
   const plain = install(root, join(dir, 'plain'));
   assert.doesNotMatch(plain.stdout, /--proposals/);
+});
+
+// SC-006 annex A7: without --home the default memory of the person. Every run gets its own home and data folders.
+function person(t: {after: (fn: () => void) => void}) {
+  const dir = workdir(t);
+  const env = {HOME: join(dir, 'user'), XDG_DATA_HOME: join(dir, 'data'), CORTEX_HOME: '', CORTEX_STATE_DIR: join(dir, 'state')};
+  mkdirSync(env.HOME);
+  return {dir, env, home: join(dir, 'data', 'savia-cortex')};
+}
+const named = (principal: string) => ['--principal', principal, '--namespace', 'synthetic'];
+const installDefault = (env: Record<string, string>, args: string[]) => run(root, ['scripts/install_local.sh', ...args], env);
+const later = (env: Record<string, string>, args: string[]) => new Promise<{status: number | null; stderr: string}>(done => {
+  const child = spawn('bash', ['scripts/install_local.sh', ...args],
+    {cwd: root, env: {...process.env, ...env, PATH: `${nodeDir}${delimiter}${process.env.PATH ?? ''}`}});
+  let stderr = '';
+  child.stderr.on('data', chunk => { stderr += chunk; });
+  child.stdout.resume();
+  child.on('close', status => done({status, stderr}));
+});
+const identity = (home: string) => JSON.parse(readFileSync(join(home, 'scope.json'), 'utf8'));
+
+test('without --home install_local creates the default memory once and then only connects to it', {timeout: 60_000}, t => {
+  const {env, home} = person(t);
+  const first = installDefault(env, named('fixture'));
+  assert.equal(first.status, 0, first.stderr);
+  assert.equal(statSync(home).mode & 0o777, 0o700);
+  for (const name of files) assert.equal(statSync(join(home, name)).mode & 0o777, 0o600, name);
+  assert.deepEqual(identity(home), {principal: 'fixture', namespace: 'synthetic'});
+  assert.ok(first.stdout.includes(join(home, 'cortex.sqlite')), first.stdout);
+
+  const before = snapshot(home);
+  // Repeated, and by a program that names no identity: it connects to the one there is.
+  for (const args of [named('fixture'), [], ['--namespace', 'synthetic']]) {
+    const again = installDefault(env, args);
+    assert.equal(again.status, 0, again.stderr);
+    assert.equal(again.stdout, first.stdout);
+    assert.deepEqual(snapshot(home), before);
+  }
+  // Another identity or namespace is neither written over the one there is nor put beside it.
+  for (const args of [named('someone-else'), ['--namespace', 'elsewhere']]) {
+    const refused = installDefault(env, args);
+    assert.equal(refused.status, 1, refused.stderr);
+    assert.equal(refused.stdout, '');
+    assert.match(refused.stderr, /another principal or namespace; nothing was changed/);
+    assert.deepEqual(snapshot(home), before);
+  }
+  // Asking for proposals later changes no file that is there: the command says them.
+  const proposing = installDefault(env, ['--proposals']);
+  assert.equal(proposing.status, 0, proposing.stderr);
+  assert.match(proposing.stdout, /--proposals \S*proposals\.sqlite\n$/);
+  assert.deepEqual(snapshot(home), before);
+});
+
+test('without --home install_local needs a name to create a memory, and creates nothing without it', {timeout: 30_000}, t => {
+  const {env, dir} = person(t);
+  for (const args of [[], ['--principal', 'fixture'], ['--namespace', 'synthetic']]) {
+    const result = installDefault(env, args);
+    assert.equal(result.status, 2, result.stderr);
+    assert.match(result.stderr, /--principal/);
+  }
+  assert.equal(existsSync(join(dir, 'data')), false);
+});
+
+test('without --home install_local follows CORTEX_HOME and takes what is there as it is', {timeout: 30_000}, t => {
+  const {env, dir, home} = person(t);
+  const chosen = join(dir, 'chosen');
+  assert.equal(installDefault({...env, CORTEX_HOME: chosen}, named('fixture')).status, 0);
+  assert.ok(existsSync(join(chosen, 'cortex.sqlite')));
+  assert.equal(existsSync(home), false);
+});
+
+test('without --home a lost database is said and no other is made', {timeout: 30_000}, t => {
+  const {env, home} = person(t);
+  assert.equal(installDefault(env, named('fixture')).status, 0);
+  for (const suffix of ['', '-wal', '-shm']) rmSync(join(home, 'cortex.sqlite') + suffix, {force: true});
+  const result = installDefault(env, named('fixture'));
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(result.stderr, /DATABASE_MISSING/);
+  assert.doesNotMatch(result.stderr, /\n\s+at /);
+  assert.equal(existsSync(join(home, 'cortex.sqlite')), false);
+});
+
+test('two installs at once leave one default memory with one identity', {timeout: 120_000}, async t => {
+  for (let round = 0; round < 3; round++) {
+    const {env, home} = person(t);
+    const same = await Promise.all([later(env, named('fixture')), later(env, named('fixture'))]);
+    assert.deepEqual(same.map(one => one.status), [0, 0], same.map(one => one.stderr).join(''));
+    assert.deepEqual(identity(home), {principal: 'fixture', namespace: 'synthetic'});
+    assert.deepEqual(cli('search', home, {query: 'readiness', limit: 5}), {hits: [], truncated: false});
+
+    const other = person(t);
+    const two = await Promise.all([later(other.env, named('one')), later(other.env, named('two'))]);
+    assert.deepEqual(two.map(one => one.status).sort(), [0, 1], two.map(one => one.stderr).join(''));
+    const winner = two[0]!.status === 0 ? 'one' : 'two';
+    assert.equal(identity(other.home).principal, winner);
+  }
 });
