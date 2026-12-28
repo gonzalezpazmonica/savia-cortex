@@ -601,12 +601,13 @@ test('C3: correcting the note that reopened does not make a copy of it new, and 
   const store = workspace(t).open();
   const b = await bakery(store);
   const first = note(store, 'informe del molino', {source_ref: 'fixture:molino'});
-  await reopen(store, b.research_id, b.mill, first);
-  await rewrite(store, [first], 'informe corregido', 'fixture:otro');
+  const second = await rewrite(store, [first], 'informe revisado', 'fixture:revisado');
+  await reopen(store, b.research_id, b.mill, second);
+  await rewrite(store, [second], 'informe corregido', 'fixture:otro');
   await link(store, b.research_id, 'refutation', {record_id: note(store, 'se desdijo', {source_ref: 'fixture:dos'}), about: b.mill});
   await assert.rejects(reopens(store, b, 'informe del molino', 'fixture:copia'), refused('CONFLICT'), 'words');
   await assert.rejects(reopens(store, b, 'otra cosa', 'fixture:molino'), refused('CONFLICT'), 'source');
-  revoke(store, first);
+  store.execute(scope, 'revoke', {...revocation(`x${serial++}`, first), expected_version: 2});
   await reopens(store, b, 'un tercer informe', 'fixture:molino');
 });
 
@@ -688,6 +689,13 @@ test('C2: notes that a correction joined are given once', async t => {
   assert.deepEqual([ids(shown.tests), ids(shown.results), ids(of(shown, h).reopenings), shown.missing.tests_without_result],
     [[test_], [data], [back], [test_]]);
   assert.equal(ids(of(shown, h).refutations).filter(id => id === no).length, 1);
+  // Two tests of which only one was said to be about the hypothesis stay two entries, and one test without result.
+  const two = pair('otra prueba');
+  await link(store, research_id, 'test', {record_id: two[0]});
+  await link(store, research_id, 'test', {record_id: two[1], about: h});
+  const joined = await rewrite(store, two, 'las otras dos', 'fixture:o');
+  const after = await show(store, research_id);
+  assert.deepEqual([ids(after.tests), after.missing.tests_without_result], [[test_, joined, joined], [test_, joined]]);
 });
 
 test('C1: a link names the note in force, not the one it corrected', async t => {
