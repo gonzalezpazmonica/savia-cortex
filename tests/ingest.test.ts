@@ -2,7 +2,8 @@
 // support away from what rested on it (docs/specs/SC-025-A1-incremental-ingestion.md). Invented notes, offline.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test, type TestContext } from 'node:test';
@@ -62,6 +63,9 @@ function setup(t: TestContext, files: Record<string, string | Buffer>) {
   // Everything an import may write.
   const written = () => ['records', 'receipts', 'sources', 'source_revisions', 'source_notes', 'superseded_texts']
     .map(table => query(`SELECT * FROM ${table} ORDER BY rowid`));
+  // What the registry keeps beside its revisions.
+  const details = () => query("SELECT name FROM sqlite_schema WHERE type='table' AND name LIKE 'source\\_%' ESCAPE '\\'")
+    .map(row => query(`SELECT * FROM ${String(row.name)}`));
   const inStore = <T>(use: (store: Store) => T): T => {
     const store = new Store(ws.database);
     try {
@@ -79,7 +83,7 @@ function setup(t: TestContext, files: Record<string, string | Buffer>) {
     {claim_id: string}).claim_id);
   const status = (claim_id: string) => inStore(store => store.execute(scope, 'claim_view', {claim_id, view: 'status'})) as
     {state: string; conclusion?: string; support: {count: number}};
-  return {...ws, folder, write, remove, command, preview, hashOf, save, records, note, written, inStore, history, source,
+  return {...ws, folder, write, remove, command, preview, hashOf, save, records, note, written, details, inStore, history, source,
     claim, status};
 }
 
@@ -354,4 +358,186 @@ test('C7: at a terminal, a file that changes while the question waits saves noth
   assert.equal(code, 1);
   assert.match(err, /No se ha guardado nada/);
   assert.deepEqual(ws.written(), before);
+});
+
+// A memory with one note that a claim rests on, and a file that is then made impossible to read.
+const LLAVE = 'La llave está en el tiesto azul.\n';
+function closed(t: TestContext, ws: ReturnType<typeof setup>, name: string) {
+  const path = join(ws.folder, name);
+  chmodSync(path, 0o000);
+  const open = () => { if (existsSync(path)) chmodSync(path, 0o700); };
+  t.after(open);
+  return open;
+}
+
+// What a file that cannot be read gave is neither retired nor replaced, now or at the next import.
+function untouched(ws: ReturnType<typeof setup>, id: string, rests: string) {
+  for (const round of [1, 2]) {
+    const plan = ws.preview();
+    assert.match(plan, /Trozos a retirar: 0\./, `${round} ${plan}`);
+    assert.doesNotMatch(plan, /Sustituyen|Afirmaciones que pierden|ya no está/, `${round} ${plan}`);
+    if (/--confirm/.test(plan)) ws.save();
+    assert.equal(ws.note('azul').id, id);
+    assert.equal(ws.status(rests).conclusion, 'Hay llave');
+  }
+}
+
+function withClaim(ws: ReturnType<typeof setup>) {
+  ws.save();
+  const id = ws.note('azul').id;
+  return {id, rests: ws.claim('Hay llave', [id])};
+}
+
+test('C5: the note of a renamed file that cannot be read stays, and is there when it can be read again', t => {
+  const ws = setup(t, {'a.md': LLAVE});
+  const {id, rests} = withClaim(ws);
+  ws.remove('a.md');
+  ws.write('b.md', LLAVE);
+  ws.save();
+  const open = closed(t, ws, 'b.md');
+  untouched(ws, id, rests);
+  open();
+  assert.match(ws.preview(), /Trozos a guardar: 0\. Trozos a retirar: 0\./);
+});
+
+test('C5: the note of a twin file that cannot be read stays when the other one is edited or removed', t => {
+  for (const change of ['edit', 'remove']) {
+    const ws = setup(t, {'a.md': LLAVE, 'b.md': LLAVE});
+    const {id, rests} = withClaim(ws);
+    closed(t, ws, 'b.md');
+    if (change === 'edit') ws.write('a.md', 'La llave está en el tiesto rojo.\n');
+    else ws.remove('a.md');
+    untouched(ws, id, rests);
+  }
+});
+
+test('C5: the note of a file moved into a folder that cannot be read stays', t => {
+  const ws = setup(t, {'a.md': LLAVE});
+  const {id, rests} = withClaim(ws);
+  ws.remove('a.md');
+  ws.write('d/a.md', LLAVE);
+  ws.save();
+  closed(t, ws, 'd');
+  untouched(ws, id, rests);
+});
+
+test('C2: after a rename, the old name taken by another note does not take the history', t => {
+  for (const between of [false, true]) {
+    const ws = setup(t, {'a.md': LLAVE});
+    ws.save();
+    ws.remove('a.md');
+    ws.write('b.md', LLAVE);
+    ws.save();
+    ws.write('a.md', 'Receta de lentejas.\n');
+    if (between) ws.save();
+    ws.write('b.md', 'La llave está en el tiesto rojo.\n');
+    const plan = ws.preview();
+    assert.match(plan, /Sustituyen a otro trozo, que queda como historia: 1\b/, `${between} ${plan}`);
+    assert.doesNotMatch(plan, /sin nada en su lugar/);
+    ws.save();
+    assert.deepEqual(ws.history(ws.note('rojo').id).map(([, text]) => text),
+      ['La llave está en el tiesto azul.', 'La llave está en el tiesto rojo.']);
+    assert.equal(ws.history(ws.note('lentejas').id).length, 1);
+  }
+});
+
+test('C4: spaces near the size of a chunk create and retire nothing', t => {
+  const line = 'El limonero se riega los lunes. ';
+  const long = line.repeat(124).trim();
+  const half = line.repeat(62).trim();
+  const ws = setup(t, {'a.md': `# Huerto\n\n## Riego\n\n${long}\n`,
+    'b.md': `# Patio\n\n## Riego\n\n### Verano\n\n${half}\n\n### Invierno\n\n${half.slice(0, -100)}\n`});
+  ws.save();
+  const first = ws.records();
+  for (const [name, text] of [['a.md', `# Huerto\n\n## Riego\n\n${long}\n`],
+    ['b.md', `# Patio\n\n## Riego\n\n### Verano\n\n${half}\n\n### Invierno\n\n${half.slice(0, -100)}\n`]]) {
+    ws.write(name, text.replaceAll('. ', '.  '));
+  }
+  const plan = ws.preview();
+  assert.match(plan, /Trozos a guardar: 0\. Trozos a retirar: 0\./);
+  ws.save();
+  assert.deepEqual(ws.records(), first);
+  // And back again, from whatever the registry was told.
+  ws.write('a.md', `# Huerto\n\n## Riego\n\n${long}\n`);
+  assert.match(ws.preview(), /Trozos a guardar: 0\. Trozos a retirar: 0\./);
+});
+
+test('C6: editing a section does not wait on the earlier text of a section that was corrected and then withdrawn', t => {
+  const ws = setup(t, {'huerto.md': two(RIEGO, PODA)});
+  ws.save();
+  ws.write('huerto.md', two(`${RIEGO} Y los jueves.`, PODA));
+  ws.save();
+  const id = ws.note('jueves').id;
+  ws.inStore(store => store.execute(scope, 'revoke',
+    {record_id: id, expected_version: 1, reason: 'no', idempotency_key: 'fuera'}));
+  ws.write('huerto.md', two(`${RIEGO} Y los jueves.`, `${PODA} Y en febrero.`));
+  const plan = ws.preview();
+  assert.doesNotMatch(plan, /Sin guardar por un apartado retirado|AVISO/);
+  assert.match(plan, /Trozos a guardar: 1\. Trozos a retirar: 0\./);
+  assert.match(plan, /No vuelven: 1\b/);
+  ws.save();
+  assert.equal(ws.records().length, 1);
+  assert.match(ws.records()[0].text, /febrero/);
+});
+
+test('C1: files repeated, taken in part or left out are not cut again, and are told as before', t => {
+  const word = 'tulipan' + '-4417';
+  const files = {'a.md': LLAVE, 'b.md': LLAVE, 'medias.md': `# Casa\n\n## Luz\n\nEn el portal.\n\n## Wifi\n\nContraseña: ${word}\n`,
+    'sola.md': `Contraseña: ${word}\n`, 'vacia.md': '\n', 'fuera.md': 'El código es el del portal.\n',
+    'huerto.md': two(RIEGO, PODA)};
+  const ws = setup(t, files);
+  ws.save();
+  const revoke = (head: string) => ws.inStore(store => store.execute(scope, 'revoke',
+    {record_id: ws.note(head).id, expected_version: 1, reason: 'no', idempotency_key: head}));
+  revoke('código');
+  revoke('limonero');
+  // Reworded after the withdrawal, so that the file is held.
+  ws.write('huerto.md', two(`${RIEGO} Y los jueves.`, PODA));
+  ws.save();
+  const told = (out: string) => out.split('\n').filter(line => !/troceados|^ {0}Copia/.test(line));
+  const first = ws.preview();
+  assert.equal(processed(first), 0, first);
+  assert.match(first, /Sin cambios por su huella: 7\./);
+  assert.doesNotMatch(first, /--confirm/);
+  for (const shown of [/Repetidos: 1\b/, /medias\.md, línea 9/, /sola\.md, línea 1/, /vacia\.md: está vacía/,
+    /fuera\.md: tiene un apartado retirado antes/, /despite-withdrawal 'huerto\.md'/]) assert.match(first, shown);
+  assert.deepEqual(told(ws.preview()), told(first));
+  // Nothing that is left out leaves its hash in plain.
+  const kept = JSON.stringify([ws.written(), ws.details()]);
+  for (const name of ['medias.md', 'sola.md', 'fuera.md', 'huerto.md'] as const) {
+    assert.ok(!kept.includes(createHash('sha256').update(readFileSync(join(ws.folder, name))).digest('hex')), name);
+  }
+  assert.ok(!kept.includes(word));
+  // The flag still opens a held file, and an edit is still seen.
+  assert.equal(processed(ws.preview('--despite-withdrawal', 'huerto.md')), 1);
+  ws.write('medias.md', `# Casa\n\n## Luz\n\nEn el rellano.\n\n## Wifi\n\nContraseña: ${word}\n`);
+  assert.equal(processed(ws.preview()), 1);
+});
+
+// The ledger cannot be counted after the commit of a replacement.
+const NO_WATERMARK = 'data:text/javascript,' + encodeURIComponent(`
+  import { Store } from '${new URL('../src/store.ts', import.meta.url).href}';
+  import { CortexError } from '${new URL('../src/errors.ts', import.meta.url).href}';
+  Store.prototype.watermark = () => { throw new CortexError('UNAVAILABLE', 'invented ledger failure'); };
+`);
+
+test('C9: a replacement saved without its watermark says so', t => {
+  const ws = setup(t, {'a.md': LLAVE});
+  ws.save();
+  ws.write('a.md', 'La llave está en el tiesto rojo.\n');
+  const hash = ws.hashOf(ws.preview());
+  const done = ws.command(['--confirm', hash], ['--import', NO_WATERMARK]);
+  assert.equal(done.status, 0, done.stderr);
+  assert.match(done.stdout, /Guardado: 1 trozos/);
+  assert.match(done.stderr, /marca de agua.*invented ledger failure/);
+});
+
+test('C2: a section gone from its file is told as retired with nothing in its place', t => {
+  // What stays is still long enough to be cut in the same way.
+  const ws = setup(t, {'huerto.md': `${two(RIEGO, PODA)}\n## Abono\n\nEn abril.\n`});
+  ws.save();
+  ws.write('huerto.md', two(RIEGO, PODA));
+  const plan = ws.preview();
+  assert.match(plan, /Trozos a guardar: 0\. Trozos a retirar: 1\./);
+  assert.match(plan, /huerto\.md: se retiran 1 trozos sin nada en su lugar/);
 });
