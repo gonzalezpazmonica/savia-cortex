@@ -566,7 +566,8 @@ function makePlan(folder: string, name: string, scope: Scope, database: string, 
       return read.has(record.source_ref) ? file : holderFile.get(record.id) ?? file;
     };
     const replacingTexts = new Set([...replacements.values()].map(({text}) => text));
-    pair(pending.filter(record => !replacements.has(record.id))
+    // What a file that cannot be read gave is not touched, also when another one held the same text.
+    pair(pending.filter(record => !replacements.has(record.id) && !present(record.source_ref))
       .map(record => ({id: record.id, file: owner(record), text: record.text})),
       plan.adds.filter(add => !replacingTexts.has(add.text)).map(add => ({file: refFile(add.source_ref), add})));
     const paired = new Set(plan.adds.flatMap(add => add.replaces ? [add.replaces.id] : []));
