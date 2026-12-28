@@ -587,3 +587,14 @@ test('a withdrawn file that is only renamed is not warned about', t => {
   assert.match(plan, /No vuelven: 1\b/);
   assert.doesNotMatch(plan, /AVISO: retiraste/);
 });
+
+test('a renamed file that saved something under its new name is still warned about when it is re-cut', t => {
+  const ws = setup(t, {'a.md': sections('Huerto', {Riego: RIEGO, Poda: PODA})});
+  ws.save();
+  revoke(ws, ws.records().find(record => record.text.startsWith('# Huerto › Riego'))!.id);
+  rmSync(join(ws.folder, 'a.md'));
+  ws.write('b.md', sections('Huerto', {Riego: RIEGO, Poda: PODA, Abono: 'Abono en marzo.'}));
+  ws.save();
+  ws.write('b.md', sections('Huerto', {Riego: RIEGO, Poda: 'Poda corta.'}));
+  assert.match(ws.preview(), /AVISO: retiraste apartados de ficheros que ya no están: a\.md\./);
+});
