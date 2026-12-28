@@ -32,5 +32,5 @@ The MCP tool, which is a piece of its own; `heading`, `cut_before`, `cut_after` 
 - In a large namespace a common word makes many notes relevant, and the state is then `insufficient` because not all of them fit. A narrower intent, `project` or `kinds` solves it.
 - With `project`, an objection that lives in another project is not told, because nothing may say that it exists.
 - While a withdrawal is not recomputed, an objection that only a waiting claim declares is not told either.
-- A claim shows the origin and dates of its latest source, because the database keeps none for the claim.
+- A claim shows the origin and dates of its latest support, because the database keeps none for the claim.
 - It works out the claims of the relevant notes at each call; nothing is stored.

@@ -379,8 +379,11 @@ function packet(context: ReadContext, asked: Exclude<Request, {layer: 'source'}>
       ...(against.length > 0 && {disputes: [...new Set(against.map(group => group.claim))], group: against[0].group}),
       ...(full && {same_origin: [], rests_on: restsOn(id)})}];
   };
-  // A claim has no origin or date of its own: those of the latest of its sources.
-  const claimHead = (claim: View): Head => ({...head([...claim.origins.keys()].sort((a, b) => later(row(a)!, row(b)!))[0]), id: claim.id, version: 1});
+  // A claim has no origin or date of its own: those of the latest note that supports it, or that objects if none does.
+  const claimHead = (claim: View): Head => {
+    const [latest] = (claim.support.length > 0 ? claim.support : claim.against).flatMap(group => group.ids).sort((a, b) => later(row(a)!, row(b)!));
+    return {...head(latest), id: claim.id, version: 1};
+  };
   const claimItem = (claim: View): [Section, Item] => {
     const {section, state, statement, threshold} = claim;
     const said = {...claimHead(claim), state, objections: objectionsOf(claim)};

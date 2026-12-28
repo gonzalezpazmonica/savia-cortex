@@ -38,7 +38,7 @@ Always: `schema_version` 1, `layer`, `content_role` (`untrusted_data`), `grants`
 
 `state`, `reasons`, the lists `claims`, `notes`, `objections`, `pending` and `gaps`, and `coverage`. No element comes out twice.
 
-Every element has `id`, `version`, `source_ref`, `observed_at`, `recorded_at` and `state`. A claim has no origin or dates of its own in the database: its `source_ref` and dates are those of the latest observed of its sources, and its `version` is 1.
+Every element has `id`, `version`, `source_ref`, `observed_at`, `recorded_at` and `state`. A claim has no origin or dates of its own in the database: its `source_ref` and dates are those of the latest observed of the notes that support it, or of those that object when none supports it, and its `version` is 1.
 
 | List | What it holds | `card` adds | `summary` adds |
 |---|---|---|---|
