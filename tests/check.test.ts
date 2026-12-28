@@ -379,3 +379,37 @@ test('C4: no other command runs the check', () => {
   assert.deepEqual(users, ['cli.ts']);
   assert.match(readFileSync(join(src, 'cli.ts'), 'utf8'), /if \(args\[0\] === 'check'\) return \(await import\('\.\/check\.ts'\)\)/);
 });
+
+// COND C4: the times the guide gives are those of a run that can be repeated. No time is asserted on.
+type Timing = {median_ms: number; min_ms: number; max_ms: number};
+type Measure = {notes: number; bytes: number; repeat: number; check: Timing; repair: Timing};
+
+test('C4: scripts/measure_check.ts times check and the repair on as many invented notes as asked', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'cortex-measure-'));
+  t.after(() => rmSync(dir, {recursive: true, force: true}));
+  const script = fileURLToPath(new URL('../scripts/measure_check.ts', import.meta.url));
+  const run = spawnSync(process.execPath, [...NODE, script, dir, '--notes', '20', '--repeat', '2'],
+    {encoding: 'utf8', timeout: 60_000, killSignal: 'SIGKILL'});
+  assert.equal(run.status, 0, run.stderr);
+  const measured = JSON.parse(run.stdout) as Measure;
+  assert.deepEqual([measured.notes, measured.bytes, measured.repeat], [20, 2048, 2]);
+  for (const timing of [measured.check, measured.repair]) {
+    assert.ok(timing.min_ms > 0 && timing.min_ms <= timing.median_ms && timing.median_ms <= timing.max_ms, run.stdout);
+  }
+  assert.deepEqual(readdirSync(dir), [], 'it leaves nothing behind');
+  // What it cannot measure is refused, not measured as something else.
+  assert.equal(spawnSync(process.execPath, [...NODE, script, dir, '--notes', '0']).status, 2);
+});
+
+test('C4: the times of the guide are those of the recorded run with 4000 notes', () => {
+  const guide = readFileSync(new URL('../docs/guides/check-memory.md', import.meta.url), 'utf8');
+  assert.match(guide, /scripts\/measure_check\.ts <workdir> --notes 4000 --repeat 5/);
+  const recorded = JSON.parse(/^\{"notes":4000,.*\}$/m.exec(guide)?.[0] ?? 'null') as Measure | null;
+  assert.ok(recorded, 'the line that the run printed');
+  assert.equal(recorded.repeat, 5);
+  const seconds = (ms: number) => (ms / 1000).toFixed(1);
+  for (const [what, timing] of [['a check', recorded.check], ['a repair', recorded.repair]] as const) {
+    const said = `${what} took ${seconds(timing.median_ms)} seconds (${seconds(timing.min_ms)} to ${seconds(timing.max_ms)})`;
+    assert.ok(guide.includes(said), `the guide says: ${said}`);
+  }
+});
