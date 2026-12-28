@@ -167,6 +167,17 @@ function startStep(context: ReadContext, asked: Extract<StartStep, {op: 'start'}
 
 type History = ReturnType<Store['history']>;
 
+// Every page of `history`, read from the snapshot of the request.
+function allVersions(context: ReadContext, record_id: string): History {
+  const versions: History = [];
+  for (let skip: number | null = 0; skip !== null;) {
+    const page: ReturnType<typeof READS.history> = READS.history(context, {record_id, skip});
+    versions.push(...page.versions);
+    skip = page.next;
+  }
+  return versions;
+}
+
 // The versions of one note, from the oldest to the one in force. Of a note that was retired nothing is given: it
 // is asked by any of its versions and answered by what is left of the last one.
 function historyStep(record_id: string, versions: History) {
@@ -174,15 +185,15 @@ function historyStep(record_id: string, versions: History) {
   const last = versions.filter(version => version.replaced_by === null);
   const status = !asked ? 'not_found' : last.every(version => version.state === 'withdrawn') ? 'withdrawn' : 'found';
   return {op: 'history', record_id, status, versions: status !== 'found' ? [] :
-    versions.map(({source_ref, entered_via, principal, ...version}) => version)};
+    versions.map(({source_ref, entered_via, principal, reason_code, via, ...version}) => version)};
 }
 
-type Input = {request: Dict; history: (id: string) => History; withheld: () => string[]; warnings: () => object[]};
+type Input = {request: Dict; withheld: () => string[]; warnings: () => object[]};
 
 // Answers a request that has a `start` or a `history` step, all its steps from one snapshot. The other steps are
 // those of `batch`, asked one by one inside this transaction.
 function withStart(context: ReadContext, data: Dict) {
-  const {request, history, withheld, warnings} = data as unknown as Input;
+  const {request, withheld, warnings} = data as unknown as Input;
   const steps = parseReadWithStart(request);
   const {db} = context;
   const take = meter();
@@ -198,7 +209,7 @@ function withStart(context: ReadContext, data: Dict) {
     } as ReadContext['db']};
     const answers = steps.map((step, index) => atStep(index, () => {
       if (step.op === 'start') return take(index, startStep(inside, step, named, keptBack));
-      if (step.op === 'history') return take(index, historyStep(step.record_id, history(step.record_id)));
+      if (step.op === 'history') return take(index, historyStep(step.record_id, allVersions(inside, step.record_id)));
       try {
         return take(index, READS.batch(inside, {schema_version: 1, steps: [(request.steps as unknown[])[index]]}).steps[0]);
       } catch (error) {
@@ -221,6 +232,6 @@ Object.assign(READS, {withStart});
 export function readRequest(store: Store, scope: Scope, request: unknown) {
   const reader = store.reader(scope) as ReturnType<Store['reader']> & {withStart: (input: Input) => object};
   if (!parseReadWithStart(request).some(step => step.op === 'start' || step.op === 'history')) return reader.batch(request);
-  return reader.withStart({request: request as Dict, history: id => store.history(scope.namespace, id),
+  return reader.withStart({request: request as Dict,
     withheld: () => store.withheldVersions(scope.namespace), warnings: () => store.warnings});
 }
