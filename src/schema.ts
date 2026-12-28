@@ -3,7 +3,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import * as claims from './claims.ts';
-import { CortexError } from './errors.ts';
+import { CortexError, databaseError } from './errors.ts';
 import * as fts from './fts.ts';
 import * as relevance from './relevance.ts';
 
@@ -66,8 +66,44 @@ export const TABLES = [
   claims.SCHEMA,
 ];
 
+// SC-006 A3: the number a database carries (`user_version`). It goes up when an older program must not open the
+// database any more; a table that an older program can ignore does not need it. 0 is a database without a number.
+export const SCHEMA_VERSION = 1;
+const SQLITE_READONLY = 8;
+
+// Refuses a database of a later version, and answers whether this one still lacks the current number.
+export function checkVersion(db: DatabaseSync): boolean {
+  const version = Number(db.prepare('PRAGMA user_version').get()!.user_version);
+  if (version > SCHEMA_VERSION) {
+    throw new CortexError('UNAVAILABLE', 'DATABASE_NEWER: the database was written by a later version of Cortex, or ' +
+      'is not a main database of Cortex. It was not changed. Update this Cortex and run the command again');
+  }
+  return version < SCHEMA_VERSION;
+}
+
 export function createTables(db: DatabaseSync) {
-  db.exec(TABLES.join('\n'));
+  const tables = TABLES.join('\n');
+  try {
+    if (checkVersion(db)) numberTables(db, tables);
+    else db.exec(tables);
+  } catch (error) {
+    throw databaseError(error);
+  }
+}
+
+// The tables and the number in one transaction. The number is looked at again under the write lock: a later
+// version may have brought the database up to date in between.
+function numberTables(db: DatabaseSync, tables: string) {
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    checkVersion(db);
+    db.exec(`${tables}\nPRAGMA user_version = ${SCHEMA_VERSION};\nCOMMIT`);
+  } catch (error) {
+    try { db.exec('ROLLBACK'); } catch { /* the original error is the one to report */ }
+    if (((error as {errcode?: number}).errcode ?? 0) % 256 !== SQLITE_READONLY) throw error;
+    // A file that cannot be written goes without the number, and serves if it has the tables.
+    db.exec(tables);
+  }
 }
 
 // SC-008 A1: the random value that says which restore of the database this is. It is never exported.
