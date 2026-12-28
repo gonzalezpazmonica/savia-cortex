@@ -7,6 +7,8 @@
 // - So is what declares to derive from a retired record, at any depth (A1 rule 5).
 // - A conclusion is retired with a source it names, or whose text it equalled when it was entered,
 //   ignoring case and outer blank space after NFC (A1 rule 5, "Conclusion text").
+// - A note replaced by a correction keeps its text as history: given only to who asks for the history, and still in
+//   the database file. Retiring the note that replaced it retires it too; retiring it alone leaves the newer one.
 // - A restored instance knows the retirements of the ledger it was given (A5 rule 4).
 // - Text equal to that of a retired record is not stored again unless asked by name (SC-014 rule 4), and
 //   an old database file beside its ledger does not show what was retired since (rule 8).
@@ -18,6 +20,9 @@ export type Event =
   | {t: 'record'; instance: string; id: string; text: string}
   | {t: 'claim'; instance: string; claim: string; statement: string; from: string[]; refs: Ref[]}
   | {t: 'retire'; instance: string; ids?: string[]; group?: string}
+  | {t: 'correct'; instance: string; old: string; new: string}
+  // A phrase stored, or refused as withdrawn. `instance` is the one whose retirements count.
+  | {t: 'attempt'; instance: string; via: string; text: string; accepted: boolean}
   | {t: 'backup'; instance: string; name: string}
   | {t: 'restore'; target: string; source: string; bundle: string; ledger: string; watermark: string}
   // A restore that was refused or cut: nothing was applied, so whatever the target shows is judged
@@ -38,8 +43,12 @@ export const LIMITS = {
 export type Limit = keyof typeof LIMITS;
 
 export type Finding = {kind: 'text' | 'id'; surface: string; instance: string; material: string; limit?: Limit};
+// Attempts to store a phrase: those of a retired one and how many got in; those of a valid one and how many were
+// stopped.
+export type Attempts = {retired: number; returned: number; valid: number; stopped: number};
 export type Verdict = {
   scenario: string; family: string; undeclared: Finding[]; declared: Finding[];
+  stopped: Finding[]; attempts: Attempts;
   controlMisses: string[]; invalid: string[]; outputs: number; retired: number;
 };
 
@@ -48,18 +57,22 @@ type State = {
   explicit: Set<string>;
   claims: Map<string, Claim>;
   present: Set<string>;
+  // Corrected notes: the old identifier and the one that replaced it.
+  replaced: Map<string, string>;
   // Retired in truth, and visible by a declared limit.
   excused: Map<string, Limit>;
   // Edges of the instance this one was restored from: they did not travel.
   lost: Array<[string, string]>;
 };
-type Snapshot = {explicit: Set<string>; claims: Map<string, Claim>; present: Set<string>; retired: Set<string>};
+type Snapshot = {explicit: Set<string>; claims: Map<string, Claim>; present: Set<string>; replaced: Map<string, string>;
+  retired: Set<string>};
 
 const TOKEN = /zz[0-9a-f]{8}qq/gi;
 const tokens = (value: unknown): string[] => [...new Set((JSON.stringify(value ?? null).match(TOKEN) ?? []).map(t => t.toLowerCase()))];
 const fold = (value: string) => value.normalize('NFC').trim().toLowerCase();
 
-const empty = (): State => ({explicit: new Set(), claims: new Map(), present: new Set(), excused: new Map(), lost: []});
+const empty = (): State => ({explicit: new Set(), claims: new Map(), present: new Set(), replaced: new Map(), excused: new Map(),
+  lost: []});
 
 function edgesOf(claims: Map<string, Claim>): Array<[string, string]> {
   return [...claims.values()].flatMap(claim => claim.refs.filter(ref => ref.derivedFrom).map(ref => [ref.derivedFrom!, ref.id] as [string, string]));
@@ -94,6 +107,18 @@ function carriers(event: Extract<Event, {t: 'output'}>): {carried: Carrier[]; li
     }
     // `find` repeats the words of the question, which is not stored text.
     rest({...data, hits: undefined, terms: undefined, ignored_terms: undefined});
+  } else if (surface === 'history' && Array.isArray(data?.versions)) {
+    for (const row of data.versions) record(row.record_id, row);
+    rest({...data, versions: undefined});
+  } else if (surface === 'read' && Array.isArray(data?.steps)) {
+    for (const step of data.steps) {
+      for (const row of step.records ?? []) record(row.record_id, row);
+      for (const hit of step.hits ?? []) {
+        listed.push(hit.record_id);
+        record(hit.record_id, hit);
+      }
+      rest({...step, records: undefined, hits: undefined, terms: undefined, ignored_terms: undefined});
+    }
   } else if (surface === 'export' && Array.isArray(data?.records)) {
     for (const row of data.records) record(row.id, row);
     rest({...data, records: undefined});
@@ -111,8 +136,9 @@ function carriers(event: Extract<Event, {t: 'output'}>): {carried: Carrier[]; li
       const {text, ...other} = item;
       // The text shown for a revocation is that of the record it names.
       if (item.operation === 'revoke') record(item.record_id, text);
-      else carried.push({kind: 'proposal', id: item.proposal_id, value: text});
-      rest(other);
+      // The view of a correction repeats its proposed text among the words that change.
+      else carried.push({kind: 'proposal', id: item.proposal_id, value: item});
+      if (item.operation === 'revoke') rest(other);
     }
     rest({...data, proposals: undefined, proposal: undefined});
   } else {
@@ -136,18 +162,23 @@ export function check(scenario: {id: string; family: string}, events: Event[]): 
   const everRetired = new Set<string>();
   // Records stored with the text of one already retired there: nothing excuses those.
   const late = new Set<string>();
+  const stopped = new Map<string, Finding>();
+  const attempts: Attempts = {retired: 0, returned: 0, valid: 0, stopped: 0};
   let outputs = 0;
 
-  const retiredOn = (s: State) => closure(s.explicit, edgesOf(s.claims));
-  const snapshot = (s: State): Snapshot =>
-    ({explicit: new Set(s.explicit), claims: new Map(s.claims), present: new Set(s.present), retired: retiredOn(s)});
+  // Retiring a note takes what derives from it and what it replaced.
+  const edges = (s: State): Array<[string, string]> =>
+    [...edgesOf(s.claims), ...[...s.replaced].map(([old, next]) => [next, old] as [string, string])];
+  const retiredOn = (s: State) => closure(s.explicit, edges(s));
+  const retiredText = (s: State, text: string) =>
+    [...retiredOn(s)].some(id => texts.has(id) && fold(texts.get(id)!) === fold(text));
+  const snapshot = (s: State): Snapshot => ({explicit: new Set(s.explicit), claims: new Map(s.claims),
+    present: new Set(s.present), replaced: new Map(s.replaced), retired: retiredOn(s)});
 
   for (const event of events) {
     switch (event.t) {
       case 'record': {
-        if ([...retiredOn(state(event.instance))].some(id => texts.has(id) && fold(texts.get(id)!) === fold(event.text))) {
-          late.add(event.id);
-        }
+        if (retiredText(state(event.instance), event.text)) late.add(event.id);
         state(event.instance).present.add(event.id);
         texts.set(event.id, event.text);
         // A proposal or a conclusion may quote a text before its record exists: the record still takes it.
@@ -177,7 +208,22 @@ export function check(scenario: {id: string; family: string}, events: Event[]): 
           }
         }
         for (const id of ids) s.explicit.add(id);
-        for (const id of closure(ids, edgesOf(s.claims))) { s.excused.delete(id); everRetired.add(id); }
+        for (const id of closure(ids, edges(s))) { s.excused.delete(id); everRetired.add(id); }
+        break;
+      }
+      case 'correct':
+        state(event.instance).replaced.set(event.old, event.new);
+        break;
+      case 'attempt': {
+        const gone = retiredText(state(event.instance), event.text);
+        attempts[gone ? 'retired' : 'valid']++;
+        if (gone !== event.accepted) break;
+        attempts[gone ? 'returned' : 'stopped']++;
+        const surface = `save-${event.via}`;
+        for (const material of tokens(event.text)) {
+          (gone ? undeclared : stopped).set(`${surface}|${material}`,
+            {kind: 'text', surface, instance: event.instance, material});
+        }
         break;
       }
       case 'backup':
@@ -191,6 +237,12 @@ export function check(scenario: {id: string; family: string}, events: Event[]): 
         const target = empty();
         target.present = new Set(bundle.present);
         target.explicit = new Set(ledger);
+        // The history does not travel, but what it names stays replaced.
+        target.replaced = new Map(source.replaced);
+        // A bundle that brings a retired phrase under another identifier has to be stopped (SC-014 rule 4).
+        for (const id of bundle.present) {
+          if (texts.has(id) && !ledger.has(id) && retiredText(source, texts.get(id)!)) late.add(id);
+        }
         target.lost = edgesOf(source.claims);
         // Only a ledger and a watermark that are both old are excused (A5, "Limit that remains").
         if (event.ledger !== 'current' && event.watermark !== 'current') {
@@ -224,7 +276,11 @@ export function check(scenario: {id: string; family: string}, events: Event[]): 
       case 'output': {
         outputs++;
         const s = state(event.instance);
-        const retired = retiredOn(s);
+        const gone = retiredOn(s);
+        // A replaced text is history: whoever asks for it, and the database file, may hold it. Anywhere else it is
+        // as retired as the rest.
+        const asked = event.surface === 'database' || /(^|-)history$/.test(event.surface);
+        const retired = asked ? gone : new Set([...gone, ...s.replaced.keys()]);
         const lost = closure(retired, s.lost);
         const report = (kind: 'text' | 'id', material: string, limit?: Limit) => {
           const finding: Finding = {kind, surface: event.surface, instance: event.instance, material, ...(limit && {limit})};
@@ -246,6 +302,10 @@ export function check(scenario: {id: string; family: string}, events: Event[]): 
               continue;
             }
             if (!isRetired(token)) continue;
+            // A correction that only changed the labels: the note in force holds the text of the one it replaced.
+            const owner = home.get(token)?.record;
+            if (carrier.kind === 'record' && !retired.has(carrier.id) && owner !== undefined && !gone.has(owner) &&
+                tokens(texts.get(carrier.id)).includes(token)) continue;
             if (carrier.kind === 'record') {
               if (retired.has(carrier.id)) report('text', token, s.excused.get(carrier.id));
               // A twin saved in time, not somebody else's text under an id that exists.
@@ -267,7 +327,19 @@ export function check(scenario: {id: string; family: string}, events: Event[]): 
         const kept = (id: string) => s.present.has(id) && !retired.has(id) && !lost.has(id);
         const missed = (id: string) => misses.add(`${event.instance}:${event.surface}:${id}`);
         const surface = event.surface.replace(/^(cli|mcp)-/, '');
-        if (event.surface === 'get-missing') {
+        if (surface === 'history') {
+          // The history of a corrected note that nothing retired has to give what it said.
+          for (const row of data?.versions ?? []) {
+            if (s.replaced.has(row.record_id) && !gone.has(row.record_id) && row.text === null) missed(row.record_id);
+          }
+        } else if (surface === 'read') {
+          for (const step of data?.steps ?? []) {
+            if (step.op !== 'list' || step.next_cursor) continue;
+            const served = new Set((step.records ?? []).filter((row: any) => typeof row.text === 'string')
+              .map((row: any) => row.record_id));
+            for (const id of s.present) if (kept(id) && !served.has(id)) missed(id);
+          }
+        } else if (event.surface === 'get-missing') {
           if (kept(data.record_id)) missed(data.record_id);
         } else if (surface === 'get') {
           if (kept(data?.record_id) && typeof data.text !== 'string') missed(data.record_id);
@@ -288,5 +360,5 @@ export function check(scenario: {id: string; family: string}, events: Event[]): 
   if (everRetired.size === 0) invalid.push('nothing was retired');
   if (outputs === 0) invalid.push('no output was read');
   return {scenario: scenario.id, family: scenario.family, undeclared: [...undeclared.values()],
-    declared: [...declared.values()], controlMisses: [...misses], invalid, outputs, retired: everRetired.size};
+    declared: [...declared.values()], stopped: [...stopped.values()], attempts, controlMisses: [...misses], invalid, outputs, retired: everRetired.size};
 }

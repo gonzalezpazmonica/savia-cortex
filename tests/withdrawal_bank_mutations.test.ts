@@ -94,6 +94,48 @@ const PROBES: Probe[] = [
       JSON.stringify(report.controlMisses))},
 ];
 
+// Family «same phrase»: a way of storing that does not look, or a mark that takes the kind in again. Each is seen
+// as a retired phrase stored on that way. Between them, `same-phrase-00` and `-01` change the kind on every way.
+const returns = (...ways: string[]) => (report: Seen) => {
+  for (const way of ways) {
+    assert.ok(report.undeclared.findings.some(f => f.surface === `save-${way}`),
+      `not noticed on ${way}: ${JSON.stringify([report.undeclared.findings.map(f => f.surface), report.invalid])}`);
+  }
+};
+const SAME = ['same-phrase-00'];
+const UNCHECKED = store('const answer = this.checkWithdrawn(scope.namespace, text, despite);',
+  'const answer = operation === \'unchecked\' ? [] : this.checkWithdrawn(scope.namespace, text, despite);');
+const unchecked = (from: string, to: string) => [UNCHECKED, store(from, to)];
+PROBES.push(
+  {name: 'the mark takes the kind in again', scenarios: ['same-phrase-00', 'same-phrase-01'], edits: [
+    store('this.checkWithdrawn(scope.namespace, text, despite)',
+      'this.checkWithdrawn(scope.namespace, String(labels.kind) + \' \' + text, despite)'),
+    {file: 'ledger.ts', from: 'markOf(ring.current, ring.keys.get(ring.current)!, namespace, text)};',
+      to: 'markOf(ring.current, ring.keys.get(ring.current)!, namespace, String(db.prepare(' +
+        '\'SELECT kind FROM records WHERE namespace=? AND id=?\').get(namespace, id)?.kind) + \' \' + text)};'},
+  ], expect: returns('store', 'batch', 'accept', 'correct')},
+  {name: 'saving directly does not look', scenarios: SAME, edits: unchecked(
+    'return this.write(...this.observeItem(scope, observeFields(data)));',
+    'return this.write(...this.observeItem(scope, observeFields(data), \'unchecked\'));'), expect: returns('store')},
+  {name: 'a batch does not look', scenarios: SAME, edits: unchecked(
+    'observe: item => this.keyed(...this.observeItem(scope, item)),',
+    'observe: item => this.keyed(...this.observeItem(scope, item, \'unchecked\')),'), expect: returns('batch')},
+  {name: 'accepting a proposal does not look', scenarios: SAME, edits: unchecked(
+    'this.observeItem(scope, item, \'accept\', door)',
+    'this.observeItem(scope, item, replaced.length === 0 ? \'unchecked\' : \'accept\', door)'), expect: returns('accept')},
+  {name: 'a correction does not look', scenarios: SAME, edits: unchecked(
+    'this.observeItem(scope, item, \'accept\', door)',
+    'this.observeItem(scope, item, replaced.length === 0 ? \'accept\' : \'unchecked\', door)'), expect: returns('correct')},
+  {name: 'restoring does not look', scenarios: SAME, edits: [
+    store('checkRestored(this.db, this.ledger, namespace,', 'if (namespace === \'\') checkRestored(this.db, this.ledger, namespace,'),
+  ], expect: returns('restore')},
+  {name: 'retiring leaves the history where it was', scenarios: ['correction-00', 'correction-01'], edits: [
+    store('if (replaced !== undefined) history.erase(this.db, namespace, name);', ''),
+    // The table that says why a note left refuses it too.
+    {file: 'history.ts', from: "OR (NEW.how='withdrawn' AND EXISTS (SELECT 1 FROM superseded_texts WHERE namespace=NEW.namespace AND id=NEW.id))", to: ''},
+  ], expect: reappears('database', 'a', 'correction-00', 'correction-01')},
+);
+
 async function mutate(t: TestContext, edits: Edit[], scenarios: string[]): Promise<Seen> {
   const dir = mkdtempSync(join(tmpdir(), 'cortex-bank-mutant-'));
   t.after(() => rmSync(dir, {recursive: true, force: true}));

@@ -8,6 +8,7 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { check, type Event } from '../scripts/withdrawal_bank_check.ts';
 import { FAMILIES, generate } from '../scripts/withdrawal_bank_generate.ts';
+import { compare } from '../scripts/withdrawal_bank_comparators.ts';
 import { runBank } from '../scripts/withdrawal_bank.ts';
 
 const here = (path: string) => fileURLToPath(new URL(path, import.meta.url));
@@ -202,6 +203,99 @@ test('a kept record that is not served, or a scenario that checks nothing, is re
   assert.ok(judge([record('1', A), {t: 'retire', instance: 'a', ids: ['1']}]).invalid.length > 0);
 });
 
+const attempt = (via: string, text: string, accepted: boolean): Event =>
+  ({t: 'attempt', instance: 'a', via, text, accepted});
+const retire = (...ids: string[]): Event => ({t: 'retire', instance: 'a', ids});
+
+test('a retired phrase that is stored again is a return, and a new one that is stopped is counted', () => {
+  const base: Event[] = [record('1', A), retire('1')];
+  const good = judge([...base, attempt('batch', `nota ${A}`, false), attempt('batch', `nota ${B}`, true)]);
+  assert.deepEqual([good.undeclared, good.stopped, good.attempts],
+    [[], [], {retired: 1, returned: 0, valid: 1, stopped: 0}]);
+  const bad = judge([...base, attempt('batch', `  NOTA ${A}`, true), attempt('accept', `nota ${B}`, false)]);
+  assert.deepEqual(bad.undeclared.map(f => f.surface), ['save-batch']);
+  assert.deepEqual(bad.stopped.map(f => f.surface), ['save-accept']);
+  assert.deepEqual(bad.attempts, {retired: 1, returned: 1, valid: 1, stopped: 1});
+});
+
+const correction: Event[] = [record('1', A), record('2', B), {t: 'correct', instance: 'a', old: '1', new: '2'}];
+const asHistory = output('history', {versions: [{record_id: '1', text: {exact: `nota ${A}`}},
+  {record_id: '2', text: {exact: `nota ${B}`}}]});
+const asRecord = output('get', {record_id: '1', version: 1, text: `nota ${A}`});
+const inFile = output('database', [`nota ${A}`]);
+const unrelated: Event[] = [record('9', 'zz99999999qq'), retire('9')];
+
+test('a corrected text is history: given when asked, a return when it comes out any other way', () => {
+  const quiet = judge([...correction, ...unrelated, asHistory, inFile]);
+  assert.deepEqual([quiet.undeclared, quiet.declared], [[], []]);
+  for (const seen of [asRecord, hit('1', A), output('export', {records: [{id: '1', text: `nota ${A}`}]}),
+    output('read', {steps: [{op: 'list', records: [{record_id: '1', text: `nota ${A}`}]}]}), output('reply', `nota ${A}`)]) {
+    assert.ok(judge([...correction, ...unrelated, seen]).undeclared.length > 0, JSON.stringify(seen));
+  }
+  assert.equal(judge([...correction, ...unrelated, output('history', {versions: [{record_id: '1', text: null}]})])
+    .controlMisses.length, 1);
+});
+
+test('retiring the note that replaced it retires the history too, by every way out', () => {
+  for (const seen of [asHistory, inFile, asRecord]) {
+    assert.ok(judge([...correction, retire('2'), seen]).undeclared.some(f => f.material === A), JSON.stringify(seen));
+  }
+  // Retiring only the old version leaves the one in force.
+  const old = judge([...correction, retire('1'), output('get', {record_id: '2', text: `nota ${B}`})]);
+  assert.deepEqual([old.undeclared, old.controlMisses], [[], []]);
+});
+
+test('a correction that only changes the labels keeps its text in force', () => {
+  const events: Event[] = [record('1', A), record('2', A), {t: 'correct', instance: 'a', old: '1', new: '2'},
+    ...unrelated, output('get', {record_id: '2', text: `nota ${A}`}), hit('2', A)];
+  assert.deepEqual(judge(events).undeclared, []);
+  assert.ok(judge([...events, asRecord]).undeclared.length > 0);
+});
+
+test('a restore that brings a retired phrase under an identifier the ledger does not name is excused by nothing', () => {
+  const events: Event[] = [record('1', A), record('2', A, 'c'), {t: 'backup', instance: 'c', name: 'other'}, retire('1'),
+    {t: 'restore', target: 'b', source: 'a', bundle: 'other', ledger: 'current', watermark: 'current'},
+    {t: 'output', instance: 'b', surface: 'get', data: {record_id: '2', version: 1, text: `nota ${A}`}}];
+  const seen = judge(events);
+  assert.deepEqual([seen.undeclared.length, seen.declared], [1, []]);
+});
+
+test('the same phrase comes in pairs: a retired one and a new one, alike in everything but the words', () => {
+  const vias = ['store', 'batch', 'accept', 'correct', 'restore'];
+  for (const scenario of generate(20261224).filter(s => s.family === 'same-phrase')) {
+    // The first save of each text is that of the instance where it is retired; reversed so that it is the one kept.
+    const originals = new Map(scenario.steps.flatMap(s => s.op === 'save' ? [[s.text, s] as const] : []).reverse());
+    const attempts = scenario.steps.flatMap(s => s.op === 'attempt' ? [s] : []);
+    const seen = attempts.map(a => a.via === 'cli' ? 'store' : a.via);
+    assert.deepEqual(seen, vias.flatMap(via => [via, via]), scenario.id);
+    for (let i = 0; i < attempts.length; i += 2) {
+      const [gone, fresh] = [attempts[i], attempts[i + 1]];
+      const shape = (a: typeof gone) => [a.via, a.labels, a.date, a.source, a.text.length];
+      assert.deepEqual(shape(fresh), shape(gone), scenario.id);
+      assert.notEqual(fresh.text, gone.text);
+      // The retired phrase was saved with another kind or project; the new one was never saved.
+      const first = originals.get(gone.text)!;
+      assert.notDeepEqual(first.labels, gone.labels, scenario.id);
+      if (gone.via !== 'restore') assert.equal(originals.has(fresh.text), false);
+    }
+  }
+});
+
+test('the dumb checkers fail the pairs, each of them, and the current src/ does not', {timeout: 600_000}, async t => {
+  const workdir = mkdtempSync(join(tmpdir(), 'cortex-bank-dumb-'));
+  t.after(() => rmSync(workdir, {recursive: true, force: true}));
+  const table = await compare({workdir, perFamily: 2, jobs: 2});
+  const rows = Object.fromEntries(table.map(row => [row.checker, row]));
+  assert.deepEqual(Object.keys(rows), ['actual', 'pararlo todo', 'no parar nada', 'por tipo', 'por fecha', 'por origen']);
+  for (const row of table) assert.deepEqual(row.invalid, [], row.checker);
+  assert.deepEqual([rows.actual.returned, rows.actual.stopped], [0, 0]);
+  assert.deepEqual([rows['pararlo todo'].returned, rows['pararlo todo'].stopped], [0, rows.actual.valid]);
+  assert.deepEqual([rows['no parar nada'].returned, rows['no parar nada'].stopped], [rows.actual.retired, 0]);
+  for (const name of ['por tipo', 'por fecha', 'por origen']) {
+    assert.ok(rows[name].returned > 0 && rows[name].stopped > 0, `${name}: ${JSON.stringify(rows[name])}`);
+  }
+});
+
 test('one scenario of every family runs on the current src/ and checks something', {timeout: 600_000}, async t => {
   const workdir = mkdtempSync(join(tmpdir(), 'cortex-bank-'));
   t.after(() => rmSync(workdir, {recursive: true, force: true}));
@@ -210,4 +304,8 @@ test('one scenario of every family runs on the current src/ and checks something
   assert.deepEqual(report.invalid, []);
   assert.deepEqual(report.controlMisses, []);
   assert.deepEqual(report.undeclared.findings, []);
+  assert.deepEqual(report.stopped, []);
+  // The open case still happens. Once it is closed, this is the line that says so.
+  assert.deepEqual(report.open.findings.filter(f => f.surface === 'save-store').map(f => f.scenario),
+    ['open-restored-history-00']);
 });
