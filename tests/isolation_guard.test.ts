@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative, resolve } from 'node:path';
 import { test, type TestContext } from 'node:test';
 
 // No test may write in the state directory of the person who runs it (withdrawal key and mirrors).
-// HOME is always a fake one under the temporary directory: these tests never go near the real one.
+// HOME is always a fake one of ours, under the temporary directory: these tests never go near the real one.
 const root = resolve(import.meta.dirname, '..');
 const TYPES = ['--disable-warning=ExperimentalWarning', '--experimental-strip-types'];
 const MESSAGE = /CORTEX_STATE_DIR is not set to a temporary directory/;
@@ -15,8 +15,12 @@ const usual = (home: string) => join(home, '.local', 'state', 'savia-cortex');
 function setup(t: TestContext) {
   const dir = mkdtempSync(join(tmpdir(), 'cortex-guard-'));
   t.after(() => rmSync(dir, {recursive: true, force: true}));
-  const home = mkdtempSync(join(dir, 'home-'));
-  const clean: NodeJS.ProcessEnv = {...process.env, HOME: home};
+  // The fake home is outside what the runs below take for the temporary directory, as a real one is.
+  const home = join(dir, 'home');
+  const temporary = join(dir, 'tmp');
+  mkdirSync(home);
+  mkdirSync(temporary);
+  const clean: NodeJS.ProcessEnv = {...process.env, HOME: home, TMPDIR: temporary};
   // Without NODE_TEST_CONTEXT the nested runner is one of its own, as when a person starts it.
   for (const name of ['NODE_TEST_CONTEXT', 'XDG_STATE_HOME', 'CORTEX_STATE_DIR']) delete clean[name];
   const run = (args: string[], env: NodeJS.ProcessEnv = {}) => {
@@ -35,7 +39,7 @@ import { test } from 'node:test';
 import { Store } from ${JSON.stringify(join(root, 'src', 'store.ts'))};
 test('withdraws', () => {
   const scope = {principal: 'p', namespace: 'ns'};
-  const store = new Store(${JSON.stringify(join(dir, 'a.db'))});
+  const store = new Store(join(${JSON.stringify(dir)}, process.pid + '.db'));
   const {record_id} = store.execute(scope, 'observe', {idempotency_key: 'a', source_ref: 'fixture:a',
     observed_at: '2026-01-01T00:00:00Z', text: 'invented text'}) as {record_id: string};
   store.execute(scope, 'revoke', {idempotency_key: 'r', record_id, expected_version: 1, reason: 'x'});
@@ -45,7 +49,7 @@ test('withdraws', () => {
     key: state !== '' && existsSync(join(state, 'withdrawal.key'))}));
 });
 `);
-  return {home, file, run,
+  return {home, temporary, file, run,
     report: () => JSON.parse(readFileSync(report, 'utf8')) as {state: string; home: string; key: boolean},
     started: () => existsSync(report),
     files: () => readdirSync(home, {recursive: true}).map(String)};
@@ -81,7 +85,7 @@ test('real test files started by hand write nothing in the default directory, in
 
 test('node --test FILE runs when CORTEX_STATE_DIR names a temporary directory', t => {
   const s = setup(t);
-  const state = join(s.home, 'mine');
+  const state = join(s.temporary, 'mine');
   const {status, output} = s.run(['--test', s.file], {CORTEX_STATE_DIR: state});
   assert.equal(status, 0, output);
   assert.deepEqual(s.report(), {state, home: s.home, key: true});
@@ -108,16 +112,27 @@ for (const [name, env] of [['unset', {}], ['empty', {CORTEX_STATE_DIR: ''}],
       const {state, home, key} = s.report();
       assert.ok(key, 'the withdrawal key was made there');
       for (const dir of [state, home]) {
-        assert.ok(!relative(resolve(tmpdir()), dir).startsWith('..'), `${dir} is under the temporary directory`);
+        assert.ok(!relative(s.temporary, dir).startsWith('..'), `${dir} is under the temporary directory`);
         assert.equal(existsSync(dir), false, `${dir} is removed at the end`);
       }
-      assert.notEqual(home, s.home, 'a child that only inherits HOME is isolated too');
       seen.add(state);
     }
     assert.equal(seen.size, 2, 'each run has its own');
     assert.deepEqual(s.files(), []);
   });
 }
+
+test('npm test keeps a temporary CORTEX_STATE_DIR of the caller, but not the home', t => {
+  const s = setup(t);
+  const state = join(s.temporary, 'mine');
+  const {status, output} = s.run(npmTest(s.file), {CORTEX_STATE_DIR: state});
+  assert.equal(status, 0, output);
+  const seen = s.report();
+  assert.equal(seen.state, state);
+  assert.ok(existsSync(join(state, 'withdrawal.key')), 'what the caller chose is not removed');
+  assert.ok(!relative(s.temporary, seen.home).startsWith('..'), 'a child that only inherits HOME is isolated too');
+  assert.deepEqual(s.files(), []);
+});
 
 test('outside a test run the default directory is still the one of the person', t => {
   const s = setup(t);
@@ -131,6 +146,6 @@ test('the contribution guide says how to run tests without touching real data', 
   const guide = readFileSync(join(root, 'CONTRIBUTING.md'), 'utf8');
   const section = /^## Running tests\n([\s\S]*?)(?=^## )/m.exec(guide)?.[1] ?? '';
   assert.match(section, /`npm test`/);
-  assert.match(section, /--import \.\/tests\/support\/state_dir\.ts --test/);
+  assert.match(section, /--import=\.\/tests\/support\/state_dir\.ts --test/);
   assert.match(section, /CORTEX_STATE_DIR/);
 });
