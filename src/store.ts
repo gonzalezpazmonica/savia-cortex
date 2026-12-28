@@ -220,7 +220,7 @@ export class Store {
   reader(scope: Scope): Reader {
     const namespace = scope.namespace;
     return saying(reader({db: this.db, namespace, readOnly: this.readOnly, compared: this.compared,
-      ...this.hidden(namespace), warnWithheld: ids => ledgers.warnWithheld(this.ledger, ids), transaction: apply => this.transaction(apply),
+      ...this.hidden(namespace), repeats: this.repeats(namespace), warnWithheld: ids => ledgers.warnWithheld(this.ledger, ids), transaction: apply => this.transaction(apply),
       clock: this.clock}));
   }
 
@@ -260,7 +260,8 @@ export class Store {
     return this.transaction(() => this.keyed(scope, `research_${operation}`, key, Object.values(asked), () => {
       // Asked inside the transaction: another process may have withdrawn something in between.
       const named = this.hiddenByLedger(namespace);
-      const view = {db: this.db, namespace, named, gone: this.hidden(namespace).gone(), facts: currentNotes(this.db, namespace, named)};
+      const view = {db: this.db, namespace, named, gone: this.hidden(namespace).gone(), facts: currentNotes(this.db, namespace, named),
+        repeats: this.repeats(namespace)};
       const done = research.apply(view, write, currentNotes(this.db, namespace, named, true), agenda.instant(this.clock));
       return {...done, receipt: randomUUID()} as unknown as Receipt;
     }).receipt) as unknown as {research_id: string; receipt: string};
@@ -292,6 +293,19 @@ export class Store {
       const at = when.get(namespace, id)?.withdrawn_at;
       return {record_id: id, withdrawn_at: typeof at === 'string' ? at : null};
     });
+  }
+
+  // Whether a text is one that was withdrawn, compared as `withdrawnBefore` does, for many texts: the key is read once,
+  // at the first one asked, and it fails closed without it.
+  private repeats(namespace: string): (text: string) => boolean {
+    let matches: ((text: string) => string[]) | undefined;
+    return text => {
+      if (!matches) {
+        this.ledger.marks = undefined;
+        matches = ledgers.matcher(this.ledger, namespace);
+      }
+      return matches(text).length > 0;
+    };
   }
 
   // For a command that reads no record itself: says that the database is older than its ledger (rule 8).

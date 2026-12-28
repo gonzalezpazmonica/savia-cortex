@@ -94,7 +94,8 @@ type Link = {position: number; role: Role; ref_id: string; version: number; abou
   test_id: string | null; after_id: string | null; recorded_at: string};
 type Reopening = {position: number; claim_id: string; record_id: string; recorded_at: string};
 type Note = {record_id: string; place: number; text: string; source_ref: string};
-export type View = {db: DatabaseSync; namespace: string; facts: Rule; named: Set<string>; gone: ReadonlySet<string>};
+export type View = {db: DatabaseSync; namespace: string; facts: Rule; named: Set<string>; gone: ReadonlySet<string>;
+  repeats: (text: string) => boolean};
 
 const present = (db: DatabaseSync) => db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='research'").get() !== undefined;
 const missing = () => new CortexError('NOT_FOUND', 'there is nothing to link or show with that identifier');
@@ -121,18 +122,24 @@ function notes({db, namespace, facts, named, gone}: View) {
   };
 }
 
-// A claim as it may be given now. `statement` is null once it repeats or comes from a note that was withdrawn.
-function claimOf({db, namespace, named}: View, claim: string) {
+// A claim as it may be given now. `statement` and the group of a source are not the text of a note, so nothing hides
+// them when a note with those words is withdrawn: they are compared here on every read, and only when asked for.
+// `statement` is null once it repeats or comes from a note that was withdrawn.
+function claimOf({db, namespace, named, repeats}: View, claim: string) {
   if (!claims.hasClaims(db)) return undefined;
   const status = claims.view(db, namespace, claim, 'status', named) as Dict | undefined;
   if (!status) return undefined;
   if (status.state === 'denied') return {state: 'denied', statement: null, support: [], contradiction: []};
   const context = claims.view(db, namespace, claim, 'context', named) as unknown as
     {support: Array<Source>; contradiction: Array<Source>};
-  const statement = status.conclusion_withheld !== undefined ? null :
-    String(db.prepare('SELECT statement FROM claims WHERE namespace=? AND id=?').get(namespace, claim)!.statement);
+  const statement = () => {
+    if (status.conclusion_withheld !== undefined) return null;
+    const said = String(db.prepare('SELECT statement FROM claims WHERE namespace=? AND id=?').get(namespace, claim)!.statement);
+    return repeats(said) ? null : said;
+  };
   const given = (list: Source[]) => list.filter(source => source.text !== null);
-  return {state: String(status.state), statement, support: given(context.support), contradiction: given(context.contradiction)};
+  return {state: String(status.state), get statement() { return statement(); }, support: given(context.support),
+    contradiction: given(context.contradiction)};
 }
 type Source = {record_id: string; source_ref: string; text: string | null; group: string | null};
 
@@ -163,8 +170,12 @@ function statusOf({links, reopenings, note}: File, claim: string): 'open' | 'ref
   return answered.length > 0 ? 'reopened' : 'open';
 }
 
-// What makes two notes one origin: the same source, the same words, or the same group of a claim.
-function origins(note: {text: string; source_ref: string}, group?: string | null): string[] {
+type Claim = NonNullable<ReturnType<typeof claimOf>>;
+const sourcesOf = (claim: Claim | undefined): Source[] => [...claim?.support ?? [], ...claim?.contradiction ?? []];
+
+// What makes two notes one origin for a claim: the same source, the same words, or the same group of the claim.
+function origins(claim: Claim | undefined, note: {record_id: string; text: string; source_ref: string}): string[] {
+  const group = sourcesOf(claim).find(source => source.record_id === note.record_id)?.group;
   return [`s:${note.source_ref}`, `t:${loose(note.text)}`, ...(group ? [`g:${group}`] : [])];
 }
 
@@ -218,8 +229,12 @@ const nextPosition = (db: DatabaseSync, namespace: string, research: string) => 
 export function apply(view: View, write: ResearchWrite, agendaRule: Rule, at: string): Dict {
   const {db, namespace} = view;
   if (write.operation === 'open') {
-    if (!notes(view)(write.question)) throw missing();
-    if (db.prepare('SELECT 1 FROM research WHERE namespace=? AND question_id=?').get(namespace, write.question)) {
+    const note = notes(view);
+    const question = note(write.question);
+    if (!question) throw missing();
+    // By the note in force: a question that was corrected keeps its file.
+    if (db.prepare('SELECT question_id FROM research WHERE namespace=?').all(namespace)
+      .some(row => note(String(row.question_id))?.record_id === question.record_id)) {
       throw new CortexError('CONFLICT', 'there is already a file for this question');
     }
     const research_id = randomUUID();
@@ -251,6 +266,7 @@ export function apply(view: View, write: ResearchWrite, agendaRule: Rule, at: st
     if (!file.note(ref)) throw missing();
     if (about !== undefined) linked(about);
     if (test !== undefined && !live(file, 'test').some(item => item.note.record_id === file.note(test)?.record_id)) throw missing();
+    if (role === 'result') afterReopening(file, about!, file.note(ref)!.record_id, says, test);
   }
   const same = (link: Link) => link.ref_id === ref || (file.note(ref) !== undefined && file.note(link.ref_id)?.record_id === file.note(ref)!.record_id);
   if (file.links.some(link => link.role === role && link.about === (about ?? null) && same(link))) {
@@ -280,31 +296,46 @@ function reopening(view: View, file: File, {claim_id, record_id}: {claim_id: str
   if (history.replacedBy(db, namespace, [record_id]).some(old => Number(place.get(namespace, old)?.place) <= mark)) {
     refuse('the note only corrects one saved before the refutation');
   }
-  const about = file.links.filter(link => link.about === claim_id);
   const claim = claimOf(view, claim_id);
-  const sources = [...claim?.support ?? [], ...claim?.contradiction ?? []];
+  // Weighed already: what was linked about the hypothesis or supports the claim from before the refutation, what
+  // refuted it, and what reopened it before.
   const weighed = new Set<string>();
-  for (const link of about) {
+  const weigh = (note: Parameters<typeof origins>[1]) => { for (const key of origins(claim, note)) weighed.add(key); };
+  for (const link of file.links.filter(link => link.about === claim_id)) {
     const note = file.note(link.ref_id);
-    if (note && (link.role === 'refutation' || note.place <= mark)) for (const key of origins(note)) weighed.add(key);
+    if (note && (link.role === 'refutation' || note.place <= mark)) weigh(note);
   }
-  for (const source of sources) {
-    if (Number(place.get(namespace, source.record_id)!.place) <= mark) {
-      for (const key of origins({text: source.text!, source_ref: source.source_ref}, source.group)) weighed.add(key);
-    }
+  for (const source of sourcesOf(claim)) {
+    if (Number(place.get(namespace, source.record_id)!.place) <= mark) weigh({...source, text: source.text!});
   }
-  const group = sources.find(source => source.record_id === record_id)?.group;
-  if (origins(fresh, group).some(key => weighed.has(key))) refuse('the note has the source or the words of one already weighed');
+  for (const item of file.reopenings.filter(item => item.claim_id === claim_id)) {
+    const note = file.note(item.record_id);
+    if (note) weigh(note);
+  }
+  if (origins(claim, fresh).some(key => weighed.has(key))) refuse('the note has the source or the words of one already weighed');
   const own = file.links.filter(link => file.note(link.ref_id)?.record_id === record_id);
   if (own.some(link => link.about === claim_id && link.says === 'unclear')) refuse('an unclear result adds nothing');
-  // A test that was withdrawn goes by the identifier written down, so that it is not taken for another one.
-  const testKey = (test: string) => file.note(test)?.record_id ?? test;
-  const tests = new Set(own.flatMap(link => link.test_id === null ? [] : [testKey(link.test_id)]));
+  const tests = new Set(own.flatMap(link => link.test_id === null ? [] : [testKey(file, link.test_id)]));
   for (const link of file.links) {
     const note = file.note(link.ref_id);
-    if (link.test_id !== null && tests.has(testKey(link.test_id)) && note && note.place <= mark) {
+    if (link.test_id !== null && tests.has(testKey(file, link.test_id)) && note && note.place <= mark) {
       refuse('it is the same test run again');
     }
+  }
+}
+
+// A test that was withdrawn goes by the identifier written down, so that it is not taken for another one.
+const testKey = (file: File, test: string) => file.note(test)?.record_id ?? test;
+
+// The note that reopened a hypothesis may be linked afterwards, and what `reopen` would have refused it for is
+// refused then: an unclear result, and the result of a test that had already run.
+function afterReopening(file: File, about: string, record_id: string, says?: string, test?: string) {
+  const reopened = file.reopenings.find(item => item.claim_id === about && file.note(item.record_id)?.record_id === record_id);
+  if (!reopened) return;
+  if (says === 'unclear') throw new CortexError('CONFLICT', 'this note reopened the hypothesis, and an unclear result adds nothing');
+  if (test !== undefined && file.links.some(link => link.position < reopened.position && link.test_id !== null &&
+      testKey(file, link.test_id) === testKey(file, test))) {
+    throw new CortexError('CONFLICT', 'this note reopened the hypothesis, and it is the same test run again');
   }
 }
 
@@ -318,7 +349,8 @@ const reply = (body: Dict): Shown => ({schema_version: 1, authorizes_action: fal
 // The whole file, before it is fitted under the cap.
 function whole(view: View, file: File, pending: Dict[]) {
   const text = (note: Note) => ({record_id: note.record_id, text: note.text});
-  const source = (item: Source) => ({record_id: item.record_id, source_ref: item.source_ref, group: item.group, text: item.text});
+  const source = (item: Source) => ({record_id: item.record_id, source_ref: item.source_ref,
+    group: item.group === null || view.repeats(item.group) ? null : item.group, text: item.text});
   const list = hypothesesOf(view, file);
   const known = new Set(list.map(item => item.claim_id));
   const results = live(file, 'result').filter(({link}) => known.has(link.about!));
@@ -326,7 +358,7 @@ function whole(view: View, file: File, pending: Dict[]) {
   const tests = live(file, 'test');
   const hypotheses = list.map(({claim_id, claim, status}) => ({claim_id, statement: claim.statement, status, support_state: claim.state,
     support: claim.support.map(source), contradiction: claim.contradiction.map(source),
-    results: tally(results.filter(({link}) => link.about === claim_id).map(({link, note}) => ({keys: origins(note), says: link.says!}))),
+    results: tally(results.filter(({link}) => link.about === claim_id).map(({link, note}) => ({keys: origins(claim, note), says: link.says!}))),
     refutations: live(file, 'refutation').filter(({link}) => link.about === claim_id)
       .map(({link, note}) => ({...text(note), source_ref: note.source_ref, at: link.recorded_at})),
     reopenings: file.reopenings.filter(item => item.claim_id === claim_id).flatMap(item => {
@@ -406,7 +438,7 @@ export function readResearch(context: ReadContext, rules: () => Comparable, data
   db.exec('BEGIN');
   try {
     const {facts, asked} = rules();
-    const view: View = {db, namespace, facts, named: context.hiddenByLedger(), gone: context.gone()};
+    const view: View = {db, namespace, facts, named: context.hiddenByLedger(), gone: context.gone(), repeats: context.repeats};
     if (op === 'show') {
       const file = fileOf(view, id(data.research_id));
       return whole(view, file, pendingOf(context, asked, file));
@@ -430,8 +462,9 @@ export function readResearch(context: ReadContext, rules: () => Comparable, data
         throw error;
       }
     });
+    // The cursor of a closed file is one that never was.
+    if (cursor !== undefined && !files.some(file => file.research_id === cursor)) throw new CortexError('INVALID_INPUT');
     const after = cursor === undefined ? -1 : rows.indexOf(cursor);
-    if (cursor !== undefined && after < 0) throw new CortexError('INVALID_INPUT');
     const rest = files.filter(file => rows.indexOf(file.research_id) > after);
     const page = rest.slice(0, limit);
     return reply({total: files.length, next_cursor: rest.length > limit ? page.at(-1)!.research_id : null,

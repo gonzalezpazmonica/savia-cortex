@@ -26,6 +26,8 @@ export type ReadContext = {
   hiddenByLedger: () => Set<string>;
   // The notes known as withdrawn, with every one they replaced, although this database may still hold their text.
   gone: () => Set<string>;
+  // Whether a text is one that was withdrawn, for a text that is not that of a note (SC-014 rule 5).
+  repeats: (text: string) => boolean;
   // Tells the operator of replaced texts that were not given because they were withdrawn.
   warnWithheld: (ids: string[]) => void;
   // For a read that has to bring its index into step first.
