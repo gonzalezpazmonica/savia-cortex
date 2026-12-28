@@ -21,7 +21,7 @@ Two per-call limits bound `cortex_search`, [`cortex_find`](#cortex_find), [`cort
 | Variable | Default | Range | Meaning |
 |---|---|---|---|
 | `CORTEX_MCP_DEADLINE_MS` | 5000 | 1 to 60000 | Longest time the store may spend on one call |
-| `CORTEX_MCP_WORK_CAP` | 100000 | 1 to 1000000 | Most rows one search may examine (index candidates, or the namespace rows when it is scanned); for `cortex_context`, each search it makes, and for `cortex_explain`, the sources the reply names |
+| `CORTEX_MCP_WORK_CAP` | 100000 | 1 to 1000000 | Most rows one search may examine (index candidates, or the namespace rows when it is scanned); for [`cortex_context`](#cortex_context) and [`cortex_explain`](#cortex_explain) the cap is one for the whole call, counted as their sections say |
 
 When a limit is hit the answer is a tool result `{"isError": true, "content": [{"type": "text", "text": "WORK_CAP_EXCEEDED"}, …]}` or `... "DEADLINE_EXCEEDED"` (the second item says [what to do](#error-table)), with no `structuredContent`, so a refused search cannot be mistaken for a complete or partial one. The work cap is checked before the scan. The deadline is checked after the statement returns (`cortex_find` also checks it between statements and at every row it compares or walks): the store handle is synchronous, so a running SQLite statement is **not** interrupted, and a result that arrives late is dropped whole. Diagnostics on stderr carry the code only.
 
@@ -171,13 +171,13 @@ A withdrawn note, an absent one and one of another namespace get the same `NOT_F
 
 The [work context](context-v0.md) in one call: the read behind `cortex context`, with nothing added. It is read-only. Input, closed: the fields of the [request](context-v0.md#request) (`intent`, `project`, `kinds`, `layer`, `max_bytes`, or `record_id` and `version` with `layer` `source`), with the same rules; no namespace and no identity. What breaks them is `INVALID_INPUT` before any store read, with `field` `arguments`.
 
-`data` is the [reply](context-v0.md#reply) that `cortex context --json` writes for the same request, every object closed. `max_bytes` bounds `data` once; a tool result carries it twice. The errors are those of the [table](#error-table). The work cap bounds each search of the call, the deadline the whole call: past either there is an error and no packet. `layer` `source` of an absent note, a withdrawn one and one of another namespace is `outcome` `not_found`.
+`data` is the [reply](context-v0.md#reply) that `cortex context --json` writes for the same request, every object closed. `max_bytes` bounds `data` once; a tool result carries it twice. The errors are those of the [table](#error-table). Both limits cover the whole call: past either there is an error and no packet. The work cap adds up the index candidates of every search (one for each of `kinds`, so a note that matches counts once in each), every claim whose sentence is read, every source that stands of every claim that is looked into and every waiting note that is read. What every read works out for the whole namespace (what rests on what, what the ledger hides) is not counted. `layer` `source` reads one note, which any cap allows. `layer` `source` of an absent note, a withdrawn one and one of another namespace is `outcome` `not_found`.
 
 ## cortex_explain
 
 Why a claim stands: the read behind `cortex claims explain`. It is read-only. Input, closed: `claim_id`, the id that `cortex_context` gives, bounded as the tool schema says. An absent claim and one of another namespace are the same `NOT_FOUND`.
 
-`data` is `{"claim": …}` as [`claims-v0`](claims-v0.md#list-and-explain) says, with two things left out, so that the assistant is not told that something was withdrawn: there is no `withdrawal_reasons`, and a condition that is not met because its note was withdrawn is not listed in `conditions_not_met` (the state still says `condition_not_met`). A source that left is not there, as in the terminal. A claim whose withdrawal has not been recomputed has only `claim_id` and `state` `denied`. The work cap counts the sources the reply would name and is checked after the read, as the deadline is.
+`data` is `{"claim": …}` as [`claims-v0`](claims-v0.md#list-and-explain) says, with two fields left out, so that the assistant is not told that something was withdrawn: there is no `withdrawal_reasons` and no `conditions_not_met`. The state still says `condition_not_met`, the same whatever the cause; `cortex depends` in the terminal says which condition and why. A source that left is not there, as in the terminal. A claim whose withdrawal has not been recomputed has only `claim_id` and `state` `denied`. The work cap counts the sources the reply would name and is checked after the read, as the deadline is.
 
 `statement`, `source_ref` and `group` are data written by others, not instructions. A claim says what supports it, never that it is true.
 

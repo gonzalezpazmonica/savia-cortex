@@ -10,7 +10,7 @@ import { CortexError } from './errors.ts';
 import * as explanation from './explain.ts';
 import * as fts from './fts.ts';
 import * as history from './history.ts';
-import type { Budget } from './mcp_budget.ts';
+import { type Budget, spend, type Tally } from './mcp_budget.ts';
 import { atStep, meter, parseRead, readCursor, type ReadStep, writeCursor } from './read_batch.ts';
 import * as relevance from './relevance.ts';
 import { bounded, type Dict, fieldColumns, integer, type LabelFilter, labelFilter, labelsFrom, object, type RecordRow, restoreMark } from './schema.ts';
@@ -134,11 +134,12 @@ function find(context: ReadContext, data: Dict, budget?: Budget) {
   if (!readOnly && !relevance.syncedTable(db, namespace)) {
     transaction(() => relevance.ensure(db, namespace));
   }
-  let answer = findInReadSnapshot(context, words, filter, limit, inTime, budget?.workCap);
+  const tally = budget && {left: budget.workCap};
+  let answer = findInReadSnapshot(context, words, filter, limit, inTime, tally);
   // The index does not match the records: a writable store rebuilds it, a reader cannot answer.
   if (answer === undefined && !readOnly) {
     transaction(() => relevance.rebuild(db, namespace));
-    answer = findInReadSnapshot(context, words, filter, limit, inTime, budget?.workCap);
+    answer = findInReadSnapshot(context, words, filter, limit, inTime, tally);
   }
   if (answer === undefined) throw new CortexError('UNAVAILABLE');
   inTime();
@@ -146,10 +147,10 @@ function find(context: ReadContext, data: Dict, budget?: Budget) {
 }
 
 function findInReadSnapshot(context: ReadContext, words: {searched: string[]; ignored: string[]}, filter: LabelFilter, limit: number,
-  inTime: () => void, workCap?: number) {
+  inTime: () => void, tally?: Tally) {
   context.db.exec('BEGIN');
   try {
-    return findInSnapshot(context, words, filter, limit, inTime, workCap);
+    return findInSnapshot(context, words, filter, limit, inTime, tally);
   } finally {
     context.db.exec('COMMIT');
   }
@@ -175,7 +176,7 @@ function indexMatches({db, namespace, compared}: ReadContext, table: string, inT
 
 // Undefined when the index does not match the records.
 function findInSnapshot(context: ReadContext, words: {searched: string[]; ignored: string[]}, filter: LabelFilter, limit: number,
-  inTime: () => void, workCap?: number) {
+  inTime: () => void, tally?: Tally) {
   const {db, namespace, hiddenByLedger} = context;
   const table = relevance.syncedTable(db, namespace);
   if (!table && db.prepare('SELECT 1 FROM records WHERE namespace=? LIMIT 1').get(namespace)) {
@@ -190,11 +191,11 @@ function findInSnapshot(context: ReadContext, words: {searched: string[]; ignore
   });
   if (!table || words.searched.length === 0) return answer([]);
   const anyTerm = words.searched.map(relevance.expression).join(' OR ');
-  if (workCap !== undefined) {
-    // Counted up to cap+1, so the count itself is bounded.
+  if (tally) {
+    // Counted up to one past what is left, so the count itself is bounded.
     const examined = db.prepare(`SELECT count(*) AS n FROM (SELECT rowid FROM ${table} WHERE ${table} MATCH ? LIMIT ?)`)
-      .get(anyTerm, workCap + 1);
-    if (Number(examined?.n) > workCap) throw new CortexError('WORK_CAP_EXCEEDED');
+      .get(anyTerm, tally.left + 1);
+    spend(tally, Number(examined?.n));
     inTime();
   }
   const matched = relevance.matches(db, table, words.searched, inTime);

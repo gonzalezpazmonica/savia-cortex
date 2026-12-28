@@ -70,13 +70,12 @@ const REF = closed({record_id: TEXT, version: COUNT, source_ref: TEXT, observed_
 export const EXPLAIN_DATA = closed({claim: either(
   closed({claim_id: TEXT, state: {const: 'denied'}}),
   closed({claim_id: TEXT, state: {type: 'string', enum: ['current', 'stale', 'abstain', 'condition_not_met']}, statement: MAYBE_TEXT,
-    threshold: COUNT, support_groups: COUNT, missing_groups: COUNT, support: list(REF), contradiction: list(REF),
-    conditions_not_met: list(closed({condition_id: TEXT, group: MAYBE_TEXT,
-      reason: {type: 'string', enum: ['replaced', 'condition_not_met', 'not_accredited']}}))}, ['conditions_not_met']))});
+    threshold: COUNT, support_groups: COUNT, missing_groups: COUNT, support: list(REF), contradiction: list(REF)}))});
 
 /**
  * The claim as `cortex claims explain` gives it, less what would tell the assistant of a withdrawal: the reasons of
- * withdrawals, and a condition that is not met because its note was withdrawn. Both limits cover the whole call; the
+ * withdrawals and the conditions that are not met. A withdrawn one could not be named, and a list without it, empty
+ * when it was the only one, would tell of it. Both limits cover the whole call; the
  * work of this read is the sources the reply names.
  */
 export function explainData(reader: Pick<Reader, 'explain'>, claim_id: unknown, budget: Budget): {claim: Record<string, unknown>} {
@@ -85,8 +84,8 @@ export function explainData(reader: Pick<Reader, 'explain'>, claim_id: unknown, 
   if (performance.now() - started > budget.deadlineMs) throw new CortexError('DEADLINE_EXCEEDED');
   if (claim.state === 'denied') return {claim};
   if (claim.support.length + claim.contradiction.length > budget.workCap) throw new CortexError('WORK_CAP_EXCEEDED');
-  const {withdrawal_reasons: _, conditions_not_met: unmet, ...given} = claim;
-  return {claim: {...given, ...(unmet && {conditions_not_met: unmet.filter(one => one.reason !== 'withdrawn')})}};
+  const {withdrawal_reasons: _, conditions_not_met: __, ...given} = claim;
+  return {claim: given};
 }
 
 const NOTE_FIELDS = ['record_id', 'version', 'source_ref', 'observed_at', 'recorded_at', 'text', 'withdrawn_at', 'kind', 'project',

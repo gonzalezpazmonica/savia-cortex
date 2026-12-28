@@ -8,7 +8,8 @@
 - `cortex_get` moves to `"4"` and says `status`: `current`, `condition_not_met`, `replaced` or `withdrawn`. A note that waits for a condition has its text.
 - `records` of `cortex_status` counts the notes in force by the rule of every read, so a note that waits for a condition is no longer counted.
 - The instructions of the server add: when you start a task, call `cortex_context`.
-- `cortex_explain` leaves out `withdrawal_reasons` and the conditions that are not met because their note was withdrawn.
+- `cortex_explain` leaves out `withdrawal_reasons` and `conditions_not_met`, whatever their cause: a list that was empty only after a withdrawal would tell of it.
+- The work cap of `cortex_context` counts the whole call, not each search.
 
 ## Why
 
@@ -18,7 +19,8 @@ The assistant could not ask for the context of a task or for what a claim rests 
 
 - The terminal and MCP no longer say the same of a claim: the reasons of withdrawals are only in the terminal.
 - A client that only accepts version `"3"` of `cortex_get` has to be updated.
-- A claim that waits because of a withdrawn note may list no condition.
+- Over MCP a claim that waits does not say what it waits for. The person reads it with `cortex depends`.
+- A call of `cortex_context` with several `kinds` counts a note once for each, so it reaches the work cap sooner.
 - The descriptions published in `tools/list` grow, which every session pays in context.
 - A waiting note has its text over `cortex_get`. An assistant that ignores `status` may give it as current.
 - Whether an assistant calls these tools when their descriptions say has not been measured.

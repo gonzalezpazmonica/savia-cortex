@@ -11,6 +11,13 @@ export const MAX_WORK_CAP = 1_000_000;
 
 export type Budget = {deadlineMs: number, workCap: number};
 
+// What one call may still examine, for a read that does more than one search.
+export type Tally = {left: number};
+
+export function spend(tally: Tally | undefined, rows: number) {
+  if (tally && (tally.left -= rows) < 0) throw new CortexError('WORK_CAP_EXCEEDED');
+}
+
 function setting(raw: string | undefined, fallback: number, max: number): number {
   if (raw === undefined) return fallback;
   if (!/^[1-9]\d{0,9}$/.test(raw)) throw new CortexError('INVALID_INPUT');

@@ -12,7 +12,7 @@ import type { Link } from './dependencies.ts';
 import { CortexError } from './errors.ts';
 import { departure } from './explain.ts';
 import * as history from './history.ts';
-import type { Budget } from './mcp_budget.ts';
+import { type Budget, spend, type Tally } from './mcp_budget.ts';
 import type { ReadContext } from './reads.ts';
 import * as relevance from './relevance.ts';
 import { bounded, type Dict, fieldColumns, integer, type LabelFilter, labelsFrom, restoreMark, sha } from './schema.ts';
@@ -79,7 +79,7 @@ export type SourceReply = {schema_version: 1; layer: 'source'; content_role: 'un
 
 type Words = {searched: string[]; ignored: string[]};
 // `find` of src/reads.ts inside the snapshot of its caller, undefined when the index is not the one of these records.
-export type Find = (context: ReadContext, words: Words, filter: LabelFilter, limit: number, inTime: () => void, workCap?: number) =>
+export type Find = (context: ReadContext, words: Words, filter: LabelFilter, limit: number, inTime: () => void, tally?: Tally) =>
   {hits: Array<Record<string, unknown>>} | undefined;
 
 type Row = {position: number; id: string; version: number; source_ref: string; observed_at: string; recorded_at: string; project: string | null;
@@ -89,7 +89,7 @@ type View = {id: string; position: number; section: 'claims' | 'gaps' | 'pending
   support: Array<{group: string | null; ids: string[]}>; against: Array<{group: string | null; ids: string[]}>; origins: Map<string, string>};
 
 // What this reader may know of the namespace, in one snapshot. With `project`, a note of any other one is not there.
-function sight(context: ReadContext, project: string | undefined) {
+function sight(context: ReadContext, project: string | undefined, tally?: Tally) {
   const {db, namespace} = context;
   const named = context.hiddenByLedger();
   const known = claims.hasClaims(db);
@@ -120,6 +120,8 @@ function sight(context: ReadContext, project: string | undefined) {
   const look = (claim: claims.ClaimRow | undefined): View | undefined => {
     if (!claim || claim.pending === 1 || !claims.statementSources(db, namespace, claim.id).every(seen)) return undefined;
     const facts = claims.facts(db, namespace, away, claim);
+    // The ones that stand: a count of those that left would tell of them.
+    spend(tally, facts.valid.length);
     if (!facts.valid.every(ref => seen(ref.record_id))) return undefined;
     const origins = new Map(facts.valid.map(ref => [ref.record_id, originOf(facts.refs, ref)]));
     const grouped = (kind: claims.Ref['kind']) => [...Map.groupBy(facts.valid.filter(ref => ref.kind === kind),
@@ -245,7 +247,7 @@ export function work(context: ReadContext, data: Dict, find: Find, budget?: Budg
   };
   context.db.exec('BEGIN');
   try {
-    const reply = asked.layer === 'source' ? source(context, asked) : packet(context, asked, find, inTime, budget?.workCap);
+    const reply = asked.layer === 'source' ? source(context, asked) : packet(context, asked, find, inTime, budget && {left: budget.workCap});
     inTime();
     return reply;
   } finally {
@@ -275,11 +277,11 @@ function source(context: ReadContext, asked: Extract<Request, {layer: 'source'}>
   return needed_bytes <= max_bytes ? given : answer('too_large', {needed_bytes});
 }
 
-function packet(context: ReadContext, asked: Exclude<Request, {layer: 'source'}>, find: Find, inTime: () => void, workCap?: number): Packet {
+function packet(context: ReadContext, asked: Exclude<Request, {layer: 'source'}>, find: Find, inTime: () => void, tally?: Tally): Packet {
   const {db, namespace} = context;
   const {layer, intent, project, kinds, max_bytes} = asked;
   const full = layer === 'summary';
-  const {row, seen, text, view, claimsOf, restsOn, lapsed, claimIds} = sight(context, project);
+  const {row, seen, text, view, claimsOf, restsOn, lapsed, claimIds} = sight(context, project, tally);
   const {searched, ignored} = relevance.queryTerms(intent);
   const terms = searched.slice(0, relevance.RULES.maxTerms);
   const required = relevance.requiredMatches(terms.length);
@@ -288,7 +290,7 @@ function packet(context: ReadContext, asked: Exclude<Request, {layer: 'source'}>
   // The notes in force that `find` gives, all of them, with the terms each one holds.
   const hits = new Map<string, relevance.Matched[]>();
   for (const kind of kinds ?? [undefined]) {
-    const found = find(context, {searched: terms, ignored}, {project, kind}, Number.MAX_SAFE_INTEGER, inTime, workCap);
+    const found = find(context, {searched: terms, ignored}, {project, kind}, Number.MAX_SAFE_INTEGER, inTime, tally);
     if (found === undefined) throw new CortexError('UNAVAILABLE');
     for (const hit of found.hits) hits.set(String(hit.record_id), hit.matched_terms as relevance.Matched[]);
   }
@@ -327,6 +329,7 @@ function packet(context: ReadContext, asked: Exclude<Request, {layer: 'source'}>
   const about = new Map<string, number>();
   if (terms.length > 0 && claims.hasClaims(db)) {
     for (const claim of claims.claimRows(db, namespace, undefined, 0, claims.MAX_CLAIMS)) {
+      spend(tally, 1);
       const matched = held(relevance.terms(claim.statement));
       if (matched.length >= required && view(claim.id)?.section === 'claims') about.set(claim.id, worth(matched.map(term => ({term, fields: ['body']}))));
     }
@@ -340,6 +343,7 @@ function packet(context: ReadContext, asked: Exclude<Request, {layer: 'source'}>
   const matched = new Map<number, relevance.Matched[]>();
   for (const [position, id] of terms.length > 0 ? places : []) {
     inTime();
+    spend(tally, 1);
     const {title, body} = relevance.fields(row(id)!.source_ref, text(id));
     const [inTitle, inBody] = [title, body].map(words => held(words.split(' ')));
     const found = terms.flatMap(term => {
