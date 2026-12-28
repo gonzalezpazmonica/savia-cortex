@@ -7,6 +7,7 @@ import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test, type TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { parseBatch, runBatch } from '../src/batch.ts';
 import { importCommand } from '../src/import.ts';
 import { Store } from '../src/store.ts';
 import { workspace } from './support/batch.ts';
@@ -107,6 +108,33 @@ test('C1: at a terminal it asks, and only "sí" saves', async t => {
   assert.match(await ask('sí'), /Guardado: 1 trozos? nuevos?/);
   assert.equal(ws.records().length, 1);
 });
+
+// The yes is for what was shown: what changes while the question waits is not covered by it.
+for (const [what, change] of [
+  ['the folder', (ws: ReturnType<typeof setup>) => ws.write('a.md', 'La llave está en el tiesto rojo.\n')],
+  ['the memory', (ws: ReturnType<typeof setup>) => {
+    const store = new Store(ws.database);
+    try {
+      store.execute(scope, 'observe', {idempotency_key: 'otra', source_ref: 'chat', observed_at: '2026-01-01T00:00:00Z',
+        text: 'El contador está en el portal.'});
+    } finally {
+      store.close();
+    }
+  }],
+] as const) {
+  test(`C1: at a terminal, nothing is saved if ${what} changes before the yes`, async t => {
+    const ws = setup(t, {'a.md': 'La llave está en el tiesto azul.\n'});
+    let out = '', err = '';
+    await importCommand([ws.folder, ws.scope, ws.database], {out: text => { out += text; }, err: text => { err += text; },
+      ask: async () => { change(ws); return 'sí'; }});
+    const code = process.exitCode;
+    process.exitCode = 0;
+    assert.equal(code, 1);
+    assert.match(err, /No se ha guardado nada/);
+    assert.doesNotMatch(out, /Guardado:/);
+    assert.equal(ws.records().filter(record => record.source_ref.startsWith('md:')).length, 0);
+  });
+}
 
 test('C2: a long note is split by headings; each chunk names file and title, and no line is lost', t => {
   const huge = Array.from({length: 300}, (_, i) => `Línea número ${i} del registro sin apartados.`).join('\n');
@@ -693,4 +721,24 @@ test('a withdrawn section is warned about when it moves to another file and its 
   const plan = ws.preview();
   assert.match(plan, ALTERED);
   assert.doesNotMatch(plan, /ficheros que ya no están/);
+});
+
+test('with more records than a backup holds, import still reads what was there and warns first', t => {
+  const ws = setup(t, {'a.md': 'La llave está en el tiesto azul.\n'});
+  ws.save();
+  const store = new Store(ws.database);
+  try {
+    for (let from = 0; from < 4100; from += 500) {
+      runBatch(store, scope, parseBatch({schema_version: 1, retire: [], observe: Array.from({length: Math.min(500, 4100 - from)},
+        (_, i) => ({idempotency_key: `n${from + i}`, source_ref: 'chat', observed_at: '2026-01-01T00:00:00Z',
+          text: `Apunte inventado número ${from + i}.`}))}));
+    }
+  } finally {
+    store.close();
+  }
+  ws.write('a.md', 'La llave está en el tiesto rojo.\n');
+  const out = ws.preview();
+  assert.match(out.split('\n')[0], /^AVISO: .*NO CABE en una copia de seguridad/);
+  assert.match(out, /Trozos a guardar: 1\. Trozos a retirar: 1\./);
+  assert.match(out, /quedará en 4102 de 4096 registros/);
 });
