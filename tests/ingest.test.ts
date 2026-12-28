@@ -571,3 +571,108 @@ test('C4: a note saved in parts stays when the spaces that made the cut are take
   ws.save();
   assert.deepEqual(ws.records(), first);
 });
+
+// The same words cut in another way. `LINEA` 124 times is one chunk; with two spaces after each full stop, two.
+const LINEA = 'El limonero se riega los lunes. ';
+const spaced = (text: string) => text.replaceAll('. ', '.  ');
+const riego = (lines: number, poda = 'La poda se hace en enero.') => two(LINEA.repeat(lines).trim(), poda);
+const spacedRiego = (lines: number, poda?: string) => two(spaced(LINEA.repeat(lines).trim()), poda ?? 'La poda se hace en enero.');
+const ids = (notes: Array<{record_id: string}>) => notes.map(note => note.record_id).sort();
+const NOTHING = /Trozos a guardar: 0\. Trozos a retirar: 0\./;
+
+test('C4: a copy cut in another way is linked to every note that says its text, and keeps them all', t => {
+  for (const together of [true, false]) {
+    const ws = setup(t, {'a.md': riego(180)});
+    ws.save();
+    const first = ws.records();
+    assert.equal(first.length, 3);
+    if (together) ws.write('a.md', spacedRiego(180));
+    ws.write('b.md', spacedRiego(180));
+    assert.match(ws.preview(), NOTHING, String(together));
+    ws.save();
+    assert.deepEqual(ids(ws.source('b.md').notes), first.map(record => record.id).sort(), String(together));
+    ws.remove('a.md');
+    assert.match(ws.preview(), NOTHING, String(together));
+    ws.save();
+    assert.deepEqual(ws.records(), first, String(together));
+    assert.match(ws.preview(), /No hay nada que guardar/);
+  }
+});
+
+test('C4: two new files that say the same with another cut are stored once', t => {
+  const ws = setup(t, {'a.md': riego(124), 'b.md': spacedRiego(124)});
+  const plan = ws.preview();
+  assert.match(plan, /Trozos a guardar: 2\. Trozos a retirar: 0\./);
+  assert.match(plan, /Repetidos: 1\b/);
+  ws.save();
+  assert.deepEqual(ids(ws.source('b.md').notes), ids(ws.source('a.md').notes));
+  assert.match(ws.preview(), /No hay nada que guardar/);
+});
+
+test('C4: a change of spacing already saved is not paid for when the file is renamed', t => {
+  for (const [saved, text] of [[true, spacedRiego(124)], [false, spacedRiego(124)],
+    [false, riego(180).replaceAll('. ', '.\n')]] as const) {
+    const ws = setup(t, {'a.md': riego(text.length > 5000 ? 180 : 124)});
+    ws.save();
+    const first = ws.records();
+    const rests = ws.claim('Se riega los lunes', [first.find(record => record.text.includes('limonero'))!.id]);
+    if (saved) {
+      ws.write('a.md', text);
+      assert.match(ws.preview(), NOTHING);
+      ws.save();
+    }
+    ws.remove('a.md');
+    ws.write('b.md', text);
+    const plan = ws.preview();
+    assert.match(plan, NOTHING, plan);
+    assert.doesNotMatch(plan, /ya no está|Afirmaciones que pierden/);
+    assert.match(plan, /a\.md → b\.md/);
+    ws.save();
+    assert.deepEqual(ws.records(), first);
+    assert.equal(ws.status(rests).conclusion, 'Se riega los lunes');
+    assert.match(ws.preview(), /No hay nada que guardar/);
+  }
+});
+
+test('C4: a change of spacing already saved is not paid for when another section is edited', t => {
+  for (const moved of [false, true]) {
+    const ws = setup(t, {'a.md': riego(124)});
+    ws.save();
+    ws.write('a.md', spacedRiego(124));
+    ws.save();
+    const id = ws.note('limonero').id;
+    const name = moved ? 'b.md' : 'a.md';
+    if (moved) ws.remove('a.md');
+    ws.write(name, spacedRiego(124, 'La poda se hace en febrero.'));
+    const plan = ws.preview();
+    assert.match(plan, moved ? /Trozos a guardar: 1\. Trozos a retirar: 1\./ : /Trozos a guardar: 1\. Trozos a retirar: 0\./, plan);
+    ws.save();
+    assert.equal(ws.note('limonero').id, id);
+    assert.equal(ws.history(id).length, 1);
+    if (!moved) assert.equal(ws.history(ws.note('febrero').id).length, 2);
+  }
+});
+
+test('C2: another cut with other words is not taken for the same note', t => {
+  const ws = setup(t, {'a.md': riego(180)});
+  ws.save();
+  ws.write('a.md', spacedRiego(180).replace('lunes', 'jueves'));
+  assert.doesNotMatch(ws.preview(), NOTHING);
+  ws.save();
+  assert.ok(ws.records().some(record => record.text.includes('jueves')));
+});
+
+test('C5: a note with the old header of a file that cannot be read is not replaced', t => {
+  const ws = setup(t, {'a.md': LLAVE, 'b.md': LLAVE});
+  ws.inStore(store => store.execute(scope, 'observe', {source_ref: 'md:notas/a.md', observed_at: '2026-12-25T00:00:00Z',
+    text: `# a (a.md)\n\n${LLAVE.trim()}`, idempotency_key: 'old'}));
+  const id = ws.note('azul').id;
+  const rests = ws.claim('Hay llave', [id]);
+  closed(t, ws, 'a.md');
+  const plan = ws.preview();
+  assert.match(plan, /Trozos a retirar: 0\./, plan);
+  assert.doesNotMatch(plan, /cabecera anterior|Afirmaciones que pierden/);
+  ws.save();
+  assert.equal(ws.records().find(record => record.id === id)?.source_ref, 'md:notas/a.md');
+  assert.equal(ws.status(rests).conclusion, 'Hay llave');
+});
