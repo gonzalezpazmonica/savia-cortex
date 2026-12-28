@@ -122,6 +122,48 @@ for (const [trace, lose] of [
   });
 }
 
+// Review r2, P2-1: «..» goes up from the folder that a link leads to, not from the name of that link.
+const CROOKED: Array<[string, (w: ReturnType<typeof workspace>) => string]> = [
+  ['a link with «..» inside a linked folder', w => {
+    mkdirSync(join(w.dir, 'deep', 'inner'), {recursive: true});
+    symlinkSync('../../base/store.db', join(w.dir, 'deep', 'inner', 'link.db'));
+    symlinkSync(join('deep', 'inner'), join(w.dir, 'folder'));
+    return join(w.dir, 'folder', 'link.db');
+  }],
+  ['a link that goes through a linked folder and «..»', w => {
+    mkdirSync(join(w.home, 'sub'));
+    symlinkSync(join('base', 'sub'), join(w.dir, 'folder'));
+    symlinkSync('folder/../store.db', join(w.dir, 'link.db'));
+    return join(w.dir, 'link.db');
+  }],
+  ['a path that goes through a linked folder and «..»', w => {
+    mkdirSync(join(w.home, 'sub'));
+    symlinkSync(join('base', 'sub'), join(w.dir, 'folder'));
+    return w.dir + '/folder/../store.db';
+  }],
+];
+for (const [shape, reach] of CROOKED) {
+  for (const [trace, lose] of [
+    ['its withdrawal ledger', (w: ReturnType<typeof workspace>) => rmSync(join(w.dir, 'state'), {recursive: true})],
+    ['the mirror of its ledger', (w: ReturnType<typeof workspace>) => unlinkSync(w.path + '.withdrawn')],
+  ] as const) {
+    test(`C1: a database that is gone but left ${trace} is refused through ${shape}`, t => {
+      const w = workspace(t);
+      const path = reach(w);
+      open(path, true);
+      unlinkSync(w.path);
+      lose(w);
+      const before = held(w.dir);
+      for (const [, readOnly] of MODES) refused(() => open(path, readOnly), 'DATABASE_MISSING', w.dir);
+      const run = cli('search', {...w, path}, {query: 'x', limit: 1});
+      assert.equal(run.status, 1);
+      assert.equal(run.stdout, '');
+      assertDetail(JSON.parse(run.stderr).detail, 'DATABASE_MISSING', w.dir);
+      assert.deepEqual(held(w.dir), before);
+    });
+  }
+}
+
 test('C1: an emptied database is refused through links to it too', t => {
   const w = workspace(t);
   const link = linked(w);
@@ -369,6 +411,39 @@ test('C2: damage that the open does not see is DATABASE_DAMAGED when a read or a
   assert.ok(met > 0, 'some page is only read after the open');
 });
 
+// Review r2, P2-2: SQLite fills what is missing of the last page with zeros, and the text index says so in its own way.
+test('C2: a database cut inside its last page is DATABASE_DAMAGED when a command meets it', t => {
+  const w = workspace(t);
+  const id = liveId(w.path);
+  const before = held(w.dir);
+  const whole = readFileSync(w.path);
+  const size = whole.readUInt16BE(16);
+  for (const cut of [1, 100, size / 2, size - 1]) {
+    const met = new Set<string>();
+    for (const [name, use] of [...READS.filter(([read]) => read !== 'claim_view'), ...WRITES]) {
+      for (const [file, bytes] of Object.entries(before)) writeFileSync(file, Buffer.from(bytes, 'base64'));
+      truncateSync(w.path, whole.length - cut);
+      let store: Store | undefined;
+      try {
+        store = new Store(w.path, false, undefined, 50);
+        use(store, id);
+      } catch (error) {
+        met.add(name);
+        refused(() => { throw error; }, 'DATABASE_DAMAGED', w.dir);
+      } finally { store?.close(); }
+    }
+    for (const name of ['search', 'observe']) assert.ok(met.has(name), `${name}, ${cut} bytes less`);
+  }
+  for (const [operation, input] of [['search', {query: TEXT, limit: 5}], ['observe', {...observation, idempotency_key: 'late'}]] as const) {
+    writeFileSync(w.path, whole.subarray(0, whole.length - size / 2));
+    const run = cli(operation, w, input);
+    assert.equal(run.status, 1, operation);
+    const {error, detail} = JSON.parse(run.stderr);
+    assert.equal(error, 'UNAVAILABLE');
+    assertDetail(detail, 'DATABASE_DAMAGED', w.dir);
+  }
+});
+
 // Review r1, P2-3.
 test('C2: an open for restore that fails at the tables closes its connection and gives the restore lock back', t => {
   const w = workspace(t);
@@ -393,6 +468,11 @@ test('C2: an UNAVAILABLE that carries the error of SQLite says which case it is;
   for (const errcode of [5, 6, 5 | 1 << 8]) assert.match(caused(errcode).detail ?? '', /^DATABASE_BUSY: /);
   for (const errcode of [11, 26, 11 | 1 << 8]) assert.match(caused(errcode).detail ?? '', /^DATABASE_DAMAGED: /);
   assert.equal(caused(1).detail, undefined);
+  // The text index gives the code of any wrong statement; only its message tells the damage.
+  const index = (message: string, errcode = 1) => new CortexError('UNAVAILABLE', undefined, Object.assign(new Error(message), {errcode}));
+  assert.match(index("invalid fts5 file format (found 0, expected 4 or 5) - run 'rebuild'").detail ?? '', /^DATABASE_DAMAGED: /);
+  assert.equal(index('fts5: syntax error near "x"').detail, undefined);
+  assert.equal(index('invalid fts5 file format', 13).detail, undefined);
   assert.equal(new CortexError('UNAVAILABLE', undefined, new Error('raw')).detail, undefined);
   assert.equal(new CortexError('UNAVAILABLE', 'OWN: detail', Object.assign(new Error('raw'), {errcode: 5})).detail, 'OWN: detail');
   assert.equal(new CortexError('NOT_FOUND', undefined, Object.assign(new Error('raw'), {errcode: 5})).detail, undefined);
