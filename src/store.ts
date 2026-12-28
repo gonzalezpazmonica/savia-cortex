@@ -548,6 +548,8 @@ export class Store {
       throw error;
     } finally {
       this.ledger.pending = [];
+      // `undoing` reads it outside a transaction, where no union is new.
+      this.made = new Set();
       ledgers.settleAnnounced(this.ledger);
     }
   }
