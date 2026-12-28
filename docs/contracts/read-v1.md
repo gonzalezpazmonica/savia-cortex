@@ -79,7 +79,7 @@ Its scope is the current notes of `project` and those without a project. `kinds`
 
 A note is given whole, or with `"cut": true`, `text_bytes` (the bytes of the whole text) and only the beginning of its text. `get` gives it whole.
 
-**Selection.** Each asked kind with notes has an equal share of `max_bytes`, taken from both ends: oldest, newest, second oldest, second newest. A note that does not fit is passed over. A kind none of whose notes fits its share gets one of them cut. What is left goes to the asked kinds in their order, and then to the other notes.
+**Selection.** Each asked kind with notes has an equal share of `max_bytes`, taken from both ends: oldest, newest, second oldest, second newest. A note that does not fit is passed over. A kind none of whose notes fits its share gets one of them cut. If `max_bytes` has no room for a note of every kind, only the first kinds that fit have a share; `totals` says which gave none. What is left goes to the asked kinds in their order, and then to the other notes.
 
 **The rest.** `rest` is the same step with `"all": true`. It gives every note in scope in the order of saving, also those already given, as many whole ones as fit in `max_bytes`; one larger than that comes cut. Its own `rest` carries a `cursor` and is `null` at the end. There `omitted` counts the notes of the scope that are not in that reply. A note that stays current is given once; notes saved meanwhile are added at the end. The cursor fails as that of `list` does.
 

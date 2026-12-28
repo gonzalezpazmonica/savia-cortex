@@ -39,7 +39,7 @@ function fromBothEnds<T>(items: T[]): T[] {
 
 // Each asked kind with notes has an equal share of the budget. What a share does not use goes to the asked kinds in
 // their order, and what is left after them to the other notes. A kind none of whose notes fits whole in its share
-// gets one cut.
+// gets one cut. When the budget has no room for a note of every kind, the last ones have no share.
 function select(entries: Entry[], kinds: string[], budget: number, read: (entry: Entry) => Note): Chosen[] {
   const queues = kinds.map(kind => fromBothEnds(entries.filter(entry => entry.kind === kind))).filter(queue => queue.length > 0);
   const others = fromBothEnds(entries.filter(entry => entry.kind === null || !kinds.includes(entry.kind)));
@@ -49,8 +49,16 @@ function select(entries: Entry[], kinds: string[], budget: number, read: (entry:
     left -= size - (chosen.get(entry.number)?.size ?? 0);
     chosen.set(entry.number, {entry, note, size});
   };
-  const share = Math.floor(budget / Math.max(queues.length, 1));
-  for (const queue of queues) {
+  // The least a share must be to hold something of a kind: its smallest note, or one character of the first.
+  const needs = queues.map(queue => {
+    const note = read(queue[0]);
+    const shortest = {...note, text: Array.from(note.text)[0], cut: true as const, text_bytes: Buffer.byteLength(note.text, 'utf8')};
+    return queue.reduce((least, entry) => Math.min(least, entry.size), sizeOf(shortest));
+  });
+  let sharing = queues.length;
+  while (sharing > 1 && needs.slice(0, sharing).some(need => need > Math.floor(budget / sharing))) sharing--;
+  const share = Math.floor(budget / Math.max(sharing, 1));
+  for (const queue of queues.slice(0, sharing)) {
     let own = share;
     for (const entry of queue) {
       if (entry.size > own) continue;
