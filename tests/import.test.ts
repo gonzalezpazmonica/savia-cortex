@@ -462,6 +462,8 @@ test('a withdrawn section does not come back when the title of its note changes'
     sections('Huerta', {Riego: RIEGO, Poda: PODA}));
   assert.equal(holding(ws, 'limonero').length, 0);
   assert.match(plan, HELD);
+  // A held file is not one that did not change.
+  assert.match(plan, /Notas sin cambios: 0\./);
   // Nothing of the file is touched, so what is visible stays visible.
   assert.deepEqual(ws.records(), left);
 });
