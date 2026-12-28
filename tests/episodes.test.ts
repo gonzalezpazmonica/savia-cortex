@@ -580,3 +580,12 @@ for (const [name, text] of [['one word', WORD], ['a phrase', INVENTED]] as const
     for (const said of glued) refused(episodesCli(w, 'record', [], {idempotency_key: 'new', observed: said}), 'WITHDRAWN_BEFORE');
   });
 }
+
+test('C6: a withdrawn text followed by an invisible mark is recognised', t => {
+  const w = workspace(t);
+  withdraw(w, observe(w, 'n', INVENTED));
+  for (const tail of ['\uFE0F', '\uFE0F.', '\u034F', '\u{E0100} and more']) {
+    refused(episodesCli(w, 'record', [], {idempotency_key: 'k', observed: INVENTED + tail}), 'WITHDRAWN_BEFORE');
+  }
+  record(w, {idempotency_key: 'k', observed: `${INVENTED}\u0301`});
+});
