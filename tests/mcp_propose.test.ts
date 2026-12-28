@@ -24,7 +24,7 @@ import {advice} from '../src/mcp_schema.ts';
 const root = fileURLToPath(new URL('..', import.meta.url));
 const NODE_FLAGS = ['--disable-warning=ExperimentalWarning', '--experimental-strip-types'];
 const READ_TOOLS = ['cortex_find', 'cortex_get', 'cortex_search', 'cortex_status'];
-const PROPOSE = ['cortex_propose_observe', 'cortex_propose_revoke'];
+const PROPOSE = ['cortex_propose_correct', 'cortex_propose_observe', 'cortex_propose_revoke'];
 // S7 adds the status tool; it proposes nothing and decides nothing (tests/sc008_s7_mcp.test.ts).
 const ALL_TOOLS = [...READ_TOOLS, ...PROPOSE, 'cortex_proposal_status'].sort();
 const scope = {principal: 'fixture', namespace: 'alpha'};
@@ -188,7 +188,8 @@ test('discovery: closed and versioned schemas, no identity or decision argument,
     assert.equal(tool.inputSchema.additionalProperties, false, tool.name);
     assert.equal(tool.inputSchema.properties.provenance.additionalProperties, false, tool.name);
     assert.deepEqual(tool.inputSchema.required,
-      tool.name === 'cortex_propose_observe' ? ['text'] : ['record_id', 'expected_version', 'reason'], tool.name);
+      {cortex_propose_observe: ['text'], cortex_propose_correct: ['record_id', 'expected_version', 'text', 'reason'],
+        cortex_propose_revoke: ['record_id', 'expected_version', 'reason']}[tool.name as string], tool.name);
     assert.doesNotMatch(Object.keys(tool.inputSchema.properties).join(' '),
       /namespace|principal|state|accept|reject|approv|decid|ttl|expires|proposal_id|path/i, tool.name);
     // Two closed forms: the envelope with the receipt, and the SC-008 refusal.

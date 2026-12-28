@@ -18,8 +18,8 @@ demo=$(cd "$demo" && pwd -P)
 export CORTEX_STATE_DIR="$demo/state"
 bash "$root/scripts/install_local.sh" --home "$demo/home" --principal demo --namespace demo --proposals >/dev/null
 
-# One invented memory to withdraw.
-printf '%s\n' '{"source_ref":"fixture:demo","observed_at":"2026-12-20T09:00:00Z","text":"La llave inventada del cobertizo cuelga junto a la puerta azul.","idempotency_key":"demo-1"}' |
+# One invented memory to correct and then withdraw. Short: the form has to show the old text and the new one.
+printf '%s\n' '{"source_ref":"fixture:demo","observed_at":"2026-12-20T09:00:00Z","text":"La llave inventada del cobertizo está en la caja azul.","idempotency_key":"demo-1"}' |
   node --disable-warning=ExperimentalWarning --experimental-strip-types "$root/src/cli.ts" \
     observe "$demo/home/scope.json" "$demo/home/cortex.sqlite" >/dev/null
 
@@ -42,12 +42,14 @@ Datos inventados en $demo (bórralo cuando termines).
 Prueba a escribir, una cosa cada vez:
   1. Propón a Cortex que recuerde que el invernadero inventado se riega los martes.
   2. ¿Qué recuerda Cortex del invernadero?
-  3. Busca en Cortex lo de la llave del cobertizo y propón retirarlo.
+  3. La llave del cobertizo ya no está en la caja azul, sino en la verde. Busca esa nota en Cortex y propón corregirla.
+  4. Ahora propón retirar esa misma nota.
 
 Claude Code preguntará primero si confías en la carpeta nueva: es la de la demostración.
 En el formulario: flecha derecha abre las opciones, flechas y Espacio eligen, flecha abajo hasta
 Accept e Intro. Esc (o Decline) la deja pendiente y no cambia nada.
-Qué mirar: que el formulario enseñe la frase entera antes de que decidas.
+Qué mirar: que el formulario enseñe la frase entera antes de que decidas. Al corregir (3) salen la vieja y la
+nueva, y dice que la vieja se conserva como historia. Al retirar (4) dice que se borra, también la versión anterior.
 
 Orden:
   $(printf '%q ' "${command[@]}")

@@ -15,11 +15,12 @@ TypeScript on Node.js with its own SQLite store ([ADR-003](docs/adr/ADR-003-sqli
 | Find by words or a question | `find` | `cortex_find` |
 | Find an exact piece of text | `search` | `cortex_search` |
 | Read one note | — | `cortex_get` |
-| Withdraw a note | `revoke`, or `batch` | `cortex_propose_revoke` |
+| Correct a note, keeping the old text as history | — | `cortex_propose_correct` |
+| Withdraw a note, erasing its text and its history | `revoke`, or `batch` | `cortex_propose_revoke` |
 | Say yes or no to a proposal | `proposals` (`list`, `show`, `accept`, `reject`) | None. `cortex_proposal_status` only reports the outcome |
 | Back up and bring back | `export`, `restore` | — |
 
-The three proposal tools exist only when the server is started with `--proposals`.
+The four proposal tools exist only when the server is started with `--proposals`.
 
 - **`find` is PROVISIONAL, not accepted.** Its first version failed its acceptance exam: 55.6 % (25 of 45) against a threshold of 70 % ([exam](docs/research/sc009-exam.md)). It matches words, not meaning, so no result does not prove that nothing is stored. The tool description tells the assistant to ask it first and to retry with other words.
 - **A withdrawn note is not returned**, also after restoring an older backup if you keep the withdrawal ledger and its watermark (see [below](#operating-notes-for-the-cli)). Saving the same text again stops until you name the withdrawn record; a reworded text is not recognised ([SC-014](docs/specs/SC-014-withdrawn-content-seen-again.md)).

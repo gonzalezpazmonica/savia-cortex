@@ -56,39 +56,78 @@ function rowsOf(text: string): number {
   }, 0);
 }
 
+// The title and the description of the field get one row each, marker included.
+const FIELD_ROW = 68;
+
+type Operation = 'observe' | 'revoke' | 'correct';
+// What this server reads of `cortex proposals show --json`.
 type Shown = {
-  operation: 'observe' | 'revoke'; state: ProposalState; payload_hash: string;
-  text: {shown: string} | null; target_changed: boolean; dependents: number | null; hidden_characters: number;
-  effects: {if_accepted: string} | null;
+  operation: Operation; state: ProposalState; payload_hash: string; effect: {code?: unknown} | null;
+  text: {shown: string} | null; previous_text?: {shown: string} | null;
+  already_saved?: {identical: string[]; similar: Array<{record_id: string; text: string}>};
+  dependents: number | null; previous_versions?: number; hidden_characters: number;
 };
 
-// Why this proposal is not put in a form, in words for the person; undefined if it can be.
-function unfit(shown: Shown): string | undefined {
-  if (shown.operation === 'revoke' && (shown.target_changed || !shown.effects?.if_accepted.startsWith('Se borra'))) {
-    return 'El recuerdo cambió o ya estaba retirado.';
-  }
-  if (!shown.text || !shown.effects) return 'No se puede enseñar el texto.';
-  if (rowsOf(shown.text.shown.replaceAll('\t', '    ')) > MAX_ROWS) {
-    return 'El texto no cabe entero en el formulario, que solo enseña cuatro líneas.';
-  }
-  // A text withdrawn before is asked about like any other (SC-014 rule 5): a missing form would give it away.
-  // `accept` refuses that yes, and `proposals show` tells the person why.
-  return undefined;
-}
+// What a yes would do, by its code (EffectCode in proposal_view.ts), decides whether to ask; its sentence is for
+// people. A code that is not here is not asked about. `withdrawn_before` is, like any other text (SC-014 rule 5):
+// a missing form would give it away, `accept` refuses that yes, and `proposals show` tells the person why.
+// `unknown` too: it is the same check when it cannot be made, and it ends the same way.
+const NEW_TEXT = ['similar_exists', 'withdrawn_before', 'unknown'];
+const ASKED: Record<Operation, string[]> = {
+  observe: ['saves', ...NEW_TEXT], correct: ['replaces', ...NEW_TEXT], revoke: ['erases'],
+};
+const NOT_ASKED: Record<string, string> = {
+  nothing_changed: 'El recuerdo cambió o ya estaba retirado.', nothing_gone: 'El recuerdo cambió o ya estaba retirado.',
+  nothing_same: 'El texto nuevo es el que ya tiene el recuerdo.', already_saved: 'Ese texto ya está guardado en otro recuerdo.',
+};
 
-// The message is the stored text and nothing else, so that all four rows are its own. The question and what
-// an answer does go in the one field, whose title and description Claude Code cuts past one row.
-function form(shown: Shown): {params: ElicitRequestFormParams; yes: string; no: string} {
-  const revoke = shown.operation === 'revoke';
-  const [yes, no] = revoke ? ['retirar', 'conservar'] : ['guardar', 'descartar'];
-  const description = shown.hidden_characters > 0 ? 'Ojo: hay caracteres ocultos (\\u{…}). Esc: pendiente.' :
-    !revoke ? 'Esc: queda pendiente.' :
-    shown.dependents === 0 ? 'No se puede deshacer. Esc: pendiente.' :
-    `No se puede deshacer. Arrastra ${shown.dependents ?? 'muchos'} derivados.`;
-  return {yes: yes!, no: no!, params: {mode: 'form', message: shown.text!.shown.replaceAll('\t', '    '), requestedSchema: {
+type Form = {params: ElicitRequestFormParams; yes: string; no: string; accept: string[]};
+
+// The form of a proposal, or why there is none, in words for the person. The message is made of stored texts
+// alone, so that all four rows are theirs; what an answer does goes in the one field.
+function form(shown: Shown): Form | string {
+  const code = shown.effect?.code;
+  if (typeof code !== 'string' || !ASKED[shown.operation]?.includes(code)) {
+    return typeof code === 'string' && Object.hasOwn(NOT_ASKED, code) ? NOT_ASKED[code]! : 'No se sabe qué haría un sí.';
+  }
+  const correct = shown.operation === 'correct';
+  if (!shown.text || (correct && !shown.previous_text)) return 'No se puede enseñar el texto.';
+  const tabs = (text: string) => text.replaceAll('\t', '    ');
+  const kept = (shown.already_saved?.identical.length ?? 0) > 0;
+  // With the very text already in a note, no other one is created and there is nothing to choose.
+  const near = kept ? [] : shown.already_saved?.similar ?? [];
+  // Each text with its name, unless there is only one.
+  const texts: Array<[string, string]> = [
+    ...(correct ? [['Ahora pone', shown.previous_text!.shown]] as Array<[string, string]> : []),
+    ...near.map((note): [string, string] => ['Ya guardada', note.text]),
+    [correct ? 'Pasará a poner' : 'Nueva, casi igual', shown.text.shown],
+  ];
+  if (texts.length > 1 && texts.some(([, text]) => text.includes('\n'))) {
+    return 'Son varios textos con saltos de línea y en el formulario no se distinguiría dónde acaba cada uno.';
+  }
+  const message = texts.length === 1 ? tabs(shown.text.shown) : texts.map(([name, text]) => `${name}: «${tabs(text)}»`).join('\n');
+  if (rowsOf(message) > MAX_ROWS) return 'El texto no cabe entero en el formulario, que solo enseña cuatro líneas.';
+
+  const versions = shown.previous_versions ?? 0;
+  // A correction keeps the versions of its own note: these are of the notes derived from it.
+  if (correct && versions > 0) return 'Se borrarían además versiones de notas derivadas, y decirlo no cabe en el formulario.';
+  const derived = shown.dependents === 0 || shown.operation === 'observe' ? [] :
+    [`${correct ? 'Retira' : 'Arrastra'} ${shown.dependents === 1 ? '1 derivado' : `${shown.dependents ?? 'muchos'} derivados`}.`];
+  const [title, yes, no, effect] = {
+    observe: near.length > 0 ? ['¿Guardar también esta nota?', 'guardar las dos', 'descartar', []] :
+      ['¿Guardar esta nota?', 'guardar', 'descartar', []],
+    correct: ['¿Corregir este recuerdo?', 'corregir', 'dejar como está', ['El anterior se conserva como historia.',
+      ...(kept ? ['El nuevo ya está guardado.'] : []), ...derived]],
+    revoke: [versions === 0 ? '¿Retirar este recuerdo?' : versions === 1 ? '¿Retirar este recuerdo y su versión anterior?' :
+      `¿Retirar este recuerdo y sus ${versions} versiones anteriores?`, 'retirar', 'conservar',
+      ['Se borra su texto. No se puede deshacer.', ...derived]],
+  }[shown.operation] as [string, string, string, string[]];
+  const said = [...(shown.hidden_characters > 0 ? ['Ojo: signos ocultos \\u{…}.'] : []), ...effect].join(' ');
+  if (title.length > FIELD_ROW || said.length > FIELD_ROW) return 'Lo que haría un sí no cabe entero en el formulario.';
+  const description = [`${said} Esc: pendiente.`, said].find(text => said !== '' && text.length <= FIELD_ROW) ?? 'Esc: queda pendiente.';
+  return {yes, no, accept: near.length > 0 ? ['--keep-both'] : [], params: {mode: 'form', message, requestedSchema: {
     type: 'object',
-    properties: {decision: {type: 'string', title: revoke ? '¿Retirar este recuerdo?' : '¿Guardar esta nota?',
-      description, enum: [yes!, no!]}},
+    properties: {decision: {type: 'string', title, description, enum: [yes, no]}},
     required: ['decision'],
   }}};
 }
@@ -136,20 +175,27 @@ export function formApproval(options: FormOptions) {
   });
 
   // `yes` is what the form answered; `done` is what the command said.
-  const ended = (status: ProposalStatus, revoke: boolean, yes: boolean, done: Record<string, any>): Approval => {
+  const ended = (status: ProposalStatus, operation: Operation, yes: boolean, done: Record<string, any>): Approval => {
     if (status.state === (yes ? 'REJECTED' : 'ACCEPTED')) return elsewhere(status);
     if (status.state === 'ACCEPTED') {
       const code = typeof done.watermark === 'string' ?
         ` Guarda este código, hace falta para restaurar una copia: ${done.watermark}` :
         typeof done.watermark_problem === 'string' ?
           ` No se ha podido calcular el código para restaurar copias: ${done.watermark_problem}.` : '';
-      return {state: 'ACCEPTED', record_id: status.record_id!, message: revoke ?
-        `La persona ha dicho que sí en el formulario: el recuerdo queda retirado.${code}` :
-        'La persona ha dicho que sí en el formulario: la nota queda guardada.'};
+      const kept = done.already_saved === true;
+      const what = {
+        observe: kept ? 'ese texto ya estaba guardado y no se ha creado otra nota.' : 'la nota queda guardada.',
+        correct: `el recuerdo queda corregido${kept ? ' por otro que ya tenía ese texto' : ''}; el anterior se conserva como historia.`,
+        revoke: 'el recuerdo queda retirado, y su texto borrado.',
+      }[operation];
+      return {state: 'ACCEPTED', record_id: status.record_id!, message: `La persona ha dicho que sí en el formulario: ${what}${code}`};
     }
     const messages = {
-      REJECTED: revoke ? 'La persona ha decidido conservarlo: no se ha retirado nada.' :
-        'La persona ha descartado la nota: no se ha guardado nada.',
+      REJECTED: {
+        observe: 'La persona ha descartado la nota: no se ha guardado nada.',
+        correct: 'La persona ha decidido dejarlo como está: no se ha corregido nada.',
+        revoke: 'La persona ha decidido conservarlo: no se ha retirado nada.',
+      }[operation],
       EXPIRED: 'La propuesta caducó: no se ha cambiado ningún recuerdo.',
       FAILED: `No se pudo aplicar (${status.error}): no se ha cambiado ningún recuerdo.`,
     };
@@ -168,9 +214,9 @@ export function formApproval(options: FormOptions) {
     try {
       const shown = (await cli('show', id)).proposal as Shown | undefined;
       if (!shown || shown.state !== 'PENDING') return waiting(id, 'No se ha podido leer la propuesta.');
-      const why = unfit(shown);
-      if (why) return waiting(id, why);
-      const {params, yes, no} = form(shown);
+      const made = form(shown);
+      if (typeof made === 'string') return waiting(id, made);
+      const {params, yes, no} = made;
       let reply: ElicitResult;
       try {
         reply = await options.client.ask(params, {signal: request.signal, timeout});
@@ -185,10 +231,10 @@ export function formApproval(options: FormOptions) {
         return now.state === 'PENDING' ? waiting(id, UNDECIDED) : elsewhere(now);
       }
       // The hash is the one of what was shown: `accept` refuses any other content.
-      const done = decision === yes ? await cli('accept', id, ['--hash', shown.payload_hash]) : await cli('reject', id);
+      const done = decision === yes ? await cli('accept', id, ['--hash', shown.payload_hash, ...made.accept]) : await cli('reject', id);
       const after = options.status(id);
       if (after.state === 'PENDING') return waiting(id, UNDECIDED);
-      return ended(after, shown.operation === 'revoke', decision === yes, done);
+      return ended(after, shown.operation, decision === yes, done);
     } finally {
       open.delete(id);
     }

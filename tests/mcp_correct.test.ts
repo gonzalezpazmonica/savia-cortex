@@ -269,6 +269,26 @@ test('C2: withdrawing says how many earlier versions go too, and they go', {time
 
 // --- C3 ---
 
+/** Changes what `show` says to the server, for states that take many notes to build. */
+const showing = (f: Fixture, from: string, to: string) => preload(f, `const write = process.stdout.write.bind(process.stdout);
+if (process.argv.includes('show')) process.stdout.write = text => write(String(text).replace(${JSON.stringify(from)}, ${JSON.stringify(to)}));\n`);
+
+test('C2: the notes that go with a correction or a withdrawal are said, and if that does not fit nobody is asked', {timeout: 90_000}, async t => {
+  for (const [field, to, name, said] of [
+    ['"dependents":0', '"dependents":3', 'cortex_propose_correct', /se conserva como historia\. Retira 3 derivados\./],
+    ['"dependents":0', '"dependents":1', 'cortex_propose_revoke', /No se puede deshacer\. Arrastra 1 derivado\./],
+    ['"previous_versions":0', '"previous_versions":2', 'cortex_propose_correct', undefined],
+    ['"dependents":0', `"dependents":${'9'.repeat(15)}`, 'cortex_propose_revoke', undefined],
+  ] as const) {
+    const f = fixture(t);
+    const s = await connect(t, f, {answer: CLOSE, env: showing(f, field, to)});
+    const out = data(await s.call(name, name === 'cortex_propose_correct' ? correct(f.own) : revoke(f.own)));
+    assert.equal(s.asked.length, said ? 1 : 0, `${name} ${to}`);
+    if (said) assert.match(s.field().description, said);
+    else assert.match(out.approval.message, /no cabe .*proposals show /s);
+  }
+});
+
 const OTHER_WORDS = `import {EFFECT_PHRASES} from VIEW;
 for (const code of Object.keys(EFFECT_PHRASES)) EFFECT_PHRASES[code] = () => 'Otras palabras.';\n`;
 
@@ -512,7 +532,7 @@ test('C5: the demonstration corrects its note and then withdraws it, writing onl
   assert.equal(run.status, 0, run.stderr);
   const steps = run.stdout.split('\n').filter(line => /^ {2}\d\. /.test(line));
   const step = (word: RegExp) => steps.findIndex(line => word.test(line));
-  assert.ok(step(/corregirl/) >= 0 && step(/corregirl/) < step(/retirarl/), run.stdout);
+  assert.ok(step(/propón corregir/) >= 0 && step(/propón corregir/) < step(/propón retirar/), run.stdout);
 
   const config = /--mcp-config (\S+)/.exec(run.stdout)![1]!;
   const server = JSON.parse(readFileSync(config, 'utf8')).mcpServers['cortex-demo'];

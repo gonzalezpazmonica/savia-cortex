@@ -18,7 +18,7 @@ import { Store } from '../src/store.ts';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const READ = ['cortex_find', 'cortex_get', 'cortex_search', 'cortex_status'];
-const PROPOSE = ['cortex_proposal_status', 'cortex_propose_observe', 'cortex_propose_revoke'];
+const PROPOSE = ['cortex_proposal_status', 'cortex_propose_correct', 'cortex_propose_observe', 'cortex_propose_revoke'];
 type Mode = 'read' | 'proposals' | 'form';
 const MODES: Mode[] = ['read', 'proposals', 'form'];
 
@@ -82,7 +82,7 @@ test('C2: the instructions say when to search, to read before answering, and tha
 test('C2: only a server that can propose speaks of proposing', {timeout: 60_000}, async t => {
   for (const mode of ['proposals', 'form'] as const) {
     const {instructions} = await launch(t, mode);
-    assert.match(instructions, /When the person decides something, corrects something or asks you to remember it, propose it/, mode);
+    assert.match(instructions, /When the person decides something or asks you to remember it, propose it[^.]*if a noted fact changed, cortex_propose_correct/, mode);
     assert.match(instructions, /one fact per note/, mode);
     assert.match(instructions, /Do not say "saved" until a reply says so/, mode);
   }
@@ -108,10 +108,10 @@ test('C3: the propose tools say when to use them, what they do not do and what t
   for (const mode of ['proposals', 'form'] as const) {
     const {tools, description} = await launch(t, mode);
     assert.match(description('cortex_propose_observe'),
-      /^Use when the person decides something, corrects something or asks you to remember it: one fact per note\./, mode);
+      /^Use when the person decides something or asks you to remember it: one fact per note\. If it changes a note: cortex_propose_correct/, mode);
     assert.match(description('cortex_propose_revoke'), /^Use when the person asks to forget or withdraw a record\./, mode);
     assert.match(description('cortex_propose_revoke'), /ERASES its text and cannot be undone/, mode);
-    for (const name of ['cortex_propose_observe', 'cortex_propose_revoke']) {
+    for (const name of ['cortex_propose_observe', 'cortex_propose_correct', 'cortex_propose_revoke']) {
       assert.match(description(name), /PENDING/, `${mode} ${name}`);
       assert.match(description(name), mode === 'form' ? /Tell them what approval\.message says/ :
         /changes no record[^]*Tell the person[^]*proposal_id/, `${mode} ${name}`);
@@ -132,8 +132,12 @@ test('C4: no description carries exam figures, and the total is at most 15 % ove
     const {tools, instructions, description} = await launch(t, mode);
     for (const text of [instructions, ...descriptions(tools)]) assert.doesNotMatch(text, /%|\d+ of \d+|threshold|\bexam\b/i, mode);
     assert.match(description('cortex_find'), /PROVISIONAL, not accepted/, mode);
-    const own = tools.reduce((sum, tool) => sum + tool.description!.length, 0);
-    const all = descriptions(tools).reduce((sum, text) => sum + text.length, 0);
+    // The merge had no tool to correct: the limit holds for the tools it measured, and the new one has its own.
+    const measured = tools.filter(tool => tool.name !== 'cortex_propose_correct');
+    const own = measured.reduce((sum, tool) => sum + tool.description!.length, 0);
+    const all = descriptions(measured).reduce((sum, text) => sum + text.length, 0);
+    const added = descriptions(tools).reduce((sum, text) => sum + text.length, 0) - all;
+    assert.ok(added <= (mode === 'read' ? 0 : mode === 'proposals' ? 850 : 1150), `${mode} cortex_propose_correct: ${added}`);
     const [ownBefore, allBefore] = UNION[mode];
     t.diagnostic(`${mode}: tools ${own} (was ${ownBefore}), all ${all} (was ${allBefore}), instructions ${instructions.length}`);
     assert.ok(own <= ownBefore * 1.15, `${mode} tools: ${own}`);
@@ -141,11 +145,12 @@ test('C4: no description carries exam figures, and the total is at most 15 % ove
   }
 });
 
-// SHA-256 of tools/list without its descriptions, recorded with SC-003-A2 (warnings, optional inputs, state).
+// SHA-256 of tools/list without its descriptions, recorded with SC-003-A2 (warnings, optional inputs, state) and SC-008-A4
+// (the correction, texts already kept).
 const SCHEMAS: Record<Mode, string> = {
   read: 'f59223801cffdede252755143597773e51eaa1245ed0864d989f5108c5639a50',
-  proposals: '8a241d2ead980c28a6b3ae99c857adc149073d7b45c286357901cdb9ec66f23d',
-  form: '2a25d635c9293b7a579b65ddcbad2e9366bdb3cbff6f804c55038913e81e8848',
+  proposals: '5f819134c2ab78c66ac09333e92418d9242141380810580320455a16fe7a3a2d',
+  form: '895521b678877617e312e4d34aebfca6ea0d7c2a206a9af0cc38617b15ea2774',
 };
 const ERRORS = 'f713bbc73793ff2d619e2f82a4a485a8e765781309f933cb470dc154e2ca3b69';
 

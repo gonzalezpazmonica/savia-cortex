@@ -328,8 +328,11 @@ test('C4: a note saved and then withdrawn is proposed again, like a new one', {t
   const proposals = new ProposalStore(f.proposals, {mainPath: f.database});
   const main = new Store(f.database);
   const done = proposals.accept(first.proposal_id, first.payload_hash, scope, {main, identityExpired: () => false});
-  // While the note is there, a repeat is the same call.
-  assert.deepEqual((await s.data('cortex_propose_observe', args)).data, first);
+  // While the note is there, a repeat is told so (SC-008 annex A4) and proposes nothing.
+  const kept = (await s.data('cortex_propose_observe', args)).data;
+  assert.equal(kept.state, 'ALREADY_SAVED');
+  assert.equal(kept.record_id, done.applied!.record_id);
+  assert.equal(proposals.list({}, scope).length, 1);
   main.execute(scope, 'revoke', {record_id: done.applied!.record_id, expected_version: 1, reason: 'inventado', idempotency_key: 'z'});
   main.close();
   proposals.close();
@@ -339,7 +342,7 @@ test('C4: a note saved and then withdrawn is proposed again, like a new one', {t
 // --- C5 ---
 
 const VERSIONS = {cortex_status: '2', cortex_search: '2', cortex_find: '2', cortex_get: '2',
-  cortex_propose_observe: '2', cortex_propose_revoke: '2', cortex_proposal_status: '1'};
+  cortex_propose_observe: '2', cortex_propose_correct: '2', cortex_propose_revoke: '2', cortex_proposal_status: '1'};
 
 test('C5: each tool has its own schema version, and only the ones that changed moved', {timeout: 60_000}, async t => {
   const f = fixture(t);
