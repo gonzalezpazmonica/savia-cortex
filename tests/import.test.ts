@@ -624,3 +624,13 @@ test('a retirement keyed import:x is the person\'s', t => withdrawnUnder(t, () =
 
 test('a key shaped like the command\'s that names another record is the person\'s', t =>
   withdrawnUnder(t, (_own, other) => `import:0123456789abcdef:${other}`));
+
+test('a retirement keyed import-header:x does not let the same section back', t => {
+  const ws = setup(t, {'a.md': `# Caldera\n\n${BOILER}\n`});
+  ws.save();
+  ws.ok('revoke', {record_id: ws.records()[0].id, expected_version: 1, reason: 'no',
+    idempotency_key: 'import-header:x'});
+  const plan = ws.preview();
+  assert.match(plan, /No vuelven: 1\b/);
+  assert.match(plan, /No hay nada que guardar/);
+});
