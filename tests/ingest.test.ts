@@ -803,6 +803,16 @@ test('C4: a title with a part number the person wrote stays through a change of 
   ws.save();
   ws.write('a.md', novel(', parte 1 de 3', 'El  faro se apaga\nal amanecer.'));
   assert.match(ws.preview(), NOTHING);
+  // Also when the spaces make the import cut it, and take them out again.
+  const long = (gap: string) => novel(', parte 1 de 3', sentences('bomba', 120).replaceAll('. ', gap));
+  for (const [before, after] of [['. ', '.   '], ['.   ', '. ']]) {
+    const cut = setup(t, {'a.md': long(before)});
+    cut.save();
+    assert.equal(cut.records().length, before === '. ' ? 1 : 2);
+    cut.write('a.md', long(after));
+    const plan = cut.preview();
+    assert.match(plan, NOTHING, plan);
+  }
 });
 
 test('C4: spaces move nothing when a long section is cut inside a block of code with lines that look like headings', t => {
