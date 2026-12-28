@@ -163,9 +163,11 @@ export class Store {
   // The notes that the open transaction wrote in place of others, and what a withdrawal that was asked for took away.
   private made = new Set<string>();
   private asked = new Set<string>();
-  // For a batch, which decides at its end: the texts that were asked to be withdrawn, and for each note it wrote in place of
-  // others, the records its author named and those that the ledger has as withdrawn and this database has not erased yet.
-  private askedTexts = new Map<string, string>();
+  // For a batch, which decides at its end: the texts that it takes away, and for each note it wrote in place of others, the
+  // records its author named and those that the ledger has as withdrawn and this database has not erased yet. A text that goes
+  // only because a note was replaced has in `after` the record whose withdrawal took it: who replaced that one, or what it
+  // derives from, said yes to its text before it went.
+  private goneTexts = new Map<string, {text: string; after?: string}>();
   private written = new Map<string, {text: string; despite: Set<string>; waits: string[]}>();
   private readonly options: StoreOptions;
   // Held for the life of the store as defence in depth: before the engines floor
@@ -373,7 +375,7 @@ export class Store {
     // (annex A6): the text that stays has just been said yes to.
     const below = new Set(receipt.existing ? this.derivedFrom(namespace, olds.map(old => old.id)) : []);
     const joined = this.before(namespace, below.size === 0 ? [] : [receipt.record_id]).filter(id => below.has(id));
-    this.eraseRecords(namespace, [...joined, ...this.before(namespace, joined)], why);
+    this.eraseRecords(namespace, [...joined, ...this.before(namespace, joined)], why, name => name);
     const at = new Date().toISOString();
     // The old notes leave once the new one and what links them are written: the database takes them in no other order.
     for (const {id, text} of olds) {
@@ -549,8 +551,9 @@ export class Store {
     this.undone = {unions: new Set(), texts: [], back: new Set(), also: new Set()};
     this.made = new Set();
     this.asked = new Set();
-    this.askedTexts = new Map();
+    this.goneTexts = new Map();
     this.written = new Map();
+    const said = this.ledger.warnings.length;
     try {
       const value = apply();
       this.keyReceipts();
@@ -562,6 +565,10 @@ export class Store {
       return value;
     } catch (error) {
       try { this.db.exec('ROLLBACK'); } catch { /* the original error is the one to report */ }
+      // No union was undone.
+      for (let at = this.ledger.warnings.length - 1; at >= said; at--) {
+        if (this.ledger.warnings[at].warning === 'UNION_UNDONE') this.ledger.warnings.splice(at, 1);
+      }
       throw error;
     } finally {
       this.ledger.pending = [];
@@ -815,12 +822,17 @@ export class Store {
   // once it is known which of those notes stay. An answer given for one of them is kept.
   private repeatingAsked(namespace: string): Array<{record_id: string; withdrawn: string[]}> {
     if (this.options.skipWithdrawalCheck || this.written.size === 0) return [];
-    const texts = [...this.askedTexts].map(([id, text]) => [id, asWords(text)] as const);
+    const texts = [...this.goneTexts].map(([id, {text, after}]) => ({id, after, words: asWords(text)}));
     const version = this.db.prepare('SELECT version FROM records WHERE namespace=? AND id=?');
     return [...this.written].flatMap(([record_id, {text, despite, waits}]) => {
       if (version.get(namespace, record_id)?.version !== 1) return [];
       const words = asWords(text);
-      const found = [...new Set([...waits, ...texts.filter(([, other]) => says(words, other)).map(([id]) => id)])];
+      // What this note replaced, and what derives from that: a text that goes only for them was said yes to with it.
+      const targets = history.replacedDirectly(this.db, namespace, record_id);
+      const from = [...targets, ...this.before(namespace, targets)];
+      const own = new Set([...from, ...this.derivedFrom(namespace, from)]);
+      const gone = texts.filter(({after, words: other}) => (after === undefined || !own.has(after)) && says(words, other));
+      const found = [...new Set([...waits, ...gone.map(({id}) => id)])];
       if (found.some(id => !despite.has(id))) return [{record_id, withdrawn: found}];
       ledgers.recordAnswer(this.db, namespace, record_id, 'observe', found.map(id => [id, 'despite_withdrawal']));
       return [];
@@ -856,12 +868,11 @@ export class Store {
     for (const name of own) {
       const text = this.textHere(namespace, name);
       if (text !== undefined) this.undone.texts.push(text);
-      if (text !== undefined && asked) this.askedTexts.set(name, text);
     }
     for (const name of unions) this.undone.unions.add(name);
     for (const name of back) this.undone.back.add(name);
     // The unions first: whatever cuts the line of the ledger short, none is served once it names the note.
-    this.eraseRecords(namespace, [...unions, ...own], why);
+    this.eraseRecords(namespace, [...unions, ...own], why, () => asked ? undefined : id);
   }
 
   // What a withdrawal of this note takes with it, and which notes come back or would.
@@ -970,7 +981,9 @@ export class Store {
       for (const id of ids) {
         if (!this.isHistory(namespace, id)) continue;
         const old = this.repeating(namespace, id, texts);
-        this.eraseRecords(namespace, old, why);
+        // With nothing asked for, they go with the unions that they repeat, after the same record.
+        const after = this.asked.size > 0 ? undefined : [...unions].map(union => this.goneTexts.get(union)?.after).find(Boolean);
+        this.eraseRecords(namespace, old, why, () => after);
         for (const name of old) also.add(name);
       }
       if (ids.length > 0) relevance.purge(this.db, namespace);
@@ -993,6 +1006,10 @@ export class Store {
     const {mark} = ledgers.entry(this.db, this.ledger, namespace, id);
     // A union that said the very same leaves no mark: it would be taken for a withdrawal of the text that comes back.
     for (const entry of this.ledger.pending) if (this.undone.unions.has(entry.id) && entry.mark === mark) delete entry.mark;
+    // For the same reason it does not stop a note of this batch that says it.
+    for (const union of this.undone.unions) {
+      if (normalise(this.goneTexts.get(union)?.text ?? '') === normalise(text)) this.goneTexts.delete(union);
+    }
     history.comeBack(this.db, namespace, id, text);
     const {rowid, source_ref} = this.db.prepare('SELECT rowid, source_ref FROM records WHERE namespace=? AND id=?').get(namespace, id)!;
     fts.indexRecord(this.db, fts.ensureIndex(this.db, namespace), rowid as number, text);
@@ -1006,9 +1023,12 @@ export class Store {
         `. ${also.length} more that repeat a withdrawn text, or go with one that does, were withdrawn too`) + '. withdrawn_ids names all that went'});
   }
 
-  private eraseRecords(namespace: string, names: string[], why: Leaving) {
+  // Every text that is withdrawn leaves through here, and `repeatingAsked` is told of it: `after` answers for `goneTexts`.
+  private eraseRecords(namespace: string, names: string[], why: Leaving, after: (name: string) => string | undefined) {
     for (const name of names) {
       if (!this.erasable(namespace, name)) continue;
+      const text = this.textHere(namespace, name);
+      if (text !== undefined) this.goneTexts.set(name, {text, after: after(name)});
       this.ledger.pending.push(ledgers.entry(this.db, this.ledger, namespace, name));
       const replaced = history.textOf(this.db, namespace, name);
       const at = this.hideRecord(namespace, name, replaced);
