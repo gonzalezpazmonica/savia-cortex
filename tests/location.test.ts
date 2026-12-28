@@ -155,7 +155,7 @@ test('C2: every command takes --default in place of the two paths', {timeout: 12
   assert.deepEqual(ids(ok(f, ['search', f.scope, f.database], {query: 'greenhouse', limit: 5})), [record_id]);
   assert.deepEqual(ids(ok(f, ['search', '--default'], {query: 'greenhouse', limit: 5})), [record_id]);
   assert.deepEqual(ids(ok(f, ['find', '--default'], {query: 'greenhouse', limit: 5})), [record_id]);
-  assert.equal(ok(f, ['status', '--default'], {}).records, 1);
+  assert.equal(ok(f, ['status', '--default'], {}).backup.records, 1);
   assert.equal(ok(f, ['check', '--default']).healthy, true);
   assert.equal(ok(f, ['check', '--default', '--repair-index']).healthy, true);
   const read = ok(f, ['read', '--default'], {schema_version: 1, steps: [{op: 'get', record_ids: [record_id]}]});
@@ -206,8 +206,9 @@ test('C2: restore --default ends what was waiting in the default queue', {timeou
   assert.match(JSON.parse(lost.stderr).detail, /^DATABASE_MISSING: /);
   assert.equal(existsSync(f.database), false);
   const watermark = bundle.watermark as string | undefined;
-  assert.deepEqual(ok(f, ['restore', '--default'], bundle, watermark ? {CORTEX_WITHDRAWAL_WATERMARK: watermark} : {}),
-    {restored: 1});
+  // An empty CORTEX_PROPOSALS_DB names no queue, so the default one is still the queue.
+  const env = {CORTEX_PROPOSALS_DB: '', ...watermark ? {CORTEX_WITHDRAWAL_WATERMARK: watermark} : {}};
+  assert.deepEqual(ok(f, ['restore', '--default'], bundle, env), {restored: 1});
   const [entry] = ok(f, ['proposals', 'list', '--default', '--all', '--json']).proposals;
   assert.deepEqual([entry.proposal_id, entry.state], [made.proposal_id, 'FAILED']);
 });
@@ -265,7 +266,7 @@ test('C4: two writes at once are both kept; one that meets a busy database says 
   {timeout: 120_000}, async t => {
     const f = fixture(t);
     create(f);
-    const count = () => ok(f, ['status', '--default'], {}).records as number;
+    const count = () => ok(f, ['status', '--default'], {}).backup.records as number;
     const writes = await Promise.all([observing(f, note('a', 'first synthetic')), observing(f, note('b', 'second synthetic'))]);
     assert.deepEqual(writes.map(write => write.status), [0, 0], writes.map(write => write.stderr).join(''));
     assert.equal(count(), 2);
