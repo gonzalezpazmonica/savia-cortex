@@ -169,12 +169,12 @@ function historyStep(record_id: string, versions: History) {
     versions.map(({source_ref, entered_via, principal, ...version}) => version)};
 }
 
-type Input = {request: Dict; history: (id: string) => History; withheld: () => string[]};
+type Input = {request: Dict; history: (id: string) => History; withheld: () => string[]; warnings: () => object[]};
 
 // Answers a request that has a `start` or a `history` step, all its steps from one snapshot. The other steps are
 // those of `batch`, asked one by one inside this transaction.
 function withStart(context: ReadContext, data: Dict) {
-  const {request, history, withheld} = data as unknown as Input;
+  const {request, history, withheld, warnings} = data as unknown as Input;
   const steps = parseReadWithStart(request);
   const {db} = context;
   const take = meter();
@@ -188,7 +188,7 @@ function withStart(context: ReadContext, data: Dict) {
       prepare: (sql: string) => db.prepare(sql),
       exec: (sql: string) => { if (sql !== 'BEGIN' && sql !== 'COMMIT') db.exec(sql); },
     } as ReadContext['db']};
-    return {schema_version: 1, steps: steps.map((step, index) => atStep(index, () => {
+    const answers = steps.map((step, index) => atStep(index, () => {
       if (step.op === 'start') return take(index, startStep(inside, step, named, keptBack));
       if (step.op === 'history') return take(index, historyStep(step.record_id, history(step.record_id)));
       try {
@@ -198,7 +198,9 @@ function withStart(context: ReadContext, data: Dict) {
         if (error instanceof ReadError) throw new ReadError(error.code, {...error.context, step: index});
         throw error;
       }
-    }))};
+    }));
+    // The warnings are part of the reply, so of its limit; past it, the last step is named.
+    return {schema_version: 1, steps: answers, warnings: take(steps.length - 1, warnings())};
   } finally {
     db.exec('COMMIT');
   }
@@ -211,7 +213,6 @@ Object.assign(READS, {withStart});
 export function readRequest(store: Store, scope: Scope, request: unknown) {
   const reader = store.reader(scope) as ReturnType<Store['reader']> & {withStart: (input: Input) => object};
   if (!parseReadWithStart(request).some(step => step.op === 'start' || step.op === 'history')) return reader.batch(request);
-  const reply = reader.withStart({request: request as Dict, history: id => store.history(scope.namespace, id),
-    withheld: () => store.withheldVersions(scope.namespace)});
-  return {...reply, warnings: store.warnings};
+  return reader.withStart({request: request as Dict, history: id => store.history(scope.namespace, id),
+    withheld: () => store.withheldVersions(scope.namespace), warnings: () => store.warnings});
 }

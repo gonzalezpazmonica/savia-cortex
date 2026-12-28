@@ -107,7 +107,7 @@ A note is given whole, or with `"cut": true`, `text_bytes` (the bytes of the who
 | `rows` | 2000 | identifiers of `get` plus the `limit` of every other step |
 | `page_rows` | 500 | `limit` of one `list` |
 | `hits` | 50 | `limit` of one `search` or `find` |
-| `output_bytes` | 8388608 | the reply, newline included |
+| `output_bytes` | 8388608 | the reply, warnings and newline included |
 | `start_bytes` | 4194304 | `max_bytes` of one `start` |
 
 `start` and `history` do not count as `rows`: their bytes bound them.
@@ -118,7 +118,7 @@ The request itself is at most 8 MiB, as for every command. Past a limit the whol
 {"error": "LIMIT_EXCEEDED", "step": 1, "limit": "output_bytes", "max": 8388608}
 ```
 
-The reply is counted with a small margin, so one within a few hundred bytes of the limit may be refused. Ask for fewer rows, or without text. One note always fits.
+Past `output_bytes` because of the warnings, the step named is the last one. The reply is counted with a small margin, so one within a few hundred bytes of the limit may be refused. Ask for fewer rows, or without text. One note always fits.
 
 There is no limit on the number of records of a namespace: pages of `list` read all of them, also past the 4096 that `export` takes.
 
