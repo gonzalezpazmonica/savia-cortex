@@ -19,7 +19,7 @@ node --experimental-strip-types scripts/join_stores.ts summary \
   --from old/scope.json old/cortex.sqlite old/state
 ```
 
-It is in Spanish and writes nothing. It counts the notes that enter, those already there, and those that stay out because either database withdrew them. It names the notes that look alike and the questions for you. `--with-text` adds the texts you have to compare. `--json` gives the whole lists.
+It is in Spanish and writes nothing. It counts the notes that enter, those already there, and those that stay out because either database withdrew them. It names the notes that look alike, those that say what the destination has already replaced by something else, and the questions for you. `--with-text` adds the texts you have to compare. `--json` gives the whole lists.
 
 ## 2. Answer the questions
 
@@ -37,7 +37,7 @@ Each question has a name of 16 characters and two options. Write your answers in
 | A text that the source withdrew and saved again | `leave_out`, `enter` |
 | Current in the destination, replaced in the source | `keep`, `replace` |
 
-Run the summary again with the file. When nothing is left to choose, keep the fingerprint of its last line.
+Run the summary again with the file. Leave in it an answer that another answer made unnecessary: the summary says which. When nothing is left to choose, keep the fingerprint of its last line.
 
 ## 3. Join
 
@@ -51,11 +51,13 @@ node --experimental-strip-types scripts/join_stores.ts apply \
 
 It first copies the destination to `copies/before-join-<date>/` and checks the copy against the database. Then it writes everything in one transaction. If either database or an answer changed since the summary, it says `JOIN_CHANGED` and joins nothing: read the summary again.
 
-If it is cut, the destination is as before or complete. Run the same command again: it finishes, or says that there is nothing to join. If it says `JOIN_CHANGED`, ask for a new summary.
+If it is cut, the destination is as before or complete, with one exception: a note that you chose to withdraw, and what goes with it, may be hidden already. Run the same command again, with the same answers: it finishes, or says that there is nothing to join. If it says `JOIN_CHANGED`, something else changed: ask for a new summary.
 
 Run the summary once more at the end: it must say `No hay nada que juntar.` Then point each program at the joined database, with its state directory. Keep the old one, unused, until you are sure.
 
 ## Go back to the copy
+
+The [README](../../README.md) says not to put back an older copy of the database file. This is the one exception, and only with the copy that this command made and the steps below: the ledger and the key of now stay, so what was withdrawn stays withdrawn. In any other case, follow the README: `export` and `restore`.
 
 1. Stop every program that uses the destination.
 2. Put back **only** the database file:

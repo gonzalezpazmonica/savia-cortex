@@ -143,6 +143,11 @@ function view(summary: JoinPlan['summary'], texts?: Record<string, unknown>): st
     `Parecidas (entran como notas distintas): ${summary.similar.length}`,
     ...summary.similar.map(({record_id, like, like_withdrawn}) => `  ${quoted(record_id)}${like.length ? ` se parece a ${like.map(quoted).join(', ')}` : ''}` +
       (like_withdrawn ? ' — sin sus etiquetas, su texto es el de una retirada' : '')),
+    ...(summary.old_in_destination.length ? [`Entran con un texto que el destino ya sustituyó: ${summary.old_in_destination.length}`,
+      ...summary.old_in_destination.map(({record_id, replaced}) => `  ${quoted(record_id)} dice lo que decía ${replaced.map(quoted).join(', ')}`)] : []),
+    ...(summary.not_replaced.length ? [`No se sustituyen, porque su sustituta se iría con ellas: ${summary.not_replaced.length}`,
+      ...summary.not_replaced.map(id => `  ${quoted(id)}`)] : []),
+    ...(summary.answers_not_needed.length ? [`Respuestas que ya no hacen falta por otra respuesta tuya: ${summary.answers_not_needed.map(quoted).join(', ')}`] : []),
     ...(summary.finish_withdrawals.length ? [`Retiradas a medias que se terminan: ${summary.finish_withdrawals.length}`] : []),
     `Tienes que elegir: ${summary.needs_choice}. Diferencias que resuelve el destino o tú: ${summary.choices.length - summary.needs_choice}`,
     ...summary.choices.flatMap(choice => [
