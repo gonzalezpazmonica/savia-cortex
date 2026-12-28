@@ -15,7 +15,7 @@ You need the identifier of the note and its version, which is 1 for any note in 
 npm run cortex -- set-aside ~/cortex-demo/scope.json ~/cortex-demo/cortex.sqlite RECORD_ID --version 1
 ```
 
-The reply shows the whole note, says what would happen lists in `also_affected` the notes that derive from it and in `also_claims` the conclusions that rest on any of them. To do it, repeat the command adding `--yes`:
+The reply shows the whole note, says what would happen, lists in `also_affected` the notes that derive from it and in `also_claims` the conclusions that rest on any of them. To do it, repeat the command adding `--yes`:
 
 ```sh
 npm run cortex -- set-aside ~/cortex-demo/scope.json ~/cortex-demo/cortex.sqlite RECORD_ID --version 1 --yes
@@ -40,6 +40,8 @@ npm run cortex -- recover ~/cortex-demo/scope.json ~/cortex-demo/cortex.sqlite R
 ```
 
 The note is in use again as it was: same identifier, text, source, dates and history.
+
+If the same text was withdrawn since, in another note, the reply without `--yes` names that record in `withdrawn_before`, and with `--yes` alone nothing changes: it answers `WITHDRAWN_BEFORE`. To put it back in use anyway, add `--despite-withdrawal <record_id>` for each record named. See [when a withdrawn text comes back](local-claude-code.md#when-a-withdrawn-text-comes-back).
 
 ## If you save the same text again
 

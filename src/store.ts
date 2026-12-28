@@ -105,9 +105,9 @@ export function checkInput(scope: Scope, operation: string, input: unknown): voi
 
 // SC-017: what setting a note aside, or recovering it, would do or did. `already`: there was nothing to change.
 // `also_affected`: what derives from it and stops or goes back to being served; `also_claims`: the conclusions that rest on
-// any of them.
+// any of them; `withdrawn_before`: the withdrawals of a text that recovering it would put back in use.
 export type AsideReply = {action: 'set_aside' | 'recover'; record_id: string; already: boolean; also_affected: string[];
-  also_claims: string[]; record: Record<string, unknown>};
+  also_claims: string[]; record: Record<string, unknown>; withdrawn_before?: Array<{record_id: string; withdrawn_at: string | null}>};
 // By which door and when a union was set aside, kept while a transaction undoes it.
 type AsideAs = {via: string; at: string};
 
@@ -282,8 +282,12 @@ export class Store {
   // `inside`: also those whose whole text is within it, which is what a note that replaces others is asked (annex A6).
   withdrawnBefore(namespace: string, text: string, inside = false): Array<{record_id: string; withdrawn_at: string | null}> {
     this.ledger.marks = undefined;
+    return this.withdrawnWhen(namespace, (inside ? ledgers.within : ledgers.matching)(this.ledger, namespace, text));
+  }
+
+  private withdrawnWhen(namespace: string, ids: string[]) {
     const when = this.db.prepare('SELECT withdrawn_at FROM records WHERE namespace=? AND id=?');
-    return (inside ? ledgers.within : ledgers.matching)(this.ledger, namespace, text).map(id => {
+    return ids.map(id => {
       const at = when.get(namespace, id)?.withdrawn_at;
       return {record_id: id, withdrawn_at: typeof at === 'string' ? at : null};
     });
@@ -744,16 +748,36 @@ export class Store {
 
   // SC-017: sets a note aside, or recovers it, at the version the person saw. It is not a withdrawal: the note stays as
   // it is and the ledger is not written. Repeating it changes nothing. Without `apply` it only says what would happen.
+  // Recovering asks, as storing does, for a text withdrawn since in another note (SC-014 rule 4).
   setAside(scope: Scope, action: AsideReply['action'], input: unknown, apply: boolean, door: Door = 'terminal'): AsideReply {
     const data = object(input);
     const id = bounded(data.record_id, 128);
     const version = integer(data.expected_version, 1, Number.MAX_SAFE_INTEGER);
+    const despite = new Set(despiteFrom(data.despite_withdrawal));
     const namespace = scope.namespace;
     this.hiddenByLedger(namespace);
-    if (!apply) return this.aside(namespace, action, id, version);
+    const asked = (reply: AsideReply) => {
+      const held = action === 'recover' && !reply.already && !this.options.skipWithdrawalCheck ?
+        this.withdrawnAmong(namespace, [id, ...reply.also_affected]) : [];
+      const found = [...new Set(held.flatMap(([, gone]) => gone))];
+      return {held, found, reply: found.length === 0 ? reply : {...reply, withdrawn_before: this.withdrawnWhen(namespace, found)}};
+    };
+    if (!apply) {
+      this.ledger.marks = undefined;
+      return asked(this.aside(namespace, action, id, version)).reply;
+    }
     return this.transaction(() => this.maintaining(namespace, () => {
-      const reply = this.aside(namespace, action, id, version);
+      const {held, found, reply} = asked(this.aside(namespace, action, id, version));
       if (reply.already) return reply;
+      if (found.some(gone => !despite.has(gone))) throw new WithdrawnBefore(found, 'this text, or a part of it, was withdrawn before, ' +
+        'in another note. Nothing was written and the note is still set aside. To put it back in use anyway, repeat the command ' +
+        'adding --despite-withdrawal <record_id> for every record in record_ids');
+      for (const [name, gone] of held) {
+        ledgers.recordAnswer(this.db, namespace, name, 'recover', gone.map(other => [other, 'despite_withdrawal']));
+      }
+      if (action === 'recover' && this.options.skipWithdrawalCheck) {
+        ledgers.recordAnswer(this.db, namespace, id, 'recover', ledgers.skippedCheck(this.ledger, namespace));
+      }
       if (action === 'set_aside') {
         this.db.prepare('INSERT INTO set_aside VALUES(?,?,?,?,?)').run(namespace, id, id, door, new Date().toISOString());
       } else {
@@ -791,6 +815,26 @@ export class Store {
     const {hidden: _, ...record} = row;
     const also_claims = already ? [] : claims.restingOn(this.db, namespace, [id, ...also]);
     return {action, record_id: id, already, also_affected: also, also_claims, record};
+  }
+
+  // The withdrawn texts that each of these notes holds and that nobody has said yes to for it: a note that replaced
+  // others is asked for those inside it too (SC-008 annex A6).
+  private withdrawnAmong(namespace: string, names: string[]): Array<[string, string[]]> {
+    const hidden = this.hiddenByLedger(namespace);
+    return names.flatMap((name): Array<[string, string[]]> => {
+      const text = hidden.has(name) ? undefined : this.textHere(namespace, name);
+      if (text === undefined) return [];
+      const inside = history.replacedDirectly(this.db, namespace, name).length > 0;
+      const answered = this.answeredFor(namespace, name);
+      const gone = (inside ? ledgers.within : ledgers.matching)(this.ledger, namespace, text).filter(other => !answered.has(other));
+      return gone.length === 0 ? [] : [[name, gone]];
+    });
+  }
+
+  // The withdrawn records that the person has said yes to for this note; '' for a check skipped by name.
+  private answeredFor(namespace: string, id: string): Set<string> {
+    return new Set(this.db.prepare('SELECT withdrawn_id FROM withdrawal_overrides WHERE namespace=? AND record_id=?')
+      .all(namespace, id).map(row => String(row.withdrawn_id)));
   }
 
   // The text of a note set aside, for whoever decides about it; undefined for any other note.
@@ -1040,8 +1084,7 @@ export class Store {
   private mayComeBack(namespace: string, id: string, text: string, leavingTexts: string[], unions: ReadonlySet<string>): boolean {
     if (leavingTexts.some(gone => repeats(text, gone))) return false;
     if (claims.hasClaims(this.db) && claims.derivedFromWithdrawn(this.db, namespace).has(id)) return false;
-    const answered = new Set(this.db.prepare('SELECT withdrawn_id FROM withdrawal_overrides WHERE namespace=? AND record_id=?')
-      .all(namespace, id).map(row => String(row.withdrawn_id)));
+    const answered = this.answeredFor(namespace, id);
     if (answered.has('')) return true;
     try {
       return ledgers.matching(this.ledger, namespace, text).every(name => answered.has(name) || unions.has(name));

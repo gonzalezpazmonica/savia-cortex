@@ -7,19 +7,23 @@ import { Store } from './store.ts';
 export const SET_ASIDE_USAGE = `Usage: cortex set-aside <scope.json> <database> <record_id> --version <n> [--yes]
        cortex set-aside <scope.json> <database> --list [--skip <n>]
        cortex recover <scope.json> <database> <record_id> --version <n> [--yes]
+                      [--despite-withdrawal <record_id>]... [--skip-withdrawal-check]
 `;
 
 type Args = {action: 'set_aside' | 'recover'; scopePath: string; database: string; id?: string; version?: number;
-  yes: boolean; list: boolean; skip?: number};
+  yes: boolean; list: boolean; skip?: number; despite: string[]; skipCheck: boolean};
 
 function parse([verb, ...argv]: string[]): Args | undefined {
   const positional: string[] = [];
   const numbers: {'--version'?: number; '--skip'?: number} = {};
-  let yes = false, list = false;
+  const despite: string[] = [];
+  let yes = false, list = false, skipCheck = false;
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === '--yes' && !yes) yes = true;
     else if (arg === '--list' && !list) list = true;
+    else if (arg === '--despite-withdrawal' && verb === 'recover' && argv[i + 1]) despite.push(argv[++i]);
+    else if (arg === '--skip-withdrawal-check' && verb === 'recover' && !skipCheck) skipCheck = true;
     else if ((arg === '--version' || arg === '--skip') && numbers[arg] === undefined && /^\d{1,15}$/.test(argv[i + 1] ?? '')) {
       numbers[arg] = Number(argv[++i]);
     } else if (arg.startsWith('--')) return undefined;
@@ -30,11 +34,12 @@ function parse([verb, ...argv]: string[]): Args | undefined {
   const fits = list ? verb === 'set-aside' && positional.length === 2 && version === undefined && !yes :
     positional.length === 3 && version !== undefined && skip === undefined;
   if (!fits || positional.some(value => !value)) return undefined;
-  return {action: verb === 'recover' ? 'recover' : 'set_aside', scopePath, database, id, version, yes, list, skip};
+  return {action: verb === 'recover' ? 'recover' : 'set_aside', scopePath, database, id, version, yes, list, skip, despite, skipCheck};
 }
 
 // What the person is told before and after, besides the note itself.
-function detail(action: Args['action'], already: boolean, applied: boolean, affected: number, conclusions: number): string {
+function detail(action: Args['action'], already: boolean, applied: boolean, affected: number, conclusions: number,
+                withdrawn: string[]): string {
   const aside = action === 'set_aside';
   if (already) return aside ? 'The note is already set aside. Nothing was changed.' : 'The note is not set aside. Nothing was changed.';
   const others = affected === 0 ? '' : ` ${affected} note(s) that derive from it (also_affected) ` +
@@ -47,7 +52,10 @@ function detail(action: Args['action'], already: boolean, applied: boolean, affe
     (applied ? 'The note is set aside: it is not used, it is kept and it can be recovered.' :
       'The note would stop being used: searches and lists would not give it. It is kept and can be recovered.') :
     (applied ? 'The note is in use again, as it was.' : 'The note would be in use again, as it was.');
-  return what + others + claimed + (applied ? '' : ' Nothing was changed. To do it, repeat the command adding --yes.');
+  const before = withdrawn.length === 0 ? '' : ' Its text, or a part of it, was withdrawn before, in another note (withdrawn_before).' +
+    (applied ? ' Your answer is recorded.' : '');
+  const answer = withdrawn.map(id => `--despite-withdrawal ${id} `).join('');
+  return what + others + claimed + before + (applied ? '' : ` Nothing was changed. To do it, repeat the command adding ${answer}--yes.`);
 }
 
 // Characters that could reorder or hide what a terminal shows are escaped; the value parses the same.
@@ -66,13 +74,15 @@ export function setAsideCommand(argv: string[]) {
   const {scope} = identity;
   // A mistyped path must not create a database.
   if (!existsSync(args.database)) throw new CortexError('UNAVAILABLE', 'there is no database at that path');
-  const store = new Store(args.database, args.list || !args.yes);
+  const store = new Store(args.database, args.list || !args.yes, undefined, undefined, {skipWithdrawalCheck: args.skipCheck});
   try {
     let reply;
     if (args.list) reply = store.reader(scope).set_aside(args.skip === undefined ? {} : {skip: args.skip});
     else {
-      const done = store.setAside(scope, args.action, {record_id: args.id, expected_version: args.version}, args.yes);
-      reply = {applied: args.yes, ...done, detail: detail(args.action, done.already, args.yes, done.also_affected.length, done.also_claims.length)};
+      const done = store.setAside(scope, args.action, {record_id: args.id, expected_version: args.version,
+        ...(args.despite.length > 0 ? {despite_withdrawal: args.despite} : {})}, args.yes);
+      reply = {applied: args.yes, ...done, detail: detail(args.action, done.already, args.yes, done.also_affected.length, done.also_claims.length,
+        (done.withdrawn_before ?? []).map(entry => entry.record_id))};
     }
     process.stdout.write(safeJson(reply) + '\n');
   } finally {

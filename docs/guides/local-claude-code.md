@@ -354,6 +354,7 @@ Nothing was written. To store it anyway, name every record in `record_ids`:
 | `observe`, `batch` | Add `"despite_withdrawal":["5b0c…"]` to the input, or to the item of the batch |
 | `proposals accept` | `--despite-withdrawal 5b0c…` (`proposals show` prints the line to copy) |
 | `restore` | `--keep <record_id>` for each record the refusal names |
+| `recover` | `--despite-withdrawal 5b0c…` (the reply without `--yes` prints it) |
 
 Your answer is recorded in the database. A reworded text is not recognised, and neither is a withdrawal made with an earlier version. An assistant using the MCP tools is told nothing about it.
 
