@@ -2,6 +2,7 @@
 // Shapes and input limits are checked before the database is opened; the items are then applied with
 // the same steps, payload hashes and receipts as `observe` and `revoke` (src/store.ts).
 import { CortexError, WithdrawnBefore } from './errors.ts';
+import { OBSERVE_KEYS } from './schema.ts';
 import { object, observeFields, revokeFields, type Store } from './store.ts';
 
 export const MAX_BATCH_ITEMS = 500;
@@ -12,7 +13,6 @@ type List = 'observe' | 'retire';
 type Scope = Parameters<Store['inBatch']>[0];
 export type Batch = {observe: ReturnType<typeof observeFields>[]; retire: ReturnType<typeof revokeFields>[]};
 
-const OBSERVE_KEYS = ['source_ref', 'observed_at', 'text', 'idempotency_key', 'despite_withdrawal'];
 const RETIRE_KEYS = ['record_id', 'expected_version', 'reason', 'idempotency_key'];
 
 // What a failure adds to its code: the position of an item or the name of a limit. No caller data.

@@ -48,12 +48,18 @@ function carryKey(fromDir: string, toDir: string) {
   copyFileSync(join(fromDir, 'state', 'withdrawal.key'), join(toDir, 'state', 'withdrawal.key'));
 }
 
-// Recomputes every hash of a hand-built v2 bundle, so that only the intended defect is left.
+// Recomputes every hash of a hand-built bundle with a manifest, so that only the intended defect is left.
 function reseal(bundle: any) {
-  const {namespace, records, withdrawals, watermark} = bundle;
-  const body = {schema_version: 2, namespace, records, record_hashes: records.map(sha),
+  const {schema_version, namespace, records, withdrawals, watermark} = bundle;
+  const body = {schema_version, namespace, records, record_hashes: records.map(sha),
     withdrawals, withdrawal_hashes: withdrawals.map(sha), watermark};
   return {...body, sha256: sha(body)};
+}
+
+// The shape every bundle had before that annex, and SC-006 A4: version 1, whose notes do not say their fields.
+function firstVersion(bundle: any) {
+  const records = bundle.records.map(({kind, project, entered_via, principal, ...record}: any) => record);
+  return {schema_version: 1, namespace: bundle.namespace, records, record_hashes: records.map(sha)};
 }
 
 // One withdrawn and one kept source, and the bundle exported after the withdrawal.
@@ -73,9 +79,9 @@ function refused(to: ReturnType<typeof instance>, bundle: unknown, mark: string,
   assert.deepEqual(to.ok('export', {}).records, [], 'a refused restore leaves the target empty');
 }
 
-test('A5-1: an export after a withdrawal is v2, names the source and its revision, and carries no text', () => {
+test('A5-1: an export after a withdrawal is v3 (SC-006 A4), names the source and its revision, and carries no text', () => {
   const {gone, bundle, mark} = withdrawnScene();
-  assert.equal(bundle.schema_version, 2);
+  assert.equal(bundle.schema_version, 3);
   assert.deepEqual(bundle.withdrawals, [{record_id: gone, version: 2}]);
   assert.deepEqual(bundle.withdrawal_hashes, bundle.withdrawals.map(sha));
   assert.equal(bundle.watermark, mark);
@@ -95,7 +101,8 @@ test('A5-2: a tampered or dropped manifest makes the bundle invalid', () => {
     without,
     {...without, schema_version: 1},
     {...bundle, schema_version: 1},
-    {...bundle, schema_version: 3},
+    {...bundle, schema_version: 2},
+    {...bundle, schema_version: 4},
   ];
   for (const damaged of cases) {
     const to = instance();
@@ -122,9 +129,7 @@ test('A5-4: a v1 bundle restores with a current ledger and watermark, with what 
   const from = instance();
   const gone = from.observe('a', 'oldgone text');
   const kept = from.observe('b', 'plain kept text');
-  // The shape every bundle had before this annex.
-  const {records, record_hashes, namespace} = from.ok('export', {});
-  const v1 = {schema_version: 1, namespace, records, record_hashes};
+  const v1 = firstVersion(from.ok('export', {}));
   from.revoke('r', gone);
   const to = instance();
   copyFileSync(from.ledger, to.ledger);
@@ -161,7 +166,7 @@ test('A5-6: restore into the instance that exported it is TARGET_NOT_EMPTY and i
   assert.deepEqual(from.ok('search', {query: 'secretgone', limit: 5}).hits, []);
 });
 
-test('A5-18: a watermark in a v2 bundle that the ledger does not reach stops restore', () => {
+test('A5-18: a watermark in a bundle that the ledger does not reach stops restore', () => {
   const {from, gone, bundle, mark} = withdrawnScene();
   const to = instance();
   copyFileSync(from.ledger, to.ledger);
@@ -272,9 +277,9 @@ test('r1-P2-2: the error says how to remove the line, and doing so lets revoke a
     const good = readFileSync(from.ledger, 'utf8').replace('{"namespace":', '');
     const bad = readFileSync(from.ledger, 'utf8');
     writeFileSync(from.ledger, good);
-    const {records, record_hashes, namespace} = from.ok('export', {});
+    const exported = from.ok('export', {});
     writeFileSync(from.ledger, bad);
-    return {schema_version: 1, namespace, records, record_hashes};
+    return firstVersion(exported);
   })();
   const done = revoke();
   unreadable(done);

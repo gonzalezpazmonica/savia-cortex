@@ -43,9 +43,12 @@ const observation = (rec: string, text: string) => ({...provenance(rec), text, i
 const sha = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const code = (error: unknown) => (error as {code?: string}).code ?? String(error);
 
-// A v1 bundle is what an export was before annex A5: no manifest and no watermark.
+// A v1 bundle is what an export was before annex A5: no manifest and no watermark, and its records did not say
+// their kind, project, door or identity (SC-006 annex A4).
 function asV1(bundle: Dict): Dict {
-  const {schema_version: _, namespace, records, record_hashes} = bundle;
+  const {namespace} = bundle;
+  const records = (bundle.records as Dict[]).map(({kind, project, entered_via, principal, ...record}) => record);
+  const record_hashes = records.map(sha);
   const sealed = {schema_version: 1, namespace, records, record_hashes};
   return {...sealed, sha256: sha(sealed)};
 }

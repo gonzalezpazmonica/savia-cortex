@@ -3,6 +3,7 @@ import { closeSync, constants, existsSync, fchmodSync, fstatSync, lstatSync, ope
 import { basename, dirname, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { CortexError } from './errors.ts';
+import { type Door, labelsFrom } from './schema.ts';
 import { bounded, integer, object, scopeFrom, Store, timestamp } from './store.ts';
 
 // SC-008 decision 1 (option A): proposals live in a database of their own, so the process that
@@ -176,9 +177,9 @@ function provenance(value: unknown) {
 export function checkProposal(tool: unknown, input: unknown): {payload: Record<string, unknown>; key: string} {
   const data = object(input);
   if (tool === 'observe') {
-    only(data, ['text', 'provenance', 'idempotency_key', 'expected_version']);
+    only(data, ['text', 'kind', 'project', 'provenance', 'idempotency_key', 'expected_version']);
     const payload = {operation: 'observe', text: bounded(data.text, 65536), provenance: provenance(data.provenance),
-      expected_version: integer(data.expected_version, 0, 0)};
+      expected_version: integer(data.expected_version, 0, 0), ...labelsFrom(data)};
     return {payload, key: bounded(data.idempotency_key, 256)};
   }
   if (tool === 'revoke') {
@@ -188,12 +189,16 @@ export function checkProposal(tool: unknown, input: unknown): {payload: Record<s
       reason: bounded(data.reason, 1024), provenance: provenance(data.provenance)};
     return {payload, key: bounded(data.idempotency_key, 256)};
   }
-  // SC-008 annex A3: the note, the version the person saw, its new text and why.
+  // SC-008 annex A3: the note, the version the person saw, its new text and why. SC-006 annex A4: the new note keeps the
+  // kind and the project of the old one; a value gives it another and null takes it away.
   if (tool === 'correct') {
-    only(data, ['record_id', 'expected_version', 'text', 'reason', 'provenance', 'idempotency_key']);
+    only(data, ['record_id', 'expected_version', 'text', 'kind', 'project', 'reason', 'provenance', 'idempotency_key']);
+    const without = (['kind', 'project'] as const).filter(name => data[name] === null);
     const payload = {operation: 'correct', record_id: bounded(data.record_id, 128),
       expected_version: integer(data.expected_version, 1, Number.MAX_SAFE_INTEGER), text: bounded(data.text, 65536),
-      change_reason: bounded(data.reason, 1024), provenance: provenance(data.provenance)};
+      change_reason: bounded(data.reason, 1024), provenance: provenance(data.provenance),
+      ...labelsFrom({...data, ...Object.fromEntries(without.map(name => [name, undefined]))}),
+      ...Object.fromEntries(without.map(name => [name, null]))};
     return {payload, key: bounded(data.idempotency_key, 256)};
   }
   throw new CortexError('INVALID_INPUT');
@@ -583,7 +588,10 @@ export class ProposalStore {
   // included, so nothing else can end the proposal in between (G15). The change is applied with the
   // principal and namespace of the proposal (G5), which `owner` must equal (G4).
   accept(id: string, hash: string, owner: Scope,
-         options: {main: Store; identityExpired: () => boolean; despite?: string[]; keepBoth?: boolean}): AcceptOutcome {
+         options: {main: Store; identityExpired: () => boolean; despite?: string[]; keepBoth?: boolean;
+           // SC-006 annex A4: where the person was asked. Kept with the note as `unknown` when the caller does not say.
+           door?: Exclude<Door, 'direct' | 'unknown'>}): AcceptOutcome {
+    if (options.door !== undefined && !['form', 'terminal'].includes(options.door)) throw new CortexError('INVALID_INPUT');
     const wanted = bounded(id, 128);
     const seen = bounded(hash, 128);
     const scope = scopeFrom(owner);
@@ -623,7 +631,7 @@ export class ProposalStore {
           const late = this.clockBehind(before);
           if (late) throw late;
           if (String(before.expires_at) <= this.iso()) throw new CortexError('PROPOSAL_EXPIRED');
-        }, options.despite, options.keepBoth);
+        }, options.despite, options.keepBoth, options.door);
       } catch (error) {
         if (!(error instanceof CortexError)) throw error;
         if (error.code === 'PROPOSAL_EXPIRED') this.expire();

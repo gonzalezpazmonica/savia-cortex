@@ -475,9 +475,13 @@ test('revoked content: it does not come back through search, get, export or a re
 test('forgery: a caller cannot choose namespace, id or version', t => {
   const w = workspace(t);
   assert.notEqual(cli(w, 'observe', {...observation('a', 'x'), namespace: 'other'}).status, 0);
-  const made = ok(w, 'observe', {...observation('b', 'y'), record_id: 'chosen', version: 7, principal: 'root'});
-  assert.notEqual(made.record_id, 'chosen');
-  assert.equal(made.version, 1);
+  // SC-006 A4: a field that observe does not know is refused; it was left out in silence before.
+  for (const forged of [{record_id: 'chosen'}, {id: 'chosen'}, {version: 7}, {principal: 'root'}, {entered_via: 'form'}]) {
+    const refused = cli(w, 'observe', {...observation('b', 'y'), ...forged});
+    assert.deepEqual([refused.status, JSON.parse(refused.stderr).error], [1, 'INVALID_INPUT']);
+  }
+  assert.equal(found(w, 'y'), 0);
+  assert.equal(ok(w, 'observe', observation('b', 'y')).version, 1);
 });
 
 test('retries: a repeated write is one record, and the same key with other content is refused', t => {

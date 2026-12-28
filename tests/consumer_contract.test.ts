@@ -53,7 +53,8 @@ const get = (c: Consumer, id: string) => read(c, [['get', {record_id: id}]])[0];
 const fields = (value: object) => Object.keys(value).sort();
 
 const HIT = ['observed_at', 'record_id', 'source_ref', 'version'];
-const RECORD = ['id', 'observed_at', 'recorded_at', 'source_ref', 'text', 'version', 'withdrawn_at'];
+const RECORD = ['entered_via', 'id', 'kind', 'observed_at', 'principal', 'project', 'recorded_at', 'source_ref', 'text',
+  'version', 'withdrawn_at'];
 const GOT = ['observed_at', 'record_id', 'recorded_at', 'source_ref', 'text', 'version', 'withdrawn_at'];
 const BUNDLE = ['namespace', 'record_hashes', 'records', 'schema_version', 'sha256', 'watermark',
   'withdrawal_hashes', 'withdrawals'];
@@ -179,15 +180,28 @@ promise('P06', 'observe: its input, and a record that reads back exactly as sent
   const short = reply(c.cli('observe',
     {...sent, idempotency_key: 'fixture-short', observed_at: '2026-12-25T12:00:00Z'}));
   assert.equal(get(c, short.record_id).observed_at, sent.observed_at);
+  const labelled = {...sent, idempotency_key: 'fixture-labels', text: 'alpha labelled', kind: 'decision', project: 'harbour'};
+  const {record_id} = reply(c.cli('observe', labelled));
+  const kept = exported(c).bundle.records.find((record: {id: string}) => record.id === record_id);
+  assert.deepEqual([kept.kind, kept.project], ['decision', 'harbour']);
+  // They filter `search` and `find` (P15, P18).
+  const three = {query: 'alpha', limit: 10};
+  assert.equal(hits(reply(c.cli('search', three))).length, 3);
+  for (const command of ['search', 'find']) {
+    assert.deepEqual(hits(reply(c.cli(command, {...three, project: 'harbour'}))), [record_id]);
+    assert.deepEqual(hits(reply(c.cli(command, {...three, project: 'other'}))), []);
+  }
+  assert.equal(refusal(c.cli('observe', {...sent, idempotency_key: 'fixture-other', colour: 'red'})), 'INVALID_INPUT');
+  assert.equal(refusal(c.cli('observe', {...labelled, idempotency_key: 'fixture-long', kind: 'k'.repeat(129)})), 'INVALID_INPUT');
 });
 
-promise('P07', 'export: schema_version 2, records, watermark and a sha256 over the rest as written', t => {
+promise('P07', 'export: schema_version 3, records, watermark and a sha256 over the rest as written', t => {
   const c = consumer(t);
   const [live, gone] = save(c, note('live', 'alpha «ñ» 🙂'), note('gone', 'alpha gone'));
   retire(c, gone);
   const {bundle} = exported(c);
   assert.deepEqual(fields(bundle), BUNDLE);
-  assert.equal(bundle.schema_version, 2);
+  assert.equal(bundle.schema_version, 3);
   assert.match(bundle.watermark, WATERMARK);
   const {sha256, ...rest} = bundle;
   assert.equal(sha256, createHash('sha256').update(JSON.stringify(rest)).digest('hex'));
@@ -199,6 +213,7 @@ promise('P07', 'export: schema_version 2, records, watermark and a sha256 over t
   }
   assert.deepEqual([byId.get(live).version, byId.get(live).text], [1, 'alpha «ñ» 🙂']);
   assert.deepEqual([byId.get(gone).version, byId.get(gone).text], [2, null]);
+  assert.deepEqual([byId.get(live).kind, byId.get(live).project, byId.get(live).entered_via], [null, null, 'direct']);
 });
 
 promise('P08', 'export over the backup limit fails with LIMIT_EXCEEDED', t => {

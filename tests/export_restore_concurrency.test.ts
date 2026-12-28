@@ -100,8 +100,8 @@ function failed(run: Run, code: string) {
 function rows(database: string): Row[] {
   const db = new DatabaseSync(database, {readOnly: true});
   try {
-    return db.prepare(`SELECT namespace,id,version,source_ref,observed_at,recorded_at,text,withdrawn_at
-      FROM records ORDER BY namespace, id`).all().map(row => ({...row}));
+    return db.prepare(`SELECT namespace,id,version,source_ref,observed_at,recorded_at,text,withdrawn_at,
+      kind,project,entered_via,principal FROM records ORDER BY namespace, id`).all().map(row => ({...row}));
   } finally {
     db.close();
   }
@@ -198,6 +198,7 @@ test('restore racing observe on an empty store: either order, never a partial bu
         id: receipt.record_id, version: 1, source_ref: observation.source_ref,
         observed_at: '2026-11-28T13:00:00.000Z', recorded_at: null,
         text: observation.text, withdrawn_at: null,
+        kind: null, project: null, entered_via: 'direct', principal: one.principal,
       });
       const rest = stored.filter(row => row.id !== receipt.record_id);
       if (restore.status === 0) {
@@ -232,7 +233,7 @@ test('export racing revokes yields self-consistent bundles and touches no other 
     // Namespace two holds rows with the same ids, so a write or read that
     // loses its namespace filter shows up here.
     const raw = new DatabaseSync(database);
-    raw.prepare(`INSERT INTO records SELECT 'two', id, version, source_ref, observed_at, recorded_at,
+    raw.prepare(`INSERT INTO records(namespace,id,version,source_ref,observed_at,recorded_at,text,withdrawn_at) SELECT 'two', id, version, source_ref, observed_at, recorded_at,
       'other namespace text', withdrawn_at FROM records WHERE namespace='one'`).run();
     raw.close();
     const other = () => rows(database).filter(row => row.namespace !== 'one');

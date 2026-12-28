@@ -9,6 +9,7 @@ import { isExpired, loadIdentity } from './identity.ts';
 import { ProposalStore, type ProposalView } from './proposal_store.ts';
 import { describe, describeHistory, describeList, describeOutcome, describeRejection, describeVersions, explain, shellQuote,
   type Same } from './proposal_view.ts';
+import { correctedLabels, NO_FIELDS } from './schema.ts';
 import { Store } from './store.ts';
 
 export const PROPOSALS_USAGE = `Usage: cortex proposals list <scope.json> <database> <proposal-store> [--all] [--json]
@@ -95,7 +96,7 @@ function run(args: Args): number {
       // What a revocation would take away, read from the database as it is now.
       const target = (id: unknown) => {
         try {
-          const record = main.execute(scope, 'get', {record_id: id}) as {version: number; text: string | null; source_ref: string};
+          const record = main.note(scope, String(id));
           // Hidden by the ledger alone (SC-014 rule 8): still live here, so accepting would erase it.
           return {...record, ...(byLedger.has(String(id)) ? {version: 1} : {}), dependents: main.dependents(scope.namespace, String(id)),
             replaced: main.isHistory(scope.namespace, String(id)), keepsText: main.keepsText(scope.namespace, String(id)),
@@ -116,10 +117,13 @@ function run(args: Args): number {
         const same: Same = {identical: [], similar: []};
         if (typeof text === 'string') {
           const except = view.operation === 'correct' ? String(view.payload!.record_id) : undefined;
-          const found = main.sameText(view.namespace, text, except);
+          const labels = correctedLabels(view.payload!, except === undefined ? NO_FIELDS : target(except) ?? NO_FIELDS);
+          const found = main.sameText(view.namespace, text, except, labels);
           same.identical = found.identical;
-          same.similar = found.similar.map(record_id => ({record_id,
-            text: String((main.execute(scope, 'get', {record_id}) as {text: string}).text)}));
+          same.similar = found.similar.map(record_id => {
+            const {text, kind, project} = main.note(scope, record_id);
+            return {record_id, text: String(text), kind, project};
+          });
         }
         // A text that is already kept is not stored again, so there is nothing to ask about it.
         if (typeof text === 'string' && same.identical.length === 0) {
@@ -188,7 +192,8 @@ function run(args: Args): number {
         return 0;
       }
       const outcome = proposals.accept(args.id, args.hash, scope,
-        {main, identityExpired: () => isExpired(identity), despite: args.despite, keepBoth: args.keepBoth});
+        {main, identityExpired: () => isExpired(identity), despite: args.despite, keepBoth: args.keepBoth,
+          door: 'terminal'});
       let watermark: string | undefined;
       let watermarkProblem: string | undefined;
       // A correction names the replaced note in the ledger too, so the code changes with it.

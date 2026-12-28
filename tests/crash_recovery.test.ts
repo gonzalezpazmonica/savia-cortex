@@ -133,7 +133,7 @@ function seed(database: string) {
     store.execute(other, 'revoke', {record_id, expected_version: 1, reason: 'fixture', idempotency_key: 'seed-rev'});
     const db = new DatabaseSync(database);
     try {
-      db.prepare(`INSERT INTO records SELECT 'other',id,version,'fixture:twin',observed_at,recorded_at,
+      db.prepare(`INSERT INTO records(namespace,id,version,source_ref,observed_at,recorded_at,text,withdrawn_at) SELECT 'other',id,version,'fixture:twin',observed_at,recorded_at,
         'crash fixture twin',withdrawn_at FROM records WHERE namespace='main' AND id=?`).run(target.record_id);
     } finally {
       db.close();

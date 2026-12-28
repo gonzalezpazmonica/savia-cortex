@@ -2,7 +2,7 @@
 // reply. It reads nothing: the steps are answered in src/reads.ts.
 // Contract: docs/contracts/read-v1.md.
 import { CortexError } from './errors.ts';
-import { bounded, type Dict, integer, object, sha } from './schema.ts';
+import { bounded, type Dict, integer, type LabelFilter, labelsFrom, object, sha } from './schema.ts';
 
 export const MAX_READ_STEPS = 32;
 // Identifiers asked by all the `get` steps of a request.
@@ -28,14 +28,14 @@ const over = (step: number, limit: Limit, max: number) => new ReadError('LIMIT_E
 
 export type ReadStep =
   {op: 'get'; record_ids: string[]} |
-  {op: 'search' | 'find'; query: string; limit: number; text: boolean} |
-  {op: 'list'; limit: number; text: boolean; source_ref?: string; cursor?: string};
+  {op: 'search' | 'find'; query: string; limit: number; text: boolean} & LabelFilter |
+  {op: 'list'; limit: number; text: boolean; source_ref?: string; cursor?: string} & LabelFilter;
 
 const KEYS = {
   get: ['op', 'record_ids'],
-  search: ['op', 'query', 'limit', 'text'],
-  find: ['op', 'query', 'limit', 'text'],
-  list: ['op', 'limit', 'text', 'source_ref', 'cursor'],
+  search: ['op', 'query', 'limit', 'text', 'kind', 'project'],
+  find: ['op', 'query', 'limit', 'text', 'kind', 'project'],
+  list: ['op', 'limit', 'text', 'source_ref', 'kind', 'project', 'cursor'],
 };
 
 function closed(value: unknown, keys: string[]): Dict {
@@ -70,8 +70,8 @@ function parseStep(value: unknown, index: number): ReadStep {
   if (limit > max) throw over(index, name, max);
   const text = data.text === undefined ? false : data.text;
   if (typeof text !== 'boolean') throw new CortexError('INVALID_INPUT');
-  if (op !== 'list') return {op, query: bounded(data.query, 1024), limit, text};
-  return {op, limit, text,
+  if (op !== 'list') return {op, query: bounded(data.query, 1024), limit, text, ...labelsFrom(data)};
+  return {op, limit, text, ...labelsFrom(data),
     ...(data.source_ref !== undefined && {source_ref: bounded(data.source_ref, 1024)}),
     ...(data.cursor !== undefined && {cursor: bounded(data.cursor, 1024)})};
 }
@@ -110,9 +110,10 @@ export function meter() {
 // database it was. Notes are never deleted from the table and a new one takes a later position, so what
 // follows a position is what was not listed yet.
 export type Anchor = {position: number; id: string};
-type Listing = {namespace: string; source_ref?: string; mark: string};
+type Listing = {namespace: string; source_ref?: string; mark: string} & LabelFilter;
 
-const filterOf = ({namespace, source_ref}: Listing) => sha([namespace, source_ref ?? null]).slice(0, 16);
+const filterOf = ({namespace, source_ref, kind, project}: Listing) =>
+  sha([namespace, source_ref ?? null, kind ?? null, project ?? null]).slice(0, 16);
 
 export function writeCursor(listing: Listing, {position, id}: Anchor): string {
   return Buffer.from(JSON.stringify([1, position, id, filterOf(listing), listing.mark])).toString('base64url');

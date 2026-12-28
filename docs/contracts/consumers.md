@@ -11,23 +11,23 @@ Two programs use Cortex today: **a consumer by command line** and **a consumer t
 ### Command line
 
 - **P01** `node --experimental-strip-types --disable-warning=ExperimentalWarning src/cli.ts <command> <scope.json> <database>` reads JSON on stdin and answers one JSON line on stdout. Without the second option Node may add lines of its own to stderr, which are not JSON. It needs no more environment than `HOME`, `PATH`, `LANG` and the `CORTEX_` variables; `CORTEX_STATE_DIR` chooses the folder of the key and of the copy of the ledger. The scope is `{principal, namespace}`, with an optional `expires_at`: once it has passed, every command of this page fails with `IDENTITY_EXPIRED`.
-- **P02** `batch` takes `{schema_version: 1, observe: [{source_ref, observed_at, text, idempotency_key}], retire: [{record_id, expected_version, reason, idempotency_key}]}` and answers `observe` and `retire` rows in the order asked (`record_id`, `version`, `receipt`, `replayed`, `state`: `active` or `withdrawn`), plus `watermark` when it retires.
+- **P02** `batch` takes `{schema_version: 1, observe: [{source_ref, observed_at, text, idempotency_key, kind?, project?}], retire: [{record_id, expected_version, reason, idempotency_key}]}` and answers `observe` and `retire` rows in the order asked (`record_id`, `version`, `receipt`, `replayed`, `state`: `active` or `withdrawn`), plus `watermark` when it retires.
 - **P03** The same `batch` again gives the same receipts, with `replayed: true`, and saves nothing more.
 - **P04** `batch` is all or nothing. `INVALID_INPUT`, `WITHDRAWN_BEFORE`, `NOT_FOUND`, `STALE_VERSION`, `CONFLICT` and `ALREADY_REVOKED` mean that nothing was applied.
 - **P05** `batch` takes at least ten notes and one retirement, a text of 65536 bytes, and 1024 bytes of `source_ref` and of `reason`.
-- **P06** `observe` takes `{source_ref, observed_at, text, idempotency_key}` and answers `record_id`. Text and source read back as sent; `observed_at` in UTC with milliseconds.
-- **P07** `export` answers `schema_version: 2`, `records` (`id`, `version`, `source_ref`, `observed_at`, `recorded_at`, `text`, `withdrawn_at`), `watermark`, `sha256` and the fields it seals. `sha256` is that of the compact JSON of the other fields, in the order given.
+- **P06** `observe` takes `{source_ref, observed_at, text, idempotency_key, kind?, project?}` and answers `record_id`. `kind` and `project` are optional labels of the consumer, up to 128 bytes each, which Cortex keeps as sent. Any other field is refused with `INVALID_INPUT`, except `namespace`, which must be that of the scope. Text and source read back as sent; `observed_at` in UTC with milliseconds.
+- **P07** `export` answers `schema_version: 3`, `records` (`id`, `version`, `source_ref`, `observed_at`, `recorded_at`, `text`, `withdrawn_at`, `kind`, `project`, `entered_via`, `principal`), `watermark`, `sha256` and the fields it seals. `sha256` is that of the compact JSON of the other fields, in the order given.
 - **P08** `export` over the backup limit fails with `LIMIT_EXCEEDED`.
-- **P09** `restore` takes that bundle on stdin and `CORTEX_WITHDRAWAL_WATERMARK`, into a target with its ledger and no database. What was withdrawn after the export does not come back.
+- **P09** `restore` takes that bundle, or one of version 1 or 2, on stdin and `CORTEX_WITHDRAWAL_WATERMARK`, into a target with its ledger and no database. What was withdrawn after the export does not come back.
 - **P10** `restore` into a database that holds data fails with `TARGET_NOT_EMPTY` and leaves it as it was.
 - **P11** `restore` without a watermark fails and writes no record.
 - **P12** `status` takes `{}` and answers `{backup: {state}}`: `ok`, `near_limit` or `over_limit`.
 - **P13** `status` does not create a database that is not there: it fails.
 - **P14** `search` on a database that is not there creates it.
-- **P15** `search` takes `{query, limit}` and answers `{hits, truncated}`, each hit a reference.
+- **P15** `search` takes `{query, limit, kind?, project?}`, gives only notes with that exact `kind` and `project` when asked, and answers `{hits, truncated}`, each hit a reference.
 - **P16** `search` gives the latest saved first.
 - **P17** `search` matches the query as one contiguous string, brackets included.
-- **P18** `find` takes `{query, limit}`, with at least fourteen words, and answers `hits` (a reference plus `matched_terms`) and `truncated`.
+- **P18** `find` takes `{query, limit, kind?, project?}`, with at least fourteen words, filters as `search` does, and answers `hits` (a reference plus `matched_terms`) and `truncated`.
 - **P19** A withdrawn record is in no `search` or `find`. `get` still answers it: `version: 2`, `text: null`, `withdrawn_at`.
 - **P20** A warning is one JSON line `{warning, ...}` on stderr. Beside a reply that worked, the reply is on stdout and the exit code is 0; a refused command may carry warnings too (P21).
 - **P21** A failure is exactly one JSON line `{error: CODE, ...}` on stderr, after any warning lines, with exit 1 and nothing on stdout. Read stderr line by line, not as one value. An unknown command or a missing argument exits 2. One exception: `restore` with `CORTEX_PROPOSALS_DB` set may write its reply on stdout and still fail, with its error line and exit 1, when it cannot end the pending proposals: the records are restored.

@@ -134,8 +134,13 @@ test('a live MCP server sees CLI observe and revoke without a restart', {timeout
   // left in place (the CLI also clears the text, which would hide it anyway).
   const direct = new DatabaseSync(database);
   try {
-    direct.prepare(`INSERT INTO records VALUES('one','withdrawn-with-text',2,'fixture:direct',
-      '2026-11-28T12:00:00.000Z','2026-11-28T12:00:00.000Z','harbour kept text','2026-11-28T13:00:00.000Z')`).run();
+    const put = () => direct.exec(`INSERT INTO records(namespace,id,version,source_ref,observed_at,recorded_at,text,withdrawn_at)
+      VALUES('one','withdrawn-with-text',2,'fixture:direct',
+      '2026-11-28T12:00:00.000Z','2026-11-28T12:00:00.000Z','harbour kept text','2026-11-28T13:00:00.000Z')`);
+    // The database itself refuses that row now (SC-006 A4); the reader has to hide it in one that does not.
+    assert.throws(put, /impossible state/);
+    direct.exec('DROP TRIGGER guard_records_insert');
+    put();
   } finally {
     direct.close();
   }
@@ -173,7 +178,7 @@ const HOLDER = `
 import { DatabaseSync } from 'node:sqlite';
 const db = new DatabaseSync(process.env.CORTEX_DB);
 db.exec('BEGIN IMMEDIATE');
-const insert = db.prepare("INSERT INTO records VALUES('one',?,1,'fixture:pending','2026-11-28T12:00:00.000Z','2026-11-28T12:00:00.000Z',?,NULL)");
+const insert = db.prepare("INSERT INTO records(namespace,id,version,source_ref,observed_at,recorded_at,text,withdrawn_at) VALUES('one',?,1,'fixture:pending','2026-11-28T12:00:00.000Z','2026-11-28T12:00:00.000Z',?,NULL)");
 insert.run('pending-0', 'uncommitted beacon');
 if (process.env.CORTEX_SPILL) {
   db.exec('PRAGMA cache_size=10');
