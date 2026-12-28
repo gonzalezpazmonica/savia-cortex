@@ -619,3 +619,5 @@ function withdrawnUnder(t: TestContext, key: (own: string, other: string) => str
 test('a retirement keyed import-limpieza-1 is the person\'s', t => withdrawnUnder(t, () => 'import-limpieza-1'));
 
 test('a retirement keyed importante-1 is the person\'s', t => withdrawnUnder(t, () => 'importante-1'));
+
+test('a retirement keyed import:x is the person\'s', t => withdrawnUnder(t, () => 'import:x'));
