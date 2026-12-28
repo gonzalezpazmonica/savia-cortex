@@ -134,6 +134,23 @@ test('C3: what one kind does not use goes to the others, and unasked kinds get o
   assert.equal(texts(start(w, {max_bytes: 100_000})).at(-1), 'invented memo');
 });
 
+test('C3: with more kinds than the budget has room for, the first ones still get their note', t => {
+  const w = workspace(t);
+  const kinds = Array.from({length: 16}, (_, i) => `kind${i}`);
+  using(w, store => {
+    for (const kind of kinds) saved(store, kind, 'invented long text '.repeat(200), {kind, project: 'alpha'});
+  });
+  const step = start(w, {kinds, max_bytes: 2048});
+  assert.ok(step.notes.length > 1, `${step.notes.length} notes`);
+  // The first kinds in the order asked, without a gap; the totals say which have none.
+  assert.deepEqual(step.notes.map(note => note.kind), kinds.slice(0, step.notes.length));
+  assert.deepEqual(step.totals.map(row => row.delivered), kinds.map((_, i) => i < step.notes.length ? 1 : 0));
+  assert.ok(step.notes.every(note => note.cut && note.text.length > 0));
+  assert.ok(step.bytes <= 2048);
+  assert.deepEqual([step.total, step.omitted], [16, 16 - step.notes.length]);
+  assert.ok(step.rest);
+});
+
 test('C4: nothing of another project, nothing retired or replaced; earlier versions and warnings are said', t => {
   const w = workspace(t);
   let gone = '';
