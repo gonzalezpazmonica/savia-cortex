@@ -34,17 +34,20 @@ function parse([verb, ...argv]: string[]): Args | undefined {
 }
 
 // What the person is told before and after, besides the note itself.
-function detail(action: Args['action'], already: boolean, applied: boolean, affected: number): string {
+function detail(action: Args['action'], already: boolean, applied: boolean, affected: number, conclusions: number): string {
   const aside = action === 'set_aside';
   if (already) return aside ? 'The note is already set aside. Nothing was changed.' : 'The note is not set aside. Nothing was changed.';
   const others = affected === 0 ? '' : ` ${affected} note(s) that derive from it (also_affected) ` +
     `${aside ? (applied ? 'are no longer served until it is recovered.' : 'would not be served until it is recovered.') :
       (applied ? 'are served again.' : 'would be served again.')}`;
+  const claimed = conclusions === 0 ? '' : ` ${conclusions} conclusion(s) that rest on it or on those (also_claims) ` +
+    `${aside ? (applied ? 'lose that support until it is recovered.' : 'would lose that support until it is recovered.') :
+      (applied ? 'have it again.' : 'would have it again.')}`;
   const what = aside ?
     (applied ? 'The note is set aside: it is not used, it is kept and it can be recovered.' :
       'The note would stop being used: searches and lists would not give it. It is kept and can be recovered.') :
     (applied ? 'The note is in use again, as it was.' : 'The note would be in use again, as it was.');
-  return what + others + (applied ? '' : ' Nothing was changed. To do it, repeat the command adding --yes.');
+  return what + others + claimed + (applied ? '' : ' Nothing was changed. To do it, repeat the command adding --yes.');
 }
 
 // Characters that could reorder or hide what a terminal shows are escaped; the value parses the same.
@@ -69,7 +72,7 @@ export function setAsideCommand(argv: string[]) {
     if (args.list) reply = store.reader(scope).set_aside(args.skip === undefined ? {} : {skip: args.skip});
     else {
       const done = store.setAside(scope, args.action, {record_id: args.id, expected_version: args.version}, args.yes);
-      reply = {applied: args.yes, ...done, detail: detail(args.action, done.already, args.yes, done.also_affected.length)};
+      reply = {applied: args.yes, ...done, detail: detail(args.action, done.already, args.yes, done.also_affected.length, done.also_claims.length)};
     }
     process.stdout.write(safeJson(reply) + '\n');
   } finally {

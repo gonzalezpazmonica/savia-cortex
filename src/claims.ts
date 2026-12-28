@@ -237,6 +237,17 @@ export function recomputePending(db: DatabaseSync, namespace: string): number {
   return rows.length;
 }
 
+// The conclusions with one of these as a source, or with their text taken from one of them.
+export function restingOn(db: DatabaseSync, namespace: string, records: string[]): string[] {
+  if (!hasClaims(db)) return [];
+  const names = JSON.stringify(records);
+  return db.prepare(`
+    SELECT claim_id FROM claim_refs WHERE namespace=? AND record_id IN (SELECT value FROM json_each(?))
+    UNION SELECT claim_id FROM statement_sources WHERE namespace=? AND record_id IN (SELECT value FROM json_each(?))
+    ORDER BY 1
+  `).all(namespace, names, namespace, names).map(row => String(row.claim_id));
+}
+
 // Claims that rest on any of the sources, or every claim of the namespace when the
 // traversal would exceed its bound (the affected set is then unknown, so all are denied).
 // Marks them stale and pending in the caller's transaction.

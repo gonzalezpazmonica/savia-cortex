@@ -15,7 +15,7 @@ You need the identifier of the note and its version, which is 1 for any note in 
 npm run cortex -- set-aside ~/cortex-demo/scope.json ~/cortex-demo/cortex.sqlite RECORD_ID --version 1
 ```
 
-The reply shows the whole note, says what would happen and lists in `also_affected` the notes that derive from it. To do it, repeat the command adding `--yes`:
+The reply shows the whole note, says what would happen lists in `also_affected` the notes that derive from it and in `also_claims` the conclusions that rest on any of them. To do it, repeat the command adding `--yes`:
 
 ```sh
 npm run cortex -- set-aside ~/cortex-demo/scope.json ~/cortex-demo/cortex.sqlite RECORD_ID --version 1 --yes

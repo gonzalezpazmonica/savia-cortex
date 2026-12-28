@@ -386,7 +386,8 @@ test('C6: a copy that says wrongly what is set aside restores nothing', t => {
   }
 });
 
-test('C6: a version that does not know of notes set aside does not open the database', async t => {
+// A simulation: the code of now with the number of the database before. No earlier release is run here.
+test('C6: a version that does not know of notes set aside does not open the database (simulated by its number)', async t => {
   const f = proposalsFixture(t);
   aside(f, f.seed('s', SIGNING));
   const dir = mkdtempSync(join(tmpdir(), 'cortex-earlier-'));

@@ -98,7 +98,8 @@ function run(args: Args): number {
       // The unions that withdrawing a note would undo, with what each of their notes says (SC-008 annex A6).
       const joined = (id: string) => {
         const undoing = main.undoing(scope.namespace, id);
-        const text = (name: string) => main.history(scope.namespace, name).find(version => version.record_id === name)?.text ?? null;
+        const text = (name: string) => main.asideText(scope.namespace, name) ??
+          main.history(scope.namespace, name).find(version => version.record_id === name)?.text ?? null;
         return {...undoing, itself: main.isUnion(scope.namespace, id),
           texts: new Map([...undoing.undone, ...undoing.returns, ...undoing.also_withdrawn].map(name => [name, text(name)]))};
       };
@@ -107,7 +108,9 @@ function run(args: Args): number {
         try {
           const record = main.note(scope, String(id));
           // Hidden by the ledger alone (SC-014 rule 8): still live here, so accepting would erase it.
-          return {...record, ...(byLedger.has(String(id)) ? {version: 1} : {}), dependents: main.dependents(scope.namespace, String(id)),
+          // SC-017: the person decides seeing the text, also of a note set aside.
+          const aside = record.status === 'set_aside' ? {aside: true, text: main.asideText(scope.namespace, String(id)) ?? null} : {};
+          return {...record, ...aside, ...(byLedger.has(String(id)) ? {version: 1} : {}), dependents: main.dependents(scope.namespace, String(id)),
             replaced: main.isReplaced(scope.namespace, String(id)), textHere: main.isHistory(scope.namespace, String(id)), keepsText: main.keepsText(scope.namespace, String(id)),
             earlier: main.earlierVersions(scope.namespace, String(id)), union: joined(String(id))};
         } catch (error) {
@@ -225,8 +228,11 @@ function run(args: Args): number {
         operation: outcome.proposal.operation, already_decided: outcome.repeated, error: outcome.failure_code,
         applied: outcome.applied, ...(outcome.alreadySaved ? {already_saved: true} : {}), ...(watermark === undefined ? {} : {watermark}),
         ...(watermarkProblem === undefined ? {} : {watermark_problem: watermarkProblem}),
-      }, () => describeOutcome(outcome, watermark, watermarkProblem, kept,
-        main.warnings.find(warning => warning.warning === 'UNION_UNDONE')?.record_ids?.length));
+      }, () => {
+        const returned = main.warnings.find(warning => warning.warning === 'UNION_UNDONE')?.record_ids;
+        return describeOutcome(outcome, watermark, watermarkProblem, kept, returned?.length,
+          returned && main.setAsideAmong(scope.namespace, returned).length);
+      });
       // Only an accepted note takes room in a backup, as with observe; a withdrawal saves no record.
       if (accepted && outcome.proposal.operation !== 'revoke' && !outcome.alreadySaved) warnBackup(main, scope);
       return accepted ? 0 : 1;

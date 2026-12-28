@@ -104,9 +104,12 @@ export function checkInput(scope: Scope, operation: string, input: unknown): voi
 }
 
 // SC-017: what setting a note aside, or recovering it, would do or did. `already`: there was nothing to change.
-// `also_affected`: what derives from it and stops or goes back to being served.
+// `also_affected`: what derives from it and stops or goes back to being served; `also_claims`: the conclusions that rest on
+// any of them.
 export type AsideReply = {action: 'set_aside' | 'recover'; record_id: string; already: boolean; also_affected: string[];
-  record: Record<string, unknown>};
+  also_claims: string[]; record: Record<string, unknown>};
+// By which door and when a union was set aside, kept while a transaction undoes it.
+type AsideAs = {via: string; at: string};
 
 const MAX_NAMED = 20;
 const setAsideDetail = (ids: string[]) => `this text is the one of a note that is set aside (record_id ${ids.slice(0, MAX_NAMED).join(', ')}). ` +
@@ -171,7 +174,7 @@ export class Store {
   // are to come back at its end, and `also`, those of them, or old versions of theirs, that were withdrawn.
   // `aside`: one of those unions was set aside (SC-017), so what comes back from it is set aside too.
   private undone = {unions: new Set<string>(), texts: [] as string[], back: new Set<string>(), also: new Set<string>(),
-    aside: undefined as claims.Aside | undefined};
+    aside: new Map<string, AsideAs>()};
   // The notes that the open transaction wrote in place of others, and what a withdrawal that was asked for took away.
   private made = new Set<string>();
   private asked = new Set<string>();
@@ -563,7 +566,7 @@ export class Store {
     this.ledger.superseded = [];
     this.ledger.marks = undefined;
     this.erased = [];
-    this.undone = {unions: new Set(), texts: [], back: new Set(), also: new Set(), aside: undefined};
+    this.undone = {unions: new Set(), texts: [], back: new Set(), also: new Set(), aside: new Map()};
     this.made = new Set();
     this.asked = new Set();
     this.goneTexts = new Map();
@@ -786,7 +789,22 @@ export class Store {
       also = [...new Set(rows.filter(held => held.root === id && held.id !== id && !stays.has(held.id)).map(held => held.id))];
     }
     const {hidden: _, ...record} = row;
-    return {action, record_id: id, already, also_affected: also, record};
+    const also_claims = already ? [] : claims.restingOn(this.db, namespace, [id, ...also]);
+    return {action, record_id: id, already, also_affected: also, also_claims, record};
+  }
+
+  // The text of a note set aside, for whoever decides about it; undefined for any other note.
+  asideText(namespace: string, id: string): string | undefined {
+    if (!this.setAsideAmong(namespace, [id]).length) return undefined;
+    const rule = claims.hiddenRow(this.db, this.hiddenByLedger(namespace), true);
+    const text = this.db.prepare(`SELECT text FROM records WHERE namespace=? AND id=? AND NOT ${rule.sql}`)
+      .get(namespace, id, ...rule.bind(namespace))?.text;
+    return typeof text === 'string' ? text : undefined;
+  }
+
+  setAsideAmong(namespace: string, ids: string[]): string[] {
+    const aside = claims.setAsideIds(this.db, namespace);
+    return ids.filter(id => aside.has(id));
   }
 
   // Why a note that is not in force cannot be set aside nor recovered: what became of it and when, never its text.
@@ -969,8 +987,8 @@ export class Store {
       if (text !== undefined) this.undone.texts.push(text);
     }
     for (const name of unions) this.undone.unions.add(name);
-    this.undone.aside ??= unions.length === 0 ? undefined :
-      claims.setAside(this.db, namespace).find(row => row.id === row.root && unions.includes(row.id));
+    // Before they are erased, which forgets that they were set aside: each union keeps its own.
+    for (const [union, held] of this.asideAmongUnions(namespace, unions)) this.undone.aside.set(union, held);
     for (const name of back) this.undone.back.add(name);
     // The unions first: whatever cuts the line of the ledger short, none is served once it names the note.
     this.eraseRecords(namespace, [...unions, ...own], why, () => asked ? undefined : id);
@@ -985,6 +1003,22 @@ export class Store {
       history.replacedInto(this.db, namespace, name) === from);
     const cut = new Set(pending.map(([, from]) => from));
     return {own: own.filter(name => !cut.has(name)), unions: [...cut, ...unions], back: [...back, ...pending.map(([name]) => name)]};
+  }
+
+  // How each of these unions was set aside, of those that were.
+  private asideAmongUnions(namespace: string, unions: string[]): Map<string, AsideAs> {
+    if (unions.length === 0) return new Map();
+    return new Map(claims.setAside(this.db, namespace).filter(row => row.id === row.root && unions.includes(row.id))
+      .map(({id, via, at}) => [id, {via, at}]));
+  }
+
+  // What a note that comes back was set aside as: a union that joined it, at once or later, was.
+  private asideAbove(namespace: string, id: string, aside: ReadonlyMap<string, AsideAs>): AsideAs | undefined {
+    for (let by = history.replacedInto(this.db, namespace, id); by !== undefined; by = history.replacedInto(this.db, namespace, by)) {
+      const held = aside.get(by);
+      if (held) return held;
+    }
+    return undefined;
   }
 
   // The note of this transaction that replaced both a later version of this one and a note that this one derives from.
@@ -1022,10 +1056,11 @@ export class Store {
   // `returns` come back, `also_withdrawn` repeat a text that leaves or was withdrawn, `text_not_here` were left out of the copy
   // that was restored, and `shares_a_sentence` are those that come back and say a sentence of the withdrawn note too.
   undoing(namespace: string, id: string): {undone: string[]; returns: string[]; also_withdrawn: string[]; text_not_here: string[];
-      shares_a_sentence: string[]} {
+      shares_a_sentence: string[]; set_aside: string[]} {
     this.ledger.marks = undefined;
     const {own, unions, back} = this.leavingWith(namespace, id);
-    const told = {undone: unions, returns: [] as string[], also_withdrawn: [] as string[], text_not_here: [] as string[], shares_a_sentence: [] as string[]};
+    const told = {undone: unions, returns: [] as string[], also_withdrawn: [] as string[], text_not_here: [] as string[], shares_a_sentence: [] as string[],
+      set_aside: [] as string[]};
     const texts = own.map(name => this.textHere(namespace, name)).filter(text => text !== undefined);
     // One that goes takes its own text with it, which another may repeat.
     const waiting = back.filter(name => this.erasable(namespace, name));
@@ -1039,9 +1074,11 @@ export class Store {
         again = true;
       }
     }
+    const aside = this.asideAmongUnions(namespace, unions);
     for (const name of waiting) {
       if (told.also_withdrawn.includes(name)) continue;
       const text = this.textHere(namespace, name);
+      if (text !== undefined && this.asideAbove(namespace, name, aside)) told.set_aside.push(name);
       (text === undefined ? told.text_not_here : told.returns).push(name);
       if (text !== undefined) told.also_withdrawn.push(...this.repeating(namespace, name, texts));
       if (text !== undefined && texts.some(gone => sentences(gone).some(sentence => repeats(text, sentence)))) told.shares_a_sentence.push(name);
@@ -1088,14 +1125,19 @@ export class Store {
         for (const name of old) also.add(name);
       }
       if (ids.length > 0) relevance.purge(this.db, namespace);
-      for (const id of ids) this.comeBack(namespace, id);
-      if (unions.size > 0) this.sayUndone(ids.filter(id => !this.isReplaced(namespace, id)), [...unions], [...also]);
-      this.undone = {unions: new Set(), texts: [], back: new Set(), also: new Set(), aside: undefined};
+      // Asked before any of them comes back, which takes its link away.
+      const aside = new Map(ids.map(id => [id, this.asideAbove(namespace, id, this.undone.aside)]));
+      for (const id of ids) this.comeBack(namespace, id, aside.get(id));
+      if (unions.size > 0) {
+        const back = ids.filter(id => !this.isReplaced(namespace, id));
+        this.sayUndone(back, back.filter(id => aside.get(id)), [...unions], [...also]);
+      }
+      this.undone = {unions: new Set(), texts: [], back: new Set(), also: new Set(), aside: new Map()};
       return any;
     }
   }
 
-  private comeBack(namespace: string, id: string) {
+  private comeBack(namespace: string, id: string, aside: AsideAs | undefined) {
     const from = history.replacedInto(this.db, namespace, id)!;
     const written = this.ledger.superseded.findIndex(entry => entry.namespace === namespace && entry.id === id);
     // Joined in this same transaction, the ledger never says it left.
@@ -1112,7 +1154,6 @@ export class Store {
       if (normalise(this.goneTexts.get(union)?.text ?? '') === normalise(text)) this.goneTexts.delete(union);
     }
     history.comeBack(this.db, namespace, id, text);
-    const aside = this.undone.aside;
     // SC-017: what the person set aside as a union does not come back into use by undoing it.
     if (aside) this.db.prepare('INSERT INTO set_aside VALUES(?,?,?,?,?)').run(namespace, id, id, aside.via, aside.at);
     const {rowid, source_ref} = this.db.prepare('SELECT rowid, source_ref FROM records WHERE namespace=? AND id=?').get(namespace, id)!;
@@ -1120,11 +1161,13 @@ export class Store {
     if (!aside) relevance.add(this.db, relevance.indexTable(this.db, namespace)!, rowid as number, id, String(source_ref), text);
   }
 
-  private sayUndone(record_ids: string[], unions: string[], also: string[]) {
-    const back = this.undone.aside ? 'back, set aside as the note that joined them was' : 'in force again';
+  private sayUndone(record_ids: string[], aside: string[], unions: string[], also: string[]) {
+    const back = aside.length === 0 ? 'in force again (record_ids)' :
+      aside.length === record_ids.length ? 'back, set aside as the note that joined them was (record_ids)' :
+      `back (record_ids); ${aside.length} of them are set aside as the note that joined them was (${aside.join(', ')}) and the rest are in force`;
     this.ledger.warnings.push({warning: 'UNION_UNDONE', record_ids, withdrawn_ids: [...unions, ...also],
       detail: `a withdrawn note had been joined with others: ${unions.length} note(s) that replaced them were withdrawn with it, and ` +
-        `${record_ids.length} of the others are ${back} (record_ids)` + (also.length === 0 ? '' :
+        `${record_ids.length} of the others are ${back}` + (also.length === 0 ? '' :
         `. ${also.length} more that repeat a withdrawn text, or go with one that does, were withdrawn too`) + '. withdrawn_ids names all that went'});
   }
 

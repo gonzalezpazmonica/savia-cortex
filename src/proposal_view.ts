@@ -61,6 +61,8 @@ const EXPLANATIONS: Record<string, string> = {
   IDENTITY_EXPIRED: 'El permiso del fichero que has indicado ha caducado.',
   RESTORE_IN_PROGRESS: 'Hay una restauración en marcha. Inténtalo dentro de un momento.',
   INVALID_INPUT: 'Algún dato o fichero de la orden no es válido.',
+  SET_ASIDE: 'Hay un recuerdo apartado de por medio. No se ha hecho nada y la propuesta sigue pendiente. Recupéralo con ' +
+    '«cortex recover»; si lo que pasa es que el texto ya está apartado y quieres tener los dos, repite la orden con --keep-both.',
   UNAVAILABLE: 'No se ha podido leer o escribir. La propuesta no se ha dado por decidida: vuelve a mirar su estado.',
 };
 
@@ -117,11 +119,11 @@ function block(text: string, screen = WIDTH) {
 // keep the text; it does not when the ledger says it was withdrawn. `earlier`: replaced texts that go with it.
 // `textHere`: false for an old version whose text did not come in the copy that was restored.
 type Target = Partial<Labels> & {version: number; text: string | null; source_ref: string; dependents: number | undefined;
-  replaced?: boolean; textHere?: boolean; keepsText?: boolean; earlier?: {own: number; derived: number}; union?: Joined};
+  replaced?: boolean; textHere?: boolean; keepsText?: boolean; earlier?: {own: number; derived: number}; union?: Joined; aside?: boolean};
 // SC-008 annex A6: what a withdrawal of the note does to the unions it is in (`Store.undoing`), with the text of each note of
 // them; `itself` when the note is a union.
 export type Joined = {undone: string[]; returns: string[]; also_withdrawn: string[]; text_not_here: string[]; shares_a_sentence: string[];
-  itself: boolean; texts: Map<string, string | null>};
+  set_aside: string[]; itself: boolean; texts: Map<string, string | null>};
 // The notes that already hold the proposed text, kind and project, and those that differ only in spaces, capitals,
 // accents, kind or project.
 export type Same = {identical: string[]; similar: Array<Partial<Labels> & {record_id: string; text: string}>};
@@ -175,7 +177,7 @@ export type Commands = {accept: string; reject: string};
 
 // What a yes would do, as data: whatever has to decide something reads the code, never the sentence.
 export type EffectCode = 'saves' | 'erases' | 'replaces' | 'already_saved' | 'similar_exists' | 'withdrawn_before' |
-  'nothing_changed' | 'nothing_gone' | 'nothing_same' | 'unknown';
+  'nothing_changed' | 'nothing_gone' | 'nothing_same' | 'target_set_aside' | 'unknown';
 
 // What the sentence of a code may name.
 type Told = {operation: ProposalView['operation']; held: string | undefined; similar: boolean; derived: string;
@@ -217,18 +219,26 @@ export const EFFECT_PHRASES: Record<EffectCode, (told: Told) => string> = {
     'alguno de los recuerdos cambió o ya no está desde que se propuso' : 'el recuerdo cambió después de proponerlo'),
   nothing_gone: told => nothing(told, told.replaced ? 'ese recuerdo ya se corrigió antes' : 'ese recuerdo ya estaba retirado'),
   nothing_same: told => nothing(told, 'el texto nuevo es el mismo que el actual, con el mismo tipo y proyecto'),
+  // SC-017: acceptance refuses and the proposal stays to be decided.
+  target_set_aside: told => `No se cambiará nada: ${told.count > 1 ? 'alguno de los recuerdos' : 'el recuerdo'} está apartado y la propuesta ` +
+    'seguirá pendiente. Para aplicarla, recupéralo antes con «cortex recover».',
   unknown: () => 'No se ha podido comprobar qué pasaría. Mientras siga así, decir que sí fallará sin cambiar nada.',
 };
 
 // Annex A6, in one go: that the note is in a union, what goes and what comes back.
-function undoes({undone, returns, also_withdrawn, text_not_here, shares_a_sentence}: Joined): string {
+function undoes({undone, returns, also_withdrawn, text_not_here, shares_a_sentence, set_aside}: Joined): string {
   const others = returns.length + also_withdrawn.length + text_not_here.length;
-  const back = returns.length === 0 ? '' : returns.length === 1 ? (others === 1 ? ' El otro recuerdo vuelve' : ' Otro recuerdo vuelve') +
+  const used = returns.length - set_aside.length;
+  const back = used === 0 ? '' : used === 1 ? (others === 1 ? ' El otro recuerdo vuelve' : ' Otro recuerdo vuelve') +
     ' a estar vigente, suelto y con el texto que tenía.' :
-    ` ${others === returns.length ? `Los otros ${returns.length}` : `Otros ${returns.length}`} recuerdos vuelven a estar vigentes, sueltos y con el texto que tenían.`;
+    ` ${others === used ? `Los otros ${used}` : `Otros ${used}`} recuerdos vuelven a estar vigentes, sueltos y con el texto que tenían.`;
+  // SC-017: what was set aside as a union does not come back into use.
+  const aside = set_aside.length === 0 ? '' : set_aside.length === 1 ?
+    ' 1 recuerdo vuelve apartado, como estaba la nota que lo juntó: no se usa hasta que lo recuperes.' :
+    ` ${set_aside.length} recuerdos vuelven apartados, como estaba la nota que los juntó: no se usan hasta que los recuperes.`;
   const count = (n: number, one: string, many: string) => n === 0 ? '' : n === 1 ? ` ${one}` : ` ${many.replace('#', String(n))}`;
   return 'Este recuerdo forma parte de una unión. Al retirarlo, la unión se deshace: se borran su texto y el de la nota que lo juntó con otros' +
-    (undone.length === 1 ? '.' : `, también en ${undone.length === 2 ? 'la nota que la sustituyó' : `las ${undone.length - 1} notas que la sustituyeron`} después.`) + back +
+    (undone.length === 1 ? '.' : `, también en ${undone.length === 2 ? 'la nota que la sustituyó' : `las ${undone.length - 1} notas que la sustituyeron`} después.`) + back + aside +
     count(also_withdrawn.length, 'Otro no vuelve y también se retira: repite el texto entero de uno retirado.',
       'Otros # no vuelven y también se retiran: repiten el texto entero de uno retirado.') +
     count(text_not_here.length, 'Hay otro que no puede volver: su texto no está en esta base.', 'Hay otros # que no pueden volver: su texto no está en esta base.') +
@@ -253,6 +263,7 @@ export function describe(view: ProposalView, target: (id: unknown) => Target | u
   const list = correct ? payload.replaces ?? [] : [];
   const several = list.map(asked => ({...asked, now: pending ? target(asked.record_id) : undefined}));
   const record = onRecord && list.length === 0 ? target(payload.record_id) : undefined;
+  const aside = record?.aside === true || several.some(({now}) => now?.aside === true);
   const changed = onRecord && (list.length === 0 ? record?.version !== payload.expected_version :
     several.some(({now, expected_version}) => now?.version !== expected_version));
   // The text of an earlier version can still be withdrawn.
@@ -316,6 +327,7 @@ export function describe(view: ProposalView, target: (id: unknown) => Target | u
     if (changed) return 'nothing_changed';
     if (gone) return 'nothing_gone';
     if (revoke) return 'erases';
+    if (aside) return 'target_set_aside';
     if (unchanged) return 'nothing_same';
     // A text already kept is pointed to without asking the ledger, unless it is to take the place of others (annex A6).
     if (held !== undefined && !(correct && (withdrawn.length > 0 || checkProblem !== undefined))) return correct ? 'replaces' : 'already_saved';
@@ -357,7 +369,8 @@ export function describe(view: ProposalView, target: (id: unknown) => Target | u
         text: visible(note.text).shown}))}}),
     target_changed: changed, dependents, ...(onRecord ? {previous_versions: earlier} : {}),
     ...(union === undefined ? {} : {union: {undone: union.undone, returns: union.returns, also_withdrawn: union.also_withdrawn,
-      text_not_here: union.text_not_here, shares_a_sentence: union.shares_a_sentence}}), hidden_characters: escaped,
+      text_not_here: union.text_not_here, shares_a_sentence: union.shares_a_sentence,
+      ...(union.set_aside.length > 0 && {set_aside: union.set_aside})}}), hidden_characters: escaped,
     effects: pending ? effects : null,
     effect: code === null ? null : {code},
     withdrawn_before: withdrawn,
@@ -420,7 +433,9 @@ export function describe(view: ProposalView, target: (id: unknown) => Target | u
       if (union !== undefined) {
         const list = (title: string, ids: string[]) => ids.length === 0 ? [] : [title, ...ids.flatMap(id => [`  Recuerdo ${visible(id, true).shown}:`,
           quoted(visible(union.texts.get(id) ?? '(su texto no está en esta base o no se muestra)').shown)]), ''];
-        out.push(...list('Forma parte de una unión. Se borraría:', union.undone), ...list('Volverían a estar vigentes:', union.returns),
+        out.push(...list('Forma parte de una unión. Se borraría:', union.undone),
+          ...list('Volverían a estar vigentes:', union.returns.filter(id => !union.set_aside.includes(id))),
+          ...list('Volverían apartados:', union.set_aside),
           ...list('También se borraría, porque repite un texto retirado:', union.also_withdrawn));
       }
       out.push('Motivo que da quien lo propone:', quoted(shown.reason!.shown), ...left);
@@ -446,6 +461,9 @@ export function describe(view: ProposalView, target: (id: unknown) => Target | u
           ...label('Tipo', visibleLabel(note.kind)?.shown, undefined, false), ...label('Proyecto', visibleLabel(note.project)?.shown, undefined, false));
       }
       out.push('  Tú decides: con un sí quedan los dos (la línea lo indica con --keep-both); con un no, solo el que ya está.');
+    }
+    if (pending && aside) {
+      out.push('', 'Atención: este recuerdo está apartado: se guarda pero no se usa. «cortex recover» lo devuelve.');
     }
     if (escaped > 0) {
       out.push('', `Atención: hay ${escaped} carácter(es) invisibles o que cambian el orden de lectura.`,
@@ -561,9 +579,16 @@ export function describeRejection(hidden: string[], versions: string[]): string 
   ].join('\n') + '\n';
 }
 
+// The end of «La unión se ha deshecho»: how many came back in use and how many set aside.
+function cameBack(used: number, aside: number): string {
+  const parts = [...(used === 0 ? [] : [used === 1 ? '1 recuerdo vuelve a estar vigente' : `${used} recuerdos vuelven a estar vigentes`]),
+    ...(aside === 0 ? [] : [aside === 1 ? '1 recuerdo vuelve apartado' : `${aside} recuerdos vuelven apartados`])];
+  return parts.length === 0 ? '.' : ` y ${parts.join(' y ')}.`;
+}
+
 // `kept`: how many of the texts a correction replaced are still there as history; undefined when it is not known.
 export function describeOutcome(outcome: AcceptOutcome, watermark?: string, watermarkProblem?: string, kept?: number,
-  returned?: number): string {
+  returned?: number, returnedAside = 0): string {
   if (outcome.state !== 'ACCEPTED') {
     const why = outcome.failure_code ? `: ${REASONS[outcome.failure_code] ?? outcome.failure_code}` : '';
     return `No se ha aceptado: la propuesta ${OUTCOMES[outcome.state]}${why}. No se ha cambiado ningún recuerdo por esta orden.\n`;
@@ -574,7 +599,7 @@ export function describeOutcome(outcome: AcceptOutcome, watermark?: string, wate
     ` De los ${count} textos anteriores se conservan ${kept} como historia.`) : kept ? ' El texto anterior se conserva como historia.' : ' El texto anterior no se conserva.';
   // `returned`: how many notes came back from the unions it undid; undefined when it undid none.
   const done = operation === 'revoke' ? 'El recuerdo queda retirado.' + (returned === undefined ? '' : ' La unión se ha deshecho' +
-    (returned === 0 ? '.' : returned === 1 ? ' y 1 recuerdo vuelve a estar vigente.' : ` y ${returned} recuerdos vuelven a estar vigentes.`)) :
+    cameBack(returned - returnedAside, returnedAside)) :
     outcome.alreadySaved ? 'Ese texto ya estaba guardado: no se ha creado otro recuerdo.' +
       (operation !== 'correct' ? '' : (count > 1 ? ` Los ${count} recuerdos sustituidos dejan` : ' El corregido deja') + ' de estar vigente' +
         (count > 1 ? 's.' : '.') + previous) :
