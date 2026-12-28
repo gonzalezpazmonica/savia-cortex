@@ -1,0 +1,52 @@
+# Check that the memory is sound
+
+```sh
+npm run cortex -- check <scope.json> <database>
+```
+
+It reads the database and answers in JSON: whether it is sound and, if not, each problem with a code, the identifier of the note and what to do. It never prints the text of a note or a path, takes no input and changes nothing.
+
+```json
+{"healthy":false,"notes":12,"problem_count":1,"problems":[{"code":"NOTE_DATE_INVALID","record_id":"…","action":"…"}]}
+```
+
+The exit status is 0 when it is sound and 1 when it is not, or when the check could not run (then the error is one line on standard error, as with any command).
+
+## When to run it
+
+- Before a copy (`cortex export`): one invalid note makes the copy of the whole namespace fail, and this says which one.
+- After a power cut or a full disk.
+- When a note you know you saved does not come up in `search` or `find`.
+
+No other command runs it. On 4000 invented notes a check took 1.5 to 2 seconds and a repair 4 to 6 seconds, on a busy machine.
+
+## Repairing the indexes
+
+```sh
+npm run cortex -- check <scope.json> <database> --repair-index
+```
+
+It builds the two search indexes of the namespace again from the notes, then checks again. It does not touch notes, receipts or the withdrawal ledger: it compares them before and after, in the same transaction, and keeps the rebuild only if they are the same. It never deletes a note. Problems it cannot repair stay in the list, and on a damaged file it writes nothing.
+
+## Codes
+
+| Code | What it means |
+|---|---|
+| `DATABASE_DAMAGED` | The file is cut, damaged or not a database. Recover from the latest export. |
+| `INTERRUPTED_WRITE` | A write was cut and is not undone yet. `--repair-index`, or any command that writes, undoes it. |
+| `LIVE_NOTE_WITHOUT_TEXT` | A current note has no text. It can be retired with `cortex revoke` and saved again. |
+| `RETIRED_NOTE_WITH_TEXT` | A retired note still has its text in the file. It is not served. |
+| `NOTE_VERSION_IMPOSSIBLE`, `NOTE_DATE_INVALID`, `NOTE_INVALID` | A note breaks a rule of the copy. |
+| `RECEIPT_UNREADABLE` | A stored receipt is not JSON. |
+| `LITERAL_INDEX_ENTRY_MISSING`, `LITERAL_INDEX_ENTRY_EXTRA` | The index of `search` lacks a note or lists too much. |
+| `RELEVANCE_INDEX_ENTRY_MISSING`, `..._EXTRA`, `..._DIFFERENT`, `RELEVANCE_INDEX_OUT_OF_DATE` | The same for the index of `find`. |
+| `INDEX_DAMAGED` | An index cannot be read. |
+
+`record_id` is null when the problem is not of one note, or when the identifier itself is broken. The list stops at 1000 problems; `problem_count` says how many there are.
+
+## What it does not see
+
+- **A text that was changed and is still valid.** Cortex cannot tell it from the text you approved. An edit made outside Cortex may show up as `RELEVANCE_INDEX_ENTRY_DIFFERENT`, and repairing then makes the index agree with the changed text: read the note first.
+- The words inside the index of `search`: it checks which notes that index lists, not what it holds of each. If something is still missing from `search` and the check is clean, run `--repair-index`.
+- Other namespaces: notes and indexes are those of the scope. Only the quick check of SQLite covers the whole file.
+- Whether the namespace fits in a copy (`cortex status` says that), or whether your copies can be restored.

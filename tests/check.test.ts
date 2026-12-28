@@ -96,6 +96,40 @@ test('C2: a sound database has no problem, retired notes included, and check onl
   assert.deepEqual(held(w.dir), before);
 });
 
+test('C2: a sound database stays without problems after claims, a withdrawal with what derives from it and a restore', t => {
+  const w = workspace(t);
+  let store = new Store(w.path);
+  const claim = store.execute(scope, 'claim_add', {statement: 'synthetic claim', idempotency_key: 'claim',
+    support: [{record_id: w.a, group: 'g'}, {record_id: w.b, derived_from: w.a}]}) as {claim_id: string};
+  assert.ok(claim.claim_id);
+  store.execute(scope, 'withdraw', {record_ids: [w.a], reason_record_id: w.c, idempotency_key: 'withdraw'});
+  store.execute({...scope, namespace: 'two'}, 'observe', {source_ref: 'synthetic:other',
+    observed_at: '2026-12-27T00:00:00Z', text: `${MARKER} other`, idempotency_key: 'other'});
+  const bundle = store.execute(scope, 'export', {});
+  store.close();
+  assert.deepEqual(check(w), {healthy: true, notes: 4, problem_count: 0, problems: []});
+  // The same notes restored over the ledger of the database that is kept apart.
+  rmSync(w.path);
+  store = new Store(w.path, false, undefined, undefined, {exclusive: true});
+  process.env.CORTEX_WITHDRAWAL_WATERMARK = (bundle as {watermark: string}).watermark;
+  t.after(() => { delete process.env.CORTEX_WITHDRAWAL_WATERMARK; });
+  store.execute(scope, 'restore', bundle);
+  store.close();
+  assert.deepEqual(check(w), {healthy: true, notes: 4, problem_count: 0, problems: []});
+});
+
+test('C3: an index whose bytes are broken is said and built again', t => {
+  const w = workspace(t);
+  const db = new DatabaseSync(w.path);
+  db.enableDefensive?.(false);
+  db.exec('UPDATE fts_ns_1_data SET block=zeroblob(length(block)) WHERE id>10');
+  db.close();
+  has(check(w), 'INDEX_DAMAGED', null);
+  const before = untouchable(w);
+  assert.equal(check(w, '--repair-index').healthy, true);
+  assert.equal(untouchable(w), before);
+});
+
 for (const [name, sql, code] of [
   ['a current note without its text', 'UPDATE records SET text=NULL WHERE id=?', 'LIVE_NOTE_WITHOUT_TEXT'],
   ['a version that cannot be', 'UPDATE records SET version=7 WHERE id=?', 'NOTE_VERSION_IMPOSSIBLE'],
