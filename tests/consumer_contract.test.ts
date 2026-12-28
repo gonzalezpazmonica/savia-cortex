@@ -152,6 +152,8 @@ promise('P02', 'batch: its input, and one row per item in the order asked', t =>
   const {history} = reply(c.cli('export', {history: true}));
   assert.ok(history.some((row: {record_id: string}) => row.record_id === origin));
   assert.ok(!history.some((row: {record_id: string}) => row.record_id === derived));
+  const bytes = readFileSync(c.database);
+  assert.deepEqual(['beta origin', 'beta derived'].map(text => bytes.includes(text)), [true, false]);
   assert.match(said('P02'), /derives from another of the list.*is erased.*`withdrawn`/);
 });
 
