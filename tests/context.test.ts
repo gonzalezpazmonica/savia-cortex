@@ -304,6 +304,19 @@ test('C2: the source is the exact text, only when asked by identifier and versio
   assert.deepEqual([at(form).outcome, at(form).record], ['condition_not_met', null]);
 });
 
+test('C2: an old version that was withdrawn on its own is not said to have been corrected', async t => {
+  const w = world(t);
+  const [old, form] = [w.note('canal viejo'), w.note('El impreso R-7')];
+  await w.link(form, old);
+  const next = w.correct(old, 'canal nuevo');
+  assert.deepEqual(checked(w.ask('impreso')).pending[0].rests_on.map((link: Dict) => link.id), [next]);
+  assert.equal(w.reader()({layer: 'source', record_id: old, version: 1}).outcome, 'not_current');
+  w.run('revoke', {record_id: old, expected_version: 2, reason: 'invented', idempotency_key: key()});
+  assert.equal(w.reader()({layer: 'source', record_id: old, version: 1}).outcome, 'not_found');
+  assert.deepEqual(checked(w.ask('impreso')).pending[0].rests_on, []);
+  assert.equal(w.reader()({layer: 'source', record_id: next, version: 1}).outcome, 'given');
+});
+
 // ── C3 ─────────────────────────────────────────────────────────────────────
 
 const LONG = 'relleno inventado con palabras largas '.repeat(15);
@@ -539,6 +552,29 @@ test('C6: also in a database older than its ledger, whose index still holds them
   assert.equal(db.prepare('SELECT count(*) AS n FROM records WHERE text IS NULL').get()!.n, 0);
   db.close();
   compare(file);
+});
+
+test('C6: what a newer ledger hides does not move the order either, and nor does the identifier', t => {
+  const w = world(t);
+  const gone = Array.from({length: 6}, (_, i) => w.note(`${GONE} faro ${i}`));
+  const [siren, light] = [w.note('sirena boj'), w.note('faro boj')];
+  const same = Array.from({length: 8}, () => w.note('grúa alta', {kind: `k${key()}`}));
+  const file = join(w.dir, 'older.db');
+  copyFileSync(w.path, file);
+  const db = new DatabaseSync(file);
+  db.exec("UPDATE records SET recorded_at='2026-12-20T10:00:00.000Z'");
+  db.close();
+  // Its index is built again, still with the six.
+  new Store(file).close();
+  for (const id of gone) w.revoke(id);
+  copyFileSync(`${w.path}.withdrawn`, `${file}.withdrawn`);
+  // The order of `find` is another one: it still counts the six.
+  const old = new Store(file, true);
+  t.after(() => old.close());
+  assert.deepEqual((old.execute(scope, 'find', {query: 'faro sirena', limit: 9}) as Dict).hits.map((hit: Dict) => hit.record_id), [siren, light]);
+  assert.deepEqual(ids(checked(w.reader(file)({intent: 'faro sirena'})).notes), [light, siren]);
+  assert.deepEqual(ids(checked(w.ask('faro sirena')).notes), [light, siren]);
+  assert.deepEqual(ids(checked(w.reader(file)({intent: 'grúa', max_bytes: MAX})).notes), same.toReversed());
 });
 
 test('C6: before the withdrawal is recomputed, it is that of one that never had the claims that wait either', t => {

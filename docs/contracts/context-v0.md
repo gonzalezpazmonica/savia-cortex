@@ -97,6 +97,7 @@ The program works it out with this table. The first row that applies gives `stat
 ## What is not there
 
 - A note that is withdrawn, derived from a withdrawn one or named by a ledger newer than the database gives nothing: no text, identifier, origin or count. A claim whose sentence was taken from one is not there either. The reply is the one of a database that never had them, except for identifiers and the dates of saving. What a withdrawal does change is what was declared to rest on that note: it waits in `pending`, with no word of the reason.
+- The old text of a corrected note is not given, nor a claim whose sentence was taken from it.
 - While a withdrawal is not recomputed, the claims that wait for it are not there, as if they had not been entered. An objection that only such a claim declares is not told meanwhile.
 - With `project`, what is of another project, or of none, is not there, and nothing says so. A claim with a source of another project is not there, even if that source is an objection: ask without `project` to see it.
 - Nothing is said of another namespace.
