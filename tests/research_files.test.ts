@@ -1136,6 +1136,27 @@ test('C3: a refutation after a reopening is accepted, unless it declares an earl
   assert.equal(of(await show(store, b.research_id), b.mill).status, 'refuted');
 });
 
+// Counted and not timed: each reopening is weighed again on every link, and what that reads is asked for once.
+test('C2: what a link asks of the database does not grow with reopenings times notes', async t => {
+  const store = workspace(t).open();
+  const db = (store as unknown as {db: DatabaseSync}).db;
+  db.exec('PRAGMA synchronous=OFF');
+  const b = await bakery(store);
+  const say = (role: string, name: string) =>
+    link(store, b.research_id, role, {record_id: note(store, name, {source_ref: `fixture:${name}`}), about: b.mill,
+      ...(role === 'result' && {says: 'for'})});
+  for (let r = 0; r < 5; r++) {
+    for (let i = 0; i < 8; i++) await say('result', `medida ${r} ${i}`);
+    await reopen(store, b.research_id, b.mill, note(store, `informe ${r}`, {source_ref: `fixture:informe ${r}`}));
+    await say('refutation', `no ${r}`);
+  }
+  let asked = 0;
+  const prepare = db.prepare.bind(db);
+  db.prepare = sql => { asked++; return prepare(sql); };
+  await say('result', 'una más');
+  assert.ok(asked < 600, `${asked} statements for one link in a file of 50 notes and 5 reopenings`);
+});
+
 // ── Every order ────────────────────────────────────────────────────────────
 
 // The invariant of the contract: a refuted hypothesis is only reopened with a proof that had not been weighed before,
