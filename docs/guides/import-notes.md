@@ -53,7 +53,7 @@ Run the same two steps whenever the notes change.
 | A renamed or moved file | No note changes: it is listed under "Cambian de sitio", and its memories keep the old file name as origin |
 | Only spaces, line breaks or capitals changed | No note changes, also when a long note would now be cut elsewhere or the file was renamed too: the memory keeps the earlier writing, and the file is listed under "Solo cambian espacios o mayúsculas". Indentation counts as spaces. It is a change when a tab goes into or out of a heading of a note saved in parts |
 | Sections, list items or paragraphs in another order | It is a change and the new order is stored. The exception: whole sections of a long file that are kept as separate memories, between which no order is kept |
-| A part number in a title that you wrote, such as "Novela, parte 1 de 3" | It is part of the title: changing it is a change. A section you delete is not taken as the earlier text of one you add with another number |
+| A part number in a title that you wrote, such as "Novela, parte 1 de 3" | It is part of the title: changing it is a change. A section you delete is not taken as the earlier text of one you add with another number. It is when the one you add has the same title and no number: the memory cannot tell your number from the one an import puts on the parts of a long section |
 | A file that can no longer be read | Its chunks stay, also after a rename, a move or with a copy of it elsewhere |
 
 Nothing is replaced or retired without the same yes. `--keep-missing` keeps the chunks of files that are gone.

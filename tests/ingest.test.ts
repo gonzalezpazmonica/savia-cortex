@@ -1238,14 +1238,20 @@ test('C4: in invented notes full of repeated text, spacing moves nothing and one
 
 // A record says one section. Another section under the same heading cannot take it again as a piece of its own.
 test('C2: a line added to a section that another section under the same heading says alone is saved', t => {
-  const note = (more = '') => `# Casa\n\n## B\n\nLa valla está rota.\n\n## B\n\n${sentences('bomba', 100)}${more}\n\n` +
-    `## C\n\n${sentences('llave', 100)}\n`;
-  const ws = setup(t, {'a.md': note()});
-  ws.save();
-  assert.equal(ws.records().length, 3);
-  ws.write('a.md', note('\n\nLa valla está rota.'));
-  const plan = ws.preview();
-  assert.doesNotMatch(plan, NOTHING, plan);
+  const alone = '## B\n\nLa valla está rota.';
+  for (const shortFirst of [true, false]) {
+    const note = (more = '') => {
+      const long = `## B\n\n${sentences('bomba', 100)}${more}`;
+      const two = shortFirst ? [alone, long] : [long, alone];
+      return `# Casa\n\n${two.join('\n\n')}\n\n## C\n\n${sentences('llave', 100)}\n`;
+    };
+    const ws = setup(t, {'a.md': note()});
+    ws.save();
+    assert.equal(ws.records().length, 3);
+    ws.write('a.md', note('\n\nLa valla está rota.'));
+    const plan = ws.preview();
+    assert.doesNotMatch(plan, NOTHING, plan);
+  }
 });
 
 test('C4: spaces move nothing when two long sections under one heading say the same, however each was spaced', t => {

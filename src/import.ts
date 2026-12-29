@@ -144,7 +144,8 @@ function pieces(text: string): string[] {
 // `above`; it is `bare` with nothing under it, and `title` when it is the one that names the note.
 type Token = {word: string; section: number; path: string; heading?: {above: string; title: boolean; bare: boolean}};
 // A chunk read as its header and its words; as part `part` out of `of`, with `size` bytes of text, or whole.
-type Read = {path: string; words: string[]; part: number; of: number; size: number};
+// `key` is its header and words in one, kept from the first time it is looked for.
+type Read = {path: string; words: string[]; part: number; of: number; size: number; key?: string};
 type Label = {part: number; of: number};
 const PART = /, parte (\d+) de (\d+)$/;
 
@@ -162,7 +163,7 @@ const readAs = (header: string, body: string, label?: Label): Read => ({path: no
 
 // A stored chunk does not say whether its first line is a header, nor whether ", parte N de M" at the end of it
 // was put there by the import that cut it or written by the person in a title. It is read each way; as a part, it
-// only counts with all the others (`wholeSplits`).
+// only counts with all the others (`sameSaid`).
 function readings(text: string): Read[] {
   const end = text.indexOf('\n');
   const line = end < 0 ? text : text.slice(0, end);
@@ -174,10 +175,6 @@ function readings(text: string): Read[] {
     ...(found && part >= 1 && part <= of && of > 1 ? [readAs(header.replace(PART, ''), body, {part, of})] : []),
     readAs('', text)];
 }
-
-// Parts are what an import cuts a long text into: all of them, and no two in a row that would have fitted in one.
-const wholeSplits = (splits: Read[][]) => splits.every(parts => parts.every((read, i) => read.of === parts.length &&
-  read.part === i + 1 && (i === 0 || parts[i - 1].size + read.size + 2 > limits.chunk)));
 
 // Where the words of `read` end if they are in the row from `at`.
 function fit(row: Token[], read: Read, at: number): number | undefined {
@@ -217,9 +214,13 @@ const addTo = <K, V>(map: Map<K, V[]>, key: K, value: V) => { map.get(key)?.push
 // The `items`, chunks of the note of `row`, and the `records` that say the same between them, however each side was
 // cut. The sections that a chunk or a record joins are compared together: what their items say, in order, has to be
 // made up of whole records, one after another. A record is used once, except that, stored once, it stands for every
-// section that says just what it says. So each record is there as it was, the parts of a section are all there in
+// section that says just what it says, for the same part of another section, and for what another one says when both
+// say the same throughout (`twice`). A record not yet taken comes first. So each record is there as it was, the parts of a section are all there in
 // their order, and nothing changes heading. Between records that are not parts of one section there is no order to
-// keep: the memory holds none. Records are tried in the order given. `of` gives the records that say an item's words.
+// keep: the memory holds none. Parts are what an import cuts a long text into: all of them, one after another, and no
+// two in a row that would have fitted in one. Parts and lines may begin with the same words, so what fits first is not
+// always what was there: every choice is gone back on until one covers the whole. The longest record is tried first,
+// then in the order given. `of` gives the records that say an item's words.
 function sameSaid<I extends {said: Read}, R extends {read: Read; record: unknown}>(row: Token[], items: I[], records: R[]) {
   const placed: Array<Range & {item: I}> = [];
   const needed = new Set<number>();
@@ -243,11 +244,13 @@ function sameSaid<I extends {said: Read}, R extends {read: Read; record: unknown
   // Parts of one section may say the same: each text is looked for once.
   const sought = new Map<string, Range[]>();
   const places = (read: Read) => {
-    work.joined += read.words.length;
-    const key = `${read.path}\n${read.words.join(' ')}`;
-    let found = sought.get(key);
+    if (read.key === undefined) {
+      work.joined += read.words.length;
+      read.key = `${read.path}\n${read.words.join(' ')}`;
+    }
+    let found = sought.get(read.key);
     if (!found) {
-      sought.set(key, found = (starts.get(`${read.path}\n${read.words[0] ?? ''}`) ?? []).flatMap(from => {
+      sought.set(read.key, found = (starts.get(`${read.path}\n${read.words[0] ?? ''}`) ?? []).flatMap(from => {
         const to = fit(row, read, from);
         if (to === undefined) return [];
         for (let at = from; at < to; at++) if (!row[at].heading && !needed.has(at)) return [];
@@ -282,35 +285,86 @@ function sameSaid<I extends {said: Read}, R extends {read: Read; record: unknown
   const alone = ({from, to, entry}: typeof candidates[number]) => entry.read.words.length === 0 ||
     (entry.read.part === 0 && row[to - 1].section === row[from].section && row[to]?.section !== row[from].section &&
       (row[from - 1]?.section !== row[from].section || row[from - 1].heading !== undefined));
-  return [...groups.values()].flatMap(({placed, at, from}) => {
-    const used = new Map<unknown, Array<typeof candidates[number]>>();
-    const splits = new Map<number, Read[]>(); // the parts used in each section, in the order used
-    for (let i = 0; i < at.length;) {
+  type Candidate = typeof candidates[number];
+  // The parts of one section read so far.
+  type Split = {section: number; count: number; of: number; size: number};
+  type Step = {i: number; split?: Split; taken?: Candidate};
+  const complete = (split?: Split) => !split || split.count === split.of;
+  const saying = ({at}: {at: number[]}) => JSON.stringify(at.map(i => [row[i].path, row[i].word, !!row[i].heading]));
+  const times = new Map<string, number>();
+  for (const group of groups.values()) times.set(saying(group), (times.get(saying(group)) ?? 0) + 1);
+  // How the first sections that took a record did.
+  const takenBy = new Map<unknown, {says: string; part: boolean; alone: boolean}>();
+  // Sections that one record covers go first: it is theirs before it is a piece of a longer one.
+  const covered = ({at, from}: {at: number[]; from: Map<number, Candidate[]>}) => {
+    const first = at.find(i => !row[i].heading) ?? at[0];
+    return [...from.values()].some(list => list.some(({from, to}) => from <= first && to > at.at(-1)!));
+  };
+  const order = [...groups.values()].map(group => ({group, whole: covered(group)}))
+    .sort((a, b) => Number(b.whole) - Number(a.whole));
+  return order.flatMap(({group}) => {
+    const {placed, at, from} = group;
+    for (const list of from.values()) {
+      list.sort((a, b) => Number(takenBy.has(a.entry.record)) - Number(takenBy.has(b.entry.record)) ||
+        b.to - a.to || a.entry.read.part - b.entry.read.part);
+    }
+    const says = saying(group);
+    const used = new Map<unknown, Candidate[]>();
+    // What may follow: each record that can be at this word; with none, the word is passed over if it may be.
+    const after = ({i, split}: Step): Step[] => {
+      if (i >= at.length) return [];
       const here = row[at[i]];
-      let best: typeof candidates[number] | undefined;
+      const steps: Step[] = [];
       for (const candidate of from.get(at[i]) ?? []) {
         const {record, read} = candidate.entry;
         const again = used.get(record);
         if (again && !(alone(candidate) && alone(again[0]))) continue;
-        const longer = best ? candidate.to - best.to : 1;
-        // The longest one and, of parts that say the same, the earliest.
-        if (longer > 0 || (longer === 0 && read.part < best!.entry.read.part)) best = candidate;
+        const other = takenBy.get(record);
+        if (other && other.says !== says && !(other.part && read.part > 0) && !(other.alone && alone(candidate))) continue;
+        let parts = split;
+        if (read.part > 0) {
+          const follows = split?.section === here.section ? read.of === split.of && read.part === split.count + 1 &&
+            split.size + read.size + 2 > limits.chunk : complete(split) && read.part === 1;
+          if (!follows) continue;
+          parts = {section: here.section, count: read.part, of: read.of, size: read.size};
+        }
+        let j = i;
+        while (j < at.length && at[j] < candidate.to) j++;
+        steps.push({i: j, split: parts, taken: candidate});
       }
-      if (best) {
-        addTo(used, best.entry.record, best);
-        const {read} = best.entry;
-        if (read.part > 0) addTo(splits, here.section, read);
-        while (i < at.length && at[i] < best.to) i++;
-      } else if (needed.has(at[i]) && (!here.heading || here.heading.bare)) {
-        return [];
-      } else i++;
+      if (steps.length === 0 && !(needed.has(at[i]) && (!here.heading || here.heading.bare))) steps.push({i: i + 1, split});
+      return steps;
+    };
+    // Where nothing led to the end is not gone through again.
+    const state = ({i, split}: Step) => `${i} ${split?.section} ${split?.count} ${split?.of} ${split?.size}`;
+    const failed = new Set<string>();
+    const path: Array<{step: Step; next: Step[]; tried: number}> = [{step: {i: 0}, next: after({i: 0}), tried: 0}];
+    while (path.length > 0) {
+      const top = path.at(-1)!;
+      if (top.step.i >= at.length && complete(top.step.split) && used.size > 0) break;
+      const step = top.next[top.tried++];
+      if (!step) {
+        failed.add(state(top.step));
+        path.pop();
+        if (!top.step.taken) continue;
+        const {record} = top.step.taken.entry;
+        used.get(record)!.pop();
+        if (used.get(record)!.length === 0) used.delete(record);
+      } else if (!failed.has(state(step))) {
+        if (step.taken) addTo(used, step.taken.entry.record, step.taken);
+        path.push({step, next: after(step), tried: 0});
+      }
     }
-    if (used.size === 0 || !wholeSplits([...splits.values()])) return [];
+    if (path.length === 0) return [];
+    for (const [record, [first]] of used) {
+      if (!takenBy.has(record)) takenBy.set(record, {says, part: first.entry.read.part > 0, alone: alone(first)});
+    }
     const of = (item: I) => {
       const own = placed.find(entry => entry.item === item)!;
       return [...used.values()].flat().filter(({from, to}) => from < own.to && own.from < to).map(({entry}) => entry);
     };
-    return [{items: placed.map(({item}) => item), records: [...used.values()].map(([{entry}]) => entry), of}];
+    return [{items: placed.map(({item}) => item), records: [...used.values()].map(([{entry}]) => entry), of,
+      twice: times.get(says)! > 1}];
   });
 }
 
@@ -692,9 +746,12 @@ function makePlan(folder: string, name: string, scope: Scope, database: string, 
     const recut = (note: Cut, records: typeof stored) => {
       const mine = chunks.filter(item => item.note === note);
       for (const group of sameSaid(note.row, mine, records)) {
-        // What is written as it was is left to the passes that compare texts.
-        if (group.items.every(item => item.done || texts.has(normalise(item.chunk.text)))) continue;
-        for (const {record} of group.records) {
+        // What is written as it was is left to the passes that compare texts. Two sections that say the same may
+        // have been stored cut in two ways: the records that no chunk writes are kept all the same.
+        const asWritten = group.items.every(item => item.done || texts.has(normalise(item.chunk.text)));
+        if (asWritten && !group.twice) continue;
+        const written = new Set(asWritten ? mine.map(item => normalise(item.chunk.text)) : []);
+        for (const {record} of group.records.filter(({record}) => !written.has(normalise(record.text)))) {
           const key = normalise(record.text);
           const list = free.get(key);
           if (list?.includes(record)) list.splice(list.indexOf(record), 1);
@@ -708,6 +765,7 @@ function makePlan(folder: string, name: string, scope: Scope, database: string, 
           taken.add(record.id);
           use(note.file, record.id);
         }
+        if (asWritten) continue;
         for (const item of group.items) {
           item.done = true;
           held.add(normalise(item.chunk.text));

@@ -32,6 +32,7 @@ Correcting keeps the history and only retiring erases. Importing again did the o
 - A withdrawn chunk is still recognised only whole, because its text is erased: if other spacing moved the cut, its file is held, and under a new name the summary only warns.
 - The memory keeps no order between notes. Sections of a long file that are separate notes can change places and nothing is stored: each note says what it said.
 - Notes that the person numbered ", parte 1 de M" to "M de M", with the size an import would have cut, are read as parts of one section.
+- A stored note does not say who numbered it: deleting "Obra, parte 1 de 3" and adding "Obra", with other text, keeps the old one as history of the new one.
 - Spaces are ignored everywhere, also the indentation that nests one item of a list under another. One exception counts as a change: a tab inside a heading of a note saved in parts, whose header holds "?" for it.
 - A block of text moved between two sections with the same title and the same headings above, when the two are kept as separate notes, is not seen: every note still says what it said.
 - A note that holds several sections, one of them edited in an import that also cuts it in another way, is retired and its sections are stored again, without history.
