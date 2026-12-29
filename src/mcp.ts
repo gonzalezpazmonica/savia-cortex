@@ -7,7 +7,6 @@ import {
 } from '@modelcontextprotocol/sdk/types.js';
 import { isExpired, loadIdentity } from './identity.ts';
 import { readBudget } from './mcp_budget.ts';
-import { openCriteria } from './mcp_criteria.ts';
 import { openProposals, PROPOSAL_MAX_BUFFER } from './mcp_propose.ts';
 import { RECORD_ID, STATUS, TOOLS, envelope } from './mcp_schema.ts';
 import { CortexError, Store } from './store.ts';
@@ -110,8 +109,8 @@ async function main() {
     path: proposalsPath, mainPath: databasePath, identity, diagnostic,
     clientInfo: () => server.getClientVersion(),
   }) : undefined;
-  // Without the proposal tools there is no store to keep the drafts in.
-  const criteria = ruling && proposals ? openCriteria({scopePath, databasePath, proposalsPath, identity, diagnostic, client: {
+  // Without the proposal tools there is no store to keep the drafts in. Loaded only then, so that no other launch takes longer.
+  const criteria = ruling && proposals ? (await import('./mcp_criteria.ts')).openCriteria({scopePath, databasePath, proposalsPath, identity, diagnostic, client: {
     supported: () => { const form = server.getClientCapabilities()?.elicitation; return form !== undefined && (form.form !== undefined || form.url === undefined); },
     ask: (params, options) => server.elicitInput(params, options),
   }}) : undefined;
