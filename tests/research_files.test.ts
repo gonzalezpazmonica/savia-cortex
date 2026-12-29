@@ -1037,3 +1037,201 @@ test('C3: a result of the test declared after the reopening does not make its no
   await link(store, b.research_id, 'result', {record_id: note(store, 'medida más tarde'), about: b.mill, says: 'for', test: test_});
   await assert.doesNotReject(link(store, b.research_id, 'result', {record_id: report, about: b.mill, says: 'for', test: test_}));
 });
+
+// ── Every order ────────────────────────────────────────────────────────────
+
+// The invariant of the contract: a refuted hypothesis is only reopened with a proof that had not been weighed before,
+// in whatever order things are written. The model below says that with words, sources and two moments (when a note was
+// first saved, when it was linked), and asks nothing of the program. After a `reopen` that is accepted, its note has
+// nothing weighed before; an accepted `link` adds nothing weighed to any reopening there already is. And the other way
+// round, as the control: what is refused is what the model would not accept, so that refusing more does not pass.
+const FACTS = ['save', 'twin', 'copy', 'like support', 'like earlier', 'like refutation', 'like old result', 'stale',
+  'correct stale', 'correct', 'for', 'against', 'unclear', 'earlier', 'later', 'refute', 'refute with it', 'reopen', 'withdraw',
+  'retest'] as const;
+type Fact = typeof FACTS[number];
+const PREFIXES = ['test never run', 'reopened and refuted again', 'test run before the refutation'] as const;
+
+type Held = {id: string; words: Set<string>; sources: Set<string>; saved: number; gone: boolean};
+type Weight = {kind: 'support' | 'result' | 'refutation' | 'reopening'; note: Held; at: number; says?: string; test?: true};
+
+const shares = (a: Set<string>, b: Set<string>) => [...a].some(item => b.has(item));
+
+// What had been weighed before of the reopening `links[index]`, one name for each thing.
+function weighedIn(links: Weight[], index: number): string[] {
+  const {note: proof, at} = links[index];
+  if (proof.gone) return [];
+  const mark = Math.max(...links.filter(link => link.kind === 'refutation' && link.at < at).map(link => link.at));
+  const found = proof.saved < mark ? ['saved before the refutation'] : [];
+  const copy = (note: Held) => !note.gone && shares(note.words, proof.words);
+  for (const link of links) {
+    const before = link.note.saved < mark || ((link.kind === 'refutation' || link.kind === 'reopening') && link.at < at);
+    if (link.note !== proof && !link.note.gone && before &&
+      (shares(link.note.words, proof.words) || shares(link.note.sources, proof.sources))) found.push(`origin ${link.note.id}`);
+    if (link.says === 'unclear' && copy(link.note)) found.push(`unclear ${link.note.id}`);
+  }
+  if (!links.some(link => link.test && copy(link.note))) return found;
+  for (const link of links) {
+    const itself = link.note === proof || (copy(link.note) && link.note.saved > mark && link.says !== 'against');
+    if (link.test && !link.note.gone && !itself && (link.at < at || link.note.saved < proof.saved)) found.push(`run ${link.note.id}`);
+  }
+  return found;
+}
+
+const weighedAll = (links: Weight[]) => links.flatMap((link, i) =>
+  link.kind === 'reopening' ? weighedIn(links, i).map(what => `${link.at}: ${what}`) : []);
+
+// One file in a namespace of its own, taken to where `prefix` says, and then the facts one by one.
+// `broken` keeps the first sequence that breaks the invariant in each way: by the write and by what had been weighed.
+async function sequence(store: Store, namespace: string, prefix: typeof PREFIXES[number], facts: Fact[], accepted: {n: number},
+  broken: Map<string, string>) {
+  const owner = {...scope, namespace};
+  let clock = 0;
+  let key = 0;
+  const links: Weight[] = [];
+  const save = (words: string, source: string): Held => ({
+    id: (store.execute(owner, 'observe', {...observation(`${namespace}-${key++}`, words), source_ref: source}) as Json).record_id,
+    words: new Set([words]), sources: new Set([source]), saved: ++clock, gone: false});
+  const fresh = (words = `nota ${++key}`, source = `fixture:s${++key}`) => save(words, source);
+  const question = save('una pregunta', 'fixture:q');
+  const {research_id} = await run(store, 'open', {question_record_id: question.id, idempotency_key: `${namespace}-o`}, owner) as Json;
+  const write = async (operation: string, input: Json) =>
+    run(store, operation, {research_id, idempotency_key: `${namespace}-w${key++}`, ...input}, owner);
+
+  const support = fresh('el apoyo', 'fixture:apoyo');
+  const h = (await write('link', {role: 'hypothesis', statement: 'una hipótesis', support: [{record_id: support.id, group: 'g'}]})).claim_id;
+  links.push({kind: 'support', note: support, at: ++clock});
+  const stale = fresh('una nota de antes', 'fixture:antes');
+  let test = fresh('la prueba', 'fixture:plan');
+  await write('link', {role: 'test', record_id: test.id, about: h});
+
+  // An accepted write goes into the model. A refused one leaves nothing, and the model has to say why.
+  const tried = async (operation: 'link' | 'reopen', weight: Weight, input: Json, name: string) => {
+    weight.at = ++clock;
+    const before = new Set(weighedAll(links));
+    const after = [...links, weight];
+    const added = operation === 'reopen' ? weighedIn(after, links.length) : weighedAll(after).filter(what => !before.has(what));
+    const broke = (way: string) => { if (!broken.has(way)) broken.set(way, facts.join(', ')); };
+    try {
+      await write(operation, input);
+    } catch (error) {
+      const {code} = error as CortexError;
+      if (code !== 'CONFLICT' && code !== 'NOT_FOUND') throw error;
+      const reopened = Math.max(0, ...links.filter(link => link.kind === 'reopening' && !link.note.gone).map(link => link.at));
+      const why = weight.note.gone || added.length > 0 || (operation === 'reopen' ?
+        !links.some(link => link.kind === 'refutation' && link.at > reopened) :
+        links.some(link => link.kind === weight.kind && link.note === weight.note));
+      if (!why) broke(`refused ${name}: nothing was weighed before`);
+      return;
+    }
+    links.push(weight);
+    for (const what of added) {
+      broke(`${operation === 'reopen' ? 'reopen' : `link ${name}`}: ${what.replace(/^\d+: /, '').replace(/ [0-9a-f]{8}-.*/, '')}`);
+    }
+    if (operation === 'reopen') accepted.n++;
+  };
+  const result = (note: Held, says: string, name: string) => tried('link', {kind: 'result', note, at: 0, says, ...(says !== 'unclear' && {test: true as const})},
+    {role: 'result', record_id: note.id, about: h, says, ...(says !== 'unclear' && {test: test.id})}, name);
+  const refute = (note = fresh(undefined, undefined), withTest = false) => tried('link',
+    {kind: 'refutation', note, at: 0, ...(withTest && {test: true as const})},
+    {role: 'refutation', record_id: note.id, about: h, ...(withTest && {test: test.id})}, 'refute');
+  const reopening = (note: Held) => tried('reopen', {kind: 'reopening', note, at: 0}, {claim_id: h, record_id: note.id}, 'reopen');
+
+  let old: Held | undefined;
+  const refutation = fresh('salió mal', 'fixture:no');
+  if (prefix === 'test run before the refutation') {
+    old = fresh('el resultado de antes', 'fixture:lab');
+    await result(old, 'against', 'old result');
+    await refute(refutation, true);
+  } else await refute(refutation);
+  const earlier = fresh('la medida temprana', 'fixture:temprana');
+  const first = fresh('la medida', 'fixture:medida');
+  let latest = first;
+  if (prefix === 'reopened and refuted again') {
+    await reopening(first);
+    await refute();
+  }
+
+  const correct = async (note: Held) => {
+    if (note.gone) return;
+    const words = `corregida ${++key}`;
+    const source = `fixture:c${key++}`;
+    const {parseBatch, runBatch} = await import('../src/batch.ts');
+    note.id = runBatch(store, owner, parseBatch({schema_version: 1, observe: [{...observation(`${namespace}-c${key}`, words),
+      source_ref: source, replaces: [{record_id: note.id, expected_version: 1}]}]})).observe[0].record_id as string;
+    note.words.add(words);
+    note.sources.add(source);
+    clock++;
+  };
+  const last = <T>(set: Set<T>) => [...set].at(-1)!;
+  for (const fact of facts) {
+    if (fact === 'save') latest = fresh();
+    else if (fact === 'twin') latest = fresh(last(latest.words), last(latest.sources));
+    else if (fact === 'copy') latest = fresh([...first.words][0]);
+    else if (fact === 'like support') latest = fresh(undefined, 'fixture:apoyo');
+    else if (fact === 'like earlier') latest = fresh(undefined, 'fixture:temprana');
+    else if (fact === 'like refutation') latest = fresh(undefined, 'fixture:no');
+    else if (fact === 'like old result') latest = fresh(undefined, 'fixture:lab');
+    else if (fact === 'stale') latest = stale;
+    else if (fact === 'correct stale') { await correct(stale); latest = stale; }
+    else if (fact === 'correct') await correct(first);
+    else if (fact === 'for' || fact === 'against' || fact === 'unclear') await result(latest, fact, fact);
+    else if (fact === 'earlier') await result(earlier, 'against', fact);
+    else if (fact === 'later') await result(fresh(), 'against', fact);
+    else if (fact === 'refute') await refute();
+    else if (fact === 'refute with it') await refute(latest);
+    else if (fact === 'reopen') await reopening(latest);
+    else if (fact === 'withdraw') {
+      const note = old ?? earlier;
+      if (!note.gone) store.execute(owner, 'revoke', revocation(`${namespace}-x${key++}`, note.id));
+      note.gone = true;
+    } else {
+      test = fresh('la prueba', `fixture:otra-vez-${key}`);
+      await write('link', {role: 'test', record_id: test.id, about: h});
+    }
+  }
+}
+
+// Only a `reopen` or a note linked can break it, so a sequence is run when it has a `reopen` and ends in one of those:
+// any other says nothing that a shorter one does not. All of those of three facts after each prefix are run (673), and
+// with them all the shorter ones, which are their beginnings. Of the longer ones a sample with a fixed seed: 100 of the
+// 15 987 of four facts and 100 of the 367 753 of five, so 383 640 are left out after each prefix.
+const CHECKED: Fact[] = ['for', 'against', 'unclear', 'earlier', 'later', 'refute', 'refute with it', 'reopen'];
+const SAMPLE: Record<number, number> = {4: 100, 5: 100};
+function* sequences(length: number): Generator<Fact[]> {
+  if (length === 0) { yield []; return; }
+  for (const head of sequences(length - 1)) for (const fact of FACTS) yield [...head, fact];
+}
+const runs = (facts: Fact[]) => facts.includes('reopen') && CHECKED.includes(facts.at(-1)!);
+function sampled(length: number, count: number, seed: number): Fact[][] {
+  let state = seed;
+  const next = (n: number) => { state = (Math.imul(state, 1664525) + 1013904223) >>> 0; return Math.floor(state / 2 ** 32 * n); };
+  const drawn: Fact[][] = [];
+  while (drawn.length < count) {
+    const list = Array.from({length}, () => FACTS[next(FACTS.length)]);
+    if (runs(list)) drawn.push(list);
+  }
+  return drawn;
+}
+
+for (const [i, prefix] of PREFIXES.entries()) {
+  test(`C3: a hypothesis is only reopened with a proof not weighed before, in any order: ${prefix}`, async t => {
+    const list = [...[...sequences(3)].filter(runs),
+      ...Object.entries(SAMPLE).flatMap(([length, count]) => sampled(Number(length), count, 20261229 + i))];
+    const accepted = {n: 0};
+    const broken = new Map<string, string>();
+    let store!: Store;
+    for (const [n, facts] of list.entries()) {
+      // A new database now and then: a namespace per sequence, and none of them large.
+      if (n % 100 === 0) {
+        store = workspace(t).open();
+        // Nothing here has to outlive the process: without waiting for the disk this takes a tenth of the time.
+        (store as unknown as {db: DatabaseSync}).db.exec('PRAGMA synchronous=OFF');
+      }
+      await sequence(store, `s${n}`, prefix, facts, accepted, broken);
+    }
+    assert.deepEqual(Object.fromEntries(broken), {});
+    // Refusing everything would keep the invariant too.
+    assert.ok(accepted.n > list.length / 10, `${accepted.n} reopenings accepted of ${list.length} sequences`);
+    t.diagnostic(`${list.length} sequences, ${accepted.n} reopenings accepted`);
+  });
+}
