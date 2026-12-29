@@ -5,7 +5,7 @@
 import type { Scope } from './schema.ts';
 import { loose, type Store, type TidyNote } from './store.ts';
 import type { Card } from './tidy_apply.ts';
-import { type Candidate, type Kind, KIND_NAMES, type TidyStore } from './tidy_store.ts';
+import type { Candidate, Kind, Pass, TidyStore } from './tidy_store.ts';
 
 type Note = Pick<TidyNote, 'record_id' | 'version' | 'text' | 'source_ref' | 'recorded_at' | 'kind' | 'project' | 'entered_via' | 'principal'>;
 
@@ -199,12 +199,15 @@ function find(notes: Note[], now: Date, clean: (note: Note) => boolean) {
   const ref = (i: number) => ({record_id: notes[i].record_id, version: notes[i].version});
   const repeated: Candidate[] = [];
   const firsts: number[] = [];
+  // Of every note that is one of several copies, the one of them that stays.
+  const stays = new Map<string, string>();
   let compared = 0;
   for (const members of same.values()) {
     // The one that stays: approved by a person before one that was not, and then the oldest.
     const [kept] = members.toSorted((i, j) => Number(byPerson(notes[j])) - Number(byPerson(notes[i])) ||
       (notes[i].recorded_at < notes[j].recorded_at ? -1 : notes[i].recorded_at > notes[j].recorded_at ? 1 : i - j));
     firsts.push(kept);
+    if (members.length > 1) for (const i of members) stays.set(notes[i].record_id, notes[kept].record_id);
     compared += members.length - 1;
     for (const i of members) if (i !== kept) repeated.push({kind: 'repeated', reason: 'same_text', notes: [ref(kept), ref(i)]});
   }
@@ -271,7 +274,7 @@ function find(notes: Note[], now: Date, clean: (note: Note) => boolean) {
   const past: Candidate[] = firsts.filter(i => limitPassed(notes[i].text, now))
     .map(i => ({kind: 'past_date', reason: 'date_passed', notes: [ref(i)]}));
 
-  return {candidates: [...repeated, ...written, ...past, ...changed], compared, apart, otherKind};
+  return {candidates: [...repeated, ...written, ...past, ...changed], compared, apart, otherKind, stays};
 }
 
 // Looks at every note in force and leaves in the tray what it finds. It changes no note.
@@ -284,29 +287,25 @@ export function searchNotes(tray: TidyStore, main: Store, scope: Scope, now: Dat
     if (is === undefined) known.set(note.record_id, is = main.withdrawnBefore(scope.namespace, note.text, true).length === 0);
     return is;
   };
-  const {candidates, compared, apart, otherKind} = find(notes, now, clean);
+  const {candidates, compared, apart, otherKind, stays} = find(notes, now, clean);
   const byId = new Map(notes.map(note => [note.record_id, note]));
-  // A withdrawn text is looked for only in the notes of what waits, which is little: asked of every note it takes long. A card
-  // with one goes, also one from an earlier pass, and its place is filled again.
-  const added = new Set<string>();
-  let pool = candidates, leftOut = 0;
-  for (;;) {
-    leftOut = 0;
-    for (let at = 0; at === 0 || (at < pool.length && leftOut === 0); at += CHUNK) {
-      const said = tray.propose(main, scope, 'rule', pool.slice(at, at + CHUNK));
-      for (const id of said.added) added.add(id);
-      leftOut = said.left_out + (said.left_out > 0 ? Math.max(0, pool.length - at - CHUNK) : 0);
-    }
-    const held = KIND_NAMES.flatMap(kind => tray.waiting(main, scope, kind)).filter(row => row.notes.some(({record_id}) => {
-      const note = byId.get(record_id);
-      return note !== undefined && !clean(note);
-    }));
-    if (held.length === 0) break;
-    tray.transaction(() => held.forEach(row => tray.drop(row.proposal_id)));
-    for (const row of held) added.delete(row.proposal_id);
-    pool = pool.filter(candidate => candidate.notes.every(({record_id}) => known.get(record_id) !== false));
+  // A card stands while its notes may be shown and it is about the copy that stays: among the repeated ones that one goes
+  // first, and the rules make no other card about the rest. A withdrawn text is looked for only in the notes of what is
+  // about to wait, which is little: asked of every note it takes long.
+  const stands: NonNullable<Pass['stands']> = ({kind, notes: refs, said_by}) => refs.every(({record_id}, i) => {
+    const note = byId.get(record_id);
+    if (note !== undefined && !clean(note)) return false;
+    const kept = stays.get(record_id);
+    if (kept === undefined || kept === record_id) return true;
+    return kind === 'repeated' ? i > 0 && refs[0].record_id === kept : said_by?.source === 'model';
+  });
+  let added = 0, leftOut = 0;
+  for (let at = 0; at === 0 || (at < candidates.length && leftOut === 0); at += CHUNK) {
+    const said = tray.propose(main, scope, 'rule', candidates.slice(at, at + CHUNK), {stands, more: Math.max(0, candidates.length - at - CHUNK)});
+    added += said.added.length;
+    leftOut = said.left_out;
   }
   const {waiting, kinds} = tray.summary(main, scope);
-  return {notes: notes.length, compared, possible: notes.length * (notes.length - 1) / 2, added: added.size, waiting, kinds,
+  return {notes: notes.length, compared, possible: notes.length * (notes.length - 1) / 2, added, waiting, kinds,
     left_out: leftOut, apart, other_kind: otherKind, contradictions: 'not_searched'};
 }

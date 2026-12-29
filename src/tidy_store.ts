@@ -34,6 +34,9 @@ export type State = 'waiting' | 'applied' | 'both' | 'rejected' | 'undone';
 export type TidyRow = Candidate & {proposal_id: string; said_by: {source: 'rule' | 'model'; model: string | null}; proposed_at: string;
   state: State; answer: string | null; subject: string | null; batch_id: string | null; position: number | null; answered_at: string | null};
 export type Proposed = {added: string[]; already_waiting: number; answered_before: number; not_in_force: number; not_repeated: number; left_out: number};
+// What a pass of the rules adds to a call of `propose`: which cards, waiting or proposed, still stand, and how many more
+// candidates it has behind these, which are left out too once these do not fit.
+export type Pass = {stands?: (card: Candidate & {said_by?: TidyRow['said_by']}) => boolean; more?: number};
 export type Batch = {batch_id: string; kind: Kind; applied_at: string;
   cards: Array<{proposal_id: string; state: 'applied' | 'undone'; answer: string; record_ids: string[]}>};
 export type Summary = {waiting: number; max: number; kinds: Record<Kind, number>; left_out: number; batches: Batch[]};
@@ -178,8 +181,9 @@ export class TidyStore {
 
   // Adds proposals from one source. The whole call is refused if any is malformed. What the person already answered of the same
   // notes and kind is not asked again, whoever proposes it now and in whatever order, and past MAX_WAITING they are left out, the
-  // last ones first: `left_out` says how many, and `summary` goes on saying it until this source proposes again.
-  propose(main: Store, owner: Scope, source: Source, items: Candidate[]): Proposed {
+  // last ones first: `left_out` says how many, and `summary` goes on saying it until this source proposes again. What does
+  // not stand goes and what comes in does so in one write, so that no card that should not wait does so in between.
+  propose(main: Store, owner: Scope, source: Source, items: Candidate[], {stands = () => true, more = 0}: Pass = {}): Proposed {
     const scope = scopeFrom(owner);
     const model = source === 'rule' ? null : object(source).model;
     if (model !== null && (typeof model !== 'string' || !MODEL.test(model))) throw new CortexError('INVALID_INPUT');
@@ -188,6 +192,7 @@ export class TidyStore {
     return this.transaction(() => {
       this.settle(main, scope);
       this.prune(main, scope);
+      for (const row of this.rows(scope, "state='waiting'")) if (!stands(row)) this.drop(row.proposal_id);
       const said: Proposed = {added: [], already_waiting: 0, answered_before: 0, not_in_force: 0, not_repeated: 0, left_out: 0};
       const now = main.tidyStandings(scope.namespace, candidates.map(idsOf));
       let room = MAX_WAITING - this.rows(scope, "state='waiting'").length;
@@ -201,7 +206,7 @@ export class TidyStore {
         // They take one yes for all of them, so it is not left to who proposes.
         else if (kind === 'repeated' && !this.identical(main, scope, candidate)) said.not_repeated++;
         else if (room === 0) said.left_out++;
-        else {
+        else if (stands(candidate)) {
           const id = randomUUID();
           this.db.prepare("INSERT INTO tidy_proposals VALUES(?,?,?,?,?,?,?,?,?,?,'waiting',NULL,NULL,NULL,NULL,NULL)").run(id, scope.principal, scope.namespace,
             kind, reason, model === null ? 'rule' : 'model', model, JSON.stringify(notes.map(note => [note.record_id, note.version])), pairOf(notes), at);
@@ -209,6 +214,7 @@ export class TidyStore {
           room--;
         }
       });
+      if (said.left_out > 0) said.left_out += more;
       this.db.prepare('INSERT OR REPLACE INTO tidy_passes VALUES(?,?,?,?,?)')
         .run(scope.principal, scope.namespace, model === null ? 'rule' : `model:${model}`, said.left_out, at);
       return said;
