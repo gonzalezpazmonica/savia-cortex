@@ -27,7 +27,7 @@ Episodes are not knowledge and nothing answers with them. What they teach needs 
 - A lesson that is reworded is not recognised as answered or withdrawn, as with any note. This includes changing only one of its whens.
 - The text of a rejected lesson stays in the episode file until its episodes are forgotten.
 - Without the episode file the lessons that wait cannot be shown. Those approved are notes and stay.
-- Forgetting an episode does not touch a note already approved: its source goes on naming it.
+- Forgetting an episode, or withdrawing a note that one of them names, does not touch a lesson already approved: it is a note, its source goes on naming the episodes, and it is withdrawn or set aside as any other.
 - An earlier Cortex does not know the kind `lesson` in a tray that has any.
 - No tool of the MCP server shows or proposes lessons yet.
 
