@@ -12,6 +12,7 @@ import { insert, runAgenda } from '../src/agenda.ts';
 import { SECTIONS } from '../src/bundle_set.ts';
 import { depends } from '../src/dependencies_cli.ts';
 import { ProposalStore } from '../src/proposal_store.ts';
+import { runResearch } from '../src/research.ts';
 import { recordImport } from '../src/sources.ts';
 import { observeFields, type Store, type StoreOptions, WithdrawnBefore } from '../src/store.ts';
 import { cli, lines, observation, proposal, refused, revocation, saved, scope, type Workspace, workspace } from './support/sc014.ts';
@@ -121,6 +122,7 @@ function scene(store: Store, w: Workspace): Ids {
   store.execute(scope, 'withdraw', {record_ids: [ids.gone], reason_record_id: ids.reason, reason_code: 'private', idempotency_key: 'withdraw'});
   linked(w.db, ids);
   asked(store, w.db, ids.reason);
+  inquired(store, w.db, ids);
   return ids;
 }
 
@@ -145,6 +147,16 @@ function asked(store: Store, database: string, id: string) {
   runAgenda(store, scope, 'defer', {agenda_id: id, until: '2098-01-01T00:00:00Z', idempotency_key: 'a-defer'});
   runAgenda(store, scope, 'abandon', {agenda_id: id, reason_code: 'mistaken', idempotency_key: 'a-abandon'});
   runAgenda(store, scope, 'reopen', {agenda_id: id, idempotency_key: 'a-reopen'});
+}
+
+// The file of a question, with a hypothesis that was refuted and opened again.
+function inquired(store: Store, database: string, ids: Ids) {
+  const {research_id} = runResearch(store, scope, 'open', {question_record_id: ids.kept, idempotency_key: 'i-open'}) as {research_id: string};
+  const link = (key: string, fields: object) => runResearch(store, scope, 'link', {research_id, idempotency_key: key, ...fields});
+  link('i-hypothesis', {role: 'hypothesis', claim_id: ids.firm});
+  link('i-refutation', {role: 'refutation', record_id: ids.new, about: ids.firm});
+  const db = new DatabaseSync(database);
+  try { db.prepare('INSERT INTO research_reopenings VALUES(?,?,3,?,?,1,?)').run(scope.namespace, research_id, ids.firm, ids.derived, new Date().toISOString()); } finally { db.close(); }
 }
 
 // A workspace with that scene, copied with its history, and the store closed.

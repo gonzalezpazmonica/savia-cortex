@@ -9,6 +9,7 @@ import { test } from 'node:test';
 import { runAgenda } from '../src/agenda.ts';
 import { SECTIONS } from '../src/bundle_set.ts';
 import { depends } from '../src/dependencies_cli.ts';
+import { runResearch } from '../src/research.ts';
 import { recordImport, runSources } from '../src/sources.ts';
 import { observeFields, type Store, type StoreOptions } from '../src/store.ts';
 import { cli, observation, refused, revocation, saved, scope, type Workspace, workspace } from './support/sc014.ts';
@@ -270,6 +271,69 @@ test('C2: what the agenda names and the copy does not have is said, also inside 
     exported(w.open(broken, DAY), set);
     const error = refused(() => restored(w, set), 'INVALID_BUNDLE', /^SET_LINKS_MISSING: /);
     assert.ok(error.detail!.includes(`${table}: ${lost}`), error.detail);
+  }
+});
+
+// A question with a hypothesis that was refuted, reopened, and what is left to do.
+function inquiry(store: Store) {
+  const note = (key: string, text = `texto inventado ${key}`) => saved(store, key, text);
+  const question = note('question', '¿por qué gotea el depósito inventado?');
+  const {research_id} = runResearch(store, scope, 'open', {question_record_id: question, idempotency_key: 'open'}) as {research_id: string};
+  const link = (key: string, fields: object) => runResearch(store, scope, 'link', {research_id, idempotency_key: key, ...fields}) as {claim_id: string};
+  const support = note('support', 'la junta inventada está seca');
+  const {claim_id} = link('h', {role: 'hypothesis', statement: 'la junta está rota', support: [{record_id: support, group: 'g'}]});
+  const trial = note('test', 'mirar la junta con tinta');
+  link('t', {role: 'test', record_id: trial, about: claim_id});
+  link('r', {role: 'result', record_id: note('result', 'la tinta no pasa'), about: claim_id, says: 'against', test: trial});
+  link('f', {role: 'refutation', record_id: note('against', 'la junta aguanta la presión'), about: claim_id});
+  const proof = note('proof', 'con frío la junta sí deja pasar agua');
+  runResearch(store, scope, 'reopen', {research_id, claim_id, record_id: proof, idempotency_key: 'reopen'});
+  link('c', {role: 'conclusion', claim_id});
+  const {agenda_id} = runAgenda(store, scope, 'add', {...observation('todo', 'cambiar la junta inventada'), type: 'commitment', match: 'all',
+    conditions: [{on: 'date', at: day(1)}], expires_at: day(200)}) as {agenda_id: string};
+  link('p', {role: 'pending', agenda_id});
+  return {research_id, question, claim_id, support, proof, agenda_id};
+}
+const RESEARCH = ['research', 'research_links', 'research_reopenings'];
+
+test('C2: the file of an inquiry comes back with its links, what refuted a hypothesis and what opened it again', t => {
+  const w = workspace(t);
+  const store = w.open(w.db, DAY);
+  const {research_id, claim_id, proof} = inquiry(store);
+  const seen = (from: Store) => [runResearch(from, scope, 'list', {}), runResearch(from, scope, 'show', {research_id, max_bytes: 100_000})];
+  const before = seen(store);
+  assert.deepEqual((before[1] as {hypotheses: Array<{status: string}>}).hypotheses.map(one => one.status), ['reopened']);
+  const set = join(w.dir, 'set');
+  exported(store, set);
+  const path = restored(w, set);
+  for (const table of RESEARCH) assert.deepEqual([table, rows(path, table)], [table, rows(w.db, table)]);
+  const back = w.open(path, DAY);
+  assert.deepEqual(seen(back), before);
+  // What was weighed before the copy still was: the proof does not open it again.
+  const link = (key: string, fields: object) => runResearch(back, scope, 'link', {research_id, idempotency_key: key, ...fields});
+  link('f2', {role: 'refutation', record_id: saved(back, 'again', 'tampoco con frío deja pasar agua'), about: claim_id});
+  refused(() => runResearch(back, scope, 'reopen', {research_id, claim_id, record_id: proof, idempotency_key: 'reopen-2'}), 'CONFLICT');
+});
+
+test('C2: what the file of an inquiry names and the copy does not have is said', t => {
+  const w = workspace(t);
+  const store = w.open(w.db, DAY);
+  inquiry(store);
+  store.close();
+  const lost = '00000000-0000-4000-8000-000000000004';
+  const of = (role: string) => `UPDATE research_links SET ref_id='${lost}' WHERE role='${role}'`;
+  for (const [sql, table] of [[`UPDATE research SET question_id='${lost}'`, 'research'],
+    ...['hypothesis', 'conclusion', 'test', 'result', 'refutation', 'pending'].map(role => [of(role), 'research_links']),
+    ...['research_id', 'about', 'test_id', 'after_id'].map(column => [`UPDATE research_links SET ${column}='${lost}' WHERE ${column} IS NOT NULL`, 'research_links']),
+    ...['research_id', 'claim_id', 'record_id'].map(column => [`UPDATE research_reopenings SET ${column}='${lost}'`, 'research_reopenings'])]) {
+    const broken = join(w.dir, `broken-${targets}.sqlite`);
+    copyFileSync(w.db, broken);
+    copyFileSync(w.db + '.withdrawn', broken + '.withdrawn');
+    damage(broken, sql);
+    const set = join(w.dir, `set-${targets}`);
+    exported(w.open(broken, DAY), set);
+    const error = refused(() => restored(w, set), 'INVALID_BUNDLE', /^SET_LINKS_MISSING: /);
+    assert.ok(error.detail!.includes(`${table}: ${lost}`), `${sql}: ${error.detail}`);
   }
 });
 
