@@ -9,6 +9,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { test, type TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { SECTIONS } from '../src/bundle_set.ts';
+import { depends } from '../src/dependencies_cli.ts';
 import { ProposalStore } from '../src/proposal_store.ts';
 import { observeFields, type Store, type StoreOptions, WithdrawnBefore } from '../src/store.ts';
 import { cli, lines, observation, proposal, refused, revocation, saved, scope, type Workspace, workspace } from './support/sc014.ts';
@@ -101,8 +102,9 @@ function stopped(w: Workspace, path: string, action: () => unknown, code: string
 }
 
 type Ids = Record<string, string>;
-// Notes that left in each way, claims with supports, contradictions and a withheld statement, and a withdrawal.
-function scene(store: Store): Ids {
+// Notes that left in each way, claims with supports, contradictions and a withheld statement, a withdrawal, and one of
+// everything else that a copy carries.
+function scene(store: Store, w: Workspace): Ids {
   const ids: Ids = {};
   for (const key of ['kept', 'derived', 'reason', 'gone', 'old', 'wrong']) ids[key] = saved(store, key, `texto inventado ${key}`, {kind: 'idea', project: 'faro'});
   ids.middle = replaced(store, 'middle', ids.old, 'outdated');
@@ -114,14 +116,21 @@ function scene(store: Store): Ids {
   ids.firm = claimed(store, 'firm', 'otra afirmación inventada', {support: [{record_id: ids.derived, group: 'g3'}]});
   ids.withheld = claimed(store, 'withheld', 'una conclusión inventada', {statement_from: [ids.gone], support: [{record_id: ids.kept, group: 'g1'}]});
   store.execute(scope, 'withdraw', {record_ids: [ids.gone], reason_record_id: ids.reason, reason_code: 'private', idempotency_key: 'withdraw'});
+  linked(w.db, ids);
   return ids;
+}
+
+// Conditions of a note and of a claim, one met and one that is not.
+function linked(database: string, ids: Ids) {
+  depends(database, scope, 'add', {dependent_id: ids.derived, condition_id: ids.new, group: 'by-hand'});
+  depends(database, scope, 'add', {dependent_id: ids.firm, condition_id: ids.claim});
 }
 
 // A workspace with that scene, copied with its history, and the store closed.
 function copied(t: TestContext, history = true) {
   const w = workspace(t);
   const store = w.open();
-  const ids = scene(store);
+  const ids = scene(store, w);
   const set = join(w.dir, 'set');
   exported(store, set, history);
   store.close();
@@ -134,7 +143,7 @@ test('C1: more than 4096 notes come back with their history, claims, supports, c
   const w = workspace(t);
   const store = w.open();
   fill(store, 5000);
-  const ids = scene(store);
+  const ids = scene(store, w);
   const set = join(w.dir, 'set');
   assert.equal(exported(store, set).records, 5009);
   const views = (from: Store) => ['claim', 'firm', 'withheld'].flatMap(name => ['status', 'context', 'explanation', 'citations']
@@ -178,7 +187,7 @@ test('C1: without the history it comes back as the copy says, and the replaced n
 test('C1: the state of a claim is worked out again, and a copy that brings one is not valid', t => {
   const w = workspace(t);
   const store = w.open();
-  const ids = scene(store);
+  const ids = scene(store, w);
   store.close();
   const right = contents(w.db).claims;
   // The database that is copied has it wrong, and half way.
@@ -552,7 +561,7 @@ test('C5: a restore killed at any moment leaves the target empty or complete, an
   const w = workspace(t);
   const store = w.open();
   fill(store, 300, i => `nota inventada ${i} ${'relleno '.repeat(200)}`);
-  scene(store);
+  scene(store, w);
   const set = join(w.dir, 'set');
   exported(store, set);
   store.close();
