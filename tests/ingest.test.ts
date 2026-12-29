@@ -1283,3 +1283,21 @@ test('C10: a stored note is not tried in a file that lacks one of its words', as
   assert.match(out, /Trozos a guardar: 30\./);
   assert.equal(work.tried, 0, `${work.tried} places tried for notes that are in no file`);
 });
+
+// Notes made from one template begin alike. Renamed, each is looked for in all of them, and the longest part that
+// fits is the one of the other note.
+test('C4: spaces move nothing in two renamed notes that begin with the same words', t => {
+  const say = (word: string, count: number, gap = '. ') => sentences(word, count).replaceAll('. ', gap);
+  const one = (gap: string) => `# Diario\n\n${say('bomba', 45, gap)}\n\n${say('llave', 72, gap)}\n`;
+  const other = `# Diario\n\n${say('bomba', 45, '.      ')}\n\n${say('llave', 40, '.      ')}\n\n${say('teja', 100)}\n`;
+  const ws = setup(t, {'a.md': one('.      '), 'b.md': other});
+  ws.save();
+  assert.equal(ws.records().length, 4);
+  assert.ok(one('. ').length < limits.chunk, 'one space after each sentence, and the note is whole');
+  ws.remove('a.md');
+  ws.remove('b.md');
+  ws.write('c.md', one('. '));
+  ws.write('d.md', other);
+  const plan = ws.preview();
+  assert.match(plan, NOTHING, plan);
+});
