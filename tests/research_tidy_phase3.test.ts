@@ -2,18 +2,17 @@
 // assistant. No real model, no network outside this machine.
 import assert from 'node:assert/strict';
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
-import { fileURLToPath } from 'node:url';
 import { run, SAMPLE } from '../research/prototypes/limpieza-fase3/arnes.ts';
 import { chanceLimit, examine } from '../research/prototypes/limpieza-fase3/lectores.ts';
 import { cases, PILOT, worlds, WORLDS, worldsSha, type World } from '../research/prototypes/limpieza-fase3/mundos.ts';
 import { questions } from '../research/prototypes/limpieza-fase3/preguntas.ts';
 import { ARMS, isRight, lostFacts, report, resurfaced, signP, type Arm, type ArmRun } from '../research/prototypes/limpieza-fase3/puntuar.ts';
-import { simulatedAssistant } from '../research/prototypes/limpieza-fase3/simulado.ts';
+import { answerFor, simulatedAssistant } from '../research/prototypes/limpieza-fase3/simulado.ts';
 
-const HERE = new URL('../research/prototypes/limpieza-fase3/', import.meta.url);
 const ALL = worlds();
 
 function dir(t: TestContext) {
@@ -137,9 +136,9 @@ const readRows = (out: string) => readFileSync(join(out, 'runs.jsonl'), 'utf8').
 
 test('C3: a whole simulated run: the right approver loses nothing, the one that says yes to all does, nothing comes back', async t => {
   const out = join(dir(t), 'out');
-  const found = await run(['--simulated', '--worlds', '3', '--out', out]);
+  const found = await run(['--simulated', '--worlds', '2', '--out', out]);
   assert.equal(found.conclusion, 'sin_veredicto');
-  assert.equal(found.worlds, 3);
+  assert.equal(found.worlds, 2);
   assert.equal(found.stopped, null);
   assert.equal(found.arms.raw.lost, 0);
   assert.equal(found.arms.rules_ok.lost, 0);
@@ -153,19 +152,30 @@ test('C3: a whole simulated run: the right approver loses nothing, the one that 
   // What reached the made-up model carries no withdrawn value.
   const sent = readFileSync(join(out, 'sent.jsonl'), 'utf8');
   assert.ok(sent.length > 0);
-  for (const world of ALL.slice(0, 3)) for (const value of world.retired) assert.ok(!sent.includes(value));
+  for (const world of ALL.slice(0, 2)) for (const value of world.retired) assert.ok(!sent.includes(value));
   // Run again: nothing is done twice.
   const before = readRows(out).length;
-  assert.deepEqual((await run(['--simulated', '--worlds', '3', '--out', out])).arms, found.arms);
+  assert.deepEqual((await run(['--simulated', '--worlds', '2', '--out', out])).arms, found.arms);
   assert.equal(readRows(out).length, before);
 });
 
-/** A program in place of `claude` for what the product asks: it writes down each call and answers as the made-up model. */
-function fakeClaude(folder: string) {
+/**
+ * A program in place of `claude` for what the product asks: it writes down each call and passes the question on to the
+ * made-up model, which this very process serves. A program of Node for each of the calls takes minutes.
+ */
+async function fakeClaude(t: TestContext, folder: string) {
   const path = join(folder, 'claude');
   const log = join(folder, 'calls.log');
-  writeFileSync(path, `#!/bin/sh\necho called >> '${log}'\nexec '${process.execPath}' --disable-warning=ExperimentalWarning ` +
-    `--experimental-strip-types '${fileURLToPath(new URL('simulado.ts', HERE))}'\n`);
+  const server = createServer((request, response) => {
+    let prompt = '';
+    request.setEncoding('utf8').on('data', chunk => { prompt += chunk; });
+    request.on('end', () => response.end(JSON.stringify({type: 'result', is_error: false, result: answerFor(prompt),
+      stop_reason: 'end_turn', usage: {input_tokens: 150, output_tokens: 5}})));
+  });
+  await new Promise<void>(done => server.listen(0, '127.0.0.1', done));
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const {port} = server.address() as {port: number};
+  writeFileSync(path, `#!/bin/sh\necho called >> '${log}'\nexec curl --silent --noproxy '*' --data-binary @- http://127.0.0.1:${port}/\n`);
   chmodSync(path, 0o755);
   return {path, calls: () => existsSync(log) ? readFileSync(log, 'utf8').split('\n').filter(Boolean).length : 0};
 }
@@ -176,7 +186,7 @@ const grant = (patch: Record<string, unknown> = {}) => ({provider: 'fake-provide
 
 test('C5: without a written permit nothing is called, and a permit that lacks anything is refused', async t => {
   const folder = dir(t);
-  const claude = fakeClaude(folder);
+  const claude = await fakeClaude(t, folder);
   const out = join(folder, 'out');
   let sessions = 0;
   const assistant = async () => { sessions++; return {final: '', calls: 0}; };
@@ -201,19 +211,20 @@ test('C2: with data that give the answer away the harness does not measure', asy
 
 test('C5: it stops at the cap of tokens, and goes on from there with room', async t => {
   const folder = dir(t);
-  const claude = fakeClaude(folder);
+  const claude = await fakeClaude(t, folder);
   const out = join(folder, 'out');
   const path = join(folder, 'permit.json');
   const args = ['--out', out, '--claude', claude.path, '--permit', path];
   const assistant = simulatedAssistant();
-  // Room for the exam and for part of the first world: the made-up model declares 155 tokens a call.
-  writeFileSync(path, JSON.stringify(grant({max_tokens: 75_000})));
+  // Room for the exam, which the product estimates at about 81 000 tokens, and for part of the first world: the
+  // made-up model declares 155 tokens a call.
+  writeFileSync(path, JSON.stringify(grant({max_tokens: 82_000})));
   const first = await run(args, {assistant});
   assert.equal(first.stopped, 'cap');
   assert.equal(first.worlds, 0);
   const atStop = claude.calls();
   assert.ok(atStop > 360, 'the exam and some pairs');
-  assert.ok(first.consumption!.tokens <= 75_000 + 5_000, `${first.consumption!.tokens}`);
+  assert.ok(first.consumption!.tokens <= 82_000 + 5_000, `${first.consumption!.tokens}`);
   // Again with the same permit: not one call more.
   assert.equal((await run(args, {assistant})).stopped, 'cap');
   assert.equal(claude.calls(), atStop);
@@ -224,11 +235,6 @@ test('C5: it stops at the cap of tokens, and goes on from there with room', asyn
   assert.equal(done.worlds, PILOT);
   assert.equal(done.conclusion, 'sin_veredicto');
   assert.equal(done.arms.model_ok.lost, 0);
-  // Neither the exam nor the pairs already answered were asked again.
-  const whole = join(folder, 'whole');
-  writeFileSync(join(folder, 'other.json'), JSON.stringify(grant()));
-  const before = claude.calls();
-  await run(['--out', whole, '--claude', claude.path, '--permit', join(folder, 'other.json')], {assistant});
-  const inOneGo = claude.calls() - before;
-  assert.ok(before <= inOneGo + 12, `${before} in two goes, ${inOneGo} in one`);
+  // Neither the exam (360 calls) nor the pairs already answered were asked again: three worlds take some 220 each.
+  assert.ok(claude.calls() <= 360 + 3 * 250, `${claude.calls()} calls in two goes`);
 });

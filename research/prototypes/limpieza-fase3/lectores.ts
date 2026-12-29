@@ -75,11 +75,11 @@ const SCORES: Record<string, (c: Case) => number> = {shared_words: c => sharedWo
 
 /** «Clash» when the score is at or over `cut` (or under it, with `below`): the best such rule on `cases`. */
 function fitted(cases: Case[], score: (c: Case) => number): (c: Case) => boolean {
-  const cuts = [...new Set(cases.map(score)), Infinity];
+  const seen = cases.map(c => ({clash: c.clash, at: score(c)}));
   let best = {right: -1, cut: Infinity, below: false};
-  for (const cut of cuts) {
+  for (const cut of new Set([...seen.map(one => one.at), Infinity])) {
     for (const below of [false, true]) {
-      const right = cases.filter(c => (score(c) >= cut !== below) === c.clash).length;
+      const right = seen.filter(({clash, at}) => (at >= cut !== below) === clash).length;
       if (right > best.right) best = {right, cut, below};
     }
   }

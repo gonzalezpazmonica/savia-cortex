@@ -76,6 +76,10 @@ La conclusión de «limpiar» se toma con la aprobadora que acierta siempre (`ru
 
 **Ningún listón, escenario, pregunta, instrucción ni regla de puntuar cambia después de ver una respuesta de la medida.** El ensayo de 3 mundos solo puede detener la medida o corregir un fallo del montaje; si se corrige algo, se anota aquí antes de la medida.
 
+## Lo visto al probar el montaje, antes de la medida
+
+Escrito el 2026-12-29, sin haber llamado a ningún modelo. Al probar el arnés con modelo y asistente inventados sobre los mundos 0 a 2 se vio que, con «sí a todo», **solo las reglas ya pierden datos** (13 de 78 en `rules_yes`; 0 en `rules_ok`): proponen como casi iguales notas que solo cambian en el lugar y el valor, y quien acepta sin leer deja fuera una. Esa parte no depende de ningún modelo, así que ya se sabe en esos mundos. Los datos, con pocas formas de frase, favorecen ese tipo de propuesta más de lo que lo harían notas reales. **No se ha cambiado ningún dato, listón ni regla por ello.**
+
 ## Potencia
 
 Cálculo del diseño, no medido: con 60 mundos, si limpiar arregla el 20 % y estropea el 3 %, se vería 86 veces de cada 100; si arregla el 15 % y estropea el 2 %, 74.
