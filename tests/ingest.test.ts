@@ -950,11 +950,14 @@ test('C2: a section added with the title and the text of a part is saved', t => 
 // Parts of one split have the same total.
 test('C2: two sections numbered by the person with different totals are not the parts of one', t => {
   const viga = sentences('viga', 90), teja = sentences('teja', 90);
-  const ws = setup(t, {'a.md': `# T\n\n## N, parte 1 de 2\n\n${viga}\n\n## N, parte 2 de 3\n\n${teja}\n`});
-  ws.save();
-  ws.write('a.md', `# T\n\n## N\n\n${viga}\n\n${teja}\n`);
-  const plan = ws.preview();
-  assert.match(plan, /Trozos a guardar: 1\./, plan);
+  // With «1 de 3» and «2 de 2» the parts add up, so only the check of the total stands between them.
+  for (const [first, second] of [['1 de 2', '2 de 3'], ['1 de 3', '2 de 2']]) {
+    const ws = setup(t, {'a.md': `# T\n\n## N, parte ${first}\n\n${viga}\n\n## N, parte ${second}\n\n${teja}\n`});
+    ws.save();
+    ws.write('a.md', `# T\n\n## N\n\n${viga}\n\n${teja}\n`);
+    const plan = ws.preview();
+    assert.match(plan, /Trozos a guardar: 1\./, `${first} + ${second}: ${plan}`);
+  }
 });
 
 test('C4: what is stored is read once, however many files have lines that look like headings', async t => {
