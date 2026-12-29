@@ -1061,6 +1061,81 @@ test('C3 N4: the first result of a new test reopens, whatever later results of i
   }
 });
 
+// The same without a model: a set of commands is taken whole in every order, or in none. Refutations stay out, as they
+// close a hypothesis and are answered only by what is saved after them.
+test('C3: results and a reopening are all accepted in every order, or in none', async t => {
+  let store!: Store;
+  let cases = 0;
+  const differ: string[] = [];
+  for (const saved of ['before the refutation', 'before the proof', 'after the proof']) {
+    for (const shape of ['new', 'same words', 'same source']) {
+      for (const says of ['for', 'against', 'unclear']) {
+        for (const other of [false, true]) {
+          for (const tested of [false, true]) {
+            const name = [saved, shape, says, other ? 'another hypothesis' : 'the same', tested ? 'with the test' : 'no test'].join(', ');
+            const whole: string[] = [];
+            for (const order of ['abc', 'acb', 'bac', 'bca', 'cab', 'cba']) {
+              if (cases++ % 100 === 0) {
+                store = workspace(t).open();
+                (store as unknown as {db: DatabaseSync}).db.exec('PRAGMA synchronous=OFF');
+              }
+              const owner = {...scope, namespace: `p${cases}`};
+              const save = (words: string, source: string) => (store.execute(owner, 'observe',
+                {...observation(`${owner.namespace}-${words}-${source}`, words), source_ref: source}) as Json).record_id as string;
+              const write = async (operation: string, input: Json, key: string) =>
+                run(store, operation, {idempotency_key: `${owner.namespace}-${key}`, ...input}, owner) as Promise<Json>;
+              const {research_id} = await write('open', {question_record_id: save('una pregunta', 'fixture:q')}, 'o');
+              const add = async (role: string, input: Json, key: string) => write('link', {research_id, role, ...input}, key);
+              const h = (await add('hypothesis', {statement: 'una hipótesis'}, 'h')).claim_id;
+              const about = other ? (await add('hypothesis', {statement: 'otra hipótesis'}, 'i')).claim_id : h;
+              const test_ = save(MOISTURE, 'fixture:plan');
+              await add('test', {record_id: test_}, 't');
+              const x = () => save(shape === 'same words' ? 'la medida' : 'otra medida', shape === 'same source' ? 'fixture:medida' : 'fixture:x');
+              let second = saved === 'before the refutation' ? x() : '';
+              await add('refutation', {record_id: save('salió mal', 'fixture:no'), about: h}, 'r');
+              if (saved === 'before the proof') second = x();
+              const proof = save('la medida', 'fixture:medida');
+              if (saved === 'after the proof') second = x();
+              const commands: Record<string, () => Promise<Json>> = {
+                a: () => add('result', {record_id: second, about, says, ...(tested && {test: test_})}, 'a'),
+                b: () => write('reopen', {research_id, claim_id: h, record_id: proof}, 'b'),
+                c: () => add('result', {record_id: proof, about: h, says: 'for', test: test_}, 'c'),
+              };
+              let taken = 'all';
+              for (const command of order) {
+                try {
+                  await commands[command]();
+                } catch (error) {
+                  if ((error as CortexError).code !== 'CONFLICT') throw error;
+                  taken = 'not all';
+                }
+              }
+              whole.push(taken);
+            }
+            if (new Set(whole).size > 1) differ.push(`${name}: ${whole.join(' ')}`);
+          }
+        }
+      }
+    }
+  }
+  assert.deepEqual(differ, []);
+});
+
+// An earlier run declared as the refutation is an earlier run; without the test it only closes again.
+test('C3: a refutation after a reopening is accepted, unless it declares an earlier run of the test of the proof', async t => {
+  const store = workspace(t).open();
+  const b = await bakery(store);
+  const test_ = note(store, MOISTURE);
+  await link(store, b.research_id, 'test', {record_id: test_, about: b.mill});
+  const earlier = note(store, 'una medida que salió mal', {source_ref: 'fixture:primera'});
+  const proof = note(store, 'otra medida que dio la razón', {source_ref: 'fixture:segunda'});
+  await link(store, b.research_id, 'result', {record_id: proof, about: b.mill, says: 'for', test: test_});
+  await reopen(store, b.research_id, b.mill, proof);
+  await assert.rejects(link(store, b.research_id, 'refutation', {record_id: earlier, about: b.mill, test: test_}), refused('CONFLICT'));
+  await link(store, b.research_id, 'refutation', {record_id: earlier, about: b.mill});
+  assert.equal(of(await show(store, b.research_id), b.mill).status, 'refuted');
+});
+
 // ── Every order ────────────────────────────────────────────────────────────
 
 // The invariant of the contract: a refuted hypothesis is only reopened with a proof that had not been weighed before,
