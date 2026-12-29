@@ -367,7 +367,7 @@ test('C4: what the person already answered of the same notes under another kind 
     const said = f.proposeCards([card(kind, ...p)]);
     assert.deepEqual([said.added.length, said.resolved, f.waiting()], [1, undefined, before + 1], label);
     assert.deepEqual(f.status(...p), ['current', 'current'], label);
-    const made = f.open((tidy, main) => draft(tidy, main, scope, {kind, action: 'keep_oldest', older_than_days: 1}, 'person'));
+    const made = f.open((tidy, main) => draft(tidy, main, scope, {kind, action: 'keep_oldest', source_ref: 'reunión'}, 'person'));
     assert.equal(f.open((tidy, main) => showPending(tidy, main, scope, made.draft_id)).covers, 0, label);
   };
   const undone = f.pair();
