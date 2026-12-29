@@ -640,6 +640,11 @@ function marksOf(ledger: Ledger, namespace: string) {
 // Every mark of the namespace in both ledgers.
 export const allMarks = (ledger: Ledger, namespace: string): Mark[] => marksOf(ledger, namespace).held;
 
+// The same while what can be recognised as withdrawn in the namespace is the same. The marks are keyed: it tells no text.
+export function marksState(ledger: Ledger, namespace: string): string {
+  return createHash('sha256').update(JSON.stringify([...new Set(marksOf(ledger, namespace).held.map(mark => mark.mark))].sort())).digest('hex');
+}
+
 // The withdrawn records of the namespace that held this text, by their marks. Fails closed when there
 // are marks and no key to compare with.
 export function matching(ledger: Ledger, namespace: string, text: string): string[] {
@@ -647,7 +652,7 @@ export function matching(ledger: Ledger, namespace: string, text: string): strin
 }
 
 // The same for many texts: the key is read once.
-function matcher(ledger: Ledger, namespace: string): (text: string) => string[] {
+export function matcher(ledger: Ledger, namespace: string): (text: string) => string[] {
   const find = recognise(marksOf(ledger, namespace).held).find;
   return text => [...new Set(find(text).map(mark => mark.id))];
 }

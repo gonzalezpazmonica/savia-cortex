@@ -8,6 +8,7 @@ import { CortexError } from './errors.ts';
 import { ProposalStore } from './proposal_store.ts';
 import type { Scope } from './schema.ts';
 import { bounded, integer, object, scopeFrom, type Standing, type Store, type TidyReceipt } from './store.ts';
+import { MAX_SENTENCES, type Pick as Sentence, unionOf } from './tidy_union.ts';
 
 // In the order they are offered, the clearest first, with the reasons each one admits and how many notes it is about.
 export const KINDS = {
@@ -16,6 +17,8 @@ export const KINDS = {
   same_idea: {reasons: ['same_meaning'], notes: 2},
   contradiction: {reasons: ['conflict', 'newer_data'], notes: 2},
   past_date: {reasons: ['date_passed'], notes: 1},
+  // SC-024: joined with their own sentences.
+  union: {reasons: ['each_adds'], notes: 2},
 } as const;
 export type Kind = keyof typeof KINDS;
 export type Reason = typeof KINDS[Kind]['reasons'][number];
@@ -29,17 +32,27 @@ const MODEL = /^[A-Za-z0-9][\w.:\/@+-]{0,127}$/;
 // Who proposes: a rule of Cortex or a model, by its name.
 export type Source = 'rule' | {model: string};
 // A proposal. Of two notes that say the very same (`repeated`), the first one is the one that would stay.
-export type Candidate = {kind: Kind; reason: Reason; notes: Array<{record_id: string; version: number}>};
+export type Candidate = {kind: Kind; reason: Reason; notes: Array<{record_id: string; version: number}>;
+  // Of a union, in its order: which sentence of which note. Never what it says.
+  sentences?: Sentence[]};
 export type State = 'waiting' | 'applied' | 'both' | 'rejected' | 'undone';
 export type TidyRow = Candidate & {proposal_id: string; said_by: {source: 'rule' | 'model'; model: string | null}; proposed_at: string;
   state: State; answer: string | null; subject: string | null; batch_id: string | null; position: number | null; answered_at: string | null};
-export type Proposed = {added: string[]; already_waiting: number; answered_before: number; not_in_force: number; not_repeated: number; left_out: number};
+export type Proposed = {added: string[]; already_waiting: number; answered_before: number; not_in_force: number; not_repeated: number; left_out: number;
+  // Unions that cannot be made of those sentences, or of those notes. Only when there is any.
+  not_joinable?: number};
+// What a pass of the rules adds to a call of `propose`: which cards, waiting or proposed, still stand, and how many more
+// candidates it has behind these, which are left out too once these do not fit.
+export type Pass = {stands?: (card: Candidate & {said_by?: TidyRow['said_by']}) => boolean; more?: number};
 export type Batch = {batch_id: string; kind: Kind; applied_at: string;
   cards: Array<{proposal_id: string; state: 'applied' | 'undone'; answer: string; record_ids: string[]}>};
-export type Summary = {waiting: number; max: number; kinds: Record<Kind, number>; left_out: number; batches: Batch[]};
+export type Summary = {waiting: number; max: number;
+  // `union` only when one waits.
+  kinds: Record<Exclude<Kind, 'union'>, number> & {union?: number}; left_out: number; batches: Batch[]};
 
 const quoted = (names: string[]) => names.map(name => `'${name}'`).join(',');
 // `notes` in the order they were proposed; `pair`, the same in an order that does not depend on who proposes.
+const COLUMNS = `id, principal, namespace, kind, reason, source, model, notes, pair, proposed_at, state, answer, subject, batch_id, position, answered_at`;
 const SCHEMA = `
   CREATE TABLE IF NOT EXISTS tidy_proposals (
     id TEXT PRIMARY KEY, principal TEXT NOT NULL, namespace TEXT NOT NULL,
@@ -48,7 +61,7 @@ const SCHEMA = `
     source TEXT NOT NULL CHECK (source IN ('rule','model')), model TEXT,
     notes TEXT NOT NULL, pair TEXT NOT NULL, proposed_at TEXT NOT NULL,
     state TEXT NOT NULL CHECK (state IN ('waiting','applied','both','rejected','undone')),
-    answer TEXT, subject TEXT, batch_id TEXT, position INTEGER, answered_at TEXT
+    answer TEXT, subject TEXT, batch_id TEXT, position INTEGER, answered_at TEXT, sentences TEXT
   ) STRICT;
   CREATE INDEX IF NOT EXISTS tidy_by_pair ON tidy_proposals(principal, namespace, kind, pair);
   CREATE INDEX IF NOT EXISTS tidy_by_state ON tidy_proposals(principal, namespace, state);
@@ -70,8 +83,8 @@ export function kindFrom(value: unknown): Kind {
 
 function candidateFrom(value: unknown): Candidate {
   const data = object(value);
-  only(data, ['kind', 'reason', 'notes']);
   const kind = kindFrom(data.kind);
+  only(data, ['kind', 'reason', 'notes', ...(kind === 'union' ? ['sentences'] : [])]);
   const reason = KINDS[kind].reasons.find(name => name === data.reason);
   if (reason === undefined || !Array.isArray(data.notes) || data.notes.length !== KINDS[kind].notes) throw new CortexError('INVALID_INPUT');
   const notes = data.notes.map(item => {
@@ -80,7 +93,16 @@ function candidateFrom(value: unknown): Candidate {
     return {record_id: bounded(note.record_id, 128), version: integer(note.version, 1, Number.MAX_SAFE_INTEGER)};
   });
   if (new Set(notes.map(note => note.record_id)).size !== notes.length) throw new CortexError('INVALID_INPUT');
-  return {kind, reason, notes};
+  if (kind !== 'union') return {kind, reason, notes};
+  if (!Array.isArray(data.sentences) || data.sentences.length > MAX_SENTENCES * notes.length) throw new CortexError('INVALID_INPUT');
+  const sentences = data.sentences.map(item => {
+    const said = object(item);
+    only(said, ['record_id', 'sentence']);
+    const {record_id} = notes.find(note => note.record_id === said.record_id) ?? {};
+    if (record_id === undefined) throw new CortexError('INVALID_INPUT');
+    return {record_id, sentence: integer(said.sentence, 1, Number.MAX_SAFE_INTEGER)};
+  });
+  return {kind, reason, notes, sentences};
 }
 
 const pairOf = (notes: Candidate['notes']) => JSON.stringify(notes.map(note => [note.record_id, note.version]).sort(([a], [b]) => a! < b! ? -1 : 1));
@@ -93,7 +115,9 @@ export const batchIdOf = (ids: string[]) => createHash('sha256').update(JSON.str
 
 function rowFrom(row: Record<string, unknown>): TidyRow {
   const notes = (JSON.parse(String(row.notes)) as Array<[string, number]>).map(([record_id, version]) => ({record_id, version}));
-  return {proposal_id: String(row.id), kind: row.kind as Kind, reason: row.reason as Reason, notes,
+  const sentences = row.sentences === null ? undefined :
+    (JSON.parse(String(row.sentences)) as Array<[number, number]>).map(([note, sentence]) => ({record_id: notes[note].record_id, sentence}));
+  return {proposal_id: String(row.id), kind: row.kind as Kind, reason: row.reason as Reason, notes, ...(sentences && {sentences}),
     said_by: {source: row.source as 'rule' | 'model', model: row.model as string | null}, proposed_at: String(row.proposed_at),
     state: row.state as State, answer: row.answer as string | null, subject: row.subject as string | null,
     batch_id: row.batch_id as string | null, position: row.position as number | null, answered_at: row.answered_at as string | null};
@@ -110,10 +134,22 @@ export class TidyStore {
     this.db = ProposalStore.open(path, options);
     try {
       this.db.exec(SCHEMA);
+      this.renew();
     } catch (error) {
       this.db.close();
       throw new CortexError('UNAVAILABLE', undefined, error);
     }
+  }
+
+  // SC-024: a tray made before the unions admits neither their kind nor their sentences. It is made again with what it held.
+  private renew() {
+    const old = () => !String(this.db.prepare("SELECT sql FROM sqlite_schema WHERE type='table' AND name='tidy_proposals'").get()!.sql).includes("'union'");
+    if (!old()) return;
+    this.transaction(() => {
+      if (!old()) return;
+      this.db.exec(`ALTER TABLE tidy_proposals RENAME TO tidy_before; DROP INDEX tidy_by_pair; DROP INDEX tidy_by_state; ${SCHEMA}
+        INSERT INTO tidy_proposals(${COLUMNS}) SELECT ${COLUMNS} FROM tidy_before ORDER BY rowid; DROP TABLE tidy_before`);
+    });
   }
 
   close() {
@@ -163,7 +199,7 @@ export class TidyStore {
   }
 
   applied(id: string, {answer, kept, left, batch_id, position, at}: TidyReceipt) {
-    this.answered(id, 'applied', answer, answer === 'neither' ? null : kept ?? left[0], batch_id, position, at);
+    this.answered(id, 'applied', answer, answer === 'neither' || answer === 'join' ? null : kept ?? left[0], batch_id, position, at);
   }
 
   answered(id: string, state: 'applied' | 'both' | 'rejected', answer: string, subject: string | null, batchId: string,
@@ -178,8 +214,9 @@ export class TidyStore {
 
   // Adds proposals from one source. The whole call is refused if any is malformed. What the person already answered of the same
   // notes and kind is not asked again, whoever proposes it now and in whatever order, and past MAX_WAITING they are left out, the
-  // last ones first: `left_out` says how many, and `summary` goes on saying it until this source proposes again.
-  propose(main: Store, owner: Scope, source: Source, items: Candidate[]): Proposed {
+  // last ones first: `left_out` says how many, and `summary` goes on saying it until this source proposes again. What does
+  // not stand goes and what comes in does so in one write, so that no card that should not wait does so in between.
+  propose(main: Store, owner: Scope, source: Source, items: Candidate[], {stands = () => true, more = 0}: Pass = {}): Proposed {
     const scope = scopeFrom(owner);
     const model = source === 'rule' ? null : object(source).model;
     if (model !== null && (typeof model !== 'string' || !MODEL.test(model))) throw new CortexError('INVALID_INPUT');
@@ -188,6 +225,7 @@ export class TidyStore {
     return this.transaction(() => {
       this.settle(main, scope);
       this.prune(main, scope);
+      for (const row of this.rows(scope, "state='waiting'")) if (!stands(row)) this.drop(row.proposal_id);
       const said: Proposed = {added: [], already_waiting: 0, answered_before: 0, not_in_force: 0, not_repeated: 0, left_out: 0};
       const now = main.tidyStandings(scope.namespace, candidates.map(idsOf));
       let room = MAX_WAITING - this.rows(scope, "state='waiting'").length;
@@ -200,15 +238,18 @@ export class TidyStore {
         else if (this.decided(main, scope, before)) said.answered_before++;
         // They take one yes for all of them, so it is not left to who proposes.
         else if (kind === 'repeated' && !this.identical(main, scope, candidate)) said.not_repeated++;
+        else if (kind === 'union' && !this.joinable(main, scope, candidate)) said.not_joinable = (said.not_joinable ?? 0) + 1;
         else if (room === 0) said.left_out++;
-        else {
+        else if (stands(candidate)) {
           const id = randomUUID();
-          this.db.prepare("INSERT INTO tidy_proposals VALUES(?,?,?,?,?,?,?,?,?,?,'waiting',NULL,NULL,NULL,NULL,NULL)").run(id, scope.principal, scope.namespace,
-            kind, reason, model === null ? 'rule' : 'model', model, JSON.stringify(notes.map(note => [note.record_id, note.version])), pairOf(notes), at);
+          this.db.prepare("INSERT INTO tidy_proposals VALUES(?,?,?,?,?,?,?,?,?,?,'waiting',NULL,NULL,NULL,NULL,NULL,?)").run(id, scope.principal, scope.namespace,
+            kind, reason, model === null ? 'rule' : 'model', model, JSON.stringify(notes.map(note => [note.record_id, note.version])), pairOf(notes), at,
+            candidate.sentences === undefined ? null : JSON.stringify(candidate.sentences.map(({record_id, sentence}) => [idsOf(candidate).indexOf(record_id), sentence])));
           said.added.push(id);
           room--;
         }
       });
+      if (said.left_out > 0) said.left_out += more;
       this.db.prepare('INSERT OR REPLACE INTO tidy_passes VALUES(?,?,?,?,?)')
         .run(scope.principal, scope.namespace, model === null ? 'rule' : `model:${model}`, said.left_out, at);
       return said;
@@ -220,6 +261,16 @@ export class TidyStore {
   private decided(main: Store, scope: Scope, before: TidyRow[]): boolean {
     const applied = before.filter(row => row.state === 'applied').map(row => row.proposal_id);
     return before.some(row => ['both', 'rejected', 'undone'].includes(row.state)) || main.tidied(scope, applied).size > 0;
+  }
+
+  // The sentences are there, the notes may go together, nothing withdrawn is in them, and nobody has them as two that clash
+  // or said no to their being one.
+  private joinable(main: Store, scope: Scope, candidate: Candidate): boolean {
+    const doubt = this.rows(scope, 'pair=?', pairOf(candidate.notes)).some(row => row.kind === 'contradiction' || row.state === 'both' || row.state === 'rejected');
+    if (doubt) return false;
+    const notes = main.tidyNotes(scope.namespace, idsOf(candidate));
+    const union = unionOf(notes, candidate.sentences!);
+    return union !== undefined && [union, ...notes].every(({text}) => main.withdrawnBefore(scope.namespace, text, true).length === 0);
   }
 
   private identical(main: Store, scope: Scope, candidate: Candidate): boolean {
@@ -235,7 +286,8 @@ export class TidyStore {
       this.prune(main, scope);
       const rows = this.rows(scope, "state IN ('waiting','applied','undone')");
       const waiting = rows.filter(row => row.state === 'waiting');
-      const kinds = Object.fromEntries(KIND_NAMES.map(kind => [kind, waiting.filter(row => row.kind === kind).length])) as Record<Kind, number>;
+      const kinds = Object.fromEntries(KIND_NAMES.map((kind): [Kind, number] => [kind, waiting.filter(row => row.kind === kind).length])
+        .filter(([kind, n]) => kind !== 'union' || n > 0)) as Summary['kinds'];
       const batches = new Map<string, Batch>();
       for (const row of rows) {
         if (row.state !== 'applied' && row.state !== 'undone') continue;

@@ -11,7 +11,6 @@ import { checkArguments, envelope, envelopeSchema, invalidInput, TOOL_VERSIONS, 
 import { commandLine, visible } from './proposal_view.ts';
 import { CortexError, loose, Store, type TidyNote } from './store.ts';
 import { type AnswerName, type Applied, type ApplyReply, batchHash, type Card, showBatch, undo, type UndoneCard, type UndoReply } from './tidy_apply.ts';
-import { tidyCommand } from './tidy_cli.ts';
 import { KIND_NAMES, type Kind, MAX_WAITING, type Reason, TidyStore } from './tidy_store.ts';
 
 // As for the proposal tools: the server answers nothing else while SQLite waits.
@@ -26,13 +25,15 @@ type Name = 'cortex_tidy_batch' | 'cortex_tidy_ask' | 'cortex_tidy_undo';
 
 const TITLES: Record<Kind, [string, string]> = {repeated: ['pareja repetida palabra por palabra', 'parejas repetidas palabra por palabra'],
   similar: ['pareja casi igual', 'parejas casi iguales'], same_idea: ['pareja con la misma idea', 'parejas con la misma idea'],
-  contradiction: ['pareja que se contradice', 'parejas que se contradicen'], past_date: ['nota con una fecha pasada', 'notas con una fecha pasada']};
+  contradiction: ['pareja que se contradice', 'parejas que se contradicen'], past_date: ['nota con una fecha pasada', 'notas con una fecha pasada'],
+  union: ['pareja que se puede unir', 'parejas que se pueden unir']};
 const REASONS: Record<Reason, string> = {same_text: 'el texto es el mismo', spacing_or_accents: 'solo cambian espacios, mayúsculas o acentos',
   few_words: 'cambian una o pocas palabras', same_meaning: 'dicen lo mismo de dos maneras', conflict: 'no pueden valer las dos',
-  newer_data: 'una da un dato más nuevo que la otra', date_passed: 'la fecha que dice ya pasó'};
+  newer_data: 'una da un dato más nuevo que la otra', date_passed: 'la fecha que dice ya pasó', each_adds: 'dicen casi lo mismo y cada una aporta algo'};
 const NOT_APPLIED: Record<NonNullable<Applied['code']>, string> = {CHANGED: 'una de sus notas cambió, y la propuesta se ha quitado',
   HASH_MISMATCH: 'lo que se vio no es lo que hay ahora', HAS_DEPENDENTS: 'otra nota deriva de la que se iría; se puede apartar',
-  JOIN_NOT_AVAILABLE: 'unir notas todavía no se puede', ANSWERED_BEFORE: 'ya se había respondido otra cosa', NOT_FOUND: 'ya no está en la bandeja'};
+  JOIN_NOT_AVAILABLE: 'esta tarjeta no dice con qué frases unirlas', NOT_JOINABLE: 'ya no se pueden unir, y la propuesta se ha quitado',
+  ANSWERED_BEFORE: 'ya se había respondido otra cosa', NOT_FOUND: 'ya no está en la bandeja'};
 // A text withdrawn in another note is said as any withdrawal: over MCP it is not said that a text was withdrawn (SC-014 rule 5).
 type UndoCode = Exclude<NonNullable<UndoneCard['code']>, 'TEXT_WITHDRAWN'>;
 const NOT_UNDONE: Record<UndoCode, string> = {NOT_IN_DATABASE: 'la base se restauró desde una copia y no sabe qué hizo esta limpieza',
@@ -388,7 +389,7 @@ type Result = {state: string; message: string; batch_id?: string; cards?: Array<
 export type TidyDependencies = {scopePath: string; databasePath: string; proposalsPath: string; identity: Identity; diagnostic: (code: string) => void;
   warnings: () => Warning[]; client?: FormClient};
 
-const SELF = fileURLToPath(import.meta.url);
+const APPLY = fileURLToPath(new URL('./mcp_tidy_apply.ts', import.meta.url));
 
 /** Opens the tray of the proposal store for one launch. The main database is opened for reading only. */
 export function openTidy({identity: {scope}, client, ...options}: TidyDependencies) {
@@ -423,9 +424,9 @@ export function openTidy({identity: {scope}, client, ...options}: TidyDependenci
 
   const batch = (input: Record<string, unknown>) => {
     const {waiting, max, left_out, kinds, batches} = tray.summary(main, scope);
-    const kind = (input.kind as Kind | undefined) ?? KIND_NAMES.find(name => kinds[name] > 0);
+    const kind = (input.kind as Kind | undefined) ?? KIND_NAMES.find(name => (kinds[name] ?? 0) > 0);
     const lot = kind === undefined ? undefined : lotOf(kind, (input.skip as number | undefined) ?? 0);
-    return {waiting, max, left_out, kinds, batch: !lot || lot.cards.length === 0 ? null : {...lot, cards: lot.cards.map(cardData)}, done: batches.slice(0, MAX_DONE)};
+    return {waiting, max, left_out, kinds: Object.fromEntries(KIND_NAMES.map(name => [name, kinds[name] ?? 0])), batch: !lot || lot.cards.length === 0 ? null : {...lot, cards: lot.cards.map(cardData)}, done: batches.slice(0, MAX_DONE)};
   };
 
   // Runs with the only form open; `closed` is the answer to one that the person did not send.
@@ -474,7 +475,7 @@ export function openTidy({identity: {scope}, client, ...options}: TidyDependenci
   };
 
   // Each hash is the one of what was shown, whole texts included: the command computes them again and refuses any other.
-  const apply = async (kind: Kind, cards: Array<{proposal_id: string; card_hash: string}>, all = false) => await runCommand([SELF, 'aplicar', ...files, '--json'],
+  const apply = async (kind: Kind, cards: Array<{proposal_id: string; card_hash: string}>, all = false) => await runCommand([APPLY, 'aplicar', ...files, '--json'],
     JSON.stringify({schema_version: 1, kind, batch_hash: batchHash(kind, cards.map(card => card.card_hash)), cards, ...(all ? {all: 'keep_first'} : {})})) as Partial<ApplyReply>;
 
   const applied = (kind: Kind, cards: Card[], skipped: Map<string, string>, done: Partial<ApplyReply> | undefined, chosen?: Map<string, Choice>): Result => {
@@ -553,18 +554,4 @@ export function openTidy({identity: {scope}, client, ...options}: TidyDependenci
     },
     close: () => { tray.close(); main.close(); },
   };
-}
-
-// Run as a program, by the server above: the very command `cortex ordenar`, which adds that the yes was given in the form, as
-// src/mcp_accept.ts does for a proposal. Whoever can run commands can run it: it proves no more than the form does.
-if (process.argv[1] === SELF) {
-  const applyTidy = Store.prototype.applyTidy;
-  Store.prototype.applyTidy = function (scope, id, change, check) {
-    return applyTidy.call(this, scope, id, change, check, 'form');
-  };
-  process.umask(0o077);
-  tidyCommand(process.argv.slice(2)).catch(error => {
-    process.stderr.write(JSON.stringify({error: error instanceof CortexError ? error.code : 'UNAVAILABLE'}) + '\n');
-    process.exitCode = 1;
-  });
 }

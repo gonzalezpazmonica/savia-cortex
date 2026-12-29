@@ -18,6 +18,7 @@ import {
   toolError, type Warning,
 } from './mcp_schema.ts';
 import { openTidy } from './mcp_tidy.ts';
+import { refuseInsideModelCall } from './runtime.ts';
 import { CortexError, READ_BUSY_TIMEOUT_MS, Store } from './store.ts';
 
 // Accept any tools/call params so that every malformed call reaches the handler
@@ -121,6 +122,7 @@ function diagnostic(code: string, detail?: string) {
 
 async function main() {
   process.umask(0o077);
+  refuseInsideModelCall();
   // --tidy, last, publishes the tools of the tidy tray (SC-021); --form, before it, asks the person in the client (SC-008 A2).
   // Both off unless given.
   const argv = process.argv.slice(2);

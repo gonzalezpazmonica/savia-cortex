@@ -10,7 +10,7 @@ Cortex is a small local store for notes, called *observations*. Each observation
 
 The connection is read-only. Claude Code can check that Cortex is ready, search it and read one record by its id. It cannot add or change anything. You make every change yourself with the command-line tool.
 
-Cortex keeps its data on your computer. Cortex makes no network calls and uses no AI model. Claude Code does use a model: what Claude Code reads with these tools, including the text of a note, is sent to the model provider. Use only made-up data while you try it: this is a preview.
+Cortex keeps its data on your computer. Cortex makes no network calls and uses no AI model unless you configure one ([language model](language-model.md)). Claude Code does use a model: what Claude Code reads with these tools, including the text of a note, is sent to the model provider. Use only made-up data while you try it: this is a preview.
 
 ## 1. Check the requirements
 

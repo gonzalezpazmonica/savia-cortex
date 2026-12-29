@@ -1,14 +1,22 @@
-// SC-019: `cortex ordenar`, the tidy tray from the terminal: lista, ver, aplicar and deshacer. The order of `aplicar` comes on
+// SC-019: `cortex ordenar`, the tidy tray from the terminal: buscar (SC-020, and SC-023 with a model), lista, ver, aplicar and deshacer. The order of `aplicar` comes on
 // standard input, with the hashes that `ver` gave. docs/contracts/tidy-v0.md describes it.
 import { existsSync } from 'node:fs';
+import { configPathFromEnv } from './egress_config.ts';
+import { calls, describeDestination } from './egress_cli.ts';
 import { CortexError } from './errors.ts';
 import { isExpired, loadIdentity } from './identity.ts';
 import { visible } from './proposal_view.ts';
+import type { Scope } from './schema.ts';
 import { Store } from './store.ts';
 import { type Applied, type AnswerName, applyBatch, type ApplyReply, type BatchView, type Before, showBatch, undo, type UndoneCard, type UndoReply } from './tidy_apply.ts';
-import { type Kind, KIND_NAMES, type Reason, type Summary, TidyStore } from './tidy_store.ts';
+import { cardRemarks } from './tidy_candidates.ts';
+// Only the types: what reaches a model is loaded when --con-modelo asks for it.
+import type { Prepared, PreparedUnions, Searched, SearchedUnions, SearchNotice, UnionNotice } from './tidy_model.ts';
+import { type Remark, remarks, type Report, searchNotes } from './tidy_rules.ts';
+import { type Kind, KIND_NAMES, MAX_WAITING, type Reason, type Summary, TidyStore } from './tidy_store.ts';
 
-export const TIDY_USAGE = `Usage: cortex ordenar lista <scope.json> <database> <proposal-store> [--json]
+export const TIDY_USAGE = `Usage: cortex ordenar buscar <scope.json> <database> <proposal-store> [--con-modelo [--unir] [--without <record_id>]... [--huella <fingerprint>]] [--json]
+       cortex ordenar lista <scope.json> <database> <proposal-store> [--json]
        cortex ordenar ver <scope.json> <database> <proposal-store> <${KIND_NAMES.join('|')}> [--skip <n>] [--limit <n>] [--json]
        cortex ordenar ver <scope.json> <database> <proposal-store> <batch_id|proposal_id> [--json]
        cortex ordenar aplicar <scope.json> <database> <proposal-store> [--json] < order.json
@@ -16,30 +24,39 @@ export const TIDY_USAGE = `Usage: cortex ordenar lista <scope.json> <database> <
 `;
 
 const MAX_ORDER_BYTES = 256 * 1024;
-const VERBS = ['lista', 'ver', 'aplicar', 'deshacer'] as const;
+const VERBS = ['buscar', 'lista', 'ver', 'aplicar', 'deshacer'] as const;
 type Verb = typeof VERBS[number];
 type Args = {verb: Verb; scopePath: string; database: string; proposals: string; id: string; json: boolean; yes: boolean;
-  page: {skip?: number; limit?: number}};
+  page: {skip?: number; limit?: number};
+  // SC-023, of `buscar`: the notes taken out of the list and the fingerprint of the notice that the person says yes to.
+  // `join`: which sentences to join of the notes that already wait as the same idea (SC-024).
+  model: {without: string[]; join: boolean; yes?: string} | undefined};
 
 function parse([first, ...argv]: string[]): Args | undefined {
   const verb = VERBS.find(name => name === first);
   const positional: string[] = [];
   const page: Args['page'] = {};
-  let json = false, yes = false;
+  let json = false, yes = false, withModel = false, join = false, accepted: string | undefined;
+  const without: string[] = [];
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     const name = arg === '--skip' ? 'skip' : arg === '--limit' ? 'limit' : undefined;
     if (arg === '--json' && !json) json = true;
     else if (arg === '--yes' && verb === 'deshacer' && !yes) yes = true;
     else if (name && verb === 'ver' && page[name] === undefined && /^\d{1,15}$/.test(argv[i + 1] ?? '')) page[name] = Number(argv[++i]);
+    else if (arg === '--con-modelo' && verb === 'buscar' && !withModel) withModel = true;
+    else if (arg === '--unir' && verb === 'buscar' && !join) join = true;
+    else if (arg === '--without' && verb === 'buscar' && argv[i + 1]) without.push(argv[++i]);
+    else if (arg === '--huella' && verb === 'buscar' && accepted === undefined && /^[0-9a-f]{64}$/.test(argv[i + 1] ?? '')) accepted = argv[++i];
     else if (arg.startsWith('--')) return undefined;
     else positional.push(arg);
   }
   const [scopePath, database, proposals, id = ''] = positional;
   const wanted = verb === 'ver' || verb === 'deshacer' ? 4 : 3;
-  if (!verb || positional.length !== wanted || positional.some(value => !value) ||
+  if (!verb || (!withModel && (join || without.length > 0 || accepted !== undefined)) || positional.length !== wanted || positional.some(value => !value) ||
       (Object.keys(page).length > 0 && !KIND_NAMES.some(kind => kind === id))) return undefined;
-  return {verb, scopePath, database, proposals, id, json, yes, page};
+  return {verb, scopePath, database, proposals, id, json, yes, page,
+    model: withModel ? {without, join, ...(accepted !== undefined && {yes: accepted})} : undefined};
 }
 
 async function readOrder(): Promise<unknown> {
@@ -78,13 +95,15 @@ function quote(text: string): string {
 const one = (value: string) => visible(value, true).shown;
 
 const TITLES: Record<Kind, string> = {repeated: 'repetidas palabra por palabra', similar: 'casi iguales', same_idea: 'la misma idea con otras palabras',
-  contradiction: 'se contradicen', past_date: 'hablan de una fecha que ya pasó'};
+  contradiction: 'se contradicen', past_date: 'hablan de una fecha que ya pasó',
+  union: 'se pueden unir con sus propias frases'};
 const REASONS: Record<Reason, string> = {same_text: 'el texto es el mismo', spacing_or_accents: 'solo cambian espacios, mayúsculas o acentos',
   few_words: 'cambian una o pocas palabras', same_meaning: 'dicen lo mismo de dos maneras', conflict: 'no pueden valer las dos',
-  newer_data: 'una da un dato más nuevo que la otra', date_passed: 'la fecha que dice ya pasó'};
+  newer_data: 'una da un dato más nuevo que la otra', date_passed: 'la fecha que dice ya pasó',
+  each_adds: 'dicen casi lo mismo y cada una aporta algo'};
 const ANSWERS: Record<AnswerName, string> = {keep: 'quedarse con una (record_id): la otra pasa a su historia',
   set_aside: 'apartar una (record_id): deja de usarse y se puede recuperar', both: 'las dos valen', neither: 'ninguna vale: se apartan las dos',
-  join: 'unirlas: todavía no se puede', reject: 'no: dejarlo como está y no volver a proponerlo', later: 'decidirlo en otro momento'};
+  join: 'unirlas en una nota: solo en las tarjetas de tipo «union»', reject: 'no: dejarlo como está y no volver a proponerlo', later: 'decidirlo en otro momento'};
 const DOORS: Record<string, string> = {form: 'con tu sí en el formulario', terminal: 'con tu sí en el terminal', direct: 'escrita directamente, sin preguntar',
   unknown: 'no consta cómo'};
 const STATES: Record<string, string> = {current: 'vigente', replaced: 'sustituida', set_aside: 'apartada', withdrawn: 'retirada', not_found: 'no está'};
@@ -92,7 +111,8 @@ const CODES: Record<NonNullable<Applied['code']>, string> = {
   CHANGED: 'alguna de sus notas ya no está como cuando se propuso. La propuesta se ha quitado',
   HASH_MISMATCH: 'lo que se vio no es lo que hay ahora. Vuelve a mirarla con «ver»',
   HAS_DEPENDENTS: 'otra nota deriva de la que se iría y se borraría con ella. Puedes quedarte con esa, o apartarla',
-  JOIN_NOT_AVAILABLE: 'unir notas todavía no se puede. Sigue en la bandeja',
+  JOIN_NOT_AVAILABLE: 'esta tarjeta no dice con qué frases unirlas. Para eso: «cortex ordenar buscar --con-modelo --unir». Sigue en la bandeja',
+  NOT_JOINABLE: 'ya no se pueden unir: ha cambiado algo de ellas o de lo que se apoya en ellas, o llevan un texto retirado o apartado. La propuesta se ha quitado',
   ANSWERED_BEFORE: 'ya se había respondido otra cosa',
   NOT_FOUND: 'ya no está en la bandeja: sus notas cambiaron, o no es de este permiso'};
 const UNDONE: Record<NonNullable<UndoneCard['code']>, string> = {
@@ -112,7 +132,7 @@ function noteText(note: Omit<Before, 'state'>, title: string, more: string[] = [
 function listText({waiting, max, kinds, left_out, batches}: Summary): string {
   const lines = [waiting === 0 ? 'No hay ninguna propuesta de limpieza.' : waiting === 1 ? '1 propuesta de limpieza espera tu respuesta.' :
     `${waiting} propuestas de limpieza esperan tu respuesta.`];
-  for (const kind of KIND_NAMES) if (kinds[kind] > 0) lines.push(`  ${kind}: ${kinds[kind]} (${TITLES[kind]})`);
+  for (const kind of KIND_NAMES) if ((kinds[kind] ?? 0) > 0) lines.push(`  ${kind}: ${kinds[kind]} (${TITLES[kind]})`);
   if (waiting > 0) lines.push('Nada cambia ni se usa para responder hasta que lo apruebes. Para verlas: «cortex ordenar ver» con uno de esos nombres.');
   if (left_out > 0) lines.push(`${count(left_out, 'propuesta quedó', 'propuestas quedaron')} fuera por no haber sitio (caben ${max}). Vuelve a buscarlas cuando respondas a estas.`);
   if (batches.length > 0) lines.push('', 'Limpiezas hechas, la última primero:');
@@ -123,7 +143,114 @@ function listText({waiting, max, kinds, left_out, batches}: Summary): string {
   return lines.join('\n') + '\n';
 }
 
-function batchText({kind, total, next, cards, batch_hash}: BatchView): string {
+function searchText({notes, compared, possible, added, waiting, kinds, left_out, apart, other_kind}: Report, withModel = false): string {
+  const lines = [`He mirado ${count(notes, 'nota vigente', 'notas vigentes')} y comparado ${compared} parejas de ${possible} posibles.`,
+    `Propuestas nuevas: ${added}. Esperan tu respuesta: ${waiting}.`];
+  for (const kind of KIND_NAMES) if ((kinds[kind] ?? 0) > 0) lines.push(`  ${kind}: ${kinds[kind]} (${TITLES[kind]})`);
+  if (apart > 0) lines.push(`${count(apart, 'pareja no se propone', 'parejas no se proponen')} porque vienen de personas o proyectos distintos y no consta la relación.`);
+  if (other_kind > 0) lines.push(`${count(other_kind, 'pareja no se propone', 'parejas no se proponen')} porque sus notas son de tipos distintos.`);
+  if (left_out > 0) lines.push(`${count(left_out, 'propuesta queda', 'propuestas quedan')} fuera por no haber sitio (caben ${MAX_WAITING}). Vuelve a buscar cuando respondas a estas.`);
+  if (!withModel) lines.push('Sin modelo: no se han buscado contradicciones.');
+  if (waiting > 0) lines.push('Nada ha cambiado. Para verlas: «cortex ordenar ver» con uno de esos nombres.');
+  return lines.join('\n') + '\n';
+}
+
+const QUESTIONS = {same: 'misma idea', contradiction: 'contradicción'} as const;
+const NOTHING: Record<Exclude<Prepared['status'], 'NOTICE'>, string> = {
+  NOT_CONFIGURED: 'No hay ningún modelo configurado',
+  NOT_EXAMINED: 'El modelo no ha hecho el examen (cortex modelo examinar)',
+  OUTDATED: 'El examen del modelo ya no vale: ha cambiado el modelo, el destino o el examen (cortex modelo examinar)',
+  NO_KIND: 'El modelo no puede proponer nada ahora',
+  NO_PROJECT: 'No hay ningún proyecto permitido',
+  TRAY_FULL: `La bandeja está llena (caben ${MAX_WAITING}). Responde a alguna propuesta y vuelve a buscar`,
+  CAP: 'No queda sitio bajo los topes de la configuración para preguntar por una pareja',
+  ALL_COMPARED: 'No queda ninguna pareja por preguntar'};
+const STOPPED: Record<NonNullable<Searched['stopped']>, string> = {
+  AUTH_REQUIRED: 'el modelo pide iniciar sesión', ENTITLEMENT_DENIED: 'el modelo no lo permite o pide un pago', QUOTA_EXHAUSTED: 'se ha agotado la cuota',
+  BUDGET_EXCEEDED: 'el texto no cabe en context_tokens', PROVIDER_UNAVAILABLE: 'el modelo no responde', POLICY_DENIED: 'el modelo se niega',
+  INVALID_OUTPUT: 'la respuesta no sirve', CANCELLED: 'se ha cancelado o ha pasado el plazo', CAP: 'se ha llegado al tope de llamadas o de tokens',
+  TRAY_FULL: `la bandeja está llena (caben ${MAX_WAITING})`, NOTICE_CHANGED: 'ha cambiado la configuración a la que dijiste que sí',
+  OUTCOME_UNKNOWN: 'el envío se ha cortado y no se sabe si salió'};
+
+function modelLines({counts, kinds}: Pick<Prepared, 'counts' | 'kinds'>): string[] {
+  const lines: string[] = [];
+  if (kinds !== null) {
+    for (const [name, {state, refused, answered}] of Object.entries(kinds) as Array<[keyof typeof QUESTIONS, NonNullable<typeof kinds>['same']]>) {
+      if (state === 'not_passed') lines.push(`No se ha buscado «${QUESTIONS[name]}»: el modelo no ha aprobado esa parte del examen.`);
+      if (state === 'refused') lines.push(`Ya no se busca «${QUESTIONS[name]}»: has dicho que no a ${refused} de ${answered} propuestas de ese tipo de este modelo.`);
+    }
+    if (kinds.contradiction.state !== 'searched') lines.push('Sin contradicciones tampoco se buscan datos superados.');
+  }
+  if (counts !== null) {
+    lines.push(`Con el modelo se han comparado ${counts.compared} parejas de ${counts.possible} posibles. De cada nota se eligen las cinco más parecidas de su proyecto; quedan ${counts.left} por preguntar.`);
+    if (counts.held_back > 0) lines.push(`${count(counts.held_back, 'nota no se envía', 'notas no se envían')} porque ${counts.held_back === 1 ? 'lleva' : 'llevan'} dentro un texto retirado.`);
+    if (counts.apart > 0) lines.push(`Por «${QUESTIONS.same}» no se pregunta en ${count(counts.apart, 'pareja', 'parejas')}: sus notas son de personas distintas, no consta de quién son, o son de tipos distintos.`);
+  }
+  return lines;
+}
+
+function noticeText(notice: SearchNotice): string {
+  return [`Van a salir ${count(notice.notes.length, 'nota', 'notas')}, en ${count(notice.pairs, 'pareja', 'parejas')}: como mucho ${calls(notice.calls)} y unos ` +
+      `${notice.estimated_tokens} tokens (estimados, sin contar la respuesta). Suele ser mucho menos: el primer «no» descarta la pareja.`,
+    ...noticeLines(notice), ...modelLines(notice), ...yesLines(notice.fingerprint)].join('\n');
+}
+
+function noticeLines(notice: SearchNotice | UnionNotice): string[] {
+  return [`Destino: ${describeDestination(notice)}`, `Modelo: ${one(notice.model!)}`, `Proyectos permitidos: ${notice.projects.map(one).join(', ')}`,
+    ...notice.notes.map((note, i) => `\n${i + 1}. ${one(note.record_id)}  proyecto ${one(note.project)}\n${quote(note.text)}`),
+    '\nDe cada nota sale solo su texto, con un número. Para quitar una: --without <identificador>.'];
+}
+const yesLines = (fingerprint: string) => [`Huella de este aviso: ${fingerprint}`,
+  'Todavía no se ha enviado nada. Para decir que sí, repite la orden añadiendo --huella y esa huella.', ''];
+
+function searchedText(done: Searched): string {
+  const lines = [`Propuestas nuevas del modelo ${one(done.model)}: ${done.added.length}. En esta pasada se ha preguntado por ${count(done.asked, 'pareja', 'parejas')}, ` +
+    `en ${calls(done.used.calls)} y unos ${done.used.tokens} tokens.`, ...modelLines(done)];
+  return [...lines, ...endLines(done), ''].join('\n');
+}
+
+function endLines(done: Pick<Searched, 'unusable' | 'changed' | 'stopped'>): string[] {
+  const lines: string[] = [];
+  if (done.unusable > 0) lines.push(`${count(done.unusable, 'respuesta no servía y se ha descartado', 'respuestas no servían y se han descartado')}.`);
+  if (done.changed > 0) lines.push(`${count(done.changed, 'pareja no se propone', 'parejas no se proponen')} porque sus notas han cambiado mientras tanto.`);
+  if (done.stopped !== null) lines.push(`La búsqueda se ha parado: ${STOPPED[done.stopped]}. Lo ya propuesto se queda y la próxima sigue donde iba.`);
+  lines.push('El recibo: «cortex salida recibos». Las propuestas: «cortex ordenar lista».');
+  return lines;
+}
+
+// All that the union would say, sentence by sentence, and what stays out of it.
+function unionLines({source_ref, sentences, lost, same_source}: NonNullable<BatchView['cards'][number]['union']>): string[] {
+  const list = (copied: typeof sentences) => copied.flatMap(({record_id, sentence, text}) => [`  Frase ${sentence} de ${one(record_id)}:`, quote(text)]);
+  return ['  Así quedaría la nota, con estas frases copiadas tal cual, en este orden:', ...list(sentences), '  Su origen sería:', quote(source_ref),
+    ...(lost.length === 0 ? ['  No se pierde ninguna frase.'] : ['  Se perderían de lo que se usa, y quedarían en la historia de su nota:', ...list(lost)]),
+    same_source ? '  Las dos vienen de la misma fuente: la unión cuenta como un solo apoyo.' : '  La unión es una nota y cuenta como un solo apoyo.',
+    '  Las dos notas pasan a su historia. Si después se retira una, la unión se deshace y la otra vuelve entera.'];
+}
+
+function unionCounts({counts, kind}: Pick<PreparedUnions, 'counts' | 'kind'>): string[] {
+  const lines: string[] = [];
+  if (kind?.state === 'not_passed') lines.push(`El modelo no ha aprobado la parte «${QUESTIONS.same}» del examen, y sin ella no se le pregunta cómo unir.`);
+  if (kind?.state === 'refused') lines.push(`Ya no se buscan uniones: has dicho que no a ${kind.refused} de ${kind.answered} de este modelo.`);
+  if (counts !== null) {
+    lines.push(`De ${count(counts.waiting, 'pareja que espera', 'parejas que esperan')} como «${QUESTIONS.same}» de este modelo, quedan ${counts.left} por preguntar.`);
+    if (counts.not_joinable > 0) lines.push(`${count(counts.not_joinable, 'no se puede unir', 'no se pueden unir')}: no consta bien de quién o de dónde son, ` +
+      'algo se apoya en ellas, no está claro dónde acaba cada frase, o llevan dentro un texto retirado.');
+  }
+  return lines;
+}
+
+function unionNoticeText(notice: UnionNotice): string {
+  return [`Van a salir ${count(notice.notes.length, 'nota', 'notas')}, en ${count(notice.pairs, 'pareja', 'parejas')}: ${calls(notice.calls)} y unos ` +
+      `${notice.estimated_tokens} tokens (estimados, sin contar la respuesta). El modelo solo contesta con números de frase; Cortex copia las frases.`,
+    ...noticeLines(notice), ...unionCounts(notice), ...yesLines(notice.fingerprint)].join('\n');
+}
+
+function searchedUnionsText(done: SearchedUnions): string {
+  const lines = [`Uniones propuestas por el modelo ${one(done.model)}: ${done.added.length}, en ${calls(done.used.calls)} y unos ${done.used.tokens} tokens.`, ...unionCounts(done)];
+  return [...lines, ...endLines(done), ''].join('\n');
+}
+
+function batchText({kind, total, next, cards, batch_hash}: BatchView, more: (card: BatchView['cards'][number]) => Remark[]): string {
   if (cards.length === 0) return `No hay propuestas de este tipo (${TITLES[kind]}).\n`;
   const lines = [`Notas que ${kind === 'repeated' || kind === 'similar' || kind === 'same_idea' ? 'se repiten: ' : ''}${TITLES[kind]}. Se enseñan ${cards.length} de ${total}.`];
   cards.forEach((card, i) => {
@@ -134,7 +261,9 @@ function batchText({kind, total, next, cards, batch_hash}: BatchView): string {
       lines.push(noteText(note, 'Nota', [...(below.length === 0 ? [] : [`  De ella derivan ${count(below.length, 'nota', 'notas')}.`]),
         ...(conclusions.length === 0 ? [] : [`  En ella se apoyan ${count(conclusions.length, 'conclusión', 'conclusiones')}.`])]));
     }
+    if (card.union !== undefined) lines.push(...unionLines(card.union));
     if (card.stays !== null) lines.push(`  Con un solo sí para todas se quedaría ${one(card.stays)}.`);
+    for (const {says, words} of [...remarks(card), ...more(card)]) lines.push(`  ${says}`, ...(words === undefined ? [] : [quote(words)]));
     lines.push(`  Huella de la tarjeta: ${card.card_hash}`);
   });
   lines.push('', `Huella del lote: ${batch_hash}`, 'Respuestas posibles para cada tarjeta:', ...cards[0].answers.map(answer => `  ${answer}: ${ANSWERS[answer]}`));
@@ -190,15 +319,19 @@ export async function tidyCommand(argv: string[]) {
   const print = (value: object, text: string) => process.stdout.write(args.json ? safeJson(value) + '\n' : text);
   // The tray first: with the two paths swapped it refuses a file with records before anything is written.
   const tray = open(args);
+  let found: Report | undefined;
   try {
-    const main = new Store(args.database, args.verb === 'lista' || args.verb === 'ver');
+    const main = new Store(args.database, args.verb === 'buscar' || args.verb === 'lista' || args.verb === 'ver');
     try {
-      if (args.verb === 'lista') {
+      if (args.verb === 'buscar') {
+        found = searchNotes(tray, main, scope);
+        if (args.model === undefined) print({schema_version: 1, ...found}, searchText(found));
+      } else if (args.verb === 'lista') {
         const summary = tray.summary(main, scope);
         print({schema_version: 1, ...summary}, listText(summary));
       } else if (args.verb === 'ver' && KIND_NAMES.some(kind => kind === args.id)) {
         const batch = showBatch(tray, main, scope, args.id, args.page);
-        print(batch, batchText(batch));
+        print(batch, batchText(batch, card => cardRemarks(tray, main, scope, card)));
       } else if (args.verb === 'aplicar') {
         const reply = applyBatch(tray, main, scope, order);
         print(reply, appliedText(reply));
@@ -215,5 +348,45 @@ export async function tidyCommand(argv: string[]) {
     }
   } finally {
     tray.close();
+  }
+  if (args.model !== undefined && found !== undefined) await askTheModel(args, args.model, scope, found, print);
+}
+
+const ENDING = ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGQUIT'] as const;
+
+// SC-023. The rules have already searched, and what they found is in the tray whatever happens here.
+async function askTheModel(args: Args, {without, join, yes}: NonNullable<Args['model']>, scope: Scope, report: Report,
+    print: (value: object, text: string) => void) {
+  const {prepareSearch, prepareUnions, searchUnions, searchWithModel} = await import('./tidy_model.ts');
+  const where = {configPath: configPathFromEnv(), scopePath: args.scopePath, database: args.database, proposals: args.proposals, without};
+  const progress = (what: 'reading' | 'asking', done: number, of: number) => {
+    if (done > 0 && done % 20 === 0) process.stderr.write(`${what === 'reading' ? 'notas miradas' : 'parejas preguntadas'}: ${done} de ${of}\n`);
+  };
+  const say = (model: Prepared | Searched, text: string) => {
+    const contradictions = model.status === 'SEARCHED' && model.kinds.contradiction.state === 'searched' ? 'searched' : report.contradictions;
+    print({schema_version: 1, ...report, contradictions, model}, searchText(report, true) + '\n' + text);
+  };
+  const sayUnions = (unions: PreparedUnions | SearchedUnions, text: string) =>
+    print({schema_version: 1, ...report, unions}, searchText(report, true) + '\n' + text);
+  if (yes === undefined && join) {
+    const prepared = prepareUnions(where, scope);
+    return sayUnions(prepared, prepared.status === 'NOTICE' ? unionNoticeText(prepared) :
+      [`${NOTHING[prepared.status]}. No ha salido ninguna nota.`, ...unionCounts(prepared), ''].join('\n'));
+  }
+  if (yes === undefined) {
+    const prepared = prepareSearch(where, scope, progress);
+    return say(prepared, prepared.status === 'NOTICE' ? noticeText(prepared) :
+      [`${NOTHING[prepared.status]}. No ha salido ninguna nota.`, ...modelLines(prepared), ''].join('\n'));
+  }
+  const stop = new AbortController();
+  const cancel = () => stop.abort();
+  // The program of the model has a group of its own: whatever ends Cortex has to end it.
+  for (const name of ENDING) process.once(name, cancel);
+  try {
+    const done = join ? await searchUnions(where, scope, yes, stop.signal, progress) : await searchWithModel(where, scope, yes, stop.signal, progress);
+    if ('kind' in done) sayUnions(done, searchedUnionsText(done)); else say(done, searchedText(done));
+    if (done.stopped !== null) process.exitCode = 1;
+  } finally {
+    for (const name of ENDING) process.off(name, cancel);
   }
 }

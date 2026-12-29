@@ -105,7 +105,9 @@ test('the phone module can reach no database', () => {
 
 test('off by default: nothing else in src opens a socket, and the CLI loads the server only for phone serve', () => {
   for (const file of readdirSync(join(root, 'src')).filter(name => name.endsWith('.ts') && name !== 'phone.ts')) {
-    const source = readFileSync(join(root, 'src', file), 'utf8');
+    let source = readFileSync(join(root, 'src', file), 'utf8');
+    // SC-022: it asks the model of the person and listens to nothing. Only these two lines are let through.
+    if (file === 'model_client.ts') source = source.replace(/^import \{ Agent as Https?Agent, request as https?Request \} from 'node:https?';$/gm, '');
     assert.doesNotMatch(source, /node:(http|https|net|dgram|tls|http2)\b|\.listen\(/, file);
     assert.doesNotMatch(source, /^import[^\n]*'\.\/phone\.ts'/m, file);
   }

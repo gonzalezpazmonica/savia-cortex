@@ -1,12 +1,12 @@
 # The tidy tray (contract v0)
 
-**Status:** proposed, with [SC-019](../specs/SC-019-tidy-tray.md). Names and shapes are not frozen. It is for whoever writes a detector (rules or a model) and for whoever shows the tray (the terminal, a conversation, a page): both use this interface and neither writes to the main database.
+**Status:** proposed, with [SC-019](../specs/SC-019-tidy-tray.md); the model with [SC-023](../specs/SC-023-tidy-with-model.md); joining with [SC-024](../specs/SC-024-verbatim-union.md). Names and shapes are not frozen. It is for whoever writes a detector (rules or a model) and for whoever shows the tray (the terminal, a conversation, a page): both use this interface and neither writes to the main database.
 
 Cortex proposes, a person answers, and nothing in the tray is used to answer anything before that. The data below is invented.
 
 ## Files
 
-- The tray is two tables, `tidy_proposals` and `tidy_passes`, in the proposal store that the person already configures ([its rules](mcp-v0-proposals.md#one-database-per-proposal-store) apply: one store per database, owner only). The main database gets no table.
+- The tray is two tables, `tidy_proposals` and `tidy_passes`, in the proposal store that the person already configures ([its rules](mcp-v0-proposals.md#one-database-per-proposal-store) apply: one store per database, owner only). The main database gets one table, for [joining](#joining-two-notes-srctidy_unionts).
 - It keeps the identifier and version of each note, the kind, the reason, who says it and the answer. It keeps no text, no hash of a text, and none of the hashes that `ver` gives.
 - Every proposal belongs to one principal and namespace. Those of another are as if they were not there.
 
@@ -27,6 +27,7 @@ tray.summary(main, scope);
 | `same_idea` | `same_meaning` | 2 |
 | `contradiction` | `conflict`, `newer_data` | 2 |
 | `past_date` | `date_passed` | 1 |
+| `union` | `each_adds` | 2, and [which sentences](#joining-two-notes-srctidy_unionts) of them |
 
 There is no kind, reason or answer that withdraws a note. A malformed candidate, or a model name with spaces, refuses the whole call with `INVALID_INPUT`.
 
@@ -144,7 +145,7 @@ A proposal does not expire. It goes by itself when any of its notes is corrected
 | `both` | Both hold. Nothing changes, and it is remembered | Pairs |
 | `reject` | No. Nothing changes, and it is remembered | All |
 | `later` | It goes on waiting | All |
-| `join` | Declared and refused for now (`JOIN_NOT_AVAILABLE`) | Pairs |
+| `join` | Writes one note with the sentences that the card shows, and both go to its history. On any other pair it is refused (`JOIN_NOT_AVAILABLE`) | `union` |
 
 For `repeated`, one yes for all: `"all": "keep_first"` in the order, and no `answer` in its cards. That is the only order of more than 10 cards.
 
@@ -174,7 +175,8 @@ The order is refused whole, before any card, with `INVALID_INPUT` (shape, an ans
 | `CHANGED` | A note, also the one that would stay, was corrected, set aside or withdrawn. `changed` names it and how it is now. The proposal leaves the tray |
 | `HASH_MISMATCH` | What was shown is not what there is now. Show it again |
 | `HAS_DEPENDENTS` | Another note derives from the one that would leave and would be erased with it, with no way back. Keep that one, or set it aside |
-| `JOIN_NOT_AVAILABLE` | See `join` |
+| `JOIN_NOT_AVAILABLE` | The card does not say with which sentences: only one of kind `union` does. It goes on waiting |
+| `NOT_JOINABLE` | Of a `union`: it can no longer be made of its notes, or holds a text withdrawn or set aside since. The proposal leaves the tray |
 | `ANSWERED_BEFORE` | It has another answer already |
 | `NOT_FOUND` | It is not in the tray: a note changed before, or it is of somebody else |
 
@@ -193,9 +195,112 @@ A busy or damaged file stops the order with its error. Sending the same order ag
 
 `returns` are the notes that come back, and `not_in_use` those of them that derive from a note set aside, not served until that one is recovered.
 
+## Detecting with rules (`src/tidy_rules.ts`)
+
+[SC-020](../specs/SC-020-tidy-rules.md). `searchNotes(tray, main, scope, now)` looks at every note in force, with no model and no network, and proposes into the tray as `rule`. It runs only when it is asked to, and changes no note.
+
+| Proposed | When |
+|---|---|
+| `repeated` | The same text (after Unicode NFC), kind, project and identity. The first note is the one approved by a person (`form` or `terminal`) and, among equals, the oldest |
+| `similar`, `spacing_or_accents` | They differ only in spaces, capitals, accents or a final full stop. «ñ» is a letter, not an accent. Each is set against the oldest only |
+| `similar`, `few_words` | One or two words changed, added or taken out, with at least three the same (four when two change). A note is in 5 cards of almost equal ones at most |
+| `past_date` | The text gives a limit («hasta el», «vence el», «caduca el», «válido hasta») with day, month and year, and every limit in it is before today. A limit without a year or written any other way (with dots, with a time), or with a negation before it in its sentence, proposes nothing |
+
+- Two notes of different persons or projects, or of an unknown identity, are not proposed: nothing says how they are related. Neither are two of different kinds. Both are counted.
+- A note that holds a withdrawn text whole is in no card. One that already waited goes when the rules search again, not before: until then `ver` still shows it, as the reads still serve that note.
+- Candidates go in this order: `repeated`, spaces and accents, past dates, a few words (those that may change the sense last).
+- Looking again takes out the rules' cards about a copy that no longer is the one that stays, such as when a copy a person approved arrives.
+
+The reply, which `cortex ordenar buscar --json` prints:
+
+```json
+{"schema_version": 1, "notes": 5, "compared": 3, "possible": 10, "added": 2, "waiting": 2,
+  "kinds": {"repeated": 1, "similar": 0, "same_idea": 0, "contradiction": 0, "past_date": 1},
+  "left_out": 0, "apart": 1, "other_kind": 0, "contradictions": "not_searched"}
+```
+
+`compared` counts the pairs whose words were read out of the `possible` ones. A pair that is not read cannot be almost equal, so none is lost by it. `apart` are the pairs left for their person or project, `other_kind` those left for their kind.
+
+What a card adds to its notes is not kept: `remarks(card)` works it out when it is shown, as `{says, words?}`: why the first stays, the words that change, a warning when an accent, a negation, a figure or the order of the words changes, and whether both notes name the same source. `words` come from the notes and are data. `ver` prints them; `--json` gives the card without them.
+
+## Asking a model (`src/tidy_model.ts`)
+
+[SC-023](../specs/SC-023-tidy-with-model.md). `prepareSearch(where, scope)` says what would be asked and sends nothing. `searchWithModel(where, scope, yes, signal)` asks, after a yes to that notice, and proposes into the tray as `{model: name}`. `where` is `{configPath, scopePath, database, proposals, without}`. Neither changes a note.
+
+**Which pairs.** `chooseCandidates` (`src/tidy_candidates.ts`) works here, with no model: of the notes in force of each allowed project, each one with its five most alike by the words they share. The likeness only chooses; it is not kept and no proposal says it. Left out:
+
+- the pairs that the rules already put in the tray or that the person answered there, and the copy that would go;
+- a note that holds a withdrawn text whole. It is counted in `held_back` and never named;
+- for "same idea", pairs of two persons, of an unknown one or of two kinds (`apart`). A contradiction is asked all the same.
+
+**What is asked.** Of each pair, first "same idea" and then, if it was not, "contradiction"; each one only if [the exam](cir-v0.md#the-exam) of that kind was passed. A pair is asked three times in each order and only six times yes is a proposal; the first no ends it. A reply out of its closed format is thrown away.
+
+| Model says | Proposed |
+|---|---|
+| Same idea | `same_idea`, `same_meaning` |
+| Contradiction, of one person and on two days | `contradiction`, `newer_data` |
+| Any other contradiction | `contradiction`, `conflict` |
+
+**The notice.** `status` is `NOTICE` with `notes` (whole), `pairs`, `calls` and `estimated_tokens` (at most), the destination and a `fingerprint`; or why there is nothing to ask: `NOT_CONFIGURED`, `NOT_EXAMINED`, `OUTDATED`, `NO_KIND`, `NO_PROJECT`, `TRAY_FULL`, `CAP` or `ALL_COMPARED`. The fingerprint covers [the notice of the way out](egress-v0.md#notice-and-yes) for these notes, the pairs, the questions and the caps, and it is good for one pass. Each call then leaves by the way out on its own, with its last look and its receipt. It stops if the destination changes, and a note that changed or is not in the notice is not sent.
+
+**The reply** has `added`, `asked`, `unusable`, `changed`, `used`, `kinds`, `stopped` and `counts`:
+
+```json
+{"possible": 3741, "chosen": 322, "compared": 300, "left": 22, "held_back": 1, "apart": 0}
+```
+
+- `stopped` is null or why it ended early: a state of the model, `CAP`, `TRAY_FULL`, `NOTICE_CHANGED` or `OUTCOME_UNKNOWN`. What was proposed stays, and the next pass asks only what is left. The caps of a pass are those of the whole pass.
+- A pair answered by the person or by this model is not asked again while its notes do not change. One without a usable answer waits behind those never asked.
+- `kinds` says of each question `searched`, `not_passed` or `refused`. It is `refused`, and not asked any more of this model, when the person refused more than half of at least ten: a no, "both hold" and undoing count as refusing.
+- A note withdrawn, or found to hold a withdrawn text, while the model answers gets no proposal.
+
+It keeps two more tables in the proposal store: `tidy_asked`, the pairs with a no or without a usable answer, and `tidy_clean`, which notes held no withdrawn text and at which state of the withdrawals. They hold references, never a text nor a hash of one.
+
+**What the card says.** `cardRemarks(tray, main, scope, card)` works it out when it is shown; `ver` prints it and `--json` does not. Of the same idea: which one to keep, and the words that only one has, compared whole: a figure with its signs, an accent or a plural that changes is pointed at; capitals are not. It does not see a change of order nor of most small words, and the card says so. Of a contradiction: the four answers, the two dates as dates, the two persons when they are not one, and, if another waiting note names the same source as one of them, that both are one support. `words` are data.
+
+## Joining two notes (`src/tidy_union.ts`)
+
+[SC-024](../specs/SC-024-verbatim-union.md). A union is a note made only of sentences copied from two others. The model says numbers; the program copies.
+
+**Cutting.** `split(text)` gives the sentences with the spaces that follow them, so that together they are the text byte for byte, and `safe`. It is false when it cannot be told where one ends (an initial, a line that goes on in the next one, or a full stop after what may be a shortened word: a known one, letters that are not built like a whole word of Spanish, a word of one syllable that is not a known whole one, letters stuck to a number, any word before a number in the same line, a short word alone before the stop or a capitalised one of up to four letters, as in «la Fra. Ruiz»), when a quotation or parenthesis would be broken, and for tables and code. Such a note is not joined. Sentences count from 1; 40 at most.
+
+**Proposing.** A candidate of kind `union` adds `sentences: [{record_id, sentence}]`, in the order of the union. The tray keeps those numbers and never what they say. `not_joinable` counts, only when there is any, those refused:
+
+- a number that is not there, is repeated or is out of the order of its note; two sentences that say the same; a note that adds nothing, or that the other says whole;
+- two persons, projects or kinds, any of them or the door unknown, a note that others derive from or rest on, or a pair with a contradiction in the tray or refused as one;
+- a text withdrawn before, whole or inside, in a note or in the union.
+
+**The card** has `answers` `join`, `reject` and `later`, and `union`, copied from the notes at that moment and covered by `card_hash`:
+
+```json
+{
+  "text": "El taller abre a las nueve.\nLa llave la tiene Ana.",
+  "source_ref": "acta 3 + correo de Eva",
+  "observed_at": "2026-12-22T09:00:00.000Z",
+  "sentences": [
+    {"record_id": "b", "sentence": 1, "text": "El taller abre a las nueve."},
+    {"record_id": "a", "sentence": 2, "text": "La llave la tiene Ana."}
+  ],
+  "lost": [{"record_id": "a", "sentence": 1, "text": "El taller abre a las 9."}],
+  "same_source": false,
+  "supports": 1
+}
+```
+
+One sentence goes on each line. `lost` are those that stay out; they go on in the history of their note. `supports` is always 1: a union is one note, and `same_source` says whether its two notes name one source.
+
+**Applying** makes the card again inside the write and compares its hash. The table `union_sentences` of the main database keeps, for each sentence, its note, version and number.
+
+**Copies.** A copy with such a union has version 6: `unions` lists every union of the copy as `{record_id, sentences: [{record_id, version, sentence}]}`, with `sentences` null for one written by hand. A union that the list lacks, or whose sentences do not fit, comes back set aside with the warning `UNION_NOT_CHECKED`; `cortex recover` puts it in use once the person has read it. One that was already history, joined again or corrected, is named in that warning too and is set aside if it comes back; the next copy goes on saying that it was not checked (`sentences: []`). Without the old texts (a copy made without `history`) the notes and the number of sentences are checked, not their words.
+
+**Withdrawing** either note undoes the union ([SC-008 annex A6](../specs/SC-008-A6-undoing-unions.md)): the other one is back whole. **Undoing** the card brings back both and erases the union, which leaves no mark as a withdrawn text. It answers `CHANGED_SINCE` if something rests on the union. If it is cut between the ledger and the database, neither the union nor its notes are served until the same order is sent again, which ends it.
+
+**Asking a model** (`prepareUnions`, `searchUnions`, in `src/tidy_model.ts`): one call for each pair that waits as `same_idea` of that model, which needs the exam of that kind. The notice, caps, receipts and `stopped` are those of [the search](#asking-a-model-srctidy_modelts), with a yes of its own. The reply is `{"code", "sentences": [numbers]}` and nothing else; anything more is thrown away. An empty list is a no and is not asked again while the notes do not change. One more table of the proposal store, `tidy_asked_union`, remembers it.
+
 ## The command
 
 ```text
+cortex ordenar buscar   <scope.json> <database> <proposal-store> [--con-modelo [--unir] [--without <record_id>]... [--huella <fingerprint>]] [--json]
 cortex ordenar lista    <scope.json> <database> <proposal-store> [--json]
 cortex ordenar ver      <scope.json> <database> <proposal-store> <kind> [--skip <n>] [--limit <n>] [--json]
 cortex ordenar ver      <scope.json> <database> <proposal-store> <batch_id|proposal_id> [--json]
@@ -203,6 +308,8 @@ cortex ordenar aplicar  <scope.json> <database> <proposal-store> [--json] < orde
 cortex ordenar deshacer <scope.json> <database> <proposal-store> <batch_id|proposal_id> [--yes] [--json]
 ```
 
+`buscar --con-modelo` searches with the rules and then shows the notice of the model, without sending anything; with `--huella` and its fingerprint it asks. `--json` adds `model` with the objects of that section. With `--unir` it asks which sentences to join instead, and `--json` adds `unions`. Without `--con-modelo`, `buscar` neither reads the configuration of the model nor calls it.
+
 `--json` prints the objects above, with hidden characters escaped as `\uXXXX`. Without it the output is plain Spanish, with every text behind a `|` margin. `ver` with a batch or a card already applied shows what undoing it would do, as `deshacer` without `--yes`.
 
-Exit status: 0 done, 1 refused or some card not applied or not undone, 2 wrong arguments. Errors are one JSON line on stderr, never with a text.
+Exit status: 0 done, 1 refused, some card not applied or not undone, or a search with the model that ended early, 2 wrong arguments. Errors are one JSON line on stderr, never with a text.

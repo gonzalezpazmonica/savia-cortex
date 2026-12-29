@@ -712,7 +712,7 @@ test('a database of the version before is read as it is, and says that the reaso
   assert.deepEqual(texts(v.f.database, v.chain[2]), [TUESDAY, THURSDAY, FRIDAY]);
   v.f.main(() => {});
   assert.deepEqual(get(v.f.database, ...every(v)), before);
-  assert.deepEqual(new DatabaseSync(v.f.database).prepare('PRAGMA user_version').get()!.user_version, 6);
+  assert.deepEqual(new DatabaseSync(v.f.database).prepare('PRAGMA user_version').get()!.user_version, 7);
 });
 
 test('the tables refuse a reason without its departure, and one that changes', t => {
