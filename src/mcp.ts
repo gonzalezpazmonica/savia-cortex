@@ -9,12 +9,14 @@ import {
 import { hiddenRow } from './claims.ts';
 import { isExpired, loadIdentity } from './identity.ts';
 import { readBudget } from './mcp_budget.ts';
+import type { FormClient } from './mcp_form.ts';
 import { historyData, noteData, withNotes } from './mcp_notes.ts';
 import { openProposals, PROPOSAL_MAX_BUFFER } from './mcp_propose.ts';
 import {
-  DEFAULT_LIMIT, TOOLS, TOOL_VERSIONS, VERSION, checkArguments, envelope, instructions, invalidInput, readTools, statusData,
+  DEFAULT_LIMIT, TIDY_VERSIONS, TOOLS, TOOL_VERSIONS, VERSION, checkArguments, envelope, instructions, invalidInput, readTools, statusData,
   toolError, type Warning,
 } from './mcp_schema.ts';
+import { openTidy } from './mcp_tidy.ts';
 import { CortexError, READ_BUSY_TIMEOUT_MS, Store } from './store.ts';
 
 // Accept any tools/call params so that every malformed call reaches the handler
@@ -67,10 +69,11 @@ function liveRecords(path: string, namespace: string, hiddenByLedger: number): n
 }
 
 /** Runs one store read and maps its failures to the closed error set. NOT_FOUND carries no diagnostic, so it is the same for an absent and a foreign id. */
-function read(tool: ReadTool, run: () => Record<string, unknown>, warnings: () => Warning[]): CallToolResult {
+function read(tool: ReadTool, run: () => Record<string, unknown>, warnings: () => Warning[],
+              version: string = TOOL_VERSIONS[tool]): CallToolResult {
   try {
     const data = run();
-    const structuredContent = envelope(data, TOOL_VERSIONS[tool], warnings());
+    const structuredContent = envelope(data, version, warnings());
     return {structuredContent, content: [{type: 'text', text: JSON.stringify(structuredContent)}]};
   } catch (error) {
     if (error instanceof CortexError && error.code === 'INVALID_INPUT') throw invalidInput();
@@ -117,15 +120,18 @@ function diagnostic(code: string, detail?: string) {
 
 async function main() {
   process.umask(0o077);
-  // --form, last, asks the person in the client for each proposal (SC-008 A2). Off unless given.
+  // --tidy, last, publishes the tools of the tidy tray (SC-021); --form, before it, asks the person in the client (SC-008 A2).
+  // Both off unless given.
   const argv = process.argv.slice(2);
+  const tidying = argv.length > 4 && argv.at(-1) === '--tidy';
+  if (tidying) argv.pop();
   const form = argv.length === 5 && argv[4] === '--form';
   if (form) argv.pop();
   const [scopePath, databasePath, flag, proposalsPath] = argv;
   // The proposal tools exist only when the launch names a proposal store (docs/contracts/mcp-v0-proposals.md).
   const proposing = argv.length === 4 && flag === '--proposals' && !!proposalsPath;
   if (!(argv.length === 2 && process.argv.length === 4 || proposing) || !scopePath || !databasePath) {
-    process.stderr.write('Usage: node --experimental-strip-types src/mcp.ts <scope.json> <database> [--proposals <proposal-store> [--form]]\n');
+    process.stderr.write('Usage: node --experimental-strip-types src/mcp.ts <scope.json> <database> [--proposals <proposal-store> [--form] [--tidy]]\n');
     process.exitCode = 2;
     return;
   }
@@ -152,26 +158,31 @@ async function main() {
 
   const store = new Store(databasePath, true);
   const warnings = () => databaseWarnings(databasePath, scope);
+  const formClient: FormClient = {
+    supported: () => !!server.getClientCapabilities()?.elicitation?.form,
+    ask: (params, options) => server.elicitInput(params, options),
+  };
   // The client callbacks run on a call, once the server below exists. A database that cannot take proposals
   // offers no proposal tool, so the instructions follow what was opened and not the flag.
   const proposals = proposing ? openProposals({
     path: proposalsPath, mainPath: databasePath, identity, diagnostic, warnings,
     clientInfo: () => server.getClientVersion(),
-    form: form ? {scopePath, client: {
-      supported: () => !!server.getClientCapabilities()?.elicitation?.form,
-      ask: (params, options) => server.elicitInput(params, options),
-    }} : undefined,
+    form: form ? {scopePath, client: formClient} : undefined,
   }) : undefined;
+  // The tray lives in the proposal store: where that cannot be used, neither can the tray.
+  const tidy = tidying && proposals ? openTidy({scopePath, databasePath, proposalsPath: proposalsPath!, identity, diagnostic, warnings,
+    client: form ? formClient : undefined}) : undefined;
   const server = new CortexServer({name: 'savia-cortex', version: VERSION}, {
-    capabilities: {tools: {}}, instructions: instructions(!!proposals),
+    capabilities: {tools: {}}, instructions: instructions(!!proposals, !!tidy),
   }, () => isExpired(identity));
-  const tools = [...readTools(!!proposals), ...proposals?.tools ?? []];
+  const tools = [...readTools(!!proposals, !!tidy), ...proposals?.tools ?? [], ...tidy?.tools ?? []];
   let storeOpen = true;
   const closeStore = () => {
     if (!storeOpen) return;
     storeOpen = false;
     store.close();
     proposals?.close();
+    tidy?.close();
   };
   server.onclose = closeStore;
   server.onerror = () => diagnostic('MCP_PROTOCOL_ERROR');
@@ -210,6 +221,7 @@ async function main() {
     if (isExpired(identity)) return toolError('IDENTITY_EXPIRED');
     if (typeof call.name !== 'string') throw invalidInput('name', 'must be a string');
     if (call.task !== undefined) throw invalidInput('task', 'is not supported');
+    if (tidy?.serves(call.name)) return tidy.handle(call.name as string, call.arguments, extra.signal);
     if (!TOOLS.some(tool => tool.name === call.name)) {
       throw new McpError(ErrorCode.InvalidParams, 'Unknown Cortex tool. Change the request.', {code: 'UNKNOWN_TOOL', action: 'change'});
     }
@@ -225,8 +237,8 @@ async function main() {
           }
           found = warnings();
           const hidden = found.find(entry => entry.code === 'WITHDRAWN_BY_LEDGER')?.count ?? 0;
-          return statusData(liveRecords(databasePath, scope.namespace, hidden), proposals?.pending() ?? null, !!proposals);
-        }, () => found);
+          return statusData(liveRecords(databasePath, scope.namespace, hidden), proposals?.pending() ?? null, !!proposals, tidy?.count());
+        }, () => found, tidy ? TIDY_VERSIONS.cortex_status : undefined);
       }
       case 'cortex_search':
       case 'cortex_find':
@@ -238,7 +250,11 @@ async function main() {
         }, warnings);
       case 'cortex_get':
         // Closed input: record_id alone. A namespace or principal argument is refused before any lookup.
-        return read(name, () => noteData(store.note(scope, args.record_id as string)), warnings);
+        return read(name, () => {
+          const note = store.note(scope, args.record_id as string);
+          // A tidy replaces and sets aside: with it, a note without text says which of the three it is.
+          return {...noteData(note), ...(tidy ? {status: note.status} : {})};
+        }, warnings, tidy ? TIDY_VERSIONS.cortex_get : undefined);
       case 'cortex_history':
         return read(name, () => historyData(store.history(scope.namespace, args.record_id as string), args.record_id as string), warnings);
     }
