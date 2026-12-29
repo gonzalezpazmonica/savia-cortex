@@ -301,6 +301,13 @@ export class Store {
     return this.withdrawnWhen(namespace, (inside ? ledgers.within : ledgers.matching)(this.ledger, namespace, text));
   }
 
+  // SC-023: what `withdrawnBefore` said of a text goes on being so while this does not change. Looking inside a long text
+  // takes a while; this does not.
+  withdrawalState(namespace: string): string {
+    this.ledger.marks = undefined;
+    return ledgers.marksState(this.ledger, namespace);
+  }
+
   private withdrawnWhen(namespace: string, ids: string[]) {
     const when = this.db.prepare('SELECT withdrawn_at FROM records WHERE namespace=? AND id=?');
     return ids.map(id => {

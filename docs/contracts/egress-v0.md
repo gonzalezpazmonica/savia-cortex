@@ -79,6 +79,8 @@ A yes is the `fingerprint` of one notice: a hash of the configuration, the ident
 
 A pass of several calls gives `plan: {calls, overhead_bytes}` to the notice and to each delivery, and `done`, the calls already made. **Each call is a delivery of its own**, with its last look and its receipt, so a note withdrawn between two of them is not sent again. The first call is refused when all of them do not fit under the caps.
 
+`holds`, if given, is asked with the database in every look, also the last one: with a no there is no notice and nothing leaves (`EGRESS_NOTICE_CHANGED`). It can only keep notes in. The tidy uses it for a note that holds a withdrawn text inside ([tidy-v0](tidy-v0.md#asking-a-model-srctidy_modelts)).
+
 `deliverExam` is the same handover for the exam of a model. It names no database, so no note can leave by it.
 
 ## Receipts

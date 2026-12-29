@@ -98,7 +98,7 @@ const sharing = <T>(database: string, use: (main: Store) => T): T => {
 function isClean(main: Store, memory: Memory, namespace: string, note: Pick<Compared, 'record_id' | 'text'>, state: string, inTray = false): boolean {
   const known = memory.clean(namespace, note.record_id, state);
   if (known !== undefined) return known;
-  const clean = true;
+  const clean = main.withdrawnBefore(namespace, note.text, true).length === 0;
   if (!inTray) memory.found(namespace, note.record_id, state, clean);
   return clean;
 }
@@ -139,7 +139,7 @@ function look(where: Where, memory: Memory, scope: Scope, model: string, project
     // Of two copies, the one that would go is not asked about.
     const copies = new Set(told.filter(card => card.kind === 'repeated' && card.state === 'waiting').map(card => card.notes[1].record_id));
 
-    const state = '';
+    const state = main.withdrawalState(scope.namespace);
     const permitted = (currentNotes(main, scope) as unknown[] as Compared[]).filter(note => note.project !== null && projects.includes(note.project));
     const known = new Set(permitted.map(note => note.record_id));
     if (where.without.some(id => !known.has(id))) {
@@ -313,11 +313,11 @@ export async function searchWithModel(where: Where, scope: Scope, yes: string, s
       const ids = notes.map(note => note.record_id);
       // Good while nothing else is withdrawn: the way out asks it in every look, with the notes in its hand.
       const state = sharing(where.database, main => {
-        const now = '';
+        const now = main.withdrawalState(scope.namespace);
         return notes.every(note => isClean(main, memory, scope.namespace, note, now)) ? now : undefined;
       });
       if (state === undefined) return undefined;
-      const gate = {...gateOf(where), without: allBut(where, scope, notice.projects, ids)};
+      const gate = {...gateOf(where), without: allBut(where, scope, notice.projects, ids), holds: (main: Store) => main.withdrawalState(scope.namespace) === state};
       const pair = pairNotice(gate, question);
       const same = (['provider', 'destination', 'args', 'model', 'projects'] as const).every(key => JSON.stringify(pair[key]) === JSON.stringify(notice[key]));
       if (!same) return 'NOTICE_CHANGED';
@@ -363,7 +363,7 @@ export async function searchWithModel(where: Where, scope: Scope, yes: string, s
         const said = sharing(where.database, main => tray.propose(main, scope, {model}, [card], {stands: ({said_by}) => {
           // Asked only of the new one: those that wait are looked at when the rules search.
           if (said_by !== undefined) return true;
-          const now = '';
+          const now = main.withdrawalState(scope.namespace);
           return item.notes.every(note => isClean(main, memory, scope.namespace, note, now, true));
         }}));
         if (said.added.length === 0) { changed++; continue pass; }

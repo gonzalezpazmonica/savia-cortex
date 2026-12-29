@@ -617,6 +617,11 @@ function marksOf(ledger: Ledger, namespace: string) {
   return ledger.marks = {namespace, byMark, keyIds};
 }
 
+// The same while what can be recognised as withdrawn in the namespace is the same. The marks are keyed: it tells no text.
+export function marksState(ledger: Ledger, namespace: string): string {
+  return createHash('sha256').update(JSON.stringify([...marksOf(ledger, namespace).byMark.keys()].sort())).digest('hex');
+}
+
 // The withdrawn records of the namespace that held this text, by their marks. Fails closed when there
 // are marks and no key to compare with.
 export function matching(ledger: Ledger, namespace: string, text: string): string[] {

@@ -35,7 +35,10 @@ export type Where = {configPath: string | undefined; scopePath: string; database
   // Identifiers of the notes the person took out of the list.
   without: string[];
   // One call, and nothing beside the package, unless it is said.
-  plan?: Plan};
+  plan?: Plan;
+  // What the caller knows of these notes besides. It is asked in every look, also the last one, before the notes are let go:
+  // with a no there is no notice and nothing leaves.
+  holds?: (main: Store) => boolean};
 
 const packageOf = (notes: NoticeNote[]): Package =>
   ({schema_version: 1, notes: notes.map(({text}, index) => ({n: index + 1, text}))});
@@ -85,7 +88,10 @@ function withNotice<T>(where: Where, use: (made: Made) => T, done = 0): T {
   if (config.provider === 'none' || config.allowed_projects.length === 0) return use(made([]));
   const store = new Store(where.database, true);
   try {
-    return store.outgoing(scope.namespace, config.allowed_projects, all => use(made(all)));
+    return store.outgoing(scope.namespace, config.allowed_projects, all => {
+      if (where.holds && !where.holds(store)) throw changed();
+      return use(made(all));
+    });
   } finally {
     store.close();
   }
