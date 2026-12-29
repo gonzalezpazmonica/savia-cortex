@@ -555,3 +555,22 @@ test('C6: with more candidates than one call takes, «lista» says as many left 
   assert.deepEqual([report.waiting, report.left_out], [50, 4099]);
   assert.equal(f.open((tidy, main) => tidy.summary(main, scope)).left_out, 4099);
 });
+
+test('C2: words that change places may change the sense, and it is said', t => {
+  const f = rules(t);
+  f.add('Desde mayo Ana debe veinte euros del vivero a Luis');
+  f.add('Desde mayo Luis debe veinte euros del vivero a Ana');
+  f.add('La reunión del vivero es siempre aquí los lunes');
+  f.add('La reunión del vivero es aquí siempre los lunes');
+  f.look();
+  const lines = f.said('similar');
+  assert.equal(lines.length, 2);
+  for (const line of lines) assert.match(line, /puede cambiar el sentido[^\n]*orden/i);
+});
+
+test('C3: a later limit written with dots or with a time is not overlooked', () => {
+  for (const text of ['Vence el 1/1/2026, prorrogado hasta el 1.1.2027.', 'Vence el 1/1/2026 y la prórroga vence el 2027-06-30T10:00.',
+    'Caduca el 1/1/2026; el nuevo es válido hasta el 2027/06/30.']) {
+    assert.equal(limitPassed(text, NOW), false, text);
+  }
+});
