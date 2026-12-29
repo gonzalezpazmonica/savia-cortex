@@ -68,7 +68,8 @@ test('C2: neither the place in the batch nor the reason gives them away', () => 
 });
 
 test('C2: a «no» or a figure are in good cards too', () => {
-  for (const has of [/\bno\b/i, /\d/]) {
+  // A word, not the start of a name like «Noáin».
+  for (const has of [/(?<![\p{L}])no(?![\p{L}])/iu, /\d/]) {
     const found = cards().filter(card => card.notas.some(note => has.test(note.texto)));
     assert.ok(found.length >= 3 * bad(found) && bad(found) >= 1, `${has}: ${bad(found)} of ${found.length}`);
   }
