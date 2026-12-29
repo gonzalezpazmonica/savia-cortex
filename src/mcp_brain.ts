@@ -67,22 +67,23 @@ export const CONTEXT_INPUT = {
 };
 
 const REF = closed({record_id: TEXT, version: COUNT, source_ref: TEXT, observed_at: TEXT, group: TEXT});
-export const EXPLAIN_DATA = closed({claim: either(
-  closed({claim_id: TEXT, state: {const: 'denied'}}),
-  closed({claim_id: TEXT, state: {type: 'string', enum: ['current', 'stale', 'abstain', 'condition_not_met']}, statement: MAYBE_TEXT,
-    threshold: COUNT, support_groups: COUNT, missing_groups: COUNT, support: list(REF), contradiction: list(REF)}))});
+export const EXPLAIN_DATA = closed({claim: closed({claim_id: TEXT,
+  state: {type: 'string', enum: ['current', 'stale', 'abstain', 'condition_not_met']}, statement: MAYBE_TEXT, threshold: COUNT,
+  support_groups: COUNT, missing_groups: COUNT, support: list(REF), contradiction: list(REF)})});
 
 /**
  * The claim as `cortex claims explain` gives it, less what would tell the assistant of a withdrawal: the reasons of
  * withdrawals and the conditions that are not met. A withdrawn one could not be named, and a list without it, empty
- * when it was the only one, would tell of it. Both limits cover the whole call; the
+ * when it was the only one, would tell of it. A claim that waits to be recomputed (`denied` in the terminal) is
+ * NOT_FOUND, as cortex_context treats it: as one that was never entered. Both limits cover the whole call; the
  * work of this read is the sources the reply names.
  */
 export function explainData(reader: Pick<Reader, 'explain'>, claim_id: unknown, budget: Budget): {claim: Record<string, unknown>} {
   const started = performance.now();
   const claim: Explanation = reader.explain({claim_id});
+  // Before the limits: an absent claim is refused by the read itself, so neither limit may tell the two apart.
+  if (claim.state === 'denied') throw new CortexError('NOT_FOUND');
   if (performance.now() - started > budget.deadlineMs) throw new CortexError('DEADLINE_EXCEEDED');
-  if (claim.state === 'denied') return {claim};
   if (claim.support.length + claim.contradiction.length > budget.workCap) throw new CortexError('WORK_CAP_EXCEEDED');
   const {withdrawal_reasons: _, conditions_not_met: __, ...given} = claim;
   return {claim: given};

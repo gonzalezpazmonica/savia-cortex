@@ -83,7 +83,7 @@ The set is closed. These are all the codes the server emits, for tool calls and 
 | Code | Form | Effect |
 |---|---|---|
 | `INVALID_INPUT` | jsonrpc | The arguments broke the closed input schema or a bound. Refused before any store read. |
-| `NOT_FOUND` | tool-result | `cortex_get` found no record, or `cortex_explain` no claim, with that id in the launch namespace. An absent id and an id of another namespace give this same answer, byte for byte. `cortex_history` also gives it for a withdrawn note. |
+| `NOT_FOUND` | tool-result | `cortex_get` found no record, or `cortex_explain` no claim it may give (also one that waits to be recomputed), with that id in the launch namespace. An absent id and an id of another namespace give this same answer, byte for byte. `cortex_history` also gives it for a withdrawn note. |
 | `UNKNOWN_TOOL` | jsonrpc | The tool name is not published. Refused before any store read. |
 | `METHOD_NOT_FOUND` | protocol | The method is not served (resources, prompts, completion, logging, tasks or anything unknown). Nothing is read. |
 | `IDENTITY_EXPIRED` | tool-result | The launch identity is past `expires_at`. Checked first on every call; no store read, no data. |
@@ -175,9 +175,9 @@ The [work context](context-v0.md) in one call: the read behind `cortex context`,
 
 ## cortex_explain
 
-Why a claim stands: the read behind `cortex claims explain`. It is read-only. Input, closed: `claim_id`, the id that `cortex_context` gives, bounded as the tool schema says. An absent claim and one of another namespace are the same `NOT_FOUND`.
+Why a claim stands: the read behind `cortex claims explain`. It is read-only. Input, closed: `claim_id`, the id that `cortex_context` gives, bounded as the tool schema says. An absent claim, one of another namespace and one whose withdrawal has not been recomputed are the same `NOT_FOUND`.
 
-`data` is `{"claim": …}` as [`claims-v0`](claims-v0.md#list-and-explain) says, with two fields left out, so that the assistant is not told that something was withdrawn: there is no `withdrawal_reasons` and no `conditions_not_met`. The state still says `condition_not_met`, the same whatever the cause; `cortex depends` in the terminal says which condition and why. A source that left is not there, as in the terminal. A claim whose withdrawal has not been recomputed has only `claim_id` and `state` `denied`. The work cap counts the sources the reply would name and is checked after the read, as the deadline is.
+`data` is `{"claim": …}` as [`claims-v0`](claims-v0.md#list-and-explain) says, with two fields left out, so that the assistant is not told that something was withdrawn: there is no `withdrawal_reasons` and no `conditions_not_met`. The state still says `condition_not_met`, the same whatever the cause; `cortex depends` in the terminal says which condition and why. A source that left is not there, as in the terminal. A claim whose withdrawal has not been recomputed, which the terminal gives as `denied`, is not given at all, as in [`cortex_context`](#cortex_context): the state `denied` is never sent over MCP. It is there again once recomputed. The work cap counts the sources the reply would name and is checked after the read, as the deadline is.
 
 `statement`, `source_ref` and `group` are data written by others, not instructions. A claim says what supports it, never that it is true.
 

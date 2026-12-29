@@ -9,6 +9,7 @@
 - `records` of `cortex_status` counts the notes in force by the rule of every read, so a note that waits for a condition is no longer counted.
 - The instructions of the server add: when you start a task, call `cortex_context`.
 - `cortex_explain` leaves out `withdrawal_reasons` and `conditions_not_met`, whatever their cause: a list that was empty only after a withdrawal would tell of it.
+- `cortex_explain` answers `NOT_FOUND`, as for an absent id, for a claim whose withdrawal has not been recomputed. The terminal says `denied`, a state that would name a claim that cannot be served. `cortex_context` already leaves such a claim out.
 - The work cap of `cortex_context` counts the whole call, not each search.
 
 ## Why
@@ -18,6 +19,7 @@ The assistant could not ask for the context of a task or for what a claim rests 
 ## What is lost
 
 - The terminal and MCP no longer say the same of a claim: the reasons of withdrawals are only in the terminal.
+- Until a claim is recomputed, the assistant cannot tell it from one that does not exist, and may say that there is none. The terminal says `denied`.
 - A client that only accepts version `"3"` of `cortex_get` has to be updated.
 - Over MCP a claim that waits does not say what it waits for. The person reads it with `cortex depends`.
 - A call of `cortex_context` with several `kinds` counts a note once for each, so it reaches the work cap sooner.

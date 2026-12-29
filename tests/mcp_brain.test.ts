@@ -381,7 +381,7 @@ test('C4: a claim that waits because of a withdrawn condition is answered like o
   assert.equal(withdrawn.state, 'condition_not_met');
   assert.deepEqual(Object.keys(withdrawn).sort(), Object.keys(waiting).sort());
   assert.deepEqual({...withdrawn, claim_id: ''}, {...waiting, claim_id: ''});
-  const [, shape] = s.tool('cortex_explain').outputSchema.properties.data.properties.claim.oneOf;
+  const shape = s.tool('cortex_explain').outputSchema.properties.data.properties.claim;
   assert.ok(shape.properties.statement);
   assert.equal(shape.properties.conditions_not_met, undefined);
 });
