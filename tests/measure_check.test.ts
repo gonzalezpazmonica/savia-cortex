@@ -89,7 +89,7 @@ for (const at of ['batch', 'check', '--repair-index']) {
   });
 }
 
-for (const [signal, at] of [['SIGINT', 'batch'], ['SIGTERM', 'check'], ['SIGHUP', '--repair-index']] as const) {
+for (const [signal, at] of [['SIGINT', 'batch'], ['SIGTERM', 'check'], ['SIGHUP', '--repair-index'], ['SIGQUIT', 'check']] as const) {
   test(`a measure interrupted with ${signal} at ${at} leaves nothing of its own, nor its command running`, async t => {
     const {work, seen, start, untouched} = setup(t);
     const {child, ended} = start(work, {at, what: 'wait'});
@@ -101,6 +101,23 @@ for (const [signal, at] of [['SIGINT', 'batch'], ['SIGTERM', 'check'], ['SIGHUP'
     assert.deepEqual(readdirSync(work), []);
     assert.ok(!alive(command), 'the command it had started has ended');
     assert.equal(code, 128 + constants.signals[signal], stderr);
+    untouched();
+  });
+}
+
+// What `| head` does. The second goes away while a command runs that would never end by itself.
+for (const [when, step] of [['between two commands', {}], ['during a command', {at: 'check', what: 'wait'}]] as const) {
+  test(`a measure whose reader goes away ${when} leaves nothing of its own, nor its command running`, async t => {
+    const {work, seen, start, untouched} = setup(t);
+    const {child, ended} = start(work, step);
+    child.stdout.destroy();
+    const command = () => existsSync(seen) ? Number(readFileSync(seen, 'utf8')) : 0;
+    t.after(() => { if (command() && alive(command())) process.kill(command(), 'SIGKILL'); });
+    const {code, stderr} = await ended;
+    assert.deepEqual(readdirSync(work), []);
+    assert.ok(!command() || !alive(command()), 'the command it had started has ended');
+    assert.equal(code, 128 + constants.signals.SIGPIPE, stderr);
+    assert.equal(stderr, '', 'it is not an error to tell');
     untouched();
   });
 }

@@ -728,3 +728,9 @@ test('the tables refuse a reason without its departure, and one that changes', t
     ['a reason taken out', `DELETE FROM departures WHERE id='${v.gone}'`],
   ]) assert.throws(() => db.exec(sql), /impossible|constraint/i, name);
 });
+
+test('the annex of the record fields does not deny the history that a copy can carry', () => {
+  const annex = readFileSync(new URL('../docs/specs/SC-006-A4-record-fields.md', import.meta.url), 'utf8');
+  assert.doesNotMatch(annex, /still does not carry the history/);
+  assert.match(annex, /\{"history": true\}.*\(SC-008-A5-replacement-history\.md\)/);
+});

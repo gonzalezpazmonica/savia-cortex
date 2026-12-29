@@ -11,7 +11,7 @@ const real = (dir: string): string => existsSync(dir) ? realpathSync(dir) : dir;
 const report = `import {existsSync, realpathSync, writeFileSync} from 'node:fs';
 const real = ${real.toString()};
 import {stateDir} from ${JSON.stringify(new URL('../../src/marks.ts', import.meta.url).href)};
-writeFileSync(process.argv[1], JSON.stringify({state: real(stateDir()), deadline: process.env.CORTEX_MCP_DEADLINE_MS ?? null, xdg: process.env.XDG_STATE_HOME ?? null}));`;
+writeFileSync(process.argv[1], JSON.stringify({state: real(stateDir()), deadline: process.env.CORTEX_MCP_DEADLINE_MS ?? null, xdg: process.env.XDG_STATE_HOME ?? null, options: process.env.NODE_OPTIONS ?? null}));`;
 const args = (name: string) =>
   ['--disable-warning=ExperimentalWarning', '--experimental-strip-types', '--input-type=module', '-e', report, `${out}.${name}`];
 

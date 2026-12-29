@@ -39,7 +39,7 @@ function node(args: string[], env: NodeJS.ProcessEnv) {
   assert.equal(run.status, 0, run.stdout + run.stderr);
 }
 
-type Child = {state: string; deadline: string | null; xdg: string | null};
+type Child = {state: string; deadline: string | null; xdg: string | null; options: string | null};
 function probe(t: TestContext, env: NodeJS.ProcessEnv) {
   const out = join(temporary(t, 'cortex-probe-'), 'probe.json');
   node([...PRELOAD, 'tests/support/isolation_probe.ts', out], env);
@@ -75,6 +75,30 @@ test('a state directory chosen by the caller reaches the servers the SDK starts 
 test('a server a test starts has the call deadline at its maximum: no test loses to the clock', t => {
   const {children} = probe(t, caller(t).env);
   for (const how of ['sdkBare', 'sdkOwnEnv', 'inherited']) assert.equal(children[how].deadline, '60000', how);
+});
+
+// Node takes the types out of the sources with a WebAssembly module. Optimizing it costs each process more than
+// running it, and the suite starts thousands.
+test('every process a test starts is told not to optimize WebAssembly, after what the caller asks of Node', t => {
+  const {children} = probe(t, caller(t, {NODE_OPTIONS: '--no-deprecation'}).env);
+  for (const how of ['sdkBare', 'sdkOwnEnv', 'inherited']) {
+    assert.match(String(children[how].options), /^--no-deprecation --import=file:\S+\/tests\/support\/cheap_start\.mjs$/, how);
+  }
+});
+
+// Test files may share a state directory, when the caller chooses it: taking its key away breaks the others.
+test('the tests that take the withdrawal key away do it in a state directory of their own', t => {
+  for (const [file, name] of [
+    ['tests/sc014_s6_proposals.test.ts', 'without the key, show says it could not check and accept fails closed'],
+    ['tests/mcp_form.test.ts', 'C4: a check of withdrawals that cannot be made is not named, and reads as a text withdrawn before'],
+  ]) {
+    const chosen = temporary(t, 'cortex-chosen-');
+    const run = spawnSync(process.execPath, [...FLAGS, ...PRELOAD, '--test', '--test-reporter=tap', `--test-name-pattern=^${name}$`, file],
+      {cwd: root, env: caller(t, {CORTEX_STATE_DIR: chosen}).env, encoding: 'utf8', timeout: HANG_MS});
+    assert.equal(run.status, 0, run.stdout + run.stderr);
+    assert.match(run.stdout, /^# pass 1$/m, `${file}: the test ran`);
+    assert.deepEqual(readdirSync(chosen), [], `${file}: the shared directory is not used`);
+  }
 });
 
 // The same fact seen from the kernel: not one system call of the run names the state of the caller.
