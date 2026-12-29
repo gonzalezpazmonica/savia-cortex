@@ -75,6 +75,10 @@ test('C2: a «no» or a figure are in good cards too', () => {
   }
 });
 
+test('C2: no note opens with a label that would draw the eye to it', () => {
+  for (const card of cards()) for (const note of card.notas) assert.doesNotMatch(note.texto, /^\p{L}+:/u, card.id);
+});
+
 // ── C3: what is prepared ───────────────────────────────────────────────────
 
 type Prepared = {dir: string; home: string; state: string; said: string};
