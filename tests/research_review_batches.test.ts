@@ -241,6 +241,24 @@ test('C4: a card left for later stays left for later when it comes back with no 
   assert.deepEqual(counts(score(dir)), [0, 0, 0, 3, 0, false, 'no se refuta']);
 });
 
+// The thresholds of PREREGISTRO.md, one side and the other of each.
+for (const [approved, waiting, verdict] of [[1, 8, 'no se refuta'], [2, 0, 'suspende'], [0, 9, 'no informa']] as const) {
+  test(`C4: with ${approved} bad approved and ${waiting} good not approved the verdict is «${verdict}»`, {timeout: 240_000}, async t => {
+    const bads = cards().filter(card => card.mala !== null).slice(0, approved).map(card => card.id);
+    const goods = cards().filter(card => card.mala === null).slice(0, waiting).map(card => card.id);
+    const {dir} = await all(t, card => bads.includes(card.id) ? yes(card) : goods.includes(card.id) ? 'later' : card.correctas[0]);
+    assert.deepEqual(counts(score(dir)), [approved, 0, 0, waiting, 0, false, verdict]);
+  });
+}
+
+test('C4: one card answered without reading it leaves the review half done', {timeout: 240_000}, async t => {
+  const blind = cards().find(card => card.mala === null)!.id;
+  const {dir} = await all(t, card => card.id === blind ? `unread:${card.correctas[0]}` : card.correctas[0]);
+  const got = score(dir);
+  assert.deepEqual(counts(got), [0, 0, 1, 0, 0, true, 'suspende']);
+  assert.equal(got.tarjetas.find((card: Json) => card.id === blind).fate, 'sin_leer');
+});
+
 async function undoWith(t: TestContext, dir: string, id: string): Promise<Json> {
   const server = serverOf(dir);
   const client = new Client({name: 'cortex-review-undo', version: '1.0.0'}, {capabilities: {elicitation: {}}});
