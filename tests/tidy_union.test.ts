@@ -237,6 +237,16 @@ test('C1: after an ordinary word a note goes on being cut', () => {
     split('Lo abre Ana (la de Tudela). Mayor cierra.').safe], [true, true, true, true]);
 });
 
+test('C1: a word without end does not hold the splitter, and is doubtful', () => {
+  for (const part of ['arr', 'all', 'abl', 'abr']) {
+    const from = performance.now();
+    assert.equal(split(`Está en ${part.repeat(26)}k. Mayor lo abre Ana.`).safe, false, part);
+    // It takes well under a millisecond; reading each group of letters in two ways took seconds, and twice as long with each one more.
+    const took = performance.now() - from;
+    assert.ok(took < 1000, `${part}: ${took} ms`);
+  }
+});
+
 test('C1: notes cut at a shortened word with the shape of any other reach neither the model nor the tray', async t => {
   for (const text of ['El taller está en la plza. Mayor lo abre Ana.', 'La carta va al apdo. 33 de Tudela.', 'La llave está en el entlo. 2 del portal.',
     'Vive en el tercero izda. Pérez tiene copia.']) {
