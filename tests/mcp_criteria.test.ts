@@ -7,7 +7,10 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { ElicitRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import { textOf } from '../src/criteria.ts';
-import { NODE_FLAGS, proposalsFixture, root, scope, type Json } from './support/proposals.ts';
+import { applyBatch, showBatch } from '../src/tidy_apply.ts';
+import { Store } from '../src/store.ts';
+import { TidyStore } from '../src/tidy_store.ts';
+import { NODE_FLAGS, OBSERVED, proposalsFixture, root, scope, type Json } from './support/proposals.ts';
 
 const OLDEST = {kind: 'repeated', action: 'keep_oldest'} as const;
 type Answer = (params: Json) => Json | Promise<Json>;
@@ -85,6 +88,61 @@ test('C3 and C7: over MCP nothing outside the list is proposed, and it is not sa
   assert.equal(said.outcome, 'unchanged');
   assert.doesNotMatch(JSON.stringify(said), /WITHDRAWN|retirad/i);
   assert.equal(f.criteria().length, 0);
+});
+
+test('C7: a rule that names a withdrawn text is not shown in the conversation, and every reply is the one of any other name', async t => {
+  const gone = 'zurcidora esmeralda';
+  const asked: Json[] = [];
+  const f = await connect(t, params => { asked.push(params); return {action: 'cancel'}; });
+  const withdraw = () => {
+    const id = f.seed('gone', gone);
+    f.main(store => store.execute(scope, 'revoke', {record_id: id, expected_version: 1, reason: 'sintético', idempotency_key: 'r'}));
+  };
+  const before = (await f.call('cortex_criterion_propose', {...OLDEST, project: gone})).draft_id;
+  withdraw();
+  const after = (await f.call('cortex_criterion_propose', {...OLDEST, source_ref: gone})).draft_id;
+  const other = (await f.call('cortex_criterion_propose', {...OLDEST, project: 'cometa naranja'})).draft_id;
+  const plain = (await f.call('cortex_criterion_propose', OLDEST)).draft_id;
+  const listed = await f.call('cortex_criteria');
+  assert.ok(!JSON.stringify(listed).includes(gone));
+  const same = (id: string, value: Json) => JSON.parse(JSON.stringify(value).replaceAll(id, 'ID'));
+  const entry = (id: string) => same(id, listed.pending.find((p: Json) => p.draft_id === id));
+  assert.equal(entry(plain).text, textOf(OLDEST));
+  const reply = async (id: string) => same(id, await f.call('cortex_criterion_ask', {id, action: 'approve'}));
+  const usual = await reply(other);
+  assert.equal(asked.length, 1);
+  assert.equal(asked[0].message, textOf({...OLDEST, project: 'cometa naranja'}));
+  for (const id of [before, after]) {
+    assert.deepEqual(entry(id), entry(other));
+    assert.deepEqual(await reply(id), usual);
+  }
+  // The person is asked all the same, and told why there: the form is not for the assistant.
+  assert.equal(asked.length, 3);
+  assert.ok(!JSON.stringify(asked).includes(gone));
+  for (const {message} of asked.slice(1)) assert.match(message, /nombra algo que se retiró/);
+});
+
+test('C1: the form of a criterion that Cortex proposes says that it comes from answers of the person, and where to see them', async t => {
+  const asked: Json[] = [];
+  const f = await connect(t, params => { asked.push(params); return yes(params); });
+  const tidy = new TidyStore(f.proposals, {mainPath: f.database});
+  const main = new Store(f.database);
+  try {
+    for (let i = 0; i < 3; i++) {
+      const [a, b] = [1, 2].map(n => (main.execute(scope, 'observe', {source_ref: 's', observed_at: OBSERVED, text: `Medida inventada ${i}.`,
+        idempotency_key: `${i}-${n}`}) as Json).record_id);
+      tidy.propose(main, scope, 'rule', [{kind: 'repeated', reason: 'same_text', notes: [{record_id: a, version: 1}, {record_id: b, version: 1}]}]);
+      const {batch_hash, cards: [one]} = showBatch(tidy, main, scope, 'repeated');
+      applyBatch(tidy, main, scope, {schema_version: 1, kind: 'repeated', batch_hash,
+        cards: [{proposal_id: one.proposal_id, card_hash: one.card_hash, answer: 'keep', record_id: a}]});
+    }
+  } finally { main.close(); tidy.close(); }
+  const {pending: [found]} = await f.call('cortex_criteria');
+  assert.deepEqual([found.by, found.cases.length], ['cortex', 3]);
+  assert.equal((await f.call('cortex_criterion_ask', {id: found.draft_id, action: 'approve'})).outcome, 'approved');
+  const [text, from] = asked[0].message.split('\n');
+  assert.equal(text, found.text);
+  assert.match(from, /3 respuestas tuyas.*«cortex criterio ver»/);
 });
 
 test('C6: a no is remembered as such, and one that stopped is kept only with a yes in the form', async t => {

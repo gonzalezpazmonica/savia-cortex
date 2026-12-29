@@ -326,6 +326,61 @@ test('C4: a rule out of the closed conditions, or that its text could not say cl
   assert.equal(new Set(texts).size, texts.length, 'every condition is said');
 });
 
+test('C4: two criteria that clash are said also when something rests on, or derives from, the note that one of them would leave', t => {
+  const f = setup(t);
+  const one = f.accept(OLDEST).criterion_id;
+  const two = f.accept({...NEWEST, project: 'norte'}).criterion_id;
+  const rests = (id: string, key: string) => f.main(store => store.execute(scope, 'claim_add', {statement: `conclusión ${key}`, idempotency_key: key,
+    support: [{record_id: id, group: 'g'}]}));
+  const derives = (id: string, key: string) => f.main(store => store.execute(scope, 'claim_add', {statement: `conclusión ${key}`, idempotency_key: key,
+    support: [{record_id: id, group: 'g'}, {record_id: f.note(`Resumen inventado: ${key}.`), derived_from: id}]}));
+  for (const [label, which, use] of [['a conclusion on the first', 0, rests], ['a conclusion on the last', 1, rests], ['a note from the first', 0, derives],
+    ['a note from the last', 1, derives]] as const) {
+    const p = f.pair(undefined, {project: 'norte'});
+    use(p[which], label);
+    const said = f.proposeCards([card('repeated', ...p)]);
+    assert.deepEqual([said.added.length, said.resolved], [1, undefined], label);
+    assert.deepEqual(f.status(...p), ['current', 'current'], label);
+    assert.deepEqual(f.see().clashes.find(clash => clash.proposal_id === said.added[0])?.criteria, [one, two], label);
+  }
+});
+
+test('C4: without a project, the text says that it is also for the notes that have none', t => {
+  const f = setup(t);
+  f.accept(OLDEST);
+  f.accept(EXPIRED);
+  for (const project of [undefined, 'norte']) {
+    const said = f.proposeCards([card('repeated', ...f.pair(undefined, {project})), card('past_date', f.note(`Hasta el 1 de mayo de 2020, ${project}.`, {project}))]);
+    assert.equal(said.resolved?.length, 2, String(project));
+  }
+  assert.match(textOf(OLDEST), / tienen el mismo proyecto o ninguno,/);
+  assert.match(textOf(EXPIRED), / tiene cualquier proyecto o ninguno,/);
+  assert.match(textOf({...OLDEST, older_than_days: 3}), /, tienen el mismo proyecto o ninguno y se guardaron/);
+});
+
+test('C4: what the person already answered of the same notes under another kind is not left to a criterion', t => {
+  const f = setup(t);
+  f.accept(OLDEST);
+  f.accept({kind: 'similar', action: 'keep_oldest'});
+  const waits = (label: string, p: string[], kind: Kind) => {
+    const before = f.waiting();
+    const said = f.proposeCards([card(kind, ...p)]);
+    assert.deepEqual([said.added.length, said.resolved, f.waiting()], [1, undefined, before + 1], label);
+    assert.deepEqual(f.status(...p), ['current', 'current'], label);
+    const made = f.open((tidy, main) => draft(tidy, main, scope, {kind, action: 'keep_oldest', older_than_days: 1}, 'person'));
+    assert.equal(f.open((tidy, main) => showPending(tidy, main, scope, made.draft_id)).covers, 0, label);
+  };
+  const undone = f.pair();
+  f.back(f.proposeCards([card('repeated', ...undone)]).resolved![0]);
+  waits('undone', undone, 'similar');
+  const both = f.pair();
+  f.proposeCards([card('contradiction', ...both)]);
+  f.answer('contradiction', () => ({answer: 'both'}));
+  waits('both hold', both, 'repeated');
+  // Other notes of the same kind are resolved as before.
+  assert.equal(f.proposeCards([card('similar', ...f.pair())]).resolved?.length, 1);
+});
+
 // ── C5: seeing and revoking ────────────────────────────────────────────────
 
 test('C5: revoking stops it at once and undoes nothing unless asked', t => {
@@ -474,6 +529,49 @@ test('C7: a criterion whose project or source is a withdrawn text is not approve
   assert.deepEqual([seen.text, seen.rule], [null, null]);
   const bundle = f.main(store => store.execute(scope, 'export', {})) as Json;
   assert.equal(bundle.criteria, undefined);
+});
+
+test('C7: a rule that waits for a yes and names a withdrawn text is not shown, but it can be refused', t => {
+  const f = setup(t);
+  const gone = 'zurcidora esmeralda';
+  const made = f.open((tidy, main) => [{...OLDEST, project: gone}, {...NEWEST, source_ref: gone}].map(rule => draft(tidy, main, scope, rule, 'assistant').draft_id));
+  const fine = f.open((tidy, main) => draft(tidy, main, scope, EXPIRED, 'person')).draft_id;
+  f.proposeCards([card('repeated', ...f.pair('Un dato.', {project: gone}))]);
+  const screens = () => [JSON.stringify(f.see()), ...[['criterio', 'lista'], ['criterio', 'lista', '--json'], ...made.flatMap(id => [['criterio', 'ver', id],
+    ['criterio', 'ver', id, '--json']]), ['ordenar', 'lista'], ['ordenar', 'lista', '--json']].map(args => {
+    const run = f.run(args);
+    assert.equal(run.status, 0, `${args}: ${run.stderr}`);
+    return run.stdout;
+  })].join('\n').replaceAll('\n  | ', '');
+  assert.ok(screens().includes(gone));
+  f.withdraw(f.note(gone));
+  assert.ok(!screens().includes(gone));
+  const {pending} = f.see();
+  assert.deepEqual(pending.map(p => [p.draft_id, p.text, p.rule, p.hash === null]),
+    [...made.map(id => [id, null, null, true]), [fine, textOf(EXPIRED), EXPIRED, false]]);
+  assert.equal(f.open((tidy, main) => showPending(tidy, main, scope, made[0])).covers, 0);
+  assert.match(f.run(['criterio', 'ver', made[0]]).stdout, /nombra algo que se retiró/);
+  // Only what can be approved is announced as waiting for a yes.
+  assert.match(f.run(['ordenar', 'lista']).stdout, /1 criterio propuesto espera tu sí/);
+  // Written down after the withdrawal, neither.
+  const run = f.run(['criterio', 'proponer', '--tipo', 'repeated', '--accion', 'keep_oldest', '--origen', gone, '--json']);
+  assert.ok(run.status === 0 && !run.stdout.includes(gone), run.stdout);
+  for (const id of made) assert.equal(f.run(['criterio', 'rechazar', id]).status, 0);
+  assert.equal(f.see().pending.length, 2);
+});
+
+test('C7: the cases of a proposed criterion have no note whose project is a withdrawn text', t => {
+  const f = setup(t);
+  const gone = 'zurcidora esmeralda';
+  for (const project of ['norte', gone, 'sur', 'este']) {
+    f.proposeCards([card('repeated', ...f.pair(undefined, {project}))]);
+    f.answer('repeated', one => ({answer: 'keep', record_id: one.notes[0].record_id}));
+  }
+  assert.ok(JSON.stringify(f.see().pending).includes(gone));
+  f.withdraw(f.note(gone));
+  const {pending} = f.see();
+  assert.deepEqual(pending.map(p => p.cases.length), [3]);
+  assert.ok(!JSON.stringify(pending).includes(gone));
 });
 
 // ── C8: they are data of the person ────────────────────────────────────────
