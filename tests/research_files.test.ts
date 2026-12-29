@@ -1038,6 +1038,29 @@ test('C3: a result of the test declared after the reopening does not make its no
   await assert.doesNotReject(link(store, b.research_id, 'result', {record_id: report, about: b.mill, says: 'for', test: test_}));
 });
 
+// An earlier run is one saved before the proof: what is linked first says nothing about which run came first.
+test('C3 N4: the first result of a new test reopens, whatever later results of it are linked before', async t => {
+  for (const says of ['for', 'against', 'unclear']) {
+    for (const other of [false, true]) {
+      const name = `a later ${says} result of the test, about ${other ? 'another' : 'the same'} hypothesis`;
+      const store = workspace(t).open();
+      const b = await bakery(store);
+      const test_ = note(store, MOISTURE);
+      await link(store, b.research_id, 'test', {record_id: test_, about: b.mill});
+      const first = note(store, 'la primera medida dio la razón', {source_ref: 'fixture:primera'});
+      const second = note(store, 'la segunda medida, otro día', {source_ref: 'fixture:segunda'});
+      const about = other ?
+        (await link(store, b.research_id, 'hypothesis', {statement: 'el horno pierde calor'})).claim_id as string : b.mill;
+      await link(store, b.research_id, 'result', {record_id: first, about: b.mill, says: 'for', test: test_});
+      await link(store, b.research_id, 'result', {record_id: second, about, says, test: test_});
+      // The later run is still not a new one.
+      await assert.rejects(reopen(store, b.research_id, b.mill, second), refused('CONFLICT'), name);
+      await assert.doesNotReject(reopen(store, b.research_id, b.mill, first), name);
+      assert.equal(of(await show(store, b.research_id), b.mill).status, 'reopened', name);
+    }
+  }
+});
+
 // ── Every order ────────────────────────────────────────────────────────────
 
 // The invariant of the contract: a refuted hypothesis is only reopened with a proof that had not been weighed before,
@@ -1073,7 +1096,7 @@ function weighedIn(links: Weight[], index: number): string[] {
   if (!links.some(link => link.test && copy(link.note))) return found;
   for (const link of links) {
     const itself = link.note === proof || (copy(link.note) && link.note.saved > mark && link.says !== 'against');
-    if (link.test && !link.note.gone && !itself && (link.at < at || link.note.saved < proof.saved)) found.push(`run ${link.note.id}`);
+    if (link.test && !link.note.gone && !itself && link.note.saved < proof.saved) found.push(`run ${link.note.id}`);
   }
   return found;
 }
