@@ -138,7 +138,9 @@ async function session(t: TestContext, dir: string, plan: (card: Card) => string
       const name = `card_${i + 1}`, field = properties[name]!;
       const wanted = plan(byId.get(propuestas[card.proposal_id])!);
       if (wanted === undefined) return [];
-      const label = field.enum[0].startsWith('leer') && wanted !== 'later' ? field.enum[0] : field.enum.find((o: string) => LABELS[wanted]!.test(o));
+      // `unread:` answers without opening the card.
+      const [answer, unread] = wanted.startsWith('unread:') ? [wanted.slice(7), true] : [wanted, false];
+      const label = field.enum[0].startsWith('leer') && answer !== 'later' && !unread ? field.enum[0] : field.enum.find((o: string) => LABELS[answer]!.test(o));
       assert.ok(label, `${wanted} in ${field.enum}`);
       return [[name, label]];
     }))) as never;
@@ -220,6 +222,23 @@ test('C4: half a session is one, with what was left for later and what was undon
   const blank = cards().filter(card => card.tipo === 'same_idea' && card.id > 't09').length;
   assert.equal(blank, 3);
   assert.deepEqual(counts(got), [0, 0, blank + 6, 6, 1, true, 'suspende']);
+});
+
+test('C4: a card left for later stays left for later when it comes back with no answer', {timeout: 240_000}, async t => {
+  const {dir} = prepare(t);
+  const waits = lotOf('contradiction').slice(0, 3).map(card => card.id);
+  let again = false;
+  const s = await session(t, dir, card => {
+    const at = waits.indexOf(card.id);
+    if (at < 0) return card.correctas[0];
+    // The second time: left blank, left for later again, and answered without opening it.
+    return again ? [undefined, 'later', `unread:${yes(card)}`][at] : 'later';
+  });
+  for (const kind of KINDS) await s.review(kind);
+  again = true;
+  const back = await s.review('contradiction');
+  assert.deepEqual(back.cards.map((card: Json) => card.outcome), ['waiting', 'waiting', 'not_read']);
+  assert.deepEqual(counts(score(dir)), [0, 0, 0, 3, 0, false, 'no se refuta']);
 });
 
 async function undoWith(t: TestContext, dir: string, id: string): Promise<Json> {
