@@ -3,7 +3,7 @@
 //
 // The lookup of `get` is still in src/store.ts: tests/mcp_get.test.ts reads it there. Its reply is `shown`.
 import type { DatabaseSync } from 'node:sqlite';
-import { noteRows, notAgenda, readAgenda } from './agenda.ts';
+import { noteRows, notAgenda, readAgenda, waitingFor } from './agenda.ts';
 import * as claims from './claims.ts';
 import { work } from './context.ts';
 import { LINKED_TO_EARLIER, NONE_DECLARED, type Link } from './dependencies.ts';
@@ -496,6 +496,12 @@ function retired({db, namespace, hiddenByLedger}: ReadContext, data: Dict) {
 const agenda = (context: ReadContext, data: Dict) =>
   readAgenda(context, () => keptNotes(context.db, context.namespace, context.hiddenByLedger()), data);
 
+// The notes of the intentions that are due now, for the context of a project (SC-013 annex A2): those that `due` says, so
+// neither one that was put off nor one whose own condition is not met.
+const dueNotes = (context: ReadContext, project: string): string[] =>
+  waitingFor(context, keptNotes(context.db, context.namespace, context.hiddenByLedger()), project).items
+    .filter(item => item.kind === 'due').map(item => item.record_id!);
+
 // SC-028: the files of inquiries (src/research.ts).
 const research = (context: ReadContext, data: Dict) => readResearch(context, () => {
   const named = context.hiddenByLedger();
@@ -511,7 +517,7 @@ export const READS = {
   claims: explanation.list,
   explain: explanation.explain,
   depends,
-  context: (context: ReadContext, data: Dict, budget?: Budget) => work(context, data, findInSnapshot, budget),
+  context: (context: ReadContext, data: Dict, budget?: Budget) => work(context, data, findInSnapshot, dueNotes, budget),
   // SC-025: `list` and `show` of the registry of sources.
   sources: ({db, namespace, hiddenByLedger, gone}: ReadContext, data: Dict) => readSources(db, data,
     {namespace, current: () => sourceRule(data.op)(db, namespace, hiddenByLedger()), gone: () => new Set([...gone(), ...hiddenByLedger()])}),

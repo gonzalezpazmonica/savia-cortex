@@ -76,7 +76,7 @@ test('C1: due gives what is due, expiring, expired and unsupported, the most urg
   const reply = due(store);
   assert.equal(reply.authorizes_action, false);
   assert.deepEqual(kinds(reply), [['expired', expired], ['due', moved], ['due', dated], ['expiring', soon], ['claim', lost.id]]);
-  assert.deepEqual(reply.counts, {expired: 1, due: 2, expiring: 1, unchecked: 0, claim: 1});
+  assert.deepEqual(reply.counts, {expired: 1, due: 2, expiring: 1, unchecked: 0, claim: 1, condition: 0});
   assert.equal(reply.total, 5);
   const [first, second, third, fourth, fifth] = reply.items;
   assert.deepEqual(first.changes, [{on: 'expiry', at: at(NOW + 2 * HOUR)}]);
@@ -247,7 +247,7 @@ test('C6: a withdrawal is not named or counted, and nothing of another project o
   revoke(store, 'w4', retired);
   for (const reply of [due(store, {project: 'alpha'}), attention(store)]) {
     assert.deepEqual(kinds(reply), [['unchecked', id]]);
-    assert.deepEqual(reply.counts, {expired: 0, due: 0, expiring: 0, unchecked: 1, claim: 0});
+    assert.deepEqual(reply.counts, {expired: 0, due: 0, expiring: 0, unchecked: 1, claim: 0, condition: 0});
     assert.deepEqual(reply.items[0].changes, [{on: 'unchecked'}]);
     const said = JSON.stringify(reply);
     for (const word of [secret, other, retired, 'secret hours', 'to retire', far.id]) assert.equal(said.includes(word), false, word);

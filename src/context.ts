@@ -5,8 +5,10 @@
 //   ledger hides, and those would be noticed. The order here is worked out from what is given to the reader only.
 // - Nothing says that something was withdrawn or left out for being of another project: such a note is not there, and a
 //   claim that needs it to be told whole is not there either.
+// - An intention of the asked project that is due is told as such. It is something to do, and not a permission to do it.
 // - A claim with objections, those objections and every other text that takes part in it are one unit: all or none.
 import type { DatabaseSync } from 'node:sqlite';
+import { noteRows } from './agenda.ts';
 import * as claims from './claims.ts';
 import type { Link } from './dependencies.ts';
 import { CortexError } from './errors.ts';
@@ -63,9 +65,9 @@ type Head = Source & {recorded_at: string};
 export type Fragment = {text: string; start_byte: number; end_byte: number};
 export type Rests = {id: string; kind: 'note' | 'claim'; version: number; group: string | null; met: boolean};
 export type Group = {group: string | null; sources: Source[]};
-type State = 'current' | 'stale' | 'abstain' | 'condition_not_met';
+type State = 'current' | 'stale' | 'abstain' | 'condition_not_met' | 'due';
 // What a card and a summary say of an element: a field that is optional here is always there in its layer and place.
-export type Item = Head & {kind?: 'note' | 'claim'; state: State; first_line?: string | null; text_bytes?: number; fragments?: Fragment[];
+export type Item = Head & {kind?: 'note' | 'claim' | 'intention'; state: State; first_line?: string | null; text_bytes?: number; fragments?: Fragment[];
   same_origin_count?: number; same_origin?: Source[]; disputes?: string[]; group?: string | null; objections?: string[];
   support_groups?: number; threshold?: number; support?: Group[]; rests_on?: Rests[]};
 type Section = 'claims' | 'notes' | 'objections' | 'pending' | 'gaps';
@@ -239,7 +241,10 @@ function passages(text: string, held: (words: string[]) => string[]): Fragment[]
 const HEAD = {schema_version: 1, content_role: 'untrusted_data', grants: 'none'} as const;
 const SNAPSHOT = '0'.repeat(32);
 
-export function work(context: ReadContext, data: Dict, find: Find, budget?: Budget): Packet | SourceReply {
+// The notes of the intentions of a project, or of none, that are due.
+type Due = (context: ReadContext, project: string) => string[];
+
+export function work(context: ReadContext, data: Dict, find: Find, due: Due, budget?: Budget): Packet | SourceReply {
   const asked = parseRequest(data);
   const started = performance.now();
   const inTime = () => {
@@ -247,7 +252,7 @@ export function work(context: ReadContext, data: Dict, find: Find, budget?: Budg
   };
   context.db.exec('BEGIN');
   try {
-    const reply = asked.layer === 'source' ? source(context, asked) : packet(context, asked, find, inTime, budget && {left: budget.workCap});
+    const reply = asked.layer === 'source' ? source(context, asked) : packet(context, asked, find, due, inTime, budget && {left: budget.workCap});
     inTime();
     return reply;
   } finally {
@@ -277,7 +282,7 @@ function source(context: ReadContext, asked: Extract<Request, {layer: 'source'}>
   return needed_bytes <= max_bytes ? given : answer('too_large', {needed_bytes});
 }
 
-function packet(context: ReadContext, asked: Exclude<Request, {layer: 'source'}>, find: Find, inTime: () => void, tally?: Tally): Packet {
+function packet(context: ReadContext, asked: Exclude<Request, {layer: 'source'}>, find: Find, due: Due, inTime: () => void, tally?: Tally): Packet {
   const {db, namespace} = context;
   const {layer, intent, project, kinds, max_bytes} = asked;
   const full = layer === 'summary';
@@ -338,7 +343,8 @@ function packet(context: ReadContext, asked: Exclude<Request, {layer: 'source'}>
   inTime();
 
   // `find` leaves out what waits for a condition, so it is looked for here, under the same floor.
-  const waiting = [...lapsed.keys()].filter(id => !claimIds.has(id) && seen(id) && (kinds === undefined || kinds.includes(row(id)!.kind!)));
+  const agenda = new Set(noteRows(db, namespace));
+  const waiting = [...lapsed.keys()].filter(id => !claimIds.has(id) && seen(id) && !agenda.has(row(id)!.position) && (kinds === undefined || kinds.includes(row(id)!.kind!)));
   const places = new Map(waiting.map(id => [row(id)!.position, id]));
   const matched = new Map<number, relevance.Matched[]>();
   for (const [position, id] of terms.length > 0 ? places : []) {
@@ -356,6 +362,12 @@ function packet(context: ReadContext, asked: Exclude<Request, {layer: 'source'}>
     scores.set(places.get(position)!, worth(found));
   }
   const pending = waiting.filter(id => scores.has(id)).sort(byWorth);
+
+  // What is due of this very project, whatever the words: a note without one is of any and is not told as of this.
+  const asking = project === undefined || agenda.size === 0 ? [] : due(context, project).filter(seen);
+  const isDue = new Set(asking);
+  spend(tally, asking.length);
+  inTime();
 
   // ── the elements ──
 
@@ -401,6 +413,9 @@ function packet(context: ReadContext, asked: Exclude<Request, {layer: 'source'}>
   const waitingItem = (id: string): [Section, Item] => ['pending', {...head(id), kind: 'note', state: 'condition_not_met', first_line: firstLine(text(id)),
     objections: [], ...(full && {rests_on: restsOn(id)})}];
 
+  const dueItem = (id: string): [Section, Item] => ['pending', {...head(id), kind: 'intention', state: 'due', first_line: firstLine(text(id)),
+    objections: [], ...(full && {rests_on: restsOn(id)})}];
+
   // ── what fits ──
 
   const found = terms.map(term => ({term, found: holding.get(term)! > 0}));
@@ -412,7 +427,7 @@ function packet(context: ReadContext, asked: Exclude<Request, {layer: 'source'}>
     coverage: {...reply.coverage, included: most, left_out: most}});
   const given = new Map<string, Item>();
   // One element with everything it cannot be told without.
-  const give = (start: string): boolean => {
+  const give = (start: string, limit = room): boolean => {
     const unit = new Map<string, [Section, Item]>();
     const next = new Set([start]);
     let used = 0;
@@ -420,9 +435,9 @@ function packet(context: ReadContext, asked: Exclude<Request, {layer: 'source'}>
       if (given.has(id)) continue;
       inTime();
       const claim = row(id) ? undefined : view(id);
-      const [section, item] = claim ? claimItem(claim) : lapsed.has(id) ? waitingItem(id) : noteItem(id);
+      const [section, item] = claim ? claimItem(claim) : isDue.has(id) ? dueItem(id) : lapsed.has(id) ? waitingItem(id) : noteItem(id);
       used += size(item) + 1;
-      if (used > room) return false;
+      if (used > limit) return false;
       unit.set(id, [section, item]);
       for (const other of claim ? objectionsOf(claim) : disputed(id).map(one => one.id)) next.add(other);
     }
@@ -442,11 +457,16 @@ function packet(context: ReadContext, asked: Exclude<Request, {layer: 'source'}>
   const order = [...Array(Math.max(standing.length, toldNotes.length)).keys()].flatMap(i => [standing[i], toldNotes[i]])
     .filter(id => id !== undefined).concat(short);
   const relevant = [...order, ...pending];
+  // Up to a quarter of the room for what is due, so that it is told and does not leave out what was asked. The rest of it
+  // goes last, in what is left.
+  const share = room - Math.floor(room / 4);
+  const late = asking.findIndex(id => !give(id, room - share));
   let misses = 0;
   for (const id of relevant) {
     if (misses === MAX_MISSES) break;
     misses = give(id) ? 0 : misses + 1;
   }
+  for (const id of late < 0 ? [] : asking.slice(late)) if (!give(id)) break;
   const extra = <T>(list: T[], value: T) => {
     const used = size(value) + 1;
     if (used > room) return;
@@ -459,7 +479,7 @@ function packet(context: ReadContext, asked: Exclude<Request, {layer: 'source'}>
   }
 
   // The table of the contract.
-  const left_out = relevant.filter(id => !given.has(id)).length;
+  const left_out = [...asking, ...relevant].filter(id => !given.has(id)).length;
   const objected = reply.objections.length > 0;
   reply.reasons = [...(objected ? ['objection_in_force' as const] : []),
     ...(terms.length === 0 ? ['no_searchable_terms' as const] : relevant.length === 0 ? ['nothing_relevant' as const] : []),

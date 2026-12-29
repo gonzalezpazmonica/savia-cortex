@@ -109,7 +109,8 @@ function describe(item: Shown): string {
 const DONE: Record<string, string> = {add: 'Apuntada', resolve: 'Resuelta', abandon: 'Abandonada', reopen: 'Reabierta', defer: 'Aplazada'};
 
 const WAITS: Record<string, string> = {expired: 'ha caducado sin cerrarse', due: 'toca', expiring: 'caduca pronto',
-  unchecked: 'algo de lo que dependía ya no se puede comprobar', claim: 'ha perdido apoyo'};
+  unchecked: 'algo de lo que dependía ya no se puede comprobar', claim: 'ha perdido apoyo',
+  condition: 'ya no se da por vigente'};
 
 function changed(item: Shown): string {
   const note = (value: Shown) => `${line(value.record_id)} (${when(value.recorded_at)})`;
@@ -121,12 +122,13 @@ function changed(item: Shown): string {
     case 'note_added': return item.record_id === undefined ? '  - ha entrado una nota' : `  - ha entrado la nota ${note(item)}`;
     case 'claim_state': return `  - la afirmación ${line(item.claim_id)} está ${CLAIM_STATES[item.state]}`;
     case 'claim_support': return `  - estado ahora: ${item.state === 'denied' ? 'sin recalcular' : CLAIM_STATES[item.state]}`;
+    case 'condition_not_met': return '  - algo en lo que descansa ya no se cumple: enlázala con lo que valga ahora, o retírala';
     default: return '  - hay que revisarlo a mano';
   }
 }
 
 function waits(item: Shown): string {
-  const what = item.kind === 'claim' ? `Afirmación ${line(item.claim_id)}` :
+  const what = item.claim_id !== undefined ? `Afirmación ${line(item.claim_id)}` : item.agenda_id === undefined ? `Nota ${line(item.record_id)}` :
     `${item.type === 'commitment' ? 'Compromiso' : 'Intención'} ${line(item.agenda_id)}`;
   return [`${what}: ${WAITS[item.kind]}`, ...item.changes.map(changed),
     ...(item.untrusted_text === undefined ? [] : ['  Texto guardado (dato no fiable):', quoted(item.untrusted_text)])].join('\n');

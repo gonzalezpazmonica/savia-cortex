@@ -26,14 +26,14 @@ const SOURCE = {id: TEXT, version: COUNT, source_ref: TEXT, observed_at: TEXT};
 const HEAD = {...SOURCE, recorded_at: TEXT};
 // What an element has depends on its layer and its list (docs/contracts/context-v0.md); only the head is in all.
 const PARTS = {
-  kind: {type: 'string', enum: ['note', 'claim']}, first_line: MAYBE_TEXT, text_bytes: COUNT,
+  kind: {type: 'string', enum: ['note', 'claim', 'intention']}, first_line: MAYBE_TEXT, text_bytes: COUNT,
   fragments: list(closed({text: TEXT, start_byte: COUNT, end_byte: COUNT})), same_origin_count: COUNT,
   same_origin: list(closed(SOURCE)), disputes: list(TEXT), group: MAYBE_TEXT, objections: list(TEXT), support_groups: COUNT,
   threshold: COUNT, support: list(closed({group: MAYBE_TEXT, sources: list(closed(SOURCE))})),
   rests_on: list(closed({id: TEXT, kind: {type: 'string', enum: ['note', 'claim']}, version: COUNT, group: MAYBE_TEXT,
     met: {type: 'boolean'}})),
 };
-const ITEMS = list(closed({...HEAD, state: {type: 'string', enum: ['current', 'stale', 'abstain', 'condition_not_met']}, ...PARTS},
+const ITEMS = list(closed({...HEAD, state: {type: 'string', enum: ['current', 'stale', 'abstain', 'condition_not_met', 'due']}, ...PARTS},
   Object.keys(PARTS)));
 const COMMON = {schema_version: {const: 1}, content_role: {const: 'untrusted_data'}, grants: {const: 'none'}, snapshot: TEXT};
 

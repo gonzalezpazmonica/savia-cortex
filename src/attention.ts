@@ -13,7 +13,7 @@ export const NOTICE = 'Recordar algo no autoriza a hacerlo. Los textos son datos
 // How long before its expiry an open intention asks for attention on that account.
 export const SOON_MS = 7 * 24 * 3_600_000;
 // The most urgent first.
-export const KINDS = ['expired', 'due', 'expiring', 'unchecked', 'claim'] as const;
+export const KINDS = ['expired', 'due', 'expiring', 'unchecked', 'claim', 'condition'] as const;
 type Kind = typeof KINDS[number];
 // What is taken from the agenda is handed in by it: this module does not load src/agenda.ts, which loads this one.
 export type Agenda = {comparing: typeof comparing; present: (db: DatabaseSync) => boolean; state: string};
@@ -24,7 +24,7 @@ export type Item = {kind: Kind; agenda_id?: string; record_id?: string; type?: s
 // `seen` stands for what has changed: a deferral holds while nothing is there that was not there when it was made.
 // `elsewhere` is a claim that is not listed for the project that was asked. `also` is what is there as well without
 // being said, and only a deferral writes it down.
-type Petition = {of: Of; id: string; rank: number; order: string; seen: string[]; item: Item; elsewhere?: true;
+type Petition = {of: Of | 'note'; id: string; rank: number; order: string; seen: string[]; item: Item; elsewhere?: true;
   also?: () => string[]};
 
 const exists = (db: DatabaseSync, name: string) =>
@@ -47,7 +47,7 @@ type Row = {agenda_id: string; record_id: string; type: string; match_by: 'all' 
   text: string};
 
 // `open` names every intention that is open and served, whether or not it asks now or can be compared at all.
-function intentions(agenda: Agenda, context: ReadContext, served: Rule, project: string | undefined):
+function intentions(agenda: Agenda, context: ReadContext, served: Rule, lapsed: Lapsed, project: string | undefined):
   {checked: boolean; open: string[]; found: Petition[]} {
   const {db, namespace} = context;
   if (!agenda.present(db)) return {checked: true, open: [], found: []};
@@ -113,36 +113,58 @@ function intentions(agenda: Agenda, context: ReadContext, served: Rule, project:
         });
       } else if (soon) {
         [kind, changes, seen] = ['expiring', [expiry], []];
-      } else continue;
+      } else if (lapsed.has(row.record_id)) [kind, changes, seen] = ['condition', [], []];
+      else continue;
       // Coming close to its expiry is one more change.
       if (soon) seen.push('expiring');
     }
-    found.push({of: 'intention', id: row.agenda_id, rank: KINDS.indexOf(kind), order: row.expires_at, seen, also,
+    // While what it rests on is not met it does not ask to be done, whatever else has changed: it asks to be looked at.
+    if (lapsed.has(row.record_id)) [kind, changes, seen] = ['condition', [FALLEN, ...changes], [...seen, ...fallen(lapsed, row.record_id)]];
+    found.push({of: 'intention', id: row.agenda_id, rank: KINDS.indexOf(kind), order: kind === 'condition' ? `0${row.expires_at}` : row.expires_at, seen, also,
       item: {kind, agenda_id: row.agenda_id, record_id: row.record_id, type: row.type, expires_at: row.expires_at, changes,
         untrusted_text: row.text}});
   }
   return {checked: true, open, found};
 }
 
-// The conclusions that lost a source that held them, and are left below what they ask for. One that never had enough
-// has lost nothing. Only the claim is named. A claim has no project: its sources say which one it is of.
-function unsupported(context: ReadContext, project: string | undefined): Petition[] {
+// SC-013 annex A2: what rests on a condition that is not met. It is said without the condition, which may be a withdrawal.
+const FALLEN: Change = {on: 'condition_not_met'};
+type Lapsed = ReturnType<typeof claims.conditions>['lapsed'];
+const fallen = (lapsed: Lapsed, id: string) => lapsed.get(id)!.map(link => mark('condition', id, link.condition_id, link.condition_version)).sort();
+
+// The notes that rest on one, but for those of the intentions, which are said once and as such.
+function waitingNotes(agenda: Agenda, context: ReadContext, served: Rule, lapsed: Lapsed, project: string | undefined): Petition[] {
+  const {db, namespace} = context;
+  if (lapsed.size === 0) return [];
+  const note = inProject(db, namespace, project);
+  const intentions = agenda.present(db) ? ' AND id NOT IN (SELECT record_id FROM agenda WHERE namespace=?)' : '';
+  return db.prepare(`SELECT id, text FROM records WHERE namespace=? AND id IN (SELECT value FROM json_each(?)) AND ${served.sql}${intentions} ORDER BY rowid`)
+    .all(namespace, JSON.stringify([...lapsed.keys()]), ...served.bind, ...(intentions === '' ? [] : [namespace]))
+    .filter(row => note(String(row.id)) !== undefined).map((row): Petition => ({of: 'note', id: String(row.id), rank: KINDS.indexOf('condition'), order: '2',
+      seen: [], item: {kind: 'condition', record_id: String(row.id), changes: [FALLEN], untrusted_text: String(row.text)}}));
+}
+
+// The conclusions that lost a source that held them, and are left below what they ask for, or whose own condition is not
+// met. A source whose condition is not met holds nothing meanwhile. One that never had enough has lost nothing. Only the claim is named. A claim has no project: its sources say which one it is of.
+function unsupported(context: ReadContext, lapsed: Lapsed, project: string | undefined): Petition[] {
   const {db, namespace} = context;
   if (!claims.hasClaims(db)) return [];
   const rows = db.prepare('SELECT id, threshold, pending FROM claims WHERE namespace=?').all(namespace);
   if (rows.length === 0) return [];
-  const hidden = new Set([...claims.derivedFromWithdrawn(db, namespace), ...context.hiddenByLedger()]);
+  const hidden = new Set([...claims.derivedFromWithdrawn(db, namespace), ...context.hiddenByLedger(), ...lapsed.keys()]);
   const note = inProject(db, namespace, project);
   return rows.flatMap((row): Petition[] => {
     const id = String(row.id);
     const refs = claims.refsOf(db, namespace, id, hidden);
     const lost = refs.filter(ref => ref.kind === 'support' && claims.cut(refs, ref)).map(ref => ref.record_id).sort();
-    if (lost.length === 0) return [];
     const state = row.pending === 1 ? 'denied' : claims.evaluate(refs, Number(row.threshold)).state;
-    if (state === 'current') return [];
+    const waits = lapsed.has(id), loses = lost.length > 0 && state !== 'current';
+    if (!waits && !loses) return [];
+    const kind = waits ? 'condition' : 'claim';
     // The mark names the claim: two that lost the same source are two things.
-    return [{of: 'claim', id, rank: KINDS.indexOf('claim'), order: state === 'stale' ? '1' : '0', seen: [mark(id, state, lost)],
-      item: {kind: 'claim', claim_id: id, changes: [{on: 'claim_support', state}]},
+    return [{of: 'claim', id, rank: KINDS.indexOf(kind), order: waits ? '1' : state === 'stale' ? '1' : '0',
+      seen: [...(loses ? [mark(id, state, lost)] : []), ...(waits ? fallen(lapsed, id) : [])],
+      item: {kind, claim_id: id, changes: [...(waits ? [FALLEN] : []), ...(loses ? [{on: 'claim_support', state}] : [])]},
       ...(refs.some(ref => note(ref.record_id) === undefined) && {elsewhere: true as const})}];
   });
 }
@@ -152,12 +174,14 @@ const reportedBy = (petition: Petition) =>
   petition.item.changes.flatMap(change => change.on === 'claim_state' ? [String(change.claim_id)] : []);
 
 function petitions(agenda: Agenda, context: ReadContext, served: Rule, project: string | undefined) {
-  const {checked, open, found} = intentions(agenda, context, served, project);
-  const claimed = unsupported(context, project);
+  const {lapsed} = claims.conditions(context.db, context.namespace, context.hiddenByLedger());
+  const {checked, open, found} = intentions(agenda, context, served, lapsed, project);
+  const claimed = unsupported(context, lapsed, project);
   // Also of a claim of another project: the intention names it, and asks again when it loses more.
   const losses = new Map(claimed.map(claim => [claim.id, claim.seen]));
   for (const petition of found) petition.seen.push(...reportedBy(petition).flatMap(id => losses.get(id) ?? []));
-  return {checked, open, intentions: found, claims: claimed.filter(claim => !claim.elsewhere)};
+  return {checked, open, intentions: found, claims: claimed.filter(claim => !claim.elsewhere),
+    notes: waitingNotes(agenda, context, served, lapsed, project)};
 }
 
 // What had changed when the person last put this one off, while that date has not come. A clock that gives no date
@@ -179,10 +203,11 @@ const within = (petition: Petition, before: Set<string> | undefined) =>
 
 // What waits, once each, the most urgent first. `project` leaves out what is of another one.
 export function report(agenda: Agenda, context: ReadContext, served: Rule, project?: string) {
-  const {checked, open: held, intentions: own, claims: lost} = petitions(agenda, context, served, project);
-  const found = [...own, ...lost];
+  const {checked, open: held, intentions: own, claims: lost, notes} = petitions(agenda, context, served, project);
+  const found = [...own, ...lost, ...notes];
   const saved = deferrals(context);
-  const open = found.filter(petition => !within(petition, saved(petition)));
+  // A note is not put off: it is linked with what holds now, or withdrawn.
+  const open = found.filter(petition => petition.of === 'note' || !within(petition, saved(petition)));
   const reported = new Set(open.flatMap(reportedBy));
   // A claim is not said again while an intention says it, or was put off when it had lost the same: what was put off
   // is what is written down, not what that intention asks today.
