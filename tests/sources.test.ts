@@ -459,9 +459,9 @@ test('C6: a database of the version before is read as it is, and opening it to w
   assert.equal(f.open(store => (store.execute(scope, 'get', {record_id: note}) as Json).text, true), TEXT);
   assert.deepEqual(readFileSync(f.database), bytes, 'a reader writes nothing');
   f.open(() => {});
-  assert.deepEqual(shape(f.database), {number: 6, tables: 3});
+  assert.deepEqual(shape(f.database), {number: 7, tables: 3});
   f.open(() => {});
-  assert.deepEqual(shape(f.database), {number: 6, tables: 3});
+  assert.deepEqual(shape(f.database), {number: 7, tables: 3});
 });
 
 test('C6: a database that another change already numbered gets the tables all the same', t => {
@@ -470,7 +470,7 @@ test('C6: a database that another change already numbered gets the tables all th
   db.exec('PRAGMA user_version = 4');
   db.close();
   f.open(() => {});
-  assert.deepEqual(shape(f.database), {number: 6, tables: 3});
+  assert.deepEqual(shape(f.database), {number: 7, tables: 3});
 });
 
 test('C6: cut at each step, the database is the one of before or the complete one', async t => {
@@ -490,7 +490,7 @@ test('C6: cut at each step, the database is the one of before or the complete on
   writeFileSync(log, '');
   const whole = await run(0, log);
   assert.equal(whole.signal, null, whole.stderr);
-  assert.deepEqual(shape(whole.path), {number: 6, tables: 3});
+  assert.deepEqual(shape(whole.path), {number: 7, tables: 3});
   const commit = readFileSync(log, 'utf8').trim().split('\n').indexOf('exec COMMIT') + 1;
   const cuts = Array.from({length: commit + 1}, (_, i) => i + 1);
   let unchanged = 0;
@@ -502,10 +502,10 @@ test('C6: cut at each step, the database is the one of before or the complete on
       db.close();
       const found = shape(path);
       if (found.number === 3) assert.deepEqual([found.tables, ++unchanged > 0], [0, true]);
-      else assert.deepEqual(found, {number: 6, tables: 3});
+      else assert.deepEqual(found, {number: 7, tables: 3});
       // And the next command finishes it.
       f.run('register', {domain: 'actas', resource: 'acta-1', state: 'no_access', idempotency_key: 'x'}, scope, path);
-      assert.deepEqual(shape(path), {number: 6, tables: 3});
+      assert.deepEqual(shape(path), {number: 7, tables: 3});
     }
   }
   assert.equal(unchanged, commit);

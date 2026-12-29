@@ -6,6 +6,8 @@
 
 The first transport is stdio, launched explicitly by the local owner. Standard output is reserved for protocol messages. Remote HTTP, multi-user identity and public exposure are out of scope until a separate authentication, TLS, authorization and threat contract is approved. The phone page demos ([plain](../guides/phone-demo.md), [HTTPS with pairing](../guides/phone-vpn.md)) are not an MCP transport and give no access to memory.
 
+**Counts of use** ([SC-029](../specs/SC-029-use-counts.md), PROPOSED). `cortex_search`, `cortex_find` and `cortex_context` count the notes they give, and among results ranked the same the most delivered goes first. No tool, input or output field changes. The server still opens the database only to read: the counts are a file of their own in the state directory.
+
 ## Disconnect
 
 A disconnect is end of input on stdin or a failed write to stdout, for example when the client exits. The server then stops accepting requests, drops responses still in flight and the calls still queued (they are not run; a store read already running finishes first), closes the store and exits with status 0 within **2000 ms**. It records `{"event":"SHUTDOWN","store":"closed"}` on stderr. If shutdown stalls, the server forces exit with status 1 and `SHUTDOWN_DEADLINE` at 1500 ms. The read-only preview has no work to checkpoint. Future write tools must checkpoint or roll back within the same deadline.

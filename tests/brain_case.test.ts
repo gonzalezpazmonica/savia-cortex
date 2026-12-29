@@ -23,7 +23,7 @@ async function assistantOf(t: TestContext, w: Workshop) {
   return found;
 }
 
-const context = (w: Workshop) => w.ok(['context', w.scope, w.database, '--json'], ASK);
+const context = (w: Workshop, ...flags: string[]) => w.ok(['context', w.scope, w.database, '--json', ...flags], ASK);
 
 // ── what a packet says, by name ────────────────────────────────────────────
 
@@ -190,7 +190,8 @@ test('a copy, then the whole origin, then the independent source: what keeps sup
     judge(w, packet, expected);
     assert.deepEqual(packet, context(w));
     const twin = fresh(t, kept(...left));
-    assert.deepEqual(alike(w, packet), alike(twin, context(twin)), 'it tells something of what was withdrawn');
+    // Without the counts of use (SC-029): this database has been read many times and the twin never.
+    assert.deepEqual(alike(w, context(w, '--no-uses')), alike(twin, context(twin, '--no-uses')), 'it tells something of what was withdrawn');
     const said = await everyDoor(w, s);
     gone(w, said, left);
     return said;

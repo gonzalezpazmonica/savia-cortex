@@ -1,0 +1,26 @@
+# What is used comes out first
+
+Cortex counts how many times it has given each note, and uses it only to order: of two notes that fit a question equally well, the one you have been given more often comes first.
+
+**It never deletes or hides anything.** A note that has never been used is searched, found and listed like any other.
+
+## What counts
+
+Counts: a note given by `search`, `find`, the `search` and `find` steps of `cortex read`, or the work context (`cortex context`), also over MCP. Once per reply.
+
+Does not count: `list`, `get`, the start of a session, history, copies, restores, imports.
+
+Kept per note: its identifier and version, the number of times and the day of the last one. Not what was asked, who asked, the text or the time. The counts stay on this machine, in the state directory (`uses/`); no backup or export carries them, so a restore somewhere else starts at zero.
+
+## See and set to zero
+
+```sh
+npm run cortex -- uses scope.json cortex.db --project workshop
+npm run cortex -- uses forget scope.json cortex.db --project workshop
+```
+
+The first one shows, by source and identifier, the notes given most and those never given. The second asks you to type `borrar` in the terminal and then sets the counts of that project to zero. Without `--project`, both cover the whole space. The notes themselves do not change.
+
+To get the order without counts for one command, add `--no-uses` to `search`, `find`, `read` or `context`.
+
+Withdrawing a note also deletes its count. If the counts cannot be written (a full disk, a file that is read-only), reading works the same and nothing is counted.

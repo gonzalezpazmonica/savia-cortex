@@ -12,6 +12,7 @@ import { Store } from './store.ts';
 export const CONTEXT_USAGE = `Usage: cortex context <scope.json> <database> [--json] < request.json
        {"intent": "…", "project": "…", "kinds": ["…"], "layer": "summary" | "card", "max_bytes": 8192}
        {"layer": "source", "record_id": "…", "version": 1}
+       --no-uses: the order without the counts of use
 `;
 // Far more than the longest request.
 const MAX_REQUEST_BYTES = 65536;
@@ -78,8 +79,9 @@ function describe(reply: Packet | SourceReply): string {
 }
 
 export async function runContext(argv: string[]) {
-  const [scopePath, database, flag] = argv;
-  if (!scopePath || !database || argv.length > 3 || [scopePath, database].some(value => value.startsWith('--')) || (argv.length === 3 && flag !== '--json')) {
+  const [scopePath, database, ...flags] = argv;
+  if (!scopePath || !database || [scopePath, database].some(value => value.startsWith('--')) || new Set(flags).size !== flags.length ||
+      flags.some(flag => flag !== '--json' && flag !== '--no-uses')) {
     process.stderr.write(CONTEXT_USAGE);
     process.exitCode = 2;
     return;
@@ -90,10 +92,11 @@ export async function runContext(argv: string[]) {
     const input = await readInput();
     parseRequest(input);
     if (!existsSync(database)) throw new CortexError('UNAVAILABLE', 'there is no database at that path');
-    const store = new Store(database, true);
+    const store = new Store(database, true, undefined, undefined, {noUses: flags.includes('--no-uses')});
     try {
       const reply = store.reader(identity.scope).context(input);
-      process.stdout.write(flag ? serialize(reply) + '\n' : describe(reply));
+      process.stdout.write(flags.includes('--json') ? serialize(reply) + '\n' : describe(reply));
+      store.delivered(identity.scope, reply);
     } finally {
       for (const warning of store.warnings) process.stderr.write(JSON.stringify(warning) + '\n');
       store.close();

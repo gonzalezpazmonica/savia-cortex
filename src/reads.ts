@@ -17,6 +17,7 @@ import * as relevance from './relevance.ts';
 import { readResearch } from './research.ts';
 import { bounded, type Dict, fieldColumns, integer, type LabelFilter, labelFilter, labelsFrom, object, type RecordRow, restoreMark } from './schema.ts';
 import { readSources } from './sources.ts';
+import type { Use } from './uses.ts';
 
 // Per namespace, how far its relevance index has been compared with the records, and at which data_version.
 export type Compared = Map<string, {version: number; after: bigint | null; done: boolean}>;
@@ -38,7 +39,18 @@ export type ReadContext = {
   transaction: <T>(apply: () => T) => T;
   // The instant of a read, in milliseconds since the epoch.
   clock: () => number;
+  // SC-029: how many times each note was delivered on this machine, by identifier. Absent: the order without it.
+  uses?: () => Map<string, Use>;
 };
+
+// SC-029: among hits that a search ranks the same, the most delivered goes first; with the same count, the order they
+// had. It only moves them among themselves: which ones are given was settled before.
+function mostUsed<T extends Record<string, unknown>>({uses}: ReadContext, hits: T[], rank: (hit: T) => number): T[] {
+  const counts = hits.length > 1 ? uses?.() : undefined;
+  if (!counts?.size) return hits;
+  const times = (hit: T) => counts.get(String(hit.record_id))?.times ?? 0;
+  return hits.toSorted((a, b) => rank(a) - rank(b) || times(b) - times(a));
+}
 
 // How a record is shown to any reader: a row the visibility rule hides (claims.hiddenRow, selected as
 // `hidden`) is shown as withdrawn, without its text, whether or not the withdrawal has been settled.
@@ -91,7 +103,8 @@ function search(context: ReadContext, data: Dict, budget?: Budget) {
   return inSnapshot(context.db, () => searchInSnapshot(context, data, budget));
 }
 
-function searchInSnapshot({db, namespace, hiddenByLedger}: ReadContext, data: Dict, budget?: Budget) {
+function searchInSnapshot(context: ReadContext, data: Dict, budget?: Budget) {
+  const {db, namespace, hiddenByLedger} = context;
   const query = bounded(data.query, 1024);
   const limit = integer(data.limit, 1, 50);
   const filter = labelFilter(db, labelsFrom(data));
@@ -121,7 +134,8 @@ function searchInSnapshot({db, namespace, hiddenByLedger}: ReadContext, data: Di
   `).all(...params, namespace, query, ...filter.bind, ...current.bind, limit + 1);
   // A running statement cannot be interrupted, so a late answer is dropped whole, never returned.
   if (budget && performance.now() - started > budget.deadlineMs) throw new CortexError('DEADLINE_EXCEEDED');
-  return {hits: rows.slice(0, limit), truncated: rows.length > limit};
+  // Literal text ranks no hit above another.
+  return {hits: mostUsed(context, rows.slice(0, limit), () => 0), truncated: rows.length > limit};
 }
 
 // SC-009: relevance search. It answers only from an index in step with the canonical tables,
@@ -193,10 +207,11 @@ function findInSnapshot(context: ReadContext, words: {searched: string[]; ignore
   }
   if (table && !indexMatches(context, table, inTime)) return undefined;
   const required = relevance.requiredMatches(words.searched.length);
+  const scores = new Map<Record<string, unknown>, number>();
   const answer = (hits: Array<Record<string, unknown>>) => ({
     outcome: words.searched.length === 0 ? 'no_searchable_terms' : hits.length > 0 ? 'matches' : 'nothing_relevant',
     terms: words.searched, ignored_terms: words.ignored, required_matches: required,
-    hits: hits.slice(0, limit), truncated: hits.length > limit,
+    hits: mostUsed(context, hits.slice(0, limit), hit => scores.get(hit)!), truncated: hits.length > limit,
   });
   if (!table || words.searched.length === 0) return answer([]);
   const anyTerm = words.searched.map(relevance.expression).join(' OR ');
@@ -247,18 +262,20 @@ function findInSnapshot(context: ReadContext, words: {searched: string[]; ignore
       SELECT rowid AS key, record_id, bm25(${table}, ${titleWeight}, ${bodyWeight}) AS score
       FROM ${table} WHERE ${table} MATCH ?
     )
-    SELECT m.key, m.record_id AS indexed_id, id AS record_id, version, source_ref, observed_at, ${current.sql} AS served
+    SELECT m.key, m.record_id AS indexed_id, id AS record_id, version, source_ref, observed_at, ${current.sql} AS served, m.score
     FROM matched m LEFT JOIN records ON records.rowid=m.key AND namespace=?
     ORDER BY m.score, recorded_at DESC, id ASC
   `).iterate(anyTerm, ...current.bind, namespace);
   const hits: Array<Record<string, unknown>> = [];
-  for (const {key, indexed_id, served, ...hit} of ranked) {
+  for (const {key, indexed_id, served, score, ...hit} of ranked) {
     inTime();
     const terms = relevant.get(Number(key));
     if (!terms) continue;
     // Every hit is the canonical row of what was indexed, and current: otherwise the index diverged.
     if (hit.record_id !== indexed_id || !served) throw new CortexError('UNAVAILABLE');
-    hits.push({...hit, matched_terms: terms});
+    const given = {...hit, matched_terms: terms};
+    scores.set(given, Number(score));
+    hits.push(given);
     if (hits.length > limit) break;
   }
   return answer(hits);
@@ -508,6 +525,19 @@ const research = (context: ReadContext, data: Dict) => readResearch(context, () 
   return {facts: currentNotes(context.db, context.namespace, named), asked: keptNotes(context.db, context.namespace, named)};
 }, data);
 
+// SC-029: the notes in force of a project, or of all of the space, by reference and with their counts.
+function usage(context: ReadContext, data: Dict) {
+  const {db, namespace} = context;
+  const filter = labelFilter(db, labelsFrom(data));
+  return inSnapshot(db, () => {
+    const current = currentNotes(db, namespace, context.hiddenByLedger());
+    const counts = context.uses?.() ?? new Map<string, Use>();
+    return db.prepare(`SELECT id AS record_id, source_ref FROM records WHERE +namespace=?${filter.sql} AND ${current.sql} ORDER BY rowid`)
+      .all(namespace, ...filter.bind, ...current.bind).map(row => ({record_id: String(row.record_id), source_ref: String(row.source_ref),
+        ...counts.get(String(row.record_id)) ?? {times: 0, last_day: null}}));
+  });
+}
+
 // Each one gets the input as an object of this namespace, and the budget if the caller has one.
 export const READS = {
   search,
@@ -524,6 +554,7 @@ export const READS = {
   retired,
   agenda,
   research,
+  usage,
 };
 
 type Reads = typeof READS;

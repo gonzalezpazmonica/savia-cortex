@@ -222,8 +222,9 @@ export const GUARDS = [
 // annex A7, SC-025, SC-027 and SC-028): an older program would give as current a note whose condition is not met, would
 // withdraw a note and leave the plain hash of the document it came from, and would give the intentions of the agenda as
 // facts. No table is created only when the number is lower: every open for writing runs TABLES, so a database with any
-// of those numbers gets the tables it lacks.
-export const SCHEMA_VERSION = 6;
+// of those numbers gets the tables it lacks. 7 is SC-029: an older program would withdraw a note and leave the count of
+// its deliveries. Its table is in a file of its own (src/uses.ts), so there is nothing to add here to a database.
+export const SCHEMA_VERSION = 7;
 const SQLITE_READONLY = 8;
 
 // Refuses a database of a later version, and answers whether this one still lacks the current number.

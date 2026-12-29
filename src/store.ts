@@ -19,6 +19,7 @@ import * as relevance from './relevance.ts';
 import * as research from './research.ts';
 import { acquireRestoreLock, READ_RESTORE_WAIT_MS, RESTORE_WAIT_MS, type RestoreLock, waitForRestore } from './restore_lock.ts';
 import { fts5Problem } from './runtime.ts';
+import * as uses from './uses.ts';
 import { bounded, correctedLabels, createTables, type Dict, type Door, ensureRestoreMark, fieldColumns, integer, type LabelFilter, type Labels, labelsFrom, NO_FIELDS, type NoteFields, object, OBSERVE_KEYS, reasonCode, type RecordRow, restoreMark, type Scope, sha, sharedLabels, type Target, targetsFrom, timestamp, updateIndexes } from './schema.ts';
 import { forgetWithdrawnSources, type SourceWrite } from './sources.ts';
 
@@ -139,8 +140,10 @@ export type StoreOptions = {
   // Test seam: how long `export-set` may keep the others from saving before it gives way.
   setLockMs?: number;
   traversalBound?: number;
-  // SC-027: the clock that the agenda is compared with, in milliseconds since the epoch.
+  // SC-027: the clock that the agenda is compared with, in milliseconds since the epoch. SC-029 takes the day from it.
   clock?: () => number;
+  // SC-029: order as if no note had been delivered (`--no-uses`).
+  noUses?: boolean;
 };
 
 export class Store {
@@ -214,6 +217,7 @@ export class Store {
         this.syncLedgers();
         this.forgetOldReasons();
         this.keyOldStatements();
+        uses.forgetWithdrawn(this.db, path);
       }
       updateIndexes(this.db, apply => this.transaction(apply));
     } catch (error) {
@@ -234,7 +238,13 @@ export class Store {
     const namespace = scope.namespace;
     return saying(reader({db: this.db, namespace, readOnly: this.readOnly, compared: this.compared,
       ...this.hidden(namespace), repeats: this.repeats(namespace), warnWithheld: ids => ledgers.warnWithheld(this.ledger, ids), transaction: apply => this.transaction(apply),
-      clock: this.clock}));
+      clock: this.clock, ...(!this.options.noUses && {uses: () => uses.read(this.path, namespace)})}));
+  }
+
+  // SC-029: what was just given to who asked counts once per note. Called where a reply leaves Cortex, never by a read
+  // that another command makes for itself. It never fails.
+  delivered(scope: Scope, reply: unknown): void {
+    uses.count(this.path, scope.namespace, uses.delivered(reply), new Date(this.clock()).toISOString().slice(0, 10));
   }
 
   private clock = () => (this.options.clock ?? Date.now)();
@@ -279,6 +289,11 @@ export class Store {
       const done = research.apply(view, write, keptNotes(this.db, namespace, named), agenda.instant(this.clock));
       return {...done, receipt: randomUUID()} as unknown as Receipt;
     }).receipt) as unknown as {research_id: string; receipt: string};
+  }
+
+  // SC-029: every note saved under a project, in force or not: identifiers only.
+  projectNotes(namespace: string, project: string): string[] {
+    return this.db.prepare('SELECT id FROM records WHERE namespace=? AND project=?').all(namespace, project).map(row => String(row.id));
   }
 
   // SC-008 A1: which restore of the database this is.
@@ -610,10 +625,13 @@ export class Store {
     this.ledger.marks = undefined;
     this.erased = [];
     this.unsaid = [];
+    let detach = () => {};
     try {
       const value = apply();
       // SC-025: before `keyReceipts`, which empties the list of what was erased.
       forgetWithdrawnSources(this.db, this.erased);
+      // SC-029: as the sources, before the list is emptied.
+      detach = uses.forgetWithin(this.db, this.path, this.erased);
       this.keyReceipts();
       this.recordWithdrawn();
       this.ledger.pending = [];
@@ -627,6 +645,7 @@ export class Store {
     } finally {
       this.ledger.pending = [];
       ledgers.settleAnnounced(this.ledger);
+      detach();
     }
   }
 

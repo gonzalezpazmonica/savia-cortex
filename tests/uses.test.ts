@@ -2,7 +2,7 @@
 // used to order. All data is invented. Each test has a state directory of its own.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -138,6 +138,8 @@ test('C3: use only breaks ties, and never changes which notes are given', t => {
   assert.deepEqual(w.find('workshop opens', [], 1), today.one);
   const read = w.json(['read', w.scopePath, w.database], {schema_version: 1, steps: [{op: 'find', query: 'workshop opens', limit: 5}]});
   assert.deepEqual(read.steps[0].hits.map((hit: Json) => hit.record_id).sort(), [...notes].sort());
+  const plain = w.json(['read', w.scopePath, w.database, '--no-uses'], {schema_version: 1, steps: [{op: 'find', query: 'workshop opens', limit: 5}]});
+  assert.deepEqual(plain.steps[0].hits.map((hit: Json) => hit.record_id), today.find);
 });
 
 test('C3: a more relevant note stays first however much another is used', t => {
@@ -313,6 +315,7 @@ test('C10: MCP counts and orders the same way, with the same shapes, and leaves 
   const today = w.find('workshop opens', ['--no-uses']);
   used(w, today[1], 5);
   const before = times(w);
+  const bytes = readFileSync(w.database);
   const client = new Client({name: 'cortex-uses-test', version: '1.0.0'});
   await client.connect(new StdioClientTransport({command: process.execPath, cwd: root, stderr: 'ignore',
     args: [...FLAGS, 'src/mcp.ts', w.scopePath, w.database], env: {...process.env as Record<string, string>}}));
@@ -328,5 +331,7 @@ test('C10: MCP counts and orders the same way, with the same shapes, and leaves 
   await call('cortex_context', {intent: 'workshop opens'});
   await call('cortex_get', {record_id: today[0]});
   await call('cortex_status', {});
-  assert.deepEqual(times(w), {[today[0]]: 3, [today[1]]: before[today[1]] + 3});
+  // find, search and context count; get and status do not.
+  assert.deepEqual(times(w), {[today[0]]: before[today[0]] + 3, [today[1]]: before[today[1]] + 3});
+  assert.ok(bytes.equals(readFileSync(w.database)), 'the MCP server does not write the database');
 });

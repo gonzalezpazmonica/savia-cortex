@@ -40,12 +40,14 @@ function restoreWaitFromEnv(): number | undefined {
 function answerFlags(command: string | undefined, flags: string[]) {
   const keep: string[] = [];
   let skip = false;
+  let noUses = false;
   for (let i = 0; i < flags.length; i++) {
     if (flags[i] === '--skip-withdrawal-check' && !skip && (isRestore(command) || command === 'observe' || command === 'batch')) skip = true;
     else if (flags[i] === '--keep' && isRestore(command) && flags[i + 1]) keep.push(flags[++i]);
+    else if (flags[i] === '--no-uses' && !noUses && (command === 'search' || command === 'find' || command === 'read')) noUses = true;
     else return undefined;
   }
-  return {skipWithdrawalCheck: skip, keep};
+  return {skipWithdrawalCheck: skip, keep, noUses};
 }
 
 async function checkCopy(args: string[]) {
@@ -77,6 +79,8 @@ async function main() {
   if (args[0] === 'import') return (await import('./import.ts')).importCommand(args.slice(1));
   // SC-006 annex A5: `check` takes no standard input, and only this command loads it.
   if (args[0] === 'check') return (await import('./check.ts')).checkCommand(args.slice(1));
+  // SC-029: how often each note was delivered, and setting it to zero.
+  if (args[0] === 'uses') return (await import('./uses_cli.ts')).usesCommand(args.slice(1));
   if (args[0] === 'agenda') return (await import('./agenda_cli.ts')).agendaCommand(args.slice(1));
   if (args[0] === 'research') return (await import('./research_cli.ts')).researchCommand(args.slice(1));
   const [operation, configPath, databasePath, ...flags] = args;
@@ -134,6 +138,7 @@ async function main() {
         }
       }
       process.stdout.write(JSON.stringify(reply) + '\n');
+      if (command === 'search' || command === 'find' || command === 'read') store.delivered(scope, reply);
       if (store.mirrorLinked) process.stderr.write(JSON.stringify({warning: 'WITHDRAWAL_MIRROR_NOT_WRITTEN'}) + '\n');
       if (command === 'observe') warnBackup(store, scope);
       // A batch that only retires saves no record.

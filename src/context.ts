@@ -490,5 +490,14 @@ function packet(context: ReadContext, asked: Exclude<Request, {layer: 'source'}>
     .map(section => reply[section].map(item => [item.id, item.version, item.state, item.objections, item.disputes, item.support_groups, item.rests_on,
       item.support?.map(group => group.sources.map(ref => ref.id)), item.same_origin_count, item.same_origin?.map(ref => ref.id),
       item.fragments?.map(part => [part.start_byte, part.end_byte])]))]);
+  // SC-029: after what is given was settled, and after `snapshot` was made, which does not move with a count. Among
+  // notes that are worth the same, the most delivered takes the first of their places.
+  const counts = context.uses?.();
+  for (const list of counts?.size ? [reply.notes, reply.objections, reply.pending] : []) {
+    for (const places of Map.groupBy([...list.keys()].filter(at => scores.has(list[at].id)), at => scores.get(list[at].id)!).values()) {
+      const items = places.map(at => list[at]).sort((a, b) => (counts!.get(b.id)?.times ?? 0) - (counts!.get(a.id)?.times ?? 0));
+      places.forEach((at, i) => { list[at] = items[i]; });
+    }
+  }
   return reply;
 }
