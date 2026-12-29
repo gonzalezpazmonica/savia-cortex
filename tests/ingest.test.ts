@@ -1149,15 +1149,18 @@ test('C4: in invented notes, spacing moves nothing and any change of what is sai
 });
 
 // Titles written twice and sections copied. One section is edited and respaced at once, and then only respaced.
-// A limit of this property, told in the annex and said by the import that brings it about: a part kept with the
-// size it had, beside a new one that would fit with it. The seeds that fall in it are listed.
+// A limit of this property, told in the annex and said by the import that brings it about: a part kept or shared
+// with the size it had, beside one that would fit with it. The seeds that fall in it are listed.
 test('C4: in invented notes with repeated titles and sections, spacing moves nothing, also after an edit', async t => {
   limits.chunk = 200;
   t.after(() => { limits.chunk = 4000; });
   const first = Number(process.env.INGEST_SEED ?? 1), cases = Number(process.env.INGEST_CASES ?? 300);
   const ws = workspace(t);
   const failures: string[] = [], limited: number[] = [];
-  for (let seed = first; seed < first + cases; seed++) {
+  // Beside the first ones, those that a longer run of this test found wrong while the search was written.
+  const byDefault = first === 1 && cases === 300;
+  const found = [592, 844, 1066, 1074, 1136, 1234, 1476, 1508, 1518, 1546, 1702, 1816, 1912, 1976];
+  for (const seed of [...Array.from({length: cases}, (_, i) => first + i), ...(byDefault ? found : [])]) {
     const {note, render, edited} = invent(seed, true);
     const folder = join(ws.dir, `n${seed}`), database = join(ws.dir, `d${seed}.sqlite`);
     mkdirSync(folder);
@@ -1168,28 +1171,32 @@ test('C4: in invented notes with repeated titles and sections, spacing moves not
         {out: text => { out += text; }, err: text => { out += text; }});
       return out;
     };
+    // Saves, and tells whether the import said that this may move notes later.
     const save = async (source: string) => {
-      const hash = /--confirm ([0-9a-f]{16})/.exec(await run(source))?.[1];
+      const told = await run(source);
+      const hash = /--confirm ([0-9a-f]{16})/.exec(told)?.[1];
       if (hash) await run(source, '--confirm', hash);
+      return /AVISO: en a\.md hay un apartado/.test(told);
     };
     const original = render(note, seed % 2 === 0);
-    await save(original);
+    let warned = await save(original);
     const loose = render(note, true);
-    if (!NOTHING.test(await run(loose))) failures.push(`seed ${seed}, spacing:\n${original}----\n${loose}`);
-    else {
+    if (!NOTHING.test(await run(loose))) {
+      if (warned) limited.push(seed);
+      else failures.push(`seed ${seed}, spacing:\n${original}----\n${loose}`);
+    } else {
       const other = edited(), middle = render(other, true);
-      const told = await run(middle);
-      await save(middle);
+      warned = await save(middle) || warned;
       const last = render(other, seed % 3 > 0);
       if (NOTHING.test(await run(last))) { /* nothing moves */ }
-      else if (/AVISO: en a\.md hay un apartado/.test(told)) limited.push(seed);
+      else if (warned) limited.push(seed);
       else failures.push(`seed ${seed}, spacing after an edit:\n${original}----\n${middle}----\n${last}`);
     }
     rmSync(folder, {recursive: true});
     rmSync(database, {force: true});
   }
-  assert.equal(failures.length, 0, `${failures.length} of ${cases} invented notes\n${failures.slice(0, 5).join('\n')}`);
-  if (first === 1 && cases === 300) assert.deepEqual(limited, [27]);
+  assert.equal(failures.length, 0, `${failures.length} invented notes of ${byDefault ? cases + found.length : cases}\n${failures.slice(0, 5).join("\n")}`);
+  if (byDefault) assert.deepEqual(limited, [27]);
 });
 
 test('C4: a title written twice, the first time with nothing under it, reads the same whole or cut', t => {
@@ -1215,6 +1222,25 @@ test('C4: after one of two equal sections is edited and respaced, spacing moves 
   }
 });
 
+// Equal sections spaced differently are stored cut in two ways, and both say them. After one is edited, spacing
+// alone retires neither.
+test('C4: what is stored cut in two ways stays through a change of spacing, also after one section is edited', t => {
+  const say = (count: number, spaces: number) => sentences('bomba', count).replaceAll('. ', `.${' '.repeat(spaces)}`);
+  const note = (first: string, second: string) => `# Casa\n\n## Semana\n\n${first}\n\n## Semana\n\n${second}\n`;
+  for (const more of [1, -1, -30]) {
+    const ws = setup(t, {'a.md': note(say(150, 1), say(150, 6))});
+    ws.save();
+    ws.write('a.md', note(say(150, 6), say(150 + more, 6)));
+    ws.save();
+    const kept = ws.records();
+    ws.write('a.md', note(say(150, 1), say(150 + more, 1)));
+    const plan = ws.preview();
+    assert.match(plan, NOTHING, `${more}\n${plan}`);
+    ws.save();
+    assert.deepEqual(ws.records(), kept);
+  }
+});
+
 // The second paragraph begins, as it is cut, with the line end of one blank line more.
 test('C4: one blank line more or less where a section is cut moves nothing', t => {
   const paragraph = (size: number) => 'a'.repeat(9) + ' bomba'.repeat(1000).slice(0, size - 9);
@@ -1228,6 +1254,18 @@ test('C4: one blank line more or less where a section is cut moves nothing', t =
   assert.match(plan, NOTHING, plan);
   ws.save();
   assert.deepEqual(ws.records(), first);
+});
+
+// The third file repeats the second, which took a chunk from the cut of the first.
+test('C4: a copy of a copy is linked to every note that the copy it repeats is linked to', t => {
+  const ws = setup(t, {'a.md': riego(180)});
+  ws.save();
+  const other = (gap: string) => riego(180).replaceAll('. ', gap).replace(/lunes\.(\s+## Poda)/, 'jueves.$1');
+  ws.write('a.md', spacedRiego(180));
+  ws.write('b.md', other('.  '));
+  ws.write('c.md', other('.    '));
+  ws.save();
+  assert.deepEqual(ids(ws.source('c.md').notes), ids(ws.source('b.md').notes));
 });
 
 // The two limits of the annex: what happens today, and that the import that brings it about says so.
@@ -1247,6 +1285,13 @@ test('limit: a part kept with its old size beside a new one can be saved again w
   ws.save();
   ws.write('a.md', note(say('bomba', 78), say('llave', 44)));
   assert.match(ws.preview(), /Trozos a guardar: 1\. Trozos a retirar: 2\./);
+  // Once: what is saved then stays through further changes of spacing, and nothing of the text is refused.
+  ws.save();
+  for (const gap of ['.      ', '. ']) {
+    ws.write('a.md', note(say('bomba', 78, gap), say('llave', 44)));
+    assert.match(ws.preview(), NOTHING);
+    ws.save();
+  }
 });
 
 test('limit: a copy that ends another way, taken in part from notes of another cut, is saved again later', t => {

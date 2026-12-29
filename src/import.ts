@@ -168,7 +168,8 @@ function readings(text: string): Read[] {
   const end = text.indexOf('\n');
   const line = end < 0 ? text : text.slice(0, end);
   if (!line.startsWith('# ')) return [readAs('', text)];
-  const header = line.slice(2), body = end < 0 ? '' : text.slice(end).replace(/^\n+/, '');
+  // Only the blank line after the header goes: a part may begin with line ends of its own, and its size counts them.
+  const header = line.slice(2), body = end < 0 ? '' : text.slice(end).replace(/^\n\n/, '');
   const found = PART.exec(header);
   const part = Number(found?.[1]), of = Number(found?.[2]);
   return [readAs(header, body),
@@ -180,7 +181,6 @@ function readings(text: string): Read[] {
 function fit(row: Token[], read: Read, at: number): number | undefined {
   const start = row[at];
   if (!start) return undefined;
-  let end = at;
   const headingFrom = (from: number) => {
     let to = from;
     while (row[to]?.heading && row[to].section === row[from].section) to++;
@@ -192,20 +192,26 @@ function fit(row: Token[], read: Read, at: number): number | undefined {
     return start.heading?.bare && starts && start.path === read.path ? headingFrom(at) : undefined;
   }
   if ((start.heading ? start.heading.above : start.path) !== read.path) return undefined;
-  for (let k = 0; k < read.words.length;) {
-    const token = row[end];
-    if (!token) return undefined;
-    if (token.heading?.title && (end > at || starts)) {
-      // The line that names the note may be in the words of a chunk or only in its header.
-      const to = headingFrom(end);
-      if (row.slice(end, to).every((own, i) => own.word === read.words[k + i])) k += to - end;
-      end = to;
-    } else if (token.word === read.words[k]) {
-      k++;
-      end++;
-    } else return undefined;
-  }
-  return end;
+  const rest = (end: number, k: number): number | undefined => {
+    while (k < read.words.length) {
+      const token = row[end];
+      if (!token) return undefined;
+      if (token.heading?.title && (end > at || starts)) {
+        // The line that names the note may be in the words of a chunk or only in its header. When its words are
+        // also the next ones written under it, only what follows tells which it is.
+        const to = headingFrom(end);
+        const written = row.slice(end, to).every((own, i) => own.word === read.words[k + i]);
+        const through = written ? rest(to, k + to - end) : undefined;
+        if (through !== undefined) return through;
+        end = to;
+      } else if (token.word === read.words[k]) {
+        k++;
+        end++;
+      } else return undefined;
+    }
+    return end;
+  };
+  return rest(at, 0);
 }
 
 type Range = {from: number; to: number};
@@ -295,8 +301,6 @@ function sameSaid<I extends {said: Read}, R extends {read: Read; record: unknown
   type Step = {i: number; split?: Split; taken?: Candidate};
   const complete = (split?: Split) => !split || split.count === split.of;
   const saying = ({at}: {at: number[]}) => JSON.stringify(at.map(i => [row[i].path, row[i].word, !!row[i].heading]));
-  const times = new Map<string, number>();
-  for (const group of groups.values()) times.set(saying(group), (times.get(saying(group)) ?? 0) + 1);
   // How the first sections that took a record did.
   const takenBy = new Map<unknown, {says: string; part: boolean; alone: boolean}>();
   // Sections that one record covers go first: it is theirs before it is a piece of a longer one.
@@ -313,62 +317,80 @@ function sameSaid<I extends {said: Read}, R extends {read: Read; record: unknown
         b.to - a.to || a.entry.read.part - b.entry.read.part);
     }
     const says = saying(group);
-    const used = new Map<unknown, Candidate[]>();
-    // What may follow: each record that can be at this word; with none, the word is passed over if it may be.
-    const after = ({i, split}: Step): Step[] => {
-      if (i >= at.length) return [];
-      const here = row[at[i]];
-      const steps: Step[] = [];
-      for (const candidate of from.get(at[i]) ?? []) {
-        const {record, read} = candidate.entry;
-        const again = used.get(record);
-        if (again && !(alone(candidate) && alone(again[0]))) continue;
-        const other = takenBy.get(record);
-        if (other && other.says !== says && !(other.part && read.part > 0) && !(other.alone && alone(candidate))) continue;
-        let parts = split;
-        if (read.part > 0) {
-          const follows = split?.section === here.section ? read.of === split.of && read.part === split.count + 1 &&
-            split.size + read.size + 2 > limits.chunk : complete(split) && read.part === 1;
-          if (!follows) continue;
-          parts = {section: here.section, count: read.part, of: read.of, size: read.size};
+    // A cover of the whole group by the candidates of `lists`, as the records it takes.
+    const cover = (lists: typeof from) => {
+      for (const list of lists.values()) {
+        list.sort((a, b) => Number(takenBy.has(a.entry.record)) - Number(takenBy.has(b.entry.record)) ||
+          b.to - a.to || a.entry.read.part - b.entry.read.part);
+      }
+      const used = new Map<unknown, Candidate[]>();
+      // What may follow: each record that can be at this word; with none, the word is passed over if it may be.
+      const after = ({i, split}: Step): Step[] => {
+        if (i >= at.length) return [];
+        const here = row[at[i]];
+        const steps: Step[] = [];
+        for (const candidate of lists.get(at[i]) ?? []) {
+          const {record, read} = candidate.entry;
+          const again = used.get(record);
+          if (again && !(alone(candidate) && alone(again[0]))) continue;
+          const other = takenBy.get(record);
+          if (other && other.says !== says && !(other.part && read.part > 0) && !(other.alone && alone(candidate))) continue;
+          let parts = split;
+          if (read.part > 0) {
+            const follows = split?.section === here.section ? read.of === split.of && read.part === split.count + 1 &&
+              split.size + read.size + 2 > limits.chunk : complete(split) && read.part === 1;
+            if (!follows) continue;
+            parts = {section: here.section, count: read.part, of: read.of, size: read.size};
+          }
+          let j = i;
+          while (j < at.length && at[j] < candidate.to) j++;
+          steps.push({i: j, split: parts, taken: candidate});
         }
-        let j = i;
-        while (j < at.length && at[j] < candidate.to) j++;
-        steps.push({i: j, split: parts, taken: candidate});
+        if (steps.length === 0 && !(needed.has(at[i]) && (!here.heading || here.heading.bare))) steps.push({i: i + 1, split});
+        return steps;
+      };
+      // Where nothing led to the end is not gone through again.
+      const state = ({i, split}: Step) => `${i} ${split?.section} ${split?.count} ${split?.of} ${split?.size}`;
+      const failed = new Set<string>();
+      const path: Array<{step: Step; next: Step[]; tried: number}> = [{step: {i: 0}, next: after({i: 0}), tried: 0}];
+      while (path.length > 0) {
+        const top = path.at(-1)!;
+        if (top.step.i >= at.length && complete(top.step.split) && used.size > 0) break;
+        const step = top.next[top.tried++];
+        if (!step) {
+          failed.add(state(top.step));
+          path.pop();
+          if (!top.step.taken) continue;
+          const {record} = top.step.taken.entry;
+          used.get(record)!.pop();
+          if (used.get(record)!.length === 0) used.delete(record);
+        } else if (!failed.has(state(step))) {
+          if (step.taken) addTo(used, step.taken.entry.record, step.taken);
+          path.push({step, next: after(step), tried: 0});
+        }
       }
-      if (steps.length === 0 && !(needed.has(at[i]) && (!here.heading || here.heading.bare))) steps.push({i: i + 1, split});
-      return steps;
+
+      if (path.length === 0) return undefined;
+      for (const [record, [first]] of used) {
+        if (!takenBy.has(record)) takenBy.set(record, {says, part: first.entry.read.part > 0, alone: alone(first)});
+      }
+      return used;
     };
-    // Where nothing led to the end is not gone through again.
-    const state = ({i, split}: Step) => `${i} ${split?.section} ${split?.count} ${split?.of} ${split?.size}`;
-    const failed = new Set<string>();
-    const path: Array<{step: Step; next: Step[]; tried: number}> = [{step: {i: 0}, next: after({i: 0}), tried: 0}];
-    while (path.length > 0) {
-      const top = path.at(-1)!;
-      if (top.step.i >= at.length && complete(top.step.split) && used.size > 0) break;
-      const step = top.next[top.tried++];
-      if (!step) {
-        failed.add(state(top.step));
-        path.pop();
-        if (!top.step.taken) continue;
-        const {record} = top.step.taken.entry;
-        used.get(record)!.pop();
-        if (used.get(record)!.length === 0) used.delete(record);
-      } else if (!failed.has(state(step))) {
-        if (step.taken) addTo(used, step.taken.entry.record, step.taken);
-        path.push({step, next: after(step), tried: 0});
-      }
-    }
-    if (path.length === 0) return [];
-    for (const [record, [first]] of used) {
-      if (!takenBy.has(record)) takenBy.set(record, {says, part: first.entry.read.part > 0, alone: alone(first)});
+    const used = cover(from);
+    if (!used) return [];
+    // The same words may be stored cut in more than one way: what another cover takes says them too, and stays.
+    for (const target of [...from.values()].flat()) {
+      if (takenBy.has(target.entry.record)) continue;
+      // Only what does not run into the target, so that the cover goes through it.
+      const through = new Map([...from].map(([start, list]) => [start, list.filter(other =>
+        start === target.from ? other === target : start > target.from || other.to <= target.from)]));
+      for (const [record, taken] of cover(through) ?? []) if (!used.has(record)) used.set(record, taken);
     }
     const of = (item: I) => {
       const own = placed.find(entry => entry.item === item)!;
       return [...used.values()].flat().filter(({from, to}) => from < own.to && own.from < to).map(({entry}) => entry);
     };
-    return [{items: placed.map(({item}) => item), records: [...used.values()].map(([{entry}]) => entry), of,
-      twice: times.get(says)! > 1}];
+    return [{items: placed.map(({item}) => item), records: [...used.values()].map(([{entry}]) => entry), of}];
   });
 }
 
@@ -532,6 +554,8 @@ type Plan = {
   // Files left as they are because a chunk the person withdrew cannot be found in them any more, and files that
   // are gone with such a chunk while others enter, and files that are there while such a chunk is nowhere.
   held: string[]; lost: string[]; altered: string[];
+  // Files with a section stored in pieces of different cuts, which a later change of spacing may not put together.
+  fragile: string[];
   moves: Move[]; repeated: string[]; headers: number; records: number; bytes: number;
   // Records of the memory that are no longer current, of any origin. A retirement leaves `records` as it was.
   notCurrent: number;
@@ -653,7 +677,7 @@ function makePlan(folder: string, name: string, scope: Scope, database: string, 
     const known = new Set(before.map(record => record.source_ref));
     const plan: Plan = {adds: [], retires: [], fresh: [], changed: [], same: [], gone: [], split: [], withdrawn: [],
       skipped, secrets: [], moves: [], repeated: [], headers: 0, records: 0, bytes: 0, rewritten: [], extra: new Map(),
-      held: [], lost: [], altered: [], notCurrent, processed: 0, unchanged: 0, writes: [], unclear: [],
+      held: [], lost: [], altered: [], fragile: [], notCurrent, processed: 0, unchanged: 0, writes: [], unclear: [],
       outcome: {received: 0, rejected: 0, unreadable: 0, partial: 0}, claims: {affected: 0, unconcluded: 0}};
     const read = new Set<string>();
     const cut: Cut[] = [];
@@ -701,16 +725,16 @@ function makePlan(folder: string, name: string, scope: Scope, database: string, 
     // Texts are compared as withdrawals are (src/marks.ts): retiring a text and storing one that differs only in
     // spaces or capitals would mark the one that stays. For the same reason one text is stored once.
     const kept = new Set<string>();
-    const held = new Set<string>();
     // The notes, or the addition, that hold each text, and those that each file holds.
     const holder = new Map<string, Array<string | Add>>();
+    // New chunks of a file that notes of another cut say. Their text is not stored.
+    const covered = new Map<string, Array<{file: string; notes: string[]}>>();
     const uses = new Map<string, Set<string | Add>>();
     const use = (file: string, held: string | Add) => uses.set(file, (uses.get(file) ?? new Set()).add(held));
     const flags = new Map<string, Set<ImportReason>>();
     const flag = (file: string, reason: ImportReason) => flags.set(file, (flags.get(file) ?? new Set()).add(reason));
     const keep = (record: {id: string; text: string}) => {
       kept.add(record.id);
-      held.add(normalise(record.text));
       holder.set(normalise(record.text), [record.id]);
     };
     // Notes that a file already holds: another one that says the same repeats them.
@@ -750,11 +774,10 @@ function makePlan(folder: string, name: string, scope: Scope, database: string, 
     const recut = (note: Cut, records: typeof stored) => {
       const mine = chunks.filter(item => item.note === note);
       for (const group of sameSaid(note.row, mine, records)) {
-        // What is written as it was is left to the passes that compare texts. Two sections that say the same may
-        // have been stored cut in two ways: the records that no chunk writes are kept all the same.
+        // What is written as it was is left to the passes that compare texts. The same words may also be stored cut in
+        // another way, from a section that said the same then: those records, which no chunk writes, are kept here.
         const asWritten = group.items.every(item => item.done || texts.has(normalise(item.chunk.text)));
-        if (asWritten && !group.twice) continue;
-        const written = new Set(asWritten ? mine.map(item => normalise(item.chunk.text)) : []);
+        const written = new Set(asWritten ? group.items.map(item => normalise(item.chunk.text)) : []);
         for (const {record} of group.records.filter(({record}) => !written.has(normalise(record.text)))) {
           const key = normalise(record.text);
           const list = free.get(key);
@@ -772,8 +795,7 @@ function makePlan(folder: string, name: string, scope: Scope, database: string, 
         if (asWritten) continue;
         for (const item of group.items) {
           item.done = true;
-          held.add(normalise(item.chunk.text));
-          holder.set(normalise(item.chunk.text), group.of(item).map(({record}) => record.id));
+          addTo(covered, normalise(item.chunk.text), {file: note.file, notes: group.of(item).map(({record}) => record.id)});
         }
         plan.rewritten.push(note.file);
       }
@@ -787,6 +809,21 @@ function makePlan(folder: string, name: string, scope: Scope, database: string, 
     for (const note of cut) {
       if (chunks.some(item => item.note === note && !item.done)) recut(note, stored);
     }
+    // The one place that says whether a chunk of `file` is already there. A section is its file and its place in it,
+    // under its path, with its text. The same header and words, stored or entering, are stored once. A chunk that
+    // only says what notes of another cut say is there for another file, not for another section of the same one:
+    // that section would be left with part of its text in notes that a later cut could not put together.
+    const saidBy = (chunk: Chunk, file: string): {notes: Array<string | Add>; otherCut?: boolean} | undefined => {
+      const key = normalise(chunk.text);
+      const stored = holder.get(key);
+      if (stored) return {notes: stored};
+      const other = covered.get(key)?.find(entry => entry.file !== file);
+      return other && {notes: other.notes, otherCut: true};
+    };
+    // Sections that take a chunk from another file's cut, and sections that have a chunk of their own.
+    const borrowed = new Map<string, string>();
+    const owned = new Set<string>();
+    const sectionOf = (file: string, chunk: Chunk) => JSON.stringify([file, chunk.said.path]);
     // Two files that say the same, neither of them known: what one adds stands for the other.
     const earlierNew: Item[] = [];
     for (const note of cut) {
@@ -831,10 +868,13 @@ function makePlan(folder: string, name: string, scope: Scope, database: string, 
         move(record.source_ref.slice(prefix.length), note.file, 'kept');
         continue;
       }
-      if (held.has(key)) {
+      const said = saidBy(chunk, note.file);
+      if (said) {
         plan.repeated.push(note.file);
         flag(note.file, 'repeated');
-        holder.get(key)!.forEach(held => use(note.file, held));
+        said.notes.forEach(held => use(note.file, held));
+        if (said.otherCut) borrowed.set(sectionOf(note.file, chunk), note.file);
+        else owned.add(sectionOf(note.file, chunk));
         continue;
       }
       // Withdrawn as it is now, or with the old header under this name or one a withdrawn record had. The old
@@ -856,7 +896,7 @@ function makePlan(folder: string, name: string, scope: Scope, database: string, 
         continue;
       }
       if (item.twin) { twins.push(item); continue; }
-      held.add(key);
+      owned.add(sectionOf(note.file, chunk));
       const add = {source_ref, observed_at: note.observed_at, text: chunk.text};
       holder.set(key, [add]);
       use(note.file, add);
@@ -864,7 +904,7 @@ function makePlan(folder: string, name: string, scope: Scope, database: string, 
       added.set(note, [...(added.get(note) ?? []), chunk.text]);
     }
     for (const {note, twin} of twins) {
-      const stored = twin!.flatMap(item => holder.get(normalise(item.chunk.text)) ?? []);
+      const stored = twin!.flatMap(item => saidBy(item.chunk, item.note.file)?.notes ?? []);
       // Nothing stored for them: they were withdrawn, and so is this.
       const why = stored.length > 0 ? 'repeated' : 'withdrawn';
       stored.forEach(held => use(note.file, held));
@@ -886,6 +926,23 @@ function makePlan(folder: string, name: string, scope: Scope, database: string, 
       if ([...byPerson].some(([id, from]) => from === file && !here.has(id))) plan.held.push(file);
     }
     const holding = new Set(plan.held);
+    // Two ways a section ends up in pieces that a later change of spacing may not put together (SC-025 annex A1):
+    // part of it is in notes of another file's cut, or two parts in a row, one of them kept from before with the
+    // size it had then, would now fit in one.
+    const fragile = new Set([...borrowed].filter(([section]) => owned.has(section)).map(([, file]) => file));
+    const storedText = new Map(before.map(record => [record.id, record.text]));
+    for (const note of cut) {
+      let last: {chunk: Chunk; size: number} | undefined;
+      for (const {chunk} of chunks.filter(item => item.note === note)) {
+        const [kept] = holder.get(normalise(chunk.text)) ?? [];
+        const text = typeof kept === 'string' ? storedText.get(kept) : kept?.text;
+        const size = text === undefined ? undefined : readings(text)[0].size;
+        if (size !== undefined && last && chunk.label && chunk.label.part === (last.chunk.label?.part ?? 0) + 1 &&
+            chunk.said.path === last.chunk.said.path && size + last.size + 2 <= limits.chunk) fragile.add(note.file);
+        last = size === undefined ? undefined : {chunk, size};
+      }
+    }
+    plan.fragile = [...fragile].filter(file => !holding.has(file)).sort();
     plan.adds = plan.adds.filter(add => !holding.has(refFile(add.source_ref)));
     for (const note of cut) {
       if (!holding.has(note.file)) continue;
@@ -1064,6 +1121,10 @@ function report(plan: Plan, folder: string, name: string, all: boolean): string 
   if (plan.lost.length > 0) {
     out.push(`AVISO: retiraste apartados de ficheros que ya no están: ${shown(plan.lost.join(', '))}. Si siguen en ` +
       'las notas que entran con otro título u otro corte, se guardarían otra vez: compruébalo antes del sí.');
+  }
+  if (plan.fragile.length > 0) {
+    out.push(`AVISO: en ${shown(plan.fragile.join(', '))} hay un apartado que queda guardado en partes de cortes ` +
+      'distintos. Si vuelven a cambiar sus espacios, puede guardarse otra vez y retirarse o sustituirse lo de ahora.');
   }
   if (plan.altered.length > 0) {
     out.push(`AVISO: retiraste apartados que ya no están como estaban en: ${shown(plan.altered.join(', '))}. Si su ` +
