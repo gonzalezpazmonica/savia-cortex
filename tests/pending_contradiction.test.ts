@@ -97,7 +97,8 @@ test('C2: the mark changes neither which notes come nor their order, and does no
   const before = [f.search(), f.find(), f.search('a las 8')];
   const [proposal] = f.detect([a, b]).added;
   const after = [f.search(), f.find(), f.search('a las 8')];
-  assert.deepEqual(after.map(bare), before);
+  // Both sides go through `bare`, which also makes plain objects of the rows.
+  assert.deepEqual(after.map(bare), before.map(bare));
   assert.deepEqual(ids(after[2]), [a]);
   assert.doesNotMatch(JSON.stringify(after[2]), new RegExp(b));
   assert.deepEqual(flags(after[0]), {[a]: flagged(proposal), [b]: flagged(proposal)});
@@ -155,8 +156,11 @@ test('C4: keeping one, or neither, or setting one aside, takes the mark away', t
 
 test('C4: joining the two takes the mark away', t => {
   const f = workshop(t);
-  const [a, b] = [f.seed('a', 'El taller abre a las 8. El taller tiene banco de trabajo.'),
-    f.seed('b', 'El taller abre a las 9. El taller presta herramientas.')];
+  // Only notes of one known project are joined.
+  const add = (key: string, text: string) => f.main(store => (store.execute(scope, 'observe',
+    {source_ref: `fixture:${key}`, observed_at: OBSERVED, text, project: 'taller', idempotency_key: key}) as Json).record_id as string);
+  const [a, b] = [add('a', 'El taller abre a las 8. El taller tiene banco de trabajo.'),
+    add('b', 'El taller abre a las 9. El taller presta herramientas.')];
   assert.equal(f.detect([a, b], 'union', [{record_id: a, sentence: 1}, {record_id: a, sentence: 2}, {record_id: b, sentence: 2}]).added.length, 1);
   f.detect([a, b]);
   assert.notDeepEqual(flags(f.search('taller')), {});
@@ -220,7 +224,8 @@ test('C6: the tray is read once for each reply, however many hits, and nothing i
     const before = files();
     for (const operation of ['search', 'find'] as const) {
       reads = 0;
-      const reply = store.execute(scope, operation, {query: 'taller bicicletas', limit: 50}) as Json;
+      // `search` is literal and `find` goes by words.
+      const reply = store.execute(scope, operation, {query: operation === 'search' ? 'taller de bicicletas' : 'taller bicicletas', limit: 50}) as Json;
       assert.deepEqual([reply.hits.length, Object.keys(flags(reply)).length, reads], [30, 30, 1]);
     }
     reads = 0;

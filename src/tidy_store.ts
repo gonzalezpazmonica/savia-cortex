@@ -208,8 +208,15 @@ export class TidyStore {
       .run(state, answer, subject, batchId, position, at, id);
   }
 
+  // A contradiction whose answer is undone is unanswered again, so it waits again, as a new card: the old one keeps what was done
+  // under its identifier.
   undone(id: string) {
-    this.db.prepare("UPDATE tidy_proposals SET state='undone' WHERE id=? AND state='applied'").run(id);
+    const {changes} = this.db.prepare("UPDATE tidy_proposals SET state='undone' WHERE id=? AND state='applied'").run(id);
+    if (!changes) return;
+    this.db.prepare(`INSERT INTO tidy_proposals(${COLUMNS}) SELECT ?, principal, namespace, kind, reason, source, model, notes, pair, proposed_at,
+      'waiting', NULL, NULL, NULL, NULL, NULL FROM tidy_proposals AS old WHERE id=? AND kind='contradiction' AND NOT EXISTS
+      (SELECT 1 FROM tidy_proposals AS other WHERE other.principal=old.principal AND other.namespace=old.namespace
+        AND other.kind=old.kind AND other.pair=old.pair AND other.state='waiting')`).run(randomUUID(), id);
   }
 
   // Adds proposals from one source. The whole call is refused if any is malformed. What the person already answered of the same

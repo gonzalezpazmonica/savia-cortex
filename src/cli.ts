@@ -91,7 +91,9 @@ async function main() {
   try {
     // status and read only read, and must not create a database that is not there.
     const store = new Store(databasePath, command === 'status' || command === 'read', undefined, undefined,
-      {exclusive: command === 'restore', restoreWaitMs: restoreWaitFromEnv(), ...answers});
+      {exclusive: command === 'restore', restoreWaitMs: restoreWaitFromEnv(), ...answers,
+        // What a hit says of a pending contradiction comes from the tray that the person names.
+        tray: process.env.CORTEX_PROPOSALS_DB || undefined});
     try {
       let reply, done = false;
       try {

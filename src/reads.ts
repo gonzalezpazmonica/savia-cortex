@@ -7,6 +7,7 @@ import * as claims from './claims.ts';
 import { CortexError } from './errors.ts';
 import * as fts from './fts.ts';
 import * as history from './history.ts';
+import { NOTICE, type Waiting } from './pending.ts';
 import type { Budget } from './mcp_budget.ts';
 import { atStep, meter, parseRead, readCursor, type ReadStep, writeCursor } from './read_batch.ts';
 import * as relevance from './relevance.ts';
@@ -26,6 +27,8 @@ export type ReadContext = {
   gone: () => Set<string>;
   // Tells the operator of replaced texts that were not given because they were withdrawn.
   warnWithheld: (ids: string[]) => void;
+  // The contradictions that wait in the tidy tray. Asked for at most once for each reply.
+  contradictions: () => Waiting[];
   // For a read that has to bring its index into step first.
   transaction: <T>(apply: () => T) => T;
 };
@@ -59,7 +62,25 @@ export function shown(row: Omit<RecordRow, 'kind' | 'project' | 'entered_via' | 
     recorded_at: record.recorded_at, text: record.text, withdrawn_at: record.withdrawn_at};
 }
 
-function search({db, namespace, hiddenByLedger}: ReadContext, data: Dict, budget?: Budget) {
+// Says of each hit that is in a pending contradiction that it is. Both notes have to be current: with one retired, replaced or
+// set aside there is nothing to say, although its card is still in the tray. It adds no hit and moves none.
+function withContradictions({db, namespace, hiddenByLedger, contradictions}: ReadContext, hits: Array<Record<string, unknown>>) {
+  if (hits.length === 0) return hits;
+  const given = new Set(hits.map(hit => String(hit.record_id)));
+  const touching = contradictions().filter(card => card.record_ids.some(id => given.has(id)));
+  if (touching.length === 0) return hits;
+  const current = currentNotes(db, namespace, hiddenByLedger());
+  const inForce = new Set(db.prepare(`SELECT id FROM records WHERE namespace=? AND id IN (SELECT value FROM json_each(?)) AND ${current.sql}`)
+    .all(namespace, JSON.stringify(touching.flatMap(card => card.record_ids)), ...current.bind).map(row => String(row.id)));
+  const standing = touching.filter(card => card.record_ids.every(id => inForce.has(id)));
+  return hits.map(hit => {
+    const proposal_ids = standing.filter(card => card.record_ids.includes(String(hit.record_id))).map(card => card.proposal_id);
+    return proposal_ids.length === 0 ? hit : {...hit, conflict: {...NOTICE, proposal_ids}};
+  });
+}
+
+function search(context: ReadContext, data: Dict, budget?: Budget) {
+  const {db, namespace, hiddenByLedger} = context;
   const query = bounded(data.query, 1024);
   const limit = integer(data.limit, 1, 50);
   const filter = labelFilter(db, labelsFrom(data));
@@ -89,7 +110,7 @@ function search({db, namespace, hiddenByLedger}: ReadContext, data: Dict, budget
   `).all(...params, namespace, query, ...filter.bind, ...current.bind, limit + 1);
   // A running statement cannot be interrupted, so a late answer is dropped whole, never returned.
   if (budget && performance.now() - started > budget.deadlineMs) throw new CortexError('DEADLINE_EXCEEDED');
-  return {hits: rows.slice(0, limit), truncated: rows.length > limit};
+  return {hits: withContradictions(context, rows.slice(0, limit)), truncated: rows.length > limit};
 }
 
 // SC-009: relevance search. It answers only from an index in step with the canonical tables,
@@ -163,7 +184,7 @@ function findInSnapshot(context: ReadContext, words: {searched: string[]; ignore
   const answer = (hits: Array<Record<string, unknown>>) => ({
     outcome: words.searched.length === 0 ? 'no_searchable_terms' : hits.length > 0 ? 'matches' : 'nothing_relevant',
     terms: words.searched, ignored_terms: words.ignored, required_matches: required,
-    hits: hits.slice(0, limit), truncated: hits.length > limit,
+    hits: withContradictions(context, hits.slice(0, limit)), truncated: hits.length > limit,
   });
   if (!table || words.searched.length === 0) return answer([]);
   const anyTerm = words.searched.map(relevance.expression).join(' OR ');
@@ -410,6 +431,7 @@ export function reader(context: ReadContext): Reader {
     if (data.namespace !== undefined && data.namespace !== context.namespace) throw new CortexError('UNAUTHORIZED');
     // A read of a database older than its ledger says so, whatever it answers.
     context.hiddenByLedger();
-    return read(context, data, budget);
+    let waiting: Waiting[] | undefined;
+    return read({...context, contradictions: () => waiting ??= context.contradictions()}, data, budget);
   }])) as Reader;
 }

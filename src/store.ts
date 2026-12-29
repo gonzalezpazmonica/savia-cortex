@@ -11,6 +11,7 @@ import { gateError, keyError, type Ledger, reaches, WATERMARK } from './ledger.t
 import { keyedHash, normalise, readKeyring } from './marks.ts';
 import type { Budget } from './mcp_budget.ts';
 import { afterOpen, beforeOpen, checkRuntime, type Opening } from './open.ts';
+import { waitingContradictions } from './pending.ts';
 import { type Compared, currentNotes, reader, type Reader, shown } from './reads.ts';
 import * as relevance from './relevance.ts';
 import { acquireRestoreLock, READ_RESTORE_WAIT_MS, RESTORE_WAIT_MS, type RestoreLock, waitForRestore } from './restore_lock.ts';
@@ -162,6 +163,8 @@ export type StoreOptions = {
   pauseWhileLocked?: () => void;
   // SC-014 rule 6: the operator states by name that this command does not check for withdrawn text.
   skipWithdrawalCheck?: boolean;
+  // SC-019 annex A1: the proposal store with the tidy tray, for `search` and `find` to say what is in a pending contradiction.
+  tray?: string;
   // SC-014: the records a `restore` keeps although their text was withdrawn under another identifier.
   keep?: string[];
   // Test seam (SC-014 criterion 10): a ledger file is being parsed.
@@ -275,7 +278,8 @@ export class Store {
   reader(scope: Scope): Reader {
     const namespace = scope.namespace;
     return saying(reader({db: this.db, namespace, readOnly: this.readOnly, compared: this.compared,
-      ...this.hidden(namespace), warnWithheld: ids => ledgers.warnWithheld(this.ledger, ids), transaction: apply => this.transaction(apply)}));
+      ...this.hidden(namespace), warnWithheld: ids => ledgers.warnWithheld(this.ledger, ids),
+      contradictions: () => this.options.tray ? waitingContradictions(this.options.tray, scope) : [], transaction: apply => this.transaction(apply)}));
   }
 
   // SC-008 A1: which restore of the database this is.
