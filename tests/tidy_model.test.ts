@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { after, before, test, type TestContext } from 'node:test';
 import { parseBatch, runBatch } from '../src/batch.ts';
-import { readReceipts } from '../src/egress.ts';
+import { deliver, readReceipts } from '../src/egress.ts';
 import { CALLS, examNotice, PAIRS, takeExam } from '../src/model_exam.ts';
 import { Store } from '../src/store.ts';
 import { applyBatch, type Card, showBatch } from '../src/tidy_apply.ts';
@@ -321,6 +321,77 @@ test('C3: a phrase put in notes withdrawn, replaced, set aside, without a projec
   assert.ok(server.seen.length > 0);
   assert.doesNotMatch(JSON.stringify(server.seen), new RegExp(canary));
   assert.doesNotMatch(JSON.stringify(notice), new RegExp(canary));
+});
+
+// ── C4: what was withdrawn does not come back ───────────────────────────────
+
+const GONE = 'El teléfono del taller es el 600 000 000';
+
+test('C4: a note that holds a withdrawn text is not sent; the summary counts it without saying it, and its new fact stays', async t => {
+  const f = model(t);
+  const mixed = f.add(`${GONE}. El taller abre los sábados.`);
+  f.add('El taller no abre ningún sábado.');
+  f.add(KEY);
+  f.add(KEY_TOO);
+  f.revoke(f.add(GONE, {project: 'Huerta'}));
+  const {fingerprint, counts} = f.notice() as SearchNotice;
+  assert.equal(counts!.held_back, 1);
+  const run = await f.tidy(['buscar', '--con-modelo', '--huella', fingerprint]);
+  assert.equal(run.status, 0, run.stderr);
+  assert.match(run.stdout, /1 nota no se envía porque lleva dentro un texto retirado/);
+  assert.doesNotMatch(run.stdout + run.stderr, /600 000|teléfono/);
+  assert.ok(server.seen.length > 0);
+  assert.doesNotMatch(JSON.stringify(server.seen), /600 000/);
+  for (const kind of ['same_idea', 'contradiction'] as const) assert.ok(f.pairs(kind).every(ids => !ids.includes(mixed)), kind);
+  const {records} = JSON.parse(f.records());
+  assert.equal(records.find((note: Json) => note.id === mixed || note.record_id === mixed).text, `${GONE}. El taller abre los sábados.`);
+});
+
+test('C4: a text withdrawn between two calls of a pair stops the calls about the note that holds it', async t => {
+  const f = model(t);
+  const other = f.add(GONE, {project: 'Huerta'});
+  // They are a pair of the exam but for this sentence, so the made-up model is told to say yes to all.
+  f.add(`${GONE}. ${KEY}`);
+  f.add(KEY_TOO);
+  server.become('yes');
+  f.whileAsking(2, () => f.revoke(other));
+  const done = await f.search();
+  assert.equal(server.seen.length, 2);
+  assert.deepEqual([done.added, done.changed], [[], 1]);
+  assert.deepEqual(f.pairs('same_idea'), []);
+  assert.equal(done.counts.held_back, 1);
+});
+
+test('C4: a note withdrawn while the model answers brings no proposal, whichever call it was', async t => {
+  for (const call of [1, 6]) {
+    const f = model(t);
+    const id = f.add(KEY);
+    f.add(KEY_TOO);
+    f.whileAsking(call, () => f.revoke(id));
+    const done = await f.search();
+    assert.deepEqual([done.added, done.changed, server.seen.length], [[], 1, call]);
+    assert.deepEqual(f.pairs('same_idea'), []);
+  }
+});
+
+test('C4: a text withdrawn during the last call of a pair keeps the note that holds it out of the tray', async t => {
+  const f = model(t);
+  const other = f.add(GONE, {project: 'Huerta'});
+  f.add(`${GONE}. ${KEY}`);
+  f.add(KEY_TOO);
+  server.become('yes');
+  f.whileAsking(6, () => f.revoke(other));
+  assert.deepEqual((await f.search()).added, []);
+  assert.deepEqual(f.pairs('same_idea'), []);
+});
+
+test('C4: the way out asks what the caller knows in its last look', async t => {
+  const f = model(t);
+  const ids = [f.add(KEY)];
+  let calls = 0;
+  const request = {...f.where(), holds: () => false};
+  await assert.rejects(deliver({...request, yes: '0'.repeat(64)}, async () => { calls++; return {outcome: 'sent'}; }), {code: 'EGRESS_NOTICE_CHANGED'});
+  assert.deepEqual([calls, ids.length], [0, 1]);
 });
 
 // ── C5 and C6: what a card says ─────────────────────────────────────────────
