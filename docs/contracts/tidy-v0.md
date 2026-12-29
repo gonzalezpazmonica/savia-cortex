@@ -6,7 +6,7 @@ Cortex proposes, a person answers, and nothing in the tray is used to answer any
 
 ## Files
 
-- The tray is two tables, `tidy_proposals` and `tidy_passes`, in the proposal store that the person already configures ([its rules](mcp-v0-proposals.md#one-database-per-proposal-store) apply: one store per database, owner only). The main database gets no table.
+- The tray is two tables, `tidy_proposals` and `tidy_passes`, and three small ones for [criteria](../specs/SC-029-criteria.md), in the proposal store that the person already configures ([its rules](mcp-v0-proposals.md#one-database-per-proposal-store) apply: one store per database, owner only). The main database gets no table.
 - It keeps the identifier and version of each note, the kind, the reason, who says it and the answer. It keeps no text, no hash of a text, and none of the hashes that `ver` gives.
 - Every proposal belongs to one principal and namespace. Those of another are as if they were not there.
 
@@ -40,6 +40,7 @@ The reply counts what happened to each candidate:
 | `not_in_force` | A note is not in use now, or is not at that version |
 | `not_repeated` | It was proposed as `repeated` and it is not |
 | `left_out` | There was no room: at most 50 wait at once |
+| `resolved` | Only if there is any: the new ones that [a criterion of the person](../specs/SC-029-criteria.md) covered. They were applied, are not in `added` and take no room. It needs `main` open for writing; otherwise they wait until the tray is opened |
 
 A proposal does not expire. It goes by itself when any of its notes is corrected, set aside or withdrawn. `summary` gives `waiting`, `max`, `kinds` (how many of each), `left_out` (of the last call of each source) and `batches`, those applied, the last one first, with the `record_ids` of each card. It never gives a text.
 
@@ -182,7 +183,7 @@ A busy or damaged file stops the order with its error. Sending the same order ag
 
 ## Undoing
 
-`undo(tray, main, scope, id, apply)` takes a `batch_id` or a `proposal_id`. Without `apply` it says what would happen to each card alone. If two cards of a batch share a note, the earlier one says `CHANGED_SINCE` there; undoing the whole batch goes from the last card to the first, so it does undo both. Each card answers `undone`, `would_undo`, `already_undone` or `not_undone` with a `code`, and `notes`, the notes it was about.
+`undo(tray, main, scope, id, apply)` takes a `batch_id`, a `proposal_id` or, for all that a criterion did, its `criterion_id`. Without `apply` it says what would happen to each card alone. If two cards of a batch share a note, the earlier one says `CHANGED_SINCE` there; undoing the whole batch goes from the last card to the first, so it does undo both. Each card answers `undone`, `would_undo`, `already_undone` or `not_undone` with a `code`, and `notes`, the notes it was about.
 
 | `code` | Meaning |
 |---|---|
@@ -200,9 +201,9 @@ cortex ordenar lista    <scope.json> <database> <proposal-store> [--json]
 cortex ordenar ver      <scope.json> <database> <proposal-store> <kind> [--skip <n>] [--limit <n>] [--json]
 cortex ordenar ver      <scope.json> <database> <proposal-store> <batch_id|proposal_id> [--json]
 cortex ordenar aplicar  <scope.json> <database> <proposal-store> [--json] < order.json
-cortex ordenar deshacer <scope.json> <database> <proposal-store> <batch_id|proposal_id> [--yes] [--json]
+cortex ordenar deshacer <scope.json> <database> <proposal-store> <batch_id|proposal_id|criterion_id> [--yes] [--json]
 ```
 
-`--json` prints the objects above, with hidden characters escaped as `\uXXXX`. Without it the output is plain Spanish, with every text behind a `|` margin. `ver` with a batch or a card already applied shows what undoing it would do, as `deshacer` without `--yes`.
+`--json` prints the objects above, with hidden characters escaped as `\uXXXX`. That of `lista` adds `criteria`: what they resolved since the last time (`resolved`), those that stopped (`stopped`), the cards on which two clash (`clashes`) and how many rules wait for a yes (`suggested`). Without it the output is plain Spanish, with every text behind a `|` margin. `ver` with a batch or a card already applied shows what undoing it would do, as `deshacer` without `--yes`.
 
 Exit status: 0 done, 1 refused or some card not applied or not undone, 2 wrong arguments. Errors are one JSON line on stderr, never with a text.

@@ -7,6 +7,7 @@ import {
 } from '@modelcontextprotocol/sdk/types.js';
 import { isExpired, loadIdentity } from './identity.ts';
 import { readBudget } from './mcp_budget.ts';
+import { openCriteria } from './mcp_criteria.ts';
 import { openProposals, PROPOSAL_MAX_BUFFER } from './mcp_propose.ts';
 import { RECORD_ID, STATUS, TOOLS, envelope } from './mcp_schema.ts';
 import { CortexError, Store } from './store.ts';
@@ -74,11 +75,13 @@ function diagnostic(code: string, detail?: string) {
 
 async function main() {
   process.umask(0o077);
-  const [scopePath, databasePath, flag, proposalsPath] = process.argv.slice(2);
+  const [scopePath, databasePath, flag, proposalsPath, last] = process.argv.slice(2);
   // The proposal tools exist only when the launch names a proposal store (docs/contracts/mcp-v0-proposals.md).
-  const proposing = process.argv.length === 6 && flag === '--proposals' && !!proposalsPath;
+  // Those of the criteria (SC-029), only when it says --criteria too: they need that same store.
+  const ruling = process.argv.length === 7 && last === '--criteria';
+  const proposing = (process.argv.length === 6 || ruling) && flag === '--proposals' && !!proposalsPath;
   if (!(process.argv.length === 4 || proposing) || !scopePath || !databasePath) {
-    process.stderr.write('Usage: node --experimental-strip-types src/mcp.ts <scope.json> <database> [--proposals <proposal-store>]\n');
+    process.stderr.write('Usage: node --experimental-strip-types src/mcp.ts <scope.json> <database> [--proposals <proposal-store> [--criteria]]\n');
     process.exitCode = 2;
     return;
   }
@@ -107,7 +110,12 @@ async function main() {
     path: proposalsPath, mainPath: databasePath, identity, diagnostic,
     clientInfo: () => server.getClientVersion(),
   }) : undefined;
-  const tools = proposals ? [...TOOLS, ...proposals.tools] : TOOLS;
+  // Without the proposal tools there is no store to keep the drafts in.
+  const criteria = ruling && proposals ? openCriteria({scopePath, databasePath, proposalsPath, identity, diagnostic, client: {
+    supported: () => { const form = server.getClientCapabilities()?.elicitation; return form !== undefined && (form.form !== undefined || form.url === undefined); },
+    ask: (params, options) => server.elicitInput(params, options),
+  }}) : undefined;
+  const tools = [...TOOLS, ...proposals?.tools ?? [], ...criteria?.tools ?? []];
   let storeOpen = true;
   const closeStore = () => {
     if (!storeOpen) return;
@@ -149,6 +157,7 @@ async function main() {
     const call = params ?? {};
     // Proposal calls keep their own order of checks (SC-008): shape and size first, then expiry.
     if (proposals?.serves(call.name)) return proposals.handle(call);
+    if (criteria?.serves(call.name)) return await criteria.handle(call, extra.signal);
     if (isExpired(identity)) return {isError: true, content: [{type: 'text', text: 'IDENTITY_EXPIRED'}]};
     if (typeof call.name !== 'string' || call.task !== undefined) throw invalidInput();
     if (!TOOLS.some(tool => tool.name === call.name)) {

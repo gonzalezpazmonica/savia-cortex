@@ -55,6 +55,8 @@ async function main() {
   if (args[0] === 'set-aside' || args[0] === 'recover') return (await import('./set_aside_cli.ts')).setAsideCommand(args);
   // SC-019: the tidy tray.
   if (args[0] === 'ordenar') return (await import('./tidy_cli.ts')).tidyCommand(args.slice(1));
+  // SC-029: the criteria that answer the tray for the person.
+  if (args[0] === 'criterio') return (await import('./criteria_cli.ts')).criteriaCommand(args.slice(1));
   const [operation, configPath, databasePath, ...flags] = args;
   // SC-010 annex A2: `read`, the pair of `batch`, with a usage line of its own.
   const command = operation === 'read' ? 'read' : operations.find(value => value === operation);

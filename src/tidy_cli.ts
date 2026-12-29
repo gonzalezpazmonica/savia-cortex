@@ -1,9 +1,12 @@
 // SC-019: `cortex ordenar`, the tidy tray from the terminal: lista, ver, aplicar and deshacer. The order of `aplicar` comes on
 // standard input, with the hashes that `ver` gave. docs/contracts/tidy-v0.md describes it.
 import { existsSync } from 'node:fs';
+import type { Class } from './criteria.ts';
+import { type News, newsOf } from './criteria_tray.ts';
 import { CortexError } from './errors.ts';
 import { isExpired, loadIdentity } from './identity.ts';
 import { visible } from './proposal_view.ts';
+import type { Scope } from './schema.ts';
 import { Store } from './store.ts';
 import { type Applied, type AnswerName, applyBatch, type ApplyReply, type BatchView, type Before, showBatch, undo, type UndoneCard, type UndoReply } from './tidy_apply.ts';
 import { type Kind, KIND_NAMES, type Reason, type Summary, TidyStore } from './tidy_store.ts';
@@ -12,7 +15,7 @@ export const TIDY_USAGE = `Usage: cortex ordenar lista <scope.json> <database> <
        cortex ordenar ver <scope.json> <database> <proposal-store> <${KIND_NAMES.join('|')}> [--skip <n>] [--limit <n>] [--json]
        cortex ordenar ver <scope.json> <database> <proposal-store> <batch_id|proposal_id> [--json]
        cortex ordenar aplicar <scope.json> <database> <proposal-store> [--json] < order.json
-       cortex ordenar deshacer <scope.json> <database> <proposal-store> <batch_id|proposal_id> [--yes] [--json]
+       cortex ordenar deshacer <scope.json> <database> <proposal-store> <batch_id|proposal_id|criterion_id> [--yes] [--json]
 `;
 
 const MAX_ORDER_BYTES = 256 * 1024;
@@ -55,13 +58,13 @@ async function readOrder(): Promise<unknown> {
 }
 
 // Characters that could reorder or hide what a terminal shows are escaped; the value parses the same.
-const safeJson = (value: unknown) => JSON.stringify(value).replace(/[\u007f-\u009f\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/gu,
+export const safeJson = (value: unknown) => JSON.stringify(value).replace(/[\u007f-\u009f\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/gu,
   found => [...Array(found.length).keys()].map(i => '\\u' + found.charCodeAt(i).toString(16).padStart(4, '0')).join(''));
 
 // Everything that comes from a note goes behind a margin on every line of the screen, so that it cannot pass for one of ours.
 // From U+0300 on a character counts double and a tab as eight, so none takes more room than counted.
 const MARGIN = '  | ';
-function quote(text: string): string {
+export function quote(text: string): string {
   const room = Math.max(20, Math.min(72, process.stdout.columns || 72)) - MARGIN.length;
   return visible(text).shown.split('\n').flatMap(line => {
     const rows = [''];
@@ -75,7 +78,7 @@ function quote(text: string): string {
     return rows;
   }).map(row => MARGIN + row).join('\n');
 }
-const one = (value: string) => visible(value, true).shown;
+export const one = (value: string) => visible(value, true).shown;
 
 const TITLES: Record<Kind, string> = {repeated: 'repetidas palabra por palabra', similar: 'casi iguales', same_idea: 'la misma idea con otras palabras',
   contradiction: 'se contradicen', past_date: 'hablan de una fecha que ya pasó'};
@@ -101,12 +104,34 @@ const UNDONE: Record<NonNullable<UndoneCard['code']>, string> = {
   TEXT_WITHDRAWN: 'no se puede deshacer: el texto que volvería se retiró en otra nota, y lo retirado no vuelve',
   CHANGED_SINCE: 'no se ha tocado: lo que quedó cambió después. Abajo están las dos cosas; decide tú cuál vale'};
 
-const count = (n: number, single: string, many: string) => `${n} ${n === 1 ? single : many}`;
+export const count = (n: number, single: string, many: string) => `${n} ${n === 1 ? single : many}`;
 const day = (iso: string) => iso.slice(0, 10);
 
 function noteText(note: Omit<Before, 'state'>, title: string, more: string[] = []): string {
   return [`  ${title} ${one(note.record_id)}`, `  Del ${day(note.observed_at)}, guardada el ${day(note.recorded_at)}, ${DOORS[note.entered_via]}. Origen, proyecto y texto:`,
     quote(note.source_ref), quote(note.project ?? '(sin proyecto)'), MARGIN, quote(note.text ?? '(su texto no está)'), ...more].join('\n');
+}
+
+const RESOLVED: Record<Class, [string, string]> = {repeated: ['repetida resuelta', 'repetidas resueltas'], similar: ['casi igual resuelta', 'casi iguales resueltas'],
+  past_date: ['caducada apartada', 'caducadas apartadas']};
+export const monthOf = (iso: string) => new Intl.DateTimeFormat('es', {month: 'long', year: 'numeric'}).format(new Date(iso));
+
+// SC-029: said before anything else, what the criteria of the person resolved since they last looked.
+function resolvedText({resolved}: News, waiting: number): string {
+  if (resolved.length === 0) return '';
+  const each = resolved.map(({kind, count: n, approved_at}) => `${count(n, ...RESOLVED[kind])} con tu criterio de ${monthOf(approved_at)}`);
+  return `${each.join(', ')}; ${waiting === 0 ? 'ninguna espera' : waiting === 1 ? '1 espera' : `${waiting} esperan`} tu decisión.\n` +
+    `Para ver qué hizo o deshacerlo: «cortex criterio ver» o «cortex ordenar deshacer» con ${resolved.map(one => one.criterion_id).join(' o ')}.\n\n`;
+}
+
+// What asks for a decision about a criterion, after the list.
+function askedText({stopped, clashes, suggested}: News): string {
+  const lines = [...stopped.flatMap(one => ['', `He dejado de aplicar un criterio porque has deshecho lo que hizo: ${one.criterion_id}`,
+    ...(one.text === null ? [] : [quote(one.text)]), '¿Lo mantienes, lo cambias o lo retiras? «cortex criterio mantener», «cambiar» o «revocar» con ese número.']),
+    ...(clashes.length === 0 ? [] : ['', 'Esperan porque dos criterios tuyos dan respuestas distintas:',
+      ...clashes.map(({proposal_id, criteria}) => `  ${proposal_id}: chocan ${criteria.join(' y ')}`)]),
+    ...(suggested === 0 ? [] : ['', `${count(suggested, 'criterio propuesto espera', 'criterios propuestos esperan')} tu sí: «cortex criterio lista».`])];
+  return lines.length === 0 ? '' : lines.join('\n') + '\n';
 }
 
 function listText({waiting, max, kinds, left_out, batches}: Summary): string {
@@ -163,7 +188,7 @@ function undoneText({applied, cards}: UndoReply): string {
   return lines.join('\n') + '\n';
 }
 
-function open(args: Args): TidyStore {
+export function open(args: Pick<Args, 'proposals' | 'database'>): TidyStore {
   const store = () => new TidyStore(args.proposals, {mainPath: args.database});
   try { return store(); } catch (error) {
     // A database from before the restore mark: a local command creates it (SC-008 A1, G6).
@@ -171,6 +196,18 @@ function open(args: Args): TidyStore {
     new Store(args.database).close();
     return store();
   }
+}
+
+// SC-029: what a criterion covers and still waits, because who proposed it only read the database, is applied before the tray
+// is shown. The database is opened for writing only if there is any.
+function applyCovered(tray: TidyStore, database: string, scope: Scope) {
+  const some = (() => {
+    const main = new Store(database, true);
+    try { return tray.covered(main, scope).length > 0; } finally { main.close(); }
+  })();
+  if (!some) return;
+  const main = new Store(database);
+  try { tray.resolve(main, scope); } finally { main.close(); }
 }
 
 export async function tidyCommand(argv: string[]) {
@@ -191,14 +228,19 @@ export async function tidyCommand(argv: string[]) {
   // The tray first: with the two paths swapped it refuses a file with records before anything is written.
   const tray = open(args);
   try {
+    if (args.verb === 'lista' || args.verb === 'ver') applyCovered(tray, args.database, scope);
     const main = new Store(args.database, args.verb === 'lista' || args.verb === 'ver');
     try {
       if (args.verb === 'lista') {
         const summary = tray.summary(main, scope);
-        print({schema_version: 1, ...summary}, listText(summary));
+        const {upTo, ...news} = newsOf(tray, main, scope);
+        print({schema_version: 1, ...summary, criteria: news}, resolvedText({...news, upTo}, summary.waiting) + listText(summary) + askedText({...news, upTo}));
+        tray.setSeen(scope, upTo);
       } else if (args.verb === 'ver' && KIND_NAMES.some(kind => kind === args.id)) {
         const batch = showBatch(tray, main, scope, args.id, args.page);
-        print(batch, batchText(batch));
+        const news = newsOf(tray, main, scope);
+        print(batch, resolvedText(news, tray.summary(main, scope).waiting) + batchText(batch));
+        if (!args.json) tray.setSeen(scope, news.upTo);
       } else if (args.verb === 'aplicar') {
         const reply = applyBatch(tray, main, scope, order);
         print(reply, appliedText(reply));

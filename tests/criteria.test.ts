@@ -1,4 +1,4 @@
-// SC-022: criteria. A decision of the person kept as a rule in plain words, which resolves by itself the tidy proposals of its
+// SC-029: criteria. A decision of the person kept as a rule in plain words, which resolves by itself the tidy proposals of its
 // class. Invented data only.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -86,6 +86,14 @@ test('C1: a rule proposed by anybody does nothing until the person says yes to i
   // The same yes again changes nothing.
   assert.equal(say(made.hash).already, true);
   assert.equal(f.see().criteria.length, 1);
+});
+
+test('C1: a yes cut before the draft is taken out is one criterion, and is not offered again', t => {
+  const f = setup(t);
+  const made = f.open((tidy, main) => draft(tidy, main, scope, OLDEST, 'person'));
+  f.main(store => store.addCriterion(scope, made.draft_id, OLDEST, 'terminal', null));
+  assert.deepEqual([f.see().pending.length, f.see().criteria.length], [0, 1]);
+  assert.equal(f.open((tidy, main) => approve(tidy, main, scope, made.draft_id, made.hash)).already, true);
 });
 
 test('C1: Cortex proposes a criterion after three equal answers of a class, with its cases, and never activates it', t => {
@@ -283,7 +291,7 @@ test('C4: in doubt it goes to the tray', t => {
   f.raw('UPDATE records SET recorded_at=? WHERE id IN (?,?)', OBSERVED, ...same);
   waits('saved at the same time: none is the oldest', card('repeated', ...same));
   const [base, copy] = f.pair();
-  f.main(store => store.execute(scope, 'claim_add' as never, {claim_id: 'c1', text: 'conclusión', refs: [{record_id: copy, version: 1}]} as never));
+  f.main(store => store.execute(scope, 'claim_add', {statement: 'conclusión', idempotency_key: 'k', support: [{record_id: copy, group: 'g'}]}));
   waits('a conclusion rests on the one that would leave', card('repeated', base, copy));
   assert.equal(f.proposeCards([card('similar', f.note('Son  70 cajas.'), f.note('son 70 cajas.'))]).resolved?.length, 1);
   const date = f.note('Hasta el 1 de mayo de 2020 firma Luis.');
@@ -362,7 +370,10 @@ test('C5: the command: proposing, seeing, approving, seeing what it did and revo
   const f = setup(t);
   const made = JSON.parse(f.run(['criterio', 'proponer', '--tipo', 'repeated', '--accion', 'keep_oldest', '--proyecto', 'norte', '--json']).stdout);
   const shown = f.run(['criterio', 'ver', made.draft_id]);
-  assert.ok(shown.stdout.includes(made.text) && shown.stdout.includes(made.hash), shown.stdout + shown.stderr);
+  // The screen cuts a text into rows behind a margin; put together they are the text, letter by letter.
+  const whole = shown.stdout.split('\n').filter(row => row.startsWith('  | ')).map(row => row.slice(4)).join('');
+  assert.equal(whole, made.text, shown.stderr);
+  assert.ok(shown.stdout.includes(made.hash));
   const wrong = f.run(['criterio', 'aprobar', made.draft_id, '--hash', '0'.repeat(64)]);
   assert.deepEqual([wrong.status, JSON.parse(wrong.stderr).error], [1, 'HASH_MISMATCH']);
   assert.equal(f.run(['criterio', 'aprobar', made.draft_id, '--hash', made.hash]).status, 0);

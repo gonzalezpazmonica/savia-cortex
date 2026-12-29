@@ -2,9 +2,10 @@
 // transaction of `restore` and its gate are in src/store.ts.
 import type { DatabaseSync } from 'node:sqlite';
 import * as claims from './claims.ts';
+import * as criteria from './criteria.ts';
 import { CortexError, WithdrawnBefore } from './errors.ts';
 import * as history from './history.ts';
-import { currentWatermark, type Ledger, matching, type Named, RECOVERY, recordAnswer, skippedCheck, syncLedgers, WATERMARK } from './ledger.ts';
+import { currentWatermark, type Ledger, matching, type Named, RECOVERY, recordAnswer, skippedCheck, syncLedgers, WATERMARK, within } from './ledger.ts';
 import { redact } from './reads.ts';
 import { bounded, type Dict, DOORS, fieldColumns, fieldsFrom, integer, NO_FIELDS, object, reasonCode, type RecordRow, sha, timestamp } from './schema.ts';
 
@@ -91,6 +92,12 @@ function asideIn(db: DatabaseSync, namespace: string, inForce: (id: string) => b
   }).map(({id, root, via, at}) => ({record_id: id, with: root, via: via as SetAside['via'], at}));
 }
 
+// SC-029: the criteria of the namespace. Version 6 is a copy that has any, for the same reason. One that names a text that was
+// withdrawn stays out: the copy would give that text.
+function criteriaIn(db: DatabaseSync, ledger: Ledger, namespace: string): criteria.Criterion[] {
+  return criteria.stored(db, namespace).filter(({rule}) => criteria.wordsOf(rule).every(name => within(ledger, namespace, name).length === 0));
+}
+
 function readAside(value: unknown): SetAside {
   const data = object(value);
   const via = DOORS.find(door => door === data.via);
@@ -143,7 +150,7 @@ function leaving(db: DatabaseSync, namespace: string, named: Set<string>, {gone}
 }
 
 // Size of the plain export without writing it, so it can be asked after every save. Reads only.
-export function backupStatus(db: DatabaseSync, namespace: string, hidden: Hidden): BackupStatus {
+export function backupStatus(db: DatabaseSync, ledger: Ledger, namespace: string, hidden: Hidden): BackupStatus {
   const records = Number(db.prepare('SELECT COUNT(*) AS n FROM records WHERE namespace=?').get(namespace)!.n);
   const limits = {records, max_records: MAX_BUNDLE_RECORDS, max_bytes: MAX_BUNDLE_BYTES};
   const over: BackupStatus = {state: 'over_limit', ...limits, bytes: null, notes_left: 0};
@@ -182,7 +189,10 @@ export function backupStatus(db: DatabaseSync, namespace: string, hidden: Hidden
   // A list of n entries has n-1 commas, not n.
   const aside = asideIn(db, namespace, id => inForce.has(id));
   const set = aside.length === 0 ? 0 : Buffer.byteLength(`,"set_aside":${JSON.stringify(aside)}`, 'utf8');
-  const bytes = empty + notes - (records ? 2 : 0) + manifest - (withdrawn ? 2 : 0) - (departures ? 1 : 0) + set;
+  const rules = criteriaIn(db, ledger, namespace);
+  // An empty list of notes set aside goes too, as in the copy.
+  const ruled = rules.length === 0 ? 0 : Buffer.byteLength(`${aside.length === 0 ? ',"set_aside":[]' : ''},"criteria":${JSON.stringify(rules)}`, 'utf8');
+  const bytes = empty + notes - (records ? 2 : 0) + manifest - (withdrawn ? 2 : 0) - (departures ? 1 : 0) + set + ruled;
   if (bytes >= MAX_BUNDLE_BYTES) return over;
   const slots = MAX_BUNDLE_RECORDS - records;
   const fitting = records ? Math.floor((MAX_BUNDLE_BYTES - 1 - bytes) / ((notes + manifest) / records)) : slots;
@@ -235,9 +245,11 @@ export function exportBundle(db: DatabaseSync, ledger: Ledger, namespace: string
   }
   const inForce = new Set(records.filter(record => record.version === 1).map(record => record.id));
   const aside = asideIn(db, namespace, id => inForce.has(id));
-  const bundle = {schema_version: aside.length === 0 ? 4 : 5, namespace, records, record_hashes: records.map(sha),
+  const rules = criteriaIn(db, ledger, namespace);
+  const bundle = {schema_version: rules.length > 0 ? 6 : aside.length === 0 ? 4 : 5, namespace, records, record_hashes: records.map(sha),
     withdrawals, withdrawal_hashes: withdrawals.map(sha), departures: [...replaced, ...withdrawn], history: old,
-    history_left_out: versions - old.length, ...(aside.length > 0 && {set_aside: aside}),
+    history_left_out: versions - old.length, ...((aside.length > 0 || rules.length > 0) && {set_aside: aside}),
+    ...(rules.length > 0 && {criteria: rules}),
     watermark: currentWatermark(db, ledger, namespace)};
   const result = {...bundle, sha256: sha(bundle)};
   const size = Buffer.byteLength(JSON.stringify(result), 'utf8');
@@ -303,7 +315,7 @@ function leftFits(records: Core[], departures: Left[], old: Array<{record_id: st
 // What versions 1 to 3 do not say of their notes is not known.
 export function readBundle(namespace: string, data: Dict) {
   const version = data.schema_version;
-  if ((version !== 1 && version !== 2 && version !== 3 && version !== 4 && version !== 5) || data.namespace !== namespace ||
+  if ((version !== 1 && version !== 2 && version !== 3 && version !== 4 && version !== 5 && version !== 6) || data.namespace !== namespace ||
       !Array.isArray(data.records) || data.records.length > MAX_BUNDLE_RECORDS) {
     throw new CortexError('INVALID_BUNDLE');
   }
@@ -311,9 +323,12 @@ export function readBundle(namespace: string, data: Dict) {
   let departures: Left[] = [];
   let old: Array<{record_id: string; text: string}> = [];
   let aside: SetAside[] = [];
+  let rules: criteria.Criterion[] = [];
   try {
     records = data.records.map(version >= 3 ? validateNote : validateRecord);
-    if (version === 5) {
+    if (version === 6) rules = criteria.fromCopy(data.criteria);
+    else if (data.criteria !== undefined) throw new CortexError('INVALID_BUNDLE');
+    if (version >= 5) {
       if (!Array.isArray(data.set_aside)) throw new CortexError('INVALID_BUNDLE');
       aside = data.set_aside.map(readAside);
     } else if (data.set_aside !== undefined) throw new CortexError('INVALID_BUNDLE');
@@ -331,7 +346,7 @@ export function readBundle(namespace: string, data: Dict) {
     {schema_version: version, namespace, records, record_hashes, withdrawals: data.withdrawals,
       withdrawal_hashes: data.withdrawal_hashes,
       ...(version >= 4 && {departures, history: old, history_left_out: data.history_left_out}),
-      ...(version === 5 && {set_aside: aside}), watermark: data.watermark};
+      ...(version >= 5 && {set_aside: aside}), ...(version === 6 && {criteria: rules}), watermark: data.watermark};
   if (!Array.isArray(data.record_hashes) ||
       data.record_hashes.length !== record_hashes.length ||
       record_hashes.some((hash, index) => hash !== (data.record_hashes as unknown[])[index]) ||
@@ -343,8 +358,8 @@ export function readBundle(namespace: string, data: Dict) {
   }
   const named = version !== 1 ? manifestIds(data, records) : new Set<string>();
   if (version >= 4 && !leftFits(records, departures, old, data.history_left_out)) throw new CortexError('INVALID_BUNDLE');
-  if (version === 5 && !asideFits(records, aside)) throw new CortexError('INVALID_BUNDLE');
-  return {version, records: records.map((record): RecordRow => ({...NO_FIELDS, ...record})), named, departures, old, aside};
+  if (version >= 5 && !(version === 6 && aside.length === 0) && !asideFits(records, aside)) throw new CortexError('INVALID_BUNDLE');
+  return {version, records: records.map((record): RecordRow => ({...NO_FIELDS, ...record})), named, departures, old, aside, rules};
 }
 
 // What a restore writes. `old` are the notes that come back with their text as history: written as current ones, and moved

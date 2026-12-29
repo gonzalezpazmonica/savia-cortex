@@ -1,6 +1,7 @@
-// SC-022 over MCP: seeing, proposing, approving and revoking criteria in the conversation. The yes is given in a form that Cortex
+// SC-029 over MCP: seeing, proposing, approving and revoking criteria in the conversation. The yes is given in a form that Cortex
 // writes; no argument of a tool can give it. Invented data only.
 import assert from 'node:assert/strict';
+import { DatabaseSync } from 'node:sqlite';
 import { test, type TestContext } from 'node:test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
@@ -84,4 +85,26 @@ test('C3 and C7: over MCP nothing outside the list is proposed, and it is not sa
   assert.equal(said.outcome, 'unchanged');
   assert.doesNotMatch(JSON.stringify(said), /WITHDRAWN|retirad/i);
   assert.equal(f.criteria().length, 0);
+});
+
+test('C6: a no is remembered as such, and one that stopped is kept only with a yes in the form', async t => {
+  let pick = 1;
+  const f = await connect(t, params => ({action: 'accept', content: {decision: params.requestedSchema.properties.decision.enum[pick]}}));
+  const {draft_id: no} = await f.call('cortex_criterion_propose', OLDEST);
+  assert.equal((await f.call('cortex_criterion_ask', {id: no, action: 'approve'})).outcome, 'declined');
+  assert.deepEqual((await f.call('cortex_criteria')).pending, []);
+  assert.deepEqual(await f.call('cortex_criterion_ask', {id: no, action: 'approve'}), {error: 'NOT_FOUND'});
+  pick = 0;
+  const {draft_id: id} = await f.call('cortex_criterion_propose', OLDEST);
+  assert.equal((await f.call('cortex_criterion_ask', {id, action: 'approve'})).outcome, 'approved');
+  assert.deepEqual(await f.call('cortex_criterion_ask', {id, action: 'keep'}), {error: 'CONFLICT'});
+  const db = new DatabaseSync(f.database);
+  db.exec("UPDATE criteria SET state='paused'");
+  db.close();
+  pick = 1;
+  assert.equal((await f.call('cortex_criterion_ask', {id, action: 'keep'})).outcome, 'declined');
+  assert.equal(f.criteria()[0].state, 'paused');
+  pick = 0;
+  assert.equal((await f.call('cortex_criterion_ask', {id, action: 'keep'})).outcome, 'kept');
+  assert.equal(f.criteria()[0].state, 'active');
 });
