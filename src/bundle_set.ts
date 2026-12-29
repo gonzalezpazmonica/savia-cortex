@@ -321,8 +321,8 @@ type Link = {table: string; column: string; to: Array<keyof typeof HELD>; where?
 const heldIn = (table: string) => (column: string) => `SELECT 1 FROM ${table} WHERE namespace=?1 AND id=t.${column}`;
 const HELD = {note: heldIn('records'), claim: heldIn('claims'), source: heldIn('sources'), intention: heldIn('agenda'), inquiry: heldIn('research'),
   revision: (column: string) => `SELECT 1 FROM source_revisions WHERE namespace=?1 AND source_id=t.${column} AND revision=t.revision`};
+const HOLDS: Record<keyof typeof HELD, string> = {note: 'records', claim: 'claims', source: 'sources', intention: 'agenda', inquiry: 'research', revision: 'source_revisions'};
 const LINKS: Link[] = [
-  ...['id', 'root'].map((column): Link => ({table: 'set_aside', column, to: ['note'], rows: `(SELECT ?1 AS namespace, id, root FROM ${work('aside')})`})),
   {table: 'dependencies', column: 'dependent_id', to: ['note', 'claim']},
   {table: 'dependencies', column: 'condition_id', to: ['note', 'claim']},
   {table: 'source_notes', column: 'record_id', to: ['note']},
@@ -346,6 +346,19 @@ const LINKS: Link[] = [
   {table: 'research_reopenings', column: 'claim_id', to: ['claim']},
   {table: 'research_reopenings', column: 'record_id', to: ['note']},
 ];
+
+// Those of the notes set aside: of a copy, before they are written as the rest is going to stay.
+const asideLinks = (rows?: string) => ['id', 'root'].map((column): Link => ({table: 'set_aside', column, to: ['note'], rows}));
+const lostOf = (db: DatabaseSync, namespace: string, links: Link[]) => links.flatMap(({table, column, to, where, rows}) => db.prepare(`SELECT DISTINCT ${column} AS id
+    FROM ${rows ?? table} t WHERE namespace=?1 AND ${column} IS NOT NULL ${where === undefined ? '' : `AND ${where}`}
+    AND ${to.map(kind => `NOT EXISTS (${HELD[kind](column)})`).join(' AND ')}`).all(namespace).map(row => ({table, id: String(row.id)})));
+
+// What the tables of a database speak of and it does not have (`cortex check`). A table that it lacks speaks of nothing.
+export function lostLinks(db: DatabaseSync, namespace: string): Array<{table: string; id: string}> {
+  const has = (table: string) => fts.tableExists(db, table);
+  const unions = ['union_id', 'source_id'].map((column): Link => ({table: 'union_sentences', column, to: ['note']}));
+  return lostOf(db, namespace, [...asideLinks(), ...LINKS, ...unions].filter(({table, to}) => has(table) && to.every(kind => has(HOLDS[kind]))));
+}
 
 // Each table of the sections once, by the section that carries its rows.
 const TABLES = SECTIONS.filter(({table}, at) => SECTIONS.findIndex(other => other.table === table) === at);
@@ -854,10 +867,8 @@ const disagree = () => new CortexError('INVALID_BUNDLE', 'SET_SECTIONS_DISAGREE:
 // written out: anything else may be a text.
 const MAX_NAMED = 20;
 function checkLinks(db: DatabaseSync, namespace: string) {
-  const lost = LINKS.flatMap(({table, column, to, where, rows}) => db.prepare(`SELECT DISTINCT ${column} AS id FROM ${rows ?? table} t WHERE namespace=?1
-    AND ${column} IS NOT NULL ${where === undefined ? '' : `AND ${where}`}
-    AND ${to.map(kind => `NOT EXISTS (${HELD[kind](column)})`).join(' AND ')}`)
-    .all(namespace).map(row => `${table}: ${UUID.test(String(row.id)) ? row.id : 'an identifier that is not one of Cortex'}`));
+  const lost = lostOf(db, namespace, [...asideLinks(`(SELECT ?1 AS namespace, id, root FROM ${work('aside')})`), ...LINKS])
+    .map(({table, id}) => `${table}: ${UUID.test(id) ? id : 'an identifier that is not one of Cortex'}`);
   if (lost.length === 0) return;
   const said = [...new Set(lost)];
   throw new CortexError('INVALID_BUNDLE', `SET_LINKS_MISSING: the copy speaks of what it does not have (${said.slice(0, MAX_NAMED).join('; ')}` +

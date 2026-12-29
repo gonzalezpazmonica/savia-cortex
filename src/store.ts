@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { backup, DatabaseSync } from 'node:sqlite';
 import * as agenda from './agenda.ts';
-import { backupStatus, type BackupStatus, checkRestored, exportBundle, type JoinAnswers, type JoinSide, planJoin, type JoinPlan, planRestore, readBundle, readSide, sayUnchecked } from './bundle.ts';
+import { backupStatus, type BackupStatus, checkRestored, exportBundle, canJoin, JOIN_NOT_YET, type JoinAnswers, type JoinSide, planJoin, type JoinPlan, planRestore, readBundle, readSide, sayUnchecked } from './bundle.ts';
 import { exportSet, openSet, restoreSet, type SetStep } from './bundle_set.ts';
 import type { BatchNote, Replacing } from './batch.ts';
 import * as claims from './claims.ts';
@@ -190,9 +190,8 @@ export type StoreOptions = {
   clock?: () => number;
 };
 
-// What a copy of a database has to hold as the database does. The search indexes are built from it.
-const COPIED = ['records', 'receipts', 'proposal_outcomes', 'supersessions', 'superseded_texts', 'departures',
-  'withdrawal_overrides', 'claims', 'claim_refs', 'statement_sources', 'withdrawals', 'withdrawal_sources'];
+// A copy of a database has to hold every table as the database does, but the search indexes, which are built from them.
+const INDEXES = /^((fts|rel)_ns_\d+(_\w+)?|namespaces|relevance_synced|sqlite_\w+)$/;
 const JOIN_CHANGED = 'one of the two databases, or an answer, is not as it was in the summary that was confirmed. ' +
   'Nothing was joined. Ask for the summary again and confirm the new one';
 const JOIN_NEEDS_CHOICE = 'some notes need a person to choose. Nothing was joined. The summary names them';
@@ -746,10 +745,11 @@ export class Store {
     const copy = new DatabaseSync(file, {readOnly: true});
     try {
       if (copy.prepare('PRAGMA integrity_check').get()!.integrity_check !== 'ok') return false;
-      return COPIED.every(table => {
+      const tables = this.db.prepare("SELECT name FROM sqlite_schema WHERE type='table'").all().map(row => String(row.name)).filter(name => !INDEXES.test(name));
+      return tables.every(table => {
         // The free reasons of before SC-008 annex A5 are looked at again by an open, so they may be fewer here.
-        const columns = copy.prepare('SELECT name FROM pragma_table_info(?)').all(table).map(row => String(row.name))
-          .filter(name => name !== 'reason');
+        const columns = copy.prepare('SELECT name FROM pragma_table_info(?)').all(table).map(row => `"${row.name}"`)
+          .filter(name => name !== '"reason"' || table === 'source_reasons');
         if (columns.length === 0) return true;
         const digest = (db: DatabaseSync) => {
           const hash = createHash('sha256');
@@ -771,6 +771,7 @@ export class Store {
     const namespace = scope.namespace;
     return this.transaction(() => {
       const {work, summary} = planJoin(from, this.side(namespace), answers);
+      if (!canJoin(summary)) throw new CortexError('JOIN_NOT_YET', JOIN_NOT_YET);
       if (summary.fingerprint !== confirmed || !this.isCopy(copy)) throw new CortexError('JOIN_CHANGED', JOIN_CHANGED);
       if (summary.needs_choice > 0) throw new CortexError('JOIN_NEEDS_CHOICE', JOIN_NEEDS_CHOICE);
       const now = new Date().toISOString();

@@ -174,6 +174,19 @@ function checkUnions(records: Core[], departures: Left[], old: Array<{record_id:
   return unionsRight(joinedBy(departures), id => texts.get(id), unions);
 }
 
+// The unions of a database that do not say rightly where their sentences come from, for `cortex check`. Those still waiting for
+// somebody to look at them are said apart, and are not among these.
+export function wrongUnions(db: DatabaseSync, namespace: string): string[] {
+  const rows = db.prepare(`SELECT union_id AS id, json_group_array(json_object('record_id', source_id, 'version', source_version, 'sentence', sentence) ORDER BY position) AS sentences
+    FROM union_sentences WHERE namespace=? GROUP BY union_id`).all(namespace);
+  const text = db.prepare('SELECT text FROM records WHERE namespace=? AND id=?');
+  const textOf = (id: string) => (text.get(namespace, id)?.text ?? history.textOf(db, namespace, id) ?? undefined) as string | undefined;
+  // One that was withdrawn has no text to say anything about.
+  const unions = rows.map((row): Union => ({record_id: String(row.id), sentences: JSON.parse(String(row.sentences))})).filter(({record_id}) => textOf(record_id) !== undefined);
+  const joined = new Map(unions.map(({record_id}) => [record_id, new Set(history.replacedDirectly(db, namespace, record_id))]));
+  return unionsRight(joined, textOf, unions).wrong;
+}
+
 export function unionsRight(joined: Map<string, Set<string>>, text: (id: string) => string | undefined, unions: Union[]) {
   const named = new Map(unions.map(union => [union.record_id, union]));
   const right: Array<{record_id: string; sentences: NonNullable<Union['sentences']>}> = [];
@@ -597,7 +610,15 @@ export type JoinSide = {
   derived: Array<{id: string; from: string}>; answers: Map<string, string>;
   // What a join leaves where it is: claims, and the notes of other namespaces.
   claims: number; elsewhere: number;
+  // What a join cannot take yet, by its name in `NOT_JOINED`, and the notes that this database has and no read gives as in use.
+  notYet: Partial<Record<keyof typeof NOT_JOINED, number>>; idle: Set<string>;
 };
+
+// The tables of the namespace that a join does not take yet, each by the one that has a row for each thing. A source with any is
+// not joined: without them it would lose what the person tidied, wrote down or was waiting for, and nothing would say so.
+export const NOT_JOINED = {set_aside: 'set_aside', unions: 'union_sentences', criteria: 'criteria', conditions: 'dependencies', sources: 'sources',
+  agenda: 'agenda', inquiries: 'research'} as const;
+const EACH: Partial<Record<keyof typeof NOT_JOINED, string>> = {set_aside: 'DISTINCT root', unions: 'DISTINCT union_id'};
 
 export function readSide(db: DatabaseSync, ledger: Ledger, namespace: string, hidden: Hidden): JoinSide {
   const named = hidden.hiddenByLedger();
@@ -633,6 +654,10 @@ export function readSide(db: DatabaseSync, ledger: Ledger, namespace: string, hi
       .map(row => [String(row.key).slice('join:'.length), String(row.value)]) : []),
     claims: has('claims') ? count('SELECT COUNT(*) AS n FROM claims WHERE namespace=?') : 0,
     elsewhere: count('SELECT COUNT(*) AS n FROM records WHERE namespace<>?'),
+    notYet: Object.fromEntries((Object.keys(NOT_JOINED) as Array<keyof typeof NOT_JOINED>).filter(name => has(NOT_JOINED[name]))
+      .map(name => [name, count(`SELECT COUNT(${EACH[name] ?? '*'}) AS n FROM ${NOT_JOINED[name]} WHERE namespace=?`)]).filter(([, n]) => n !== 0)),
+    idle: new Set([...claims.setAsideIds(db, namespace), ...has('agenda') ? db.prepare('SELECT record_id AS id FROM agenda WHERE namespace=?').all(namespace)
+      .map(row => String(row.id)) : []]),
   };
 }
 
@@ -882,6 +907,8 @@ function decide(from: JoinSide, to: JoinSide, given: JoinAnswers, replacing: Rea
   const update: Array<{id: string; note: JoinNote}> = [];
   const already: string[] = [];
   const replacedThere: string[] = [];
+  // Those of the destination that this would take for a note in use, and are not: a person set it aside, or it is of the agenda.
+  const idle = new Set<string>();
   const leftOut: string[] = [];
   const leftOutVersions: string[] = [];
   const setAside: string[] = [];
@@ -928,6 +955,7 @@ function decide(from: JoinSide, to: JoinSide, given: JoinAnswers, replacing: Rea
     if (held) {
       place.set(note.id, held.id);
       already.push(note.id);
+      if (to.idle.has(held.id)) idle.add(held.id);
       if (held.state === 'current') compare(note, held);
       else replacedThere.push(note.id);
       continue;
@@ -1025,6 +1053,7 @@ function decide(from: JoinSide, to: JoinSide, given: JoinAnswers, replacing: Rea
   const old_in_destination = enter.flatMap(({id, text}) => replacedTexts.has(nfc(text!)) ? [{record_id: id, replaced: replacedTexts.get(nfc(text!))!}] : []);
 
   const versions = from.links.filter(id => old.has(id)).map(id => old.get(id)!);
+  for (const {id, there} of versions) if (there && to.idle.has(id)) idle.add(id);
   const marked = new Set(from.marks.map(({id}) => id));
   return {
     enter, versions, update, withdraw, finish, kept, answered, goneThere, marksThere, leaving,
@@ -1036,6 +1065,7 @@ function decide(from: JoinSide, to: JoinSide, given: JoinAnswers, replacing: Rea
       already, already_replaced: replacedThere,
       left_out: {withdrawn_in_source: from.withdrawn, withdrawn_text_or_id: leftOut, old_versions: leftOutVersions, by_choice: setAside, corrected_since: correctedSince},
       choices, similar, old_in_destination, finish_withdrawals: finish,
+      cannot_join_yet: {source: from.notYet, destination: [...idle].sort()},
       not_joined: {claims: from.claims, notes_of_other_namespaces: from.elsewhere, old_versions_without_replacement: loose_ends,
         old_texts_missing_in_destination: notFilled, withdrawn_without_mark: from.withdrawn.filter(id => !marked.has(id)).length},
       destination_after: to.notes.length + enter.length + versions.filter(version => !version.there).length,
@@ -1044,3 +1074,6 @@ function decide(from: JoinSide, to: JoinSide, given: JoinAnswers, replacing: Rea
   };
 }
 export type JoinPlan = ReturnType<typeof planJoin>;
+export const canJoin = ({cannot_join_yet: {source, destination}}: JoinPlan['summary']) => Object.keys(source).length + destination.length === 0;
+export const JOIN_NOT_YET = 'one of the two memories has something that a join does not take yet, or a note that is there and not in use. Nothing was ' +
+  'joined and no copy was made. The summary names it in `cannot_join_yet`';

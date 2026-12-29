@@ -564,10 +564,10 @@ test('what a table beside the notes says of something that is not there is named
   const scene = () => {
     const w = workspace(t);
     const store = new Store(w.path);
-    const [first, second] = [`${MARKER} the mill turns. It has two wheels.`, `${MARKER} a neighbour runs the mill. It rests on Mondays.`].map((text, i) =>
+    const [first, second] = [`El molino inventado muele los martes. Tiene dos ruedas.`, `El molino inventado lo lleva una vecina. Los lunes descansa.`].map((text, i) =>
       (store.execute(scope, 'observe', {source_ref: 'synthetic:u', observed_at: '2026-12-27T00:00:00Z', text, idempotency_key: `u${i}`}) as {record_id: string}).record_id);
-    const {record_id: union} = store.applyUnion(scope, 'card', {left: [first, second], batch_id: 'b', position: 0}, () => ({text: `${MARKER} the mill turns.\nIt rests on Mondays.`,
-      source_ref: 'synthetic:u', observed_at: '2026-12-27T00:00:00Z', sentences: [{record_id: first, sentence: 1, text: `${MARKER} the mill turns.`}, {record_id: second, sentence: 2, text: 'It rests on Mondays.'}]}), 'terminal');
+    const {record_id: union} = store.applyUnion(scope, 'card', {left: [first, second], batch_id: 'b', position: 0}, () => ({text: `El molino inventado muele los martes.\nLos lunes descansa.`,
+      source_ref: 'synthetic:u', observed_at: '2026-12-27T00:00:00Z', sentences: [{record_id: first, sentence: 1, text: `El molino inventado muele los martes.`}, {record_id: second, sentence: 2, text: 'Los lunes descansa.'}]}), 'terminal');
     store.setAside(scope, 'set_aside', {record_id: w.c, expected_version: 1}, true);
     store.addCriterion(scope, 'criterion-1', ruleFrom({kind: 'repeated', action: 'keep_newest'}), 'terminal', null);
     const {agenda_id} = runAgenda(store, scope, 'add', {source_ref: 'synthetic:a', observed_at: '2026-12-27T00:00:00Z', text: `${MARKER} water the greenhouse`, type: 'intention',
