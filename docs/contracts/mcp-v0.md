@@ -78,6 +78,10 @@ Nothing is reserved in `"1"`. `NOT_FOUND` was reserved in the first version of t
 
 A frame over the transport buffer is a transport limit, not a tool error: the SDK reports a protocol error, the server logs `MCP_PROTOCOL_ERROR` on stderr and answers no tool result. A replayed write needs a write tool and is out of the read-side grant. The table is checked against `src/mcp_schema.ts` by `tests/mcp_error_table.test.ts`, which reaches every row through the wire.
 
+## Disputed hits
+
+With `--proposals`, a hit of `cortex_search` or `cortex_find` that is in a contradiction waiting in the tidy tray has `conflict`: `{code: "PENDING_CONTRADICTION", message, proposal_ids}`. It is the one optional field of these schemas, and it does not change the schema version ([SC-019 annex A1](../specs/SC-019-A1-pending-contradiction.md), proposed). A client that does not know it can leave it aside.
+
 ## cortex_find
 
 `cortex_find` is the relevance search of [SC-009](../specs/SC-009-relevance-search.md), born at schema version `"1"`. It is a new tool beside `cortex_search`, whose matching, order, schemas and errors do not change. A client that lists allowed tools has to add it.

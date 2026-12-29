@@ -2,7 +2,7 @@
 
 **Status:** proposed, with [SC-019](../specs/SC-019-tidy-tray.md); the model with [SC-023](../specs/SC-023-tidy-with-model.md); joining with [SC-024](../specs/SC-024-verbatim-union.md). Names and shapes are not frozen. It is for whoever writes a detector (rules or a model) and for whoever shows the tray (the terminal, a conversation, a page): both use this interface and neither writes to the main database.
 
-Cortex proposes, a person answers, and nothing in the tray is used to answer anything before that. The data below is invented.
+Cortex proposes, a person answers, and nothing in the tray is used to answer anything before that. `search` and `find` only mark a hit that is in a contradiction which waits ([annex A1](../specs/SC-019-A1-pending-contradiction.md)). The data below is invented.
 
 ## Files
 
@@ -194,6 +194,8 @@ A busy or damaged file stops the order with its error. Sending the same order ag
 | `NOT_IN_DATABASE` | The database was restored from a copy, which does not say what the tidy did |
 
 `returns` are the notes that come back, and `not_in_use` those of them that derive from a note set aside, not served until that one is recovered.
+
+A contradiction that is undone waits again, as a new card with another `proposal_id`.
 
 ## Detecting with rules (`src/tidy_rules.ts`)
 
