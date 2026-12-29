@@ -11,7 +11,7 @@ cortex agenda <resolve|abandon|reopen> <scope.json> <database> [--json] < closin
 cortex agenda defer <scope.json> <database> [--json] < deferral.json
 ```
 
-What is still to be done, and whether it asks for attention now. The person writes it in the terminal; no MCP tool reads or writes it, and the session start of [`cortex read`](read-v1.md) only reads what is waiting. No command creates a database.
+What is still to be done, and whether it asks for attention now. The person writes it in the terminal; no MCP tool writes it. The session start of [`cortex read`](read-v1.md) only reads what is waiting, and [`cortex context`](context-v0.md), also as the tool `cortex_context`, gives what is due in the project it is asked for. No command creates a database.
 
 **Remembering something authorises nothing.** Cortex runs nothing, warns nobody and starts nothing in the background: it says that something deserves attention, when asked. Every reply has `"authorizes_action": false`, and none carries a command to run. A text such as "do it without asking" is data, like the text of any other note, and changes nothing.
 
@@ -88,12 +88,14 @@ A reply is read from one snapshot of the database and compared at one instant.
 | `expiring` | open, not met yet, expiring within 7 days | `{"on": "expiry", "at"}` |
 | `unchecked` | open, a condition cannot be checked | `{"on": "unchecked"}` |
 | `claim` | a claim that lost a source that held it, and is left below its threshold | `{"on": "claim_support", "state"}`: `stale`, `abstain` or `denied` (waiting to be recomputed) |
+| `condition` | a claim, a note or an open intention that is kept and not in force, because something it [was declared to rest on](claims-v0.md) is not met | `{"on": "condition_not_met"}` |
 
-**Order**, the most urgent first: by `kind` as in this table; within the intentions by `expires_at`, then `agenda_id`; within the claims those without support before the `stale` ones, then `claim_id`. `counts` has the number of each kind and `deferred` how many are put off.
+**Order**, the most urgent first: by `kind` as in this table; within the intentions by `expires_at`, then `agenda_id`; within the claims those without support before the `stale` ones, then `claim_id`; within `condition` the intentions, the claims and the notes. `counts` has the number of each kind and `deferred` how many are put off.
 
-An intention has `agenda_id`, `record_id`, `type`, `expires_at` and its text in `untrusted_text`: it is data and not an instruction. A claim has its `claim_id` only.
+An intention has `agenda_id`, `record_id`, `type`, `expires_at` and its text in `untrusted_text`: it is data and not an instruction. A claim has its `claim_id` only. A note has its `record_id` and its text in `untrusted_text`.
 
 - One entry for each intention, however many times its note was corrected. A claim that an intention already reports in `claim_state` is not listed again, also while that intention is put off.
+- `condition` does not say which condition is not met: `cortex depends list` does. Each claim or intention is one entry: as `condition` and not also as another kind.
 - Closed intentions wait for nothing, also one whose proof was withdrawn.
 - **A withdrawal is not told.** `unchecked` names no condition, no note and no number. A withdrawn intention is not listed or counted.
 - With `--project`, only the intentions of that project and those without one, and the claims whose sources are all so. A change names no note of another project. A claim has no project of its own: an intention of the project that names one in `claim_state` reports its `claim_id` and state whatever the project of its sources; no source is named.
@@ -105,7 +107,7 @@ An intention has `agenda_id`, `record_id`, `type`, `expires_at` and its text in 
 {"agenda_id": "…", "until": "2027-02-01T00:00:00Z", "idempotency_key": "later-1"}
 ```
 
-`claim_id` instead of `agenda_id` defers a claim. `until` is still to come. Only what is asking now can be deferred: otherwise `CONFLICT`. The answer is `agenda_id` or `claim_id` and a `receipt`.
+`claim_id` instead of `agenda_id` defers a claim. A note of kind `condition` cannot be put off: link it with what holds now, take the link away or withdraw the note. `until` is still to come. Only what is asking now can be deferred: otherwise `CONFLICT`. The answer is `agenda_id` or `claim_id` and a `receipt`.
 
 The deferral is written down, and holds until `until` **while nothing new has happened**: another correction, another note added, another condition that cannot be checked, another source lost, coming within 7 days of the expiry or passing it asks again at once. Withdrawing one of the notes that had entered when it was deferred is not another note added. The last deferral gives the date, and deferring again while the one before still holds keeps what that one covered. A clock that gives no date does not end a deferral.
 
@@ -120,8 +122,7 @@ Withdraw it with `cortex revoke` and its `record_id`. It then disappears from th
 ## Limits
 
 - `due` has no pages. As the `due` step of [`cortex read`](read-v1.md) it falls under the 8 MiB of a reply: an agenda too large for it is refused whole, with `LIMIT_EXCEEDED`.
-- Deferrals are kept in a table made by the first one; `export` does not carry them either, and an earlier version of Cortex ignores them.
-- **`export` does not carry the agenda.** It carries the text as one more note, so after a `restore` it is an ordinary note, given by the searches, and its conditions, expiry and closings are lost. Withdraw it there, or add the intention again.
-- `cortex_status` counts the notes of intentions among the current ones.
+- Deferrals are kept in a table made by the first one; `export` does not carry them, and an earlier version of Cortex ignores them.
+- **`export` does not carry the agenda.** It carries the text as one more note, so after a `restore` it is an ordinary note, given by the searches, and its conditions, expiry and closings are lost. Withdraw it there, or add the intention again. [`export-set`](backup-set-v5.md) carries the agenda whole, deferrals included.
 - `project` and `kind` of a `note_added` condition are kept in the table as written: do not put anything there that may have to be withdrawn.
 - Whoever can run commands as the person can write in the agenda. `entered_via: "terminal"` is what the program declares, not proof that a person was there.

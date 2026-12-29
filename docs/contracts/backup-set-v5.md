@@ -1,6 +1,6 @@
 # Backup set, format version 5
 
-**Status:** PROPOSED with [SC-013 annex A1](../specs/SC-013-A1-sections-and-claims.md). Implementation: `src/bundle_set.ts`. Written by `export-set`, checked by `check-set` and put back by `restore-set`. How to use them, step by step: [the guide](../guides/backup-sets.md).
+**Status:** PROPOSED with [SC-013 annex A1](../specs/SC-013-A1-sections-and-claims.md) and [annex A2](../specs/SC-013-A2-new-sections.md). Implementation: `src/bundle_set.ts`. Written by `export-set`, checked by `check-set` and put back by `restore-set`. How to use them, step by step: [the guide](../guides/backup-sets.md).
 
 ```
 echo '{"directory": "/backups/cortex-2027-01-01"}' | cortex export-set <scope.json> <database>

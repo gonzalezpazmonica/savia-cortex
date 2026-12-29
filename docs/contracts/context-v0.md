@@ -6,11 +6,11 @@
 cortex context <scope.json> <database> [--json] < request.json
 ```
 
-Somebody about to start a task says what they want to do and gets, in one reply, what is relevant: claims in force with their support, notes, objections, what waits for a condition and which claims lack support. Code puts it together, with no model and no network. It copies and cites; it writes no sentence of its own.
+Somebody about to start a task says what they want to do and gets, in one reply, what is relevant: claims in force with their support, notes, objections, what waits for a condition, what is due in the project and which claims lack support. Code puts it together, with no model and no network. It copies and cites; it writes no sentence of its own.
 
 The reply comes from one snapshot. It writes nothing and creates no database. Nothing that waits for a yes is in it. Without `--json` the reply is written for a person, in Spanish.
 
-**The packet grants no permission.** Its field `grants` is always `none`. Nothing written in a note, a claim, an origin or a group allows an action, whatever it says.
+**The packet grants no permission.** Its field `grants` is always `none`. Nothing written in a note, a claim, an intention, an origin or a group allows an action, whatever it says.
 
 ## Request
 
@@ -32,7 +32,7 @@ With `"layer": "source"` the fields are `record_id`, `version` and `max_bytes` (
 
 Always: `schema_version` 1, `layer`, `content_role` (`untrusted_data`), `grants` (`none`), `snapshot`. Every object is closed.
 
-`snapshot` is an opaque identifier of what was given. The same request to the same database gives the same bytes. It changes when the packet does, and not when something changes that the packet does not show, because that would tell it.
+`snapshot` is an opaque identifier of what was given. The same request to the same database gives the same bytes. It changes when the packet does, and not when something changes that the packet does not show, because that would tell it. What is due depends on the time, so with `project` it may change with no writing.
 
 ### `card` and `summary`
 
@@ -46,6 +46,7 @@ Every element has `id`, `version`, `source_ref`, `observed_at`, `recorded_at` an
 | `notes` | Notes in force | `first_line`, `same_origin_count` | `text_bytes`, `fragments`, `same_origin_count`, `same_origin`, `rests_on` |
 | `objections` | Notes in force that speak against a claim of the reply | as `notes`, with `disputes` and `group` | as `notes`, with `disputes` and `group` |
 | `pending` | `kind` `note` or `claim`: kept, and not in force because a condition is not met. `state` is `condition_not_met` | `first_line` (`null` for a claim), `objections` | the same and `rests_on` |
+| `pending` | `kind` `intention`: an entry of the [agenda](agenda-v0.md) of the asked project that is due. `id` is its `agenda_id` and `state` is `due` | `first_line`, `objections` (empty) | the same and `rests_on` (empty) |
 | `gaps` | Claims without enough support: `stale` or `abstain` | `objections` | `objections`, `support_groups`, `threshold`, `support`, `rests_on` |
 
 - `first_line`: the first line with something in it, at most 160 characters, cut without a mark.
@@ -92,6 +93,8 @@ The program works it out with this table. The first row that applies gives `stat
 - Relevant notes are ordered by the terms they hold; a term counts for more the fewer of them hold it, and four times when it is in the title or the origin. Then the latest observed, then the last one saved. The best claim, the best note, the next claim and so on; then `gaps`, then `pending`.
 - An element that does not fit is left out and the next one is tried, until 32 in a row do not fit. Then, if there is room, references of the same origin and second passages.
 - **An objection travels with what it disputes.** A claim, all its objections, one for each origin, and every other claim with objections in which one of the notes given takes part are one unit. All of it comes out or none does, and then it counts in `left_out`. A note tied to many disputes may therefore never fit; `source` still gives it.
+- **What is due.** With `project`, every intention of that very project that [`cortex agenda due`](agenda-v0.md) gives as `due` is in `pending`, whatever the words of the intent and whatever `kinds`: it is there because its time has come, not because it is relevant. So it does not make up for `nothing_relevant` or `only_unmet_conditions`. It takes up to a quarter of the room before the rest, and what is left at the end. One that does not fit counts in `left_out`. One that is closed, put off, expired, without a project or waiting for a condition is not given, and without `project` none is. When the clock cannot decide (`intentions_checked` is `false` there) none is given either, and the reply does not say so.
+- An intention in `pending` is a reminder, not an order: `grants` is `none` with it as without it.
 - Only objections declared in a claim are known. Nothing looks for one in a text.
 
 ## What is not there
