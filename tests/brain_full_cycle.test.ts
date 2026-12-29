@@ -134,7 +134,7 @@ test('C2: sources come back with every revision, the notes of each, and why one 
   const content = 'contenido con algo que quedó fuera';
   const db = new DatabaseSync(w.db);
   recordImport(db, scope.namespace, 'import:notas', [{resource: 'a.md', hash: sha(content), state: 'partial', reason: 'secret', notes: [second],
-    content, told: {secrets: [{line: 3, kind: 'token'}], flags: ['secret'], recognised: []}}]);
+    content, told: {secrets: [{line: 3, kind: 'contraseña en una dirección'}], flags: ['secret'], recognised: []}}]);
   db.close();
   const seen = (from: Store) => {
     const list = runSources(from, scope, 'list', {}) as {sources: Array<{source_id: string}>};

@@ -1169,7 +1169,7 @@ export class Store {
 
   // How every restore begins: over an empty target and past the gate. Gives what the ledgers say of each note.
   private beginRestore(namespace: string, carried: string | undefined): ledgers.Named {
-    if (['records', 'receipts', 'claims'].some(table => this.db.prepare(`SELECT 1 FROM ${table} LIMIT 1`).get())) {
+    if (['records', 'receipts', 'claims', 'sources'].some(table => this.db.prepare(`SELECT 1 FROM ${table} LIMIT 1`).get())) {
       throw new CortexError('TARGET_NOT_EMPTY');
     }
     return this.gate(namespace, carried);

@@ -37,7 +37,7 @@ Whole means that every byte is the one that was written. The hashes have no key:
 
 - It asks for what `restore` asks: the withdrawal ledger beside the target and `CORTEX_WITHDRAWAL_WATERMARK`, with the codes of SC-007 annex A5. The ledger has to reach the watermark of the manifest too. There is no option to skip it.
 - A set that is not whole is refused with the codes above. `SET_SECTIONS_DISAGREE` (`INVALID_BUNDLE`) is one whose parts are right, but where one section speaks of a note, a claim or a withdrawal that another does not have, or says otherwise. `SET_LINKS_MISSING` (`INVALID_BUNDLE`) is one whose links speak of something that is not in the copy: `detail` names each missing identifier by its table, up to 20. No link is dropped or made up, and nothing is restored.
-- `WITHDRAWN_BEFORE` lists in `record_ids` the notes, old texts and claims that hold a text withdrawn under another identifier. The answer is that of `restore`: `--keep <id>` for each one, a claim by its `claim_id`; or `--skip-withdrawal-check`.
+- `WITHDRAWN_BEFORE` lists in `record_ids` the notes, old texts, claims and sources that hold a text withdrawn under another identifier; a source, in its domain, resource or allowed scope. The answer is that of `restore`: `--keep <id>` for each one, a claim by its `claim_id` and a source by its `source_id`; or `--skip-withdrawal-check`.
 - As with `restore`, every pending proposal of the store in `CORTEX_PROPOSALS_DB` ends.
 - While it runs, the other commands on that database wait, and then fail with `RESTORE_IN_PROGRESS` or `DATABASE_BUSY`. If it is killed the target is empty or complete, and the same command does the rest: on a complete one it answers `TARGET_NOT_EMPTY`. After a cut the first command has to be one that can write, `restore-set` itself for example: one that only reads may be refused until then.
 
@@ -78,6 +78,11 @@ Each file is one JSON object in UTF-8, with its fields in the order given here a
 | `withdrawal_sources` | `{withdrawal_id, record_id}` | `withdrawal_id`, `record_id` |
 | `saved_order` | `{of, id}`, `of` being `note` or `claim`: every note and then every claim, in the order they were saved. Empty with at most one of each | When it was saved |
 | `dependencies` | `{dependent_id, condition_id, condition_version, group_id, recorded_at}` | When it was written |
+| `sources` | `{source_id, domain, resource, recorded_at}` | When it was written |
+| `source_notes` | `{source_id, revision, record_id, version}` | When it was written |
+| `source_revisions` | `{source_id, revision, content_hash, erased, content_date, allowed_scope, state, recorded_at}`. The hash of a content has the keyed form, or is `null` with `erased` 1, if a note that came from it was withdrawn | When it was written |
+| `source_reasons` | `{source_id, revision, reason}`: why `cortex import` did not take a file whole | When it was written |
+| `source_seals` | `{source_id, revision, seal, told}`: the keyed hash by which it knows that file again and, in codes and identifiers, what it said of it | When it was written |
 
 Where it names a field, order is that of the UTF-8 bytes, strictly increasing across the parts of a section. Not carried: the free reason of old corrections, and the `state` and `pending` of a claim, which are worked out from the rest.
 
@@ -88,13 +93,14 @@ Tables left out: `receipts` (answers and hashes of the requests of one instance)
 A withdrawn note, what derives from it at any depth, the old versions of both and the statements that came out of any of them go without text. It is the same when the withdrawal was cut before it was recomputed, and when the database is older than its ledger. A stored text of a withdrawn note stops the export.
 
 - A set does not know of a withdrawal made after it, and keeps that text until it is deleted. The ledger and the watermark do, at restore.
-- Text a person wrote again elsewhere is not recognised at the export: in another note, in a `source_ref`, or in a statement that neither equals a note nor names it in `statement_from`. The restore recognises a whole text that was withdrawn, by its mark, in notes, history and statements.
+- Text a person wrote again elsewhere is not recognised at the export: in another note, in a `source_ref`, or in a statement that neither equals a note nor names it in `statement_from`. The restore recognises a whole text that was withdrawn, by its mark, in notes, history, statements and what names a source.
 
 ## What a restore does
 
-1. Every part is read once, and what is written comes from the very bytes that were checked. Memory does not grow with the number of parts: changed pages go to the file as they come, and the journal of SQLite takes them back if it fails or is cut.
+1. Every part is read once, and what is written comes from the very bytes that were checked. Memory does not grow with the number of parts, except for the claims and the revisions of the sources, which are held until all have been read: changed pages go to the file as they come, and the journal of SQLite takes them back if it fails or is cut.
 2. Notes that the ledger names as withdrawn, those they replaced and those that derive from any note no longer in force come back withdrawn, whatever the set says. It is known before the first text is written, so none of theirs reaches the file. A note that the ledger names only as replaced comes back as replaced, without text. What the set does not state of them is `null` or `unknown`.
 3. A statement that came out of a note no longer in force is not written. A `null` statement stays withheld; if all of its sources are in force the set is not valid.
 4. The state of every claim is worked out from its references, once the notes are as they are going to stay.
-5. Notes and claims take the place they had among each other. The links between them are written after the replacements, because writing one of those moves the conditions of a note.
-6. The search indexes, the ledger lines that were missing and the restore mark go in the same transaction. The ledger files are written just before it ends, and only then.
+5. The hash of a content that a withdrawn note came from is not written: it takes the keyed form, in every source that has it, so that the content is still known as withdrawn. Without a key it is left out.
+6. Notes and claims take the place they had among each other. The links between them are written after the replacements, because writing one of those moves the conditions of a note.
+7. The search indexes, the ledger lines that were missing and the restore mark go in the same transaction. The ledger files are written just before it ends, and only then.

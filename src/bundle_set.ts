@@ -13,14 +13,19 @@ import { CortexError } from './errors.ts';
 import * as fts from './fts.ts';
 import * as history from './history.ts';
 import { currentWatermark, type Ledger, ledgerPaths, type Named, WATERMARK } from './ledger.ts';
+import { readKeyring } from './marks.ts';
 import { redact } from './reads.ts';
 import * as relevance from './relevance.ts';
-import { bounded, type Dict, integer, object, type RecordRow, type Scope, sha, timestamp } from './schema.ts';
+import { bounded, type Dict, integer, object, type RecordRow, type Scope, sha, SOURCE_STATES, timestamp } from './schema.ts';
+import { IMPORT_REASONS, withdrawnForm } from './sources.ts';
 
 const FORMAT = 5;
 const MAX_PARTS = 32_768;
 const MANIFEST = 'manifest.json';
 const partName = (index: number) => `part-${String(index).padStart(5, '0')}.json`;
+// Of a content: its hash, or the keyed form of it. A seal is always keyed.
+const HASH = /^([0-9a-f]{64}|h:[0-9a-f]{16}:[0-9a-f]{64})$/;
+const KEYED = /^h:[0-9a-f]{16}:[0-9a-f]{64}$/;
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 
 // What a copy is made from: the rows of one namespace at one instant, and what of them is not to be given.
@@ -54,6 +59,20 @@ function oneOf<T extends string>(value: unknown, list: readonly T[]): T {
   const found = list.find(name => name === value);
   if (found === undefined) throw new CortexError('INVALID_BUNDLE');
   return found;
+}
+
+const revisionOf = (data: Dict) => ({source_id: id(data.source_id), revision: count(data.revision, 1)});
+const listOf = <T>(value: unknown, read: (item: unknown) => T): T[] => {
+  if (!Array.isArray(value)) throw new CortexError('INVALID_BUNDLE');
+  return value.map(read);
+};
+// What an import said of a file, as it is kept: numbers, identifiers, closed codes and the name of a kind of secret. Nothing else is let through.
+function toldOf(value: unknown): string {
+  const data = object(JSON.parse(String(value)));
+  return JSON.stringify({secrets: listOf(data.secrets, value => {
+    const secret = object(value);
+    return {line: count(secret.line, 1), kind: matches(secret.kind, /^\p{L}[\p{L} ]{0,63}$/u)};
+  }), flags: listOf(data.flags, flag => oneOf(flag, IMPORT_REASONS)), recognised: listOf(data.recognised, id), notes: listOf(data.notes, id)});
 }
 
 function* rows(source: Source, columns: string, table: string, order: string): Iterable<any> {
@@ -160,15 +179,54 @@ export const SECTIONS: Section[] = [
       return {dependent_id: id(data.dependent_id), condition_id: id(data.condition_id), condition_version: count(data.condition_version, 1),
         group_id: data.group_id === null ? null : matches(data.group_id, GROUP), recorded_at: timestamp(data.recorded_at)};
     }},
+  {name: 'sources', table: 'sources', columns: ['id', 'domain', 'resource', 'recorded_at'],
+    items: source => rows(source, 'id AS source_id, domain, resource, recorded_at', 'sources', 'rowid'),
+    read(value) {
+      const data = object(value);
+      return {source_id: id(data.source_id), domain: id(data.domain), resource: bounded(data.resource, 2048), recorded_at: timestamp(data.recorded_at)};
+    }},
+  {name: 'source_notes', table: 'source_notes', columns: ['source_id', 'revision', 'record_id', 'version'],
+    items: source => rows(source, 'source_id, revision, record_id, version', 'source_notes', 'rowid'),
+    read(value) {
+      const data = object(value);
+      return {...revisionOf(data), record_id: id(data.record_id), version: count(data.version, 1)};
+    }},
+  // `content_hash` has the keyed form, or none, if a note of that content was withdrawn: see `takeSnapshot`.
+  {name: 'source_revisions', table: 'source_revisions',
+    columns: ['source_id', 'revision', 'content_hash', 'erased', 'content_date', 'allowed_scope', 'state', 'recorded_at'],
+    items: source => rows(source, 'source_id, revision, content_hash, erased, content_date, allowed_scope, state, recorded_at', 'source_revisions', 'rowid'),
+    read(value) {
+      const data = object(value);
+      return {...revisionOf(data), content_hash: data.content_hash === null ? null : matches(data.content_hash, HASH),
+        erased: count(data.erased, 0, data.content_hash === null ? 1 : 0), content_date: data.content_date === null ? null : timestamp(data.content_date),
+        allowed_scope: label(data.allowed_scope), state: oneOf(data.state, SOURCE_STATES), recorded_at: timestamp(data.recorded_at)};
+    }},
+  {name: 'source_reasons', table: 'source_reasons', columns: ['source_id', 'revision', 'reason'],
+    items: source => rows(source, 'source_id, revision, reason', 'source_reasons', 'rowid'),
+    read(value) {
+      const data = object(value);
+      return {...revisionOf(data), reason: oneOf(data.reason, IMPORT_REASONS)};
+    }},
+  {name: 'source_seals', table: 'source_seals', columns: ['source_id', 'revision', 'seal', 'told'],
+    items: source => rows(source, 'source_id, revision, seal, told', 'source_seals', 'rowid'),
+    read(value) {
+      const data = object(value);
+      return {...revisionOf(data), seal: matches(data.seal, KEYED), told: toldOf(data.told)};
+    }},
 ];
 
 // What the rows of the sections above speak of, by its identifier: each has to be in the copy. A withdrawn note is, without
 // its text. `where` is for a column that speaks of one thing or another.
 type Link = {table: string; column: string; to: Array<keyof typeof HELD>; where?: string};
-const HELD = {note: 'records', claim: 'claims'};
+const heldIn = (table: string) => (column: string) => `SELECT 1 FROM ${table} WHERE namespace=?1 AND id=t.${column}`;
+const HELD = {note: heldIn('records'), claim: heldIn('claims'), source: heldIn('sources'),
+  revision: (column: string) => `SELECT 1 FROM source_revisions WHERE namespace=?1 AND source_id=t.${column} AND revision=t.revision`};
 const LINKS: Link[] = [
   {table: 'dependencies', column: 'dependent_id', to: ['note', 'claim']},
   {table: 'dependencies', column: 'condition_id', to: ['note', 'claim']},
+  {table: 'source_notes', column: 'record_id', to: ['note']},
+  {table: 'source_revisions', column: 'source_id', to: ['source']},
+  ...['source_notes', 'source_reasons', 'source_seals'].map((table): Link => ({table, column: 'source_id', to: ['revision']})),
 ];
 
 // Each table of the sections once, by the section that carries its rows.
@@ -291,26 +349,37 @@ function takeSnapshot(to: DatabaseSync, path: string, namespace: string, {hidden
   if (to.prepare(`SELECT 1 FROM src.records WHERE namespace=? AND (${claims.WITHDRAWN_ROW}) AND version<>1 AND text IS NOT NULL`).get(namespace)) {
     throw new CortexError('INVALID_BUNDLE');
   }
-  const list = (name: string, ids: Set<string>) => {
+  for (const [name, ids] of Object.entries({hidden, away, withheld})) {
     to.exec(`CREATE TEMP TABLE ${name} (id TEXT PRIMARY KEY) WITHOUT ROWID`);
     to.prepare(`INSERT INTO ${name} SELECT value FROM json_each(?)`).run(JSON.stringify([...ids]));
-    return `id IN (SELECT id FROM temp.${name})`;
-  };
-  // The one column of a table that may hold something that does not go, and what is copied of it.
-  const change: Record<string, {column: string; sql: string}> = {
-    records: {column: 'text', sql: `CASE WHEN ${list('hidden', hidden)} THEN NULL ELSE text END`},
-    supersessions: {column: 'reason', sql: 'NULL'},
+  }
+  const among = (name: string) => `id IN (SELECT id FROM temp.${name})`;
+  // A ledger may know of a withdrawal that the database does not: the hashes of what those notes came from take here the
+  // form that the withdrawal leaves.
+  to.exec('CREATE TEMP TABLE forms (hash TEXT PRIMARY KEY, form TEXT) WITHOUT ROWID');
+  const ring = readKeyring();
+  const form = to.prepare('INSERT INTO forms VALUES(?,?)');
+  for (const {hash} of to.prepare(`SELECT DISTINCT r.content_hash AS hash FROM temp.away a CROSS JOIN src.source_notes n ON n.namespace=? AND n.record_id=a.id
+    JOIN src.source_revisions r USING(namespace, source_id, revision) WHERE r.content_hash NOT LIKE 'h:%'`).all(namespace)) {
+    form.run(String(hash), withdrawnForm(ring, namespace, String(hash)));
+  }
+  const known = 'EXISTS (SELECT 1 FROM temp.forms WHERE hash=content_hash';
+  // The columns that may hold something that does not go, and what is copied of them.
+  const change: Record<string, Record<string, string>> = {
+    records: {text: `CASE WHEN ${among('hidden')} THEN NULL ELSE text END`},
+    supersessions: {reason: 'NULL'},
     // That there is an old text says how the note left, also when the text itself does not go.
-    superseded_texts: {column: 'text', sql: withHistory ? `CASE WHEN ${list('away', away)} THEN '' ELSE text END` : "''"},
-    claims: {column: 'statement', sql: `CASE WHEN ${list('withheld', withheld)} THEN '' ELSE statement END`},
+    superseded_texts: {text: withHistory ? `CASE WHEN ${among('away')} THEN '' ELSE text END` : "''"},
+    claims: {statement: `CASE WHEN ${among('withheld')} THEN '' ELSE statement END`},
+    source_revisions: {content_hash: `CASE WHEN ${known}) THEN (SELECT form FROM temp.forms WHERE hash=content_hash) ELSE content_hash END`,
+      erased: `CASE WHEN ${known} AND form IS NULL) THEN 1 ELSE erased END`},
   };
   for (const {table, columns, omitted} of TABLES) {
     const all = ['namespace', ...columns, ...Object.keys(omitted ?? {})];
-    const {column, sql} = change[table] ?? {column: '', sql: ''};
     to.exec(`CREATE TABLE ${table} AS SELECT ${all.join()} FROM src.${table} WHERE 0`);
     // By the place of each row in the file, a few at a time; `+` keeps the index of the namespace out of it.
     const end = to.prepare(`SELECT max(place) AS place FROM (SELECT rowid AS place FROM src.${table} WHERE rowid>? ORDER BY rowid LIMIT ${CHUNK})`);
-    const copy = to.prepare(`INSERT INTO ${table} SELECT ${all.map(name => name === column ? sql : name).join()} FROM src.${table}
+    const copy = to.prepare(`INSERT INTO ${table} SELECT ${all.map(name => change[table]?.[name] ?? name).join()} FROM src.${table}
       WHERE rowid>? AND rowid<=? AND +namespace=? ORDER BY rowid`);
     for (let from = 0, last; (last = end.get(from)!.place) !== null; from = Number(last)) {
       copy.run(from, last as number, namespace);
@@ -665,7 +734,7 @@ const MAX_NAMED = 20;
 function checkLinks(db: DatabaseSync, namespace: string) {
   const lost = LINKS.flatMap(({table, column, to, where}) => db.prepare(`SELECT DISTINCT ${column} AS id FROM ${table} t WHERE namespace=?1
     AND ${column} IS NOT NULL ${where === undefined ? '' : `AND ${where}`}
-    AND ${to.map(kind => `NOT EXISTS (SELECT 1 FROM ${HELD[kind]} WHERE namespace=?1 AND id=t.${column})`).join(' AND ')}`)
+    AND ${to.map(kind => `NOT EXISTS (${HELD[kind](column)})`).join(' AND ')}`)
     .all(namespace).map(row => `${table}: ${UUID.test(String(row.id)) ? row.id : 'an identifier that is not one of Cortex'}`));
   if (lost.length === 0) return;
   const said = [...new Set(lost)];
@@ -693,9 +762,10 @@ export function restoreSet({db, ledger, namespace, named, insert, answers, onSte
   const items = (section: string) => itemsOf(set, section, onStep);
   const now = new Date().toISOString();
   const holds = (sql: string, ...values: string[]) => db.prepare(`SELECT 1 WHERE EXISTS (${sql})`).get(...values) !== undefined;
-  const write = (section: string, table: string, values: (item: any) => Array<string | number | null>) => {
+  const write = (section: string, table: string, values: (item: any) => Array<string | number | null>,
+      from: Iterable<any> = items(section)) => {
     let add: ReturnType<DatabaseSync['prepare']> | undefined;
-    for (const item of items(section)) {
+    for (const item of from) {
       const row = values(item);
       add ??= db.prepare(`INSERT INTO ${table} VALUES(${row.map(() => '?').join()})`);
       try { add.run(...row); } catch (error) {
@@ -804,7 +874,37 @@ export function restoreSet({db, ledger, namespace, named, insert, answers, onSte
   }
   // After the replacements: writing one of those moves the conditions of the note, which here are already where they were left.
   write('dependencies', 'dependencies', row => [namespace, row.dependent_id, row.condition_id, row.condition_version, row.group_id, row.recorded_at]);
+  // Of a content whose note left withdrawn no plain hash is written, here or for another file that is the same: which they
+  // are is known once every revision has been read.
+  const looked = new Set<string>();
+  const look = (id: string, text: string | null) => {
+    if (text === null || looked.has(sha([id, text]))) return;
+    looked.add(sha([id, text]));
+    check.look(id, text);
+  };
+  write('sources', 'sources', row => {
+    look(row.source_id, row.domain);
+    look(row.source_id, row.resource);
+    return [namespace, row.source_id, row.domain, row.resource, row.recorded_at];
+  });
+  write('source_notes', 'source_notes', row => [namespace, row.source_id, row.revision, row.record_id, row.version]);
+  const revisions = [...items('source_revisions')];
+  const ofWithdrawn = db.prepare(`SELECT 1 FROM source_notes n JOIN ${work('away')} a ON a.id=n.record_id AND a.gone=1
+    WHERE n.namespace=? AND n.source_id=? AND n.revision=?`);
+  const withdrawn = new Set(revisions.filter(row => row.content_hash !== null && !KEYED.test(row.content_hash) &&
+    ofWithdrawn.get(namespace, row.source_id, row.revision)).map(row => row.content_hash));
+  const ring = readKeyring();
+  write('source_revisions', 'source_revisions', row => {
+    look(row.source_id, row.allowed_scope);
+    const hash = withdrawn.has(row.content_hash) ? withdrawnForm(ring, namespace, row.content_hash) : row.content_hash;
+    const erased = withdrawn.has(row.content_hash) && hash === null ? 1 : row.erased;
+    return [namespace, row.source_id, row.revision, hash, erased, row.content_date, row.allowed_scope, row.state, row.recorded_at];
+  }, revisions);
+  write('source_reasons', 'source_reasons', row => [namespace, row.source_id, row.revision, row.reason]);
+  write('source_seals', 'source_seals', row => [namespace, row.source_id, row.revision, row.seal, row.told]);
   checkLinks(db, namespace);
+  // Every source has a revision, from when it was written down.
+  if (holds('SELECT 1 FROM sources s WHERE NOT EXISTS (SELECT 1 FROM source_revisions WHERE namespace=s.namespace AND source_id=s.id)')) throw disagree();
   // Every part has been read: only now is there something to ask the person.
   check.finish();
   for (const table of Object.keys(WORK)) db.exec(`DROP TABLE ${work(table as keyof typeof WORK)}`);

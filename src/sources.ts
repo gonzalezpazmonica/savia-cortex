@@ -61,6 +61,10 @@ function keptForm(db: DatabaseSync, namespace: string, hash: string): string {
   return hash;
 }
 
+// The form that a withdrawal leaves of the hash of a content, or null without a key.
+export const withdrawnForm = (ring: Keyring, namespace: string, hash: string): string | null =>
+  ring.status === 'ok' ? keyedHash(ring.current, ring.keys.get(ring.current)!, sha([namespace, hash])) : null;
+
 // SC-014, in the transaction that erases notes: the hash of every revision one of them came from, and of every revision
 // of the space with that same content, takes the keyed form. Without a key it is taken out: a withdrawal is never held
 // back for want of one, and `entry` of src/ledger.ts has already said that no mark was left.
@@ -74,7 +78,7 @@ export function forgetWithdrawnSources(db: DatabaseSync, erased: Array<{namespac
   for (const namespace of new Set(erased.map(entry => entry.namespace))) {
     const ids = erased.filter(entry => entry.namespace === namespace).map(entry => entry.id);
     for (const {hash} of find.all(namespace, JSON.stringify(ids))) {
-      const form = ring.status === 'ok' ? keyedHash(ring.current, ring.keys.get(ring.current)!, sha([namespace, hash])) : null;
+      const form = withdrawnForm(ring, namespace, String(hash));
       update.run(form, form === null ? 1 : 0, namespace, String(hash));
     }
   }
@@ -148,8 +152,9 @@ function link(source: string, revision: number, targets: Target[], key: string):
 // --- What `cortex import` keeps of each file (SC-025 annex A1). ---
 
 // Why a file of a folder was not taken whole. Closed codes, so that no reason can hold content.
-export type ImportReason = 'held' | 'withdrawn' | 'secret' | 'repeated' | 'interrupted' | 'empty' | 'hidden' | 'link' |
-  'not_markdown' | 'too_large' | 'binary' | 'path_too_long' | 'unreadable' | 'gone';
+export const IMPORT_REASONS = ['held', 'withdrawn', 'secret', 'repeated', 'interrupted', 'empty', 'hidden', 'link',
+  'not_markdown', 'too_large', 'binary', 'path_too_long', 'unreadable', 'gone'] as const;
+export type ImportReason = typeof IMPORT_REASONS[number];
 // What the summary says of a file that was not taken whole, so that it is not cut again to say it: line and kind of
 // what looked like a secret, why something stayed out and which withdrawn notes were found in it. No content.
 export type ImportTold = {secrets: Array<{line: number; kind: string}>; flags: ImportReason[]; recognised: string[]};
@@ -172,10 +177,6 @@ const reasonOf = (db: DatabaseSync, namespace: string, id: string, revision: num
 
 // In the transaction of the notes: the revision of each file, why it is not whole and the notes it holds now.
 export function recordImport(db: DatabaseSync, namespace: string, domain: string, entries: ImportEntry[]): void {
-  db.exec(`CREATE TABLE IF NOT EXISTS source_reasons (namespace TEXT NOT NULL, source_id TEXT NOT NULL,
-    revision INTEGER NOT NULL, reason TEXT NOT NULL, PRIMARY KEY(namespace, source_id, revision)) STRICT`);
-  db.exec(`CREATE TABLE IF NOT EXISTS source_seals (namespace TEXT NOT NULL, source_id TEXT NOT NULL,
-    revision INTEGER NOT NULL, seal TEXT NOT NULL, told TEXT NOT NULL, PRIMARY KEY(namespace, source_id, revision)) STRICT`);
   let ring: Keyring | undefined;
   const held = db.prepare('SELECT version FROM records WHERE namespace=? AND id=? AND version=1');
   for (const {resource, hash, state, reason, notes, content, told, unread} of entries) {

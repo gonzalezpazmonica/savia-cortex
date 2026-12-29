@@ -121,6 +121,15 @@ export const TABLES = [
         PRIMARY KEY(namespace, source_id, revision, record_id)
       ) STRICT;
       CREATE INDEX IF NOT EXISTS source_notes_record ON source_notes(namespace, record_id);
+      -- SC-025 annex A1: why \`cortex import\` did not take a file whole, and the keyed hash that knows it again.
+      CREATE TABLE IF NOT EXISTS source_reasons (
+        namespace TEXT NOT NULL, source_id TEXT NOT NULL, revision INTEGER NOT NULL, reason TEXT NOT NULL,
+        PRIMARY KEY(namespace, source_id, revision)
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS source_seals (
+        namespace TEXT NOT NULL, source_id TEXT NOT NULL, revision INTEGER NOT NULL, seal TEXT NOT NULL, told TEXT NOT NULL,
+        PRIMARY KEY(namespace, source_id, revision)
+      ) STRICT;
   `,
 ];
 

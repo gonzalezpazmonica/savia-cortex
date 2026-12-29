@@ -127,7 +127,7 @@ function linked(database: string, ids: Ids) {
   const db = new DatabaseSync(database);
   try {
     recordImport(db, scope.namespace, 'import:notas', [{resource: 'a.md', hash: sha('contenido inventado'), state: 'partial', reason: 'secret',
-      notes: [ids.kept], content: 'contenido inventado', told: {secrets: [{line: 1, kind: 'token'}], flags: ['secret'], recognised: []}}]);
+      notes: [ids.kept], content: 'contenido inventado', told: {secrets: [{line: 1, kind: 'contraseña en una dirección'}], flags: ['secret'], recognised: []}}]);
   } finally { db.close(); }
   depends(database, scope, 'add', {dependent_id: ids.derived, condition_id: ids.new, group: 'by-hand'});
   depends(database, scope, 'add', {dependent_id: ids.withheld, condition_id: ids.claim});

@@ -469,7 +469,12 @@ function retired({db, namespace, hiddenByLedger}: ReadContext, data: Dict) {
       .map(row => ({record_id: String(row.record_id), request_key: String(row.request_key)}));
     const not_current = Number(db.prepare(`SELECT count(*) AS n FROM records WHERE namespace=? AND NOT ${kept.sql}`)
       .get(namespace, ...kept.bind)!.n);
-    return {records, retirements, not_current};
+    // Those notes that are kept and are not in force, with their text: no list gives them, and the import holds them.
+    const current = currentNotes(db, namespace, hiddenByLedger());
+    const lapsed = db.prepare(`SELECT id, source_ref, text FROM records WHERE namespace=? AND substr(source_ref,1,length(?))=?
+      AND ${kept.sql} AND NOT ${current.sql} ORDER BY rowid`).all(namespace, source, source, ...kept.bind, ...current.bind)
+      .map(row => ({id: String(row.id), source_ref: String(row.source_ref), text: String(row.text)}));
+    return {records, retirements, not_current, lapsed};
   } finally {
     db.exec('COMMIT');
   }

@@ -605,10 +605,10 @@ function current(store: Store, scope: Scope, prefix: string) {
 // withdrew (and not an import, known by the exact key of its receipt) and which an import replaced only to take the old
 // header out. Read through the public reads of the store, which leave out what it hides.
 function imported(store: Store, scope: Scope, prefix: string, domain: string, files: Record<string, string>) {
-  const live = current(store, scope, prefix);
   // The retirements of every name: a text migrated under one name is asked about under another.
-  const {records, retirements, not_current: notCurrent} =
+  const {records, retirements, not_current: notCurrent, lapsed} =
     store.reader(scope).retired({source_prefix: prefix, key_prefix: 'import'});
+  const live = [...current(store, scope, prefix), ...lapsed];
   const own = retirements.map(row => ({id: row.record_id, prefix: importKey(row.request_key, row.record_id)}));
   const byImport = new Set(own.filter(row => row.prefix).map(row => row.id));
   const migrated = new Set(own.filter(row => row.prefix === HEADER_KEY).map(row => row.id));
