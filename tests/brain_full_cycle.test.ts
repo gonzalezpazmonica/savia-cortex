@@ -2,14 +2,15 @@
 // docs/contracts/backup-set-v5.md.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { copyFileSync, existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { SECTIONS } from '../src/bundle_set.ts';
 import { depends } from '../src/dependencies_cli.ts';
+import { recordImport, runSources } from '../src/sources.ts';
 import { observeFields, type Store, type StoreOptions } from '../src/store.ts';
-import { observation, refused, revocation, saved, scope, type Workspace, workspace } from './support/sc014.ts';
+import { cli, observation, refused, revocation, saved, scope, type Workspace, workspace } from './support/sc014.ts';
 
 const sha = (bytes: string | Buffer) => createHash('sha256').update(bytes).digest('hex');
 const partFile = (index: number) => `part-${String(index).padStart(5, '0')}.json`;
@@ -110,4 +111,142 @@ test('C2: notes and claims come back in the order in which they were saved', t =
   const set = join(w.dir, 'set');
   exported(store, set);
   assert.deepEqual(seen(w.open(restored(w, set))), [notes, claims]);
+});
+
+// The bytes of a database and of what is beside it.
+const inBytes = (path: string, text: string) => readdirSync(dirname(path)).filter(name => name.startsWith(basename(path)))
+  .filter(name => readFileSync(join(dirname(path), name)).includes(text));
+const SOURCES = ['sources', 'source_revisions', 'source_notes', 'source_reasons', 'source_seals'];
+
+test('C2: sources come back with every revision, the notes of each, and why one was not taken whole', t => {
+  const w = workspace(t);
+  const store = w.open();
+  const [first, second] = ['first', 'second'].map(key => saved(store, key, `texto inventado ${key}`));
+  const register = (key: string, content: string, resource = 'acta-1') => runSources(store, scope, 'register', {domain: 'actas', resource,
+    state: 'received', content_sha256: sha(content), content_date: '2026-01-02T03:04:05Z', allowed_scope: 'equipo', idempotency_key: key}) as {source_id: string; revision: number};
+  const {source_id} = register('s1', 'primer contenido');
+  const link = (key: string, revision: number, record_id: string) => runSources(store, scope, 'link',
+    {source_id, revision, notes: [{record_id, expected_version: 1}], idempotency_key: key});
+  link('l1', 1, first);
+  register('s2', 'segundo contenido');
+  link('l2', 2, second);
+  runSources(store, scope, 'register', {domain: 'actas', resource: 'acta-2', state: 'no_access', idempotency_key: 's3'});
+  const content = 'contenido con algo que quedó fuera';
+  const db = new DatabaseSync(w.db);
+  recordImport(db, scope.namespace, 'import:notas', [{resource: 'a.md', hash: sha(content), state: 'partial', reason: 'secret', notes: [second],
+    content, told: {secrets: [{line: 3, kind: 'token'}], flags: ['secret'], recognised: []}}]);
+  db.close();
+  const seen = (from: Store) => {
+    const list = runSources(from, scope, 'list', {}) as {sources: Array<{source_id: string}>};
+    return [list, ...list.sources.map(({source_id}) => runSources(from, scope, 'show', {source_id}))];
+  };
+  const before = seen(store);
+  const set = join(w.dir, 'set');
+  exported(store, set);
+  const path = restored(w, set);
+  for (const table of SOURCES) assert.deepEqual([table, rows(path, table)], [table, rows(w.db, table)]);
+  assert.deepEqual(seen(w.open(path)), before);
+});
+
+test('C2: a revision or a note that the sources speak of and the copy does not have is named', t => {
+  const w = workspace(t);
+  const store = w.open();
+  const note = saved(store, 'n', 'texto inventado');
+  const {source_id} = runSources(store, scope, 'register', {domain: 'actas', resource: 'acta-1', state: 'no_access', idempotency_key: 's'}) as {source_id: string};
+  runSources(store, scope, 'link', {source_id, revision: 1, notes: [{record_id: note, expected_version: 1}], idempotency_key: 'l'});
+  store.close();
+  const lost = '00000000-0000-4000-8000-000000000002';
+  for (const [sql, named] of [[`UPDATE source_notes SET record_id='${lost}'`, `source_notes: ${lost}`],
+    [`UPDATE source_notes SET record_id='${note}', revision=7`, `source_notes: ${source_id}`],
+    [`UPDATE source_notes SET revision=1; UPDATE sources SET id='${lost}'`, `source_revisions: ${source_id}`]]) {
+    damage(w.db, sql);
+    const set = join(w.dir, `set-${named.slice(-3)}-${targets}`);
+    exported(w.open(), set);
+    const error = refused(() => restored(w, set), 'INVALID_BUNDLE', /^SET_LINKS_MISSING: /);
+    assert.ok(error.detail!.includes(named), error.detail);
+  }
+});
+
+test('C6: the hash of a source does not come back in plain from a copy older than the withdrawal of its note, and its content is still known', t => {
+  const w = workspace(t);
+  const store = w.open();
+  const text = 'la frase inventada del faro violeta';
+  const note = saved(store, 'n', text);
+  const register = (from: Store, key: string, resource: string) => runSources(from, scope, 'register',
+    {domain: 'actas', resource, state: 'received', content_sha256: sha(text), idempotency_key: key}) as {source_id: string; revision: number; new_revision: boolean};
+  const {source_id} = register(store, 's1', 'acta-1');
+  register(store, 's2', 'acta-2');
+  runSources(store, scope, 'link', {source_id, revision: 1, notes: [{record_id: note, expected_version: 1}], idempotency_key: 'l'});
+  const set = join(w.dir, 'set');
+  const {watermark} = exported(store, set);
+  // The copy was made before, and holds it.
+  assert.ok(readdirSync(set).some(name => readFileSync(join(set, name)).includes(sha(text))));
+  // A database beside a ledger that already knows of the withdrawal gives none of it to a new copy either.
+  const behind = join(w.dir, 'behind.sqlite');
+  copyFileSync(w.db, behind);
+  store.execute(scope, 'revoke', revocation('r', note));
+  copyFileSync(w.db + '.withdrawn', behind + '.withdrawn');
+  const late = join(w.dir, 'late');
+  exported(w.open(behind), late);
+  for (const directory of [set, late]) {
+    if (directory === late) assert.deepEqual(readdirSync(late).filter(name => readFileSync(join(late, name)).includes(sha(text))), []);
+    const path = restored(w, directory, watermark);
+    assert.deepEqual([inBytes(path, sha(text)), inBytes(path, text)], [[], []]);
+    const back = w.open(path);
+    for (const resource of ['acta-1', 'acta-2']) {
+      const shown = runSources(back, scope, 'show', {domain: 'actas', resource}) as {current_revision: {content_sha256: string | null}; notes: object[]};
+      assert.deepEqual([shown.current_revision.content_sha256, shown.notes], [null, []]);
+      assert.equal(register(back, `again-${resource}`, resource).new_revision, false);
+    }
+  }
+});
+
+test('C6: a source whose name is a withdrawn text stops the restore until the person says so', t => {
+  const w = workspace(t);
+  const store = w.open();
+  const text = 'la frase inventada del faro violeta';
+  const note = saved(store, 'n', text);
+  const {source_id} = runSources(store, scope, 'register', {domain: 'actas', resource: text, state: 'no_access', idempotency_key: 's'}) as {source_id: string};
+  const set = join(w.dir, 'set');
+  const {watermark} = exported(store, set);
+  store.execute(scope, 'revoke', revocation('r', note));
+  assert.throws(() => restored(w, set, watermark), (error: any) => error.code === 'WITHDRAWN_BEFORE' && error.recordIds.includes(source_id));
+  restored(w, set, watermark, {keep: [source_id]});
+});
+
+// C3
+
+test('C3: importing a folder again knows a note whose condition is not met: it is not saved twice, and an edit replaces it', t => {
+  const w = workspace(t);
+  const folder = join(w.dir, 'notas');
+  mkdirSync(folder);
+  const load = () => {
+    const run = (...flags: string[]) => {
+      const done = cli(w, ['import', folder, w.scope, w.db, ...flags], '');
+      assert.equal(done.status, 0, done.stderr);
+      return done.stdout;
+    };
+    const plan = run();
+    const yes = /--confirm ([0-9a-f]{16})/.exec(plan)?.[1];
+    if (yes) run('--confirm', yes);
+    return yes !== undefined;
+  };
+  writeFileSync(join(folder, 'a.md'), 'Texto inventado que descansa en otro.\n');
+  assert.equal(load(), true);
+  const store = w.open();
+  const notes = () => store.reader(scope).batch({schema_version: 1, steps: [{op: 'list', limit: 9}]}).steps[0] as unknown as {records: Array<{record_id: string}>};
+  const [{record_id}] = notes().records;
+  const base = saved(store, 'base', 'texto inventado base');
+  depends(w.db, scope, 'add', {dependent_id: record_id, condition_id: base});
+  store.execute(scope, 'revoke', revocation('r', base));
+  assert.deepEqual(notes().records, []);
+  assert.equal(load(), false, 'nothing changed in the folder');
+  // Also when the file has to be read again.
+  writeFileSync(join(folder, 'a.md'), 'Texto  inventado que descansa en otro.\n');
+  load();
+  assert.deepEqual(notes().records, []);
+  writeFileSync(join(folder, 'a.md'), 'Texto inventado que descansa en otro, corregido.\n');
+  assert.equal(load(), true);
+  assert.deepEqual(store.history(scope.namespace, record_id).length, 2);
+  assert.deepEqual(notes().records, [], 'the correction inherits the condition');
 });

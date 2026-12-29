@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { SECTIONS } from '../src/bundle_set.ts';
 import { depends } from '../src/dependencies_cli.ts';
 import { ProposalStore } from '../src/proposal_store.ts';
+import { recordImport } from '../src/sources.ts';
 import { observeFields, type Store, type StoreOptions, WithdrawnBefore } from '../src/store.ts';
 import { cli, lines, observation, proposal, refused, revocation, saved, scope, type Workspace, workspace } from './support/sc014.ts';
 
@@ -121,8 +122,13 @@ function scene(store: Store, w: Workspace): Ids {
   return ids;
 }
 
-// Conditions of a note and of a claim, one met and one that is not.
+// Conditions of a note and of a claim, one met and one that is not, and a file that was not taken whole.
 function linked(database: string, ids: Ids) {
+  const db = new DatabaseSync(database);
+  try {
+    recordImport(db, scope.namespace, 'import:notas', [{resource: 'a.md', hash: sha('contenido inventado'), state: 'partial', reason: 'secret',
+      notes: [ids.kept], content: 'contenido inventado', told: {secrets: [{line: 1, kind: 'token'}], flags: ['secret'], recognised: []}}]);
+  } finally { db.close(); }
   depends(database, scope, 'add', {dependent_id: ids.derived, condition_id: ids.new, group: 'by-hand'});
   depends(database, scope, 'add', {dependent_id: ids.withheld, condition_id: ids.claim});
 }
