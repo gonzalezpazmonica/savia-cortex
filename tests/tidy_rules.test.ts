@@ -416,8 +416,11 @@ test('C2: in notes of 300 words, two words far apart are found and three are not
   f.add(changed(three, [0, 150, 299]));
   // One taken out near the start and one added near the end.
   const shifted = [f.add(moved.join(' ')), f.add([...moved.slice(0, 5), ...moved.slice(6, 290), 'nueva', ...moved.slice(290)].join(' '))];
+  // Two taken out, far apart: every word after the first sits one or two places away from where it was.
+  const fewer = words('d');
+  const short = [f.add(fewer.join(' ')), f.add(fewer.filter((_, i) => i !== 3 && i !== 296).join(' '))];
   f.look();
-  assert.deepEqual(f.cards('similar'), [shifted, ids]);
+  assert.deepEqual(f.cards('similar'), [shifted, ids, short]);
 });
 
 // ── What the tests above let through ───────────────────────────────────────
@@ -573,4 +576,15 @@ test('C3: a later limit written with dots or with a time is not overlooked', () 
     'Caduca el 1/1/2026; el nuevo es válido hasta el 2027/06/30.']) {
     assert.equal(limitPassed(text, NOW), false, text);
   }
+});
+
+test('C6: a card of a model about a copy stays, since the rules would not make it again', t => {
+  const f = rules(t);
+  f.add(TUDELA);
+  const copy = f.add(TUDELA);
+  const other = f.add('Las entregas a Tudela son ahora los jueves por la mañana.');
+  f.open((tidy, main) => tidy.propose(main, scope, {model: 'invented-1'},
+    [{kind: 'contradiction', reason: 'conflict', notes: [{record_id: copy, version: 1}, {record_id: other, version: 1}]}]));
+  f.look();
+  assert.deepEqual(f.cards('contradiction'), [[copy, other]]);
 });
