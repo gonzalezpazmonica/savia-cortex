@@ -10,10 +10,14 @@ Una carpeta `copia-<fecha en UTC>` con:
 
 | Fichero | Qué es |
 |---|---|
-| `bundle.json` | los recuerdos con su historia, tal como los da `export` con `{"history": true}` |
+| `partes/` | todo lo de la memoria, en ficheros numerados y un índice, tal como los da [`export-set`](backup-sets.md) con `{"history": true}` |
 | `retiradas.jsonl` | el registro de retiradas (`<base>.withdrawn`) |
 | `marca.txt` | la marca de agua de esas retiradas |
-| `resumen.json` | principal, namespace, recuento y huellas de los tres ficheros |
+| `resumen.json` | principal, namespace, recuento y huellas de cada fichero |
+
+Van los recuerdos con su historia, lo apartado, las uniones con sus frases, los criterios, las conclusiones y sus apoyos, las condiciones, las fuentes, la agenda y los expedientes. Al probar la copia se compara todo, no solo los recuerdos. **No hay límite de recuerdos.** Para probarla hace falta sitio en la carpeta temporal: unas tres veces lo que ocupa la base.
+
+Las copias de antes tienen un solo fichero, `bundle.json`. Siguen contando como buenas, se recuperan con la misma orden y se van cuando rotan.
 
 Se conservan las 7 últimas. Una copia con fecha futura (hecha con el reloj adelantado) no cuenta entre ellas ni se borra sola: `copiar` la nombra en un `AVISO` y la nueva se conserva. Una copia tiene nombre `copia-…` solo cuando ha cuadrado en recuento y huellas; un disco lleno o un corte dejan las anteriores como estaban. Si a la base le faltan recuerdos que la última copia sí tiene, no se copia ni se borra nada.
 
@@ -30,11 +34,15 @@ salida=$(node --experimental-strip-types scripts/copia_diaria.ts copiar <scope.j
 
 Si tienes copias de esta carpeta en otro sitio, bórralas también.
 
-**Corregir guarda el texto anterior, también en las copias.** Al recuperar vuelve como historia: solo sale si la pides, nunca en una búsqueda. Si la historia no cabe en el límite de abajo, la copia se hace sin ella y un `AVISO` dice cuántos textos faltan. Para que un texto anterior deje de estar, retira la nota y limpia las copias como arriba. Una nota corregida después de la copia no recupera ninguno de los dos textos si sobrevive el registro: el de antes ya no está vigente y el nuevo no llegó a la copia.
+**Corregir guarda el texto anterior, también en las copias.** Al recuperar vuelve como historia: solo sale si la pides, nunca en una búsqueda. Para que un texto anterior deje de estar, retira la nota y limpia las copias como arriba. Una nota corregida después de la copia no recupera ninguno de los dos textos si sobrevive el registro: el de antes ya no está vigente y el nuevo no llegó a la copia.
 
-**No entran** las propuestas sin aprobar, las conclusiones ligadas a fuentes (`claim_*`) ni los recuerdos de otros namespaces (de estos se avisa).
+**Una unión deshecha después de la copia** vuelve deshecha si sobrevive el registro: sus notas vuelven a estar en uso y la unión no.
 
-**Límite:** `export` admite 4096 recuerdos y 8 MiB, contando los retirados. Cortex avisa al acercarse; pasado el límite la copia falla y lo dice.
+**No entran:**
+
+- **El fichero de episodios.** Es una base aparte, que tú nombras en cada orden. Cópialo a mano con Cortex parado.
+- Las propuestas sin aprobar y la bandeja de limpieza. La búsqueda de limpieza se puede repetir.
+- Los recuerdos de otros namespaces. De estos se avisa.
 
 ## A mano
 

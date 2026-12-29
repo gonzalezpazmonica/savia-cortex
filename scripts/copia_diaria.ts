@@ -5,8 +5,9 @@
 //   copia_diaria.ts recuperar <scope.json> <new-database> --destino DIR [--keep RECORD_ID]...
 //   copia_diaria.ts confirmar-clave
 //
-// A copy is the export bundle, the withdrawal ledger and the watermark. It is written aside, recovered into
-// an empty database as `recuperar` does it, compared, and only then given its name. It uses no network and
+// A copy is a copy in parts of all that the memory has (`export-set`, with the history), the withdrawal ledger and the
+// watermark. It is written aside, recovered into an empty database as `recuperar` does it, compared section by section, and
+// only then given its name. Those made before the parts hold one file of `export`, and are still read. It uses no network and
 // never creates DIR: an unmounted disk must fail, not fill the folder under its mount point.
 import { createHash } from 'node:crypto';
 import { closeSync, copyFileSync, existsSync, fsyncSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync,
@@ -14,6 +15,8 @@ import { closeSync, copyFileSync, existsSync, fsyncSync, mkdirSync, mkdtempSync,
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { readBundle, validateNote } from '../src/bundle.ts';
+import { readManifest, readPart, SECTIONS } from '../src/bundle_set.ts';
 import { WithdrawnBefore } from '../src/errors.ts';
 import { isExpired, loadIdentity } from '../src/identity.ts';
 import { readKeyring, stateDir } from '../src/marks.ts';
@@ -24,7 +27,9 @@ const MAX_AGE_HOURS = 26;
 const COPY = /^copia-(\d{4})(\d\d)(\d\d)T(\d\d)(\d\d)(\d\d)(\d{3})Z$/;
 const PARTIAL = '.parcial-';
 const LOCK = '.candado';
-const SEALED = ['bundle.json', 'retiradas.jsonl', 'marca.txt'];
+const PARTS = 'partes';
+const BUNDLE = 'bundle.json';
+const BESIDE = ['retiradas.jsonl', 'marca.txt'];
 const TRIAL = /^cortex-prueba-(\d+)-/;
 const KEY = 'withdrawal.key';
 const CONFIRMED = 'withdrawal.key.guardada';
@@ -34,9 +39,10 @@ const USAGE = 'Uso: copia_diaria.ts copiar <scope.json> <base> --destino DIR\n' 
   '     copia_diaria.ts confirmar-clave\n';
 
 type Scope = {principal: string; namespace: string};
-type Bundle = {namespace: string; records: {id: string; version: number}[]; record_hashes: string[]; watermark: string;
-  // Copies of before the history lack these (SC-008 annex A5).
-  history?: {record_id: string; text: string}[]; history_left_out?: number; departures?: {record_id: string; how: string}[]};
+// What a copy or a memory holds, by what is compared: each note by its fingerprint, each old text, and every item of the other
+// sections, which a copy of before the parts does not have.
+type Contents = {notes: Map<string, {version: number; hash: string; text: string | null}>; history: Map<string, string>;
+  withdrawn: Set<string>; rest?: Map<string, string[]>};
 
 const sha = (path: string) => createHash('sha256').update(readFileSync(path)).digest('hex');
 const copiesIn = (destination: string) => readdirSync(destination).filter(name => COPY.test(name)).sort();
@@ -45,10 +51,15 @@ const hoursSince = (name: string) => (Date.now() - timeOf(name)) / 3_600_000;
 const localTime = (name: string) => new Date(timeOf(name)).toLocaleString('es-ES', {dateStyle: 'long', timeStyle: 'short'});
 const warn = (text: string) => process.stderr.write(`AVISO: ${text}\n`);
 
+const files = (copy: string) => existsSync(join(copy, BUNDLE)) ? [BUNDLE, ...BESIDE] :
+  [...readdirSync(join(copy, PARTS)).sort().map(name => join(PARTS, name)), ...BESIDE];
+const fingerprints = (copy: string) => Object.fromEntries(files(copy).map(file => [file, sha(join(copy, file))]));
+
 function intact(path: string): boolean {
   try {
     const {sha256} = JSON.parse(readFileSync(join(path, 'resumen.json'), 'utf8'));
-    return SEALED.every(file => sha(join(path, file)) === sha256[file]);
+    const now = fingerprints(path);
+    return Object.keys(sha256).length === Object.keys(now).length && Object.entries(now).every(([file, hash]) => sha256[file] === hash);
   } catch {
     return false;
   }
@@ -93,65 +104,115 @@ function lock(destination: string): () => void {
   };
 }
 
-// The export with the texts that a correction replaced. When they are what does not fit, the notes are still copied.
-function exportAll(store: Store, scope: Scope): {bundle: Bundle; fits: boolean} {
-  try {
-    return {bundle: store.execute(scope, 'export', {history: true}) as Bundle, fits: true};
-  } catch (error) {
-    if ((error as CortexError).code !== 'LIMIT_EXCEEDED') throw error;
-    return {bundle: store.execute(scope, 'export', {}) as Bundle, fits: false};
+const hashOf = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+const note = (row: ReturnType<typeof validateNote>) => [row.id, {version: row.version, hash: hashOf(validateNote(row)), text: row.text}] as const;
+
+// Every part is checked against the manifest as it is read, one in memory at a time.
+function* itemsOf(directory: string, only?: string): Generator<{section: string; item: any}> {
+  const manifest = readManifest(directory);
+  let before: {section: string; last?: string[]} | undefined;
+  for (const entry of manifest.parts) {
+    if (only !== undefined && entry.section !== only) continue;
+    const {items, last} = readPart(directory, manifest, entry, before?.section === entry.section ? before.last : undefined);
+    before = {section: entry.section, last};
+    for (const item of items) yield {section: entry.section, item};
   }
 }
 
+function contentsOf(directory: string): Contents {
+  const rest = new Map(SECTIONS.map(({name}): [string, string[]] => [name, []]));
+  const found = {notes: new Map(), history: new Map(), withdrawn: new Set<string>(), rest};
+  for (const {section, item} of itemsOf(directory)) {
+    if (section === 'notes') found.notes.set(...note(item));
+    else if (section === 'history') found.history.set(item.record_id, item.text);
+    else rest.get(section)!.push(hashOf(item));
+    if (section === 'departures' && item.how === 'withdrawn') found.withdrawn.add(item.record_id);
+  }
+  return found;
+}
+
+function bundleIn(copy: string, scope: Scope): {bundle: object; contents: Contents} {
+  const bundle = JSON.parse(readFileSync(join(copy, BUNDLE), 'utf8'));
+  const {records, old, departures} = readBundle(scope.namespace, bundle);
+  return {bundle, contents: {notes: new Map(records.map(note)), history: new Map(old.map(({record_id, text}) => [record_id, text])),
+    withdrawn: new Set(departures.filter(way => way.how === 'withdrawn').map(way => way.record_id))}};
+}
+
+const idsIn = (copy: string): string[] => existsSync(join(copy, BUNDLE)) ?
+  JSON.parse(readFileSync(join(copy, BUNDLE), 'utf8')).records.map((record: {id: string}) => record.id) :
+  [...itemsOf(join(copy, PARTS), 'notes')].map(({item}) => item.id);
+
+type Recovered = {copied: Contents; restored: Contents; unchecked: string[]; known: boolean};
+
 // The one way back, for the person (`recuperar`) and for the check of every copy: the ledger of the copy next
-// to the empty database, its watermark, and the `restore` of Cortex with its check of withdrawn text.
-function recover(copy: string, scope: Scope, database: string, keep: string[]): {copied: Bundle; restored: Bundle} {
+// to the empty database, its watermark, and the restore of Cortex with its check of withdrawn text. What came back is
+// written once more as a copy in `work`, a folder of the caller that goes away, and read from there.
+function recover(copy: string, scope: Scope, database: string, keep: string[], work: string): Recovered {
   const ledger = database + '.withdrawn';
   const lines = (file: string) => existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter(Boolean) : [];
   // A ledger that is already there may know of later withdrawals: both count. That of the copy goes first,
   // because its watermark is taken over its first lines.
-  const merged = [...new Set([...lines(join(copy, 'retiradas.jsonl')), ...lines(ledger)])];
+  const own = new Set(lines(join(copy, 'retiradas.jsonl')));
+  const merged = [...new Set([...own, ...lines(ledger)])];
   writeFileSync(ledger + '.nuevo', merged.map(line => line + '\n').join(''), {mode: 0o600, flush: true});
   renameSync(ledger + '.nuevo', ledger);
-  const copied = JSON.parse(readFileSync(join(copy, 'bundle.json'), 'utf8')) as Bundle;
   process.env.CORTEX_WITHDRAWAL_WATERMARK = readFileSync(join(copy, 'marca.txt'), 'utf8').trim();
+  const old = existsSync(join(copy, BUNDLE)) ? bundleIn(copy, scope) : undefined;
   const store = new Store(database, false, undefined, undefined, {exclusive: true, keep});
   try {
-    store.execute(scope, 'restore', copied);
-    return {copied, restored: exportAll(store, scope).bundle};
+    if (old) store.execute(scope, 'restore', old.bundle);
+    else store.execute(scope, 'restore-set', {directory: join(copy, PARTS)});
+    const unchecked = store.warnings.flatMap(warning => warning.warning === 'UNION_NOT_CHECKED' ? warning.record_ids : []);
+    const again = join(work, 'vuelta');
+    store.execute(scope, 'export-set', {directory: again, history: true});
+    return {copied: old?.contents ?? contentsOf(join(copy, PARTS)), restored: contentsOf(again), unchecked, known: merged.length === own.size};
   } finally {
     store.close();
   }
 }
 
-// How many notes left after the copy, by how; `later` lets them through. Anything else that came back otherwise is a fault.
-function compare(expected: Bundle, restored: Bundle, later = false): {withdrawn: number; corrected: number} {
-  const left = new Set(expected.records.filter((_, i) => leftLater(expected, restored, i)).map(record => record.id));
-  const withdrawn = new Set((restored.departures ?? []).filter(way => way.how === 'withdrawn').map(way => way.record_id));
-  const different = expected.record_hashes.filter((hash, i) => restored.record_hashes[i] !== hash &&
-    !(later && left.has(expected.records[i].id))).length;
-  if (restored.records.length !== expected.records.length || different > 0) {
-    throw new Error(`la copia restaurada no cuadra: recuento ${restored.records.length} de ${expected.records.length}, ` +
-      `${different} huellas distintas`);
+const wrong = (what: string) => new Error(`la copia restaurada no cuadra: ${what}`);
+type Later = {withdrawn: number; corrected: number; returned: number; tied: number};
+
+// How many notes left after the copy, or came back to use, by how; with a ledger that knows more than the copy (`known` is
+// false) they are let through, and what was tied to them is counted. Anything else that came back otherwise is a fault.
+function compare({copied, restored, unchecked, known}: Recovered): Later {
+  const later: Later = {withdrawn: 0, corrected: 0, returned: 0, tied: 0};
+  let different = 0;
+  const back = new Set<string>();
+  for (const [id, {version, hash, text}] of copied.notes) {
+    const now = restored.notes.get(id);
+    if (now?.hash === hash) continue;
+    if (!known && version === 1 && now?.version === 2) later[restored.withdrawn.has(id) ? 'withdrawn' : 'corrected']++;
+    // Of a union that was undone since: in use again, with the text that the copy had as history.
+    else if (!known && version === 2 && text === null && now?.version === 1 && now.text === copied.history.get(id)) back.add(id);
+    else different++;
   }
-  // An old text can only be missing because its note was withdrawn after the copy.
-  const texts = new Map((restored.history ?? []).map(old => [old.record_id, old.text]));
-  const missing = (expected.history ?? []).filter(old => texts.get(old.record_id) !== old.text &&
-    !(later && withdrawn.has(old.record_id))).length;
-  if (missing > 0) {
-    throw new Error(`la copia restaurada no cuadra: ${missing === 1 ? 'falta 1 texto' : `faltan ${missing} textos`} de la historia`);
+  later.returned = back.size;
+  if (restored.notes.size !== copied.notes.size || different > 0) {
+    throw wrong(`recuento ${restored.notes.size} de ${copied.notes.size}, ${different} huellas distintas`);
   }
-  const gone = [...left].filter(id => withdrawn.has(id)).length;
-  return {withdrawn: gone, corrected: left.size - gone};
+  // An old text can only be missing because its note was withdrawn after the copy, or is in use again.
+  const missing = [...copied.history].filter(([id, text]) => restored.history.get(id) !== text &&
+    !(!known && (restored.withdrawn.has(id) || back.has(id)))).length;
+  if (missing > 0) throw wrong(`${missing === 1 ? 'falta 1 texto' : `faltan ${missing} textos`} de la historia`);
+  for (const [section, items] of copied.rest ?? []) {
+    const now = new Set(restored.rest!.get(section));
+    const lost = items.filter(item => !now.has(item)).length;
+    // A union that nobody looked at comes back set aside, and its sentences do not.
+    const allowed = section === 'unions' ? unchecked.length : 0;
+    const added = section === 'set_aside' ? unchecked.length : 0;
+    if (!known) later.tied += lost;
+    else if (lost > allowed || restored.rest!.get(section)!.length > items.length + added) {
+      throw wrong(`${lost} de ${items.length} entradas de «${section}» no vuelven como estaban`);
+    }
+  }
+  return later;
 }
 
-const leftLater = (expected: Bundle, restored: Bundle, i: number) => expected.records[i].version === 1 &&
-  restored.records[i]?.id === expected.records[i].id && restored.records[i].version === 2;
-
-// Recovers the files as they are on disk with the key of this installation, all in a temporary folder of its
-// own: the key never goes to the destination. Returns the notes the person will have to keep by name.
-function verify(copy: string, scope: Scope, exported: Bundle): string[] {
-  // Left by a check that was killed.
+// Runs something in a temporary folder of its own, which may hold texts and the key, and goes away whatever happens.
+function aside<T>(run: (work: string) => T): T {
+  // Left by one that was killed.
   for (const name of readdirSync(tmpdir())) {
     const pid = name.match(TRIAL)?.[1];
     if (!pid || alive(Number(pid))) continue;
@@ -160,6 +221,16 @@ function verify(copy: string, scope: Scope, exported: Bundle): string[] {
     if (statSync(left, {throwIfNoEntry: false})?.uid === process.getuid?.()) rmSync(left, {recursive: true, force: true});
   }
   const work = mkdtempSync(join(tmpdir(), `cortex-prueba-${process.pid}-`));
+  try {
+    return run(work);
+  } finally {
+    rmSync(work, {recursive: true, force: true});
+  }
+}
+
+// Recovers the files as they are on disk with the key of this installation, all in a temporary folder: the key never goes to
+// the destination. Returns the notes the person will have to keep by name, and the unions that will come back set aside.
+const verify = (copy: string, scope: Scope): {keep: string[]; unchecked: string[]} => aside(work => {
   const before = {...process.env};
   try {
     const state = join(work, 'estado');
@@ -169,22 +240,22 @@ function verify(copy: string, scope: Scope, exported: Bundle): string[] {
     if (existsSync(key)) copyFileSync(key, join(state, KEY));
     process.env.CORTEX_STATE_DIR = state;
     let keep: string[] = [];
-    let restored: Bundle;
+    let found: Recovered;
+    const database = join(work, 'restaurada.sqlite');
     try {
-      ({restored} = recover(copy, scope, join(work, 'restaurada.sqlite'), keep));
+      found = recover(copy, scope, database, keep, work);
     } catch (error) {
       // As the guide says: it stops, names them, and the command is repeated with them.
       if (!(error instanceof WithdrawnBefore)) throw error;
       keep = error.recordIds;
-      ({restored} = recover(copy, scope, join(work, 'restaurada.sqlite'), keep));
+      found = recover(copy, scope, database, keep, work);
     }
-    compare(exported, restored);
-    return keep;
+    compare(found);
+    return {keep, unchecked: found.unchecked};
   } finally {
     process.env = before;
-    rmSync(work, {recursive: true, force: true});
   }
-}
+});
 
 function alive(pid: number): boolean {
   try {
@@ -321,40 +392,62 @@ function keep(scope: Scope, database: string, destination: string) {
   const references = new Set([newestIntact(destination, present),
     newestIntact(destination, present.filter(other => other <= name))]);
   const store = new Store(database);
-  let bundle: Bundle;
-  let fits: boolean;
   try {
-    ({bundle, fits} = exportAll(store, scope));
     for (const warning of store.warnings) process.stderr.write(JSON.stringify(warning) + '\n');
+    for (const previous of references) if (previous) wentBack(database, destination, previous);
+    // Records are never deleted, only withdrawn: one that the last good copy has and this database lacks is lost.
+    const present = new Set(notesOf(database, scope));
+    for (const previous of references) {
+      if (!previous) continue;
+      const lost = idsIn(join(destination, previous)).filter(id => !present.has(id)).length;
+      if (lost > 0) {
+        throw new Error(`faltan ${lost} recuerdos que sí están en ${previous}: la base se ha perdido o se ha ` +
+          'cambiado. No se toca ninguna copia. Si la base es nueva a propósito, usa otro destino');
+      }
+    }
+    write(store, scope, database, destination, name);
   } finally {
     store.close();
   }
-  for (const previous of references) if (previous) wentBack(database, destination, previous);
-  // Records are never deleted, only withdrawn: one that the last good copy has and this database lacks is lost.
-  const exported = new Set(bundle.records.map(record => record.id));
-  for (const previous of references) {
-    if (!previous) continue;
-    const old = JSON.parse(readFileSync(join(destination, previous, 'bundle.json'), 'utf8')) as Bundle;
-    const lost = old.records.filter(record => !exported.has(record.id)).length;
-    if (lost > 0) {
-      throw new Error(`faltan ${lost} recuerdos que sí están en ${previous}: la base se ha perdido o se ha ` +
-        'cambiado. No se toca ninguna copia. Si la base es nueva a propósito, usa otro destino');
-    }
+  const other = new DatabaseSync(database, {readOnly: true});
+  try {
+    const {n} = other.prepare('SELECT COUNT(*) AS n FROM records WHERE namespace<>?').get(scope.namespace)!;
+    if (Number(n) > 0) warn(`la base tiene ${n} recuerdos de otro namespace que esta copia no incluye`);
+  } finally {
+    other.close();
   }
+}
+
+function notesOf(database: string, {namespace}: Scope): string[] {
+  const base = new DatabaseSync(database, {readOnly: true});
+  try {
+    return base.prepare('SELECT id FROM records WHERE namespace=?').all(namespace).map(row => String(row.id));
+  } finally {
+    base.close();
+  }
+}
+
+function write(store: Store, scope: Scope, database: string, destination: string, name: string) {
   for (const name of readdirSync(destination).filter(name => name.startsWith(PARTIAL))) {
     rmSync(join(destination, name), {recursive: true, force: true});
   }
   const partial = mkdtempSync(join(destination, PARTIAL));
   try {
     const put = (file: string, data: string) => writeFileSync(join(partial, file), data, {mode: 0o600, flush: true});
-    put('bundle.json', JSON.stringify(bundle));
-    // Read after the export, so it holds at least what the watermark of the bundle names.
+    const made = store.execute(scope, 'export-set', {directory: join(partial, PARTS), history: true}) as
+      {set_id: string; records: number; watermark: string};
+    // What is on the disk is what this export wrote, and not another copy.
+    const written = readManifest(join(partial, PARTS));
+    if (written.sections.notes !== made.records || written.set_id !== made.set_id) {
+      throw new Error(`la copia escrita no cuadra: recuento ${written.sections.notes} de ${made.records}`);
+    }
+    // Read after the export, so it holds at least what the watermark of the copy names.
     copyFileSync(database + '.withdrawn', join(partial, 'retiradas.jsonl'));
     sync(join(partial, 'retiradas.jsonl'));
-    put('marca.txt', bundle.watermark + '\n');
-    const keep = verify(partial, scope, bundle);
+    put('marca.txt', made.watermark + '\n');
+    const {keep, unchecked} = verify(partial, scope);
     put('resumen.json', JSON.stringify({principal: scope.principal, namespace: scope.namespace,
-      recuerdos: bundle.records.length, sha256: Object.fromEntries(SEALED.map(file => [file, sha(join(partial, file))]))}));
+      recuerdos: made.records, sha256: fingerprints(partial)}));
     sync(partial);
     renameSync(partial, join(destination, name));
     sync(destination);
@@ -363,11 +456,8 @@ function keep(scope: Scope, database: string, destination: string) {
     for (const old of all.filter(other => other <= name).slice(0, -KEEP)) {
       rmSync(join(destination, old), {recursive: true, force: true});
     }
-    process.stdout.write(`copia buena: ${name}, ${bundle.records.length} recuerdos restaurados y comparados\n`);
-    if (!fits) {
-      warn(`${bundle.history_left_out} textos de la historia (los de antes de cada corrección) no caben en la copia y no ` +
-        'están en ella. Los recuerdos vigentes están todos');
-    }
+    process.stdout.write(`copia buena: ${name}, ${made.records} recuerdos restaurados y comparados\n`);
+    if (unchecked.length > 0) warn(notChecked(unchecked));
     if (keep.length > 0) {
       warn(`${keep.length} recuerdos tienen un texto que también se retiró con otro identificador: al recuperar esta ` +
         `copia habrá que añadir ${keepFlags(keep)}`);
@@ -380,14 +470,10 @@ function keep(scope: Scope, database: string, destination: string) {
   } finally {
     rmSync(partial, {recursive: true, force: true});
   }
-  const other = new DatabaseSync(database, {readOnly: true});
-  try {
-    const {n} = other.prepare('SELECT COUNT(*) AS n FROM records WHERE namespace<>?').get(scope.namespace)!;
-    if (Number(n) > 0) warn(`la base tiene ${n} recuerdos de otro namespace que esta copia no incluye`);
-  } finally {
-    other.close();
-  }
 }
+
+const notChecked = (ids: string[]) => `${ids.length} recuerdos juntan otros sin decir bien de cuál viene cada frase: al recuperar vuelven ` +
+  `apartados, sin usarse ni perderse, hasta que los leas (${ids.join(', ')})`;
 
 function status(database: string, destination: string) {
   warnings(database, destination);
@@ -428,12 +514,14 @@ function comeBack(scopePath: string, database: string, destination: string, keep
       target.close();
     }
   }
-  let later: ReturnType<typeof compare>;
+  let later: Later;
+  let unchecked: string[];
   let count: number;
   try {
-    const {copied, restored} = recover(path, identity.scope, database, keep);
-    later = compare(copied, restored, true);
-    count = restored.records.length;
+    const found = aside(work => recover(path, identity.scope, database, keep, work));
+    later = compare(found);
+    count = found.restored.notes.size;
+    unchecked = found.unchecked;
   } catch (error) {
     if (!(error instanceof WithdrawnBefore)) throw error;
     throw new Error(`${error.recordIds.length} recuerdos tienen un texto que se retiró con otro identificador. No se ha ` +
@@ -443,7 +531,10 @@ function comeBack(scopePath: string, database: string, destination: string, keep
     (later.withdrawn > 0 ? `${later.withdrawn} recuerdos retirados después de la copia siguen retirados\n` : '') +
     (later.corrected > 0 ? `${later.corrected} recuerdos corregidos después de la copia: no vuelve el texto de antes, ` +
       'y el nuevo no está en ella\n' : '') +
+    (later.returned > 0 ? `${later.returned} recuerdos vuelven a estar en uso porque se deshizo después de la copia la unión que los juntó\n` : '') +
+    (later.tied > 0 ? `${later.tied} datos ligados a esos recuerdos (conclusiones, uniones, criterios y demás) no vuelven o vuelven sin ellos\n` : '') +
     `la copia es del ${localTime(name)} (${name}): lo guardado después de esa hora se ha perdido\n`);
+  if (unchecked.length > 0) warn(notChecked(unchecked));
 }
 
 function main() {
