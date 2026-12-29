@@ -802,7 +802,7 @@ export class Store {
     this.hiddenByLedger(namespace);
     const asked = (reply: AsideReply) => {
       const held = action === 'recover' && !reply.already && !this.options.skipWithdrawalCheck ?
-        this.withdrawnAmong(namespace, [...(reply.held_by ? [] : [id]), ...reply.also_affected]) : [];
+        this.withdrawnInside(namespace, [...(reply.held_by ? [] : [id]), ...reply.also_affected]) : [];
       const found = [...new Set(held.flatMap(([, gone]) => gone))];
       return {held, found, reply: found.length === 0 ? reply : {...reply, withdrawn_before: this.withdrawnWhen(namespace, found)}};
     };
@@ -868,7 +868,7 @@ export class Store {
 
   // The withdrawn texts that each of these notes holds and that nobody has said yes to for it: a note that replaced
   // others is asked for those inside it too (SC-008 annex A6).
-  private withdrawnAmong(namespace: string, names: string[]): Array<[string, string[]]> {
+  private withdrawnInside(namespace: string, names: string[]): Array<[string, string[]]> {
     const hidden = this.hiddenByLedger(namespace);
     return names.flatMap((name): Array<[string, string[]]> => {
       const text = hidden.has(name) ? undefined : this.textHere(namespace, name);
@@ -1003,7 +1003,7 @@ export class Store {
     if ([...now.values()].some(standing => standing === 'withdrawn' || standing === 'not_found')) return no('WITHDRAWN');
     // One that the person has recovered is where undoing would leave it.
     const returns = left.filter(id => kept !== null || now.get(id) !== 'current');
-    if (this.withdrawnAmong(namespace, returns).length > 0) return no('TEXT_WITHDRAWN');
+    if (this.withdrawnInside(namespace, returns).length > 0) return no('TEXT_WITHDRAWN');
     const own = new Map(claims.setAside(this.db, namespace).filter(row => row.id === row.root).map(row => [row.id, row.at]));
     const there = kept === null ? returns.every(id => now.get(id) === 'set_aside' && own.get(id) === at) :
       now.get(kept) === 'current' && left.every(id => history.replacedInto(this.db, namespace, id) === kept);
