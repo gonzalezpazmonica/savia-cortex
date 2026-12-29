@@ -35,7 +35,9 @@ const EITHER = new Set(['cía', 'cia', 'gral', 'excmo', 'excma', 'exmo', 'exma',
   'urbaniz', 'parcel', 'escal', 'biblio', 'vicepres']);
 // How a whole word of Spanish is built, without its accents: syllables that begin and join as those of Spanish do, and an ending that
 // it has. This says what is sure and not what is doubtful, so that a shortened word that nobody foresaw («plza», «entlo», «izqda»)
-// is doubted of. A word that it does not know only leaves a note without joining.
+// is doubted of. A word that it does not know only leaves a note without joining. Some groups («rr», «bl») can be read in two ways, so
+// no word longer than `LONGEST` is looked at: each more would double the time.
+const LONGEST = 30;
 const ONSET = '(?:[bcdfgpt]r|[bcfgp]l|ch|ll|[b-df-hj-np-tv-zñ])';
 const CODA = '(?:[nbrdl]?s|[lr]|n(?![bp])|m(?=[bpn])|b(?![bpf])|c(?=[ctn])|d(?=[vmjqyh])|f(?=t)|g(?=[nmd])|p(?=[tcsn])|t(?=[lmnb])|x(?=[ptchqf])|z(?=[cgmnq]))';
 const WORD = new RegExp(`^(?:${ONSET}|ps)?[aeiou]+(?:(?:rr|${CODA}?${ONSET})[aeiou]+)*[dlnrsyz]?$`, 'u');
@@ -71,7 +73,7 @@ function stops(before: string, next: string, same_line: boolean): boolean | unde
   // «30kg»: what is stuck to a number is a unit or something else shortened.
   if (!letters && /\p{L}$/u.test(word)) return undefined;
   if (EITHER.has(word) || (word === 'no' && /^\p{N}/u.test(next))) return undefined;
-  if (letters && !ODD.has(plain(word)) && (/^.$/u.test(word) || !WORD.test(plain(word)) || (ONE_GROUP.test(plain(word)) && !SHORT.has(plain(word))))) return undefined;
+  if (letters && !ODD.has(plain(word)) && (/^.$/u.test(word) || word.length > LONGEST || !WORD.test(plain(word)) || (ONE_GROUP.test(plain(word)) && !SHORT.has(plain(word))))) return undefined;
   // A number goes on after a shortened word of any shape: «ped. 33». In the same line no word is sure before it.
   if (same_line && letters && /^["'«“‘(\[]*\p{N}/u.test(next)) return undefined;
   // A short word that is all there is before the stop, or a short name: «Exp. 33», «la Fra. 33». It may be a shortened one.
