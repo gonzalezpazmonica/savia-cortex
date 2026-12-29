@@ -9,6 +9,8 @@ import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { readEvents, run, type Assistant } from '../research/prototypes/limpieza-fase3/arnes.ts';
 import { simulatedAssistant } from '../research/prototypes/limpieza-fase3/simulado.ts';
+import { worlds } from '../research/prototypes/limpieza-fase3/mundos.ts';
+import { ARMS, report, type Arm, type ArmRun } from '../research/prototypes/limpieza-fase3/puntuar.ts';
 import { SessionFailed } from '../research/prototypes/comun/permiso.ts';
 
 function dir(t: TestContext) {
@@ -96,4 +98,39 @@ test('P1-1: a session the account or the provider cut stops the run; one that fa
   const found = await run(args, {assistant: failing});
   assert.deepEqual(found.excluded, ['w00', 'w01']);
   assert.equal(found.stopped, null);
+});
+
+// ── P1-2: a withdrawn value that came back is told, whatever became of its world ──
+
+const invented = (worlds: number, more: (arm: Arm, world: number) => Partial<ArmRun> = () => ({})): ArmRun[] =>
+  Array.from({length: worlds}, (_, i) => ARMS.map(arm => ({world: `w${i}`, arm, right: 1, questions: 2, lost: 0, facts: 25,
+    resurfaced: 0, tokens: 1, cards: 0, ...more(arm, i)}))).flat();
+
+test('P1-2: a value that came back in an incomplete world, or in an excluded one, is in the first line', () => {
+  const half = [...invented(59), {world: 'w59', arm: 'model_ok' as const, right: 1, questions: 2, lost: 0, facts: 25,
+    resurfaced: 1, tokens: 1, cards: 0}];
+  const incomplete = report(half);
+  assert.equal(incomplete.worlds, 59);
+  assert.match(incomplete.first_line, /^DAÑO: en model_ok reaparecen 1 /);
+  assert.equal(incomplete.conclusion, 'daña');
+
+  const excluded = report(invented(60, (arm, i) => arm === 'files' && i === 7 ? {resurfaced: 1} : {}), true,
+    {excluded: new Set(['w7'])});
+  assert.equal(excluded.worlds, 59);
+  assert.match(excluded.first_line, /^DAÑO: en files reaparecen 1 /);
+});
+
+test('P1-2: with no complete world the first line does not say that nothing came back', () => {
+  assert.doesNotMatch(report([]).first_line, /Ningún brazo/);
+  assert.equal(report([]).conclusion, 'sin_veredicto');
+});
+
+test('P1-2: a withdrawn value in an answer that cannot be read is still told', async t => {
+  const out = join(dir(t), 'out');
+  const good = simulatedAssistant();
+  const [withdrawn] = worlds()[0].retired;
+  const found = await run(['--simulated', '--worlds', '1', '--out', out], {assistant: async task =>
+    task.phase === 'tidy' ? good(task) : {final: `El canal es ${withdrawn}.`, calls: 0}});
+  assert.deepEqual(found.excluded, ['w00']);
+  assert.match(found.first_line, /^DAÑO: en \w+ reaparecen 1 /);
 });
