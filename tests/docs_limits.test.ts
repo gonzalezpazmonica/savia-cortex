@@ -90,6 +90,7 @@ const LABEL_BYTES = [
   code('src/schema.ts', 'MAX_LABEL_BYTES', /const MAX_LABEL_BYTES = ([^;]+);/),
 ];
 const HISTORY_BYTES = [code('src/mcp_schema.ts', 'MAX_HISTORY_BYTES', /export const MAX_HISTORY_BYTES = ([^;]+);/)];
+const TIDY_BATCH_BYTES = [code('src/mcp_tidy.ts', 'MAX_BATCH_BYTES', /const MAX_BATCH_BYTES = ([^;]+);/)];
 
 type Check = {
   doc: string;
@@ -122,6 +123,8 @@ const CHECKS: Check[] = [
     pattern: /`kind` and `project`, both optional \(1 to ([\d,]+ UTF-8 bytes)\)/, targets: LABEL_BYTES},
   {doc: 'docs/contracts/mcp-v0.md', claim: 'text of one cortex_history reply',
     pattern: /at most \d+ versions and ([\d,]+ KiB) of text/, targets: HISTORY_BYTES},
+  {doc: 'docs/contracts/mcp-v0.md', claim: 'text of one cortex_tidy_batch reply',
+    pattern: /fewer when the texts add up to more than ([\d,]+ KiB)/, targets: TIDY_BATCH_BYTES},
 ];
 
 for (const check of CHECKS) {
