@@ -14,6 +14,7 @@ import * as history from './history.ts';
 import { type Budget, spend, type Tally } from './mcp_budget.ts';
 import { atStep, meter, parseRead, readCursor, type ReadStep, writeCursor } from './read_batch.ts';
 import * as relevance from './relevance.ts';
+import { readResearch } from './research.ts';
 import { bounded, type Dict, fieldColumns, integer, type LabelFilter, labelFilter, labelsFrom, object, type RecordRow, restoreMark } from './schema.ts';
 import { readSources } from './sources.ts';
 
@@ -29,6 +30,8 @@ export type ReadContext = {
   hiddenByLedger: () => Set<string>;
   // The notes known as withdrawn, with every one they replaced, although this database may still hold their text.
   gone: () => Set<string>;
+  // Whether a text is one that was withdrawn, for a text that is not that of a note (SC-014 rule 5).
+  repeats: (text: string) => boolean;
   // Tells the operator of replaced texts that were not given because they were withdrawn.
   warnWithheld: (ids: string[]) => void;
   // For a read that has to bring its index into step first.
@@ -493,6 +496,12 @@ function retired({db, namespace, hiddenByLedger}: ReadContext, data: Dict) {
 const agenda = (context: ReadContext, data: Dict) =>
   readAgenda(context, () => keptNotes(context.db, context.namespace, context.hiddenByLedger()), data);
 
+// SC-028: the files of inquiries (src/research.ts).
+const research = (context: ReadContext, data: Dict) => readResearch(context, () => {
+  const named = context.hiddenByLedger();
+  return {facts: currentNotes(context.db, context.namespace, named), asked: keptNotes(context.db, context.namespace, named)};
+}, data);
+
 // Each one gets the input as an object of this namespace, and the budget if the caller has one.
 export const READS = {
   search,
@@ -508,6 +517,7 @@ export const READS = {
     {namespace, current: () => sourceRule(data.op)(db, namespace, hiddenByLedger()), gone: () => new Set([...gone(), ...hiddenByLedger()])}),
   retired,
   agenda,
+  research,
 };
 
 type Reads = typeof READS;

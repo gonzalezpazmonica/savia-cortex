@@ -78,6 +78,7 @@ async function main() {
   // SC-006 annex A5: `check` takes no standard input, and only this command loads it.
   if (args[0] === 'check') return (await import('./check.ts')).checkCommand(args.slice(1));
   if (args[0] === 'agenda') return (await import('./agenda_cli.ts')).agendaCommand(args.slice(1));
+  if (args[0] === 'research') return (await import('./research_cli.ts')).researchCommand(args.slice(1));
   const [operation, configPath, databasePath, ...flags] = args;
   // SC-010 annex A2: `read`, the pair of `batch`, with a usage line of its own.
   const command = operation === 'read' ? 'read' : operations.find(value => value === operation);

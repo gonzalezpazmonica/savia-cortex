@@ -159,6 +159,26 @@ export const TABLES = [
         until TEXT NOT NULL, seen TEXT NOT NULL, recorded_at TEXT NOT NULL, PRIMARY KEY(namespace, of, id, position)
       ) STRICT;
   `,
+  `
+      -- SC-028: the file of an inquiry. References with their version, role and date, never a text.
+      CREATE TABLE IF NOT EXISTS research (
+        namespace TEXT NOT NULL, id TEXT NOT NULL, question_id TEXT NOT NULL, version INTEGER NOT NULL, recorded_at TEXT NOT NULL,
+        PRIMARY KEY(namespace, id), UNIQUE(namespace, question_id)
+      ) STRICT;
+      -- \`after_id\` is the last note there was when a refutation was linked: only a later one can reopen.
+      CREATE TABLE IF NOT EXISTS research_links (
+        namespace TEXT NOT NULL, research_id TEXT NOT NULL, position INTEGER NOT NULL,
+        role TEXT NOT NULL CHECK (role IN ('hypothesis','conclusion','test','result','refutation','pending')),
+        ref_id TEXT NOT NULL, version INTEGER NOT NULL, about TEXT, says TEXT CHECK (says IN ('for','against','unclear')),
+        test_id TEXT, after_id TEXT, recorded_at TEXT NOT NULL,
+        PRIMARY KEY(namespace, research_id, position)
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS research_reopenings (
+        namespace TEXT NOT NULL, research_id TEXT NOT NULL, position INTEGER NOT NULL,
+        claim_id TEXT NOT NULL, record_id TEXT NOT NULL, version INTEGER NOT NULL, recorded_at TEXT NOT NULL,
+        PRIMARY KEY(namespace, research_id, position)
+      ) STRICT;
+  `,
 ];
 
 const VALID_STATE = `((NEW.version=1 AND NEW.text IS NOT NULL AND NEW.withdrawn_at IS NULL) OR
@@ -188,6 +208,10 @@ export const GUARDS = [
   // SC-027: how an intention was closed is not rewritten.
   ...['UPDATE', 'DELETE'].map(event => `CREATE TRIGGER IF NOT EXISTS guard_agenda_outcomes_${event.toLowerCase()} BEFORE ${event} ON agenda_outcomes
       BEGIN SELECT RAISE(ABORT, 'impossible change of a closed intention'); END;`),
+  // SC-028: a link and a reopening are not rewritten, so a refutation stays in sight.
+  ...['research_links', 'research_reopenings'].flatMap(table => ['UPDATE', 'DELETE'].map(event =>
+    `CREATE TRIGGER IF NOT EXISTS guard_${table}_${event.toLowerCase()} BEFORE ${event} ON ${table}
+      BEGIN SELECT RAISE(ABORT, 'impossible change of the file of an inquiry'); END;`)),
 ];
 
 // SC-006 A3: the number a database carries (`user_version`). It goes up when an older program must not open the
@@ -195,9 +219,10 @@ export const GUARDS = [
 // 1 was the first number; 2 is annex A4, whose notes an older program would copy without their fields; 3 is SC-008 annex
 // A5: an older program would withdraw a replaced note without saying so, and copy no reason and no link; 4 and 5 were
 // given by several changes made at the same time, each to its own tables; 6 is the one number of all of them (SC-007
-// annex A7, SC-025, SC-027): an older program would give as current a note whose condition is not met, would withdraw a note
-// and leave the plain hash of the document it came from, and would give the intentions of the agenda as facts. No table is created only when the number is lower: every open
-// for writing runs TABLES, so a database with any of those numbers gets the tables it lacks.
+// annex A7, SC-025, SC-027 and SC-028): an older program would give as current a note whose condition is not met, would
+// withdraw a note and leave the plain hash of the document it came from, and would give the intentions of the agenda as
+// facts. No table is created only when the number is lower: every open for writing runs TABLES, so a database with any
+// of those numbers gets the tables it lacks.
 export const SCHEMA_VERSION = 6;
 const SQLITE_READONLY = 8;
 

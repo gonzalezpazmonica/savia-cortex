@@ -16,6 +16,7 @@ import type { Budget } from './mcp_budget.ts';
 import { afterOpen, beforeOpen, checkRuntime, type Opening } from './open.ts';
 import { type Compared, currentNotes, keptNotes, reader, type Reader, shown, type ShownVersion } from './reads.ts';
 import * as relevance from './relevance.ts';
+import * as research from './research.ts';
 import { acquireRestoreLock, READ_RESTORE_WAIT_MS, RESTORE_WAIT_MS, type RestoreLock, waitForRestore } from './restore_lock.ts';
 import { fts5Problem } from './runtime.ts';
 import { bounded, correctedLabels, createTables, type Dict, type Door, ensureRestoreMark, fieldColumns, integer, type LabelFilter, type Labels, labelsFrom, NO_FIELDS, type NoteFields, object, OBSERVE_KEYS, reasonCode, type RecordRow, restoreMark, type Scope, sha, sharedLabels, type Target, targetsFrom, timestamp, updateIndexes } from './schema.ts';
@@ -232,7 +233,7 @@ export class Store {
   reader(scope: Scope): Reader {
     const namespace = scope.namespace;
     return saying(reader({db: this.db, namespace, readOnly: this.readOnly, compared: this.compared,
-      ...this.hidden(namespace), warnWithheld: ids => ledgers.warnWithheld(this.ledger, ids), transaction: apply => this.transaction(apply),
+      ...this.hidden(namespace), repeats: this.repeats(namespace), warnWithheld: ids => ledgers.warnWithheld(this.ledger, ids), transaction: apply => this.transaction(apply),
       clock: this.clock}));
   }
 
@@ -265,6 +266,21 @@ export class Store {
     return {agenda_id: receipt.record_id, ...receipt};
   }
 
+  // SC-028: one write of the file of an inquiry (src/research.ts), in one transaction and with its receipt.
+  inResearch(scope: Scope, write: research.ResearchWrite): {research_id: string; receipt: string} {
+    const namespace = scope.namespace;
+    this.hiddenByLedger(namespace);
+    const {operation, key, ...asked} = write;
+    return this.transaction(() => this.keyed(scope, `research_${operation}`, key, Object.values(asked), () => {
+      // Asked inside the transaction: another process may have withdrawn something in between.
+      const named = this.hiddenByLedger(namespace);
+      const view = {db: this.db, namespace, named, gone: this.hidden(namespace).gone(), facts: currentNotes(this.db, namespace, named),
+        repeats: this.repeats(namespace)};
+      const done = research.apply(view, write, keptNotes(this.db, namespace, named), agenda.instant(this.clock));
+      return {...done, receipt: randomUUID()} as unknown as Receipt;
+    }).receipt) as unknown as {research_id: string; receipt: string};
+  }
+
   // SC-008 A1: which restore of the database this is.
   restoreMark(): string | undefined {
     return restoreMark(this.db);
@@ -291,6 +307,19 @@ export class Store {
       const at = when.get(namespace, id)?.withdrawn_at;
       return {record_id: id, withdrawn_at: typeof at === 'string' ? at : null};
     });
+  }
+
+  // Whether a text is one that was withdrawn, compared as `withdrawnBefore` does, for many texts: the key is read once,
+  // at the first one asked, and it fails closed without it.
+  private repeats(namespace: string): (text: string) => boolean {
+    let matches: ((text: string) => string[]) | undefined;
+    return text => {
+      if (!matches) {
+        this.ledger.marks = undefined;
+        matches = ledgers.matcher(this.ledger, namespace);
+      }
+      return matches(text).length > 0;
+    };
   }
 
   // For a command that reads no record itself: says that the database is older than its ledger (rule 8).
