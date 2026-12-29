@@ -119,7 +119,7 @@ export const TABLES = [
         namespace TEXT NOT NULL, union_id TEXT NOT NULL, position INTEGER NOT NULL CHECK (position>0),
         source_id TEXT NOT NULL, source_version INTEGER NOT NULL, sentence INTEGER NOT NULL CHECK (sentence>0),
         PRIMARY KEY(namespace, union_id, position), UNIQUE(namespace, union_id, source_id, sentence)
-      );
+      ) STRICT;
       -- SC-029: the decisions of a person kept as a rule. \`text\` is what they said yes to and \`hash\` ties it to \`rule\`. What
       -- each one did is in the receipts. \`forgiven\` is how many of its applications were undone when it was last kept.
       CREATE TABLE IF NOT EXISTS criteria (
@@ -128,7 +128,7 @@ export const TABLES = [
         hash TEXT NOT NULL, state TEXT NOT NULL CHECK (state IN ('active','paused','revoked')),
         via TEXT NOT NULL CHECK (via IN (${DOORS.map(door => `'${door}'`).join(',')})), approved_at TEXT NOT NULL,
         changed_at TEXT NOT NULL, forgiven INTEGER NOT NULL, PRIMARY KEY(namespace, id)
-      );
+      ) STRICT;
   `,
   dependencies.SCHEMA,
   `
