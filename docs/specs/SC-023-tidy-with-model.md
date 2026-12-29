@@ -27,7 +27,8 @@ For 87 notes of about 2 KB, measured on invented notes with a made-up model: 322
 - A withdrawn text is recognised whole. A sentence of a longer withdrawn note, or a reworded one, is not.
 - Looking for withdrawn texts inside a note takes about a second of processor for 2 KB. It is done once, and again after any withdrawal.
 - A yes covers the pass: withdrawing or adding another note meanwhile does not stop it, but no note that was not in the notice leaves.
-- The words that only one note has are found by comparing words. It is a help to read them, not a list of facts.
+- The words that only one note has are found by comparing whole words, so a plural is pointed at too. A change of order («Ana debe a Luis», «Luis debe a Ana») or of most small words is not seen, and the card tells the person to read both notes.
+- A card that waits is still shown if a text it holds is withdrawn later in another note, until the next search takes it out.
 - That two notes are one support is only said of notes that wait in the tray and name the same source.
 - A kind that was refused comes back only with another model.
 - The exam is a sieve: a model that passed it can still be wrong about real notes.

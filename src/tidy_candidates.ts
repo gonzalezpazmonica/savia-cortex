@@ -74,17 +74,33 @@ const sameSource = (a: string, b: string) => loose(a) === loose(b);
 
 // ── What a card says besides its notes ─────────────────────────────────────
 
-const NEGATIONS = new Set(['no', 'ni', 'nunca', 'jamas', 'tampoco', 'nada', 'nadie', 'ningun', 'ninguno', 'ninguna', 'sin']);
+// Small words that turn what a note says, and are pointed at like the rest.
+const TURNS = new Set(['no', 'ni', 'nunca', 'jamas', 'tampoco', 'nada', 'nadie', 'ningun', 'ninguno', 'ninguna', 'sin', 'con', 'contra',
+  'desde', 'hasta', 'antes', 'mas', 'poco', 'mucho', 'solo', 'puede', 'pueden', 'debe', 'deben']);
+const EDGES = /^[.,;:!?¡¿"'«»“”‘’()[\]{}…]+|[.,;:!?¡¿"'«»“”‘’()[\]{}…]+$/gu;
+// A figure is one with its signs («-5», «24/12», «1.200»), and so are its groups with a space between («12 000»).
+const pieces = (text: string) => text.normalize('NFC').trim().replace(/\s+/gu, ' ').split(/(?<!\p{N}) | (?!\p{N})/u).filter(Boolean);
+// What a piece says, whole but for its capitals: cut as when choosing, two phones or two surnames would pass for one.
+function saidBy(piece: string): string[] {
+  const whole = piece.replace(EDGES, '').toLowerCase();
+  return /[\p{N}\p{S}%]/u.test(whole) ? [whole] : whole.match(/[\p{L}\p{M}]+/gu) ?? [];
+}
+function matters(word: string): boolean {
+  // The letter of a room or of a group, but not the ones that are words.
+  if (/[\p{N}\p{S}%]/u.test(word) || /^[^aeouy]$/u.test(word)) return true;
+  return terms(word).some(term => TURNS.has(term)) || queryTerms(word).searched.length > 0;
+}
+
 // The words of a text that the other does not have, with the small words that lead to them: «antes de mediodía».
 export function onlyIn(text: string, other: string): string[] {
-  const there = new Set(terms(other).map(stem));
+  const there = new Set(pieces(other).flatMap(saidBy));
   const found: string[] = [];
   let run: string[] = [], lead: string[] = [];
   const close = () => { if (run.length > 0) found.push(run.join(' ')); run = []; lead = []; };
-  for (const word of text.split(/\s+/u).filter(Boolean)) {
-    const own = terms(word);
-    const says = own.filter(term => NEGATIONS.has(term) || /\p{N}/u.test(term) || queryTerms(term).searched.length > 0);
-    if (says.some(term => !there.has(stem(term)))) {
+  for (const word of pieces(text)) {
+    const own = saidBy(word);
+    const says = own.filter(matters);
+    if (says.some(term => !there.has(term))) {
       run.push(...lead, word);
       lead = [];
     } else if (says.length === 0 && own.length > 0) lead.push(word);
@@ -125,7 +141,9 @@ export function cardRemarks(tray: TidyStore, main: Store, scope: Scope, {kind, n
   if (kind === 'same_idea') {
     const lines = [...onlyIn(a.text, b.text).map(words => `solo en la primera: ${words}`), ...onlyIn(b.text, a.text).map(words => `solo en la segunda: ${words}`)];
     return [{says: '¿Con cuál te quedas? La otra pasa a su historia, con lo que solo dice ella.'},
-      ...(lines.length === 0 ? [] : [{says: 'Palabras que solo están en una de las dos:', words: lines.join('\n')}])];
+      // Single words are compared, so the person is told what this does not see.
+      lines.length === 0 ? {says: 'No hay palabras distintas que señalar. Puede cambiar el orden o una palabra pequeña: lee las dos enteras.'} :
+        {says: 'Palabras que solo están en una de las dos. Puede cambiar además el orden o una palabra pequeña: lee las dos enteras.', words: lines.join('\n')}];
   }
   const said: Remark[] = [{says: '¿Cuál vale? La primera o la segunda (keep, con su número), las dos (both) o ninguna (neither).'}];
   if (!sameDay(a, b)) said.push({says: `La primera es del ${day(a)} y la segunda del ${day(b)}. La fecha no dice cuál vale.`});

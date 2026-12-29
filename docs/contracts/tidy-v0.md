@@ -205,7 +205,7 @@ A busy or damaged file stops the order with its error. Sending the same order ag
 | `past_date` | The text gives a limit («hasta el», «vence el», «caduca el», «válido hasta») with day, month and year, and every limit in it is before today. A limit without a year or written any other way (with dots, with a time), or with a negation before it in its sentence, proposes nothing |
 
 - Two notes of different persons or projects, or of an unknown identity, are not proposed: nothing says how they are related. Neither are two of different kinds. Both are counted.
-- A note that holds a withdrawn text whole is in no card, also not in one that waited from before.
+- A note that holds a withdrawn text whole is in no card. One that already waited goes when the rules search again, not before: until then `ver` still shows it, as the reads still serve that note.
 - Candidates go in this order: `repeated`, spaces and accents, past dates, a few words (those that may change the sense last).
 - Looking again takes out the rules' cards about a copy that no longer is the one that stays, such as when a copy a person approved arrives.
 
@@ -254,7 +254,7 @@ What a card adds to its notes is not kept: `remarks(card)` works it out when it 
 
 It keeps two more tables in the proposal store: `tidy_asked`, the pairs with a no or without a usable answer, and `tidy_clean`, which notes held no withdrawn text and at which state of the withdrawals. They hold references, never a text nor a hash of one.
 
-**What the card says.** `cardRemarks(tray, main, scope, card)` works it out when it is shown; `ver` prints it and `--json` does not. Of the same idea: which one to keep, and the words that only one has. Of a contradiction: the four answers, the two dates as dates, the two persons when they are not one, and, if another waiting note names the same source as one of them, that both are one support. `words` are data.
+**What the card says.** `cardRemarks(tray, main, scope, card)` works it out when it is shown; `ver` prints it and `--json` does not. Of the same idea: which one to keep, and the words that only one has, compared whole: a figure with its signs, an accent or a plural that changes is pointed at; capitals are not. It does not see a change of order nor of most small words, and the card says so. Of a contradiction: the four answers, the two dates as dates, the two persons when they are not one, and, if another waiting note names the same source as one of them, that both are one support. `words` are data.
 
 ## The command
 
