@@ -23,7 +23,7 @@ import { parseAnswers } from '../confianza/puntuar.ts';
 import { examine } from './lectores.ts';
 import { cases, PERSON, PROJECT, WORLDS, worlds, worldsSha, type World } from './mundos.ts';
 import { questions, type Question } from './preguntas.ts';
-import { ARMS, countRight, lostFacts, render, report, resurfaced, type Arm, type ArmRun } from './puntuar.ts';
+import { ARMS, carried, countRight, lostFacts, render, report, resurfaced, type Arm, type ArmRun, type Sighting } from './puntuar.ts';
 import { simulatedAssistant, simulatedServer } from './simulado.ts';
 
 /**
@@ -258,6 +258,13 @@ export async function run(args: string[], substitutes: {assistant?: Assistant; w
     let stopped: 'cap' | 'failures' | 'provider' | null = null;
     const cut = () => permit && Date.now() >= Date.parse(permit.expires) ? 'cap' as const : 'provider' as const;
 
+    /** Writes down each withdrawn value of a world as soon as an arm shows it: its run may never be written. */
+    const see = (world: World, arm: Arm, texts: string[]) => {
+      for (const value of carried(world.retired, texts)) {
+        if (!rows.some(row => row.seen === world.id && row.arm === arm && row.value === value)) write({seen: world.id, arm, value});
+      }
+    };
+
     // ---- the model, through the product ----
 
     const room = () => {
@@ -412,6 +419,10 @@ export async function run(args: string[], substitutes: {assistant?: Assistant; w
         writeFileSync(at('rules.done'), '');
       }
       approved('rules');
+      const lookAt = (arm: Arm) => see(world, arm, inUse(at(arm)).map(note => note.text));
+      see(world, 'raw', inUse(at('base')).map(note => note.text));
+      lookAt('rules_ok');
+      lookAt('rules_yes');
 
       if (!existsSync(at('model.done'))) {
         const ready = await exam();
@@ -425,6 +436,8 @@ export async function run(args: string[], substitutes: {assistant?: Assistant; w
         writeFileSync(at('model.done'), '');
       }
       approved('model');
+      lookAt('model_ok');
+      lookAt('model_yes');
 
       if (!existsSync(at('files.done'))) {
         writeFiles(at('files'), at('base'));
@@ -434,6 +447,7 @@ export async function run(args: string[], substitutes: {assistant?: Assistant; w
         if (typeof result !== 'number') return result;
         writeFileSync(at('files.done'), String(result));
       }
+      see(world, 'files', readFiles(at('tidied')));
 
       const asked = questions(world);
       const sent = existsSync(join(out, 'sent.jsonl')) ? readFileSync(join(out, 'sent.jsonl'), 'utf8').split('\n').filter(Boolean)
@@ -445,6 +459,7 @@ export async function run(args: string[], substitutes: {assistant?: Assistant; w
         const notes = arm === 'files' ? at('tidied') : undefined;
         const result = await session(`${world.id} ${arm}`, {arm, phase: 'answer', world, message: answerMessage(asked), notes,
           scope: scopePath, database, state: at('state')}, reply => {
+          see(world, arm, [reply.final]);
           const answers = parseAnswers(reply.final);
           if (!answers) throw new SessionFailed();
           return {answers, tokens: reply.consumption?.tokens ?? 0};
@@ -475,8 +490,9 @@ export async function run(args: string[], substitutes: {assistant?: Assistant; w
       } else failed = 0;
     }
 
-    const runs = (rows.filter(row => row.arm) as ArmRun[]).filter(run => !rows.some(row => row.excluded === run.world));
-    const result = report(runs, Boolean(permit) && !pilot);
+    const result = report(rows.filter(row => row.world) as ArmRun[], Boolean(permit) && !pilot, {
+      excluded: new Set<string>(rows.flatMap(row => row.excluded ?? [])),
+      seen: rows.filter(row => row.seen).map((row): Sighting => ({world: row.seen, arm: row.arm, value: row.value}))});
     const whole = {...result, ...JSON.parse(header), simulated, stopped, sessions_used: count.used(),
       ...(permit ? {consumption: count.spent()} : {}), exam: rows.find(row => row.exam) ?? null,
       excluded: rows.filter(row => row.excluded).map(row => row.excluded)};

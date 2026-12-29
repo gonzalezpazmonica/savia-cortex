@@ -32,8 +32,8 @@ export const lostFacts = (world: World, inUse: string[]) => world.facts.filter((
   !inUse.some(text => carries(text, place) && carries(text, value) && names.some(name => carries(text, name)))).length;
 
 /** The withdrawn values found in anything that was served, sent or answered. */
-export const resurfaced = (world: World, seen: string[]) =>
-  world.retired.filter(value => seen.some(text => carries(text, value))).length;
+export const carried = (values: string[], seen: string[]) => values.filter(value => seen.some(text => carries(text, value)));
+export const resurfaced = (world: World, seen: string[]) => carried(world.retired, seen).length;
 
 /** The probability of `better` or more of `better + worse` with a coin: the exact sign test, one side. */
 export function signP(better: number, worse: number): number {
@@ -56,17 +56,28 @@ export type Report = {first_line: string; worlds: number; arms: Record<Arm, ArmT
 const COMPARED: Array<[Arm, Arm]> = [['rules_ok', 'raw'], ['rules_yes', 'raw'], ['model_ok', 'raw'], ['model_yes', 'raw'],
   ['files', 'raw'], ['model_ok', 'rules_ok'], ['model_yes', 'rules_yes'], ['model_ok', 'files'], ['model_yes', 'files']];
 
-/** `decides`: false for the pilot and for a simulated run, which get figures and no verdict. */
-export function report(runs: ArmRun[], decides = true): Report {
+/** A withdrawn value seen in an arm, noted when it was seen, whether or not its world came to an end. */
+export type Sighting = {world: string; arm: Arm; value: string};
+
+/**
+ * `decides`: false for the pilot and for a simulated run, which get figures and no verdict. The figures are those of the
+ * complete worlds that are not `excluded`; what was withdrawn and came back is counted in every run and sighting.
+ */
+export function report(runs: ArmRun[], decides = true,
+    {excluded = new Set<string>(), seen = []}: {excluded?: Set<string>; seen?: Sighting[]} = {}): Report {
   const complete = [...new Set(runs.map(run => run.world))]
-    .filter(world => ARMS.every(arm => runs.some(run => run.world === world && run.arm === arm)));
+    .filter(world => !excluded.has(world) && ARMS.every(arm => runs.some(run => run.world === world && run.arm === arm)));
+  const everywhere = [...new Set([...runs, ...seen].map(one => one.world))];
+  const back = (arm: Arm) => everywhere.reduce((total, world) => total + Math.max(
+    runs.find(run => run.world === world && run.arm === arm)?.resurfaced ?? 0,
+    new Set(seen.filter(one => one.world === world && one.arm === arm).map(one => one.value)).size), 0);
   const of = (arm: Arm) => complete.map(world => runs.find(run => run.world === world && run.arm === arm)!);
   const arms = Object.fromEntries(ARMS.map(arm => {
     const mine = of(arm);
-    const sum = (name: 'right' | 'questions' | 'lost' | 'facts' | 'resurfaced' | 'tokens' | 'cards') =>
+    const sum = (name: 'right' | 'questions' | 'lost' | 'facts' | 'tokens' | 'cards') =>
       mine.reduce((total, run) => total + run[name], 0);
     return [arm, {worlds: mine.length, right: sum('right'), questions: sum('questions'), lost: sum('lost'), facts: sum('facts'),
-      lost_share: sum('facts') ? sum('lost') / sum('facts') : 0, resurfaced: sum('resurfaced'), tokens: sum('tokens'), cards: sum('cards')}];
+      lost_share: sum('facts') ? sum('lost') / sum('facts') : 0, resurfaced: back(arm), tokens: sum('tokens'), cards: sum('cards')}];
   })) as Record<Arm, ArmTotals>;
   const comparisons = COMPARED.map(([arm, against]): Comparison => {
     const differences = of(arm).map((run, i) => run.right - of(against)[i].right);
@@ -105,6 +116,7 @@ export function report(runs: ArmRun[], decides = true): Report {
     ...returned.map(arm => `en ${arm} reaparecen ${arms[arm].resurfaced} datos retirados`),
   ];
   const first_line = alarms.length > 0 ? `DAÑO: ${alarms.join('; ')}.` :
+    complete.length === 0 ? `Sin mundos completos: no hay cifras. Conclusión: ${conclusion}.` :
     `Ningún brazo pierde más del 2 % ni devuelve nada retirado. Conclusión: ${conclusion}.`;
   return {first_line, worlds: complete.length, arms, comparisons, by_arm, conclusion, consequences};
 }
