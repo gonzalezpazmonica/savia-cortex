@@ -86,7 +86,7 @@ export function limitsFromEnv(env: Record<string, string | undefined> = process.
 }
 
 // One as it is stored or copied; anything that does not fit is refused.
-function criterionFrom(value: unknown): Criterion {
+export function criterionFrom(value: unknown): Criterion {
   const data = object(value);
   const keys = ['criterion_id', 'principal', 'text', 'rule', 'hash', 'state', 'via', 'approved_at', 'changed_at'];
   const [state, via] = [STATES.find(name => name === data.state), DOORS.find(name => name === data.via)];

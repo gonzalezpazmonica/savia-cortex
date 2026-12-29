@@ -1,9 +1,8 @@
 // What the read tools say of a note beyond the fields of the store (docs/specs/SC-003-A3-record-fields.md): the first line
 // a hit carries and the history of a note. It reads nothing itself.
-import type { Version } from './history.ts';
 import { IN_FORCE, MAX_HISTORY_BYTES, MAX_LINE, MAX_VERSIONS, STALE } from './mcp_schema.ts';
 import { visible } from './proposal_view.ts';
-import type { Reader } from './reads.ts';
+import type { Reader, ShownVersion as Version } from './reads.ts';
 import { CortexError, type Store } from './store.ts';
 
 /** The first line of a text with something in it, at most MAX_LINE long, with every hidden character written out. */
@@ -38,12 +37,6 @@ export function withNotes(found: Record<string, unknown>, reader: Pick<Reader, '
     return note ? [{...hit, kind: note.kind, project: note.project, untrusted_first_line: firstLine(String(note.text))}] : [];
   });
   return {...found, ...(found.outcome === 'matches' && hits.length === 0 ? {outcome: 'nothing_relevant'} : {}), hits};
-}
-
-/** What cortex_get answers of a note: its published fields. Why it left and what replaced it are read in the terminal. */
-export function noteData(note: ReturnType<Store['note']>) {
-  const {record_id, version, source_ref, observed_at, recorded_at, text, withdrawn_at, kind, project, entered_via, principal} = note;
-  return {record_id, version, source_ref, observed_at, recorded_at, text, withdrawn_at, kind, project, entered_via, principal};
 }
 
 /**

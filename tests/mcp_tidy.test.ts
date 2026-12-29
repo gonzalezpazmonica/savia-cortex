@@ -618,7 +618,7 @@ test('C7: of a note withdrawn, replaced or set aside it is said which one, witho
   for (const record_id of [a, b, c, d]) got.push(await s.call('cortex_get', {record_id}));
   assert.deepEqual(got.map(note => note.status), ['replaced', 'current', 'set_aside', 'withdrawn']);
   assert.deepEqual(got.map(note => note.text), [null, BRIDGE[1], null, null]);
-  assert.match(s.tools.find(tool => tool.name === 'cortex_get')!.description!, /not in use: say which `status`/);
+  assert.match(s.tools.find(tool => tool.name === 'cortex_get')!.description!, /withdrawn, replaced or set aside: say which `status`/);
 });
 
 test('C7: a proposal of a note withdrawn is gone, and proposing a withdrawn text still says nothing of it', {timeout: HANG_MS}, async t => {
@@ -638,17 +638,17 @@ test('C7: a proposal of a note withdrawn is gone, and proposing a withdrawn text
 
 // ── C8: versions and launches ──────────────────────────────────────────────
 
-test('C8: without --tidy there is nothing new and every tool answers as before; with it only the state and the read of a note move', {timeout: HANG_MS}, async t => {
+test('C8: without --tidy there is nothing new and every tool answers as before; with it only the state moves', {timeout: HANG_MS}, async t => {
   const f = tray(t);
   f.cards('contradiction', [BRIDGE]);
   const NEW = ['cortex_tidy_ask', 'cortex_tidy_batch', 'cortex_tidy_undo'];
+  // The status of a note is said in every launch since SC-003 annex A4.
   const before = await connect(t, f, {flags: ['--proposals', f.proposals, '--form']});
   const after = await connect(t, f);
   assert.deepEqual(after.tools.map(tool => tool.name).filter(name => !before.tools.some(tool => tool.name === name)).sort(), NEW);
   for (const tool of before.tools) {
     const now = after.tools.find(entry => entry.name === tool.name)!;
     if (tool.name === 'cortex_status') assert.deepEqual([tool._meta, now._meta], [{schema_version: '2'}, {schema_version: '3'}]);
-    else if (tool.name === 'cortex_get') assert.deepEqual([tool._meta, now._meta], [{schema_version: '3'}, {schema_version: '4'}]);
     else assert.deepEqual(now, tool);
   }
   assert.deepEqual(NEW.map(name => after.tools.find(tool => tool.name === name)!._meta), NEW.map(() => ({schema_version: '2'})));

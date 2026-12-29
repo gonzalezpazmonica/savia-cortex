@@ -253,7 +253,8 @@ test('export racing revokes yields self-consistent bundles and touches no other 
       const reply = ok(run);
       assert.match(reply.watermark, /^\d+:[0-9a-f]{64}$/);
       assert.deepEqual({...reply, receipt: null, watermark: null},
-        {record_id: victims[index], version: 2, receipt: null, watermark: null});
+        {record_id: victims[index], version: 2, receipt: null, watermark: null,
+          rested_on_it: {declared: 0, no_longer_current: 0, record_ids: [], claim_ids: [], detail: reply.rested_on_it.detail}});
     }
     const bundles = runs.slice(REVOKERS).map(ok);
     for (const exported of bundles) {

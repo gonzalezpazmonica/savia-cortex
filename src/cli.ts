@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs';
 import { warnBackup } from './backup_warning.ts';
 import { BatchError, parseBatch, runBatch } from './batch.ts';
+import { checkSet, openSet, setRequest } from './bundle_set.ts';
 import { WithdrawnBefore } from './errors.ts';
 import { isExpired, loadIdentity } from './identity.ts';
 import { defaultLocation, requireDefault } from './location.ts';
@@ -11,7 +12,9 @@ import { fts5Problem, refuseInsideModelCall } from './runtime.ts';
 import { readRequest } from './start.ts';
 import { checkInput, CortexError, MAX_BUNDLE_BYTES, Store } from './store.ts';
 
-const operations = ['observe', 'search', 'find', 'revoke', 'export', 'restore', 'batch', 'status'] as const;
+const operations = ['observe', 'search', 'find', 'revoke', 'export', 'restore', 'batch', 'status', 'export-set', 'restore-set'] as const;
+// Both put a copy back, with the same questions and the same answers.
+const isRestore = (command: string | undefined) => command === 'restore' || command === 'restore-set';
 
 async function readInput() {
   const chunks: Buffer[] = [];
@@ -39,8 +42,8 @@ function answerFlags(command: string | undefined, flags: string[]) {
   const keep: string[] = [];
   let skip = false;
   for (let i = 0; i < flags.length; i++) {
-    if (flags[i] === '--skip-withdrawal-check' && !skip && ['observe', 'batch', 'restore'].includes(command!)) skip = true;
-    else if (flags[i] === '--keep' && command === 'restore' && flags[i + 1]) keep.push(flags[++i]);
+    if (flags[i] === '--skip-withdrawal-check' && !skip && (isRestore(command) || command === 'observe' || command === 'batch')) skip = true;
+    else if (flags[i] === '--keep' && isRestore(command) && flags[i + 1]) keep.push(flags[++i]);
     else return undefined;
   }
   return {skipWithdrawalCheck: skip, keep};
@@ -54,6 +57,17 @@ function withDefault(args: string[]): string[] {
   const found = requireDefault();
   const paths = [found.identity.path, found.database.path, ...at === 2 ? [found.proposals.path] : []];
   return [...args.slice(0, at), ...paths, ...args.slice(at + 1)];
+}
+
+async function checkCopy(args: string[]) {
+  if (args.length !== 1 || !args[0]) {
+    process.stderr.write('Usage: cortex check-set <scope.json>\n');
+    process.exitCode = 2;
+    return;
+  }
+  const identity = loadIdentity(args[0]);
+  if (isExpired(identity)) throw new CortexError('IDENTITY_EXPIRED');
+  process.stdout.write(JSON.stringify(checkSet(identity.scope, await readInput())) + '\n');
 }
 
 async function main() {
@@ -73,10 +87,15 @@ async function main() {
   const args = withDefault(given);
   // SC-008 acceptance has its own arguments and reads no standard input.
   if (args[0] === 'proposals') return runProposals(args.slice(1));
-  // SC-006 annex A5: `check` takes no standard input, and only this command loads it.
-  if (args[0] === 'check') return (await import('./check.ts')).checkCommand(args.slice(1));
+  if (args[0] === 'claims') return (await import('./claims_cli.ts')).runClaims(args.slice(1));
+  if (args[0] === 'depends') return (await import('./dependencies_cli.ts')).runDepends(args.slice(1));
+  if (args[0] === 'context') return (await import('./context_cli.ts')).runContext(args.slice(1));
   // SC-012: the phone page takes no scope file or database, and only this command loads it.
   if (args[0] === 'phone') return (await import('./phone.ts')).phoneCommand(args.slice(1));
+  // SC-013 annex A1: looks at a copy, so it takes no database.
+  if (args[0] === 'check-set') return checkCopy(args.slice(1));
+  // SC-025: the registry of sources has its own operations.
+  if (args[0] === 'sources') return (await import('./sources_cli.ts')).sourcesCommand(args.slice(1));
   // `cortex import <folder>` has its own arguments, and writes only after an explicit yes.
   if (args[0] === 'import') return (await import('./import.ts')).importCommand(args.slice(1));
   // SC-017: setting a note aside and recovering it, with arguments of their own and no standard input.
@@ -89,13 +108,17 @@ async function main() {
   if (args[0] === 'modelo') return (await import('./model_cli.ts')).modeloCommand(args.slice(1));
   // SC-029: the criteria that answer the tray for the person.
   if (args[0] === 'criterio') return (await import('./criteria_cli.ts')).criteriaCommand(args.slice(1));
+  // SC-006 annex A5: `check` takes no standard input, and only this command loads it.
+  if (args[0] === 'check') return (await import('./check.ts')).checkCommand(args.slice(1));
+  if (args[0] === 'agenda') return (await import('./agenda_cli.ts')).agendaCommand(args.slice(1));
+  if (args[0] === 'research') return (await import('./research_cli.ts')).researchCommand(args.slice(1));
   const [operation, configPath, databasePath, ...flags] = args;
   // SC-010 annex A2: `read`, the pair of `batch`, with a usage line of its own.
   const command = operation === 'read' ? 'read' : operations.find(value => value === operation);
   const answers = answerFlags(command, flags);
   // `--default` stands for both paths or for neither: it is never taken for the name of a database.
   if (!command || !configPath || !databasePath || databasePath === '--default' || !answers) {
-    const name = command === 'read' ? 'read' : '<observe|search|find|revoke|export|restore|batch|status>';
+    const name = command === 'read' ? 'read' : '<observe|search|find|revoke|export|restore|batch|status|export-set|restore-set>';
     process.stderr.write(`Usage: cortex ${name} <scope.json> <database>\n`);
     process.exitCode = 2;
     return;
@@ -108,13 +131,22 @@ async function main() {
   const batch = command === 'batch' ? parseBatch(input) : undefined;
   // As a batch, `read` is checked before the database is opened.
   if (command === 'read') parseReadWithStart(input);
+  if (command === 'export-set') {
+    setRequest(input, true);
+    // A mistyped path would otherwise give an empty copy that looks good.
+    if (!existsSync(databasePath)) {
+      throw new CortexError('UNAVAILABLE', 'DATABASE_MISSING: there is no database at that path, so there is nothing to copy. Nothing was created');
+    }
+  }
+  // Before the database is opened: a mistyped path of the copy leaves no empty database behind.
+  if (command === 'restore-set') openSet(scope, input);
   // A runtime without FTS5 is left for the store to report.
   if (fts5Problem() === undefined && command !== 'read') checkInput(scope, command, input);
   // SC-008: a restore invalidates the pending proposals of the namespace. The proposal store is
   // only touched when the operator names it, and it is opened before the main database so that
   // a path that is the main database is refused before anything is created.
   // The default memory has one queue, so with --default it is named too.
-  const proposalsPath = command !== 'restore' ? undefined :
+  const proposalsPath = !isRestore(command) ? undefined :
     process.env.CORTEX_PROPOSALS_DB || (given[1] === '--default' ? defaultLocation().proposals.path : undefined);
   // A store that does not exist has nothing to invalidate and is not created.
   if (proposalsPath) refuseMainDatabase(proposalsPath, databasePath);
@@ -123,7 +155,7 @@ async function main() {
   try {
     // status and read only read, and must not create a database that is not there.
     const store = new Store(databasePath, command === 'status' || command === 'read', undefined, undefined,
-      {exclusive: command === 'restore', restoreWaitMs: restoreWaitFromEnv(), ...answers});
+      {exclusive: isRestore(command), restoreWaitMs: restoreWaitFromEnv(), ...answers});
     try {
       let reply, done = false;
       try {

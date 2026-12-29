@@ -14,7 +14,9 @@ TypeScript on Node.js with its own SQLite store ([ADR-003](docs/adr/ADR-003-sqli
 | Save a note | `observe`, or `batch` for many | `cortex_propose_observe` |
 | Find by words or a question | `find` | `cortex_find` |
 | Find an exact piece of text | `search` | `cortex_search` |
-| Read one note | `read` | `cortex_get` |
+| Read one note | — | `cortex_get` |
+| Get what a task needs, in one reply | `context` | `cortex_context` |
+| See what a claim rests on | `claims` (`explain`) | `cortex_explain` |
 | See what a corrected note said before | `proposals` (`history`) | `cortex_history` |
 | Correct a note, keeping the old text as history | `batch` (`replaces`) | `cortex_propose_correct` |
 | Withdraw a note, erasing its text and its history | `revoke`, or `batch` | `cortex_propose_revoke` |

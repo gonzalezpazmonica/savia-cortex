@@ -78,7 +78,8 @@ function offences(source: string): number[] {
 }
 
 // Timers that stand for work of another process: they end nothing and fail nothing.
-const FAKE_WORK: Record<string, number> = {'restore_empty_window.test.ts': 1, 'open_faults.test.ts': 1};
+const FAKE_WORK: Record<string, number> = {'restore_empty_window.test.ts': 1, 'open_faults.test.ts': 1,
+  'backup_set_export.test.ts': 1};
 
 test('no test declares a timeout of its own: the one cap against hangs is tests/support/hang.ts', () => {
   const offenders: string[] = [];

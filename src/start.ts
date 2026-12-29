@@ -1,11 +1,13 @@
 // SC-010 annex A3: the `start` and `history` steps of `cortex read`. `start` is what is given when a session
 // begins: the same selection for every consumer, always saying how much it leaves out. `history` is the one step
-// that gives a text a correction replaced. Contract: docs/contracts/read-v1.md.
+// that gives a text a correction replaced. SC-027 annex A1 adds what waits for attention (src/attention.ts): a section
+// of `start` when it is asked for, and the `due` step that gives all of it. Contract: docs/contracts/read-v1.md.
+import { waitingFor } from './agenda.ts';
+import * as attention from './attention.ts';
 import { CortexError } from './errors.ts';
-import type { Version } from './history.ts';
-import { atStep, meter, parseReadWithStart, ReadError, readCursor, type StartStep,
+import { atStep, type Attention, meter, parseReadWithStart, ReadError, readCursor, type StartStep,
   writeCursor } from './read_batch.ts';
-import { currentNotes, READS, type ReadContext } from './reads.ts';
+import { currentNotes, keptNotes, READS, type ReadContext } from './reads.ts';
 import { type Dict, fieldColumns, restoreMark, type Scope } from './schema.ts';
 import type { Store } from './store.ts';
 
@@ -166,9 +168,52 @@ function startStep(context: ReadContext, asked: Extract<StartStep, {op: 'start'}
     bytes: chosen.reduce((sum, held) => sum + held.size, 0), max_bytes, rest, notes: chosen.map(held => held.note)};
 }
 
-// Every page of the history read, inside the snapshot of the request.
-function historyOf(context: ReadContext, record_id: string): Version[] {
-  const versions: Version[] = [];
+// How much of a text and how many changes the section of `start` shows of one petition.
+const SHOWN = 200;
+const SHOWN_CHANGES = 3;
+// What is shown of them, less and less, until the first petition fits: one of them must not leave the section empty.
+const SHORTER = [[SHOWN_CHANGES, SHOWN], [1, SHOWN], [1, 40], [1, 0]] as const;
+
+function shortened(whole: attention.Item, changes: number, length: number): attention.Item {
+  const characters = Array.from(whole.untrusted_text ?? '');
+  if (characters.length <= length && whole.changes.length <= changes) return whole;
+  return {...whole, changes: whole.changes.slice(0, changes),
+    ...(whole.untrusted_text !== undefined && {untrusted_text: characters.slice(0, length).join('')}), cut: true};
+}
+
+const due = (context: ReadContext, named: ReadonlySet<string>, project: string) =>
+  waitingFor(context, keptNotes(context.db, context.namespace, named), project);
+
+// How many wait, by kind, and the first of them that fit, cut short. The bytes are its own: it
+// takes nothing from those of the notes.
+function attentionSection(context: ReadContext, asked: Attention, project: string, named: ReadonlySet<string>, principal: string) {
+  const {items: all, ...found} = due(context, named, project);
+  const items: attention.Item[] = [];
+  let bytes = 0;
+  for (const whole of all) {
+    let item = whole;
+    let size = 0;
+    for (const [changes, length] of SHORTER) {
+      item = shortened(whole, changes, length);
+      size = Buffer.byteLength(JSON.stringify(item), 'utf8') + 1;
+      // Only the first one is cut further.
+      if (items.length > 0 || size <= asked.max_bytes) break;
+    }
+    if (bytes + size > asked.max_bytes) break;
+    bytes += size;
+    items.push(item);
+  }
+  const waiting = asked.proposals === undefined ? undefined : attention.waiting(context, principal, asked.proposals);
+  return {authorizes_action: false, notice: attention.NOTICE, ...found, items, omitted: all.length - items.length, bytes,
+    max_bytes: asked.max_bytes, rest: items.length < all.length || items.some(item => item.cut) ? {op: 'due', project} : null,
+    proposals: waiting === undefined ? {counted: false} : {counted: true, waiting}};
+}
+
+type History = ReturnType<Store['history']>;
+
+// Every page of `history`, read from the snapshot of the request.
+function allVersions(context: ReadContext, record_id: string): History {
+  const versions: History = [];
   for (let skip: number | null = 0; skip !== null;) {
     const page: ReturnType<typeof READS.history> = READS.history(context, {record_id, skip});
     versions.push(...page.versions);
@@ -179,20 +224,20 @@ function historyOf(context: ReadContext, record_id: string): Version[] {
 
 // The versions of one note, from the oldest to the one in force. Of a note that was retired nothing is given: it
 // is asked by any of its versions and answered by what is left of the last one.
-function historyStep(record_id: string, versions: Version[]) {
+function historyStep(record_id: string, versions: History) {
   const asked = versions.find(version => version.record_id === record_id);
   const last = versions.filter(version => version.replaced_by === null);
   const status = !asked ? 'not_found' : last.every(version => version.state === 'withdrawn') ? 'withdrawn' : 'found';
   return {op: 'history', record_id, status, versions: status !== 'found' ? [] :
-    versions.map(({source_ref, entered_via, principal, ...version}) => version)};
+    versions.map(({source_ref, entered_via, principal, reason_code, via, ...version}) => version)};
 }
 
-type Input = {request: Dict; withheld: () => string[]; warnings: () => object[]};
+type Input = {request: Dict; principal: string; withheld: () => string[]; warnings: () => object[]};
 
 // Answers a request that has a `start` or a `history` step, all its steps from one snapshot. The other steps are
 // those of `batch`, asked one by one inside this transaction.
 function withStart(context: ReadContext, data: Dict) {
-  const {request, withheld, warnings} = data as unknown as Input;
+  const {request, principal, withheld, warnings} = data as unknown as Input;
   const steps = parseReadWithStart(request);
   const {db} = context;
   const take = meter();
@@ -207,8 +252,16 @@ function withStart(context: ReadContext, data: Dict) {
       exec: (sql: string) => { if (sql !== 'BEGIN' && sql !== 'COMMIT') db.exec(sql); },
     } as ReadContext['db']};
     const answers = steps.map((step, index) => atStep(index, () => {
-      if (step.op === 'start') return take(index, startStep(inside, step, named, keptBack));
-      if (step.op === 'history') return take(index, historyStep(step.record_id, historyOf(inside, step.record_id)));
+      if (step.op === 'start') {
+        const notes = startStep(inside, step, named, keptBack);
+        return take(index, step.attention === undefined ? notes :
+          {...notes, attention: attentionSection(inside, step.attention, step.project, named, principal)});
+      }
+      if (step.op === 'due') {
+        return take(index, {op: step.op, project: step.project, authorizes_action: false, notice: attention.NOTICE,
+          ...due(inside, named, step.project)});
+      }
+      if (step.op === 'history') return take(index, historyStep(step.record_id, allVersions(inside, step.record_id)));
       try {
         return take(index, READS.batch(inside, {schema_version: 1, steps: [(request.steps as unknown[])[index]]}).steps[0]);
       } catch (error) {
@@ -226,11 +279,11 @@ function withStart(context: ReadContext, data: Dict) {
 
 Object.assign(READS, {withStart});
 
-// What `cortex read` answers. A request with a `start` or a `history` step also carries the warnings of the
+// What `cortex read` answers. A request with a `start`, a `history` or a `due` step also carries the warnings of the
 // database in the reply, so that a consumer that drops stderr still has them.
 export function readRequest(store: Store, scope: Scope, request: unknown) {
   const reader = store.reader(scope) as ReturnType<Store['reader']> & {withStart: (input: Input) => object};
-  if (!parseReadWithStart(request).some(step => step.op === 'start' || step.op === 'history')) return reader.batch(request);
-  return reader.withStart({request: request as Dict,
+  if (!parseReadWithStart(request).some(step => step.op === 'start' || step.op === 'history' || step.op === 'due')) return reader.batch(request);
+  return reader.withStart({request: request as Dict, principal: scope.principal,
     withheld: () => store.withheldVersions(scope.namespace), warnings: () => store.warnings});
 }

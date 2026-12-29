@@ -12,7 +12,7 @@ import { redact } from './reads.ts';
 import { bounded, type Dict, DOORS, fieldColumns, fieldsFrom, integer, NO_FIELDS, object, reasonCode, type RecordRow, sha, timestamp, uncheckedUnions } from './schema.ts';
 import { fits, type Pick as Sentence } from './tidy_union.ts';
 
-const MAX_BUNDLE_RECORDS = 4096;
+export const MAX_BUNDLE_RECORDS = 4096;
 export const MAX_BUNDLE_BYTES = 8 * 1024 * 1024;
 // Saving is not stopped by the export limit, so the operator is warned from this share of either
 // limit. The largest note (64 KiB, 6 bytes per byte once escaped) is under 5% of the byte limit,
@@ -36,9 +36,9 @@ export function backupWarning(status: BackupStatus, saved = 'the note was saved'
     warning: over ? 'BACKUP_OVER_LIMIT' : 'BACKUP_NEAR_LIMIT',
     detail: over ?
       `${saved}, but this namespace no longer fits in a backup: export fails. Nothing was lost. ` +
-      'Run export to read what to do' :
+      'export-set copies it, in parts and without that limit' :
       `${saved}. About ${status.notes_left} more notes fit in a backup (limit: ${MAX_BUNDLE_RECORDS} ` +
-      'records and 8 MiB). Past that, saving still works but export fails',
+      'records and 8 MiB). Past that, saving still works but export fails, and the copy is made with export-set',
     records: status.records, notes_left: status.notes_left,
   };
 }
@@ -49,12 +49,12 @@ function exportLimit(records: number): CortexError {
     `this namespace holds ${records} records and a backup takes at most ${MAX_BUNDLE_RECORDS}` :
     `the backup of this namespace (${records} records) would be larger than 8 MiB`;
   return new CortexError('LIMIT_EXCEEDED', `export refused: ${cause}. Nothing was lost or changed: every note ` +
-    'is still in the database and can be read and saved as before. Do not delete the database. This version ' +
-    'cannot export a namespace over the limit, and withdrawn notes still count. What to do: keep your last ' +
-    'export. To copy what is there now, stop every cortex command that writes and copy the database file ' +
-    'together with <database>.withdrawn. That file copy is not a checked backup: using an old one brings back ' +
-    'notes withdrawn after it was made, so withdraw them again. To keep exports of new notes, save them in ' +
-    'a new database');
+    'is still in the database and can be read and saved as before. Do not delete the database. One bundle ' +
+    'does not take more, and withdrawn notes still count. What to do: run export-set, which copies all of it in ' +
+    'parts, and check-set, which says whether that copy is whole. restore-set puts it back. ' +
+    'If export-set cannot run, stop every cortex command that writes and copy the ' +
+    'database file together with <database>.withdrawn. That file copy is not a checked backup: using an old one brings ' +
+    'back notes withdrawn after it was made, so withdraw them again');
 }
 
 // Rules 1 to 3: the manifest of a bundle, from version 2 on. Returns the ids it names; a bundle whose manifest or
@@ -82,7 +82,7 @@ function manifestIds(data: Dict, records: Core[]): Set<string> {
 
 // SC-017: that a note of the copy is set aside, or derives from one (`with`) that is. Version 5 is a copy that has any: a
 // version of Cortex that does not know of them refuses it, instead of serving those notes.
-type SetAside = {record_id: string; with: string; via: typeof DOORS[number]; at: string};
+export type SetAside = {record_id: string; with: string; via: typeof DOORS[number]; at: string};
 
 // Those of these records, both ends in force in the copy.
 function asideIn(db: DatabaseSync, namespace: string, inForce: (id: string) => boolean): SetAside[] {
@@ -97,11 +97,11 @@ function asideIn(db: DatabaseSync, namespace: string, inForce: (id: string) => b
 
 // SC-029: the criteria of the namespace. Version 6 is a copy that has any, for the same reason. One that names a text that was
 // withdrawn stays out: the copy would give that text.
-function criteriaIn(db: DatabaseSync, ledger: Ledger, namespace: string): criteria.Criterion[] {
+export function criteriaIn(db: DatabaseSync, ledger: Ledger, namespace: string): criteria.Criterion[] {
   return criteria.stored(db, namespace).filter(({rule}) => criteria.wordsOf(rule).every(name => within(ledger, namespace, name).length === 0));
 }
 
-function readAside(value: unknown): SetAside {
+export function readAside(value: unknown): SetAside {
   const data = object(value);
   const via = DOORS.find(door => door === data.via);
   if (via === undefined) throw new CortexError('INVALID_BUNDLE');
@@ -119,7 +119,7 @@ function asideFits(records: Core[], aside: SetAside[]): boolean {
 // for one written by hand. Version 7 is a copy with any made of sentences or with criteria (SC-029): it always has the list of the
 // criteria, also empty, and names every union it has, so that one whose sentences are missing is told apart. Version 6 was given
 // by two changes made at the same time, each with its own list: both are read.
-type Union = {record_id: string; sentences: Array<Sentence & {version: number}> | null};
+export type Union = {record_id: string; sentences: Array<Sentence & {version: number}> | null};
 
 // Each note of these that replaced two or more, with them.
 function joinedBy(left: Array<Pick<Left, 'record_id' | 'how' | 'replaced_by'>>): Map<string, Set<string>> {
@@ -130,18 +130,22 @@ function joinedBy(left: Array<Pick<Left, 'record_id' | 'how' | 'replaced_by'>>):
   return new Map([...found].filter(([, notes]) => notes.size > 1));
 }
 
+// The unions that have to say where their sentences come from: those made of sentences, and one that no copy said rightly, which goes on
+// being so in the next copy until somebody looks at it.
+export function unionsOwed(db: DatabaseSync, namespace: string): Set<string> {
+  return new Set([...uncheckedUnions(db, namespace), ...db.prepare(`SELECT json_extract(response,'$.record_id') AS id FROM receipts
+    WHERE namespace=? AND operation='tidy' AND json_extract(response,'$.answer')='join'`).all(namespace).map(row => String(row.id))]);
+}
+
 function unionsIn(db: DatabaseSync, namespace: string, left: Left[], withdrawn: (id: string) => boolean, all: boolean): Union[] {
   const joined = [...joinedBy(left).keys()].filter(id => !withdrawn(id)).sort();
   if (joined.length === 0 || !db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='union_sentences'").get()) return [];
   const rows = db.prepare(`SELECT source_id AS record_id, source_version AS version, sentence FROM union_sentences
     WHERE namespace=? AND union_id=? ORDER BY position`);
-  const made = db.prepare(`SELECT 1 FROM receipts WHERE namespace=? AND operation='tidy' AND json_extract(response,'$.answer')='join'
-    AND json_extract(response,'$.record_id')=?`);
-  // One that no copy said rightly goes on being so in the next copy, until somebody looks at it.
-  const unchecked = uncheckedUnions(db, namespace);
+  const owed = unionsOwed(db, namespace);
   const unions = joined.map((record_id): Union => {
     const sentences = rows.all(namespace, record_id).map(row => ({...row})) as NonNullable<Union['sentences']>;
-    return {record_id, sentences: sentences.length > 0 || unchecked.has(record_id) || made.get(namespace, record_id) ? sentences : null};
+    return {record_id, sentences: sentences.length > 0 || owed.has(record_id) ? sentences : null};
   });
   return all || unions.some(union => union.sentences !== null) ? unions : [];
 }
@@ -154,7 +158,7 @@ function moreOf(db: DatabaseSync, ledger: Ledger, namespace: string, left: Left[
   return {set_aside: aside, ...(unions.length + rules.length > 0 && {unions, criteria: rules})};
 }
 
-function readUnion(value: unknown): Union {
+export function readUnion(value: unknown): Union {
   const data = object(value);
   if (data.sentences !== null && !Array.isArray(data.sentences)) throw new CortexError('INVALID_BUNDLE');
   return {record_id: bounded(data.record_id, 128), sentences: data.sentences === null ? null : (data.sentences as unknown[]).map(item => {
@@ -165,9 +169,12 @@ function readUnion(value: unknown): Union {
 
 // The unions of a copy that say rightly where their sentences come from, and those that do not or that it does not name.
 function checkUnions(records: Core[], departures: Left[], old: Array<{record_id: string; text: string}>, unions: Union[]) {
-  const joined = joinedBy(departures);
   const texts = new Map([...old.map(row => [row.record_id, row.text] as const),
     ...records.filter(row => row.text !== null).map(row => [row.id, row.text!] as const)]);
+  return unionsRight(joinedBy(departures), id => texts.get(id), unions);
+}
+
+export function unionsRight(joined: Map<string, Set<string>>, text: (id: string) => string | undefined, unions: Union[]) {
   const named = new Map(unions.map(union => [union.record_id, union]));
   const right: Array<{record_id: string; sentences: NonNullable<Union['sentences']>}> = [];
   const wrong: string[] = [];
@@ -175,7 +182,7 @@ function checkUnions(records: Core[], departures: Left[], old: Array<{record_id:
     const sentences = named.get(record_id)?.sentences;
     if (sentences === null) continue;
     if (sentences && new Set(sentences.map(row => row.record_id)).size > 1 && sentences.every(row => row.version === 1 && notes.has(row.record_id)) &&
-        fits(texts.get(record_id), sentences, id => texts.get(id))) right.push({record_id, sentences});
+        fits(text(record_id), sentences, text)) right.push({record_id, sentences});
     else wrong.push(record_id);
   }
   return {right, wrong};
@@ -203,7 +210,7 @@ function validateRecord(value: unknown): Core {
 }
 
 // SC-006 annex A4: a record of version 3 carries its fields too, in this order, which its hash covers.
-function validateNote(value: unknown): RecordRow {
+export function validateNote(value: unknown): RecordRow {
   return {...validateRecord(value), ...fieldsFrom(object(value))};
 }
 
@@ -212,7 +219,7 @@ type Left = {record_id: string} & history.Departure;
 // What the reader of a copy, or of its size, has to leave out: what the ledger hides, and what is known as withdrawn.
 export type Hidden = {hiddenByLedger: () => Set<string>; gone: () => Set<string>};
 
-function leaving(db: DatabaseSync, namespace: string, named: Set<string>, {gone}: Hidden) {
+export function leaving(db: DatabaseSync, namespace: string, named: Set<string>, {gone}: Hidden) {
   const left = history.departures(db, namespace, gone(), named);
   return (row: Pick<RecordRow, 'id' | 'version' | 'withdrawn_at'>): Left[] =>
     left(row).map(({how, reason_code, via, at, replaced_by}) => ({record_id: row.id, how, reason_code, via, at, replaced_by}));
@@ -310,13 +317,7 @@ export function exportBundle(db: DatabaseSync, ledger: Ledger, namespace: string
   const withdrawals = records.filter(record => record.version === 2)
     .map(record => ({record_id: record.id, version: record.version}));
   // Rule 12: the ledger is completed before a watermark is read from it.
-  if (!readOnly) {
-    try { syncLedgers(db, ledger); } catch (error) {
-      // Only file system errors are about the ledger; a busy database keeps its own error.
-      if ((error as NodeJS.ErrnoException).syscall === undefined) throw error;
-      throw new CortexError('UNAVAILABLE', `WITHDRAWAL_LEDGER_UNREADABLE: ${RECOVERY.WITHDRAWAL_LEDGER_UNREADABLE}`, error);
-    }
-  }
+  if (!readOnly) completeLedger(db, ledger);
   const inForce = new Set(records.filter(record => record.version === 1).map(record => record.id));
   const aside = asideIn(db, namespace, id => inForce.has(id));
   const ways = [...replaced, ...withdrawn];
@@ -334,13 +335,21 @@ export function exportBundle(db: DatabaseSync, ledger: Ledger, namespace: string
   throw exportRefusal(db, namespace);
 }
 
+export function completeLedger(db: DatabaseSync, ledger: Ledger) {
+  try { syncLedgers(db, ledger); } catch (error) {
+    // Only file system errors are about the ledger; a busy database keeps its own error.
+    if ((error as NodeJS.ErrnoException).syscall === undefined) throw error;
+    throw new CortexError('UNAVAILABLE', `WITHDRAWAL_LEDGER_UNREADABLE: ${RECOVERY.WITHDRAWAL_LEDGER_UNREADABLE}`, error);
+  }
+}
+
 function exportRefusal(db: DatabaseSync, namespace: string): CortexError {
   const row = db.prepare('SELECT COUNT(*) AS n FROM records WHERE namespace=?').get(namespace)!;
   return exportLimit(Number(row.n));
 }
 
 // How the notes of a version 4 bundle left, and the replaced texts it carries.
-function readLeft(value: unknown): Left {
+export function readLeft(value: unknown): Left {
   const data = object(value);
   if ((data.how !== 'replaced' && data.how !== 'withdrawn') || data.reason_code === undefined) throw new CortexError('INVALID_BUNDLE');
   const via = DOORS.find(door => door === data.via);
@@ -350,7 +359,7 @@ function readLeft(value: unknown): Left {
     replaced_by: data.replaced_by === null ? null : bounded(data.replaced_by, 128)};
 }
 
-function readText(value: unknown) {
+export function readText(value: unknown) {
   const data = object(value);
   return {record_id: bounded(data.record_id, 128), text: bounded(data.text, 65536)};
 }
@@ -519,30 +528,52 @@ export function planRestore({version, records, named, departures, old, aside, un
   return {rows, left, texts, set, unions, unchecked, waiting};
 }
 
+// What the person is told of the unions of a copy that are there without their sentences: `unchecked` in force, `waiting` as history.
+export function sayUnchecked(ledger: Ledger, unchecked: string[], waiting: string[]) {
+  const wrong = [...unchecked, ...waiting];
+  if (wrong.length === 0) return;
+  ledger.warnings.push({warning: 'UNION_NOT_CHECKED', record_ids: wrong, detail: `${wrong.length} note(s) of this copy join others, and ` +
+    'the copy does not say, or says wrongly, which note each sentence comes from. ' + (unchecked.length === 0 ? '' :
+    (waiting.length === 0 ? 'They are' : `${unchecked.length} are`) + ' set aside: not used, not lost. Read each one and, if it is right, ' +
+    'run cortex recover <scope.json> <database> <record_id> --version 1') + (unchecked.length === 0 || waiting.length === 0 ? '' : '. ') +
+    (waiting.length === 0 ? '' : `${waiting.length} were replaced by a later note (${waiting.join(', ')}): not used now, and set aside if they come back`)});
+}
+
 // SC-014 on `restore`: a record that would come back with a text withdrawn under another identifier, one
 // that neither the ledger nor the manifest names, stops the restore unless the operator keeps it by name.
 // A replaced text that comes back as history is checked as one that comes back current.
-export function checkRestored(db: DatabaseSync, ledger: Ledger, namespace: string, records: RecordRow[],
-    options: {keep?: string[]; skipWithdrawalCheck?: boolean}) {
+// `look` takes them one by one and `finish` says of all of them at once.
+export type Answers = {keep?: string[]; skipWithdrawalCheck?: boolean};
+export function restoredCheck(db: DatabaseSync, ledger: Ledger, namespace: string, options: Answers) {
   const keep = new Set(options.keep);
   const stopped: string[] = [];
   let skipped = false;
-  for (const record of records) {
-    if (options.skipWithdrawalCheck) {
-      skipped ||= skippedCheck(ledger, namespace).length > 0;
-      continue;
-    }
-    const found = matching(ledger, namespace, record.text!);
-    if (found.length === 0) continue;
-    if (!keep.has(record.id)) stopped.push(record.id);
-    else recordAnswer(db, namespace, record.id, 'restore', found.map(id => [id, 'kept']));
-  }
-  if (skipped) recordAnswer(db, namespace, '', 'restore', [['', 'check_skipped']]);
-  if (stopped.length > 0) {
-    throw new WithdrawnBefore(stopped, 'records of this bundle hold a text that was withdrawn under another ' +
-      'identifier. Nothing was restored and nothing was deleted. To keep them, run restore again adding ' +
-      '--keep <record_id> for each one in record_ids');
-  }
+  return {
+    look(id: string, text: string) {
+      if (options.skipWithdrawalCheck) {
+        skipped ||= skippedCheck(ledger, namespace).length > 0;
+        return;
+      }
+      const found = matching(ledger, namespace, text);
+      if (found.length === 0) return;
+      if (!keep.has(id)) stopped.push(id);
+      else recordAnswer(db, namespace, id, 'restore', found.map(name => [name, 'kept']));
+    },
+    finish() {
+      if (skipped) recordAnswer(db, namespace, '', 'restore', [['', 'check_skipped']]);
+      if (stopped.length > 0) {
+        throw new WithdrawnBefore(stopped, 'records of this bundle hold a text that was withdrawn under another ' +
+          'identifier. Nothing was restored and nothing was deleted. To keep them, run restore again adding ' +
+          '--keep <record_id> for each one in record_ids');
+      }
+    },
+  };
+}
+
+export function checkRestored(db: DatabaseSync, ledger: Ledger, namespace: string, records: RecordRow[], options: Answers) {
+  const check = restoredCheck(db, ledger, namespace, options);
+  for (const record of records) check.look(record.id, record.text!);
+  check.finish();
 }
 
 // SC-006 annex A6: joining another database to this one. `readSide` says what one of them holds, `planJoin` decides from

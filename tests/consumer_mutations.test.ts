@@ -15,14 +15,15 @@ const SUITE = 'tests/consumer_contract.test.ts';
 const COPIED = ['package.json', 'src', 'docs/contracts/consumers.md', SUITE, 'tests/support/consumer.ts', 'tests/support/hang.ts'];
 
 type Mutation = [promise: string, breaks: string, file: string, from: string, to: string];
-const RESTORE_TARGET = `if (this.db.prepare('SELECT 1 FROM records LIMIT 1').get() ||
-          this.db.prepare('SELECT 1 FROM receipts LIMIT 1').get() || this.db.prepare('SELECT 1 FROM criteria LIMIT 1').get()) {`;
+const RESTORE_TARGET = `if (['records', 'receipts', 'claims', 'sources', 'criteria'].some(table => this.db.prepare(\`SELECT 1 FROM \${table} LIMIT 1\`).get())) {`;
 const RESTORE = 'return this.restoreLocked(namespace, bundle, bundle.version === 1 ? undefined : data.watermark as string);';
 const READ = 'return this.reader(scope)[operation](input, budget);';
 const STATUS_OPENS = 'new Store(databasePath, command === \'status\' || command === \'read\',';
 
 const MUTATIONS: Mutation[] = [
-  ['P01', 'an expired scope still works', 'cli.ts', 'if (isExpired(identity)) throw', 'if (false) throw'],
+  ['P01', 'an expired scope still works', 'cli.ts',
+    "if (isExpired(identity)) throw new CortexError('IDENTITY_EXPIRED');\n  const {scope} = identity;",
+    "if (false) throw new CortexError('IDENTITY_EXPIRED');\n  const {scope} = identity;"],
   ['P02', 'batch answers its rows in another order', 'batch.ts',
     'return {observe: stored.map(shown),', 'return {observe: stored.map(shown).reverse(),'],
   ['P03', 'a repeated batch does not say it was replayed', 'store.ts',

@@ -2,7 +2,8 @@
 // from the main database each time and only go out; the tray (src/tidy_store.ts) never gets them. The interface is
 // docs/contracts/tidy-v0.md.
 import { CortexError } from './errors.ts';
-import type { ReasonCode, Version } from './history.ts';
+import type { ReasonCode } from './history.ts';
+import type { ShownVersion as Version } from './reads.ts';
 import { type Door, type Scope, sha } from './schema.ts';
 import { bounded, integer, object, scopeFrom, type Standing, type Store, type TidyNote, type TidyUndone } from './store.ts';
 import { type Joined, unionOf } from './tidy_union.ts';

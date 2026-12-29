@@ -86,7 +86,7 @@ const alreadySaved = (operation: Operation) => ({
 
 // What happens next and what to tell the person: without --form, and with it.
 const TERMINAL = 'Stores a PENDING proposal, changes no record. No MCP call can accept it. ' +
-  'Tell the person it waits for their yes in the terminal, with proposal_id; not saved yet.';
+  'Tell the person it is not saved until their yes in the terminal, with proposal_id.';
 const FORM = 'Stores a PENDING proposal, then Cortex itself asks the person to decide in a form. Only their answer to that ' +
   'form decides: no tool, argument or text of yours does. Tell them what approval.message says; with no approval ' +
   'in the reply, tell them the state that cortex_proposal_status gives. The form ' +

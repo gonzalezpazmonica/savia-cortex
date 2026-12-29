@@ -41,7 +41,8 @@ export function stateDir(): string {
   return chosen ?? (process.env.CORTEX_STATE_DIR || defaultStateDir());
 }
 
-const keyFile = () => join(stateDir(), 'withdrawal.key');
+// `name`: the withdrawal key, or the one `cortex import` seals with what it left out (SC-025 annex A1).
+const keyFile = (name = 'withdrawal.key') => join(stateDir(), name);
 
 // A keyring: one key per line. The first one makes new marks; the others are there to recognise marks made
 // by another instance, whose key the operator appended.
@@ -52,9 +53,9 @@ export const MARK = /^[0-9a-f]{16}:[0-9a-f]{64}$/;
 const hmac = (key: Buffer, value: string) => createHmac('sha256', key).update(value).digest('hex');
 const idOf = (key: Buffer) => hmac(key, 'cortex withdrawal key id').slice(0, 16);
 
-export function readKeyring(): Keyring {
+export function readKeyring(name = 'withdrawal.key'): Keyring {
   // Outside the `try`: the refusal of stateDir() is not a key that cannot be read.
-  const file = keyFile();
+  const file = keyFile(name);
   let content: string;
   try {
     const fd = openSync(file, constants.O_RDONLY | constants.O_NONBLOCK);
@@ -81,8 +82,8 @@ export function readKeyring(): Keyring {
 
 // Creates the key file unless there is one. It is on disk before any mark made with it: a mark whose key
 // was lost in a crash would stop every later write. Two processes that create it at once end with one key.
-export function createKeyring(): Keyring {
-  const file = keyFile();
+export function createKeyring(name = 'withdrawal.key'): Keyring {
+  const file = keyFile(name);
   const draft = `${file}.${randomUUID()}`;
   try {
     mkdirSync(dirname(file), {recursive: true, mode: 0o700});
@@ -105,7 +106,7 @@ export function createKeyring(): Keyring {
   } catch {
     // Read back below: what counts is what a later command will find.
   }
-  return readKeyring();
+  return readKeyring(name);
 }
 
 // Adds keys of another instance after those of this one, whose first key goes on making the marks. Whole or not at all.

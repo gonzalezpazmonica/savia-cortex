@@ -1,4 +1,3 @@
-import { DatabaseSync } from 'node:sqlite';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { Protocol } from '@modelcontextprotocol/sdk/shared/protocol.js';
@@ -6,12 +5,12 @@ import {
   CallToolRequestSchema, ErrorCode, ListToolsRequestSchema, McpError, RequestSchema,
   type CallToolResult,
 } from '@modelcontextprotocol/sdk/types.js';
-import { hiddenRow } from './claims.ts';
 import { isExpired, loadIdentity } from './identity.ts';
 import { requireDefault } from './location.ts';
+import { explainData, getData, notesInForce } from './mcp_brain.ts';
 import { readBudget } from './mcp_budget.ts';
 import type { FormClient } from './mcp_form.ts';
-import { historyData, noteData, withNotes } from './mcp_notes.ts';
+import { historyData, withNotes } from './mcp_notes.ts';
 import { openProposals, PROPOSAL_MAX_BUFFER } from './mcp_propose.ts';
 import {
   DEFAULT_LIMIT, TIDY_VERSIONS, TOOLS, TOOL_VERSIONS, VERSION, checkArguments, envelope, instructions, invalidInput, readTools, statusData,
@@ -19,7 +18,7 @@ import {
 } from './mcp_schema.ts';
 import { openTidy } from './mcp_tidy.ts';
 import { refuseInsideModelCall } from './runtime.ts';
-import { CortexError, READ_BUSY_TIMEOUT_MS, Store } from './store.ts';
+import { CortexError, Store } from './store.ts';
 
 // Accept any tools/call params so that every malformed call reaches the handler
 // and gets the same typed Cortex denial. The handler validates name, task and arguments.
@@ -27,7 +26,8 @@ const cortexCallSchema = CallToolRequestSchema.extend({params: RequestSchema.sha
 type Params = Record<string, unknown> | undefined;
 type Scope = {principal: string, namespace: string};
 
-type ReadTool = 'cortex_status' | 'cortex_search' | 'cortex_find' | 'cortex_get' | 'cortex_history';
+type ReadTool = 'cortex_status' | 'cortex_search' | 'cortex_find' | 'cortex_get' | 'cortex_history' | 'cortex_context' |
+  'cortex_explain';
 
 // The store says a warning once in its life, and this server lives long: each call asks a store of its own.
 // It is asked after the read, and never waits long for a lock: the reply already has its data.
@@ -56,18 +56,10 @@ function databaseWarnings(path: string, scope: Scope): Warning[] {
   }
 }
 
-// The notes a reader can be served: neither withdrawn, nor derived from a withdrawn one, nor named by the ledger.
-function liveRecords(path: string, namespace: string, hiddenByLedger: number): number {
-  const db = new DatabaseSync(path, {readOnly: true});
-  try {
-    db.exec(`PRAGMA busy_timeout = ${READ_BUSY_TIMEOUT_MS}`);
-    const rule = hiddenRow(db);
-    const row = db.prepare(`SELECT count(*) AS n FROM records WHERE namespace=? AND text IS NOT NULL AND NOT ${rule.sql}`)
-      .get(namespace, ...rule.bind(namespace));
-    return Math.max(0, Number(row?.n) - hiddenByLedger);
-  } finally {
-    db.close();
-  }
+// The ids of claims come from another tool than those of notes, so the advice differs.
+function noClaim(): CallToolResult {
+  const {content: [code]} = toolError('NOT_FOUND');
+  return {isError: true, content: [code!, {type: 'text', text: 'change: no claim with this id is visible here. Use an id from cortex_context.'}]};
 }
 
 /** Runs one store read and maps its failures to the closed error set. NOT_FOUND carries no diagnostic, so it is the same for an absent and a foreign id. */
@@ -79,7 +71,7 @@ function read(tool: ReadTool, run: () => Record<string, unknown>, warnings: () =
     return {structuredContent, content: [{type: 'text', text: JSON.stringify(structuredContent)}]};
   } catch (error) {
     if (error instanceof CortexError && error.code === 'INVALID_INPUT') throw invalidInput();
-    if (error instanceof CortexError && error.code === 'NOT_FOUND') return toolError('NOT_FOUND');
+    if (error instanceof CortexError && error.code === 'NOT_FOUND') return tool === 'cortex_explain' ? noClaim() : toolError('NOT_FOUND');
     if (error instanceof CortexError && (error.code === 'DEADLINE_EXCEEDED' || error.code === 'WORK_CAP_EXCEEDED')) {
       diagnostic(error.code);
       return toolError(error.code);
@@ -252,8 +244,7 @@ async function main() {
             if (!(error instanceof CortexError && error.code === 'NOT_FOUND')) throw error;
           }
           found = warnings();
-          const hidden = found.find(entry => entry.code === 'WITHDRAWN_BY_LEDGER')?.count ?? 0;
-          return statusData(liveRecords(databasePath, scope.namespace, hidden), proposals?.pending() ?? null, !!proposals, tidy?.count());
+          return statusData(notesInForce(store.reader(scope)), proposals?.pending() ?? null, !!proposals, tidy?.count());
         }, () => found, tidy ? TIDY_VERSIONS.cortex_status : undefined);
       }
       case 'cortex_search':
@@ -266,13 +257,13 @@ async function main() {
         }, warnings);
       case 'cortex_get':
         // Closed input: record_id alone. A namespace or principal argument is refused before any lookup.
-        return read(name, () => {
-          const note = store.note(scope, args.record_id as string);
-          // A tidy replaces and sets aside: with it, a note without text says which of the three it is.
-          return {...noteData(note), ...(tidy ? {status: note.status} : {})};
-        }, warnings, tidy ? TIDY_VERSIONS.cortex_get : undefined);
+        return read(name, () => getData(store.note(scope, args.record_id as string)), warnings);
       case 'cortex_history':
         return read(name, () => historyData(store.history(scope.namespace, args.record_id as string), args.record_id as string), warnings);
+      case 'cortex_context':
+        return read(name, () => store.reader(scope).context(args, budget) as unknown as Record<string, unknown>, warnings);
+      case 'cortex_explain':
+        return read(name, () => explainData(store.reader(scope), args.claim_id, budget), warnings);
     }
   });
 

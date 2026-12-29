@@ -158,7 +158,7 @@ test('MCP rejects invalid, oversized and unknown calls as typed InvalidParams be
     message: 'Unknown Cortex tool. Change the request.',
     data: {code: 'UNKNOWN_TOOL', action: 'change'},
   };
-  for (const name of ['cortex_context', 'cortex_explain', 'cortex_observe', 'records', '']) {
+  for (const name of ['cortex_job_status', 'cortex_propose', 'cortex_observe', 'records', '']) {
     assert.deepEqual(await denial(client, {name, arguments: {query: 'readiness', limit: 1}}), unknown, name);
     assert.deepEqual(await denial(client, {name, arguments: 'x'}), unknown, `${name} with string arguments`);
   }

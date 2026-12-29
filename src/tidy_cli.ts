@@ -108,7 +108,8 @@ const ANSWERS: Record<AnswerName, string> = {keep: 'quedarse con una (record_id)
   join: 'unirlas en una nota: solo en las tarjetas de tipo «union»', reject: 'no: dejarlo como está y no volver a proponerlo', later: 'decidirlo en otro momento'};
 const DOORS: Record<string, string> = {form: 'con tu sí en el formulario', terminal: 'con tu sí en el terminal', direct: 'escrita directamente, sin preguntar',
   unknown: 'no consta cómo'};
-const STATES: Record<string, string> = {current: 'vigente', replaced: 'sustituida', set_aside: 'apartada', withdrawn: 'retirada', not_found: 'no está'};
+const STATES: Record<string, string> = {current: 'vigente', replaced: 'sustituida', set_aside: 'apartada', withdrawn: 'retirada',
+  condition_not_met: 'guardada, pero su condición no se cumple', not_found: 'no está'};
 const CODES: Record<NonNullable<Applied['code']>, string> = {
   CHANGED: 'alguna de sus notas ya no está como cuando se propuso. La propuesta se ha quitado',
   HASH_MISMATCH: 'lo que se vio no es lo que hay ahora. Vuelve a mirarla con «ver»',

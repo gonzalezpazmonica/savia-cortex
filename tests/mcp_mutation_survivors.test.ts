@@ -94,14 +94,21 @@ type Schema = {
 };
 
 // Every object node is closed and requires every property it declares, but for those named as optional.
-function assertClosed(node: Schema, path: string, optional: string[] = []) {
+// `anywhere` names fields that may be missing at any depth: those of a reply whose elements differ by layer and list.
+function assertClosed(node: Schema, path: string, optional: string[] = [], anywhere: string[] = []) {
+  const shapes = (node as {oneOf?: Schema[]}).oneOf;
+  if (shapes) {
+    assert.equal(node.additionalProperties, false, `${path} must not admit undeclared properties`);
+    for (const [index, shape] of shapes.entries()) assertClosed(shape, `${path}|${index}`, [], anywhere);
+    return;
+  }
   if (node.type === 'object') {
     assert.equal(node.additionalProperties, false, `${path} must not admit undeclared properties`);
-    assert.deepEqual([...node.required ?? []].sort(), Object.keys(node.properties ?? {}).filter(key => !optional.includes(key)).sort(),
+    assert.deepEqual([...node.required ?? []].filter(key => !anywhere.includes(key)).sort(), Object.keys(node.properties ?? {}).filter(key => !optional.includes(key) && !anywhere.includes(key)).sort(),
       `${path} must require every declared property`);
   }
-  for (const [key, child] of Object.entries(node.properties ?? {})) assertClosed(child, `${path}.${key}`);
-  if (node.items) assertClosed(node.items, `${path}[]`);
+  for (const [key, child] of Object.entries(node.properties ?? {})) assertClosed(child, `${path}.${key}`, [], anywhere);
+  if (node.items) assertClosed(node.items, `${path}[]`, [], anywhere);
 }
 
 test('published tool schemas are closed, read-only and match the bounds the server enforces', {timeout: HANG_MS}, async t => {
@@ -109,13 +116,18 @@ test('published tool schemas are closed, read-only and match the bounds the serv
   const {client} = await connect(t, scopePath, database);
   const {tools} = await client.listTools();
   const byName = Object.fromEntries(tools.map(tool => [tool.name, tool]));
-  assert.deepEqual(Object.keys(byName).sort(), ['cortex_find', 'cortex_get', 'cortex_history', 'cortex_search', 'cortex_status']);
+  assert.deepEqual(Object.keys(byName).sort(), ['cortex_context', 'cortex_explain', 'cortex_find', 'cortex_get', 'cortex_history', 'cortex_search', 'cortex_status']);
 
   for (const tool of tools) {
     assert.equal(tool.annotations?.readOnlyHint, true, `${tool.name} is published as read-only`);
     assert.ok(tool.outputSchema, `${tool.name} publishes an output schema`);
-    assertClosed(tool.inputSchema as Schema, `${tool.name}.input`, ['cortex_search', 'cortex_find'].includes(tool.name) ? ['limit', 'kind', 'project'] : []);
-    assertClosed(tool.outputSchema as Schema, `${tool.name}.output`);
+    const context = tool.name === 'cortex_context';
+    assertClosed(tool.inputSchema as Schema, `${tool.name}.input`, ['cortex_search', 'cortex_find'].includes(tool.name) ? ['limit', 'kind', 'project'] :
+      context ? ['intent', 'project', 'kinds', 'layer', 'max_bytes', 'record_id', 'version'] : []);
+    // What an element of a context packet has depends on its layer and its list; a claim lists unmet conditions only if it has them.
+    assertClosed(tool.outputSchema as Schema, `${tool.name}.output`, [], context ? ['kind', 'first_line', 'text_bytes', 'fragments',
+      'same_origin_count', 'same_origin', 'disputes', 'group', 'objections', 'support_groups', 'threshold', 'support', 'rests_on'] :
+      tool.name === 'cortex_explain' ? ['conditions_not_met'] : []);
   }
 
   // The status input is closed because the server denies any argument.
