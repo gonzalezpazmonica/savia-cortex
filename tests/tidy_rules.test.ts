@@ -487,3 +487,71 @@ test('C6: when not all fit, passed dates go before notes with a few words change
   const report = f.look();
   assert.deepEqual([report.waiting, report.kinds.past_date, report.kinds.similar], [50, 30, 20]);
 });
+
+// ── Cards that stop being so ───────────────────────────────────────────────
+
+test('C1: when a copy a person approved arrives, the cards of the group that waited give way to the new ones', t => {
+  const f = rules(t);
+  const a = f.add(TUDELA), b = f.add(TUDELA);
+  f.look();
+  assert.deepEqual(f.cards('repeated'), [[a, b]]);
+  const c = f.add(TUDELA);
+  f.approved(c);
+  f.look();
+  assert.deepEqual(f.cards('repeated'), [[c, a], [c, b]]);
+  // And when one already in the card is the one approved, it goes to the front.
+  const d = f.add('Vence el aviso del molino en mayo'), e = f.add('Vence el aviso del molino en mayo');
+  f.look();
+  f.approved(e);
+  f.look();
+  assert.deepEqual(f.cards('repeated').filter(card => card.includes(d)), [[e, d]]);
+});
+
+test('C2: a card of almost equal ones built on a copy that no longer stays gives way too', t => {
+  const f = rules(t);
+  const a = f.add('La llave del almacén está en recepción');
+  const x = f.add('La llave del almacén está en conserjería');
+  f.look();
+  assert.deepEqual(f.cards('similar'), [[a, x]]);
+  const c = f.add('La llave del almacén está en recepción');
+  f.approved(c);
+  f.look();
+  assert.deepEqual(f.cards('similar'), [[x, c]]);
+});
+
+test('C5: at no moment does a card with a withdrawn text inside wait, not even between two writes', t => {
+  const f = rules(t);
+  const withdrawn = 'El portón se abre con la clave azul.';
+  const mixed = `${withdrawn} El horario del vivero cambia en mayo.`;
+  const id = f.add(withdrawn);
+  const held = [f.add(mixed), f.add(mixed)];
+  f.main(store => store.execute(scope, 'revoke', {record_id: id, expected_version: 1, reason: 'sintético', idempotency_key: 'r0'}));
+  const seen: string[] = [];
+  f.open((tidy, main) => {
+    const write = tidy.transaction.bind(tidy);
+    // What a cut right after this write would leave.
+    tidy.transaction = <T>(apply: () => T): T => {
+      const value = write(apply);
+      const db = new DatabaseSync(f.proposals);
+      seen.push(...db.prepare("SELECT notes FROM tidy_proposals WHERE state='waiting'").all().map(row => String(row.notes)));
+      db.close();
+      return value;
+    };
+    searchNotes(tidy, main, scope, NOW);
+  });
+  assert.deepEqual(seen.filter(notes => held.some(note => notes.includes(note))), []);
+});
+
+test('C6: with more candidates than one call takes, «lista» says as many left out as «buscar»', t => {
+  const f = rules(t);
+  f.main(store => {
+    // Four thousand writes waiting for the disk each would take a minute, and nothing here is about the disk.
+    (store as unknown as {db: DatabaseSync}).db.exec('PRAGMA synchronous=OFF');
+    for (let i = 0; i < 4150; i++) {
+      store.execute(scope, 'observe', {source_ref: 'carga:invented', observed_at: OBSERVED, text: TUDELA, idempotency_key: `k${i}`});
+    }
+  });
+  const report = f.look();
+  assert.deepEqual([report.waiting, report.left_out], [50, 4099]);
+  assert.equal(f.open((tidy, main) => tidy.summary(main, scope)).left_out, 4099);
+});
