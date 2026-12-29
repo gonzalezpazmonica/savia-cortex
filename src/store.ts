@@ -726,13 +726,14 @@ export class Store {
     return result;
   }
 
-  private insert(namespace: string, given: Omit<RecordRow, keyof NoteFields> & Partial<NoteFields>) {
+  // `place` is for a restore, which knows the order in which its notes were saved.
+  private insert(namespace: string, given: Omit<RecordRow, keyof NoteFields> & Partial<NoteFields>, place: number | null = null) {
     const row = {...NO_FIELDS, ...given};
     return this.db.prepare(`
-      INSERT INTO records(namespace,id,version,source_ref,observed_at,recorded_at,text,withdrawn_at,
+      INSERT INTO records(rowid,namespace,id,version,source_ref,observed_at,recorded_at,text,withdrawn_at,
         kind,project,entered_via,principal)
-      VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
-    `).run(namespace, row.id, row.version, row.source_ref, row.observed_at,
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)
+    `).run(place, namespace, row.id, row.version, row.source_ref, row.observed_at,
       row.recorded_at, row.text, row.withdrawn_at, row.kind, row.project, row.entered_via, row.principal).lastInsertRowid;
   }
 
@@ -1165,7 +1166,7 @@ export class Store {
   private restoreSetLocked(namespace: string, set: ReturnType<typeof openSet>) {
     return this.transaction(() => {
       const named = this.beginRestore(namespace, set.manifest.watermark);
-      const reply = restoreSet({db: this.db, ledger: this.ledger, namespace, named, insert: row => { this.insert(namespace, row); },
+      const reply = restoreSet({db: this.db, ledger: this.ledger, namespace, named, insert: (row, place) => { this.insert(namespace, row, place); },
         answers: this.options, onStep: this.options.onSetStep}, set);
       this.syncLedgers();
       this.endRestore();

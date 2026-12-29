@@ -47,12 +47,13 @@ const exported = (store: Store, directory: string, history = true) =>
 function contents(path: string): Record<string, string[]> {
   const db = new DatabaseSync(path);
   try {
-    return Object.fromEntries(SECTIONS.map(({table, columns, key}) => {
+    return Object.fromEntries(SECTIONS.map(({name, table, columns, key}) => {
       const shown = columns.map(name => name !== 'statement' ? name : `CASE WHEN EXISTS (SELECT 1 FROM statement_sources s JOIN records r
         ON r.namespace=s.namespace AND r.id=s.record_id WHERE s.claim_id=claims.id AND r.version<>1) THEN NULL ELSE statement END AS statement`);
       if (table === 'claims') shown.push('state', 'pending');
       const rows = db.prepare(`SELECT ${shown.join()} FROM ${table} WHERE namespace=? ORDER BY ${key ? columns.slice(0, 2).join() : 'rowid'}`).all(scope.namespace);
-      return [table, rows.map(row => `${row[columns[0]]} ${sha(JSON.stringify(Object.values(row)))}`)];
+      // Two sections come from the notes: what they are, and their order.
+      return [name === 'saved_order' ? name : table, rows.map(row => `${row[columns[0]]} ${sha(JSON.stringify(Object.values(row)))}`)];
     }));
   } finally { db.close(); }
 }
@@ -123,7 +124,7 @@ function scene(store: Store, w: Workspace): Ids {
 // Conditions of a note and of a claim, one met and one that is not.
 function linked(database: string, ids: Ids) {
   depends(database, scope, 'add', {dependent_id: ids.derived, condition_id: ids.new, group: 'by-hand'});
-  depends(database, scope, 'add', {dependent_id: ids.firm, condition_id: ids.claim});
+  depends(database, scope, 'add', {dependent_id: ids.withheld, condition_id: ids.claim});
 }
 
 // A workspace with that scene, copied with its history, and the store closed.

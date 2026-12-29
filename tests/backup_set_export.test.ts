@@ -79,7 +79,8 @@ test('C1: a namespace of 5000 notes, which export refuses, is copied whole by ex
   const manifest = wellFormed(set);
   assert.deepEqual([reply.set_id, reply.parts, reply.records, reply.watermark],
     [manifest.set_id, manifest.parts.length, 5000, manifest.watermark]);
-  assert.deepEqual(manifest.parts.map(part => part.items), [4096, 904]);
+  // The notes, and the order in which they were saved.
+  assert.deepEqual(manifest.parts.map(part => [part.section, part.items]), [['notes', 4096], ['notes', 904], ['saved_order', 4096], ['saved_order', 904]]);
   const db = new DatabaseSync(w.db, {readOnly: true});
   t.after(() => db.close());
   assert.deepEqual(itemsOf(set, 'notes'), db.prepare(`SELECT id,version,source_ref,observed_at,recorded_at,text,withdrawn_at,

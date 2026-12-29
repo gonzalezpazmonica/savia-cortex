@@ -440,7 +440,7 @@ function depends(context: ReadContext, data: Dict) {
     return {id, kind: note ? 'note' : 'claim', status, current: left ? last(id) : null, conditions, dependents,
       ...(judged.lapsed.has(id) && {conditions_not_met: explanation.missing(context, named, judged.lapsed.get(id)!)}),
       ...(waiting.length > 0 && {waiting}),
-      ...(dependents.length === 0 && {detail: `${waiting.length > 0 ? LINKED_TO_EARLIER : NONE_DECLARED}. Links do not travel in an exported copy`})};
+      ...(dependents.length === 0 && {detail: `${waiting.length > 0 ? LINKED_TO_EARLIER : NONE_DECLARED}. Links do not travel in an exported copy, except in one of export-set`})};
   });
 }
 

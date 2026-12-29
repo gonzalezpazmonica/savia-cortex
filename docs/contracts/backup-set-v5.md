@@ -36,7 +36,7 @@ Whole means that every byte is the one that was written. The hashes have no key:
 **`restore-set`** takes `directory` and answers `{"set_id", "restored", "history", "claims"}`: the notes, the old texts and the claims that came back. All or nothing, in one transaction. A target that holds anything is `TARGET_NOT_EMPTY`.
 
 - It asks for what `restore` asks: the withdrawal ledger beside the target and `CORTEX_WITHDRAWAL_WATERMARK`, with the codes of SC-007 annex A5. The ledger has to reach the watermark of the manifest too. There is no option to skip it.
-- A set that is not whole is refused with the codes above. `SET_SECTIONS_DISAGREE` (`INVALID_BUNDLE`) is one whose parts are right, but where one section speaks of a note, a claim or a withdrawal that another does not have, or says otherwise.
+- A set that is not whole is refused with the codes above. `SET_SECTIONS_DISAGREE` (`INVALID_BUNDLE`) is one whose parts are right, but where one section speaks of a note, a claim or a withdrawal that another does not have, or says otherwise. `SET_LINKS_MISSING` (`INVALID_BUNDLE`) is one whose links speak of something that is not in the copy: `detail` names each missing identifier by its table, up to 20. No link is dropped or made up, and nothing is restored.
 - `WITHDRAWN_BEFORE` lists in `record_ids` the notes, old texts and claims that hold a text withdrawn under another identifier. The answer is that of `restore`: `--keep <id>` for each one, a claim by its `claim_id`; or `--skip-withdrawal-check`.
 - As with `restore`, every pending proposal of the store in `CORTEX_PROPOSALS_DB` ends.
 - While it runs, the other commands on that database wait, and then fail with `RESTORE_IN_PROGRESS` or `DATABASE_BUSY`. If it is killed the target is empty or complete, and the same command does the rest: on a complete one it answers `TARGET_NOT_EMPTY`. After a cut the first command has to be one that can write, `restore-set` itself for example: one that only reads may be refused until then.
@@ -76,8 +76,10 @@ Each file is one JSON object in UTF-8, with its fields in the order given here a
 | `statement_sources` | `{claim_id, record_id}`: the notes a statement came out of | `claim_id`, `record_id` |
 | `withdrawals` | `{withdrawal_id, reason_record_id, recorded_at}` | `withdrawal_id` |
 | `withdrawal_sources` | `{withdrawal_id, record_id}` | `withdrawal_id`, `record_id` |
+| `saved_order` | `{of, id}`, `of` being `note` or `claim`: every note and then every claim, in the order they were saved. Empty with at most one of each | When it was saved |
+| `dependencies` | `{dependent_id, condition_id, condition_version, group_id, recorded_at}` | When it was written |
 
-Order is that of the UTF-8 bytes, strictly increasing across the parts of a section. Not carried: the free reason of old corrections, and the `state` and `pending` of a claim, which are worked out from the rest.
+Where it names a field, order is that of the UTF-8 bytes, strictly increasing across the parts of a section. Not carried: the free reason of old corrections, and the `state` and `pending` of a claim, which are worked out from the rest.
 
 Tables left out: `receipts` (answers and hashes of the requests of one instance), `proposal_outcomes` (a restore ends every pending proposal), `withdrawal_overrides` (a copy must not carry its own permission to bring back a withdrawn text), `cortex_meta` (new in each restore), and `namespaces`, `relevance_synced`, `fts_ns_*` and `rel_ns_*` (search indexes, made again). A table or column that is in neither list fails `tests/backup_set_export.test.ts`.
 
@@ -94,4 +96,5 @@ A withdrawn note, what derives from it at any depth, the old versions of both an
 2. Notes that the ledger names as withdrawn, those they replaced and those that derive from any note no longer in force come back withdrawn, whatever the set says. It is known before the first text is written, so none of theirs reaches the file. A note that the ledger names only as replaced comes back as replaced, without text. What the set does not state of them is `null` or `unknown`.
 3. A statement that came out of a note no longer in force is not written. A `null` statement stays withheld; if all of its sources are in force the set is not valid.
 4. The state of every claim is worked out from its references, once the notes are as they are going to stay.
-5. The search indexes, the ledger lines that were missing and the restore mark go in the same transaction. The ledger files are written just before it ends, and only then.
+5. Notes and claims take the place they had among each other. The links between them are written after the replacements, because writing one of those moves the conditions of a note.
+6. The search indexes, the ledger lines that were missing and the restore mark go in the same transaction. The ledger files are written just before it ends, and only then.

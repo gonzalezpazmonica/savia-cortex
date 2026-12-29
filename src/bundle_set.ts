@@ -8,6 +8,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { type Answers, completeLedger, type Hidden, leaving, MAX_BUNDLE_BYTES, MAX_BUNDLE_RECORDS, readLeft, readText, restoredCheck, validateNote } from './bundle.ts';
 import * as claims from './claims.ts';
+import { GROUP } from './dependencies.ts';
 import { CortexError } from './errors.ts';
 import * as fts from './fts.ts';
 import * as history from './history.ts';
@@ -49,6 +50,11 @@ type Section = {
 
 const id = (value: unknown) => bounded(value, 128);
 const label = (value: unknown) => value === null ? null : id(value);
+function oneOf<T extends string>(value: unknown, list: readonly T[]): T {
+  const found = list.find(name => name === value);
+  if (found === undefined) throw new CortexError('INVALID_BUNDLE');
+  return found;
+}
 
 function* rows(source: Source, columns: string, table: string, order: string): Iterable<any> {
   for (const row of source.db.prepare(`SELECT ${columns} FROM ${table} WHERE namespace=? ORDER BY ${order}`).iterate(source.namespace)) yield {...row};
@@ -132,7 +138,41 @@ export const SECTIONS: Section[] = [
       const data = object(value);
       return {withdrawal_id: id(data.withdrawal_id), record_id: id(data.record_id)};
     }, key: row => [row.withdrawal_id, row.record_id]},
+  // The notes and the claims go by their identifier. This is the order in which they were saved, which other sections and
+  // several reads count on: what entered after an intention, what a refutation came after, the pages of a list.
+  {name: 'saved_order', table: 'records', columns: ['id'],
+    *items({db, namespace}) {
+      const tables = [['note', 'records'], ['claim', 'claims']] as const;
+      // One of each has no order to keep.
+      if (tables.every(([, table]) => Number(db.prepare(`SELECT count(*) AS n FROM ${table} WHERE namespace=?`).get(namespace)!.n) < 2)) return;
+      for (const [of, table] of tables) {
+        for (const {id} of db.prepare(`SELECT id FROM ${table} WHERE namespace=? ORDER BY rowid`).iterate(namespace)) yield {of, id};
+      }
+    },
+    read(value) {
+      const data = object(value);
+      return {of: oneOf(data.of, ['note', 'claim']), id: id(data.id)};
+    }},
+  {name: 'dependencies', table: 'dependencies', columns: ['dependent_id', 'condition_id', 'condition_version', 'group_id', 'recorded_at'],
+    items: source => rows(source, 'dependent_id, condition_id, condition_version, group_id, recorded_at', 'dependencies', 'rowid'),
+    read(value) {
+      const data = object(value);
+      return {dependent_id: id(data.dependent_id), condition_id: id(data.condition_id), condition_version: count(data.condition_version, 1),
+        group_id: data.group_id === null ? null : matches(data.group_id, GROUP), recorded_at: timestamp(data.recorded_at)};
+    }},
 ];
+
+// What the rows of the sections above speak of, by its identifier: each has to be in the copy. A withdrawn note is, without
+// its text. `where` is for a column that speaks of one thing or another.
+type Link = {table: string; column: string; to: Array<keyof typeof HELD>; where?: string};
+const HELD = {note: 'records', claim: 'claims'};
+const LINKS: Link[] = [
+  {table: 'dependencies', column: 'dependent_id', to: ['note', 'claim']},
+  {table: 'dependencies', column: 'condition_id', to: ['note', 'claim']},
+];
+
+// Each table of the sections once, by the section that carries its rows.
+const TABLES = SECTIONS.filter(({table}, at) => SECTIONS.findIndex(other => other.table === table) === at);
 
 // The tables that a copy does not carry, and why.
 export const EXCLUDED: Array<{name: string; tables: RegExp; why: string}> = [
@@ -264,7 +304,7 @@ function takeSnapshot(to: DatabaseSync, path: string, namespace: string, {hidden
     superseded_texts: {column: 'text', sql: withHistory ? `CASE WHEN ${list('away', away)} THEN '' ELSE text END` : "''"},
     claims: {column: 'statement', sql: `CASE WHEN ${list('withheld', withheld)} THEN '' ELSE statement END`},
   };
-  for (const {table, columns, omitted} of SECTIONS) {
+  for (const {table, columns, omitted} of TABLES) {
     const all = ['namespace', ...columns, ...Object.keys(omitted ?? {})];
     const {column, sql} = change[table] ?? {column: '', sql: ''};
     to.exec(`CREATE TABLE ${table} AS SELECT ${all.join()} FROM src.${table} WHERE 0`);
@@ -284,7 +324,7 @@ function takeSnapshot(to: DatabaseSync, path: string, namespace: string, {hidden
 
 // The snapshot, ready to be read: with the indexes that the sections need.
 function sourceOf(db: DatabaseSync, namespace: string, {named, away, hidden, withheld}: Kept, withHistory: boolean): Source {
-  for (const {table, columns} of SECTIONS) db.exec(`CREATE INDEX ${table}_by_first ON ${table}(namespace, ${columns[0]})`);
+  for (const {table, columns} of TABLES) db.exec(`CREATE INDEX ${table}_by_first ON ${table}(namespace, ${columns[0]})`);
   db.exec('CREATE INDEX supersessions_by_new ON supersessions(namespace, new_id)');
   return {db, namespace, hidden, withheld, withHistory, left: leaving(db, namespace, named, {hiddenByLedger: () => named, gone: () => away})};
 }
@@ -610,13 +650,28 @@ export type Restoring = {
   db: DatabaseSync; ledger: Ledger; namespace: string;
   // What the ledgers say of each note.
   named: Named;
-  insert: (row: RecordRow) => void;
+  // `place` is that of the note among those of the database, in the order they were saved.
+  insert: (row: RecordRow, place: number | null) => void;
   answers: Answers;
   onStep?: (step: SetStep) => void;
 };
 
 const disagree = () => new CortexError('INVALID_BUNDLE', 'SET_SECTIONS_DISAGREE: every part is as the manifest says, but what one says of a note, ' +
   'a claim or a withdrawal does not fit what another says. Nothing was restored. Use another copy');
+
+// The identifiers that the copy speaks of and does not have, said by section. Only those that Cortex could have made are
+// written out: anything else may be a text.
+const MAX_NAMED = 20;
+function checkLinks(db: DatabaseSync, namespace: string) {
+  const lost = LINKS.flatMap(({table, column, to, where}) => db.prepare(`SELECT DISTINCT ${column} AS id FROM ${table} t WHERE namespace=?1
+    AND ${column} IS NOT NULL ${where === undefined ? '' : `AND ${where}`}
+    AND ${to.map(kind => `NOT EXISTS (SELECT 1 FROM ${HELD[kind]} WHERE namespace=?1 AND id=t.${column})`).join(' AND ')}`)
+    .all(namespace).map(row => `${table}: ${UUID.test(String(row.id)) ? row.id : 'an identifier that is not one of Cortex'}`));
+  if (lost.length === 0) return;
+  const said = [...new Set(lost)];
+  throw new CortexError('INVALID_BUNDLE', `SET_LINKS_MISSING: the copy speaks of what it does not have (${said.slice(0, MAX_NAMED).join('; ')}` +
+    `${said.length > MAX_NAMED ? `; and ${said.length - MAX_NAMED} more` : ''}). Nothing was restored. Use another copy`);
+}
 
 // What is known of the notes before the first one is written, in tables that go away with the transaction or at its end: how
 // the copy says that each left (`ways`, `replaced`), what the ledgers say (`named`), and the notes not in force (`away`),
@@ -627,6 +682,7 @@ const WORK = {
   named: 'id TEXT PRIMARY KEY, gone INTEGER NOT NULL',
   away: 'id TEXT PRIMARY KEY, gone INTEGER NOT NULL',
   old: 'id TEXT PRIMARY KEY',
+  places: 'place INTEGER PRIMARY KEY, of TEXT NOT NULL, id TEXT NOT NULL, UNIQUE(of, id)',
 };
 const work = (name: keyof typeof WORK) => `temp.restoring_${name}`;
 
@@ -637,7 +693,7 @@ export function restoreSet({db, ledger, namespace, named, insert, answers, onSte
   const items = (section: string) => itemsOf(set, section, onStep);
   const now = new Date().toISOString();
   const holds = (sql: string, ...values: string[]) => db.prepare(`SELECT 1 WHERE EXISTS (${sql})`).get(...values) !== undefined;
-  const write = (section: string, table: string, values: (item: any) => Array<string | null>) => {
+  const write = (section: string, table: string, values: (item: any) => Array<string | number | null>) => {
     let add: ReturnType<DatabaseSync['prepare']> | undefined;
     for (const item of items(section)) {
       const row = values(item);
@@ -655,6 +711,8 @@ export function restoreSet({db, ledger, namespace, named, insert, answers, onSte
   write('statement_sources', 'statement_sources', row => [namespace, row.claim_id, row.record_id]);
   write('withdrawals', 'withdrawals', row => [namespace, row.withdrawal_id, row.reason_record_id, row.recorded_at]);
   write('withdrawal_sources', 'withdrawal_sources', row => [namespace, row.withdrawal_id, row.record_id]);
+
+  write('saved_order', work('places'), row => [null, row.of, row.id]);
 
   db.exec('CREATE INDEX temp.restoring_replaced_by ON restoring_replaced(replaced_by)');
   // Each replaced note is reached once from the end of its replacements: one that is not is in a circle.
@@ -682,6 +740,14 @@ export function restoreSet({db, ledger, namespace, named, insert, answers, onSte
   const texts = items('history');
   let old = texts.next();
   let historyKept = 0;
+  // Without the section there is one note at most, and any place is its own.
+  const ordered = manifest.sections.saved_order > 0;
+  const placed = db.prepare(`SELECT place FROM ${work('places')} WHERE of=? AND id=?`);
+  const placeOf = (of: 'note' | 'claim', id: string): number | null => {
+    const place = placed.get(of, id)?.place;
+    if (ordered && place === undefined) throw disagree();
+    return place === undefined ? null : Number(place);
+  };
   relevance.rebuild(db, namespace);
   for (const note of items('notes') as Iterable<RecordRow>) {
     const {gone, known} = left.get(note.id) as {gone: number | null; known: number};
@@ -698,10 +764,10 @@ export function restoreSet({db, ledger, namespace, named, insert, answers, onSte
       }
       old = texts.next();
     } else if (gone !== null) text = null;
-    if (text === null) insert({...note, version: 2, text, withdrawn_at: note.withdrawn_at ?? now});
+    if (text === null) insert({...note, version: 2, text, withdrawn_at: note.withdrawn_at ?? now}, placeOf('note', note.id));
     else {
       check.look(note.id, text);
-      insert({...note, version: 1, text, withdrawn_at: null});
+      insert({...note, version: 1, text, withdrawn_at: null}, placeOf('note', note.id));
     }
   }
   if (!old.done) throw disagree();
@@ -727,19 +793,23 @@ export function restoreSet({db, ledger, namespace, named, insert, answers, onSte
     WHERE NOT EXISTS (SELECT 1 FROM ${work('ways')} WHERE record_id=a.id AND how=iif(a.gone, 'withdrawn', 'replaced'))`).run(namespace);
 
   const claim = claims.restorer(db, namespace, check.look);
-  let claimed = 0;
-  for (const {claim_id, statement, threshold} of items('claims')) {
-    if (!claim(claim_id, statement, threshold)) throw disagree();
-    claimed++;
-  }
+  // There are never more than claims.MAX_CLAIMS, so they are put in their order here.
+  const claimed = [...items('claims')].map(item => ({...item, place: placeOf('claim', item.claim_id)})).sort((a, b) => a.place! - b.place!);
+  if (claimed.length > claims.MAX_CLAIMS) throw disagree();
+  for (const {claim_id, statement, threshold} of claimed) if (!claim(claim_id, statement, threshold)) throw disagree();
+  if (ordered && manifest.sections.saved_order !== manifest.sections.notes + claimed.length) throw disagree();
+  if (!ordered && Math.max(manifest.sections.notes, claimed.length) > 1) throw disagree();
   for (const table of ['claim_refs', 'statement_sources']) {
     if (holds(`SELECT 1 FROM ${table} t WHERE NOT EXISTS (SELECT 1 FROM claims WHERE namespace=t.namespace AND id=t.claim_id)`)) throw disagree();
   }
+  // After the replacements: writing one of those moves the conditions of the note, which here are already where they were left.
+  write('dependencies', 'dependencies', row => [namespace, row.dependent_id, row.condition_id, row.condition_version, row.group_id, row.recorded_at]);
+  checkLinks(db, namespace);
   // Every part has been read: only now is there something to ask the person.
   check.finish();
   for (const table of Object.keys(WORK)) db.exec(`DROP TABLE ${work(table as keyof typeof WORK)}`);
   index(db, namespace);
-  return {set_id: manifest.set_id, restored: manifest.sections.notes, history: historyKept, claims: claimed};
+  return {set_id: manifest.set_id, restored: manifest.sections.notes, history: historyKept, claims: claimed.length};
 }
 
 // Both search indexes, from the notes as they stay. That of `find` is filled row by row: `relevance.rebuild` brings every
