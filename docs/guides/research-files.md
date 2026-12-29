@@ -37,6 +37,6 @@ npm run cortex -- research show scope.json cortex.db <research>
 
 `show` says what is asked, how each hypothesis stands and what supports it, what was tried, what was ruled out and with what, and what is missing. If it does not all fit, it says what was left out; ask for more with `--max-bytes`.
 
-A refuted hypothesis is reopened with `cortex research reopen`, naming a note saved after the refutation that comes from somewhere else. Repeating the same test, also if it was saved again as another note, or another copy of the same source, is refused. Name the `test` of each result: without it a repeated test cannot be recognised.
+A refuted hypothesis is reopened with `cortex research reopen`, naming a note saved after the refutation that comes from somewhere else. Repeating the same test, also if it was saved again as another note, or another copy of the same source, is refused. Name the `test` of each result: without it a repeated test cannot be recognised. The order of the commands does not matter: after a reopening, what would have refused it, such as an earlier run of the same test or an older note from the same source, is refused when linked.
 
 The file records; it does not decide. Nothing in it is a permission to act.

@@ -32,7 +32,7 @@ Objects are closed, and every write takes an `idempotency_key`. The same key wit
 | `refutation` | `record_id`, `about`; optional `test` |
 | `pending` | `agenda_id` |
 
-What is named has to be there and in force, so a note that was corrected is named by the one in force: otherwise `NOT_FOUND`, the same for something withdrawn, of another namespace, or that never was. A note of the agenda is not a fact and is not a test, result or refutation. A `statement` that was withdrawn before is `WITHDRAWN_BEFORE`. A file takes at most 256 links. A link is never rewritten.
+What is named has to be there and in force, so a note that was corrected is named by the one in force: otherwise `NOT_FOUND`, the same for something withdrawn, of another namespace, or that never was. A note of the agenda is not a fact and is not a test, result or refutation. A `statement` that was withdrawn before is `WITHDRAWN_BEFORE`. A file takes at most 256 links. A link is never rewritten. A link is also `CONFLICT` for what is said under [Reopening](#reopening).
 
 `open` also answers `similar`: up to 5 other files whose question has words like these, found as [`find`](read-v1.md) finds notes, each with `refuted`: `all`, `some` or `none` of its hypotheses. It only says so; the file is opened.
 
@@ -63,11 +63,22 @@ Weighing, linking afterwards and counting ask this in one way. Words are compare
 
 ## Reopening
 
-The note has to be in force and saved after the refutations of that hypothesis. `CONFLICT` if it only corrects an earlier note, has the origin of one already weighed for that hypothesis (what was linked about it or supports its claim from before the refutation, what refuted it, and what reopened it before), or if it, or a copy of it, is linked as an `unclear` result about it or as the result of a test that already had one. Linking the note that reopened, or a copy of it, afterwards is `CONFLICT` too: as an `unclear` result about that hypothesis, or, about any hypothesis, as the result or the refutation of a test that had run before the reopening. What that note itself was linked as is not an earlier run.
+**A refuted hypothesis is only reopened with a proof that had not been weighed before, in whatever order things are written.**
 
-A test already had a result when a link names it, or a copy of it, as its `test` in a note that is still served, whenever that note was saved: also a test first run after the refutation is not run again until it comes out well. A withdrawn result does not count. Linking afterwards looks at what was linked before the reopening; what is declared after it does not undo it.
+The proof is the note `reopen` names. It has to be in force, and `reopen` is `CONFLICT` if something of it had been weighed before:
 
-A copy of the note that refuted, linked as a `refutation` after a reopening, refutes again: closing does not have to be new. Give a note that brings something new its own `source_ref`.
+- it was saved before the refutations of that hypothesis, or it only corrects a note that was;
+- it has the origin of one already weighed for that hypothesis: what was linked about it or supports its claim from before the refutation, what refuted it, and what reopened it before;
+- it, or a copy of it, is linked as an `unclear` result about that hypothesis;
+- it, or a copy of it, is linked with a `test` that has another result: in a note still served, linked before the reopening or saved before this note. Also a test first run after the refutation is not run again until it comes out well.
+
+That is decided in one place, which `link` asks too. A link is `CONFLICT` when with it a reopening would rest on something weighed before, whichever note the link names: the note that reopened linked as an `unclear` result or with a test already run; an earlier run of its test declared afterwards; a note from before the refutation, or a refutation from before the reopening, with its origin.
+
+So an earlier result of the same test is one that was saved first, whenever it is declared. A result of that test saved after the proof and linked after the reopening is a later run: it is accepted and the reopening stays. A refutation linked after a reopening is accepted: closing does not have to be new, so a copy of the note that refuted refutes again. Give a note that brings something new its own `source_ref`.
+
+For a test run, the proof itself is not an earlier run, nor is a copy of it saved after the refutation, unless that copy is linked as `against`. A withdrawn result does not count.
+
+This is about what the commands accept. A correction or a withdrawal afterwards is not refused and does not take a reopening back, also when a corrected note then has the words of the proof. A link that would add to that is `CONFLICT`.
 
 ## The cap
 

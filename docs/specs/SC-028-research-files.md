@@ -7,6 +7,7 @@
 - `cortex research open|link|reopen|list|show`. A file has a question, which is a note, and links with a role of a closed list: hypothesis, conclusion, test, result, refutation and pending.
 - Three new tables hold references with their version, role and date, and no text. Links are never rewritten.
 - Status, support and counts are worked out on every read from what is served then.
+- One rule for reopening: only with a proof that had not been weighed before, in whatever order things are written. It is decided in one place, asked by `reopen` and by every `link` (contract, "Reopening"). A test generated from the commands of a file walks their orders against a model of that rule.
 - A claim can now be added from the terminal, through `link` with a `statement`. That statement is refused if it was withdrawn before.
 - A hypothesis shows the statement of its claim whatever its support, labelled as a hypothesis with its status. The claim's own views give the statement only as a conclusion with enough support, and `conclusions` keeps that rule. A statement taken from a withdrawn note is not given in either.
 - What counts as the same is decided in one place, by what is asked (contract, "What is the same"): a note saved again and two tests are known by their words; origins by words, source or claim group.
@@ -19,6 +20,7 @@
 
 ## What is lost
 
+- After a reopening, some notes can no longer be linked about that hypothesis: one from before the refutation with the origin of the proof, and an earlier run of the same test. Recording them would leave the reopening resting on what had been weighed. A result without `test`, saved after the refutation, is still taken.
 - A database opened once by this version no longer opens with an earlier one, although an earlier one could have ignored these tables.
 - The files are not in `export`.
 - The check of origins is by source, words and claim group. It refuses a new note saved under the source of an earlier one, and lets through a copy rewritten under another name.

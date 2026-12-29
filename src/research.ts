@@ -327,16 +327,18 @@ export function apply(view: View, write: ResearchWrite, agendaRule: Rule, at: st
     if (!inForce(ref)) throw missing();
     if (about !== undefined) linked(about);
     if (test !== undefined && !(inForce(test) && live(file, 'test').some(item => item.note.record_id === test))) throw missing();
-    afterReopening(file, about, ref, says, test);
   }
+  const added: Link = {position: nextPosition(db, namespace, write.research_id), role, ref_id: ref, version, about: about ?? null,
+    says: says ?? null, test_id: test ?? null, after_id: role === 'refutation' ? latest(db, namespace) : null, recorded_at: at};
+  keepsReopenings(view, file, added);
   const same = (link: Link) => link.ref_id === ref || (file.note(ref) !== undefined && file.note(link.ref_id)?.record_id === file.note(ref)!.record_id);
   if (file.links.some(link => link.role === role && link.about === (about ?? null) && same(link))) {
     throw new CortexError('CONFLICT', 'it is already linked like this');
   }
   if (file.links.length >= MAX_LINKS) throw new CortexError('LIMIT_EXCEEDED');
   db.prepare(`INSERT INTO research_links(namespace,research_id,position,role,ref_id,version,about,says,test_id,after_id,recorded_at)
-    VALUES(?,?,?,?,?,?,?,?,?,?,?)`).run(namespace, write.research_id, nextPosition(db, namespace, write.research_id), role, ref, version,
-    about ?? null, says ?? null, test ?? null, role === 'refutation' ? latest(db, namespace) : null, at);
+    VALUES(?,?,?,?,?,?,?,?,?,?,?)`).run(namespace, write.research_id, added.position, role, ref, version,
+    added.about, added.says, added.test_id, added.after_id, at);
   return {research_id: write.research_id, role, ...((role === 'hypothesis' || role === 'conclusion') && {claim_id: ref})};
 }
 
@@ -345,69 +347,80 @@ const markOf = (file: File, claim: string, before = Infinity) => Math.max(...fil
   .filter(link => link.role === 'refutation' && link.about === claim && link.position < before)
   .map(link => file.placeOf(link.after_id!)));
 
-// A refuted hypothesis is reopened by naming a note saved after the refutation that brings something: not an earlier
-// note corrected, not the source or the words of one already weighed, not the same test run again.
-function reopening(view: View, file: File, {claim_id, record_id}: {claim_id: string; record_id: string}) {
+// ── Weighed before ─────────────────────────────────────────────────────────
+
+// A refuted hypothesis is only reopened with a proof that had not been weighed before, in whatever order things are
+// written. This is where that is decided and nowhere else: `reopen` asks it of the reopening it is about to write, and
+// `link` of every reopening there is. Answers what had been weighed before of its note, one entry for each thing, so that
+// what a link adds can be told: a correction or a withdrawal, which no command of the file refuses, may leave some.
+function weighed(view: View, file: File, {claim_id, record_id, position}: Omit<Reopening, 'recorded_at'>): Map<string, string> {
   const {db, namespace} = view;
-  if (!file.links.some(link => link.role === 'hypothesis' && link.ref_id === claim_id)) throw missing();
-  const fresh = file.note(record_id);
-  if (!fresh || fresh.record_id !== record_id) throw missing();
-  const status = statusOf(file, claim_id);
-  if (status !== 'refuted' && status !== 'review') throw new CortexError('CONFLICT', 'this hypothesis does not stand refuted');
-  const mark = markOf(file, claim_id);
-  const refuse = (why: string) => { throw new CortexError('CONFLICT', why); };
-  if (fresh.place <= mark) refuse('the note was saved before the refutation');
+  const found = new Map<string, string>();
+  const proof = file.note(record_id);
+  if (!proof) return found;
+  const mark = markOf(file, claim_id, position);
+  if (proof.place <= mark) found.set('place', 'the note was saved before the refutation');
   if (history.replacedBy(db, namespace, [record_id]).some(old => file.placeOf(old) <= mark)) {
-    refuse('the note only corrects one saved before the refutation');
+    found.set('correction', 'the note only corrects one saved before the refutation');
   }
+  // By origin: what was linked about the hypothesis or supports the claim from before the refutation, what had refuted
+  // it, and what had reopened it.
   const refs = refsOf(view, claim_id);
-  // Weighed already: what was linked about the hypothesis or supports the claim from before the refutation, what
-  // refuted it, and what reopened it before.
-  const weighed = new Set<string>();
-  const weigh = (note: Note) => { for (const key of marks(file, 'origin', note.record_id, refs)) weighed.add(key); };
+  const origin = new Set(marks(file, 'origin', record_id, refs));
+  const weigh = (note: Note | undefined) => {
+    if (note && among(origin, marks(file, 'origin', note.record_id, refs))) {
+      found.set(`origin ${note.record_id}`, 'the note has the source or the words of one already weighed');
+    }
+  };
   for (const link of file.links.filter(link => link.about === claim_id)) {
     const note = file.note(link.ref_id);
-    if (note && (link.role === 'refutation' || note.first <= mark)) weigh(note);
+    if (link.role === 'refutation' ? link.position < position : note && note.first <= mark) weigh(note);
   }
   for (const ref of refs) {
     const note = file.note(ref.record_id);
     if (note && note.first <= mark) weigh(note);
   }
-  for (const {note} of reopeningsOf(file, claim_id)) weigh(note);
-  if (among(weighed, marks(file, 'origin', record_id, refs))) refuse('the note has the source or the words of one already weighed');
+  for (const item of file.reopenings) if (item.claim_id === claim_id && item.position < position) weigh(file.note(item.record_id));
   // What is linked of this note says what it is, also when it was linked as a copy of it.
   const copy = copiesOf(file, record_id);
   const own = file.links.filter(link => copy(link.ref_id));
-  if (own.some(link => link.about === claim_id && link.says === 'unclear')) refuse('an unclear result adds nothing');
-  if (ranBefore(file, testsOf(file, own), record_id, mark)) refuse('it is the same test run again');
-}
-
-// Whether one of these tests had already run when `record_id` comes to reopen: a link gives what came out of it, in a
-// note that is still served and is not that one. A copy of it saved before the refutation, at `mark`, is an earlier
-// note; one saved after it is the same new one. `reopen` and linking afterwards both ask here and nowhere else.
-function ranBefore(file: File, tests: ReadonlySet<string>, record_id: string, mark: number, until = Infinity) {
-  const copy = copiesOf(file, record_id);
-  const itself = (note: Note) => note.record_id === record_id || (copy(note.record_id) && note.first > mark);
-  return file.links.some(link => {
-    if (link.test_id === null || link.position >= until) return false;
-    const note = file.note(link.ref_id);
-    return note !== undefined && !itself(note) && among(tests, marks(file, 'copy', link.test_id));
-  });
-}
-
-// The note that reopened a hypothesis, or a copy of it, may be linked afterwards, and what `reopen` would have refused
-// it for is refused then: an unclear result about that hypothesis, and a test that had already run, about whichever.
-// What that note itself was linked as is not an earlier run of it.
-function afterReopening(file: File, about: string | undefined, record_id: string, says?: string, test?: string) {
-  const copy = copiesOf(file, record_id);
-  const reopened = file.reopenings.filter(item => copy(item.record_id));
-  if (says === 'unclear' && reopened.some(item => item.claim_id === about)) {
-    throw new CortexError('CONFLICT', 'this note reopened the hypothesis, and an unclear result adds nothing');
+  for (const said of own) {
+    if (said.about === claim_id && said.says === 'unclear') found.set(`unclear ${said.position}`, 'an unclear result adds nothing');
   }
-  const last = reopened.at(-1);
-  if (test === undefined || !last) return;
-  if (ranBefore(file, new Set(marks(file, 'copy', test)), record_id, markOf(file, last.claim_id, last.position), last.position)) {
-    throw new CortexError('CONFLICT', 'this note reopened a hypothesis, and it is the same test run again');
+  // An earlier run of one of its tests: a result of it in a note still served, linked before the reopening or saved before
+  // this note. The note itself is not one, nor a copy of it saved after the refutation that does not say the contrary.
+  // Each is told with the link that declares the test, so that declaring it again is something new.
+  const runs = file.links.filter(link => {
+    const note = link.test_id === null ? undefined : file.note(link.ref_id);
+    if (!note || note.record_id === proof.record_id || (copy(note.record_id) && note.first > mark && link.says !== 'against')) return false;
+    return link.position < position || note.first < proof.first;
+  }).map(link => ({position: link.position, keys: marks(file, 'copy', link.test_id!)}));
+  for (const said of own.filter(link => link.test_id !== null)) {
+    const tests = testsOf(file, [said]);
+    for (const run of runs) {
+      if (among(tests, run.keys)) found.set(`run ${said.position} ${run.position}`, 'it is the same test run again');
+    }
+  }
+  return found;
+}
+
+function reopening(view: View, file: File, {claim_id, record_id}: {claim_id: string; record_id: string}) {
+  if (!file.links.some(link => link.role === 'hypothesis' && link.ref_id === claim_id)) throw missing();
+  if (file.note(record_id)?.record_id !== record_id) throw missing();
+  const status = statusOf(file, claim_id);
+  if (status !== 'refuted' && status !== 'review') throw new CortexError('CONFLICT', 'this hypothesis does not stand refuted');
+  const [why] = weighed(view, file, {claim_id, record_id, position: Infinity}).values();
+  if (why !== undefined) throw new CortexError('CONFLICT', why);
+}
+
+// A link is refused when with it a reopening would rest on something weighed before that it did not rest on.
+function keepsReopenings(view: View, file: File, link: Link) {
+  const linked = {...file, links: [...file.links, link]};
+  for (const item of file.reopenings) {
+    const before = weighed(view, file, item);
+    for (const [what, why] of weighed(view, linked, item)) {
+      if (!before.has(what)) throw new CortexError('CONFLICT', `with this link a reopening would rest on what was weighed before: ${why}`);
+    }
   }
 }
 
