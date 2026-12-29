@@ -17,7 +17,7 @@ TypeScript on Node.js with its own SQLite store ([ADR-003](docs/adr/ADR-003-sqli
 | Read one note | — | `cortex_get` |
 | Correct a note, keeping the old text as history | — | `cortex_propose_correct` |
 | Withdraw a note, erasing its text and its history | `revoke`, or `batch` | `cortex_propose_revoke` |
-| Say yes or no to a proposal | `proposals` (`list`, `show`, `accept`, `reject`) | None. `cortex_proposal_status` only reports the outcome |
+| Say yes or no to a proposal | `proposals` (`list`, `show`, `accept`, `reject`) | No tool. With `--form`, Cortex asks you in a form ([guide](docs/guides/form-approval.md)); `cortex_proposal_status` reports the outcome |
 | Back up and bring back | `export`, `restore` | — |
 
 The four proposal tools exist only when the server is started with `--proposals`.
@@ -59,7 +59,6 @@ Claude Code has been tried only with the tools that read, without an interactive
 
 None of this works today.
 
-- Saying yes inside the conversation: today it is a terminal command.
 - A separate evaluator that checks each proposal before a person decides.
 - Keeping dissent and abstaining when support is insufficient. Claims and support exist only inside the store (`src/claims.ts`); no command or MCP tool offers them.
 - Recomputing or withholding conclusions when a source is withdrawn, from any interface.

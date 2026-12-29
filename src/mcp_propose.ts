@@ -262,11 +262,13 @@ export function proposalHandler(deps: ProposalDependencies): (call: Call, signal
       const record = target(input);
       if (record.version !== input.expected_version) throw new CortexError('STALE_VERSION');
       if (operation !== 'correct') return;
+      // With no text in force there is nothing to correct, and no yes could apply it. A withdrawal of it can.
+      if (record.text === null) throw new CortexError('STALE_VERSION', 'NO_TEXT');
       if (record.text?.normalize('NFC') === (input.text as string).normalize('NFC')) {
         throw new AlreadySaved(input.record_id as string);
       }
-      // Another note holds the new text. A note that is no longer there is left to the view, as in a withdrawal.
-      if (holder !== undefined && record.inForce) throw new AlreadySaved(holder);
+      // Another note holds the new text.
+      if (holder !== undefined) throw new AlreadySaved(holder);
     };
     const client = deps.clientInfo();
     const meta = {clientName: declared(client?.name), clientVersion: declared(client?.version)};

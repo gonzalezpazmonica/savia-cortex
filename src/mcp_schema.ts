@@ -96,6 +96,7 @@ const ADVICE: Record<string, [Action, string]> = {
   LIMIT_EXCEEDED: ['repair', 'no more proposals fit. The person must decide some of the pending ones in the terminal.'],
   ATTEMPTS_EXCEEDED: ['change', 'this same call has been proposed too many times. Propose it again only with a new idempotency_key.'],
   STALE_VERSION: ['change', 'the record has changed. Read it with cortex_get and use its version.'],
+  NO_TEXT: ['change', 'this record no longer holds a text to correct. Find the one in force with cortex_find.'],
 };
 const BUSY: [Action, string] = ['retry', 'another program is using the database. Try again in a few seconds.'];
 const LEDGER: [Action, string] = ['repair', 'the withdrawal ledger is damaged or cannot be read. The person must repair it: ' +
@@ -116,7 +117,8 @@ function unavailable(error: unknown): [Action, string] {
 
 /** The text that says what to do about a tool result error. `error` is only read to tell the causes apart. */
 export function advice(code: string, error?: unknown): {type: 'text', text: string} {
-  const kind = (error as {detail?: unknown} | undefined)?.detail === 'ATTEMPTS' ? 'ATTEMPTS_EXCEEDED' : code;
+  const detail = (error as {detail?: unknown} | undefined)?.detail;
+  const kind = detail === 'ATTEMPTS' ? 'ATTEMPTS_EXCEEDED' : detail === 'NO_TEXT' ? 'NO_TEXT' : code;
   const [action, what] = ADVICE[kind] ?? unavailable(error);
   return {type: 'text', text: `${action}: ${what}`};
 }

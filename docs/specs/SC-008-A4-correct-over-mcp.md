@@ -9,6 +9,7 @@
 3. **`effect.code` decides whether to ask**, not a sentence. A code the form does not know is not asked about. It knows `withdrawn_before`, asked about like any other text as annex A2 says, and the code named `unknown`: that same check when it cannot be made, as annex A2 says too. In both the yes is refused.
 4. **A text that is already kept** gets `ALREADY_SAVED` and the note that holds it, and no proposal. An almost equal one (spaces, capitals, accents) is said in `similar`, and the form shows both texts: `guardar las dos` passes `--keep-both`.
 5. **Correcting to a text that another note holds** is answered the same way, `ALREADY_SAVED` with that note and no proposal, and the reply says that the note to correct is still in force. A replay with its own key returns its receipt with `already_saved`.
+6. **A note with no text in force** (already corrected, withdrawn or derived from one that was) cannot be corrected: `STALE_VERSION` and no proposal, since no yes could apply it, and the reply says to find the one in force. Withdrawing an old version is still proposed: it erases what the history keeps.
 
 Schema versions stay at `"2"`: that version has not been in `main` yet. The new tool starts there because `"1"` has no warnings.
 
