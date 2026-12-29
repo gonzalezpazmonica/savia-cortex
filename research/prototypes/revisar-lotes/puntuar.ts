@@ -37,7 +37,9 @@ function record(path: string): Record_ | null {
       }
     } else if (entry.tool === 'cortex_tidy_ask') {
       for (const card of entry.data?.cards ?? []) {
-        got.seen.set(card.proposal_id, {answer: card.answer, outcome: card.outcome});
+        // Leaving for later is an answer: a card that comes back and gets none, blank or unread, keeps it. An answer that is
+        // applied or recorded is in the tray, which is read before this record.
+        if (got.seen.get(card.proposal_id)?.answer !== LATER) got.seen.set(card.proposal_id, {answer: card.answer, outcome: card.outcome});
         if (asked.has(card.number)) got.opened.add(card.proposal_id);
       }
       asked = new Set();
