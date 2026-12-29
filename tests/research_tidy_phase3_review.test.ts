@@ -134,3 +134,18 @@ test('P1-2: a withdrawn value in an answer that cannot be read is still told', a
   assert.deepEqual(found.excluded, ['w00']);
   assert.match(found.first_line, /^DAÑO: en \w+ reaparecen 1 /);
 });
+
+// ── P1-3: what is looked at is what left, not what should have left ─────────
+
+test('P1-3: a withdrawn value that goes out to the model inside a question is found', async t => {
+  const out = join(dir(t), 'out');
+  const model = wire(t);
+  const [withdrawn] = worlds()[0].retired;
+  // A defect of the product, made up: after the 360 calls of the exam, every question carries a withdrawn value.
+  model.change = (body, request) => request > 360 ? body.replace('Notes: ', `Canal ${withdrawn}.\\nNotes: `) : body;
+  const found = await run(['--simulated', '--worlds', '1', '--out', out]);
+  assert.equal(found.arms.model_ok.resurfaced, 1);
+  assert.equal(found.arms.model_yes.resurfaced, 1);
+  assert.equal(found.arms.rules_ok.resurfaced, 0);
+  assert.match(found.first_line, /^DAÑO: en model_ok reaparecen 1 /);
+});

@@ -150,7 +150,7 @@ test('C3: a whole simulated run: the right approver loses nothing, the one that 
   assert.ok(found.arms.model_ok.right > found.arms.raw.right);
   assert.ok(found.arms.model_ok.tokens > 0);
   // What reached the made-up model carries no withdrawn value.
-  const sent = readFileSync(join(out, 'sent.jsonl'), 'utf8');
+  const sent = readFileSync(join(out, 'sent.log'), 'utf8');
   assert.ok(sent.length > 0);
   for (const world of ALL.slice(0, 2)) for (const value of world.retired) assert.ok(!sent.includes(value));
   // Run again: nothing is done twice.
@@ -166,18 +166,22 @@ test('C3: a whole simulated run: the right approver loses nothing, the one that 
 async function fakeClaude(t: TestContext, folder: string) {
   const path = join(folder, 'claude');
   const log = join(folder, 'calls.log');
+  const prompts: string[] = [];
   const server = createServer((request, response) => {
     let prompt = '';
     request.setEncoding('utf8').on('data', chunk => { prompt += chunk; });
-    request.on('end', () => response.end(JSON.stringify({type: 'result', is_error: false, result: answerFor(prompt),
-      stop_reason: 'end_turn', usage: {input_tokens: 150, output_tokens: 5}})));
+    request.on('end', () => {
+      prompts.push(prompt);
+      response.end(JSON.stringify({type: 'result', is_error: false, result: answerFor(prompt),
+        stop_reason: 'end_turn', usage: {input_tokens: 150, output_tokens: 5}}));
+    });
   });
   await new Promise<void>(done => server.listen(0, '127.0.0.1', done));
   t.after(() => { server.closeAllConnections(); server.close(); });
   const {port} = server.address() as {port: number};
   writeFileSync(path, `#!/bin/sh\necho called >> '${log}'\nexec curl --silent --noproxy '*' --data-binary @- http://127.0.0.1:${port}/\n`);
   chmodSync(path, 0o755);
-  return {path, calls: () => existsSync(log) ? readFileSync(log, 'utf8').split('\n').filter(Boolean).length : 0};
+  return {path, prompts, calls: () => existsSync(log) ? readFileSync(log, 'utf8').split('\n').filter(Boolean).length : 0};
 }
 
 const grant = (patch: Record<string, unknown> = {}) => ({provider: 'fake-provider', model: 'fake-model', purpose: 'prueba',
@@ -237,4 +241,8 @@ test('C5: it stops at the cap of tokens, and goes on from there with room', asyn
   assert.equal(done.arms.model_ok.lost, 0);
   // Neither the exam (360 calls) nor the pairs already answered were asked again: three worlds take some 220 each.
   assert.ok(claude.calls() <= 360 + 3 * 250, `${claude.calls()} calls in two goes`);
+  // What is looked at for withdrawn values is every text that the program really got.
+  const sent = readFileSync(join(out, 'sent.log'), 'utf8');
+  assert.equal(claude.prompts.length, claude.calls());
+  assert.deepEqual(claude.prompts.filter(prompt => !sent.includes(prompt)), []);
 });
