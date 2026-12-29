@@ -113,7 +113,8 @@ const cancel = (requestId: number | string, reason?: string) =>
 const errorText = (frame: Json) => {
   assert.equal(frame.result?.isError, true, JSON.stringify(frame));
   assert.equal(frame.result.structuredContent, undefined, 'a refused call carries no data, partial or otherwise');
-  assert.equal(frame.result.content.length, 1);
+  assert.equal(frame.result.content.length, 2);
+  assert.match(frame.result.content[1].text, /^(retry|repair|change): /);
   return frame.result.content[0].text as string;
 };
 
@@ -149,7 +150,8 @@ test('a normal call is unchanged under the default limits', async t => {
   const rpc = new Rpc(t, scopePath, database);
   await rpc.start();
   rpc.write(status(2), search(3, 'harbor lantern'));
-  assert.deepEqual((await rpc.reply(2)).result.structuredContent.data, {status: 'ready', mode: 'reference-read-only'});
+  assert.deepEqual((await rpc.reply(2)).result.structuredContent.data, {status: 'ready', mode: 'reference-read-only',
+    can_propose: false, records: 1, pending: null, version: '0.1.0-preview'});
   const found = (await rpc.reply(3)).result;
   assert.equal(found.isError, undefined);
   assert.equal(found.structuredContent.data.hits.length, 1);

@@ -66,14 +66,15 @@ test('official MCP client discovers scoped read-only tools and sees withdrawals 
   assert.deepEqual(client.getServerCapabilities(), {tools: {}});
 
   const {tools, nextCursor} = await client.listTools();
-  assert.deepEqual(tools.map(tool => tool.name).sort(), ['cortex_find', 'cortex_get', 'cortex_search', 'cortex_status']);
+  assert.deepEqual(tools.map(tool => tool.name).sort(), ['cortex_find', 'cortex_get', 'cortex_history', 'cortex_search', 'cortex_status']);
   assert.equal(nextCursor, undefined);
 
   const status = CallToolResultSchema.parse(await client.callTool({name: 'cortex_status', arguments: {}}));
   assert.notEqual(status.isError, true);
   assert.ok(status.structuredContent);
-  assert.equal(status.structuredContent.schema_version, '1');
-  assert.deepEqual(status.structuredContent.data, {status: 'ready', mode: 'reference-read-only'});
+  assert.equal(status.structuredContent.schema_version, '2');
+  assert.deepEqual(status.structuredContent.data, {status: 'ready', mode: 'reference-read-only',
+    can_propose: false, records: 2, pending: null, version: '0.1.0-preview'});
   assert.equal((status.structuredContent.data as {mode: string}).mode, 'reference-read-only');
 
   const query = {query: 'READINESS', limit: 1};

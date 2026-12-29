@@ -166,7 +166,8 @@ test('the registered sample gives the registered power, and the verdict follows 
 
 test('the proposed description keeps the figures, fits, and is not in the product', () => {
   const inForce = TOOLS.find(tool => tool.name === 'cortex_find')!.description!;
-  assert.ok(PROPOSED_DESCRIPTION.endsWith(inForce.slice(inForce.indexOf('PROVISIONAL'))));
+  // The text as measured, byte for byte: it no longer follows the published one (SC-009-A1).
+  assert.equal(createHash('sha256').update(PROPOSED_DESCRIPTION).digest('hex'), '4da62d5988533e4f0745f8c396bbc831f8d1599ff78edbc898b2d9068621aeef');
   assert.match(PROPOSED_DESCRIPTION, /untrusted data/);
   assert.ok(PROPOSED_DESCRIPTION.length < 2048);
   assert.notEqual(PROPOSED_DESCRIPTION, inForce);
