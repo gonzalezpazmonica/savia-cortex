@@ -6,7 +6,7 @@
 
 Correcting a note took two proposals, a withdrawal and a new observation, decided one by one: after the first, the old note or the new one is missing. Accepting the same text twice created two notes. A first version of this annex made the correction a withdrawal, listed in the ledger before the commit: a process that died in between left a reader without either note.
 
-**Decision of the operator, 2026-12-27:** on a correction the old text is kept as history. It does not come out when searching or when starting, it can be consulted, and only a withdrawal erases it.
+**Rule:** on a correction the old text is kept as history. It does not come out when searching or when starting, it can be consulted, and only a withdrawal erases it.
 
 **The rule that changes:** a correction is no longer a withdrawal. The old text is not erased, gets no mark ([SC-014](SC-014-withdrawn-content-seen-again.md)) and can be saved again.
 
@@ -51,6 +51,7 @@ Correcting a note took two proposals, a withdrawal and a new observation, decide
 ## After a cut
 
 - **Correction:** exactly one of the two notes is in force. A no, or expiry, leaves the old one.
+- **Correction, after the commit:** a yes killed before the withdrawal ledger got its line leaves the new note in force. Until the line is written, an older database put back would show the old text: it was replaced, not withdrawn, so nothing withdrawn is served. Running the same `proposals accept` command again finishes it, and so does any command that opens the database to write. Withdrawing the note afterwards, or an old version of it, adds the line first and then the withdrawals: no older database beside that ledger shows what was withdrawn. The proposal file may keep the new text until its next `proposals` command, which records the yes and erases it; no command shows it meanwhile.
 - **Withdrawal, single or batch:** the ledger is still written before the commit (SC-014 rule 8), so that what was withdrawn does not come back with an old database. Cut before the ledger, the note is whole. Cut after it, note and history read as withdrawn although the text is still in the file; repeating the withdrawal erases it.
 - **Not possible:** giving that note back after a no. A database whose withdrawal was cut and an old copy put back look the same, and the rule is to hide. `reject` then names what is hidden, old versions included, instead of saying that no note changed. The same holds for the notes derived from a corrected one.
 

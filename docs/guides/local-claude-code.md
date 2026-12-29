@@ -361,6 +361,8 @@ Your answer is recorded in the database. A reworded text is not recognised, and 
 
 **An older copy of the database** put back beside its ledger does not show the records withdrawn since: a command warns `WITHDRAWN_BY_LEDGER` with their ids. Nothing is erased until you `revoke` them.
 
+**A correction cut half way.** If the `proposals accept` of a correction is killed after the database saved it and before the withdrawal ledger got its line, the new note is the one in force. Until that line is written, an older copy of the database put back would show the text the note had before: that text was replaced, not withdrawn, and nothing withdrawn comes back this way. To finish, run the same `proposals accept` command again; any other command that writes adds the line too. Withdrawing the note afterwards erases both texts, and an older copy put back beside this ledger shows neither.
+
 ### A damaged withdrawal ledger
 
 **Do not delete the damaged line if the database may be an older copy** (one put back from before a withdrawal). That copy does not know what was withdrawn since, so deleting the line serves the withdrawn text again, with no warning.
