@@ -2,7 +2,7 @@
 // Every session here is simulated, against the real form, and says nothing about how a person reviews. Invented data only.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
@@ -115,6 +115,15 @@ test('C3: one order prepares everything in one temporary folder and touches no m
   for (const seen of [said, open, readFileSync(join(dir, 'sesion.json'), 'utf8')]) {
     assert.doesNotMatch(seen, new RegExp(`mala|correctas|${CLASSES.join('|')}`));
   }
+});
+
+test('C3: a session prepared under another preregistration is not scored', t => {
+  const {dir} = prepare(t);
+  const path = join(dir, 'sesion.json');
+  writeFileSync(path, JSON.stringify({...JSON.parse(readFileSync(path, 'utf8')), huella_prerregistro: '0'.repeat(64)}));
+  const run = spawnSync(process.execPath, [...NODE_FLAGS, join(HERE, 'puntuar.ts'), dir, '--json'], {cwd: root, encoding: 'utf8', timeout: 60_000});
+  assert.notEqual(run.status, 0);
+  assert.match(run.stderr, /prerregistro ha cambiado/);
 });
 
 // ── C4: four simulated sessions ────────────────────────────────────────────
