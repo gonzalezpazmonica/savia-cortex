@@ -171,7 +171,9 @@ function fileOf(view: View, research: string) {
   const reopenings = db.prepare(`SELECT position, claim_id, record_id, recorded_at FROM research_reopenings
     WHERE namespace=? AND research_id=? ORDER BY position`).all(namespace, research) as unknown as Reopening[];
   return {research_id: research, opened_at: String(row.recorded_at), question, links, reopenings, note,
-    lastOf: (record: string) => history.lastOf(db, namespace, record)};
+    lastOf: (record: string) => history.lastOf(db, namespace, record),
+    placeOf: (record: string) => Number(db.prepare('SELECT rowid AS place FROM records WHERE namespace=? AND id=?')
+      .get(namespace, record)?.place ?? Infinity)};
 }
 type File = ReturnType<typeof fileOf>;
 
@@ -190,15 +192,34 @@ function statusOf({links, reopenings, note}: File, claim: string): 'open' | 'ref
 type Refs = ReturnType<typeof claims.refsOf>;
 const refsOf = ({db, namespace}: View, claim: string): Refs => claims.hasClaims(db) ? claims.refsOf(db, namespace, claim) : [];
 
-// What makes two notes one origin for a claim: the same source, the same words, or the same group of the claim, in any
-// version of either. Counting and reopening both ask here.
-function origins(refs: Refs, note: Note): string[] {
-  return [note, ...note.past].flatMap(version => {
-    const ref = refs.find(item => item.record_id === version.record_id);
+// ── What is the same ───────────────────────────────────────────────────────
+
+// Two notes are the same one through their corrections, or for what they share in any version that was not withdrawn.
+// What they have to share depends on what is asked, and that is said here and nowhere else:
+// - a `copy`: the words. It is how a note is known again, and a test: two tests may be written in one notebook, so the
+//   source alone does not make them one.
+// - an `origin`, for what is weighed about a claim (results, refutations, reopenings and what supports it): the words,
+//   the source or the group of the claim.
+const SAME = {copy: {source: false, group: false}, origin: {source: true, group: true}} as const;
+
+// Of a test whose note was withdrawn only its chain of corrections is left, so that it is not taken for another one.
+function marks(file: File, by: keyof typeof SAME, record: string, refs: Refs = []): string[] {
+  const note = file.note(record);
+  return [`n:${file.lastOf(record)}`, ...(note ? [note, ...note.past] : []).flatMap(version => {
+    const ref = SAME[by].group ? refs.find(item => item.record_id === version.record_id) : undefined;
     const group = ref && claims.groupOf(refs, ref);
-    return [`s:${version.source_ref}`, ...(version.text === null ? [] : [`t:${loose(version.text)}`]), ...(group ? [`g:${group}`] : [])];
-  });
+    return [...(SAME[by].source ? [`s:${version.source_ref}`] : []),
+      ...(version.text === null ? [] : [`t:${loose(version.text)}`]), ...(group ? [`g:${group}`] : [])];
+  })];
 }
+
+const among = (known: ReadonlySet<string>, keys: string[]) => keys.some(key => known.has(key));
+const testsOf = (file: File, links: Link[]) =>
+  new Set(links.flatMap(link => link.test_id === null ? [] : marks(file, 'copy', link.test_id)));
+const copiesOf = (file: File, record: string) => {
+  const keys = new Set(marks(file, 'copy', record));
+  return (other: string) => file.note(other) !== undefined && among(keys, marks(file, 'copy', other));
+};
 
 // Results of one origin count once; an unclear one adds to neither side, nor does an origin that says both.
 function tally(results: Array<{keys: string[]; says: string}>) {
@@ -224,7 +245,7 @@ function live(file: File, role: Role) {
     const note = file.note(link.ref_id);
     if (!note) return [];
     const said = JSON.stringify([note.record_id, link.about, link.says,
-      role === 'result' && link.test_id !== null ? testKey(file, link.test_id) : null]);
+      role === 'result' && link.test_id !== null ? file.lastOf(link.test_id) : null]);
     if (seen.has(said)) return [];
     seen.add(said);
     return [{link, note}];
@@ -319,6 +340,11 @@ export function apply(view: View, write: ResearchWrite, agendaRule: Rule, at: st
   return {research_id: write.research_id, role, ...((role === 'hypothesis' || role === 'conclusion') && {claim_id: ref})};
 }
 
+// The place of the last note there was when the hypothesis was refuted, before a position of the file.
+const markOf = (file: File, claim: string, before = Infinity) => Math.max(...file.links
+  .filter(link => link.role === 'refutation' && link.about === claim && link.position < before)
+  .map(link => file.placeOf(link.after_id!)));
+
 // A refuted hypothesis is reopened by naming a note saved after the refutation that brings something: not an earlier
 // note corrected, not the source or the words of one already weighed, not the same test run again.
 function reopening(view: View, file: File, {claim_id, record_id}: {claim_id: string; record_id: string}) {
@@ -328,19 +354,17 @@ function reopening(view: View, file: File, {claim_id, record_id}: {claim_id: str
   if (!fresh || fresh.record_id !== record_id) throw missing();
   const status = statusOf(file, claim_id);
   if (status !== 'refuted' && status !== 'review') throw new CortexError('CONFLICT', 'this hypothesis does not stand refuted');
-  const place = db.prepare('SELECT rowid AS place FROM records WHERE namespace=? AND id=?');
-  const refutations = file.links.filter(link => link.role === 'refutation' && link.about === claim_id);
-  const mark = Math.max(...refutations.map(link => Number(place.get(namespace, link.after_id)?.place ?? Infinity)));
+  const mark = markOf(file, claim_id);
   const refuse = (why: string) => { throw new CortexError('CONFLICT', why); };
   if (fresh.place <= mark) refuse('the note was saved before the refutation');
-  if (history.replacedBy(db, namespace, [record_id]).some(old => Number(place.get(namespace, old)?.place) <= mark)) {
+  if (history.replacedBy(db, namespace, [record_id]).some(old => file.placeOf(old) <= mark)) {
     refuse('the note only corrects one saved before the refutation');
   }
   const refs = refsOf(view, claim_id);
   // Weighed already: what was linked about the hypothesis or supports the claim from before the refutation, what
   // refuted it, and what reopened it before.
   const weighed = new Set<string>();
-  const weigh = (note: Note) => { for (const key of origins(refs, note)) weighed.add(key); };
+  const weigh = (note: Note) => { for (const key of marks(file, 'origin', note.record_id, refs)) weighed.add(key); };
   for (const link of file.links.filter(link => link.about === claim_id)) {
     const note = file.note(link.ref_id);
     if (note && (link.role === 'refutation' || note.first <= mark)) weigh(note);
@@ -350,32 +374,36 @@ function reopening(view: View, file: File, {claim_id, record_id}: {claim_id: str
     if (note && note.first <= mark) weigh(note);
   }
   for (const {note} of reopeningsOf(file, claim_id)) weigh(note);
-  if (origins(refs, fresh).some(key => weighed.has(key))) refuse('the note has the source or the words of one already weighed');
-  const own = file.links.filter(link => file.note(link.ref_id)?.record_id === record_id);
+  if (among(weighed, marks(file, 'origin', record_id, refs))) refuse('the note has the source or the words of one already weighed');
+  // What is linked of this note says what it is, also when it was linked as a copy of it.
+  const copy = copiesOf(file, record_id);
+  const own = file.links.filter(link => copy(link.ref_id));
   if (own.some(link => link.about === claim_id && link.says === 'unclear')) refuse('an unclear result adds nothing');
-  const tests = new Set(own.flatMap(link => link.test_id === null ? [] : [testKey(file, link.test_id)]));
-  for (const link of file.links) {
+  if (ranBefore(file, testsOf(file, own), link => {
     const note = file.note(link.ref_id);
-    if (link.test_id !== null && tests.has(testKey(file, link.test_id)) && note && note.first <= mark) {
-      refuse('it is the same test run again');
-    }
-  }
+    return note !== undefined && note.first <= mark;
+  })) refuse('it is the same test run again');
 }
 
-// A test is the same one through its corrections, also once its note was withdrawn, so that it is not taken for
-// another one.
-const testKey = (file: File, test: string) => file.lastOf(test);
+// Whether one of these tests had already run: a link that counts gives what came out of it.
+const ranBefore = (file: File, tests: ReadonlySet<string>, counts: (link: Link) => boolean) =>
+  file.links.some(link => link.test_id !== null && counts(link) && among(tests, marks(file, 'copy', link.test_id)));
 
-// The note that reopened a hypothesis may be linked afterwards, and what `reopen` would have refused it for is
-// refused then: an unclear result about that hypothesis, and a test that had already run, about whichever.
+// The note that reopened a hypothesis, or a copy of it, may be linked afterwards, and what `reopen` would have refused
+// it for is refused then: an unclear result about that hypothesis, and a test that had already run, about whichever.
+// What that note itself was linked as is not an earlier run of it.
 function afterReopening(file: File, about: string | undefined, record_id: string, says?: string, test?: string) {
-  const reopened = file.reopenings.filter(item => file.note(item.record_id)?.record_id === record_id);
+  const copy = copiesOf(file, record_id);
+  const reopened = file.reopenings.filter(item => copy(item.record_id));
   if (says === 'unclear' && reopened.some(item => item.claim_id === about)) {
     throw new CortexError('CONFLICT', 'this note reopened the hypothesis, and an unclear result adds nothing');
   }
-  const last = reopened.at(-1)?.position ?? 0;
-  if (test !== undefined && file.links.some(link => link.position < last && link.test_id !== null &&
-      testKey(file, link.test_id) === testKey(file, test))) {
+  const last = reopened.at(-1);
+  if (test === undefined || !last) return;
+  // A copy of it saved before the refutation is an earlier note; one saved after it is the same new one.
+  const mark = markOf(file, last.claim_id, last.position);
+  const itself = (other: string) => file.note(other)?.record_id === record_id || (copy(other) && file.note(other)!.first > mark);
+  if (ranBefore(file, new Set(marks(file, 'copy', test)), link => link.position < last.position && !itself(link.ref_id))) {
     throw new CortexError('CONFLICT', 'this note reopened a hypothesis, and it is the same test run again');
   }
 }
@@ -396,11 +424,12 @@ function whole(view: View, file: File, pending: Dict[]) {
   const known = new Set(list.map(item => item.claim_id));
   const results = live(file, 'result').filter(({link}) => known.has(link.about!));
   const testOf = (link: Link) => link.test_id === null ? undefined : file.note(link.test_id)?.record_id;
+  const ran = testsOf(file, results.map(({link}) => link));
   const tests = live(file, 'test');
   const hypotheses = list.map(({claim_id, claim, status}) => ({claim_id, statement: claim.statement, status, support_state: claim.state,
     support: claim.support.map(source), contradiction: claim.contradiction.map(source),
     results: tally(results.filter(({link}) => link.about === claim_id)
-      .map(({link, note}) => ({keys: origins(refsOf(view, claim_id), note), says: link.says!}))),
+      .map(({link, note}) => ({keys: marks(file, 'origin', note.record_id, refsOf(view, claim_id)), says: link.says!}))),
     refutations: live(file, 'refutation').filter(({link}) => link.about === claim_id)
       .map(({link, note}) => ({...text(note), source_ref: note.source_ref, at: link.recorded_at})),
     reopenings: reopeningsOf(file, claim_id).map(({item, note}) => ({...text(note), at: item.recorded_at}))}));
@@ -410,7 +439,6 @@ function whole(view: View, file: File, pending: Dict[]) {
     return claim ? [{claim_id: link.ref_id, support_state: claim.state, conclusion: claim.state === 'current' ? claim.statement : null,
       refuted: known.has(link.ref_id) && statusOf(file, link.ref_id) === 'refuted'}] : [];
   });
-  const answered = new Set(results.map(({link}) => testOf(link)));
   const weighed = new Set(results.filter(({link}) => link.says !== 'unclear').map(({link}) => link.about));
   return reply({
     research_id: file.research_id, opened_at: file.opened_at, question: {...text(file.question), source_ref: file.question.source_ref},
@@ -420,7 +448,8 @@ function whole(view: View, file: File, pending: Dict[]) {
       ...(testOf(link) !== undefined && {test: testOf(link)})})),
     conclusions,
     pending,
-    missing: {tests_without_result: [...new Set(tests.map(item => item.note.record_id))].filter(record => !answered.has(record)),
+    missing: {tests_without_result: [...new Set(tests.map(item => item.note.record_id))]
+      .filter(record => !among(ran, marks(file, 'copy', record))),
       hypotheses_without_result: hypotheses.filter(item => item.status !== 'refuted' && !weighed.has(item.claim_id)).map(item => item.claim_id)},
     omitted: {},
   });

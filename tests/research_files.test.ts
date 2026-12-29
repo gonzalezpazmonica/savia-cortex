@@ -828,6 +828,28 @@ test('C3: the new note that reopened one hypothesis may be linked to another as 
   }
 });
 
+test('C3: a copy saved with the new note is that note, also after the hypothesis is refuted again', async t => {
+  const store = workspace(t).open();
+  const b = await bakery(store);
+  const other = note(store, 'medir la humedad de la harina');
+  await link(store, b.research_id, 'test', {record_id: other, about: b.mill});
+  const [twin, fresh] = [note(store, 'la harina está húmeda'), note(store, 'la harina está húmeda')];
+  await link(store, b.research_id, 'result', {record_id: twin, about: b.mill, says: 'for', test: other});
+  await reopen(store, b.research_id, b.mill, fresh);
+  await link(store, b.research_id, 'refutation', {record_id: note(store, 'se secó y tampoco'), about: b.mill});
+  await link(store, b.research_id, 'result', {record_id: fresh, about: b.cold, says: 'for', test: other});
+});
+
+test('C3: an old result corrected into the words of the new note is still an earlier run of its test', async t => {
+  const store = workspace(t).open();
+  const b = await bakery(store);
+  const fresh = note(store, 'la hornada salió otra vez igual');
+  await reopen(store, b.research_id, b.mill, fresh);
+  await rewrite(store, [b.outcome], 'la hornada salió otra vez igual', 'fixture:corregido');
+  await assert.rejects(link(store, b.research_id, 'result', {record_id: fresh, about: b.mill, says: 'for', test: b.plan}),
+    refused('CONFLICT'));
+});
+
 // What is the same, for every role that weighs, in every way of coming back and at every moment it is asked.
 const FORMS = ['same identifier', 'exact copy', 'copy under another source', 'copy of a corrected version',
   'copy of a withdrawn version'] as const;

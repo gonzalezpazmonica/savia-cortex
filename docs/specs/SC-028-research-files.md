@@ -9,6 +9,7 @@
 - Status, support and counts are worked out on every read from what is served then.
 - A claim can now be added from the terminal, through `link` with a `statement`. That statement is refused if it was withdrawn before.
 - A hypothesis shows the statement of its claim whatever its support, labelled as a hypothesis with its status. The claim's own views give the statement only as a conclusion with enough support, and `conclusions` keeps that rule. A statement taken from a withdrawn note is not given in either.
+- What counts as the same is decided in one place, by what is asked (contract, "What is the same"): a note saved again and two tests are known by their words; origins by words, source or claim group.
 - The database number goes from 4 to 5.
 
 ## Why
@@ -21,4 +22,6 @@
 - A database opened once by this version no longer opens with an earlier one, although an earlier one could have ignored these tables.
 - The files are not in `export`.
 - The check of origins is by source, words and claim group. It refuses a new note saved under the source of an earlier one, and lets through a copy rewritten under another name.
+- A test is recognised only where a result names it. A result linked without `test`, or a test written in other words, passes for a new one.
+- A new test or note with the very words of an earlier one is taken for it, even if the person meant another.
 - A hypothesis without support has its statement shown, which the claim views do not do.

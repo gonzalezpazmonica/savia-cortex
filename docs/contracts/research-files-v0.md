@@ -20,7 +20,7 @@ Objects are closed, and every write takes an `idempotency_key`. The same key wit
 
 | Command | Input besides the key |
 |---|---|
-| `open` | `question_record_id`: a note in force. One file per question, also after the question is corrected |
+| `open` | `question_record_id`: a note in force. One file per question, also after the question is corrected: for a question that has its file it is `CONFLICT`, whichever of its notes is named |
 | `link` | `research_id`, `role` and the fields of the role |
 | `reopen` | `research_id`, `claim_id` of a refuted hypothesis, `record_id` of the note that reopens it |
 
@@ -49,11 +49,21 @@ What is named has to be there and in force, so a note that was corrected is name
 
 `support_state` and `support` are those of the claim, worked out on each read. A claim shows its `statement` as a hypothesis whatever its support; as a `conclusion` only while it is `current`, as the claim itself does.
 
-`results` counts origins, not notes: notes with the same source, the same words (spaces, capitals, accents and punctuation aside) or the same group of the claim are one. An `unclear` result, and an origin that says both, adds to neither side.
+`results` counts origins, not notes: notes of the same origin are one. An `unclear` result, and an origin that says both, adds to neither side. A test is missing a result while none names it, or a copy of it, as its `test`.
+
+## What is the same
+
+Weighing, linking afterwards and counting ask this in one way. Words are compared with spaces, capitals, accents and punctuation aside, and through corrections: those of every version that was not withdrawn.
+
+| Asked of | The same when they share |
+|---|---|
+| a note, to know it when it is saved again | the words |
+| two tests | the words. Not the source alone: two tests may be written in one notebook |
+| origins of what is weighed about a claim: results, refutations, reopenings, what supports it | the words, the source or the group of the claim |
 
 ## Reopening
 
-The note has to be in force and saved after the refutations of that hypothesis. `CONFLICT` if it only corrects an earlier note, has the source, words or group of one already weighed for that hypothesis (what was linked about it or supports its claim from before the refutation, what refuted it, and what reopened it before), is an `unclear` result, or is linked as the result of a test that already had one. Linking the note that reopened afterwards is `CONFLICT` too: as an `unclear` result about that hypothesis, or, about any hypothesis, as the result or the refutation of a test that had run before the reopening. Give a note that brings something new its own `source_ref`.
+The note has to be in force and saved after the refutations of that hypothesis. `CONFLICT` if it only corrects an earlier note, has the origin of one already weighed for that hypothesis (what was linked about it or supports its claim from before the refutation, what refuted it, and what reopened it before), or if it, or a copy of it, is linked as an `unclear` result about it or as the result of a test that already had one. Linking the note that reopened, or a copy of it, afterwards is `CONFLICT` too: as an `unclear` result about that hypothesis, or, about any hypothesis, as the result or the refutation of a test that had run before the reopening. What that note itself was linked as is not an earlier run. Give a note that brings something new its own `source_ref`.
 
 ## The cap
 
@@ -61,7 +71,7 @@ The note has to be in force and saved after the refutations of that hypothesis. 
 
 ## Withdrawn and corrected notes
 
-A corrected note is followed to the one in force, and it is still the same note: for `results` and for `reopen`, its source, words and claim group are those of every version that was not withdrawn, and it dates from the first one. A correction that joins notes gives the result once. So a source or words corrected because they were wrong are still weighed. A withdrawn one is not given, named or counted, and what rested on it is worked out again. Withdrawing the question closes the file to reading; nothing else is erased, and a `list --cursor` with its identifier is `INVALID_INPUT`, as with one that never was.
+A corrected note is followed to the one in force, and it is still the same note: its source, words and claim group are those of every version that was not withdrawn, and it dates from the first one. A correction that joins notes gives the result once. So a source or words corrected because they were wrong are still weighed. A withdrawn one is not given, named or counted, and what rested on it is worked out again. Withdrawing the question closes the file to reading; nothing else is erased, and a `list --cursor` with its identifier is `INVALID_INPUT`, as with one that never was.
 
 The `statement` of a claim and the group of a source are not notes. On every read they are compared with the withdrawn texts, as a new note is (spaces and capitals aside, the whole text), and one that matches is not given: `statement` and `conclusion` are `null`, and linking that claim by `claim_id` is `NOT_FOUND`. This holds also when the same words were saved again with `despite_withdrawal`. Without the key that makes that comparison, what has to give such a text is refused.
 
@@ -71,3 +81,5 @@ The `statement` of a claim and the group of a source are not notes. On every rea
 - A claim added by `link` stays if the link is then refused or the command is cut before it; repeating it ends the work.
 - A `statement` or group that holds a withdrawn text inside a longer one, or that differs from it in accents or punctuation, is not recognised.
 - Origins are compared as written. Two sources that are one in fact, under different names and words, count twice.
+- A result linked without its `test` cannot be told apart from the result of a new one: a test run again is not recognised then. Nor is a test written in other words.
+- Words leave out symbols as well as punctuation: two tests that differ only in a sign or a `<` are taken for one.
