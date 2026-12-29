@@ -59,7 +59,7 @@ function world(t: TestContext) {
 test('C1: a copy restores into an empty database with the same records, and what was withdrawn stays out', t => {
   const w = world(t);
   w.note('El invernadero se riega los martes.');
-  const gone = w.note('La clave inventada del cobertizo es 4512.');
+  const gone = w.note('La clave inventada del cobertizo es k4512.');
   w.cli('revoke', {record_id: gone, expected_version: 1, reason: 'prueba', idempotency_key: 'r1'});
   const name = w.good();
   const from = (file: string) => join(w.dest, name, file);
@@ -77,7 +77,7 @@ test('C1: a copy restores into an empty database with the same records, and what
   w.cli('restore', bundle, fresh, {CORTEX_WITHDRAWAL_WATERMARK: mark});
   const again = w.cli('export', {}, fresh);
   assert.deepEqual(again.record_hashes, bundle.record_hashes);
-  assert.doesNotMatch(JSON.stringify(again), /4512/);
+  assert.doesNotMatch(JSON.stringify(again), /k4512/);
 });
 
 test('C1: a copy that does not add up is not kept, and the command fails and says so', t => {
@@ -240,7 +240,7 @@ test('C6: the guide recovers only with the withdrawal key, and without it nothin
   const h = home(t);
   const steps = recovery();
   h.ok(steps.install);
-  const [, gone] = h.save(['El invernadero se riega los martes.', 'La clave inventada del cobertizo es 4512.']);
+  const [, gone] = h.save(['El invernadero se riega los martes.', 'La clave inventada del cobertizo es k4512.']);
   h.withdraw(gone);
   copyFileSync(h.key, h.custody);
   h.copy();
@@ -251,7 +251,7 @@ test('C6: the guide recovers only with the withdrawal key, and without it nothin
   const out = h.sh(steps.recover);
   assert.equal(out.status, 1, out.stdout);
   assert.match(out.stderr, /WITHDRAWAL_KEY_MISSING/);
-  assert.doesNotMatch(out.stderr, /skip-withdrawal-check|4512/);
+  assert.doesNotMatch(out.stderr, /skip-withdrawal-check|k4512/);
   assert.equal(h.list().size, 0);
   // Once the key is in its place the same command works; a second time it refuses, and touches nothing.
   h.ok(steps.key + steps.recover);
@@ -266,7 +266,7 @@ test('C6: following the guide, what was withdrawn after the copy does not come b
   const steps = recovery();
   const h = home(t);
   h.ok(steps.install);
-  const [, later, kept] = h.save(['El invernadero se riega los martes.', 'La clave inventada del cobertizo es 4512.', 'Otra nota.']);
+  const [, later, kept] = h.save(['El invernadero se riega los martes.', 'La clave inventada del cobertizo es k4512.', 'Otra nota.']);
   h.withdraw(kept);
   copyFileSync(h.key, h.custody);
   h.copy();
@@ -280,11 +280,11 @@ test('C6: following the guide, what was withdrawn after the copy does not come b
   lose();
   h.ok(steps.key + steps.install + steps.survivor.replaceAll('<registro-que-sobrevive>', survivor));
   assert.match(h.ok(steps.recover).stdout, /1 recuerdos retirados después de la copia/);
-  assert.doesNotMatch(JSON.stringify(h.cli('export', {})), /4512/);
+  assert.doesNotMatch(JSON.stringify(h.cli('export', {})), /k4512/);
   // Without the surviving ledger, the one of the copy knows nothing of the later withdrawal.
   lose();
   h.ok(steps.key + steps.install + steps.recover);
-  assert.match(JSON.stringify(h.cli('export', {})), /4512/);
+  assert.match(JSON.stringify(h.cli('export', {})), /k4512/);
 });
 
 // Makes the destination look like another disk, for the tests that run in one temporary folder.
@@ -328,7 +328,7 @@ test('C6: the guide says earlier copies keep the text of what was withdrawn late
 
   const w = world(t);
   w.note('El invernadero se riega los martes.');
-  const gone = w.note('La clave inventada del cobertizo es 4512.');
+  const gone = w.note('La clave inventada del cobertizo es k4512.');
   const before = [w.good(), w.good()];
   w.cli('revoke', {record_id: gone, expected_version: 1, reason: 'prueba', idempotency_key: 'r1'});
   const script = remove.replaceAll('<scope.json>', join(w.dir, 'scope.json')).replaceAll('<base>', w.db)
@@ -347,7 +347,7 @@ test('C6: the guide says earlier copies keep the text of what was withdrawn late
   assert.equal(out.status, 0, out.stderr);
   assert.equal(w.copies().length, 1);
   assert.ok(!before.includes(w.copies()[0]));
-  assert.doesNotMatch(JSON.stringify(w.snapshot(w.copies()[0])), /4512/);
+  assert.doesNotMatch(JSON.stringify(w.snapshot(w.copies()[0])), /k4512/);
 });
 
 test('C1: a restored copy with the same count but another content is not kept', t => {
@@ -502,8 +502,8 @@ function folder(w: ReturnType<typeof world>) {
 test('testigo C1: a folder put back to an earlier day is not copied, and the ledger comes back from the destination', t => {
   const w = world(t);
   w.note('El invernadero se riega los martes.');
-  const first = w.note('La clave inventada del cobertizo es 4512.');
-  const second = w.note('El código inventado del garaje es 7788.');
+  const first = w.note('La clave inventada del cobertizo es k4512.');
+  const second = w.note('El código inventado del garaje es k7788.');
   w.cli('revoke', {record_id: first, expected_version: 1, reason: 'prueba', idempotency_key: 'r1'});
   w.good();
   const putBack = folder(w);
@@ -514,11 +514,11 @@ test('testigo C1: a folder put back to an earlier day is not copied, and the led
   const before = readdirSync(w.dest).sort().map(name => [name, name.startsWith('copia-') ? w.snapshot(name) : '']);
 
   putBack();
-  assert.match(JSON.stringify(w.cli('export', {})), /7788/, 'the withdrawn text is back');
+  assert.match(JSON.stringify(w.cli('export', {})), /k7788/, 'the withdrawn text is back');
   const out = w.copy();
   assert.equal(out.status, 1, out.stdout + out.stderr);
   assert.match(out.stderr, new RegExp(`AVISO.*falta 1 retirada.*${last}.*ha vuelto atrás`));
-  assert.doesNotMatch(out.stderr, /7788|4512/);
+  assert.doesNotMatch(out.stderr, /k7788|k4512/);
   assert.match(out.stderr, /nueva a propósito, usa otro destino/);
   assert.deepEqual(readdirSync(w.dest).sort().map(name => [name, name.startsWith('copia-') ? w.snapshot(name) : '']), before);
 
@@ -526,7 +526,7 @@ test('testigo C1: a folder put back to an earlier day is not copied, and the led
   const command = out.stderr.split('\n').find(line => line.includes('retiradas.jsonl'))!;
   const ran = spawnSync('bash', ['-ec', command], {encoding: 'utf8', timeout: HANG_MS});
   assert.equal(ran.status, 0, ran.stderr);
-  assert.doesNotMatch(JSON.stringify(w.cli('export', {})), /7788/);
+  assert.doesNotMatch(JSON.stringify(w.cli('export', {})), /k7788/);
   w.good();
 });
 
@@ -535,7 +535,7 @@ const hoursAgo = (hours: number) => 'copia-' + new Date(Date.now() - hours * 3_6
 test('testigo C2: a copy that this key cannot recover is not a good copy', t => {
   const w = world(t);
   w.note('El invernadero se riega los martes.');
-  const gone = w.note('La clave inventada del cobertizo es 4512.');
+  const gone = w.note('La clave inventada del cobertizo es k4512.');
   w.cli('revoke', {record_id: gone, expected_version: 1, reason: 'prueba', idempotency_key: 'r1'});
   const first = w.good();
   const key = join(w.dir, 'state/withdrawal.key');
@@ -560,7 +560,7 @@ test('testigo C2: a copy that this key cannot recover is not a good copy', t => 
 test('testigo C2: the key is never written in the destination, and its temporary folder is removed', t => {
   const w = world(t);
   w.note('El invernadero se riega los martes.');
-  const gone = w.note('La clave inventada del cobertizo es 4512.');
+  const gone = w.note('La clave inventada del cobertizo es k4512.');
   w.cli('revoke', {record_id: gone, expected_version: 1, reason: 'prueba', idempotency_key: 'r1'});
   const key = readFileSync(join(w.dir, 'state/withdrawal.key'), 'utf8').trim();
   const temporary = join(w.dir, 'tmp'), log = join(w.dir, 'escrito.txt');
@@ -612,7 +612,7 @@ test('testigo C3: it warns, without failing, until the person confirms that the 
   const w = world(t);
   const custody = /AVISO.*clave de retiradas/;
   const confirm = () => w.node([script, 'confirmar-clave']);
-  const gone = w.note('La clave inventada del cobertizo es 4512.');
+  const gone = w.note('La clave inventada del cobertizo es k4512.');
   w.good();
   assert.doesNotMatch(w.status().stderr, custody, 'there is no key yet');
   assert.equal(confirm().status, 1);
@@ -681,7 +681,7 @@ test('testigo C4: the whole folder is lost and comes back with the guide, the co
   const steps = recovery();
   const day = home(t);
   day.ok(steps.install);
-  const [, gone, same] = day.save(['El invernadero se riega los martes.', 'La clave inventada del cobertizo es 4512.', 'La valla es verde.']);
+  const [, gone, same] = day.save(['El invernadero se riega los martes.', 'La clave inventada del cobertizo es k4512.', 'La valla es verde.']);
   const [early] = day.save(['Retirada el primer día.']);
   day.withdraw(early);
   copyFileSync(day.key, day.custody);
@@ -724,7 +724,7 @@ test('testigo C4: the whole folder is lost and comes back with the guide, the co
   rmSync(day.casa, {recursive: true});
   const good = recovered(keep, today);
   assert.deepEqual(differences(expected, good.list()), []);
-  assert.doesNotMatch(JSON.stringify(good.cli('export', {})), /4512/);
+  assert.doesNotMatch(JSON.stringify(good.cli('export', {})), /k4512/);
 
   assert.deepEqual(differences(expected, recovered(keep, today, today, false).list()), [...expected.keys()].sort(), 'empty');
   const other = recovered(changed.copies, changed.name).list();
