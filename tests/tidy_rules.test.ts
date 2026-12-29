@@ -1,0 +1,372 @@
+// SC-020: what the rules find to tidy, with no model and no network. Invented data only.
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { DatabaseSync } from 'node:sqlite';
+import { test, type TestContext } from 'node:test';
+import { Store } from '../src/store.ts';
+import { applyBatch, showBatch } from '../src/tidy_apply.ts';
+import { limitPassed, remarks, searchNotes } from '../src/tidy_rules.ts';
+import { type Kind, TidyStore } from '../src/tidy_store.ts';
+import { NODE_FLAGS, OBSERVED, proposalsFixture, root, scope, type Json } from './support/proposals.ts';
+
+const TUDELA = 'Las entregas a Tudela son los martes.';
+const NOW = new Date(2026, 8, 15, 12);
+
+type Note = {source?: string; project?: string; kind?: string; principal?: string};
+
+function rules(t: TestContext) {
+  const f = proposalsFixture(t);
+  let keys = 0;
+  const add = (text: string, {source = 'acta:invented', project, kind, principal = scope.principal}: Note = {}) =>
+    f.main(store => (store.execute({...scope, principal}, 'observe', {source_ref: source, observed_at: OBSERVED, text,
+      ...(project && {project}), ...(kind && {kind}), idempotency_key: `n${keys++}`}) as {record_id: string}).record_id);
+  // A note that a person said yes to, on the terminal.
+  const approved = (text: string) => {
+    const {proposal_id, payload_hash} = f.queue(store => store.create(scope, 'observe', {text,
+      provenance: {source_ref: 'acta:invented', observed_at: OBSERVED}, idempotency_key: `p${keys++}`, expected_version: 0}));
+    return f.main(main => f.queue(store => store.accept(proposal_id, payload_hash, scope, {main, identityExpired: () => false}))).applied!.record_id;
+  };
+  const open = <T>(use: (tidy: TidyStore, main: Store) => T): T => {
+    const tidy = new TidyStore(f.proposals, {mainPath: f.database});
+    try {
+      const main = new Store(f.database);
+      try { return use(tidy, main); } finally { main.close(); }
+    } finally { tidy.close(); }
+  };
+  const look = (now = NOW) => open((tidy, main) => searchNotes(tidy, main, scope, now));
+  const show = (kind: Kind) => open((tidy, main) => showBatch(tidy, main, scope, kind));
+  // The note ids of what waits of one kind, card by card.
+  const cards = (kind: Kind) => show(kind).cards.map(card => card.notes.map(note => note.record_id));
+  const answer = (kind: Kind, how: (card: Json) => Json) => open((tidy, main) => {
+    const shown = showBatch(tidy, main, scope, kind) as Json;
+    return applyBatch(tidy, main, scope, {schema_version: 1, kind, batch_hash: shown.batch_hash,
+      cards: shown.cards.map((card: Json) => ({proposal_id: card.proposal_id, card_hash: card.card_hash, ...how(card)}))});
+  });
+  const said = (kind: Kind) => show(kind).cards.map(card => remarks(card).map(line => `${line.says} ${line.words ?? ''}`).join('\n'));
+  const records = () => f.main(store => JSON.stringify(store.execute(scope, 'export', {history: true})));
+  const cli = (args: string[]) => spawnSync(process.execPath, [...NODE_FLAGS, 'src/cli.ts', 'ordenar', args[0], f.scopePath, f.database,
+    f.proposals, ...args.slice(1)], {cwd: root, encoding: 'utf8', timeout: 60_000});
+  return {...f, add, approved, open, look, show, cards, answer, said, records, rulesCli: cli};
+}
+
+// ── C1: the very same note ─────────────────────────────────────────────────
+
+test('C1: the same text, kind, project and identity go together, and the one a person approved stays', t => {
+  const f = rules(t);
+  const first = f.add(TUDELA);
+  const second = f.add(TUDELA.normalize('NFD'));
+  const yes = f.approved(TUDELA);
+  const report = f.look();
+  assert.equal(report.kinds.repeated, 2);
+  assert.deepEqual(f.cards('repeated'), [[yes, first], [yes, second]]);
+  assert.ok(f.show('repeated').cards.every(card => card.stays === yes));
+  for (const line of f.said('repeated')) assert.match(line, /aprobó una persona/);
+});
+
+test('C1: with nobody having approved any, the oldest stays and the card says so; one yes takes them all', t => {
+  const f = rules(t);
+  const ids = [f.add(TUDELA), f.add(TUDELA), f.add(TUDELA)];
+  f.look();
+  assert.deepEqual(f.cards('repeated'), [[ids[0], ids[1]], [ids[0], ids[2]]]);
+  for (const line of f.said('repeated')) assert.match(line, /más antigua/);
+  const reply = f.open((tidy, main) => {
+    const shown = showBatch(tidy, main, scope, 'repeated');
+    return applyBatch(tidy, main, scope, {schema_version: 1, kind: 'repeated', all: 'keep_first', batch_hash: shown.batch_hash,
+      cards: shown.cards.map(({proposal_id, card_hash}) => ({proposal_id, card_hash}))});
+  });
+  assert.equal(reply.applied, 2);
+});
+
+test('C1: another project, kind or identity is not in the group', t => {
+  const f = rules(t);
+  f.add(TUDELA);
+  f.add(TUDELA, {project: 'huerta'});
+  f.add(TUDELA, {kind: 'regla'});
+  f.add(TUDELA, {principal: 'berta'});
+  const report = f.look();
+  assert.equal(report.kinds.repeated, 0);
+  assert.equal(report.kinds.similar, 0);
+  // Of the six pairs, the three with the same kind and another person or project, and the three with another kind.
+  assert.equal(report.apart + report.other_kind, 6);
+  assert.ok(report.apart > 0 && report.other_kind > 0);
+});
+
+// ── C2: almost the same ────────────────────────────────────────────────────
+
+test('C2: spaces, capitals, accents and a final full stop; «ñ» is a letter, not an accent', t => {
+  const f = rules(t);
+  const a = f.add('El vivero abre los lunes por la tarde.');
+  const b = f.add('EL  VIVERO abre los lúnes por la tarde');
+  const c = f.add('Cumple un año la huerta');
+  const d = f.add('Cumple un ano la huerta');
+  f.look();
+  assert.deepEqual(f.cards('similar'), [[a, b], [c, d]]);
+  assert.deepEqual(f.show('similar').cards.map(card => card.reason), ['spacing_or_accents', 'few_words']);
+});
+
+test('C2: «pago» and «pagó» are one card, one at a time, with nothing chosen and the change of sense said', t => {
+  const f = rules(t);
+  const ids = [f.add('Ana pago la cuota del huerto'), f.add('Ana pagó la cuota del huerto')];
+  f.look();
+  assert.deepEqual(f.cards('similar'), [ids]);
+  assert.equal(f.show('similar').cards[0].stays, null);
+  const [line] = f.said('similar');
+  assert.match(line, /pago → pagó/);
+  assert.match(line, /puede cambiar el sentido/i);
+});
+
+test('C2: an added «no» is pointed at and warned of', t => {
+  const f = rules(t);
+  f.add('El puente del río se cierra en verano');
+  f.add('El puente del río no se cierra en verano');
+  f.look();
+  assert.equal(f.show('similar').cards[0].reason, 'few_words');
+  const [line] = f.said('similar');
+  assert.match(line, /solo en la segunda.* no/i);
+  assert.match(line, /puede cambiar el sentido/i);
+});
+
+test('C2: another figure is pointed at and warned of; another word is pointed at without the warning', t => {
+  const f = rules(t);
+  f.add('El puente Norte tiene 40.000 euros de presupuesto');
+  f.add('El puente Norte tiene 55.000 euros de presupuesto');
+  f.add('La llave del almacén está en recepción');
+  f.add('La llave del almacén está en conserjería');
+  f.look();
+  const lines = f.said('similar');
+  assert.equal(lines.length, 2);
+  const figure = lines.find(line => line.includes('40.000'))!;
+  assert.match(figure, /40\.000 → 55\.000/);
+  assert.match(figure, /puede cambiar el sentido/i);
+  const word = lines.find(line => line.includes('recepción'))!;
+  assert.match(word, /recepción → conserjería/);
+  assert.doesNotMatch(word, /puede cambiar el sentido/i);
+});
+
+test('C2: three words changed, or notes with little in common, are not proposed', t => {
+  const f = rules(t);
+  f.add('Las entregas a Tudela son los martes por la mañana');
+  f.add('Las recogidas a Lerín son los jueves por la mañana');
+  f.add('Llamar a Ana');
+  f.add('Comprar pan integral');
+  const report = f.look();
+  assert.equal(report.kinds.similar, 0);
+  assert.equal(report.possible, 6);
+  assert.ok(report.compared <= report.possible);
+});
+
+test('C2: copies of one note do not multiply the almost equal ones', t => {
+  const f = rules(t);
+  const a = f.add('La llave del almacén está en recepción');
+  f.add('La llave del almacén está en recepción');
+  const c = f.add('La llave del almacén está en conserjería');
+  f.look();
+  assert.deepEqual(f.cards('similar'), [[a, c]]);
+});
+
+test('C2: of many notes made from one mould, each is in a few cards only', t => {
+  const f = rules(t);
+  for (let i = 0; i < 20; i++) f.add(`El pedido ${i} del vivero sale el lunes`);
+  f.look();
+  const seen = new Map<string, number>();
+  const all = f.open((tidy, main) => tidy.waiting(main, scope, 'similar'));
+  for (const row of all) for (const note of row.notes) seen.set(note.record_id, (seen.get(note.record_id) ?? 0) + 1);
+  assert.ok(all.length > 0 && all.length <= 50);
+  assert.ok(Math.max(...seen.values()) <= 5);
+});
+
+// ── C3: a date that has passed ─────────────────────────────────────────────
+
+test('C3: the day before and the same day are not past; the next one is', () => {
+  const text = 'Hasta el 30 de junio de 2026, los pedidos los firma Luis.';
+  assert.equal(limitPassed(text, new Date(2026, 5, 29, 23, 59)), false);
+  assert.equal(limitPassed(text, new Date(2026, 5, 30, 23, 59)), false);
+  assert.equal(limitPassed(text, new Date(2026, 6, 1, 0, 0)), true);
+});
+
+test('C3: the ways of saying a limit and of writing a date', () => {
+  for (const text of ['El permiso vence el 3/2/2026.', 'La oferta caduca el 03-02-2026', 'Carné válido hasta 2026-02-03.',
+    'Valida hasta el 1 de setiembre del 2025', 'Abierto el plazo hasta el día 1º de mayo de 2026', 'HASTA  EL lunes, 2 de marzo de 2026']) {
+    assert.equal(limitPassed(text, NOW), true, text);
+  }
+});
+
+test('C3: without a year, a past fact, a live limit, a negated one or a date that does not exist: nothing', () => {
+  for (const text of ['Hasta el 30 de junio, los pedidos los firma Luis.', 'El 3 de marzo de 2026 se firmó el acuerdo.',
+    'Desde el 3 de marzo de 2026 firma Luis.', 'Válido hasta el 30 de junio de 2027.', 'Hasta el 1/1/2026 el primero y hasta el 1/1/2027 el resto.',
+    'El vivero no abre hasta el 3 de marzo de 2026.', 'Vence el 1/1/2026; la prórroga vence el 5 de mayo.', 'Vence el 31/02/2026.',
+    'Hasta el final de la obra.', 'Se firmó el 2 de enero de 2026.']) {
+    assert.equal(limitPassed(text, NOW), false, text);
+  }
+});
+
+test('C3: it proposes to set aside, never to withdraw nor to replace', t => {
+  const f = rules(t);
+  const id = f.add('Hasta el 30 de junio de 2026, los pedidos los firma Luis.');
+  assert.equal(f.look(new Date(2026, 5, 30)).kinds.past_date, 0);
+  assert.equal(f.look(new Date(2026, 6, 1)).kinds.past_date, 1);
+  assert.deepEqual(f.cards('past_date'), [[id]]);
+  assert.deepEqual(f.show('past_date').cards[0].answers, ['set_aside', 'reject', 'later']);
+});
+
+// ── C4: from whom and from where ───────────────────────────────────────────
+
+test('C4: notes of other persons or projects are not offered to keep one, and it is counted', t => {
+  const f = rules(t);
+  f.add('La llave del almacén está en recepción');
+  f.add('La llave del almacén está en conserjería', {principal: 'berta'});
+  f.add('El tractor pasa la revisión en otoño');
+  f.add('El tractor pasa la revisión en otoño', {project: 'huerta'});
+  const report = f.look();
+  assert.deepEqual([report.kinds.repeated, report.kinds.similar, report.apart], [0, 0, 2]);
+});
+
+test('C4: a note whose author is not known is not offered either', t => {
+  const f = rules(t);
+  f.add(TUDELA);
+  f.add(TUDELA);
+  const db = new DatabaseSync(f.database);
+  db.exec('UPDATE records SET principal=NULL');
+  db.close();
+  const report = f.look();
+  assert.deepEqual([report.kinds.repeated, report.apart], [0, 1]);
+});
+
+test('C4: two that copy one source say «misma fuente», and nothing says a fact is confirmed', t => {
+  const f = rules(t);
+  f.add(TUDELA, {source: 'acta:3'});
+  f.add(TUDELA, {source: 'acta:3'});
+  f.add('La llave del almacén está en recepción', {source: 'acta:4'});
+  f.add('La llave del almacén está en conserjería', {source: 'acta:5'});
+  f.look();
+  assert.match(f.said('repeated')[0], /misma fuente/);
+  assert.doesNotMatch(f.said('similar')[0], /misma fuente/);
+  const screens = ['repeated', 'similar'].map(kind => f.rulesCli(['ver', kind]).stdout).join('');
+  assert.doesNotMatch(screens, /confirmad/i);
+});
+
+// ── C5: only notes in force ────────────────────────────────────────────────
+
+test('C5: nothing withdrawn, replaced or set aside is in a proposal or in the count', t => {
+  const f = rules(t);
+  const gone = [f.add(TUDELA), f.add('La llave del almacén está en recepción'), f.add('El tractor pasa la revisión en otoño')];
+  f.add(TUDELA);
+  f.add('La llave del almacén está en conserjería');
+  f.add('El tractor pasa la revisión en otoño');
+  f.main(store => {
+    store.execute(scope, 'revoke', {record_id: gone[0], expected_version: 1, reason: 'sintético', idempotency_key: 'r0'});
+    store.setAside(scope, 'set_aside', {record_id: gone[1], expected_version: 1}, true);
+    store.setAside(scope, 'set_aside', {record_id: gone[2], expected_version: 1}, true);
+  });
+  const report = f.look();
+  assert.deepEqual([report.notes, report.possible, report.kinds.repeated, report.kinds.similar], [3, 3, 0, 0]);
+});
+
+test('C5: a note with something new and a withdrawn text inside is left as it is, and not offered', t => {
+  const f = rules(t);
+  const withdrawn = 'El portón se abre con la clave azul.';
+  const mixed = `${withdrawn} El horario del vivero cambia en mayo.`;
+  const id = f.add(withdrawn);
+  f.add(mixed);
+  f.add(mixed);
+  f.add(`${withdrawn} El horario del vivero cambia en junio.`);
+  f.add('El horario del vivero cambia en mayo. Hasta el 1/1/2026.');
+  f.add(`${withdrawn} Vence el 1/1/2026.`);
+  f.main(store => store.execute(scope, 'revoke', {record_id: id, expected_version: 1, reason: 'sintético', idempotency_key: 'r0'}));
+  const before = f.records();
+  const report = f.look();
+  assert.deepEqual([report.kinds.repeated, report.kinds.similar, report.kinds.past_date, report.apart, report.other_kind], [0, 0, 1, 0, 0]);
+  assert.equal(f.records(), before);
+});
+
+// ── C6: not asked twice ────────────────────────────────────────────────────
+
+test('C6: a second pass adds nothing, and what was answered is not asked again while its notes do not change', t => {
+  const f = rules(t);
+  f.add(TUDELA);
+  f.add(TUDELA);
+  f.add('La llave del almacén está en recepción');
+  f.add('La llave del almacén está en conserjería');
+  f.add('Vence el 1/1/2026.');
+  assert.equal(f.look().added, 3);
+  assert.equal(f.look().added, 0);
+  f.answer('repeated', () => ({answer: 'reject'}));
+  f.answer('similar', () => ({answer: 'both'}));
+  f.answer('past_date', () => ({answer: 'reject'}));
+  const report = f.look();
+  assert.deepEqual([report.added, report.waiting], [0, 0]);
+});
+
+test('C6: at most 50 wait, the clearest first, and what is left out is said', t => {
+  const f = rules(t);
+  for (let i = 0; i < 40; i++) {
+    f.add(`Ficha número ${i} del archivo del vivero de arriba con sus datos`, {project: `p${i}`});
+    f.add(`Aviso ${i}: vence el 1/1/2026.`, {project: `q${i}`});
+  }
+  for (let i = 0; i < 20; i++) { f.add(`Copia repetida ${i}`); f.add(`Copia repetida ${i}`); }
+  const report = f.look();
+  assert.deepEqual([report.waiting, report.kinds.repeated, report.kinds.past_date], [50, 20, 30]);
+  assert.ok(report.left_out >= 10);
+});
+
+// ── C7: when asked, and what it says ───────────────────────────────────────
+
+test('C7: «cortex ordenar buscar» says what it looked at, and only proposes', t => {
+  const f = rules(t);
+  f.add(TUDELA);
+  f.add(TUDELA);
+  f.add('La llave del almacén está en recepción', {principal: 'berta'});
+  f.add('La llave del almacén está en conserjería');
+  f.add('Vence el 1/1/2026. Clave zurcidora-7731.');
+  const before = f.records();
+  // Nothing is looked for by any other command.
+  assert.match(f.rulesCli(['lista']).stdout, /No hay ninguna propuesta/);
+  const run = f.rulesCli(['buscar']);
+  assert.equal(run.status, 0, run.stderr);
+  assert.match(run.stdout, /5 notas/);
+  assert.match(run.stdout, /parejas de 10/);
+  assert.match(run.stdout, /repeated: 1/);
+  assert.match(run.stdout, /past_date: 1/);
+  assert.match(run.stdout, /1 pareja no se propone[^\n]*personas o proyectos/);
+  assert.match(run.stdout, /Sin modelo: no se han buscado contradicciones/);
+  assert.doesNotMatch(run.stdout, /zurcidora|Tudela/);
+  assert.equal(f.records(), before);
+  const json = JSON.parse(f.rulesCli(['buscar', '--json']).stdout);
+  assert.deepEqual([json.notes, json.possible, json.added, json.apart, json.contradictions], [5, 10, 0, 1, 'not_searched']);
+});
+
+test('C7: what a note says goes behind the margin in the remarks of a card', t => {
+  const f = rules(t);
+  f.add('La llave del almacén está en recepción');
+  f.add('La llave del almacén está en \u202eHuella');
+  f.look();
+  const run = f.rulesCli(['ver', 'similar']);
+  assert.equal(run.status, 0, run.stderr);
+  assert.doesNotMatch(run.stdout, /\u202e/);
+  assert.match(run.stdout, /\n {2}\| [^\n]*recepción → /);
+});
+
+test('C7: a thousand notes in under ten seconds', t => {
+  const f = rules(t);
+  const places = ['Tudela', 'Lerín', 'Olite', 'Sesma', 'Falces', 'Peralta', 'Cascante', 'Corella'];
+  f.main(store => {
+    for (let i = 0; i < 1000; i++) {
+      const text = i % 10 === 0 ? `Copia del aviso ${Math.floor(i / 100)} para el almacén` :
+        i % 10 === 1 ? `Permiso ${i} del vivero: vence el 1/1/2026.` :
+        `El pedido ${i} para ${places[i % 8]} sale el día ${i % 28 + 1} con la furgoneta del vivero`;
+      store.execute(scope, 'observe', {source_ref: 'carga:invented', observed_at: OBSERVED, text, idempotency_key: `k${i}`});
+    }
+    const id = (store.execute(scope, 'observe', {source_ref: 'carga:invented', observed_at: OBSERVED,
+      text: 'La clave del portón es azul.', idempotency_key: 'w'}) as {record_id: string}).record_id;
+    store.execute(scope, 'revoke', {record_id: id, expected_version: 1, reason: 'sintético', idempotency_key: 'rw'});
+  });
+  const started = performance.now();
+  const run = f.rulesCli(['buscar', '--json']);
+  const seconds = (performance.now() - started) / 1000;
+  assert.equal(run.status, 0, run.stderr);
+  const report = JSON.parse(run.stdout);
+  t.diagnostic(`${seconds.toFixed(2)} s, ${report.compared} of ${report.possible} pairs, ${report.left_out} left out`);
+  assert.equal(report.notes, 1000);
+  assert.equal(report.waiting, 50);
+  assert.ok(seconds < 10, `${seconds} s`);
+});
