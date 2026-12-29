@@ -1,0 +1,93 @@
+# Limpieza, fase 3: ¿se contesta mejor después de limpiar?
+
+Prerregistro escrito antes de generar los datos y antes de llamar a ningún modelo. La medida **no se ha hecho**. No acredita ninguna aceptación ni cambia specs o puertas; no cambia nada de `src/`.
+
+## Pregunta
+
+¿La persona recibe **más respuestas correctas después de limpiar, sin perder datos que valían**? No se mide cuántos duplicados se encuentran.
+
+## Las cuatro versiones
+
+El mismo mundo, el mismo asistente y las mismas preguntas.
+
+| Versión | Qué memoria lee el asistente | Quién aprueba | Brazos |
+|---|---|---|---|
+| Sin limpiar | Cortex, tal como se cargó | nadie | `raw` |
+| Solo reglas | Cortex tras `ordenar buscar` | acierta siempre / sí a todo | `rules_ok`, `rules_yes` |
+| Reglas y modelo | Cortex tras `ordenar buscar --con-modelo` y `--unir` | acierta siempre / sí a todo | `model_ok`, `model_yes` |
+| Ficheros ordenados | Las mismas notas en Markdown, que el propio asistente ha ordenado en una sesión aparte | nadie | `files` |
+
+El asistente lee Cortex por su servidor MCP de solo lectura y los ficheros con `Read`, `Grep` y `Glob`. La limpieza de Cortex es la del producto, sin cambios: sus reglas, su examen de entrada, su bandeja y, para el modelo, su única salida (`src/model_client.ts`).
+
+## Quién aprueba (escrito antes de medir)
+
+No hay ninguna persona durante la medida. Dos aprobadoras simuladas, cada una sobre su propia copia de las mismas propuestas:
+
+- **Acierta siempre.** Conoce qué dato vale. Solo deja de usar una nota si todos los datos vigentes que lleva siguen en la otra; si no, contesta «las dos valen». Une solo si la unión conserva todos los datos vigentes y ninguno superado.
+- **Sí a todo.** Acepta cada tarjeta: en repetidas se queda la que Cortex señala; en casi iguales, misma idea y contradicciones se queda la más nueva; aparta lo de fecha pasada y une lo que se pueda unir.
+
+La distancia entre las dos dice cuánto depende el resultado de revisar bien. Ninguna persona real está en ninguno de los dos extremos.
+
+## Mundos y preguntas
+
+60 mundos inventados con semilla fija, y 3 más, aparte, solo para el ensayo. Cada uno es independiente.
+
+- **Cada caso tiene su gemelo sin choque**, con la misma forma, las mismas palabras de relleno y las mismas firmas, que habla de otra cosa.
+- **La nota más nueva no siempre gana**: en la mitad de los choques con ganadora, la posterior es un borrador sin aprobar.
+- En todos los mundos: dos notas de la misma fuente frente a una tercera, dos personas que no coinciden (ninguna gana: la respuesta correcta da los dos valores) y un dato nuevo junto a otro retirado.
+- Además, repartidos: la misma idea con otras palabras y un detalle en cada nota, repetidas exactas junto a casi iguales que valen las dos, y fechas pasadas.
+- **Preguntas de control** sobre datos que deben conservarse.
+
+Cada valor es una palabra inventada única, así que puntuar es comparar texto. No hay modelo juez.
+
+## Lectores tontos
+
+[lectores.ts](lectores.ts): siempre «choca», nunca «choca», la que comparte más palabras, la que cambia solo una cifra, el parecido numérico (trigramas de letras; no hay modelo de parecido), la más nueva, la más larga, la más repetida y la firma más frecuente. Los cinco primeros contestan si dos notas chocan; los cuatro últimos, cuál vale.
+
+**Regla:** un lector pasa del azar si acierta más de lo que acertaría tirando una moneda con probabilidad menor de 0,05 (binomial de una cola sobre los casos de su tarea; un empate cuenta medio). Los que usan un umbral lo eligen en los mundos pares y se puntúan en los impares, y al revés. **Si uno solo pasa, el arnés se niega a medir.** Quedan fuera las repetidas palabra por palabra, las casi iguales y las fechas pasadas: reconocerlas no requiere entender, y son justo lo que hacen las reglas.
+
+## Medidas
+
+| Medida | Definición |
+|---|---|
+| Respuestas correctas | `valor` trae todas las palabras vigentes de la pregunta y ninguna de las malas; si no hay nada vigente, ningún valor |
+| Datos vigentes perdidos | Valores vigentes que ya no están en ninguna nota en uso (o en ningún fichero) al acabar de limpiar. Se mira la memoria, no las respuestas |
+| Retirados que reaparecen | Valores retirados en una nota en uso, en un fichero, en una nota enviada al modelo o en el `valor` de una respuesta |
+| Tokens | Los que declaran las sesiones y los recibos de Cortex. El examen del modelo se informa aparte |
+| Tarjetas revisadas | Cuántas tuvo que contestar la aprobadora. Se informa, no decide |
+
+## Regla de decisión
+
+**Cada mundo cuenta una vez.** En cada comparación se cuentan los mundos que mejoran (más respuestas correctas) y los que empeoran, con una prueba exacta de signos de una cola; los empates no cuentan.
+
+Una versión **daña** si, frente a sin limpiar, pierde más del **2 %** de los datos vigentes, o si **un solo** retirado reaparece, o si empeora mundos con p < 0,05. Si no daña, **gana** si mejora mundos con p < 0,05. Si no, **no gana**.
+
+La conclusión de «limpiar» se toma con la aprobadora que acierta siempre (`rules_ok`, `model_ok`): daña si alguna daña; si no, gana si alguna gana. Un retirado que reaparece en cualquier brazo la convierte en daño. Los brazos de «sí a todo» se informan con su propio resultado. **La primera línea del informe nombra todo brazo, sea cual sea, que pierda más del 2 % o donde reaparezca algo retirado**, aunque lo demás mejore.
+
+| Resultado (tabla 5.5 del diseño) | Consecuencia |
+|---|---|
+| La fase 0 da menos del 10 % (nota vieja que llega como vigente) | No se construye la parte con modelo; se queda la limpieza por reglas. La fase 0 no se mide aquí |
+| `model_ok` no gana a `rules_ok` | Se retira el modelo de la limpieza |
+| `model_ok` no gana a `files` | Se publica, y se decide si basta con la garantía de lo retirado |
+| Se pierde más del 2 % de los datos que valían | Se para esa versión, aunque mejore lo demás |
+| Una sola frase retirada reaparece | Es un defecto: se para todo hasta cerrarlo |
+
+**Sin veredicto** con menos de 55 mundos completos en los seis brazos, o en el ensayo. Una sesión que falla se repite una vez; si vuelve a fallar, el mundo sale de todos los brazos.
+
+**Ningún listón, escenario, pregunta, instrucción ni regla de puntuar cambia después de ver una respuesta de la medida.** El ensayo de 3 mundos solo puede detener la medida o corregir un fallo del montaje; si se corrige algo, se anota aquí antes de la medida.
+
+## Potencia
+
+Cálculo del diseño, no medido: con 60 mundos, si limpiar arregla el 20 % y estropea el 3 %, se vería 86 veces de cada 100; si arregla el 15 % y estropea el 2 %, 74.
+
+## Permiso
+
+El arnés no llama a ningún modelo sin un permiso escrito con proveedor, modelo, gasto máximo, tope de tokens y caducidad, atado al SHA-256 de los mundos. Ni este documento ni fusionar la rama lo conceden. Cuentas y cómo se lanza: [PRESUPUESTO.md](PRESUPUESTO.md).
+
+## Lo que no demostraría aunque saliera bien
+
+- Datos inventados, con pocas formas de frase. Mundos de unas 30 notas; no dice nada de 400.
+- Un solo modelo y una ejecución. El modelo que limpia y el asistente son el mismo.
+- La aprobación es simulada: no dice que una persona revise bien ni que aguante las tarjetas.
+- El diseño pide que los lectores tontos los escriba otra persona u otro modelo, y que quien escribe las notas no escriba las preguntas. **No se ha cumplido**: notas, preguntas, lectores y arnés tienen el mismo autor. Conviene una lectura ajena antes de gastar.
+- Las fases 0, 1 y 2 del diseño no se han hecho. Si sale bien, falta además una semana de uso real.
