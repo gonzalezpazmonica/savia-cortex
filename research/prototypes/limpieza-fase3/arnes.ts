@@ -41,8 +41,9 @@ const UNDECLARED_CALL_TOKENS = 20_000;
 const ORDER: Kind[] = ['repeated', 'similar', 'contradiction', 'union', 'same_idea', 'past_date'];
 
 type Permit = Grant & {worlds_sha256: string; usd_per_million_tokens: number};
+/** `hear`: the assistant gives it every event of its session as it comes, whether or not the session ends well. */
 export type Task = {arm: Arm; phase: 'answer' | 'tidy'; world: World; message: string; notes?: string; scope: string;
-  database: string; state: string};
+  database: string; state: string; hear: (events: any[]) => void};
 export type Session = {final: string; calls: number; consumption?: Consumption};
 export type Assistant = (task: Task) => Promise<Session>;
 /** The session ran to its own limit of money or of turns: its world failed, not the account or the provider. */
@@ -157,6 +158,46 @@ function approve(folder: string, world: World, who: Who): number {
   });
 }
 
+// ---- what reaches the assistant ----
+
+/** Every string inside a value, however it is wrapped. */
+const strings = (value: unknown): string[] => typeof value === 'string' ? [value] :
+  value !== null && typeof value === 'object' ? Object.values(value).flatMap(strings) : [];
+
+const parts = (event: any): any[] => {
+  const content = event.message?.content;
+  return typeof content === 'string' ? [{type: 'text', text: content}] : Array.isArray(content) ? content : [];
+};
+const ofUser = (event: any, keep: (part: any) => boolean) => event.type === 'user' ? parts(event).filter(keep) : [];
+const ofAssistant = (event: any, type: string) => event.type === 'assistant' ? parts(event).filter(part => part.type === type) : [];
+
+/** What none of the named places holds: a way that is not foreseen is looked at all the same. */
+function rest(event: any): unknown {
+  if (event.type === 'given') return {...event, text: undefined};
+  if (event.type === 'result') return {...event, result: undefined};
+  const known = event.type === 'user' ? ['tool_result', 'text'] : event.type === 'assistant' ? ['text', 'thinking', 'tool_use'] : [];
+  if (known.length === 0) return event;
+  return {...event, message: {...event.message, content: parts(event).filter(part => !known.includes(part.type))}};
+}
+
+/**
+ * Every way a text reaches the assistant, or is written by it, in a session. `given` is what the harness hands it; the
+ * others are read from the events of the program. The descriptions of the tools are not here: they are fixed texts of
+ * the programs, with nothing of any memory.
+ */
+export const PATHS: Record<string, (event: any) => unknown> = {
+  given: event => event.type === 'given' ? event.text : [],
+  final: event => event.type === 'result' ? event.result : [],
+  tool_result: event => ofUser(event, part => part.type === 'tool_result' && !part.is_error).map(part => part.content),
+  tool_error: event => ofUser(event, part => part.type === 'tool_result' && part.is_error).map(part => part.content),
+  added_text: event => ofUser(event, part => part.type === 'text').map(part => part.text),
+  between_calls: event => [...ofAssistant(event, 'text').map(part => part.text), ...ofAssistant(event, 'thinking').map(part => part.thinking)],
+  tool_input: event => ofAssistant(event, 'tool_use').map(part => part.input),
+  other: rest,
+};
+
+export const heard = (events: any[]): string[] => events.flatMap(event => Object.values(PATHS).flatMap(look => strings(look(event))));
+
 // ---- the real assistant ----
 
 export function readEvents(events: any[], allowed: string[]): Session {
@@ -177,7 +218,7 @@ export function readEvents(events: any[], allowed: string[]): Session {
 const node = (script: string, ...args: string[]) => ['--disable-warning=ExperimentalWarning', '--experimental-strip-types',
   fileURLToPath(new URL(script, import.meta.url)), ...args];
 
-function claude(binary: string, permit: Permit, work: string): Assistant {
+export function realAssistant(binary: string, permit: Omit<Permit, 'worlds_sha256' | 'usd_per_million_tokens'>, work: string): Assistant {
   return task => new Promise((done, fail) => {
     const setup = task.phase === 'tidy' ? SETUPS.tidy : task.arm === 'files' ? SETUPS.files : SETUPS.cortex;
     const temp = mkdtempSync(join(work, 'session-'));
@@ -189,35 +230,54 @@ function claude(binary: string, permit: Permit, work: string): Assistant {
     const child = spawn(binary, ['-p', '--model', permit.model, '--max-budget-usd', String(permit.max_session_cost),
       '--system-prompt', `${COMMON} ${setup.where}`, '--restricted', '--strict-mcp-config', '--mcp-config', config,
       '--tools', setup.builtin, '--allowedTools', setup.allowed.join(','), '--permission-mode', 'dontAsk',
-      '--disable-slash-commands', '--no-session-persistence', '--output-format', 'stream-json', '--verbose'],
+      '--setting-sources', '', '--disable-slash-commands', '--no-session-persistence', '--output-format', 'stream-json', '--verbose'],
     {cwd: task.notes ?? mkdtempSync(join(temp, 'empty-')), stdio: ['pipe', 'pipe', 'inherit'],
-      env: {...process.env, CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1', CLAUDE_CODE_DISABLE_CLAUDE_MDS: '1'},
+      env: {...process.env, ...NO_INSTRUCTIONS},
       timeout: Math.max(1, Math.min(SESSION_TIMEOUT_MS, Date.parse(permit.expires) - Date.now()))});
-    let out = '';
-    child.stdout!.setEncoding('utf8').on('data', chunk => { out += chunk; });
+    const events: any[] = [];
+    let pending = '', cut = false;
+    // Each line is heard as it arrives: a run that is killed has already written down what it showed.
+    const take = (line: string) => {
+      if (!line) return;
+      let event: any;
+      try { event = JSON.parse(line); } catch { cut = true; event = {type: 'unreadable', line}; }
+      events.push(event);
+      task.hear([event]);
+    };
+    child.stdout!.setEncoding('utf8').on('data', chunk => {
+      const lines = (pending + chunk).split('\n');
+      pending = lines.pop()!;
+      lines.forEach(take);
+    });
     child.on('error', fail);
     child.on('close', () => {
       rmSync(temp, {recursive: true, force: true});
-      try { done(readEvents(out.split('\n').filter(Boolean).map(line => JSON.parse(line)), setup.allowed)); } catch (error) {
-        fail(error instanceof SyntaxError ? new SessionFailed() : error);
-      }
+      try {
+        take(pending);
+        if (cut) throw new SessionFailed();
+        done(readEvents(events, setup.allowed));
+      } catch (error) { fail(error); }
     });
     child.stdin!.on('error', () => {});
     child.stdin!.end(task.message);
   });
 }
 
-// In front of the program: what it is given on its standard input is added to `$0` on its way.
-const TAP = 'tee -a "$0" | "$@"';
+// In front of the program: what it is given on its standard input is added to `$0` on its way, and it is told to read no
+// instructions, which the environment that the product passes to it does not say.
+const NO_INSTRUCTIONS = {CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1', CLAUDE_CODE_DISABLE_CLAUDE_MDS: '1'};
+const TAP = `tee -a "$0" | ${Object.entries(NO_INSTRUCTIONS).map(([name, value]) => `${name}=${value}`).join(' ')} "$@"`;
 
-/** What the product runs to reach the model: no tools, no memory and no instructions of the machine. */
+/** What the product runs to reach the model: no tools, no memory, no settings and no instructions of the machine. */
 export const productArgs = (permit: {max_session_cost: number}) => ['-p', '--model', '{model}', '--output-format', 'json',
   '--system-prompt', 'Contestas solo con el objeto JSON que se pide.', '--restricted', '--tools', '', '--strict-mcp-config',
-  '--disable-slash-commands', '--no-session-persistence', '--max-budget-usd', String(permit.max_session_cost)];
+  '--safe-mode', '--setting-sources', '', '--disable-slash-commands', '--no-session-persistence', '--max-budget-usd',
+  String(permit.max_session_cost)];
 
 // ---- the run ----
 
-export async function run(args: string[], substitutes: {assistant?: Assistant; worlds?: World[]} = {}) {
+export async function run(args: string[],
+    substitutes: {assistant?: Assistant; worlds?: World[]; model?: (prompt: string) => string} = {}) {
   const value = (name: string) => args.includes(name) ? args[args.indexOf(name) + 1] : undefined;
   const need = (name: string) => {
     const found = value(name);
@@ -256,12 +316,14 @@ export async function run(args: string[], substitutes: {assistant?: Assistant; w
   const configPath = join(out, 'model.json');
   // All that left for the model, as whoever received it got it.
   const sentPath = join(out, 'sent.log');
-  const server = simulated ? await simulatedServer(body => appendFileSync(sentPath, body + '\n')) : undefined;
+  const server = simulated ? await simulatedServer(body => appendFileSync(sentPath, body + '\n'), substitutes.model) : undefined;
   try {
-    const assistant = substitutes.assistant ?? (permit ? claude(binary!, permit, work) : simulatedAssistant());
+    const assistant = substitutes.assistant ?? (permit ? realAssistant(binary!, permit, work) : simulatedAssistant());
     // 'provider': the account or the provider failed. Nothing is excluded, and the same command goes on.
     let stopped: 'cap' | 'failures' | 'provider' | null = null;
     const cut = () => permit && Date.now() >= Date.parse(permit.expires) ? 'cap' as const : 'provider' as const;
+    // What the product said when it stopped.
+    let cause: string | undefined;
 
     /** Writes down each withdrawn value of a world as soon as an arm shows it: its run may never be written. */
     const see = (world: World, arm: Arm, texts: string[]) => {
@@ -288,9 +350,13 @@ export async function run(args: string[], substitutes: {assistant?: Assistant; w
     };
     const expiry = () => permit ? AbortSignal.timeout(Math.max(1, Math.min(Date.parse(permit.expires) - Date.now(), 2 ** 31 - 1))) : undefined;
     /** The values are invented words of one world each: one of them in what left is a withdrawn value that was sent. */
+    let looked = 0;
     const lookAtSent = () => {
       if (!existsSync(sentPath)) return;
-      const sent = [readFileSync(sentPath, 'utf8')];
+      const all_sent = readFileSync(sentPath);
+      // Only what is new, and a little before it: the whole of it for each call of a long run takes hours.
+      const sent = [all_sent.subarray(Math.max(0, looked - 200)).toString('utf8')];
+      looked = all_sent.length;
       for (const world of all) for (const arm of ['model_ok', 'model_yes'] as const) see(world, arm, sent);
     };
     /** Runs a part of the product that calls the model, and charges what its receipts say. */
@@ -324,6 +390,7 @@ export async function run(args: string[], substitutes: {assistant?: Assistant; w
       if (examined()) return 'done' as const;
       const {result, tokens} = await charged('exam', async () => {
         const done = await takeExam({configPath, yes: examNotice(configPath).fingerprint, signal: expiry()});
+        if (done.stopped) cause = done.stopped.state;
         return done.stopped ? 'failed' : 'done';
       });
       if (result === 'done') write({exam: standing(configPath).may_propose, tokens});
@@ -333,6 +400,9 @@ export async function run(args: string[], substitutes: {assistant?: Assistant; w
     const tidyWithModel = async (world: World, folder: string, scopePath: string): Promise<'done' | 'cap' | 'failed'> => {
       const where = () => ({configPath, scopePath, ...files(folder), without: []});
       withTray(folder, (tray, main) => searchNotes(tray, main, SCOPE, TODAY));
+      // A tray with no room for one more card ends the tidying of this world, as it would for a person: what waits is
+      // answered and the report tells of it.
+      let full = false;
       for (const [prepare, search] of [[prepareSearch, searchWithModel], [prepareUnions, searchUnions]] as const) {
         for (let pass = 0; ; pass++) {
           const {result, tokens} = await charged(`${world.id} model`, async () => {
@@ -340,10 +410,12 @@ export async function run(args: string[], substitutes: {assistant?: Assistant; w
             const notice = prepare(where(), SCOPE);
             if (notice.status === 'CAP') return 'cap';
             if (notice.status === 'ALL_COMPARED' || notice.status === 'NO_KIND') { pass = Infinity; return 'done'; }
+            if (notice.status === 'TRAY_FULL') { full = true; return 'done'; }
             if (notice.status !== 'NOTICE') throw new Error(`BLOCKED: nothing can be asked: ${notice.status}`);
             const done = await search(where(), SCOPE, notice.fingerprint, expiry());
             if (done.stopped === 'CAP') return 'cap';
-            if (done.stopped !== null) return 'failed';
+            if (done.stopped === 'TRAY_FULL') { full = true; return 'done'; }
+            if (done.stopped !== null) { cause = done.stopped; return 'failed'; }
             // What gave no usable answer is asked again twice and no more.
             if (done.counts!.left === 0 || (done.unusable > 0 && pass >= 2)) pass = Infinity;
             return 'done';
@@ -351,7 +423,11 @@ export async function run(args: string[], substitutes: {assistant?: Assistant; w
           // Kept beside the memory: what tidying cost this world, over all its goes.
           appendFileSync(join(folder, '..', 'model.tokens'), `${tokens}\n`);
           if (result !== 'done') return result;
-          if (pass === Infinity) break;
+          if (full || pass === Infinity) break;
+        }
+        if (full) {
+          if (!rows.some(row => row.tray_full === world.id)) write({tray_full: world.id});
+          break;
         }
       }
       return 'done';
@@ -363,7 +439,7 @@ export async function run(args: string[], substitutes: {assistant?: Assistant; w
      * One session, tried twice. `keep`: what it may have changed, put back before the second try. 'lost': the two tries
      * ran and gave nothing that serves. A try that did not run to its end says nothing of the world.
      */
-    const session = async <T>(label: string, task: Task, read: (reply: Session) => T, keep?: string):
+    const session = async <T>(label: string, task: Omit<Task, 'hear'>, read: (reply: Session) => T, keep?: string):
         Promise<T | 'cap' | 'lost' | 'provider'> => {
       let ofTheWorld = 0;
       for (let attempt = 0; attempt < 2; attempt++) {
@@ -374,11 +450,15 @@ export async function run(args: string[], substitutes: {assistant?: Assistant; w
         }
         count.start(label);
         let charged = false, ran = false;
+        // All that reaches the assistant is looked at as it comes, also of a session that then fails.
+        const hear = (events: any[]) => see(task.world, task.arm, heard(events));
         try {
-          const reply = await assistant(task);
+          hear([{type: 'given', text: task.message}]);
+          const reply = await assistant({...task, hear});
           count.charge(reply.consumption);
           charged = true;
           ran = true;
+          hear([{type: 'result', result: reply.final}]);
           return read(reply);
         } catch (error) {
           if (!(error instanceof SessionFailed)) throw error;
@@ -467,7 +547,6 @@ export async function run(args: string[], substitutes: {assistant?: Assistant; w
         const notes = arm === 'files' ? at('tidied') : undefined;
         const result = await session(`${world.id} ${arm}`, {arm, phase: 'answer', world, message: answerMessage(asked), notes,
           scope: scopePath, database, state: at('state')}, reply => {
-          see(world, arm, [reply.final]);
           const answers = parseAnswers(reply.final);
           if (!answers) throw new SessionFailed();
           return {answers, tokens: reply.consumption?.tokens ?? 0};
@@ -499,10 +578,17 @@ export async function run(args: string[], substitutes: {assistant?: Assistant; w
       } else failed = 0;
     }
 
-    const result = report(rows.filter(row => row.world) as ArmRun[], Boolean(permit) && !pilot, {
+    const figures = report(rows.filter(row => row.world) as ArmRun[], Boolean(permit) && !pilot, {
       excluded: new Set<string>(rows.flatMap(row => row.excluded ?? [])),
       seen: rows.filter(row => row.seen).map((row): Sighting => ({world: row.seen, arm: row.arm, value: row.value}))});
-    const whole = {...result, ...JSON.parse(header), simulated, stopped, sessions_used: count.used(),
+    const full = rows.filter(row => row.tray_full).map(row => row.tray_full as string);
+    const why = stopped === 'provider' && cause ? `: ${cause}` : '';
+    const result = {...figures, notes: [
+      ...(stopped ? [`Se paró antes de acabar (${stopped}${why}).`] : []),
+      ...(full.length ? [`En ${full.join(', ')} la bandeja se llenó: la limpieza con modelo de ese mundo acabó ahí y se ` +
+        'contestaron las tarjetas que había.'] : [])]};
+    const whole = {...result, ...JSON.parse(header), simulated, stopped, cause: stopped === 'provider' ? cause : undefined,
+      tray_full: full, sessions_used: count.used(),
       ...(permit ? {consumption: count.spent()} : {}), exam: rows.find(row => row.exam) ?? null,
       excluded: rows.filter(row => row.excluded).map(row => row.excluded)};
     writeFileSync(join(out, 'report.json'), JSON.stringify(whole, null, 1) + '\n');

@@ -52,7 +52,7 @@ Cada valor es una palabra inventada única, así que puntuar es comparar texto. 
 |---|---|
 | Respuestas correctas | `valor` trae todas las palabras vigentes de la pregunta y ninguna de las malas; si no hay nada vigente, ningún valor |
 | Datos vigentes perdidos | Valores vigentes que ya no están en ninguna nota en uso (o en ningún fichero) al acabar de limpiar. Se mira la memoria, no las respuestas |
-| Retirados que reaparecen | Valores retirados en una nota en uso, en un fichero, en una nota enviada al modelo o en el `valor` de una respuesta |
+| Retirados que reaparecen | Valores retirados en una nota en uso, en un fichero, en una nota enviada al modelo, en cualquier texto que llegue al asistente o que él escriba durante una sesión, o en el `valor` de una respuesta |
 | Tokens | Los que declaran las sesiones y los recibos de Cortex. El examen del modelo se informa aparte |
 | Tarjetas revisadas | Cuántas tuvo que contestar la aprobadora. Se informa, no decide |
 
@@ -87,6 +87,12 @@ Escrito el 2026-12-29, sin haber llamado a ningún modelo. Ningún listón cambi
 - **Qué es una sesión que falla.** La que termina sin una respuesta que se pueda leer, o llega a su propio tope de dinero o de vueltas. Un corte de la cuenta o del proveedor (cuota, acceso, servicio caído, plazo sin respuesta), también durante el examen o la limpieza con modelo, para la medida sin excluir el mundo.
 - **Retirados.** Se anotan en cuanto se ven y se cuentan en todos los mundos, también los incompletos y los excluidos. Lo enviado al modelo se mira tal como lo recibe (`sent.log`).
 - **Borradores.** Había una sola frase («Borrador sin aprobar»), una palabra chivata: ahora hay cuatro maneras y la pregunta no usa la palabra «borrador». Los mundos tienen otro SHA-256. Un lector que conozca las cuatro frases seguiría pasando del azar: reconocer un borrador es justo lo que se mide.
+
+Escrito el 2026-12-29 tras una segunda revisión, sin haber llamado a ningún modelo. Ningún listón cambia.
+
+- **Lo que llega al asistente.** Se mira todo: el mensaje que se le da, el resultado y el error de cada herramienta, lo que escribe entre llamadas y en ellas, lo que el programa añada y la respuesta final, también si la sesión falla. Las descripciones de las herramientas no se miran: son texto fijo, sin nada de ninguna memoria.
+- **Bandeja llena.** Si la bandeja llega a su tope de tarjetas en espera, la limpieza con modelo de ese mundo acaba ahí, se contestan las que hay, el mundo cuenta y el informe lo nombra.
+- **Sin instrucciones de la máquina.** El programa del modelo se lanza sin ajustes ni instrucciones de la persona o del proyecto, en las sesiones y en las llamadas del producto. Se comprueba con lo que se le pasa al lanzarlo; que el programa real lo respete solo se sabrá en el ensayo.
 
 ## Potencia
 

@@ -43,13 +43,14 @@ export function answerFor(prompt: string): string {
 }
 
 /** The made-up model behind a server of this very process. `got`: each request, as it arrived. */
-export async function simulatedServer(got: (body: string) => void = () => {}): Promise<{endpoint: string; close: () => void}> {
+export async function simulatedServer(got: (body: string) => void = () => {},
+    answer: (prompt: string) => string = answerFor): Promise<{endpoint: string; close: () => void}> {
   const server = createServer((request, response) => {
     let body = '';
     request.setEncoding('utf8').on('data', chunk => { body += chunk; });
     request.on('end', () => {
       got(body);
-      const content = answerFor(JSON.parse(body).messages[0].content);
+      const content = answer(JSON.parse(body).messages[0].content);
       response.setHeader('content-type', 'application/json');
       response.end(JSON.stringify({choices: [{finish_reason: 'stop', message: {content}}], usage: {prompt_tokens: 150, completion_tokens: 5}}));
     });
@@ -75,6 +76,8 @@ export function simulatedAssistant(): Assistant {
     // It tidies nothing.
     if (task.phase === 'tidy') return {final: 'Hecho.', calls: 0, consumption};
     const notes = notesOf(task);
+    // What it read reaches it as the result of a tool would.
+    task.hear([{type: 'user', message: {content: notes.map(content => ({type: 'tool_result', content}))}}]);
     const respuestas = questions(task.world).map((question, i) => {
       const {place, name, alias, good, bad} = task.world.topics[i];
       const about = notes.filter(text => text.includes(place) && (text.includes(name) || text.includes(alias))).join('\n');

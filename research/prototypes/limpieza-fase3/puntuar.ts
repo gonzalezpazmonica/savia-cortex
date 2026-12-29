@@ -51,7 +51,9 @@ export type ArmTotals = {worlds: number; right: number; questions: number; lost:
 export type Comparison = {arm: Arm; against: Arm; better: number; worse: number; same: number; p: number; p_worse: number; wins: boolean};
 export type Conclusion = 'gana' | 'no_gana' | 'daña';
 export type Report = {first_line: string; worlds: number; arms: Record<Arm, ArmTotals>; comparisons: Comparison[];
-  by_arm: Partial<Record<Arm, Conclusion>>; conclusion: Conclusion | 'sin_veredicto'; consequences: string[]};
+  by_arm: Partial<Record<Arm, Conclusion>>; conclusion: Conclusion | 'sin_veredicto'; consequences: string[];
+  // What happened to the run that its figures do not say.
+  notes?: string[]};
 
 const COMPARED: Array<[Arm, Arm]> = [['rules_ok', 'raw'], ['rules_yes', 'raw'], ['model_ok', 'raw'], ['model_yes', 'raw'],
   ['files', 'raw'], ['model_ok', 'rules_ok'], ['model_yes', 'rules_yes'], ['model_ok', 'files'], ['model_yes', 'files']];
@@ -130,5 +132,5 @@ export function render(result: Report): string {
       return `| ${arm} | ${t.right} de ${t.questions} | ${t.lost} de ${t.facts} | ${t.resurfaced} | ${t.tokens} | ${t.cards} | ${result.by_arm[arm] ?? ''} |`;
     }), '', '| Comparación | Mejoran | Empeoran | Iguales | p (mejora) |', '|---|---|---|---|---|',
     ...result.comparisons.map(c => `| ${c.arm} frente a ${c.against} | ${c.better} | ${c.worse} | ${c.same} | ${c.p.toFixed(4)} |`),
-    '', ...result.consequences.map(line => `- ${line}`), ''].join('\n');
+    '', ...[...result.consequences, ...result.notes ?? []].map(line => `- ${line}`), ''].join('\n');
 }
