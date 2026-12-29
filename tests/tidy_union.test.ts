@@ -205,6 +205,50 @@ test('C1: notes cut at a shortened word reach neither the model nor the tray', a
   assert.deepEqual([prepareUnions(f.where, scope).status, f.propose(ids, [[0, 1], [1, 1], [1, 2]]).added.length, f.cards().length, server.seen.length], ['ALL_COMPARED', 0, 0, 0]);
 });
 
+test('C1: a full stop is sure only after a word of a known shape, so a shortened one that nobody wrote here is doubtful', () => {
+  const doubtful = [
+    // With the shape of nearly a word: small or with capital, before a name and before a number, in the line or in the next one.
+    ...['plza', 'apdo', 'entlo', 'izda', 'izdo', 'izqda', 'impte', 'atte', 'almte', 'crta', 'trva', 'ped', 'licdo', 'apto', 'unid', 'lun', 'mié', 'jue', 'vie',
+      // Made up, as any other could be.
+      'zolpdo', 'cartdo', 'bremto', 'morcdo', 'sunt', 'blen', 'fraj', 'pertz']
+      .flatMap(word => [word, word[0].toUpperCase() + word.slice(1)])
+      .flatMap(word => [`Está en la ${word}. Mayor lo abre Ana.`, `Está en la ${word}. 33 de Tudela.`, `Está en la ${word}.\nMayor lo abre Ana.`]),
+    // Before a number in the same line no word is sure, whatever its shape or length.
+    'Está en la colina. 33 de Tudela.', 'Está en el departamento. 2 del portal.', 'Está en la colina. (33) de Tudela.', 'Está en la colina. «33» de Tudela.',
+    // The shortened word is stuck to a number, or something stands between it and its stop.
+    'Pesa 30kg. Mayor lo abre Ana.', 'Está en la **plza**. Mayor lo abre Ana.', 'Está en la _plza_. Mayor lo abre Ana.', 'Está en la plza\u200b. Mayor lo abre Ana.',
+  ];
+  const cut = doubtful.filter(text => split(text).safe);
+  assert.deepEqual(cut, []);
+  for (const text of doubtful) assert.equal(split(text).pieces.join(''), text);
+});
+
+test('C1: after an ordinary word a note goes on being cut', () => {
+  const ordinary = ['martes', 'taller', 'llave', 'pared', 'papel', 'camión', 'arroz', 'ventana', 'objetivo', 'instrucción', 'transporte', 'exactamente', 'abstracto',
+    'perspectiva', 'ritmo', 'observar', 'columna', 'garaje', 'cigüeña', 'niño', 'Pamplona', 'Zaragoza', 'Madrid', 'admirable', 'acción', 'óptimo', 'conflicto', 'carretera',
+    'calle', 'coche', 'hoy', 'bien', 'mes', 'sol', 'luz', 'fue', 'día', 'tres', 'dos', 'diez', 'más', 'él', 'aquí', 'así', 'todo', 'reloj', 'club', 'izquierda', 'juzgado',
+    'almuerzo', 'ancho', 'hombre', 'siempre', 'anglosajón', 'explicar', 'examen', 'adjunto', 'magnífico', 'atleta', 'aftosa', 'israelí', 'enredo', 'alrededor', 'innovar'];
+  const lost = ordinary.filter(word => [' ', '\n'].some(space => {
+    const {pieces, safe} = split(`Lo dejamos en ${word}.${space}Mayor lo abre Ana.`);
+    return !safe || pieces.length !== 2;
+  }));
+  assert.deepEqual(lost, []);
+  assert.deepEqual([split('Mide 30 %. Mayor lo abre Ana.').safe, split('Cuesta 30 €. Mayor lo abre Ana.').safe, split('Fue en 2025. Mayor lo abre Ana.').safe,
+    split('Lo abre Ana (la de Tudela). Mayor cierra.').safe], [true, true, true, true]);
+});
+
+test('C1: notes cut at a shortened word with the shape of any other reach neither the model nor the tray', async t => {
+  for (const text of ['El taller está en la plza. Mayor lo abre Ana.', 'La carta va al apdo. 33 de Tudela.', 'La llave está en el entlo. 2 del portal.',
+    'Vive en el tercero izda. Pérez tiene copia.']) {
+    const f = fixture(t);
+    const ids = [f.add(text), f.add('La grúa viene el martes. Trae una pieza nueva.')];
+    f.same(ids);
+    server.become('join:{"sentences":[1,4]}');
+    assert.deepEqual([prepareUnions(f.where, scope).status, f.propose(ids, [[0, 1], [1, 2]]).added.length, f.cards().length, server.seen.length],
+      ['ALL_COMPARED', 0, 0, 0], text);
+  }
+});
+
 // ── C2: only numbers ───────────────────────────────────────────────────────
 
 test('C2: whatever the model says that is not a number of a sentence, nothing reaches the tray', async t => {
