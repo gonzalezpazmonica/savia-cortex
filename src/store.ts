@@ -112,6 +112,21 @@ export type AsideReply = {action: 'set_aside' | 'recover'; record_id: string; al
 // By which door and when a union was set aside, kept while a transaction undoes it.
 type AsideAs = {via: string; at: string};
 
+// SC-019: how a note of a card stands now, by the one rule of what is served.
+export type Standing = 'current' | 'replaced' | 'withdrawn' | 'set_aside' | 'not_found';
+// A note of a card as the person is shown it. `depend_on_it` are the notes derived from it, and `conclusions` those that rest on it.
+export type TidyNote = {record_id: string; version: number; text: string; source_ref: string; observed_at: string; recorded_at: string} &
+  NoteFields & {depend_on_it: string[]; conclusions: string[]};
+// What one answer does: `left` goes to the history of `kept`, or is set aside when there is none. `batch_id`, `position` in it and `answer`
+// are for the tray to know, from the receipt alone, what a cut did not let it write.
+export type TidyChange = {kept: string | null; left: string[]; reason_code: history.ReasonCode; batch_id: string; position: number;
+  answer: string};
+export type TidyReceipt = Receipt & Omit<TidyChange, 'reason_code'> & {at: string};
+// What undoing a card does, would do, or why it cannot. `returns` are in force again; `not_in_use`, those that still are not
+// served because they derive from a note set aside.
+export type TidyUndone = {outcome: 'undone' | 'would_undo' | 'already_undone' | 'not_undone'; returns: string[]; not_in_use: string[];
+  code?: 'NOT_IN_DATABASE' | 'WITHDRAWN' | 'TEXT_WITHDRAWN' | 'CHANGED_SINCE'};
+
 const MAX_NAMED = 20;
 const setAsideDetail = (ids: string[]) => `this text is the one of a note that is set aside (record_id ${ids.slice(0, MAX_NAMED).join(', ')}). ` +
   'Nothing was written. To use it again run: cortex recover <scope.json> <database> <record_id> --version 1. To keep both, ' +
@@ -406,7 +421,10 @@ export class Store {
       if (!unkept.has(id)) {
         this.unindex(namespace, id, text);
         history.keep(this.db, namespace, id, text);
-        this.ledger.superseded.push({namespace, id, superseded_by: receipt.record_id});
+        // SC-019: the ledger says that it came back from this very note. Its line goes before the commit, or a cut would leave
+        // that as the last word, and withdrawing the note that stays would bring this one back.
+        const again = this.reinstated(namespace).get(id) === receipt.record_id;
+        (again ? this.ledger.pending : this.ledger.superseded).push({namespace, id, superseded_by: receipt.record_id});
       }
       history.depart(this.db, namespace, id, {how: 'replaced', ...why, at});
     }
@@ -857,6 +875,118 @@ export class Store {
     return ids.filter(id => aside.has(id));
   }
 
+  // SC-019: how the notes of each card stand. Reads only. A note that the ledger alone has as replaced by another of its own
+  // card is current: the change was cut before its end, and sending the order again ends it.
+  tidyStandings(namespace: string, cards: string[][]): Array<Map<string, Standing>> {
+    const hidden = this.hiddenByLedger(namespace);
+    const gone = this.hidden(namespace).gone();
+    const {replaced} = this.named(namespace);
+    const derived = claims.hasClaims(this.db) ? claims.derivedFromWithdrawn(this.db, namespace) : new Set<string>();
+    const aside = claims.setAsideIds(this.db, namespace);
+    const read = this.db.prepare('SELECT id, version, withdrawn_at FROM records WHERE namespace=? AND id=?');
+    return cards.map(ids => {
+      const named = new Set([...hidden].filter(id => !(ids.includes(id) && ids.includes(replaced.get(id) ?? ''))));
+      const left = history.departures(this.db, namespace, gone, named);
+      return new Map(ids.map((id): [string, Standing] => {
+        const row = read.get(namespace, id) as Pick<RecordRow, 'id' | 'version' | 'withdrawn_at'> | undefined;
+        if (!row) return [id, 'not_found'];
+        const how = left(row).at(-1)?.how;
+        return [id, how === 'withdrawn' || derived.has(id) ? 'withdrawn' : how ?? (aside.has(id) ? 'set_aside' : 'current')];
+      }));
+    });
+  }
+
+  // The notes of a card, whole. Only for ones that `tidyStandings` has as current.
+  tidyNotes(namespace: string, ids: string[]): TidyNote[] {
+    const read = this.db.prepare(`SELECT id AS record_id, version, text, source_ref, observed_at, recorded_at, ${fieldColumns(this.db).all}
+      FROM records WHERE namespace=? AND id=? AND version=1`);
+    return ids.map(id => {
+      const row = read.get(namespace, id);
+      if (!row) throw new CortexError('STALE_VERSION');
+      return {...row, depend_on_it: this.derivedFrom(namespace, [id]).filter(name => this.erasable(namespace, name)).sort(),
+        conclusions: claims.restingOn(this.db, namespace, [id])} as TidyNote;
+    });
+  }
+
+  // What this database has applied and undone of these cards.
+  tidied(scope: Scope, ids: string[]): Map<string, {applied: TidyReceipt; undone: boolean}> {
+    const rows = this.db.prepare(`SELECT operation, request_key, response FROM receipts WHERE principal=? AND namespace=?
+      AND operation IN ('tidy','tidy_undo') AND request_key IN (SELECT value FROM json_each(?))`)
+      .all(scope.principal, scope.namespace, JSON.stringify(ids));
+    const undone = new Set(rows.filter(row => row.operation === 'tidy_undo').map(row => row.request_key));
+    return new Map(rows.filter(row => row.operation === 'tidy').map(row =>
+      [String(row.request_key), {applied: JSON.parse(String(row.response)) as TidyReceipt, undone: undone.has(row.request_key)}]));
+  }
+
+  // Applies the answer to one card, once: all of it or nothing. `check` runs in the transaction, before the change: it looks at
+  // every note of the card, and what it throws leaves the database as it was. The receipt keeps no text and no hash of one.
+  applyTidy(scope: Scope, cardId: string, change: TidyChange, check: () => void, door: Door): TidyReceipt {
+    const namespace = scope.namespace;
+    const {reason_code, ...rest} = change;
+    const {kept, left, answer} = rest;
+    return this.write(scope, 'tidy', cardId, [kept, left, answer], () => {
+      check();
+      const at = new Date().toISOString();
+      const receipt = {record_id: kept ?? left[0], version: 1, receipt: randomUUID(), ...rest, at};
+      if (kept === null) {
+        for (const id of left) this.db.prepare('INSERT INTO set_aside VALUES(?,?,?,?,?)').run(namespace, id, id, door, at);
+        return receipt;
+      }
+      // What derives from a replaced note is withdrawn, and that could not be undone.
+      const notes = this.tidyNotes(namespace, left);
+      if (notes.some(note => note.depend_on_it.length > 0)) throw new CortexError('HAS_DEPENDENTS');
+      this.replace(namespace, notes.map(note => ({id: note.record_id, text: note.text})), leaving(reason_code, door),
+        () => ({record_id: kept, version: 1, receipt: receipt.receipt, existing: true}));
+      return receipt;
+    }) as TidyReceipt;
+  }
+
+  // Undoes what `applyTidy` did of one card, all of it or nothing: each note that left is in force as it was. Without `apply`
+  // it only says what would happen. It never chooses: a note withdrawn since is not brought back, and neither is anything
+  // when what stayed is no longer in force.
+  undoTidy(scope: Scope, cardId: string, apply: boolean): TidyUndone {
+    const namespace = scope.namespace;
+    this.hiddenByLedger(namespace);
+    this.ledger.marks = undefined;
+    if (!apply) return this.tidyBack(scope, cardId).reply;
+    return this.transaction(() => {
+      const {reply, applied} = this.tidyBack(scope, cardId);
+      if (reply.outcome !== 'would_undo' || !applied) return reply;
+      this.maintaining(namespace, () => {
+        if (applied.kept !== null) for (const id of reply.returns) this.comeBack(namespace, id, undefined);
+        else if (reply.returns.length > 0) {
+          this.db.prepare('DELETE FROM set_aside WHERE namespace=? AND root IN (SELECT value FROM json_each(?))')
+            .run(namespace, JSON.stringify(reply.returns));
+          relevance.rebuild(this.db, namespace);
+        }
+        this.keyed(scope, 'tidy_undo', cardId, [cardId], () => ({record_id: applied.record_id, version: 1, receipt: randomUUID()}));
+      });
+      return {...reply, outcome: 'undone', not_in_use: this.setAsideAmong(namespace, reply.returns)};
+    });
+  }
+
+  private tidyBack(scope: Scope, cardId: string): {reply: TidyUndone; applied?: TidyReceipt} {
+    const namespace = scope.namespace;
+    const no = (code: TidyUndone['code']) => ({reply: {outcome: 'not_undone' as const, returns: [], not_in_use: [], code}});
+    const held = this.tidied(scope, [cardId]).get(cardId);
+    // Restored from a copy, or put back from before: nothing here says what this card did.
+    if (!held) return no('NOT_IN_DATABASE');
+    const {applied, undone} = held;
+    if (undone) return {reply: {outcome: 'already_undone', returns: [], not_in_use: []}};
+    const {kept, left, at} = applied;
+    const now = this.tidyStandings(namespace, [[...(kept === null ? [] : [kept]), ...left]])[0];
+    if ([...now.values()].some(standing => standing === 'withdrawn' || standing === 'not_found')) return no('WITHDRAWN');
+    // One that the person has recovered is where undoing would leave it.
+    const returns = left.filter(id => kept !== null || now.get(id) !== 'current');
+    if (this.withdrawnAmong(namespace, returns).length > 0) return no('TEXT_WITHDRAWN');
+    const own = new Map(claims.setAside(this.db, namespace).filter(row => row.id === row.root).map(row => [row.id, row.at]));
+    const there = kept === null ? returns.every(id => now.get(id) === 'set_aside' && own.get(id) === at) :
+      now.get(kept) === 'current' && left.every(id => history.replacedInto(this.db, namespace, id) === kept);
+    if (!there) return no('CHANGED_SINCE');
+    if (kept !== null && !left.every(id => this.isHistory(namespace, id))) return no('NOT_IN_DATABASE');
+    return {reply: {outcome: 'would_undo', returns, not_in_use: []}, applied};
+  }
+
   // Why a note that is not in force cannot be set aside nor recovered: what became of it and when, never its text.
   private notInForce(namespace: string, id: string): CortexError {
     const {gone, hiddenByLedger} = this.hidden(namespace);
@@ -883,7 +1013,7 @@ export class Store {
       withdrawnCount: () => {
         const derived = claims.hasClaims(this.db) ? [...claims.derivedFromWithdrawn(this.db, namespace)] : [];
         const all = new Set([...derived, ...this.before(namespace, derived)]);
-        return this.ledger.pending.length + [...all].filter(id => this.erasable(namespace, id)).length;
+        return this.ledger.pending.filter(entry => entry.superseded_by === undefined).length + [...all].filter(id => this.erasable(namespace, id)).length;
       },
       settle: code => this.settleDerived(namespace, leaving(code)),
       repeating: () => ({notes: this.repeatingAsked(namespace), detail: beforeDetail(true)}),
@@ -1191,14 +1321,15 @@ export class Store {
 
   private comeBack(namespace: string, id: string, aside: AsideAs | undefined) {
     const from = history.replacedInto(this.db, namespace, id)!;
-    const written = this.ledger.superseded.findIndex(entry => entry.namespace === namespace && entry.id === id);
+    const list = [this.ledger.superseded, this.ledger.pending].find(entries => entries.some(entry => entry.namespace === namespace &&
+      entry.id === id && entry.superseded_by === from));
     // Joined in this same transaction, the ledger never says it left.
-    if (written >= 0) this.ledger.superseded.splice(written, 1);
+    if (list) list.splice(list.findIndex(entry => entry.namespace === namespace && entry.id === id), 1);
     else if (this.reinstated(namespace).get(id) !== from) this.ledger.pending.push({namespace, id, reinstated_from: from});
     const text = history.textOf(this.db, namespace, id);
     // Its text did not come in the copy: it stays as replaced here, and a copy that has it gives it back.
     if (text === undefined) return;
-    const {mark} = ledgers.entry(this.db, this.ledger, namespace, id);
+    const mark = this.undone.unions.size === 0 ? undefined : ledgers.entry(this.db, this.ledger, namespace, id).mark;
     // A union that said the very same leaves no mark: it would be taken for a withdrawal of the text that comes back.
     for (const entry of this.ledger.pending) if (this.undone.unions.has(entry.id) && entry.mark === mark) delete entry.mark;
     // For the same reason it does not stop a note of this batch that says it.

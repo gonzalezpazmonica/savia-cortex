@@ -327,6 +327,11 @@ export class ProposalStore {
     }
   }
 
+  // SC-019: the same file, opened with every check of the constructor, for the tidy tray (src/tidy_store.ts). The caller closes it.
+  static open(path: string, options: ProposalOptions): DatabaseSync {
+    return new ProposalStore(path, options).db;
+  }
+
   private requireMark(mainPath: string): string {
     const mark = existsSync(mainPath) ? readMain(mainPath, this.busyMs, main => main.restoreMark()) : undefined;
     if (mark === undefined) {

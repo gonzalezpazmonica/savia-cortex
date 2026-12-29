@@ -234,7 +234,8 @@ test('C5: after a copy is restored, undoing says that it can no longer do it, an
   const watermark = (f.main(store => store.execute(scope, 'export', {})) as Json).watermark;
   rmSync(f.database);
   process.env.CORTEX_WITHDRAWAL_WATERMARK = watermark;
-  try { f.main(store => store.execute(scope, 'restore', bundle)); } finally { delete process.env.CORTEX_WITHDRAWAL_WATERMARK; }
+  const target = new Store(f.database, false, undefined, undefined, {exclusive: true});
+  try { target.execute(scope, 'restore', bundle); } finally { target.close(); delete process.env.CORTEX_WITHDRAWAL_WATERMARK; }
   assert.deepEqual(f.status(a, b, c, d), ['replaced', 'current', 'current', 'current']);
   const before = f.all(a, b, c, d);
   for (const reply of [kept, undone]) for (const yes of [false, true]) {
@@ -307,6 +308,25 @@ test('C4: applying, killed at any step, leaves each card whole or not at all, an
       assert.deepEqual([summary.waiting, summary.batches.length, summary.batches[0].cards.length], [0, 1, 2], label);
     }};
   });
+});
+
+test('C4: after a cut between the database and the tray, only looking puts the tray right, and what was done can be undone', t => {
+  const f = tray(t);
+  const [a, b] = [f.seed('a', BRIDGE[0]), f.seed('b', BRIDGE[1])];
+  const order = f.ask('contradiction', [[b, a]], () => ({answer: 'keep', record_id: b}), 'conflict');
+  // The database has the change; the tray does not get to write it.
+  const cutting = (name: 'applyTidy' | 'undoTidy', use: (tidy: TidyStore, main: Store) => unknown) => f.open((tidy, main) => {
+    const whole = (main[name] as (...args: unknown[]) => unknown).bind(main);
+    Object.assign(main, {[name]: (...args: unknown[]) => { whole(...args); throw new Error('cut'); }});
+    assert.throws(() => use(tidy, main), {code: 'UNAVAILABLE'});
+  });
+  const states = () => f.open((tidy, main) => tidy.summary(main, scope)).batches.map(batch => batch.cards.map(card => card.state));
+  cutting('applyTidy', (tidy, main) => applyBatch(tidy, main, scope, order));
+  assert.deepEqual(states(), [['applied']]);
+  cutting('undoTidy', (tidy, main) => undo(tidy, main, scope, order.cards[0].proposal_id, true));
+  assert.deepEqual([states(), f.status(a, b)], [[['undone']], ['current', 'current']]);
+  assert.equal(f.open((tidy, main) => tidy.propose(main, scope, 'rule', [{kind: 'contradiction', reason: 'conflict',
+    notes: [a, b].map(record_id => ({record_id, version: 1}))}])).answered_before, 1);
 });
 
 test('C5: undoing, killed at any step, ends with the same order, and nothing is lost in between', async t => {

@@ -1,0 +1,211 @@
+// SC-019: what a person is shown of the tidy tray, how their answers are applied, and how that is undone. The texts are read
+// from the main database each time and only go out; the tray (src/tidy_store.ts) never gets them. The interface is
+// docs/contracts/tidy-v0.md.
+import { CortexError } from './errors.ts';
+import type { ReasonCode, Version } from './history.ts';
+import { type Door, type Scope, sha } from './schema.ts';
+import { bounded, integer, object, scopeFrom, type Standing, type Store, type TidyNote, type TidyUndone } from './store.ts';
+import { batchIdOf, type Kind, kindFrom, only, type Reason, type TidyRow, type TidyStore } from './tidy_store.ts';
+
+export const MAX_CARDS = 10;
+// «Repeated» may take a single yes, so all that the tray can hold are shown at once.
+const MAX_REPEATED = 50;
+
+export const ANSWERS = ['keep', 'set_aside', 'both', 'neither', 'join', 'reject', 'later'] as const;
+export type AnswerName = typeof ANSWERS[number];
+// `keep` and `set_aside` name a note of the card. `join` is declared and refused until there is something to join with.
+const OF_TWO: AnswerName[] = ['keep', 'set_aside', 'both', 'join', 'reject', 'later'];
+const ANSWERS_OF: Record<Kind, AnswerName[]> = {repeated: OF_TWO, similar: OF_TWO, same_idea: OF_TWO,
+  contradiction: ['keep', 'set_aside', 'both', 'neither', 'join', 'reject', 'later'], past_date: ['set_aside', 'reject', 'later']};
+// Why the note that is replaced left, as its history says it.
+const WHY: Record<Kind, ReasonCode> = {repeated: 'duplicate', similar: 'duplicate', same_idea: 'duplicate', contradiction: 'outdated',
+  past_date: 'outdated'};
+
+export type Card = {proposal_id: string; kind: Kind; reason: Reason; said_by: TidyRow['said_by']; proposed_at: string; notes: TidyNote[];
+  // Of the repeated ones, the note that a yes for all would keep.
+  stays: string | null; answers: AnswerName[]; card_hash: string};
+export type BatchView = {schema_version: 1; kind: Kind; total: number; next: number | null; cards: Card[]; batch_hash: string};
+
+export type CardCode = 'CHANGED' | 'HASH_MISMATCH' | 'HAS_DEPENDENTS' | 'JOIN_NOT_AVAILABLE' | 'ANSWERED_BEFORE' | 'NOT_FOUND';
+export type Applied = {proposal_id: string; answer: AnswerName; outcome: 'applied' | 'recorded' | 'waiting' | 'already' | 'not_applied';
+  code?: CardCode; changed?: Array<{record_id: string; now: Standing}>};
+export type ApplyReply = {schema_version: 1; batch_id: string; kind: Kind; applied: number; not_applied: number; cards: Applied[]};
+
+// Raised inside the transaction that applies a card, so that it leaves the database as it was.
+class NotApplied extends CortexError {
+  readonly changed?: Applied['changed'];
+  constructor(code: CardCode, changed?: Applied['changed']) {
+    super(code);
+    this.changed = changed;
+  }
+}
+
+const idsOf = (row: TidyRow) => row.notes.map(note => note.record_id);
+
+// The card as it is now, every note whole. Its hash covers all of it.
+function cardOf(main: Store, scope: Scope, row: TidyRow): Card {
+  const now = main.tidyStandings(scope.namespace, [idsOf(row)])[0];
+  const changed = idsOf(row).filter(id => now.get(id) !== 'current').map(record_id => ({record_id, now: now.get(record_id)!}));
+  if (changed.length > 0) throw new NotApplied('CHANGED', changed);
+  const {proposal_id, kind, reason, said_by, proposed_at} = row;
+  const card = {proposal_id, kind, reason, said_by, proposed_at, notes: main.tidyNotes(scope.namespace, idsOf(row)),
+    stays: kind === 'repeated' ? row.notes[0].record_id : null, answers: ANSWERS_OF[kind]};
+  return {...card, card_hash: sha(card)};
+}
+
+export const batchHash = (kind: Kind, cards: string[]) => sha({tidy_batch: 1, kind, cards});
+
+// The cards of one kind that wait, with their notes read now. `skip` and `limit` are those of a page.
+export function showBatch(tray: TidyStore, main: Store, owner: Scope, kindName: unknown, page: {skip?: unknown; limit?: unknown} = {}): BatchView {
+  const scope = scopeFrom(owner);
+  const kind = kindFrom(kindName);
+  const most = kind === 'repeated' ? MAX_REPEATED : MAX_CARDS;
+  const skip = page.skip === undefined ? 0 : integer(page.skip, 0, Number.MAX_SAFE_INTEGER);
+  const limit = page.limit === undefined ? most : integer(page.limit, 1, most);
+  const rows = tray.waiting(main, scope, kind);
+  const cards = rows.slice(skip, skip + limit).flatMap(row => {
+    // Changed since it was listed, a moment ago: it is not there any more.
+    try { return [cardOf(main, scope, row)]; } catch (error) {
+      if (error instanceof CortexError && ['CHANGED', 'STALE_VERSION'].includes(error.code)) return [];
+      throw error;
+    }
+  });
+  return {schema_version: 1, kind, total: rows.length, next: skip + limit < rows.length ? skip + limit : null, cards,
+    batch_hash: batchHash(kind, cards.map(card => card.card_hash))};
+}
+
+type Asked = {proposal_id: string; card_hash: string; answer: AnswerName; record_id?: string};
+type Order = {kind: Kind; cards: Asked[]; all: boolean};
+
+const HASH = /^[0-9a-f]{64}$/;
+function hashFrom(value: unknown): string {
+  if (typeof value !== 'string' || !HASH.test(value)) throw new CortexError('INVALID_INPUT');
+  return value;
+}
+
+// The shape of the order and that its two hashes fit each other, before anything is looked at.
+function orderFrom(input: unknown): Order {
+  const data = object(input);
+  only(data, ['schema_version', 'kind', 'batch_hash', 'cards', 'all']);
+  const kind = kindFrom(data.kind);
+  const all = data.all !== undefined;
+  if (data.schema_version !== 1 || !Array.isArray(data.cards) || data.cards.length === 0 ||
+      (all && (data.all !== 'keep_first' || kind !== 'repeated'))) throw new CortexError('INVALID_INPUT');
+  if (data.cards.length > (all ? MAX_REPEATED : MAX_CARDS)) throw new CortexError('LIMIT_EXCEEDED');
+  const cards = data.cards.map((item): Asked => {
+    const card = object(item);
+    only(card, ['proposal_id', 'card_hash', 'answer', 'record_id']);
+    const named = {proposal_id: bounded(card.proposal_id, 128), card_hash: hashFrom(card.card_hash)};
+    if (all) {
+      if (card.answer !== undefined || card.record_id !== undefined) throw new CortexError('INVALID_INPUT');
+      return {...named, answer: 'keep'};
+    }
+    const answer = ANSWERS_OF[kind].find(name => name === card.answer);
+    if (answer === undefined || (answer === 'keep' || answer === 'set_aside') !== (card.record_id !== undefined)) throw new CortexError('INVALID_INPUT');
+    return {...named, answer, ...(card.record_id !== undefined && {record_id: bounded(card.record_id, 128)})};
+  });
+  if (new Set(cards.map(card => card.proposal_id)).size !== cards.length) throw new CortexError('INVALID_INPUT');
+  if (hashFrom(data.batch_hash) !== batchHash(kind, cards.map(card => card.card_hash))) throw new CortexError('HASH_MISMATCH');
+  return {kind, cards, all};
+}
+
+// Applies the answers to a batch, each card on its own: whole or not at all. An order that is wrong as such is refused before
+// any card. A failure of a file stops the order where it is, and sending it again goes on: a card is never applied twice.
+export function applyBatch(tray: TidyStore, main: Store, owner: Scope, input: unknown, door: Exclude<Door, 'direct' | 'unknown'> = 'terminal'): ApplyReply {
+  const scope = scopeFrom(owner);
+  const {kind, cards, all} = orderFrom(input);
+  const ids = cards.map(card => card.proposal_id);
+  const known = tray.transaction(() => tray.named(main, scope, ids));
+  const asked = cards.map(card => {
+    const row = known.get(card.proposal_id);
+    const subject = all ? row?.notes[0].record_id : card.record_id;
+    if (row && (row.kind !== kind || (subject !== undefined && !idsOf(row).includes(subject)))) throw new CortexError('INVALID_INPUT');
+    return {...card, record_id: subject};
+  });
+  const batchId = batchIdOf(ids);
+  const done = asked.map((card, position): Applied => {
+    const said = {proposal_id: card.proposal_id, answer: card.answer};
+    try {
+      return {...said, outcome: tray.transaction(() => answerCard(tray, main, scope, card, batchId, position, door))};
+    } catch (error) {
+      // It is about the card. Anything else is about the files.
+      if (error instanceof NotApplied) {
+        // The notes it was about are not those any more, so neither is the proposal.
+        if (error.code === 'CHANGED') tray.transaction(() => tray.drop(card.proposal_id));
+        return {...said, outcome: 'not_applied', code: error.code as CardCode, ...(error.changed && {changed: error.changed})};
+      }
+      throw error;
+    }
+  });
+  return {schema_version: 1, batch_id: batchId, kind, applied: done.filter(card => card.outcome === 'applied').length,
+    not_applied: done.filter(card => card.outcome === 'not_applied').length, cards: done};
+}
+
+function answerCard(tray: TidyStore, main: Store, scope: Scope, {proposal_id, card_hash, answer, record_id}: Asked, batchId: string,
+    position: number, door: Door): Applied['outcome'] {
+  const row = tray.named(main, scope, [proposal_id]).get(proposal_id);
+  if (!row) throw new NotApplied('NOT_FOUND');
+  if (row.state !== 'waiting') {
+    if (answer === 'later' || (row.state !== 'undone' && row.answer === answer && row.subject === (record_id ?? null))) return 'already';
+    throw new NotApplied('ANSWERED_BEFORE');
+  }
+  if (answer === 'later') return 'waiting';
+  if (answer === 'join') throw new NotApplied('JOIN_NOT_AVAILABLE');
+  const check = () => { if (cardOf(main, scope, row).card_hash !== card_hash) throw new NotApplied('HASH_MISMATCH'); };
+  if (answer === 'both' || answer === 'reject') {
+    check();
+    tray.answered(proposal_id, answer === 'both' ? 'both' : 'rejected', answer, null, batchId, position);
+    return 'recorded';
+  }
+  const left = answer === 'neither' ? idsOf(row) : answer === 'set_aside' ? [record_id!] : idsOf(row).filter(id => id !== record_id);
+  try {
+    tray.applied(proposal_id, main.applyTidy(scope, proposal_id, {kept: answer === 'keep' ? record_id! : null, left, reason_code: WHY[row.kind],
+      batch_id: batchId, position, answer}, check, door));
+  } catch (error) {
+    if (error instanceof CortexError && error.code === 'HAS_DEPENDENTS') throw new NotApplied('HAS_DEPENDENTS');
+    throw error;
+  }
+  return 'applied';
+}
+
+// A note of a card that was applied: its text as history keeps it, or as it is set aside.
+export type Before = Pick<Version, 'record_id' | 'state' | 'text' | 'source_ref' | 'observed_at' | 'recorded_at' | 'kind' | 'project'> & {entered_via: string};
+export type UndoneCard = {proposal_id: string; kind: Kind; answer: string; outcome: TidyUndone['outcome']; code?: TidyUndone['code'];
+  // What the card was about, and `now`, what is in the place of the note that stayed. Neither when a note was withdrawn.
+  notes: Before[]; now: Before | null; returns: string[]; not_in_use: string[]};
+export type UndoReply = {schema_version: 1; batch_id: string; applied: boolean; cards: UndoneCard[]};
+
+// Undoes a card, or every applied card of a batch, from the last one to the first. Without `apply` it only says, card by card,
+// what would happen; a batch whose cards share a note says of each one what would happen to it alone.
+export function undo(tray: TidyStore, main: Store, owner: Scope, id: string, apply: boolean): UndoReply {
+  const scope = scopeFrom(owner);
+  const rows = tray.done(main, scope, id).filter(row => row.state === 'applied' || row.state === 'undone');
+  if (rows.length === 0) throw new CortexError('NOT_FOUND');
+  const cards = rows.toReversed().map((row): UndoneCard => {
+    const before = describe(main, scope, row);
+    // Undone here and restored since from a copy, whose receipts do not come: there is nothing to undo.
+    const did = tray.transaction(() => {
+      const held = main.undoTidy(scope, row.proposal_id, apply);
+      const done = row.state === 'undone' && held.code === 'NOT_IN_DATABASE' ?
+        {outcome: 'already_undone' as const, returns: [], not_in_use: []} : held;
+      if (done.outcome === 'undone') tray.undone(row.proposal_id);
+      return done;
+    });
+    // A note that was withdrawn, or whose text was, is not shown, nor which one it is.
+    const hide = did.code === 'WITHDRAWN' || did.code === 'TEXT_WITHDRAWN';
+    return {proposal_id: row.proposal_id, kind: row.kind, answer: row.answer!, ...did, notes: hide ? [] : before.notes,
+      now: did.code === 'CHANGED_SINCE' ? before.now : null};
+  }).toReversed();
+  return {schema_version: 1, batch_id: rows[0].batch_id!, applied: apply, cards};
+}
+
+function describe(main: Store, scope: Scope, row: TidyRow): {notes: Before[]; now: Before | null} {
+  const seen = (version: Version): Before => {
+    const {record_id, state, text, source_ref, observed_at, recorded_at, kind, project, entered_via} = version;
+    return {record_id, state, text: text ?? main.asideText(scope.namespace, record_id) ?? null, source_ref, observed_at, recorded_at, kind, project, entered_via};
+  };
+  const chains = new Map(idsOf(row).map(id => [id, main.history(scope.namespace, id)]));
+  const notes = [...chains].flatMap(([id, versions]) => versions.filter(version => version.record_id === id).map(seen));
+  const last = chains.get(row.answer === 'keep' ? row.subject! : row.subject ?? idsOf(row)[0])?.at(-1);
+  return {notes, now: last ? seen(last) : null};
+}
