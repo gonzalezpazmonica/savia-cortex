@@ -49,9 +49,13 @@ function rows(path: string, table: string): object[] {
   const db = new DatabaseSync(path, {readOnly: true});
   try { return db.prepare(`SELECT * FROM ${table} WHERE namespace=? ORDER BY rowid`).all(scope.namespace).map(row => ({...row})); } finally { db.close(); }
 }
+// What no command does: the guards of the tables are taken out first, and the next opening puts them back.
 const damage = (path: string, sql: string) => {
   const db = new DatabaseSync(path);
-  try { db.exec(sql); } finally { db.close(); }
+  try {
+    for (const {name} of db.prepare("SELECT name FROM sqlite_schema WHERE type='trigger' AND name LIKE 'guard_%'").all()) db.exec(`DROP TRIGGER ${name}`);
+    db.exec(sql);
+  } finally { db.close(); }
 };
 
 // C2
@@ -266,7 +270,7 @@ test('C2: what the agenda names and the copy does not have is said, also inside 
     const broken = join(w.dir, `broken-${targets}.sqlite`);
     copyFileSync(w.db, broken);
     copyFileSync(w.db + '.withdrawn', broken + '.withdrawn');
-    damage(broken, `DROP TRIGGER guard_agenda_outcomes_update; ${sql}`);
+    damage(broken, sql);
     const set = join(w.dir, `set-${targets}`);
     exported(w.open(broken, DAY), set);
     const error = refused(() => restored(w, set), 'INVALID_BUNDLE', /^SET_LINKS_MISSING: /);

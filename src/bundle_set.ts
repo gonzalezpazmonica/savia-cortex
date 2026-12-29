@@ -18,6 +18,7 @@ import { currentWatermark, type Ledger, ledgerPaths, type Named, WATERMARK } fro
 import { readKeyring } from './marks.ts';
 import { redact } from './reads.ts';
 import * as relevance from './relevance.ts';
+import { ROLES, SAYS } from './research.ts';
 import { ABANDON_CODES, AGENDA_TYPES, bounded, type Dict, integer, object, type RecordRow, type Scope, sha, SOURCE_STATES, timestamp } from './schema.ts';
 import { IMPORT_REASONS, withdrawnForm } from './sources.ts';
 
@@ -240,13 +241,35 @@ export const SECTIONS: Section[] = [
       return {of: oneOf(data.of, ['intention', 'claim']), id: id(data.id), position: count(data.position, 1), until: timestamp(data.until),
         seen: JSON.stringify(listOf(JSON.parse(String(data.seen)), mark => matches(mark, SEEN))), recorded_at: timestamp(data.recorded_at)};
     }},
+  {name: 'research', table: 'research', columns: ['id', 'question_id', 'version', 'recorded_at'],
+    items: source => rows(source, 'id AS research_id, question_id, version, recorded_at', 'research', 'rowid'),
+    read(value) {
+      const data = object(value);
+      return {research_id: id(data.research_id), question_id: id(data.question_id), version: count(data.version, 1), recorded_at: timestamp(data.recorded_at)};
+    }},
+  {name: 'research_links', table: 'research_links',
+    columns: ['research_id', 'position', 'role', 'ref_id', 'version', 'about', 'says', 'test_id', 'after_id', 'recorded_at'],
+    items: source => rows(source, 'research_id, position, role, ref_id, version, about, says, test_id, after_id, recorded_at', 'research_links', 'rowid'),
+    read(value) {
+      const data = object(value);
+      return {research_id: id(data.research_id), position: count(data.position, 1), role: oneOf(data.role, ROLES), ref_id: id(data.ref_id),
+        version: count(data.version, 1), about: label(data.about), says: data.says === null ? null : oneOf(data.says, SAYS), test_id: label(data.test_id),
+        after_id: label(data.after_id), recorded_at: timestamp(data.recorded_at)};
+    }},
+  {name: 'research_reopenings', table: 'research_reopenings', columns: ['research_id', 'position', 'claim_id', 'record_id', 'version', 'recorded_at'],
+    items: source => rows(source, 'research_id, position, claim_id, record_id, version, recorded_at', 'research_reopenings', 'rowid'),
+    read(value) {
+      const data = object(value);
+      return {research_id: id(data.research_id), position: count(data.position, 1), claim_id: id(data.claim_id), record_id: id(data.record_id),
+        version: count(data.version, 1), recorded_at: timestamp(data.recorded_at)};
+    }},
 ];
 
 // What the rows of the sections above speak of, by its identifier: each has to be in the copy. A withdrawn note is, without
 // its text. `where` is for a column that speaks of one thing or another, and `rows` for what is inside a column.
 type Link = {table: string; column: string; to: Array<keyof typeof HELD>; where?: string; rows?: string};
 const heldIn = (table: string) => (column: string) => `SELECT 1 FROM ${table} WHERE namespace=?1 AND id=t.${column}`;
-const HELD = {note: heldIn('records'), claim: heldIn('claims'), source: heldIn('sources'), intention: heldIn('agenda'),
+const HELD = {note: heldIn('records'), claim: heldIn('claims'), source: heldIn('sources'), intention: heldIn('agenda'), inquiry: heldIn('research'),
   revision: (column: string) => `SELECT 1 FROM source_revisions WHERE namespace=?1 AND source_id=t.${column} AND revision=t.revision`};
 const LINKS: Link[] = [
   {table: 'dependencies', column: 'dependent_id', to: ['note', 'claim']},
@@ -262,6 +285,15 @@ const LINKS: Link[] = [
   {table: 'agenda_outcomes', column: 'proof_id', to: ['note']},
   {table: 'agenda_deferrals', column: 'id', to: ['intention'], where: "of='intention'"},
   {table: 'agenda_deferrals', column: 'id', to: ['claim'], where: "of='claim'"},
+  {table: 'research', column: 'question_id', to: ['note']},
+  ...['research_links', 'research_reopenings'].map((table): Link => ({table, column: 'research_id', to: ['inquiry']})),
+  {table: 'research_links', column: 'ref_id', to: ['claim'], where: "role IN ('hypothesis','conclusion')"},
+  {table: 'research_links', column: 'ref_id', to: ['note'], where: "role IN ('test','result','refutation')"},
+  {table: 'research_links', column: 'ref_id', to: ['intention'], where: "role='pending'"},
+  {table: 'research_links', column: 'about', to: ['claim']},
+  ...['test_id', 'after_id'].map((column): Link => ({table: 'research_links', column, to: ['note']})),
+  {table: 'research_reopenings', column: 'claim_id', to: ['claim']},
+  {table: 'research_reopenings', column: 'record_id', to: ['note']},
 ];
 
 // Each table of the sections once, by the section that carries its rows.
@@ -944,6 +976,10 @@ export function restoreSet({db, ledger, namespace, named, insert, answers, onSte
   });
   write('agenda_outcomes', 'agenda_outcomes', row => [namespace, row.agenda_id, row.position, row.how, row.proof_id, row.reason_code, row.recorded_at]);
   write('agenda_deferrals', 'agenda_deferrals', row => [namespace, row.of, row.id, row.position, row.until, row.seen, row.recorded_at]);
+  write('research', 'research', row => [namespace, row.research_id, row.question_id, row.version, row.recorded_at]);
+  write('research_links', 'research_links', row => [namespace, row.research_id, row.position, row.role, row.ref_id, row.version, row.about, row.says,
+    row.test_id, row.after_id, row.recorded_at]);
+  write('research_reopenings', 'research_reopenings', row => [namespace, row.research_id, row.position, row.claim_id, row.record_id, row.version, row.recorded_at]);
   checkLinks(db, namespace);
   // Every source has a revision, from when it was written down.
   if (holds('SELECT 1 FROM sources s WHERE NOT EXISTS (SELECT 1 FROM source_revisions WHERE namespace=s.namespace AND source_id=s.id)')) throw disagree();
