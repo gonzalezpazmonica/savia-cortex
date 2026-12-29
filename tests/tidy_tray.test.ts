@@ -46,9 +46,9 @@ function tray(t: TestContext) {
 }
 type Tray = ReturnType<typeof tray>;
 
-const REASON: Record<Kind, Candidate['reason']> = {repeated: 'same_text', similar: 'few_words', same_idea: 'same_meaning',
+const REASON: Record<Candidate['kind'], Candidate['reason']> = {repeated: 'same_text', similar: 'few_words', same_idea: 'same_meaning',
   contradiction: 'conflict', past_date: 'date_passed'};
-const pair = (kind: Kind, ...ids: string[]): Candidate => ({kind, reason: REASON[kind], notes: ids.map(record_id => ({record_id, version: 1}))});
+const pair = (kind: Candidate['kind'], ...ids: string[]): Candidate => ({kind, reason: REASON[kind], notes: ids.map(record_id => ({record_id, version: 1}))});
 // The order that a person sends for what they were shown; without an answer, the card waits.
 const order = (shown: Json, answer: (card: Json) => Json = () => ({answer: 'later'})): Json => ({schema_version: 1, kind: shown.kind,
   batch_hash: shown.batch_hash, cards: shown.cards.map((card: Json) => ({proposal_id: card.proposal_id, card_hash: card.card_hash, ...answer(card)}))});
@@ -92,7 +92,7 @@ test('C1: the tray keeps references in tables of its own, no text and no hash of
   const db = new DatabaseSync(f.proposals, {readOnly: true});
   t.after(() => db.close());
   const names = db.prepare("SELECT name FROM sqlite_schema WHERE type='table' AND name LIKE 'tidy_%' ORDER BY name").all().map(row => String(row.name));
-  assert.deepEqual(names, ['tidy_passes', 'tidy_proposals']);
+  assert.deepEqual(names, ['tidy_lessons', 'tidy_passes', 'tidy_proposals']);
   const rows = JSON.stringify(names.map(name => db.prepare(`SELECT * FROM ${name}`).all()));
   const main = new DatabaseSync(f.database, {readOnly: true});
   t.after(() => main.close());
@@ -354,7 +354,7 @@ test('C8: list, see, apply and undo from the terminal, with --json', t => {
     assert.equal(run.status, 0, run.stderr);
     return JSON.parse(run.stdout) as Json;
   };
-  assert.deepEqual(json(['lista']).kinds, {repeated: 0, similar: 0, same_idea: 0, contradiction: 1, past_date: 0});
+  assert.deepEqual(json(['lista']).kinds, {repeated: 0, similar: 0, same_idea: 0, contradiction: 1, past_date: 0, lesson: 0});
   const shown = json(['ver', 'contradiction']);
   assert.deepEqual(shown.cards[0].notes.map((note: Json) => note.text), BRIDGE);
   const reply = json(['aplicar'], order(shown, () => ({answer: 'keep', record_id: b})));

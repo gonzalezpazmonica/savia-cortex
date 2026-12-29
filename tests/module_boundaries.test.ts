@@ -82,6 +82,30 @@ test('reader(scope) gives what reads.ts publishes, under the rules of every comm
   }
 });
 
+// SC-026: an episode is not knowledge. Only its own command and that of the lessons (SC-004 A1) reach the file, and only when
+// one of them, or the tidy tray from the terminal, is run.
+test('no read of notes, no start-up and no MCP module reaches the episode store', () => {
+  const sources = readdirSync(SRC, {recursive: true, encoding: 'utf8'}).filter(file => file.endsWith('.ts'));
+  const naming = (module: string) => sources.filter(file => file !== `${module}.ts` &&
+    new RegExp(`['"/]${module}\\.ts['"]`).test(readFileSync(join(SRC, file), 'utf8'))).sort();
+  assert.deepEqual(naming('episode_store'), ['episodes_cli.ts', 'lessons.ts']);
+  assert.deepEqual(naming('lessons'), ['lessons_cli.ts', 'tidy_cli.ts']);
+  assert.deepEqual(naming('lessons_cli'), ['cli.ts']);
+  // Nothing that is loaded with a module reaches it either, however many steps away.
+  const reached = (name: string, seen = new Set<string>()): Set<string> => {
+    for (const other of imports(name, false)) if (!seen.has(other)) reached(other, seen.add(other));
+    return seen;
+  };
+  for (const file of sources.filter(file => !['episodes_cli.ts', 'lessons.ts', 'lessons_cli.ts'].includes(file))) {
+    assert.ok(!reached(file.replace(/\.ts$/, '')).has('episode_store'), file);
+  }
+  assert.deepEqual(naming('episodes_cli'), ['cli.ts']);
+  // Loaded only by `cortex episodes`: no static import of it.
+  assert.ok(!imports('cli', true).includes('episodes_cli'));
+  assert.ok(!imports('cli', true).includes('lessons_cli') && !imports('tidy_cli', true).includes('lessons'));
+  assert.match(readFileSync(join(SRC, 'cli.ts'), 'utf8'), /args\[0\] === 'episodes'\) return \(await import\('\.\/episodes_cli\.ts'\)\)/);
+});
+
 // A copy of src/ with one line added at the head of a list. store.ts is never among the edited files.
 async function extended(t: TestContext, file: 'reads' | 'open' | 'schema', list: string, line: string) {
   const dir = mkdtempSync(join(tmpdir(), 'cortex-boundaries-'));
@@ -167,7 +191,7 @@ test('SC-022: nothing that opens, finds, saves, withdraws or serves by MCP loads
   // is that command too, in a process of its own: the server names the file and does not load it.
   const apart = ['model_client.ts', 'model_exam.ts', 'model_cli.ts', 'tidy_model.ts'];
   // The command of the criteria (SC-029) writes with the words of tidy_cli.ts, and the server runs it as a program too.
-  const whenAsked = ['cli.ts', 'tidy_cli.ts', 'mcp_tidy_apply.ts', 'criteria_cli.ts', 'criteria_form.ts'];
+  const whenAsked = ['cli.ts', 'tidy_cli.ts', 'mcp_tidy_apply.ts', 'criteria_cli.ts', 'criteria_form.ts', 'lessons_cli.ts'];
   for (const name of sources().filter(name => name.endsWith('.ts') && !apart.includes(name))) {
     // cli.ts loads the command only when it is asked for, and tidy_cli.ts the model only with its option.
     const loaded = loads(name, !whenAsked.includes(name));
@@ -176,7 +200,7 @@ test('SC-022: nothing that opens, finds, saves, withdraws or serves by MCP loads
   assert.ok(loads('cli.ts', true).has('model_client.ts'));
   for (const name of ['tidy_cli.ts', 'criteria_cli.ts']) assert.ok(!loads('mcp.ts', true).has(name), name);
   assert.deepEqual(sources().filter(name => /['"`]\.\/tidy_model\.ts['"`]/.test(readFileSync(join(SRC, name), 'utf8'))), ['tidy_cli.ts']);
-  assert.deepEqual(sources().filter(name => /['"`]\.\/tidy_cli\.ts['"`]/.test(readFileSync(join(SRC, name), 'utf8'))).sort(), ['cli.ts', 'criteria_cli.ts', 'mcp_tidy_apply.ts']);
+  assert.deepEqual(sources().filter(name => /['"`]\.\/tidy_cli\.ts['"`]/.test(readFileSync(join(SRC, name), 'utf8'))).sort(), ['cli.ts', 'criteria_cli.ts', 'lessons_cli.ts', 'mcp_tidy_apply.ts']);
 });
 
 test('SC-022: what reaches a model cannot write in the memory: it loads nothing that opens it', () => {

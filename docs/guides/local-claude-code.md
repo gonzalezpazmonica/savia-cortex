@@ -415,11 +415,7 @@ Rules for the program that sends batches:
 - `state` says whether the record is `active` or `withdrawn` now.
 - A retirement also withdraws the records derived from it, which the answer does not list. If a later batch names one of them and gets `STALE_VERSION`, it is already withdrawn: drop that item and send the batch again.
 
-Limits: 500 items, 8 MiB of input, 64 KiB per text and 1000 records withdrawn by one batch, derived ones included. Split a larger load: only each batch is atomic. While a large batch runs, another `observe` or `revoke` can fail with `UNAVAILABLE`; send it again with the same key. An export still stops at 4,096 records or 8 MiB and counts withdrawn records, so many replacements can make a namespace impossible to export.
-
-A failure names the item, never its text: `{"error":"CONFLICT","item":{"list":"observe","index":12}}`, counting from 0.
-
-A record with 1000 or more derived records cannot be retired in a batch. See [the spec](../specs/SC-010-batch-load.md#a-record-with-more-derived-records-than-the-limit).
+Limits: 500 items, 8 MiB of input, 64 KiB per text and 1000 records withdrawn by one batch, derived ones included. Split a larger load: only each batch is atomic. While a large batch runs, another `observe` or `revoke` can fail with `UNAVAILABLE`; send it again with the same key. An export still stops at 4,096 records or 8 MiB and counts withdrawn records, so many replacements can make a namespace impossible to export. A failure names the item, never its text: `{"error":"CONFLICT","item":{"list":"observe","index":12}}`, counting from 0. A record with 1000 or more derived records cannot be retired in a batch. See [the spec](../specs/SC-010-batch-load.md#a-record-with-more-derived-records-than-the-limit).
 
 ## Let the assistant propose memories (optional)
 
@@ -442,9 +438,7 @@ npm run --silent cortex -- proposals list ~/cortex-demo/scope.json ~/cortex-demo
 
 The list gives the command to see each proposal in full. That view is written for you, in Spanish: what would be remembered, who proposes it, where it says it comes from, what happens if you say yes or no, and the line to copy to decide. Saying yes is `proposals accept <id> --hash <hash>`: the hash ties your answer to the text you saw. Saying no is `proposals reject <id>`. Add `--json` to any of them to get the same data for another program.
 
-**What this does not protect.** No MCP call accepts a proposal. But an assistant that can run commands on your computer as you (Claude Code can, if you let it) can run `proposals accept` itself, or `observe` without proposing anything. Deny it those commands in its permissions while the data is made up, and do not keep anything that matters in Cortex under an assistant with a shell.
-
-Each proposal file serves one database. If you move or copy the database, start a new proposal file. A restore into the same database ends everything that was waiting.
+**What this does not protect.** No MCP call accepts a proposal. But an assistant that can run commands on your computer as you (Claude Code can, if you let it) can run `proposals accept` itself, or `observe` without proposing anything. Deny it those commands in its permissions while the data is made up, and do not keep anything that matters in Cortex under an assistant with a shell. Each proposal file serves one database. If you move or copy the database, start a new proposal file. A restore into the same database ends everything that was waiting.
 
 ## What Cortex does not do yet
 

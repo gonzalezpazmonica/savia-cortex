@@ -6,7 +6,7 @@ Cortex proposes, a person answers, and nothing in the tray is used to answer any
 
 ## Files
 
-- The tray is two tables, `tidy_proposals` and `tidy_passes`, and three small ones for [criteria](../specs/SC-029-criteria.md), in the proposal store that the person already configures ([its rules](mcp-v0-proposals.md#one-database-per-proposal-store) apply: one store per database, owner only). The main database gets one table for [joining](#joining-two-notes-srctidy_unionts), `union_sentences`, and one for the approved criteria, `criteria`.
+- The tray is three tables, `tidy_proposals`, `tidy_passes` and `tidy_lessons`, and three small ones for [criteria](../specs/SC-029-criteria.md), in the proposal store that the person already configures ([its rules](mcp-v0-proposals.md#one-database-per-proposal-store) apply: one store per database, owner only). The main database gets one table for [joining](#joining-two-notes-srctidy_unionts), `union_sentences`, and one for the approved criteria, `criteria`.
 - It keeps the identifier and version of each note, the kind, the reason, who says it and the answer. It keeps no text, no hash of a text, and none of the hashes that `ver` gives.
 - Every proposal belongs to one principal and namespace. Those of another are as if they were not there.
 
@@ -29,6 +29,8 @@ tray.summary(main, scope);
 | `past_date` | `date_passed` | 1 |
 | `union` | `each_adds` | 2, and [which sentences](#joining-two-notes-srctidy_unionts) of them |
 
+One more kind, `lesson`, is about no note and is not proposed here: see [Candidate lessons](#candidate-lessons).
+
 There is no kind, reason or answer that withdraws a note. A malformed candidate, or a model name with spaces, refuses the whole call with `INVALID_INPUT`.
 
 The reply counts what happened to each candidate:
@@ -43,7 +45,7 @@ The reply counts what happened to each candidate:
 | `left_out` | There was no room: at most 50 wait at once |
 | `resolved` | Only if there is any: the new ones that [a criterion of the person](../specs/SC-029-criteria.md) covered. They were applied, are not in `added` and take no room. It needs `main` open for writing; otherwise they wait until the tray is opened |
 
-A proposal does not expire. It goes by itself when any of its notes is corrected, set aside or withdrawn. `summary` gives `waiting`, `max`, `kinds` (how many of each), `left_out` (of the last call of each source) and `batches`, those applied, the last one first, with the `record_ids` of each card. It never gives a text.
+A proposal does not expire. It goes by itself when any of its notes is corrected, set aside or withdrawn. `summary` gives `waiting`, `max`, `kinds` (how many of each), `left_out` (of the last call of each source) and `batches`, those applied, the last one first, with the `record_ids` of each card, and `out_of_reach`, the lessons that wait and cannot be read now. It never gives a text.
 
 ## Showing (`src/tidy_apply.ts`)
 
@@ -297,6 +299,28 @@ One sentence goes on each line. `lost` are those that stay out; they go on in th
 **Withdrawing** either note undoes the union ([SC-008 annex A6](../specs/SC-008-A6-undoing-unions.md)): the other one is back whole. **Undoing** the card brings back both and erases the union, which leaves no mark as a withdrawn text. It answers `CHANGED_SINCE` if something rests on the union. If it is cut between the ledger and the database, neither the union nor its notes are served until the same order is sent again, which ends it.
 
 **Asking a model** (`prepareUnions`, `searchUnions`, in `src/tidy_model.ts`): one call for each pair that waits as `same_idea` of that model, which needs the exam of that kind. The notice, caps, receipts and `stopped` are those of [the search](#asking-a-model-srctidy_modelts), with a yes of its own. The reply is `{"code", "sentences": [numbers]}` and nothing else; anything more is thrown away. An empty list is a no and is not asked again while the notes do not change. One more table of the proposal store, `tidy_asked_union`, remembers it.
+## Candidate lessons
+
+Proposed with [SC-004 annex A1](../specs/SC-004-A1-lesson-candidates.md). A card of the kind `lesson` (reason `from_episodes`) is a statement that comes from [episodes](episodes-v0.md#candidate-lessons), and becomes a note only with a yes. Only `cortex lessons propose` puts one in the tray; it is seen, answered and undone with everything above, except this:
+
+- **The tray has a reference**: the identifier of the lesson, the path of the episode file with its text and, once answered, the identifiers of the episodes that its card had.
+- **`new TidyStore(path, {mainPath, lessons})`** needs `lessons`, the way to read that file: `lessonReader(databasePath)` of `src/lessons.ts`. `cortex ordenar` gives it. Without it, or with the file away, those lessons are counted in `out_of_reach`, not in `waiting` or `kinds`, none is lost, and `showBatch` of `lesson` fails with `UNAVAILABLE`.
+- **The card** has `notes` empty and one more field, `lesson`. `said_by.source` may also be `person`.
+
+| Field of `lesson` | What it is |
+|---|---|
+| `text`, `project`, `source_ref`, `observed_at` | Exactly what a yes saves. `source_ref` names the episodes; `observed_at` is the latest date of them, or that of the proposal |
+| `statement`, `applies_when`, `not_when` | Its three parts. A `when` that is null is not known: point it out |
+| `episodes` | The ones that hold it, whole, as `cortex episodes show` gives them |
+| `cases`, `told` | How many of those are cases with a proof, those that share one as one, and how many accounts without a proof |
+| `ended_otherwise`, `inconclusive`, `ended_alike` | The other episodes of the same intent and project: with the opposite result, with none that decides (`partial`, `unknown`), and with the same one |
+
+Its answers are `approve`, `reject` and `later`, without `record_id`. The hash covers all of the card, so an episode recorded or forgotten since is `HASH_MISMATCH`.
+
+- `approve` goes through the entry of any accepted proposal, with its checks, and gives an ordinary note with the door of the yes. `reject` changes no note.
+- The codes it adds: `ALREADY_SAVED` and `SIMILAR_NOTE` (a note says the same, or almost) and `NOTE_SET_ASIDE` (one set aside does; recover it), with the notes in `changed`. The card goes on waiting. `CHANGED` here means that nothing holds the lesson any more, or that it held a withdrawn or forgotten text: it says neither which nor why, and it has no `changed`.
+- Undoing sets the note aside; `cortex recover` brings it back. If it was corrected since, or undone and then recovered by hand, `CHANGED_SINCE`; if withdrawn, `WITHDRAWN`. `returns` is empty. With `undone` and `would_undo` come `also_affected`, the notes that derive from it, and `also_claims`, the conclusions that rest on any of them: they stop being used with it, and come back with it.
+- While lessons wait, every order of the tray that reads them looks for withdrawn texts in them and in their episodes, at the [cost of reading episodes](episodes-v0.md#cost): with many long ones, some seconds, and tens on a busy machine.
 
 ## The command
 

@@ -73,6 +73,8 @@ const bothLabels = ({kind = null, project = null}: LabelFilter): Labels => ({kin
 // SC-014 rule 4: the express answer, the identifiers of the withdrawn records that held the same text. It
 // is not part of the payload: a replay is the same write with or without it.
 export const MAX_DESPITE = 1024;
+// The ceiling of `repeatsWithdrawn` for an old reason: room for 1024 bytes of prose (some 300 cuts on each side).
+const MAX_REASON_CUTS = 100_000;
 export function despiteFrom(value: unknown): string[] {
   if (value === undefined) return [];
   if (!Array.isArray(value) || value.length < 1 || value.length > MAX_DESPITE) throw new CortexError('INVALID_INPUT');
@@ -430,6 +432,29 @@ export class Store {
       }
       return matches(text).length > 0;
     };
+  }
+
+  // SC-026: of what another file keeps in this namespace, what may no longer be shown: the notes among `ids` that were
+  // withdrawn, or derived from one that was, and the texts that hold a withdrawn text whole. A corrected note that was
+  // not withdrawn is neither. Reads only; without the key that made the marks it fails, as a write would.
+  // `quiet` is for a namespace other than the one of the command: its ids are not said in a warning.
+  withdrawnAmong(namespace: string, ids: string[], texts: string[],
+      {quiet = false} = {}): {notes: Set<string>; texts: Set<string>} {
+    this.ledger.marks = undefined;
+    const {warnedByLedger} = this.ledger;
+    if (quiet) this.ledger.warnedByLedger = true;
+    let hidden: Set<string>;
+    try {
+      hidden = this.hiddenByLedger(namespace);
+    } finally {
+      if (quiet) this.ledger.warnedByLedger = warnedByLedger;
+    }
+    const gone = new Set([...this.hidden(namespace).gone(), ...hidden]);
+    const version = this.db.prepare('SELECT version FROM records WHERE namespace=? AND id=?');
+    const withdrawn = (id: string) => gone.has(id) ||
+      (version.get(namespace, id)?.version === 2 && !this.isReplaced(namespace, id));
+    return {notes: new Set(ids.filter(withdrawn)),
+      texts: new Set([...new Set(texts)].filter(text => ledgers.repeatsWithdrawn(this.ledger, namespace, text)))};
   }
 
   // For a command that reads no record itself: says that the database is older than its ledger (rule 8).
@@ -1039,7 +1064,7 @@ export class Store {
     this.hiddenByLedger(namespace);
     const asked = (reply: AsideReply) => {
       const held = action === 'recover' && !reply.already && !this.options.skipWithdrawalCheck ?
-        this.withdrawnAmong(namespace, [...(reply.held_by ? [] : [id]), ...reply.also_affected]) : [];
+        this.withdrawnInside(namespace, [...(reply.held_by ? [] : [id]), ...reply.also_affected]) : [];
       const found = [...new Set(held.flatMap(([, gone]) => gone))];
       return {held, found, reply: found.length === 0 ? reply : {...reply, withdrawn_before: this.withdrawnWhen(namespace, found)}};
     };
@@ -1105,7 +1130,7 @@ export class Store {
 
   // The withdrawn texts that each of these notes holds and that nobody has said yes to for it: a note that replaced
   // others is asked for those inside it too (SC-008 annex A6).
-  private withdrawnAmong(namespace: string, names: string[]): Array<[string, string[]]> {
+  private withdrawnInside(namespace: string, names: string[]): Array<[string, string[]]> {
     const hidden = this.hiddenByLedger(namespace);
     return names.flatMap((name): Array<[string, string[]]> => {
       const text = hidden.has(name) ? undefined : this.textHere(namespace, name);
@@ -1325,7 +1350,7 @@ export class Store {
     if ([...now.values()].some(standing => standing === 'withdrawn' || standing === 'not_found')) return no('WITHDRAWN');
     // One that the person has recovered is where undoing would leave it.
     const returns = left.filter(id => kept !== null || now.get(id) !== 'current');
-    if (this.withdrawnAmong(namespace, returns).length > 0) return no('TEXT_WITHDRAWN');
+    if (this.withdrawnInside(namespace, returns).length > 0) return no('TEXT_WITHDRAWN');
     const own = new Map(claims.setAside(this.db, namespace).filter(row => row.id === row.root).map(row => [row.id, row.at]));
     const there = kept === null ? returns.every(id => now.get(id) === 'set_aside' && own.get(id) === at) :
       now.get(kept) === 'current' && left.every(id => history.replacedInto(this.db, namespace, id) === kept);
@@ -1778,7 +1803,8 @@ export class Store {
   }
 
   // SC-008 annex A5, once per database: the free reasons that corrections kept before it. One that repeats a withdrawn
-  // text is erased, by the marks of the ledger; without a key to compare with, the next open tries again.
+  // text is erased, by the marks of the ledger; without a key to compare with, the next open tries again. One with too
+  // many places to cut would take minutes: it is erased without comparing.
   // Comparing a long reason takes long, so it is done before the write lock is taken: the others can write meanwhile, and
   // a withdrawal made meanwhile looks at the reasons itself (`forgetInReasons`).
   private forgetOldReasons() {
@@ -1789,7 +1815,7 @@ export class Store {
     const compared = new Map<string, boolean>();
     const repeats = ({namespace, reason}: {namespace: string; reason: string}) => {
       const key = JSON.stringify([namespace, reason]);
-      const known = compared.get(key) ?? ledgers.repeatsWithdrawn(this.ledger, namespace, reason);
+      const known = compared.get(key) ?? ledgers.repeatsWithdrawn(this.ledger, namespace, reason, MAX_REASON_CUTS);
       compared.set(key, known);
       return known;
     };
