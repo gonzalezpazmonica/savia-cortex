@@ -70,13 +70,13 @@ The proof is the note `reopen` names. It has to be in force, and `reopen` is `CO
 - it was saved before the refutations of that hypothesis, or it only corrects a note that was;
 - it has the origin of one already weighed for that hypothesis: what was linked about it or supports its claim from before the refutation, what refuted it, and what reopened it before;
 - it, or a copy of it, is linked as an `unclear` result about that hypothesis;
-- it, or a copy of it, is linked with a `test` that has another result: in a note still served, linked before the reopening or saved before this note. Also a test first run after the refutation is not run again until it comes out well.
+- it, or a copy of it, is linked with a `test` that has an earlier result: in a note still served and saved before this one, whenever it is linked. So a test first run after the refutation is not run again until it comes out well, and the first result of a new test reopens whatever later ones are linked.
 
 That is decided in one place, which `link` asks too. A link is `CONFLICT` when with it a reopening would rest on something weighed before, whichever note the link names: the note that reopened linked as an `unclear` result or with a test already run; an earlier run of its test declared afterwards; a note from before the refutation, or a refutation from before the reopening, with its origin.
 
-So an earlier result of the same test is one that was saved first, whenever it is declared. A result of that test saved after the proof and linked after the reopening is a later run: it is accepted and the reopening stays. A refutation linked after a reopening is accepted: closing does not have to be new, so a copy of the note that refuted refutes again. Give a note that brings something new its own `source_ref`.
+A result of that test saved after the proof is a later run: it is accepted, linked before or after the reopening, and the reopening stays. A refutation linked after a reopening is accepted: closing does not have to be new, so a copy of the note that refuted refutes again. The exception is a `refutation` that names a `test` and whose note is an earlier run of it, saved before the proof: that declares an earlier run, and is `CONFLICT`; without `test` it is accepted. Give a note that brings something new its own `source_ref`.
 
-For a test run, the proof itself is not an earlier run, nor is a copy of it saved after the refutation, unless that copy is linked as `against`. A withdrawn result does not count.
+For a test run, the proof itself is not an earlier run, nor is a copy of it saved after the refutation, unless that copy, saved before the proof, is linked as `against`. A withdrawn result does not count.
 
 This is about what the commands accept. A correction or a withdrawal afterwards is not refused and does not take a reopening back, also when a corrected note then has the words of the proof. A link that would add to that is `CONFLICT`.
 

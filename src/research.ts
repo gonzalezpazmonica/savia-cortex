@@ -387,13 +387,13 @@ function weighed(view: View, file: File, {claim_id, record_id, position}: Omit<R
   for (const said of own) {
     if (said.about === claim_id && said.says === 'unclear') found.set(`unclear ${said.position}`, 'an unclear result adds nothing');
   }
-  // An earlier run of one of its tests: a result of it in a note still served, linked before the reopening or saved before
-  // this note. The note itself is not one, nor a copy of it saved after the refutation that does not say the contrary.
+  // An earlier run of one of its tests: a result of it in a note still served and saved before this note, whenever it is
+  // linked. The note itself is not one, nor a copy of it saved after the refutation that does not say the contrary.
   // Each is told with the link that declares the test, so that declaring it again is something new.
   const runs = file.links.filter(link => {
     const note = link.test_id === null ? undefined : file.note(link.ref_id);
     if (!note || note.record_id === proof.record_id || (copy(note.record_id) && note.first > mark && link.says !== 'against')) return false;
-    return link.position < position || note.first < proof.first;
+    return note.first < proof.first;
   }).map(link => ({position: link.position, keys: marks(file, 'copy', link.test_id!)}));
   for (const said of own.filter(link => link.test_id !== null)) {
     const tests = testsOf(file, [said]);
