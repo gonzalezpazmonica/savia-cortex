@@ -110,6 +110,8 @@ Rules 1 to 12 are implemented in `src/store.ts` (2026-12-22). No cycle contract 
 
 A v2 bundle is `{schema_version: 2, namespace, records, record_hashes, withdrawals: [{record_id, version}], withdrawal_hashes, watermark, sha256}`; `sha256` covers every field before it, in that order. The reply of `revoke`, `withdraw` and `export` carries `watermark`. The stored idempotency receipt does not, so a replayed request reports the watermark in force.
 
+[SC-006 annex A4](SC-006-A4-record-fields.md) would amend this: `export` writes `schema_version` 3, the v2 layout with four more fields in each record. Versions 1 and 2 are still restored, under the rules above.
+
 ## Open points for the operator
 
 - Whether the manifest should list the reason record identifier. The proposal omits it, so the manifest stays free of anything but source ids and revisions.

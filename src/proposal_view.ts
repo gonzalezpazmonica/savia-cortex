@@ -309,7 +309,10 @@ export function describe(view: ProposalView, target: (id: unknown) => Target | u
       const changes = correct && record !== undefined;
       const lines = [...label('Tipo', shown.kind?.shown, shown.previous_kind?.shown, changes && labels.kind !== before.kind),
         ...label('Proyecto', shown.project?.shown, shown.previous_project?.shown, changes && labels.project !== before.project)];
-      return lines.length === 0 ? [] : ['', 'Con qué tipo y proyecto (también entran en la huella):', ...lines];
+      // A withdrawal, and a correction that keeps one of them, do not name it: the hash binds the note, not the value.
+      const hashed = (shown.kind === null && !(changes && labels.kind !== before.kind) || payload.kind !== undefined) &&
+        (shown.project === null && !(changes && labels.project !== before.project) || payload.project !== undefined);
+      return lines.length === 0 ? [] : ['', `Con qué tipo y proyecto${hashed ? ' (también entran en la huella)' : ''}:`, ...lines];
     };
     const out = [
       `Propuesta ${view.proposal_id}`,
@@ -409,10 +412,14 @@ export function describeList(views: Listed[], command: (verb: 'show' | 'reject',
     const payload = view.payload as Payload | null;
     const content = payload === null ? '(texto ya borrado)' : visible(payload.text ?? payload.reason ?? '', true).shown;
     const start = [...content];
+    // Two proposals of one text differ in these. Only what the proposal names: the list does not read the notes.
+    const labels = ([['Tipo', payload?.kind], ['Proyecto', payload?.project]] as const).filter(([, value]) => value !== undefined)
+      .map(([name, value]) => block(`${name}: ${value === null ? `(sin ${name.toLowerCase()})` : visible(value!, true).shown}`, screen));
     return [
       `${view.proposal_id}: ${SHORT_KINDS[view.operation]}, ` +
         `${STATES[view.state]}` + (view.state === 'PENDING' ? `, caduca el ${when(view.expires_at)}` : ''),
       block(`${view.operation === 'revoke' && payload ? 'Motivo: ' : view.operation === 'correct' && payload ? 'Texto nuevo: ' : ''}${start.slice(0, 80).join('')}${start.length > 80 ? '…' : ''}`, screen),
+      ...labels,
       `  Para verla entera: ${command('show', view.proposal_id)}`,
     ].join('\n');
   }).join('\n\n') + '\n';

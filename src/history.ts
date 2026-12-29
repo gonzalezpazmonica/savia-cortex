@@ -11,9 +11,9 @@ export const SCHEMA = `
   CREATE INDEX IF NOT EXISTS supersessions_by_new ON supersessions(namespace, new_id);
 `;
 
-// SC-006 annex A4. A text becomes history only while its note is in force, once the note that replaces it is written
-// down, and that takes it out of `records` in the same step. So a withdrawn note has no history and can get none, and
-// a replaced one always has its replacement.
+// SC-006 annex A4. Writing down that a note was replaced is what replaces it: if it is in force, its text goes to the
+// history and it leaves `records` in the same statement. A withdrawn note is linked without history, and can get none.
+// So a note linked as replaced is never in force, and a text in the history always has its replacement.
 const refuse = "BEGIN SELECT RAISE(ABORT, 'impossible state of a replaced note'); END;";
 export const GUARDS = [
   `CREATE TRIGGER IF NOT EXISTS guard_replaced_insert BEFORE INSERT ON superseded_texts
@@ -26,8 +26,14 @@ export const GUARDS = [
   `CREATE TRIGGER IF NOT EXISTS guard_replacement_insert BEFORE INSERT ON supersessions
    WHEN NEW.old_id=NEW.new_id
      OR NOT EXISTS (SELECT 1 FROM records WHERE namespace=NEW.namespace AND id=NEW.old_id)
-     OR NOT EXISTS (SELECT 1 FROM records WHERE namespace=NEW.namespace AND id=NEW.new_id) ${refuse}`,
+     OR NOT EXISTS (SELECT 1 FROM records WHERE namespace=NEW.namespace AND id=NEW.new_id)
+     OR EXISTS (SELECT 1 FROM supersessions WHERE namespace=NEW.namespace AND old_id=NEW.old_id)
+     OR EXISTS (SELECT 1 FROM supersessions WHERE rowid=NEW.rowid) ${refuse}`,
+  `CREATE TRIGGER IF NOT EXISTS guard_replacement_takes AFTER INSERT ON supersessions BEGIN
+     INSERT INTO superseded_texts(namespace,id,text)
+       SELECT namespace, id, text FROM records WHERE namespace=NEW.namespace AND id=NEW.old_id AND version=1; END;`,
   `CREATE TRIGGER IF NOT EXISTS guard_replacement_update BEFORE UPDATE OF namespace, old_id, new_id ON supersessions ${refuse}`,
+  `CREATE TRIGGER IF NOT EXISTS guard_replacement_moved BEFORE UPDATE ON supersessions WHEN NEW.rowid<>OLD.rowid ${refuse}`,
   `CREATE TRIGGER IF NOT EXISTS guard_replacement_delete BEFORE DELETE ON supersessions ${refuse}`,
 ];
 
@@ -42,9 +48,11 @@ export type Version = {
 const exists = (db: DatabaseSync, name: string) =>
   db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?").get(name) !== undefined;
 
-// The note leaves `records` with this (`guard_replaced_leaves`): what replaced it is written down before.
+// Linking already kept it (`guard_replacement_takes`): this states it where the note is replaced, and writes only
+// what is not there.
 export function keep(db: DatabaseSync, namespace: string, id: string, text: string) {
-  db.prepare('INSERT INTO superseded_texts VALUES(?,?,?)').run(namespace, id, text);
+  db.prepare(`INSERT INTO superseded_texts SELECT ?,?,?
+    WHERE NOT EXISTS (SELECT 1 FROM superseded_texts WHERE namespace=? AND id=?)`).run(namespace, id, text, namespace, id);
 }
 
 export function erase(db: DatabaseSync, namespace: string, id: string) {

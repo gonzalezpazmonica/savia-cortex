@@ -92,15 +92,20 @@ const VALID_STATE = `((NEW.version=1 AND NEW.text IS NOT NULL AND NEW.withdrawn_
 
 // SC-006 annex A4: the states a note cannot be in, refused by the database whoever writes. They are triggers and not
 // constraints of the table so that a database made before keeps every row where it is, also one that was already wrong.
+// OR REPLACE takes out the row it collides with without firing the delete guard: by its key or by its place (rowid,
+// which an insert that does not give one sees as -1, a place no row of Cortex has). So no write lands on a place
+// that is taken, and no row is moved.
 export const GUARDS = [
   `
       CREATE TRIGGER IF NOT EXISTS guard_records_insert BEFORE INSERT ON records
       WHEN NOT ${VALID_STATE} OR EXISTS (SELECT 1 FROM records WHERE namespace=NEW.namespace AND id=NEW.id AND version<>1)
+        OR EXISTS (SELECT 1 FROM records WHERE rowid=NEW.rowid)
       BEGIN SELECT RAISE(ABORT, 'impossible state of a note'); END;
   `,
   `
       CREATE TRIGGER IF NOT EXISTS guard_records_update BEFORE UPDATE ON records
       WHEN NOT ${VALID_STATE} OR (OLD.version<>1 AND NEW.version=1) OR NEW.namespace<>OLD.namespace OR NEW.id<>OLD.id
+        OR NEW.rowid<>OLD.rowid
       BEGIN SELECT RAISE(ABORT, 'impossible state of a note'); END;
   `,
   // A withdrawal is remembered by its row, and a history by the note that replaced it.

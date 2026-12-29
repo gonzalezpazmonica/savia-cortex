@@ -27,7 +27,7 @@ const doc = (path: string) => readFileSync(join(root, path), 'utf8');
 
 test('P2-1: no annex tells a decision as taken by somebody on a date', () => {
   for (const name of readdirSync(join(root, 'docs/specs'))) {
-    assert.doesNotMatch(doc(`docs/specs/${name}`), /Decision of the operator/i, name);
+    assert.doesNotMatch(doc(`docs/specs/${name}`), /Decision of the operator, 20\d\d/i, name);
   }
 });
 

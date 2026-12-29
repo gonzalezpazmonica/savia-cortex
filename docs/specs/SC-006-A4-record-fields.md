@@ -1,6 +1,6 @@
 # SC-006 annex A4 — Kind, project and door as fields of a note
 
-**Status:** PROPOSED. It would amend [SC-006](SC-006-deterministic-first-slice.md), and with it the inputs of [SC-008](SC-008-mcp-proposals.md) and [SC-010](SC-010-batch-load.md) and [its annex A2](SC-010-A2-batch-read.md), as written below. The code is on the same branch; merging it is the decision. It marks no acceptance criterion as met.
+**Status:** PROPOSED. It would amend [SC-006](SC-006-deterministic-first-slice.md), and with it the inputs of [SC-008](SC-008-mcp-proposals.md) and [SC-010](SC-010-batch-load.md) and [its annex A2](SC-010-A2-batch-read.md), and the bundle version of [SC-007 annex A5](SC-007-A5-withdrawal-manifest-restore.md), as written below. The code is on the same branch; merging it is the decision. It marks no acceptance criterion as met.
 
 ## Why
 
@@ -24,6 +24,7 @@ Consumers wrote the kind and the project of a note as labels inside its text. Th
 - Earlier notes say `unknown` and no identity. Nothing guesses them.
 - After a withdrawal the kind, the project, the door and the identity stay with the row, as `source_ref` does. Do not put in them what may have to be erased.
 - The same text under another kind or project is not a duplicate in silence: accepting it asks for `--keep-both`.
+- With both kept, a withdrawal takes one note away: the same phrase in other projects stay in force, and the mark stops only saving it again. To forget a phrase everywhere, withdraw each note that holds it.
 - An older Cortex that looks at the number refuses this database (`DATABASE_NEWER`). Copies handed out before [A3](SC-006-A3-open-faults.md) do not look. No older Cortex restores a version 3 bundle.
 - A replaced note is in the bundle as a withdrawn one is: a row without text. The bundle still does not carry the history.
 - The statistics of `find` and its work limit are still those of the whole namespace, so a filter does not make it cheaper.

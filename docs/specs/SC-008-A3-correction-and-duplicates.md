@@ -6,7 +6,7 @@
 
 Correcting a note took two proposals, a withdrawal and a new observation, decided one by one: after the first, the old note or the new one is missing. Accepting the same text twice created two notes. A first version of this annex made the correction a withdrawal, listed in the ledger before the commit: a process that died in between left a reader without either note.
 
-**Decision of the operator, 2026-12-27:** on a correction the old text is kept as history. It does not come out when searching or when starting, it can be consulted, and only a withdrawal erases it.
+**What is kept:** on a correction the old text is kept as history. It does not come out when searching or when starting, it can be consulted, and only a withdrawal erases it. A correction changes what a note says, it does not ask to forget what it said, and an erasure cannot be undone.
 
 **The rule that changes:** a correction is no longer a withdrawal. The old text is not erased, gets no mark ([SC-014](SC-014-withdrawn-content-seen-again.md)) and can be saved again.
 
