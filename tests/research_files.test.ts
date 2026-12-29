@@ -855,7 +855,7 @@ const FORMS = ['same identifier', 'exact copy', 'copy under another source', 'co
   'copy of a withdrawn version'] as const;
 const OLD = 'la medida que ya se pesó';
 const OLD_SOURCE = 'fixture:cuaderno';
-type Role = 'test' | 'result' | 'refutation' | 'reopening';
+type Role = 'test' | 'test run after the refutation' | 'result' | 'refutation' | 'reopening';
 type Moment = 'reopen' | 'later' | 'count';
 
 // One cell: a note is weighed as `role`, comes back as `form`, and is asked about at `moment`. What the product answers.
@@ -883,6 +883,13 @@ async function cell(t: TestContext, role: Role, form: typeof FORMS[number], mome
     await say('refutation', outcome, {test: plan});
   };
   if (role === 'test') { await make(); plan = first; await ran(); }
+  if (role === 'test run after the refutation') {
+    await refutation();
+    await make();
+    plan = first;
+    await link(store, research_id, 'test', {record_id: plan});
+    await say('result', note(store, 'salió mal', {source_ref: 'fixture:lab'}), {says: 'against', test: plan});
+  }
   if (role === 'result') { await make(); await say('result', first, {says: 'for'}); await refutation(); }
   if (role === 'refutation') { await make(); await say('refutation', first); }
   if (role === 'reopening') {
@@ -899,7 +906,7 @@ async function cell(t: TestContext, role: Role, form: typeof FORMS[number], mome
     store.execute(scope, 'revoke', {...revocation(`x${serial++}`, original), expected_version: 2});
   }
   const state = async () => of(await show(store, research_id), h);
-  if (role === 'test') {
+  if (role === 'test' || role === 'test run after the refutation') {
     if (form !== 'same identifier') await link(store, research_id, 'test', {record_id: back});
     if (moment === 'count') return (await show(store, research_id)).missing.tests_without_result.length;
     const report = another();
@@ -942,6 +949,11 @@ const TABLE: Record<Role, Record<Moment, unknown[]>> = {
     later: [NO, NO, NO, NO, YES],
     count: [0, 0, 0, 0, 1],
   },
+  'test run after the refutation': {
+    reopen: [NO, NO, NO, NO, YES],
+    later: [NO, NO, NO, NO, YES],
+    count: [0, 0, 0, 0, 1],
+  },
   result: {
     reopen: [NO, NO, NO, NO, YES],
     later: [`${NO} reopened`, `${YES} reopened`, `${YES} reopened`, `${YES} reopened`, `${YES} reopened`],
@@ -970,4 +982,46 @@ test('C3 C4: what is the same, by role, form and moment', async t => {
     }
   }
   assert.deepEqual(found, expected);
+});
+
+// ── Review 4 ───────────────────────────────────────────────────────────────
+
+const MOISTURE = 'medir la humedad de la harina';
+
+test('C3: a test first run after the refutation is not run again until it comes out well, in either order', async t => {
+  for (const says of ['against', 'for', 'unclear']) {
+    for (const savedAgain of [false, true]) {
+      for (const order of ['link, then reopen', 'reopen, then link']) {
+        const name = `${says} first, ${savedAgain ? 'the test saved again' : 'the same identifier'}: ${order}`;
+        const store = workspace(t).open();
+        const b = await bakery(store);
+        const tried = async (record_id: string) => link(store, b.research_id, 'test', {record_id, about: b.mill});
+        let again = note(store, MOISTURE);
+        await tried(again);
+        await link(store, b.research_id, 'result', {record_id: note(store, 'la primera medida'), about: b.mill, says, test: again});
+        if (savedAgain) await tried(again = note(store, MOISTURE, {source_ref: 'fixture:otra-vez'}));
+        const second = note(store, 'la segunda medida dio la razón', {source_ref: 'fixture:segunda'});
+        const result = () => link(store, b.research_id, 'result', {record_id: second, about: b.mill, says: 'for', test: again});
+        const reopening = () => reopen(store, b.research_id, b.mill, second);
+        const [before, refusedOne] = order === 'link, then reopen' ? [result, reopening] : [reopening, result];
+        await before();
+        await assert.rejects(refusedOne(), refused('CONFLICT'), name);
+      }
+    }
+  }
+});
+
+test('C3 C6: a withdrawn result is not an earlier run of its test, in either order', async t => {
+  for (const order of ['link, then reopen', 'reopen, then link']) {
+    const store = workspace(t).open();
+    const b = await bakery(store);
+    revoke(store, b.outcome);
+    const report = note(store, 'repetida la hornada, ahora subió');
+    const result = () => link(store, b.research_id, 'result', {record_id: report, about: b.mill, says: 'for', test: b.plan});
+    const reopening = () => reopen(store, b.research_id, b.mill, report);
+    const [one, two] = order === 'link, then reopen' ? [result, reopening] : [reopening, result];
+    await one();
+    await assert.doesNotReject(two(), order);
+    assert.equal(of(await show(store, b.research_id), b.mill).status, 'reopened', order);
+  }
 });
