@@ -175,6 +175,35 @@ test('C1: whatever the text, nothing is lost, and the sentences put on lines spl
   assert.ok(safeOnes > 100, String(safeOnes));
 });
 
+test('C1: a full stop after what may be a shortened word, known or not, is doubtful, and so is a cut quotation', () => {
+  const doubtful = [
+    // Known ones, those with the shape of a word too.
+    ...['Ayto', 'Cía', 'Gral', 'Excmo', 'Sta', 'Exp', 'Ref', 'Pza', 'Edif', 'Arq', 'Depto', 'Hnos', 'Tte', 'Fdo', 'Vto', 'Univ', 'Admón', 'Dir', 'Col', 'Fra', 'Ilmo']
+      .flatMap(word => [`Lo paga la ${word}. Tudela no pone nada.`, `Lo paga la ${word.toLowerCase()}. 33 cerrado.`, `Lo paga la ${word}.\nTudela no pone nada.`]),
+    // One that no list has: by the letters it ends or starts with, by being alone, or by its capital.
+    'Lo lleva el subneg. Ruiz desde ayer.', 'Lo lleva el Zbo. Ruiz desde ayer.', 'Zelo. 33 cerrado.', 'Ya está. Zelo. 33 cerrado.', 'Lo lleva el Zel. Ruiz desde ayer.',
+    'Lo paga la Ci\u0301a. Tudela no pone nada.',
+    "Dijo 'no. Nunca' y fue.", 'Dijo ‘no. Nunca’ y fue.', 'Dijo ‹no. Nunca› y fue.', 'Usa `a. B` siempre.',
+  ];
+  for (const text of doubtful) {
+    const {pieces, safe} = split(text);
+    assert.deepEqual([pieces.join(''), safe], [text, false], JSON.stringify([text, pieces]));
+  }
+  // What ends in a word like any other goes on being cut, with an apostrophe or a whole quotation inside too.
+  for (const text of ['Hola. Ana paga.', 'La grúa la trae Tudela. Pesa 20 kilos.', "Llama a O'Donnell mañana. Pesa 20 kilos.", "Pone 'cerrado' en la puerta. Pesa 20 kilos.",
+    'Lo tiene Ana.\nPesa 20 kilos.', 'Lo paga la Cía.\n\nTudela no pone nada.', 'Pesa 20 kilos. Lo paga la Cía.']) {
+    assert.deepEqual([split(text).pieces.length, split(text).safe], [2, true], text);
+  }
+});
+
+test('C1: notes cut at a shortened word reach neither the model nor the tray', async t => {
+  const f = fixture(t);
+  const ids = [f.add('El recibo lo paga el Ayto. Tudela no pone nada.'), f.add('Exp. 33 cerrado. La grúa viene el martes.')];
+  f.same(ids);
+  server.become('join:{"sentences":[1,3,4]}');
+  assert.deepEqual([prepareUnions(f.where, scope).status, f.propose(ids, [[0, 1], [1, 1], [1, 2]]).added.length, f.cards().length, server.seen.length], ['ALL_COMPARED', 0, 0, 0]);
+});
+
 // ── C2: only numbers ───────────────────────────────────────────────────────
 
 test('C2: whatever the model says that is not a number of a sentence, nothing reaches the tray', async t => {
@@ -360,6 +389,56 @@ test('C5: a copy without the sentences of a union, or with others, brings it bac
       store.setAside(scope, 'recover', {record_id: union, expected_version: 1}, true);
       assert.equal((store.execute(scope, 'search', {query: 'armario', limit: 5}) as Json).hits.length, 1, name);
     });
+  }
+});
+
+test('C5: a union inside another whose sentences do not fit is said on restore, and comes back set aside, also from a copy of the copy', t => {
+  const f = fixture(t);
+  ledgerless(f);
+  const third = f.add('El taller de Tudela tiene horario de mañana. Aparcar es fácil.');
+  const ids = [f.add(A), f.add(B)];
+  const inner = f.joined(ids, [[1, 1], [0, 2]]).union;
+  const outer = f.joined([inner, third], [[0, 1], [0, 2], [1, 2]]).union;
+  const bundle = f.exported(true);
+  const said = (warnings: Json[]) => warnings.filter(w => w.warning === 'UNION_NOT_CHECKED').map(w => w.record_ids);
+  const found = (store: Store) => (store.execute(scope, 'search', {query: 'armario', limit: 5}) as Json).hits.map((hit: Json) => hit.record_id);
+  const states = (store: Store, of: string[]) => of.map(id => (store.note(scope, id) as Json).status);
+  const withdraw = (store: Store) => store.execute(scope, 'revoke', {record_id: third, expected_version: 2, reason: 'made up', idempotency_key: 'third'});
+  // As it was made, it comes back in use.
+  const good = f.restore(bundle, 'good');
+  assert.deepEqual(said(good.warnings), []);
+  f.inside(good.path, store => {
+    withdraw(store);
+    assert.deepEqual([states(store, [inner, outer]), found(store)], [['current', 'withdrawn'], [inner]]);
+  });
+  const change = (sentences: Json[] | undefined) => reseal({...bundle, unions: bundle.unions.flatMap((entry: Json) =>
+    entry.record_id !== inner ? [entry] : sentences === undefined ? [] : [{...entry, sentences}])});
+  const [entry] = bundle.unions.filter((union: Json) => union.record_id === inner);
+  for (const [name, copy] of [['inner-none', change([])], ['inner-unnamed', change(undefined)], ['inner-other', change([entry.sentences[0], {...entry.sentences[1], sentence: 1}])]] as const) {
+    const first = f.restore(copy, name);
+    assert.deepEqual(said(first.warnings), [[inner]], name);
+    const again = f.inside(first.path, store => {
+      assert.deepEqual([states(store, [inner, outer]), found(store)], [['replaced', 'current'], [outer]], name);
+      const out = store.execute(scope, 'export', {history: true}) as Json;
+      assert.equal(store.backupStatus(scope).bytes, Buffer.byteLength(JSON.stringify(store.execute(scope, 'export', {}))), name);
+      return out;
+    });
+    const second = f.restore(again, `${name}-again`);
+    assert.deepEqual(said(second.warnings), [[inner]], `${name} again`);
+    for (const {path} of [first, second]) {
+      f.inside(path, store => {
+        // Said before the yes, and again when it happens.
+        assert.deepEqual(store.undoing(scope.namespace, third).set_aside, [inner], name);
+        withdraw(store);
+        assert.deepEqual([states(store, [inner, outer]), found(store)], [['set_aside', 'withdrawn'], []], name);
+        assert.deepEqual(said(store.warnings.map(warning => ({...warning}))), [[inner]], name);
+        const undone = store.warnings.find(warning => warning.warning === 'UNION_UNDONE')!;
+        assert.doesNotMatch(undone.detail!, /in force again|derive from/, name);
+        // The person has read it: it is in use, and nothing of it is asked again.
+        store.setAside(scope, 'recover', {record_id: inner, expected_version: 1}, true);
+        assert.deepEqual(found(store), [inner], name);
+      });
+    }
   }
 });
 
