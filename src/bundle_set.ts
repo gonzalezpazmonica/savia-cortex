@@ -7,6 +7,8 @@ import { closeSync, constants, fstatSync, fsyncSync, lstatSync, mkdirSync, openS
 import { basename, dirname, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { type Answers, completeLedger, type Hidden, leaving, MAX_BUNDLE_BYTES, MAX_BUNDLE_RECORDS, readLeft, readText, restoredCheck, validateNote } from './bundle.ts';
+import { condition, MATCHES, MAX_CONDITIONS } from './agenda.ts';
+import { SEEN } from './attention.ts';
 import * as claims from './claims.ts';
 import { GROUP } from './dependencies.ts';
 import { CortexError } from './errors.ts';
@@ -16,7 +18,7 @@ import { currentWatermark, type Ledger, ledgerPaths, type Named, WATERMARK } fro
 import { readKeyring } from './marks.ts';
 import { redact } from './reads.ts';
 import * as relevance from './relevance.ts';
-import { bounded, type Dict, integer, object, type RecordRow, type Scope, sha, SOURCE_STATES, timestamp } from './schema.ts';
+import { ABANDON_CODES, AGENDA_TYPES, bounded, type Dict, integer, object, type RecordRow, type Scope, sha, SOURCE_STATES, timestamp } from './schema.ts';
 import { IMPORT_REASONS, withdrawnForm } from './sources.ts';
 
 const FORMAT = 5;
@@ -213,13 +215,38 @@ export const SECTIONS: Section[] = [
       const data = object(value);
       return {...revisionOf(data), seal: matches(data.seal, KEYED), told: toldOf(data.told)};
     }},
+  {name: 'agenda', table: 'agenda', columns: ['id', 'record_id', 'version', 'type', 'match_by', 'conditions', 'expires_at', 'recorded_at'],
+    items: source => rows(source, 'id AS agenda_id, record_id, version, type, match_by, conditions, expires_at, recorded_at', 'agenda', 'rowid'),
+    read(value) {
+      const data = object(value);
+      const conditions = listOf(JSON.parse(String(data.conditions)), condition);
+      if (conditions.length < 1 || conditions.length > MAX_CONDITIONS) throw new CortexError('INVALID_BUNDLE');
+      return {agenda_id: id(data.agenda_id), record_id: id(data.record_id), version: count(data.version, 1), type: oneOf(data.type, AGENDA_TYPES),
+        match_by: oneOf(data.match_by, MATCHES), conditions: JSON.stringify(conditions), expires_at: timestamp(data.expires_at),
+        recorded_at: timestamp(data.recorded_at)};
+    }},
+  {name: 'agenda_outcomes', table: 'agenda_outcomes', columns: ['agenda_id', 'position', 'how', 'proof_id', 'reason_code', 'recorded_at'],
+    items: source => rows(source, 'agenda_id, position, how, proof_id, reason_code, recorded_at', 'agenda_outcomes', 'rowid'),
+    read(value) {
+      const data = object(value);
+      const how = oneOf(data.how, ['resolved', 'abandoned', 'reopened']);
+      return {agenda_id: id(data.agenda_id), position: count(data.position, 1), how, proof_id: how === 'resolved' ? id(data.proof_id) : null,
+        reason_code: how === 'abandoned' ? oneOf(data.reason_code, ABANDON_CODES) : null, recorded_at: timestamp(data.recorded_at)};
+    }},
+  {name: 'agenda_deferrals', table: 'agenda_deferrals', columns: ['of', 'id', 'position', 'until', 'seen', 'recorded_at'],
+    items: source => rows(source, 'of, id, position, until, seen, recorded_at', 'agenda_deferrals', 'rowid'),
+    read(value) {
+      const data = object(value);
+      return {of: oneOf(data.of, ['intention', 'claim']), id: id(data.id), position: count(data.position, 1), until: timestamp(data.until),
+        seen: JSON.stringify(listOf(JSON.parse(String(data.seen)), mark => matches(mark, SEEN))), recorded_at: timestamp(data.recorded_at)};
+    }},
 ];
 
 // What the rows of the sections above speak of, by its identifier: each has to be in the copy. A withdrawn note is, without
-// its text. `where` is for a column that speaks of one thing or another.
-type Link = {table: string; column: string; to: Array<keyof typeof HELD>; where?: string};
+// its text. `where` is for a column that speaks of one thing or another, and `rows` for what is inside a column.
+type Link = {table: string; column: string; to: Array<keyof typeof HELD>; where?: string; rows?: string};
 const heldIn = (table: string) => (column: string) => `SELECT 1 FROM ${table} WHERE namespace=?1 AND id=t.${column}`;
-const HELD = {note: heldIn('records'), claim: heldIn('claims'), source: heldIn('sources'),
+const HELD = {note: heldIn('records'), claim: heldIn('claims'), source: heldIn('sources'), intention: heldIn('agenda'),
   revision: (column: string) => `SELECT 1 FROM source_revisions WHERE namespace=?1 AND source_id=t.${column} AND revision=t.revision`};
 const LINKS: Link[] = [
   {table: 'dependencies', column: 'dependent_id', to: ['note', 'claim']},
@@ -227,6 +254,14 @@ const LINKS: Link[] = [
   {table: 'source_notes', column: 'record_id', to: ['note']},
   {table: 'source_revisions', column: 'source_id', to: ['source']},
   ...['source_notes', 'source_reasons', 'source_seals'].map((table): Link => ({table, column: 'source_id', to: ['revision']})),
+  {table: 'agenda', column: 'id', to: ['note']},
+  {table: 'agenda', column: 'record_id', to: ['note']},
+  ...([['record_id', 'note'], ['claim_id', 'claim']] as const).map(([column, to]): Link => ({table: 'agenda', column, to: [to],
+    rows: `(SELECT namespace, json_extract(c.value, '$.${column}') AS ${column} FROM agenda, json_each(conditions) c)`})),
+  {table: 'agenda_outcomes', column: 'agenda_id', to: ['intention']},
+  {table: 'agenda_outcomes', column: 'proof_id', to: ['note']},
+  {table: 'agenda_deferrals', column: 'id', to: ['intention'], where: "of='intention'"},
+  {table: 'agenda_deferrals', column: 'id', to: ['claim'], where: "of='claim'"},
 ];
 
 // Each table of the sections once, by the section that carries its rows.
@@ -732,7 +767,7 @@ const disagree = () => new CortexError('INVALID_BUNDLE', 'SET_SECTIONS_DISAGREE:
 // written out: anything else may be a text.
 const MAX_NAMED = 20;
 function checkLinks(db: DatabaseSync, namespace: string) {
-  const lost = LINKS.flatMap(({table, column, to, where}) => db.prepare(`SELECT DISTINCT ${column} AS id FROM ${table} t WHERE namespace=?1
+  const lost = LINKS.flatMap(({table, column, to, where, rows}) => db.prepare(`SELECT DISTINCT ${column} AS id FROM ${rows ?? table} t WHERE namespace=?1
     AND ${column} IS NOT NULL ${where === undefined ? '' : `AND ${where}`}
     AND ${to.map(kind => `NOT EXISTS (${HELD[kind](column)})`).join(' AND ')}`)
     .all(namespace).map(row => `${table}: ${UUID.test(String(row.id)) ? row.id : 'an identifier that is not one of Cortex'}`));
@@ -902,6 +937,13 @@ export function restoreSet({db, ledger, namespace, named, insert, answers, onSte
   }, revisions);
   write('source_reasons', 'source_reasons', row => [namespace, row.source_id, row.revision, row.reason]);
   write('source_seals', 'source_seals', row => [namespace, row.source_id, row.revision, row.seal, row.told]);
+  write('agenda', 'agenda', row => {
+    // The project and the kind that a condition waits for are written by the person.
+    for (const item of JSON.parse(row.conditions)) for (const text of [item.project, item.kind]) look(row.agenda_id, text ?? null);
+    return [namespace, row.agenda_id, row.record_id, row.version, row.type, row.match_by, row.conditions, row.expires_at, row.recorded_at];
+  });
+  write('agenda_outcomes', 'agenda_outcomes', row => [namespace, row.agenda_id, row.position, row.how, row.proof_id, row.reason_code, row.recorded_at]);
+  write('agenda_deferrals', 'agenda_deferrals', row => [namespace, row.of, row.id, row.position, row.until, row.seen, row.recorded_at]);
   checkLinks(db, namespace);
   // Every source has a revision, from when it was written down.
   if (holds('SELECT 1 FROM sources s WHERE NOT EXISTS (SELECT 1 FROM source_revisions WHERE namespace=s.namespace AND source_id=s.id)')) throw disagree();

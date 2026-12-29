@@ -19,7 +19,7 @@ export type AgendaOperation = typeof AGENDA_OPERATIONS[number];
 export const MAX_CONDITIONS = 16;
 export const MAX_PAGE = 100;
 const CLAIM_STATES = ['current', 'stale', 'abstain'] as const;
-const MATCHES = ['all', 'any'] as const;
+export const MATCHES = ['all', 'any'] as const;
 
 export type Condition = {on: 'date'; at: string} | {on: 'note_changed'; record_id: string} |
   {on: 'note_added'; project: string; kind: string} | {on: 'claim_state'; claim_id: string; state: typeof CLAIM_STATES[number]};
@@ -49,7 +49,7 @@ function oneOf<T extends string>(value: unknown, list: readonly T[]): T {
   return found;
 }
 
-function condition(value: unknown): Condition {
+export function condition(value: unknown): Condition {
   switch (object(value).on) {
     case 'date': return {on: 'date', at: timestamp(closed(value, ['on', 'at']).at)};
     case 'note_changed': return {on: 'note_changed', record_id: bounded(closed(value, ['on', 'record_id']).record_id, 128)};

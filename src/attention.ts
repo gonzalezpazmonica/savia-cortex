@@ -30,6 +30,8 @@ type Petition = {of: Of; id: string; rank: number; order: string; seen: string[]
 const exists = (db: DatabaseSync, name: string) =>
   db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?").get(name) !== undefined;
 const mark = (...parts: unknown[]) => sha(parts).slice(0, 16);
+// What a deferral may hold in `seen`.
+export const SEEN = /^([0-9a-f]{16}|expired|expiring)$/;
 
 // Whether a note belongs to what was asked: its own project, or none.
 const inProject = (db: DatabaseSync, namespace: string, project: string | undefined) => {
@@ -204,12 +206,7 @@ export function seenNow(agenda: Agenda, context: ReadContext, served: Rule, of: 
   return [...new Set([...petition.seen, ...petition.also?.() ?? [], ...deferrals(context)(petition) ?? []])];
 }
 
-// The table is made by the first deferral, inside its transaction. A program that does not know it defers nothing.
 export function remember(db: DatabaseSync, namespace: string, of: Of, id: string, until: string, seen: string[], at: string) {
-  db.exec(`CREATE TABLE IF NOT EXISTS agenda_deferrals (
-    namespace TEXT NOT NULL, of TEXT NOT NULL CHECK (of IN ('intention','claim')), id TEXT NOT NULL, position INTEGER NOT NULL,
-    until TEXT NOT NULL, seen TEXT NOT NULL, recorded_at TEXT NOT NULL, PRIMARY KEY(namespace, of, id, position)
-  ) STRICT`);
   db.prepare(`INSERT INTO agenda_deferrals VALUES(?,?,?,
     (SELECT count(*)+1 FROM agenda_deferrals WHERE namespace=? AND of=? AND id=?),?,?,?)`)
     .run(namespace, of, id, namespace, of, id, until, JSON.stringify(seen), at);

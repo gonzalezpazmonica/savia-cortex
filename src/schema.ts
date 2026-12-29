@@ -153,6 +153,11 @@ export const TABLES = [
         CHECK ((how='resolved') = (proof_id IS NOT NULL) AND (how='abandoned') = (reason_code IS NOT NULL)),
         PRIMARY KEY(namespace, agenda_id, position)
       ) STRICT;
+      -- SC-027 annex A1: until when an intention or a claim was put off, and in \`seen\` marks of what was asking then.
+      CREATE TABLE IF NOT EXISTS agenda_deferrals (
+        namespace TEXT NOT NULL, of TEXT NOT NULL CHECK (of IN ('intention','claim')), id TEXT NOT NULL, position INTEGER NOT NULL,
+        until TEXT NOT NULL, seen TEXT NOT NULL, recorded_at TEXT NOT NULL, PRIMARY KEY(namespace, of, id, position)
+      ) STRICT;
   `,
 ];
 
