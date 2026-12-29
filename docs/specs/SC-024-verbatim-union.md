@@ -17,7 +17,8 @@ Of two notes that say nearly the same, the tray only let the person keep one, an
 
 ## What is lost, and limits
 
-- A note where the end of a sentence is doubtful is not joined. The cut is by rules for Spanish and errs on that side: «La trae Eva. Pesa 20 kilos.» is not joined either, because no rule tells a short name from a shortened word.
+- A note where the end of a sentence is doubtful is not joined. The cut is by rules for Spanish and errs on that side: «La trae Eva. Pesa 20 kilos.» is not joined either, because no rule tells a short name from a shortened word. A full stop is sure only after a word built like a whole Spanish one, and never before a number in the same line, so a foreign word or an odd name also leaves its note out.
+- A shortened word that is built like a whole one («albar.») and is not in the list of known ones can still pass for the end of a sentence when no number follows it. The card then shows the cut sentence in the union and the rest of it among those that would be lost: the person has to read both.
 - A union reads as a list of sentences, one on each line; nothing is rewritten to link them. A sentence such as «Eso es falso» may lose what it spoke of: the person has to read it.
 - If the other note says by itself the very sentence that is withdrawn, it comes back with it, as it would without a union (annex A6). It does not if it holds the whole withdrawn note.
 - A withdrawn text is recognised whole, also inside a longer one, but not reworded.

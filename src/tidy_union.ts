@@ -27,18 +27,35 @@ const STARTS = /^["'«“‘(\[]*[¿¡\p{Lu}\p{Lt}\p{N}]/u;
 // After these a name or a number follows, so their full stop ends nothing.
 const LEADS = new Set(['sr', 'sra', 'srta', 'sres', 'dr', 'dra', 'd', 'dña', 'dn', 'art', 'arts', 'pág', 'págs', 'pag', 'pags', 'núm', 'núms', 'num', 'av',
   'avda', 'ctra', 'tel', 'tfno', 'cap', 'vol', 'fig', 'ej', 'mr', 'mrs', 'ms', 'prof', 'ing', 'lic']);
-// After these it may end a sentence or not. The list is never whole: it has those that look like any other word, and `SHAPE` and
-// `stops` doubt of the ones that nobody wrote here.
+// After these it may end a sentence or not. Only those with the shape of a whole word have to be here: `WORD` doubts of the rest.
 const EITHER = new Set(['cía', 'cia', 'gral', 'excmo', 'excma', 'exmo', 'exma', 'ilmo', 'ilma', 'depto', 'admón', 'admon', 'admin', 'dir', 'col', 'cód', 'cod', 'mod',
   'res', 'urb', 'pol', 'del', 'fra', 'tít', 'tit', 'trad', 'adj', 'plta', 'pral', 'mín', 'nal', 'gen', 'cor', 'hno', 'hna', 'cdo',
   'etc', 'aprox', 'máx', 'max', 'min', 'seg', 'ud', 'uds', 'ca', 'ed', 'ee', 'uu', 'izq', 'dcha', 'esq', 'ene', 'feb', 'mar', 'abr', 'jun', 'jul',
-  'ago', 'sep', 'sept', 'oct', 'nov', 'dic', 'inc', 'st']);
-// Letters that make no whole word of Spanish: an ending or a beginning that none has, no vowel, or «y» before a consonant.
-const SHAPE = /^[^aeiouyáéíóúü]*$|[bcfghkmpqtvwxñ]$|[^aeiouyáéíóúü]{2}$|^(?!(?:[bcdfgpt]r|[bcfgp]l|ch|ll|ps))[^aeiouyáéíóúü]{2}|y[^aeiouyáéíóúü]/u;
+  'ago', 'sep', 'sept', 'oct', 'nov', 'dic', 'inc', 'st', 'apto', 'apta', 'aptos', 'aptas', 'edo', 'unid',
+  'urbaniz', 'parcel', 'escal', 'biblio', 'vicepres']);
+// How a whole word of Spanish is built, without its accents: syllables that begin and join as those of Spanish do, and an ending that
+// it has. This says what is sure and not what is doubtful, so that a shortened word that nobody foresaw («plza», «entlo», «izqda»)
+// is doubted of. A word that it does not know only leaves a note without joining.
+const ONSET = '(?:[bcdfgpt]r|[bcfgp]l|ch|ll|[b-df-hj-np-tv-zñ])';
+const CODA = '(?:[nbrdl]?s|[lr]|n(?![bp])|m(?=[bpn])|b(?![bpf])|c(?=[ctn])|d(?=[vmjqyh])|f(?=t)|g(?=[nmd])|p(?=[tcsn])|t(?=[lmnb])|x(?=[ptchqf])|z(?=[cgmnq]))';
+const WORD = new RegExp(`^(?:${ONSET}|ps)?[aeiou]+(?:(?:rr|${CODA}?${ONSET})[aeiou]+)*[dlnrsyz]?$`, 'u');
+// With one group of vowels a shortened word is built like a whole one («ped», «vie»), so here the whole ones are said. Without accents.
+const ONE_GROUP = /^[^aeiou]*[aeiou]+[^aeiou]*$/u;
+const SHORT = new Set(('a al algo aun bar bien buen buey cal caos casi cien cinco con cruz cual cuan da dan dar das de den des di dia dias dice dio dios dos dual ' +
+  'el en era es fe fiel fiar fin flor fue fui gas gel gran gris ha han has hay he hoy ir juan juez la las le leer leon les ley lio lios lo los luis luz mal mas me mes mi ' +
+  'miel mil mio mia mios mias mis muy ni no nos nuez o oid oir oro os pais pan par paz pez pie pies piel plan por pues que quien raiz real red rey rio rios sal sed seis ' +
+  'ser si sin sol son su sur sus tal tan te tia tias tio tios tos tras tren tres tu tus un va vais van vas ven ver vez vi via vias vio voz voy ya yo doy soy estoy ' +
+  'cruel crear creer leal leido pio caer traer reir pion peon guion diez rol ruin vos frio brio brios trio crio crios cria crias criar guia guias guiar huir fluir lee leo lea ve veo ves vea feo fea ' +
+  'boa pua flan clan').split(' '));
+// Whole words that end as no other does.
+const ODD = new Set(['reloj', 'club', 'robot', 'internet', 'album']);
 // What is said alone as a whole sentence, short as it is.
 const ALONE = new Set(['hola', 'adiós', 'sí', 'no', 'vale', 'bien', 'listo', 'lista', 'hecho', 'fin', 'nada']);
 // Tables, code and characters that cut a line in some programs and not in others.
 const NOT_PROSE = /```|~~~|^\s*\||[\u000b\u000c\u001c-\u001f\u0085\u2028\u2029]/mu;
+
+// Without accents; «ñ» is a letter of its own.
+const plain = (word: string) => word.replace(/[áéíóúü]/gu, c => 'aeiouu'['áéíóúü'.indexOf(c)]);
 
 // Whether the full stop of `before`, which starts where its sentence does, ends it, given what follows it; undefined when it cannot be
 // told. `same_line`: what follows goes on in the line, so that only the full stop says that the sentence ends.
@@ -46,12 +63,17 @@ function stops(before: string, next: string, same_line: boolean): boolean | unde
   // The number of an item of a list.
   if (/^\s*\d{1,3}$/u.test(before)) return false;
   const written = /[\p{L}\p{M}\p{N}.]*$/u.exec(before)![0].normalize('NFC');
+  // Nothing written just before the stop. It is sure after what closes, a sign such as «%» or «€»; not after a mark of format.
+  if (written === '') return /["'»”’)\]%‰\p{S}]$/u.test(before) && !/[`~]$/.test(before) ? true : undefined;
   const word = written.toLowerCase();
   if (LEADS.has(word)) return false;
   const letters = /^[\p{L}\p{M}.]+$/u.test(word);
-  if (EITHER.has(word) || (word === 'no' && /^\p{N}/u.test(next)) ||
-      // An initial, «a.m», an address, or letters that make no word: «kg», «Ayto».
-      (letters && (/^.$/u.test(word) || word.includes('.') || SHAPE.test(word)))) return undefined;
+  // «30kg»: what is stuck to a number is a unit or something else shortened.
+  if (!letters && /\p{L}$/u.test(word)) return undefined;
+  if (EITHER.has(word) || (word === 'no' && /^\p{N}/u.test(next))) return undefined;
+  if (letters && !ODD.has(plain(word)) && (/^.$/u.test(word) || !WORD.test(plain(word)) || (ONE_GROUP.test(plain(word)) && !SHORT.has(plain(word))))) return undefined;
+  // A number goes on after a shortened word of any shape: «ped. 33». In the same line no word is sure before it.
+  if (same_line && letters && /^["'«“‘(\[]*\p{N}/u.test(next)) return undefined;
   // A short word that is all there is before the stop, or a short name: «Exp. 33», «la Fra. 33». It may be a shortened one.
   const alone = !/[\p{L}\p{N}]/u.test(before.normalize('NFC').slice(0, -written.length || undefined));
   if (same_line && letters && (alone ? word.length <= 5 && !ALONE.has(word) : word.length <= 4 && /^\p{Lu}/u.test(written))) return undefined;
