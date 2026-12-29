@@ -34,8 +34,9 @@ type Diff = {changed: number; common: number; replaced: Array<[Word, Word]>; rem
 // Past this many words that differ between the common start and end, two texts are not looked into.
 const MAX_MIDDLE = 1000;
 
-// The fewest words to change, add or take out to go from one to the other, accents and capitals aside.
-function diff(a: Word[], b: Word[]): Diff | undefined {
+// The fewest words to change, add or take out to go from one to the other, accents and capitals aside. Given `most`, two
+// texts further apart than that are not looked into, and only the cells near the diagonal are worked out.
+function diff(a: Word[], b: Word[], most = Infinity): Diff | undefined {
   const out: Diff = {changed: 0, common: 0, replaced: [], removed: [], added: [], accents: []};
   const same = (x: Word, y: Word) => {
     out.common++;
@@ -45,19 +46,30 @@ function diff(a: Word[], b: Word[]): Diff | undefined {
   while (start < endA && start < endB && a[start].fold === b[start].fold) { same(a[start], b[start]); start++; }
   while (endA > start && endB > start && a[endA - 1].fold === b[endB - 1].fold) same(a[--endA], b[--endB]);
   const x = a.slice(start, endA), y = b.slice(start, endB);
-  if (x.length > MAX_MIDDLE || y.length > MAX_MIDDLE) return undefined;
-  const cost = Array.from({length: x.length + 1}, (_, i) => Array.from({length: y.length + 1}, (_, j) => i === 0 ? j : j === 0 ? i : 0));
-  const step = (i: number, j: number) => cost[i - 1][j - 1] + (x[i - 1].fold === y[j - 1].fold ? 0 : 1);
-  for (let i = 1; i <= x.length; i++) {
-    for (let j = 1; j <= y.length; j++) cost[i][j] = Math.min(step(i, j), cost[i - 1][j] + 1, cost[i][j - 1] + 1);
+  if (x.length > MAX_MIDDLE || y.length > MAX_MIDDLE || Math.abs(x.length - y.length) > most) return undefined;
+  // A path of `most` changes at most never leaves the `band` cells at each side of the diagonal. Row `i` keeps those only.
+  const band = Math.min(most, Math.max(x.length, y.length));
+  const cost: number[][] = [];
+  const at = (i: number, j: number) => cost[i][j - i + band] ?? Infinity;
+  const step = (i: number, j: number) => at(i - 1, j - 1) + (x[i - 1].fold === y[j - 1].fold ? 0 : 1);
+  for (let i = 0; i <= x.length; i++) {
+    cost.push(new Array<number>(2 * band + 1).fill(Infinity));
+    let least = Infinity;
+    for (let j = Math.max(0, i - band); j <= Math.min(y.length, i + band); j++) {
+      const value = i === 0 ? j : j === 0 ? i : Math.min(step(i, j), at(i - 1, j) + 1, at(i, j - 1) + 1);
+      cost[i][j - i + band] = value;
+      least = Math.min(least, value);
+    }
+    if (least > most) return undefined;
   }
-  out.changed = cost[x.length][y.length];
+  out.changed = at(x.length, y.length);
+  if (out.changed > most) return undefined;
   for (let i = x.length, j = y.length; i > 0 || j > 0;) {
-    if (i > 0 && j > 0 && cost[i][j] === step(i, j)) {
+    if (i > 0 && j > 0 && at(i, j) === step(i, j)) {
       i--, j--;
       if (x[i].fold === y[j].fold) same(x[i], y[j]);
       else out.replaced.unshift([x[i], y[j]]);
-    } else if (i > 0 && cost[i][j] === cost[i - 1][j] + 1) out.removed.unshift(x[--i]);
+    } else if (i > 0 && at(i, j) === at(i - 1, j) + 1) out.removed.unshift(x[--i]);
     else out.added.unshift(y[--j]);
   }
   return out;
@@ -166,11 +178,12 @@ type Entry = {note: Note; words: Word[]; key: string};
 function nearness(a: Entry, b: Entry): Omit<Near, 'older' | 'newer'> | undefined {
   const spacing = a.key === b.key;
   if (!spacing && Math.abs(a.words.length - b.words.length) > MAX_CHANGED) return undefined;
-  const changes = diff(a.words, b.words);
+  // Written another way, their words are the same: no change in either of the two reasons goes past MAX_CHANGED.
+  const changes = diff(a.words, b.words, MAX_CHANGED);
   if (!changes) return undefined;
   const {changed, common} = changes;
   // Only punctuation changes: none of the two reasons would be true.
-  if (!spacing && (changed === 0 || changed > MAX_CHANGED || !enoughInCommon(common, changed))) return undefined;
+  if (!spacing && (changed === 0 || !enoughInCommon(common, changed))) return undefined;
   return {reason: spacing ? 'spacing_or_accents' : 'few_words', changed, common, warns: maySayOtherwise(changes)};
 }
 
