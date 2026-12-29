@@ -1231,6 +1231,8 @@ test('C4: what is stored cut in two ways stays through a change of spacing, also
     const ws = setup(t, {'a.md': note(say(150, 1), say(150, 6))});
     ws.save();
     ws.write('a.md', note(say(150, 6), say(150 + more, 6)));
+    // A section stored in two ways is not one in pieces of different cuts: nothing is warned about.
+    assert.doesNotMatch(ws.preview(), /AVISO: en a\.md hay un apartado/);
     ws.save();
     const kept = ws.records();
     ws.write('a.md', note(say(150, 1), say(150 + more, 1)));
@@ -1373,7 +1375,10 @@ test('limit: in invented notes in two files, spacing moves nothing that was not 
   const first = Number(process.env.INGEST_SEED ?? 1), cases = Number(process.env.INGEST_CASES ?? 300);
   const ws = workspace(t);
   const failures: string[] = [];
-  for (let seed = first; seed < first + cases && failures.length < 5; seed++) {
+  // Beside the first ones, one that a longer run found: everything said, and a note that no way of saying it uses.
+  const found = first === 1 && cases === 300 ? [3714] : [];
+  for (const seed of [...Array.from({length: cases}, (_, i) => first + i), ...found]) {
+    if (failures.length >= 5) break;
     const {note, render, edited} = invent(seed, true);
     const folder = join(ws.dir, `n${seed}`), database = join(ws.dir, `d${seed}.sqlite`);
     mkdirSync(folder);
@@ -1400,7 +1405,7 @@ test('limit: in invented notes in two files, spacing moves nothing that was not 
     rmSync(folder, {recursive: true});
     rmSync(database, {force: true});
   }
-  assert.equal(failures.length, 0, `${failures.length} invented notes of ${cases}\n${failures.join('\n')}`);
+  assert.equal(failures.length, 0, `${failures.length} invented notes of ${cases + found.length}\n${failures.join('\n')}`);
 });
 
 // Parts of one section that begin with the same words: which one is where is told by its number, not by its length.

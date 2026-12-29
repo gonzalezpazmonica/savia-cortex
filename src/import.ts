@@ -227,7 +227,9 @@ const addTo = <K, V>(map: Map<K, V[]>, key: K, value: V) => { map.get(key)?.push
 // two in a row that would have fitted in one. Parts and lines may begin with the same words, so what fits first is not
 // always what was there: every choice is gone back on until one covers the whole. The longest record is tried first,
 // then in the order given. `of` gives the records that say an item's words.
-function sameSaid<I extends {said: Read}, R extends {read: Read; record: unknown}>(row: Token[], items: I[], records: R[]) {
+// Without `others`, only one cover of each group is looked for.
+function sameSaid<I extends {said: Read}, R extends {read: Read; record: unknown}>(row: Token[], items: I[], records: R[],
+  others = true) {
   const placed: Array<Range & {item: I}> = [];
   const needed = new Set<number>();
   let cursor = 0;
@@ -379,7 +381,7 @@ function sameSaid<I extends {said: Read}, R extends {read: Read; record: unknown
     const used = cover(from);
     if (!used) return [];
     // The same words may be stored cut in more than one way: what another cover takes says them too, and stays.
-    for (const target of [...from.values()].flat()) {
+    for (const target of others ? [...from.values()].flat() : []) {
       if (takenBy.has(target.entry.record)) continue;
       // Only what does not run into the target, so that the cover goes through it.
       const through = new Map([...from].map(([start, list]) => [start, list.filter(other =>
@@ -813,17 +815,10 @@ function makePlan(folder: string, name: string, scope: Scope, database: string, 
     // under its path, with its text. The same header and words, stored or entering, are stored once. A chunk that
     // only says what notes of another cut say is there for another file, not for another section of the same one:
     // that section would be left with part of its text in notes that a later cut could not put together.
-    const saidBy = (chunk: Chunk, file: string): {notes: Array<string | Add>; otherCut?: boolean} | undefined => {
+    const saidBy = (chunk: Chunk, file: string): Array<string | Add> | undefined => {
       const key = normalise(chunk.text);
-      const stored = holder.get(key);
-      if (stored) return {notes: stored};
-      const other = covered.get(key)?.find(entry => entry.file !== file);
-      return other && {notes: other.notes, otherCut: true};
+      return holder.get(key) ?? covered.get(key)?.find(entry => entry.file !== file)?.notes;
     };
-    // Sections that take a chunk from another file's cut, and sections that have a chunk of their own.
-    const borrowed = new Map<string, string>();
-    const owned = new Set<string>();
-    const sectionOf = (file: string, chunk: Chunk) => JSON.stringify([file, chunk.said.path]);
     // Two files that say the same, neither of them known: what one adds stands for the other.
     const earlierNew: Item[] = [];
     for (const note of cut) {
@@ -872,9 +867,7 @@ function makePlan(folder: string, name: string, scope: Scope, database: string, 
       if (said) {
         plan.repeated.push(note.file);
         flag(note.file, 'repeated');
-        said.notes.forEach(held => use(note.file, held));
-        if (said.otherCut) borrowed.set(sectionOf(note.file, chunk), note.file);
-        else owned.add(sectionOf(note.file, chunk));
+        said.forEach(held => use(note.file, held));
         continue;
       }
       // Withdrawn as it is now, or with the old header under this name or one a withdrawn record had. The old
@@ -896,7 +889,6 @@ function makePlan(folder: string, name: string, scope: Scope, database: string, 
         continue;
       }
       if (item.twin) { twins.push(item); continue; }
-      owned.add(sectionOf(note.file, chunk));
       const add = {source_ref, observed_at: note.observed_at, text: chunk.text};
       holder.set(key, [add]);
       use(note.file, add);
@@ -904,7 +896,7 @@ function makePlan(folder: string, name: string, scope: Scope, database: string, 
       added.set(note, [...(added.get(note) ?? []), chunk.text]);
     }
     for (const {note, twin} of twins) {
-      const stored = twin!.flatMap(item => saidBy(item.chunk, item.note.file)?.notes ?? []);
+      const stored = twin!.flatMap(item => saidBy(item.chunk, item.note.file) ?? []);
       // Nothing stored for them: they were withdrawn, and so is this.
       const why = stored.length > 0 ? 'repeated' : 'withdrawn';
       stored.forEach(held => use(note.file, held));
@@ -926,23 +918,6 @@ function makePlan(folder: string, name: string, scope: Scope, database: string, 
       if ([...byPerson].some(([id, from]) => from === file && !here.has(id))) plan.held.push(file);
     }
     const holding = new Set(plan.held);
-    // Two ways a section ends up in pieces that a later change of spacing may not put together (SC-025 annex A1):
-    // part of it is in notes of another file's cut, or two parts in a row, one of them kept from before with the
-    // size it had then, would now fit in one.
-    const fragile = new Set([...borrowed].filter(([section]) => owned.has(section)).map(([, file]) => file));
-    const storedText = new Map(before.map(record => [record.id, record.text]));
-    for (const note of cut) {
-      let last: {chunk: Chunk; size: number} | undefined;
-      for (const {chunk} of chunks.filter(item => item.note === note)) {
-        const [kept] = holder.get(normalise(chunk.text)) ?? [];
-        const text = typeof kept === 'string' ? storedText.get(kept) : kept?.text;
-        const size = text === undefined ? undefined : readings(text)[0].size;
-        if (size !== undefined && last && chunk.label && chunk.label.part === (last.chunk.label?.part ?? 0) + 1 &&
-            chunk.said.path === last.chunk.said.path && size + last.size + 2 <= limits.chunk) fragile.add(note.file);
-        last = size === undefined ? undefined : {chunk, size};
-      }
-    }
-    plan.fragile = [...fragile].filter(file => !holding.has(file)).sort();
     plan.adds = plan.adds.filter(add => !holding.has(refFile(add.source_ref)));
     for (const note of cut) {
       if (!holding.has(note.file)) continue;
@@ -965,6 +940,34 @@ function makePlan(folder: string, name: string, scope: Scope, database: string, 
       plan.lost = nowhere.filter(file => !read.has(prefix + file));
       plan.altered = nowhere.filter(file => read.has(prefix + file));
     }
+    // A file can end up stored in pieces of different cuts, which a later change of spacing does not put together
+    // (SC-025 annex A1). How it got there is not guessed: the notes it will hold are compared with it as the next
+    // import would compare them, and each of its chunks has to be said, with none of those notes left over.
+    const storedText = new Map(before.map(record => [record.id, record.text]));
+    const additions = new Set(plan.adds);
+    plan.fragile = cut.filter(note => {
+      if (holding.has(note.file)) return false;
+      const notes = [...uses.get(note.file) ?? []].flatMap(held => typeof held === 'string' ?
+        [{record: held, text: storedText.get(held)!}] : additions.has(held) ? [{record: held, text: held.text}] : []);
+      // What was withdrawn is not stored, and nothing has to say it.
+      const mine = chunks.filter(item => item.note === note &&
+        (item.twin !== undefined || holder.has(normalise(item.chunk.text)) || covered.has(normalise(item.chunk.text))));
+      // All new and written as the file is cut now: there is nothing to compare.
+      const texts = new Set(mine.map(item => item.chunk.text));
+      if (notes.length === texts.size && notes.every(({record, text}) => typeof record !== 'string' && texts.has(text))) {
+        return false;
+      }
+      const records = notes.flatMap(({record, text}) => readings(text).map(read => ({record, read})));
+      // The other ways of saying the same are only looked for when the first one leaves a note over.
+      const left = (others: boolean) => {
+        const groups = sameSaid(note.row, mine, records, others);
+        const said = new Set(groups.flatMap(group => group.items));
+        const needed = new Set(groups.flatMap(group => group.records.map(({record}) => record)));
+        return mine.every(item => said.has(item)) ? notes.filter(({record}) => !needed.has(record)).length : undefined;
+      };
+      const over = left(false);
+      return over === undefined || (over > 0 && left(true) !== 0);
+    }).map(note => note.file).sort();
     // A file that is there but could not be read says nothing about its records: they stay.
     const unread = skipped.filter(entry => entry.why !== 'empty');
     const unreadable = (file: string) => unread.some(entry => file === entry.file ||

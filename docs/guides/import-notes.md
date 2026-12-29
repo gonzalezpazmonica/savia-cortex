@@ -57,7 +57,7 @@ Run the same two steps whenever the notes change.
 | A part number in a title that you wrote, such as "Novela, parte 1 de 3" | It is part of the title: changing it is a change. A section you delete is not taken as the earlier text of one you add with another number. It is when the one you add has the same title and no number: the memory cannot tell your number from the one an import puts on the parts of a long section |
 | A file that can no longer be read | Its chunks stay, also after a rename, a move or with a copy of it elsewhere |
 
-A long section can end up stored in pieces cut at different times or from different files. The summary then says "AVISO: … un apartado que queda guardado en partes de cortes distintos": the next change of spacing in that file can propose to save the section again and to replace or retire what it saved now. No text is lost, and nothing happens without your yes.
+A long section can end up stored in pieces cut at different times or from different files. The summary then says "AVISO: … un apartado que queda guardado en partes de cortes distintos": the next change of spacing in that file can propose to save the section again and to replace or retire what it saved now. Nothing happens without your yes, and your file is never touched, but **saying yes can have a later cost**: what is retired does not come back (see Limits). If a later edit of another section cuts the note as it was before, that edit can leave out of the memory a section that nobody touched. It is listed under "No vuelven"; change its wording to save it.
 
 Nothing is replaced or retired without the same yes. `--keep-missing` keeps the chunks of files that are gone.
 
