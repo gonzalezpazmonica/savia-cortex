@@ -753,6 +753,22 @@ test('a tray from before the unions takes them, with what it held', t => {
   assert.deepEqual([f.cards('same_idea').length, f.cards().length], [1, 1]);
 });
 
+test('a tray from before the lessons keeps the sentences of a union that waits, and is made again once', t => {
+  const f = fixture(t);
+  const ids = [f.add(A), f.add(B)];
+  f.propose(ids, [[1, 1], [0, 2]]);
+  const [before] = f.cards();
+  const db = new DatabaseSync(f.proposals);
+  t.after(() => db.close());
+  const made = () => String(db.prepare("SELECT sql FROM sqlite_schema WHERE name='tidy_proposals'").get()!.sql);
+  const now = made();
+  const old = now.replace(",'lesson'", '').replace(",'from_episodes'", '').replace(",'person'", '');
+  assert.notEqual(old, now);
+  db.exec(`ALTER TABLE tidy_proposals RENAME TO kept; ${old}; INSERT INTO tidy_proposals SELECT * FROM kept; DROP TABLE kept; DROP TABLE tidy_lessons`);
+  for (let opening = 0; opening < 2; opening++) assert.deepEqual(f.cards(), [before]);
+  assert.match(made(), /'lesson'/);
+});
+
 test('the command asks with --unir, shows the union with the note of each sentence and what is lost, and joins', async t => {
   const f = fixture(t);
   const ids = [f.add(A), f.add(B)];

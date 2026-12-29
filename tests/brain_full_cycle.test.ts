@@ -819,6 +819,12 @@ test('C7: a database of main, and one of each line of work with its own number a
   };
   const declared = [...TABLES.join('\n').matchAll(/CREATE TABLE IF NOT EXISTS (\w+)/g)].map(found => found[1]).filter(name => name !== 'cortex_meta');
   assert.deepEqual(NEW_TABLES.filter(name => !declared.includes(name)), []);
+  // What SQLite takes in a column is what the table says, in all of them.
+  const loose = (path: string) => {
+    const db = new DatabaseSync(path, {readOnly: true});
+    try { return db.prepare('SELECT name FROM pragma_table_list WHERE strict=0').all().map(row => String(row.name)).filter(name => declared.includes(name)); } finally { db.close(); }
+  };
+  assert.deepEqual(loose(w.db), []);
   const number = (path: string) => {
     const db = new DatabaseSync(path, {readOnly: true});
     try { return db.prepare('PRAGMA user_version').get()!.user_version; } finally { db.close(); }
@@ -841,15 +847,21 @@ test('C7: a database of main, and one of each line of work with its own number a
     assert.deepEqual(declared.filter(name => !tables(path).includes(name)), [], line);
     assert.deepEqual(held.map(name => [name, rows(path, name)]), before, line);
     for (const name of missing) assert.deepEqual([line, name, rows(path, name)], [line, name, []]);
-    // And everything can be used on it, and copied.
-    const note = saved(opened, 'later', 'texto inventado que llega después');
-    depends(path, scope, 'add', {dependent_id: claim_id, condition_id: note});
-    runSources(opened, scope, 'register', {domain: 'actas', resource: 'acta-2', state: 'no_access', idempotency_key: 's2'});
-    runAgenda(opened, scope, 'add', {...observation('t2', 'otra tarea inventada'), type: 'intention', match: 'all', conditions: [{on: 'date', at: day(1)}], expires_at: day(200)});
-    runResearch(opened, scope, 'open', {question_record_id: note, idempotency_key: 'o2'});
-    const set = join(w.dir, `set-${line.replaceAll(/\W+/g, '-')}`);
-    exported(opened, set);
+    // Coming up to date again changes nothing: not a byte.
     opened.close();
+    const settled = sha(readFileSync(path));
+    w.open(path, DAY).close();
+    assert.equal(sha(readFileSync(path)), settled, line);
+    const again = w.open(path, DAY);
+    // And everything can be used on it, and copied.
+    const note = saved(again, 'later', 'texto inventado que llega después');
+    depends(path, scope, 'add', {dependent_id: claim_id, condition_id: note});
+    runSources(again, scope, 'register', {domain: 'actas', resource: 'acta-2', state: 'no_access', idempotency_key: 's2'});
+    runAgenda(again, scope, 'add', {...observation('t2', 'otra tarea inventada'), type: 'intention', match: 'all', conditions: [{on: 'date', at: day(1)}], expires_at: day(200)});
+    runResearch(again, scope, 'open', {question_record_id: note, idempotency_key: 'o2'});
+    const set = join(w.dir, `set-${line.replaceAll(/\W+/g, '-')}`);
+    exported(again, set);
+    again.close();
     assert.deepEqual(rows(restored({...w, db: path}, set), 'records'), rows(path, 'records'), line);
   }
 });
