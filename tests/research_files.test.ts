@@ -718,3 +718,234 @@ test('C1: a link names the note in force, not the one it corrected', async t => 
   await rewrite(store, [question], 'la pregunta corregida', 'fixture:q');
   await assert.rejects(run(store, 'open', {question_record_id: question, idempotency_key: 'viejo'}), refused('NOT_FOUND'));
 });
+
+// ── Review 3 ───────────────────────────────────────────────────────────────
+
+const PLAN = 'hacer una hornada con la harina del molino de antes';
+
+// The test of the bakery saved as another note, with a result of its own.
+async function runAgain(store: Store, b: {research_id: string; mill: string}, text: string, source_ref: string) {
+  const copy = note(store, text, {source_ref});
+  await link(store, b.research_id, 'test', {record_id: copy, about: b.mill});
+  const outcome = note(store, 'la segunda hornada salió bien', {source_ref: 'fixture:segunda'});
+  await link(store, b.research_id, 'result', {record_id: outcome, about: b.mill, says: 'for', test: copy});
+  return {copy, outcome};
+}
+const sourceOf = (store: Store, record_id: string) => (store.note(scope, record_id) as Json).source_ref as string;
+
+test('C3: the same test saved again, with the same words and source, does not reopen', async t => {
+  const store = workspace(t).open();
+  const b = await bakery(store);
+  const {outcome} = await runAgain(store, b, PLAN, sourceOf(store, b.plan));
+  await assert.rejects(reopen(store, b.research_id, b.mill, outcome), refused('CONFLICT'));
+  assert.equal(of(await show(store, b.research_id), b.mill).status, 'refuted');
+});
+
+test('C3: the same test saved again under another source does not reopen', async t => {
+  const store = workspace(t).open();
+  const b = await bakery(store);
+  const {outcome} = await runAgain(store, b, 'Hacer una hornada, con la harina del molino de antes.', 'fixture:copia');
+  await assert.rejects(reopen(store, b.research_id, b.mill, outcome), refused('CONFLICT'));
+});
+
+test('C3: from the terminal, the same test saved again does not reopen', async t => {
+  const w = workspace(t);
+  const store = w.open();
+  const b = await bakery(store);
+  store.close();
+  const done = (args: string[], input: unknown) => {
+    const out = cli(w, args, input);
+    assert.equal(out.status, 0, out.stderr);
+    return JSON.parse(out.stdout);
+  };
+  const observe = (key: string, text: string) =>
+    done(['observe', w.scope, w.db], {...observation(key, text), source_ref: `fixture:${key}`}).record_id as string;
+  const linkIt = (input: Json) => done(['research', 'link', w.scope, w.db, '--json'], {research_id: b.research_id, ...input});
+  const copy = observe('copia', PLAN);
+  linkIt({role: 'test', record_id: copy, idempotency_key: 't'});
+  const outcome = observe('salida', 'la segunda hornada salió bien');
+  linkIt({role: 'result', record_id: outcome, about: b.mill, says: 'for', test: copy, idempotency_key: 'r'});
+  const out = cli(w, ['research', 'reopen', w.scope, w.db, '--json'],
+    {research_id: b.research_id, claim_id: b.mill, record_id: outcome, idempotency_key: 'again'});
+  assert.equal(out.status, 1, out.stdout);
+  assert.match(out.stdout + out.stderr, /CONFLICT/);
+});
+
+test('C3: after a valid reopening, its note is not linked as the result of the same test saved again', async t => {
+  const store = workspace(t).open();
+  const b = await bakery(store);
+  const fresh = note(store, 'un informe nuevo del molino');
+  await reopen(store, b.research_id, b.mill, fresh);
+  const copy = note(store, PLAN);
+  await link(store, b.research_id, 'test', {record_id: copy, about: b.mill});
+  await assert.rejects(link(store, b.research_id, 'result', {record_id: fresh, about: b.mill, says: 'for', test: copy}),
+    refused('CONFLICT'));
+});
+
+test('C3: saving the new note twice does not turn the old test into a new one', async t => {
+  for (const [says, test_] of [['for', true], ['unclear', false]] as const) {
+    const store = workspace(t).open();
+    const b = await bakery(store);
+    const text = 'repetida la hornada, volvió a subir';
+    const [twin, fresh] = [note(store, text), note(store, text)];
+    await link(store, b.research_id, 'result', {record_id: twin, about: b.mill, says, ...(test_ && {test: b.plan})});
+    await assert.rejects(reopen(store, b.research_id, b.mill, fresh), refused('CONFLICT'), `${says} before`);
+  }
+  const store = workspace(t).open();
+  const b = await bakery(store);
+  const text = 'un informe que luego resulta ser la misma hornada';
+  await reopen(store, b.research_id, b.mill, note(store, text));
+  await assert.rejects(link(store, b.research_id, 'result', {record_id: note(store, text), about: b.mill, says: 'for', test: b.plan}),
+    refused('CONFLICT'), 'after');
+});
+
+// Controls: what has to go on working.
+test('C3: two different tests of one source are two, the second may reopen, and so does a later new note', async t => {
+  const store = workspace(t).open();
+  const b = await bakery(store);
+  const other = note(store, 'hacer una hornada con agua mineral', {source_ref: sourceOf(store, b.plan)});
+  await link(store, b.research_id, 'test', {record_id: other, about: b.mill});
+  assert.deepEqual((await show(store, b.research_id)).missing.tests_without_result, [b.warm, other]);
+  const outcome = note(store, 'con agua mineral el pan sí subió', {source_ref: 'fixture:agua'});
+  await link(store, b.research_id, 'result', {record_id: outcome, about: b.mill, says: 'for', test: other});
+  await reopen(store, b.research_id, b.mill, outcome);
+  assert.equal(of(await show(store, b.research_id), b.mill).status, 'reopened');
+  await link(store, b.research_id, 'refutation', {record_id: note(store, 'otra vez no'), about: b.mill});
+  await reopen(store, b.research_id, b.mill, note(store, 'el laboratorio mide ahora la humedad'));
+  assert.equal(of(await show(store, b.research_id), b.mill).status, 'reopened');
+});
+
+test('C3: the new note that reopened one hypothesis may be linked to another as the result of its own test', async t => {
+  for (const role of ['result', 'refutation']) {
+    const store = workspace(t).open();
+    const b = await bakery(store);
+    const other = note(store, 'medir la humedad de la harina');
+    await link(store, b.research_id, 'test', {record_id: other, about: b.mill});
+    const fresh = note(store, 'la harina está húmeda');
+    await link(store, b.research_id, 'result', {record_id: fresh, about: b.mill, says: 'for', test: other});
+    await reopen(store, b.research_id, b.mill, fresh);
+    await link(store, b.research_id, role, {record_id: fresh, about: b.cold, test: other, ...(role === 'result' && {says: 'for'})});
+  }
+});
+
+// What is the same, for every role that weighs, in every way of coming back and at every moment it is asked.
+const FORMS = ['same identifier', 'exact copy', 'copy under another source', 'copy of a corrected version',
+  'copy of a withdrawn version'] as const;
+const OLD = 'la medida que ya se pesó';
+const OLD_SOURCE = 'fixture:cuaderno';
+type Role = 'test' | 'result' | 'refutation' | 'reopening';
+type Moment = 'reopen' | 'later' | 'count';
+
+// One cell: a note is weighed as `role`, comes back as `form`, and is asked about at `moment`. What the product answers.
+async function cell(t: TestContext, role: Role, form: typeof FORMS[number], moment: Moment): Promise<unknown> {
+  const store = workspace(t).open();
+  const {research_id} = await open(store);
+  const h = await hypothesis(store, research_id, 'una hipótesis');
+  const say = (kind: string, record_id: string, extra: Json = {}) => link(store, research_id, kind, {record_id, about: h, ...extra});
+  const refutation = () => say('refutation', note(store, `no ${serial}`, {source_ref: `fixture:no${serial++}`}));
+  const another = () => note(store, `algo nuevo ${serial}`, {source_ref: `fixture:nuevo${serial++}`});
+  const tried = async (action: Promise<unknown>) => action.then(() => 'accepted', (error: CortexError) => error.code);
+  // The note that is weighed. To be withdrawn later, its first version has to be corrected before it is used.
+  let original = '';
+  let first = '';
+  const make = async () => {
+    original = first = note(store, OLD, {source_ref: OLD_SOURCE});
+    if (form === 'copy of a withdrawn version') first = await rewrite(store, [original], 'escrita de otra forma', 'fixture:corregida');
+  };
+  // The test that ran, for the two roles that need one.
+  let plan = '';
+  const ran = async () => {
+    const outcome = note(store, 'salió mal', {source_ref: 'fixture:lab'});
+    await link(store, research_id, 'test', {record_id: plan});
+    await say('result', outcome, {says: 'against', test: plan});
+    await say('refutation', outcome, {test: plan});
+  };
+  if (role === 'test') { await make(); plan = first; await ran(); }
+  if (role === 'result') { await make(); await say('result', first, {says: 'for'}); await refutation(); }
+  if (role === 'refutation') { await make(); await say('refutation', first); }
+  if (role === 'reopening') {
+    if (moment === 'later') { plan = note(store, 'la prueba de siempre'); await ran(); } else await refutation();
+    await make();
+    await reopen(store, research_id, h, first);
+    await refutation();
+  }
+  // It comes back.
+  if (form === 'copy of a corrected version') await rewrite(store, [first], 'escrita de otra forma', 'fixture:corregida');
+  const back = form === 'same identifier' ? first :
+    note(store, OLD, {source_ref: form === 'copy under another source' ? 'fixture:otro' : OLD_SOURCE});
+  if (form === 'copy of a withdrawn version') {
+    store.execute(scope, 'revoke', {...revocation(`x${serial++}`, original), expected_version: 2});
+  }
+  const state = async () => of(await show(store, research_id), h);
+  if (role === 'test') {
+    if (form !== 'same identifier') await link(store, research_id, 'test', {record_id: back});
+    if (moment === 'count') return (await show(store, research_id)).missing.tests_without_result.length;
+    const report = another();
+    if (moment === 'reopen') {
+      await say('result', report, {says: 'for', test: back});
+      return tried(reopen(store, research_id, h, report));
+    }
+    await reopen(store, research_id, h, report);
+    return tried(say('result', report, {says: 'for', test: back}));
+  }
+  if (moment === 'reopen') return tried(reopen(store, research_id, h, back));
+  if (role === 'result') {
+    if (moment === 'count') { await tried(say('result', back, {says: 'for'})); return (await state()).results.for; }
+    await reopen(store, research_id, h, another());
+    const answer = await tried(say('result', back, {says: 'for'}));
+    return `${answer} ${(await state()).status}`;
+  }
+  if (role === 'refutation') {
+    if (moment === 'count') { await tried(say('refutation', back)); return (await state()).refutations.length; }
+    await reopen(store, research_id, h, another());
+    const answer = await tried(say('refutation', back));
+    return `${answer} ${(await state()).status}`;
+  }
+  if (moment === 'count') {
+    await say('result', form === 'copy of a corrected version' ? (await show(store, research_id)).hypotheses[0].reopenings[0].record_id : first,
+      {says: 'for'});
+    await tried(say('result', back, {says: 'for'}));
+    return (await state()).results.for;
+  }
+  await reopen(store, research_id, h, another());
+  return tried(say('result', back, {says: 'for', test: plan}));
+}
+
+// The expected answers, in the order of FORMS.
+const NO = 'CONFLICT';
+const YES = 'accepted';
+const TABLE: Record<Role, Record<Moment, unknown[]>> = {
+  test: {
+    reopen: [NO, NO, NO, NO, YES],
+    later: [NO, NO, NO, NO, YES],
+    count: [0, 0, 0, 0, 1],
+  },
+  result: {
+    reopen: [NO, NO, NO, NO, YES],
+    later: [`${NO} reopened`, `${YES} reopened`, `${YES} reopened`, `${YES} reopened`, `${YES} reopened`],
+    count: [1, 1, 1, 1, 2],
+  },
+  refutation: {
+    reopen: [NO, NO, NO, NO, YES],
+    later: [`${NO} reopened`, `${YES} refuted`, `${YES} refuted`, `${YES} refuted`, `${YES} refuted`],
+    count: [1, 2, 2, 2, 2],
+  },
+  reopening: {
+    reopen: [NO, NO, NO, NO, YES],
+    later: [NO, NO, NO, NO, YES],
+    count: [1, 1, 1, 1, 2],
+  },
+};
+
+test('C3 C4: what is the same, by role, form and moment', async t => {
+  const found: Record<string, unknown[]> = {};
+  const expected: Record<string, unknown[]> = {};
+  for (const [role, moments] of Object.entries(TABLE) as Array<[Role, Record<Moment, unknown[]>]>) {
+    for (const [moment, answers] of Object.entries(moments) as Array<[Moment, unknown[]]>) {
+      expected[`${role} ${moment}`] = answers;
+      found[`${role} ${moment}`] = [];
+      for (const form of FORMS) found[`${role} ${moment}`].push(await cell(t, role, form, moment));
+    }
+  }
+  assert.deepEqual(found, expected);
+});
