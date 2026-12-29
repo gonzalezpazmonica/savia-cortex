@@ -1,4 +1,4 @@
-// SC-019: `cortex ordenar`, the tidy tray from the terminal: lista, ver, aplicar and deshacer. The order of `aplicar` comes on
+// SC-019: `cortex ordenar`, the tidy tray from the terminal: buscar (SC-020), lista, ver, aplicar and deshacer. The order of `aplicar` comes on
 // standard input, with the hashes that `ver` gave. docs/contracts/tidy-v0.md describes it.
 import { existsSync } from 'node:fs';
 import { CortexError } from './errors.ts';
@@ -6,9 +6,11 @@ import { isExpired, loadIdentity } from './identity.ts';
 import { visible } from './proposal_view.ts';
 import { Store } from './store.ts';
 import { type Applied, type AnswerName, applyBatch, type ApplyReply, type BatchView, type Before, showBatch, undo, type UndoneCard, type UndoReply } from './tidy_apply.ts';
-import { type Kind, KIND_NAMES, type Reason, type Summary, TidyStore } from './tidy_store.ts';
+import { remarks, type Report, searchNotes } from './tidy_rules.ts';
+import { type Kind, KIND_NAMES, MAX_WAITING, type Reason, type Summary, TidyStore } from './tidy_store.ts';
 
-export const TIDY_USAGE = `Usage: cortex ordenar lista <scope.json> <database> <proposal-store> [--json]
+export const TIDY_USAGE = `Usage: cortex ordenar buscar <scope.json> <database> <proposal-store> [--json]
+       cortex ordenar lista <scope.json> <database> <proposal-store> [--json]
        cortex ordenar ver <scope.json> <database> <proposal-store> <${KIND_NAMES.join('|')}> [--skip <n>] [--limit <n>] [--json]
        cortex ordenar ver <scope.json> <database> <proposal-store> <batch_id|proposal_id> [--json]
        cortex ordenar aplicar <scope.json> <database> <proposal-store> [--json] < order.json
@@ -16,7 +18,7 @@ export const TIDY_USAGE = `Usage: cortex ordenar lista <scope.json> <database> <
 `;
 
 const MAX_ORDER_BYTES = 256 * 1024;
-const VERBS = ['lista', 'ver', 'aplicar', 'deshacer'] as const;
+const VERBS = ['buscar', 'lista', 'ver', 'aplicar', 'deshacer'] as const;
 type Verb = typeof VERBS[number];
 type Args = {verb: Verb; scopePath: string; database: string; proposals: string; id: string; json: boolean; yes: boolean;
   page: {skip?: number; limit?: number}};
@@ -123,6 +125,18 @@ function listText({waiting, max, kinds, left_out, batches}: Summary): string {
   return lines.join('\n') + '\n';
 }
 
+function searchText({notes, compared, possible, added, waiting, kinds, left_out, apart, other_kind}: Report): string {
+  const lines = [`He mirado ${count(notes, 'nota vigente', 'notas vigentes')} y comparado ${compared} parejas de ${possible} posibles.`,
+    `Propuestas nuevas: ${added}. Esperan tu respuesta: ${waiting}.`];
+  for (const kind of KIND_NAMES) if (kinds[kind] > 0) lines.push(`  ${kind}: ${kinds[kind]} (${TITLES[kind]})`);
+  if (apart > 0) lines.push(`${count(apart, 'pareja no se propone', 'parejas no se proponen')} porque vienen de personas o proyectos distintos y no consta la relación.`);
+  if (other_kind > 0) lines.push(`${count(other_kind, 'pareja no se propone', 'parejas no se proponen')} porque sus notas son de tipos distintos.`);
+  if (left_out > 0) lines.push(`${count(left_out, 'propuesta queda', 'propuestas quedan')} fuera por no haber sitio (caben ${MAX_WAITING}). Vuelve a buscar cuando respondas a estas.`);
+  lines.push('Sin modelo: no se han buscado contradicciones.');
+  if (waiting > 0) lines.push('Nada ha cambiado. Para verlas: «cortex ordenar ver» con uno de esos nombres.');
+  return lines.join('\n') + '\n';
+}
+
 function batchText({kind, total, next, cards, batch_hash}: BatchView): string {
   if (cards.length === 0) return `No hay propuestas de este tipo (${TITLES[kind]}).\n`;
   const lines = [`Notas que ${kind === 'repeated' || kind === 'similar' || kind === 'same_idea' ? 'se repiten: ' : ''}${TITLES[kind]}. Se enseñan ${cards.length} de ${total}.`];
@@ -135,6 +149,7 @@ function batchText({kind, total, next, cards, batch_hash}: BatchView): string {
         ...(conclusions.length === 0 ? [] : [`  En ella se apoyan ${count(conclusions.length, 'conclusión', 'conclusiones')}.`])]));
     }
     if (card.stays !== null) lines.push(`  Con un solo sí para todas se quedaría ${one(card.stays)}.`);
+    for (const {says, words} of remarks(card)) lines.push(`  ${says}`, ...(words === undefined ? [] : [quote(words)]));
     lines.push(`  Huella de la tarjeta: ${card.card_hash}`);
   });
   lines.push('', `Huella del lote: ${batch_hash}`, 'Respuestas posibles para cada tarjeta:', ...cards[0].answers.map(answer => `  ${answer}: ${ANSWERS[answer]}`));
@@ -191,9 +206,12 @@ export async function tidyCommand(argv: string[]) {
   // The tray first: with the two paths swapped it refuses a file with records before anything is written.
   const tray = open(args);
   try {
-    const main = new Store(args.database, args.verb === 'lista' || args.verb === 'ver');
+    const main = new Store(args.database, args.verb === 'buscar' || args.verb === 'lista' || args.verb === 'ver');
     try {
-      if (args.verb === 'lista') {
+      if (args.verb === 'buscar') {
+        const report = searchNotes(tray, main, scope);
+        print({schema_version: 1, ...report}, searchText(report));
+      } else if (args.verb === 'lista') {
         const summary = tray.summary(main, scope);
         print({schema_version: 1, ...summary}, listText(summary));
       } else if (args.verb === 'ver' && KIND_NAMES.some(kind => kind === args.id)) {
