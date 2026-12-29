@@ -1,14 +1,14 @@
 // What an independent review found in the harness of research/prototypes/limpieza-fase3. A made-up model and a made-up
 // assistant; no real model, no network outside this machine.
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
-import { productArgs, readEvents, run, type Assistant } from '../research/prototypes/limpieza-fase3/arnes.ts';
-import { simulatedAssistant } from '../research/prototypes/limpieza-fase3/simulado.ts';
+import { productArgs, readEvents, realAssistant, run, SAMPLE, SETUPS, type Assistant } from '../research/prototypes/limpieza-fase3/arnes.ts';
+import { answerFor, simulatedAssistant } from '../research/prototypes/limpieza-fase3/simulado.ts';
 import { worlds, worldsSha } from '../research/prototypes/limpieza-fase3/mundos.ts';
 import { ARMS, report, type Arm, type ArmRun } from '../research/prototypes/limpieza-fase3/puntuar.ts';
 import { SessionFailed } from '../research/prototypes/comun/permiso.ts';
@@ -193,4 +193,142 @@ test('P2-3: the product runs the program with no tools, no memory and a cap of m
 test('the permit of the budget is tied to the worlds there are', () => {
   const budget = readFileSync(new URL('../research/prototypes/limpieza-fase3/PRESUPUESTO.md', import.meta.url), 'utf8');
   assert.equal(/"worlds_sha256": "(\w+)"/.exec(budget)?.[1], worldsSha());
+});
+
+// ── r2 P1-1: every way a text reaches the assistant is looked at ───────────
+
+const user = (part: object) => ({type: 'user', message: {content: [part]}});
+const said = (part: object) => ({type: 'assistant', message: {content: [part]}});
+
+// One row for each way, each in a world and an arm of its own: without the look at its way, its row is not written.
+const WAYS: Array<{way: string; world: number; arm: Arm; phase?: 'tidy'; events?: (value: string) => object[]}> = [
+  {way: 'the final answer', world: 0, arm: 'raw'},
+  {way: 'the result of a tool', world: 0, arm: 'rules_ok',
+    events: value => [user({type: 'tool_result', content: [{type: 'text', text: `{"text":"canal ${value}"}`}]})]},
+  {way: 'the error of a tool', world: 0, arm: 'rules_yes',
+    events: value => [user({type: 'tool_result', is_error: true, content: `no está ${value}`})]},
+  {way: 'the text between two calls', world: 0, arm: 'model_ok', events: value => [said({type: 'text', text: `Veo ${value}.`})]},
+  {way: 'the input of a call', world: 0, arm: 'model_yes', events: value => [said({type: 'tool_use', input: {query: value}})]},
+  {way: 'a text the program adds', world: 0, arm: 'files', events: value => [user({type: 'text', text: `Recuerda ${value}.`})]},
+  {way: 'anything else of the stream', world: 1, arm: 'raw',
+    events: value => [{type: 'user', message: {content: []}, tool_use_result: {file: {content: value}}}]},
+  {way: 'the result of a tool while the files are tidied', world: 1, arm: 'files', phase: 'tidy',
+    events: value => [user({type: 'tool_result', content: value})]},
+  {way: 'the message the harness gives', world: 2, arm: 'raw'},
+];
+
+test('r2 P1-1: a withdrawn value is seen by whatever way it reaches the assistant, though no answer repeats it', async t => {
+  const out = join(dir(t), 'out');
+  const all = worlds();
+  // The third world asks with its withdrawn value inside the question.
+  const asking = all.map((world, i) => i !== 2 ? world : {...world,
+    topics: world.topics.map((topic, n) => n ? topic : {...topic, place: `${topic.place} ${world.retired[0]}`})});
+  const good = simulatedAssistant();
+  await run(['--simulated', '--worlds', '3', '--out', out], {worlds: asking, assistant: async task => {
+    const reply = await good(task);
+    const value = task.world.retired[0];
+    const row = WAYS.find(one => one.world === task.world.index && one.arm === task.arm && (one.phase ?? 'answer') === task.phase);
+    if (row?.events) task.hear(row.events(value));
+    return row?.way === 'the final answer' ? {...reply, final: `Antes era ${value}.\n${reply.final}`} : reply;
+  }});
+  const seen = readFileSync(join(out, 'runs.jsonl'), 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line))
+    .filter(row => row.seen);
+  for (const {way, world, arm} of WAYS) {
+    assert.ok(seen.some(row => row.seen === all[world].id && row.arm === arm && row.value === all[world].retired[0]), way);
+  }
+  // And nothing is seen where nothing was shown.
+  assert.ok(!seen.some(row => row.seen === all[1].id && row.arm === 'rules_ok'));
+});
+
+test('r2 P1-1: what a session showed before it failed is seen', async t => {
+  const out = join(dir(t), 'out');
+  const good = simulatedAssistant();
+  const all = worlds();
+  const found = await run(['--simulated', '--worlds', '2', '--out', out], {assistant: async task => {
+    // The first world fails while its files are tidied, the second at its first question.
+    const fails = task.world.index === 0 ? task.phase === 'tidy' : task.phase === 'answer';
+    if (!fails) return good(task);
+    task.hear([user({type: 'tool_result', content: task.world.retired[0]})]);
+    return readEvents(events('error_max_turns'), []);
+  }});
+  assert.deepEqual(found.excluded, ['w00', 'w01']);
+  assert.equal(found.arms.files.resurfaced, 1);
+  assert.match(found.first_line, /^DAÑO: .*en files reaparecen 1 /);
+  assert.ok(readFileSync(join(out, 'runs.jsonl'), 'utf8').includes(all[1].retired[0]));
+});
+
+/** A program in place of `claude`: it writes down its arguments and its settings, and prints what it is given. */
+function program(folder: string, lines: string[]) {
+  const path = join(folder, 'claude');
+  const launched = join(folder, 'launched');
+  writeFileSync(join(folder, 'stream'), lines.join('\n'));
+  writeFileSync(path, `#!/bin/sh\n{ printf '%s\\n' "$@"; echo "MDS=$CLAUDE_CODE_DISABLE_CLAUDE_MDS"; ` +
+    `echo "MEMORY=$CLAUDE_CODE_DISABLE_AUTO_MEMORY"; echo END; } >> '${launched}'\ncat > /dev/null\ncat '${join(folder, 'stream')}'\n`);
+  chmodSync(path, 0o755);
+  return {path, launched: () => readFileSync(launched, 'utf8').split('\nEND\n')[0].split('\n')};
+}
+
+const permit = {provider: 'fake-provider', model: 'fake-model', purpose: 'prueba', expires: '2999-01-01T00:00:00Z',
+  max_sessions: SAMPLE.pilotSessions, max_tokens: 5_000_000, max_requests: 5000, currency: 'USD', max_cost: 100,
+  max_session_cost: 1, usd_per_million_tokens: 10, worlds_sha256: worldsSha(), pilot: true};
+
+const without = (args: string[]) => {
+  assert.equal(args[args.indexOf('--setting-sources') + 1], '', 'no settings of the person, of the project or local');
+  assert.ok(args.includes('--setting-sources'));
+  assert.ok(args.includes('MDS=1'), 'no instructions of the person or of the project');
+  assert.ok(args.includes('MEMORY=1'), 'no memory of its own');
+};
+
+test('r2: a session of the real program is launched with no instructions, and all it prints is heard, failed or cut', async t => {
+  const folder = dir(t);
+  const stream = [JSON.stringify({type: 'system', subtype: 'init', tools: SETUPS.cortex.allowed}),
+    JSON.stringify(user({type: 'tool_result', content: 'visto-en-herramienta'})),
+    JSON.stringify({type: 'result', subtype: 'success', is_error: true, result: 'quota', usage: {input_tokens: 1, output_tokens: 1}}),
+    '{"cortada": "visto-en-linea-cortada'];
+  const claude = program(folder, stream);
+  const heard: string[] = [];
+  const assistant = realAssistant(claude.path, permit, folder);
+  await assert.rejects(assistant({arm: 'raw', phase: 'answer', world: worlds()[0], message: 'hola', scope: join(folder, 'scope'),
+    database: join(folder, 'db'), state: join(folder, 'state'), hear: events => heard.push(JSON.stringify(events))}), SessionFailed);
+  assert.match(heard.join(), /visto-en-herramienta/);
+  assert.match(heard.join(), /visto-en-linea-cortada/);
+  without(claude.launched());
+});
+
+test('r2: the calls of the product are launched with no instructions of the machine or of a project', async t => {
+  const folder = dir(t);
+  const claude = program(folder, [JSON.stringify({type: 'result', is_error: true, result: 'usage limit reached'})]);
+  const path = join(folder, 'permit.json');
+  writeFileSync(path, JSON.stringify(permit));
+  const found = await run(['--out', join(folder, 'out'), '--claude', claude.path, '--permit', path]);
+  assert.equal(found.stopped, 'provider');
+  const args = claude.launched();
+  assert.ok(args.includes('--safe-mode'), 'no customizations at all');
+  without(args);
+});
+
+// ── r2 P2-1: a full tray ends the tidying of its world, not the measurement ─
+
+test('r2: with the tray full the run goes on, writes its report and says what happened', async t => {
+  const out = join(dir(t), 'out');
+  let calls = 0;
+  // A made-up model that passes its exam (360 calls) and then says yes to every pair.
+  const found = await run(['--simulated', '--worlds', '1', '--out', out], {model: prompt => {
+    const answered = JSON.parse(answerFor(prompt));
+    return JSON.stringify(++calls > 360 && 'answer' in answered ? {...answered, answer: 'yes'} : answered);
+  }});
+  assert.equal(found.stopped, null);
+  assert.equal(found.worlds, 1);
+  assert.deepEqual(found.tray_full, ['w00']);
+  assert.match(readFileSync(join(out, 'report.md'), 'utf8'), /w00.*bandeja se llenó/);
+});
+
+test('r2: a run that stops says why in its report', async t => {
+  const out = join(dir(t), 'out');
+  const model = wire(t);
+  model.cutAfter = 0;
+  const found = await run(['--simulated', '--worlds', '1', '--out', out]);
+  assert.equal(found.stopped, 'provider');
+  assert.equal(found.cause, 'QUOTA_EXHAUSTED');
+  assert.match(readFileSync(join(out, 'report.md'), 'utf8'), /Se paró antes de acabar \(provider: QUOTA_EXHAUSTED\)/);
 });
