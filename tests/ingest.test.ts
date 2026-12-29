@@ -1308,6 +1308,101 @@ test('limit: a copy that ends another way, taken in part from notes of another c
   assert.match(again, /Sustituyen a otro trozo, que queda como historia: 1\./);
 });
 
+// The note of the other file gathers two sections: one of them is taken from it and the other one has a note of its
+// own.
+test('limit: a file that was equal to another and is edited as spaces change is warned about', t => {
+  const say = (word: string, count: number, spaces: number) =>
+    sentences(word, count).replaceAll('. ', `.${' '.repeat(spaces)}`);
+  for (const [uno, dos] of [[75, 43], [95, 23], [60, 60]]) {
+    const note = (more: number, spaces: number) =>
+      `# Casa\n\n## Uno\n\n${say('bomba', uno, spaces)}\n\n## Dos\n\n${say('llave', dos + more, spaces)}\n`;
+    for (const way of ['both change back', 'only b changes back', 'b is a new copy']) {
+      const ws = setup(t, way === 'b is a new copy' ? {'a.md': note(0, 1)} : {'a.md': note(0, 1), 'b.md': note(0, 1)});
+      ws.save();
+      ws.write('a.md', note(0, 6));
+      ws.write('b.md', note(1, 6));
+      const told = ws.preview();
+      assert.equal(FRAGILE.exec(told)?.[1], 'b.md', `${uno} and ${dos}, ${way}\n${told}`);
+      ws.save();
+      if (way !== 'only b changes back') ws.write('a.md', note(0, 1));
+      ws.write('b.md', note(1, 1));
+      assert.match(ws.preview(), /Trozos a guardar: 1\. Trozos a retirar: 1\./, `${uno} and ${dos}, ${way}`);
+    }
+    // Without a change of spacing beside the edit, nothing is warned about and spaces move nothing.
+    const ws = setup(t, {'a.md': note(0, 1), 'b.md': note(0, 1)});
+    ws.save();
+    ws.write('b.md', note(1, 1));
+    assert.doesNotMatch(ws.preview(), FRAGILE);
+    ws.save();
+    ws.write('a.md', note(0, 6));
+    ws.write('b.md', note(1, 6));
+    assert.match(ws.preview(), NOTHING);
+  }
+});
+
+const DOC = (path: string) => readFileSync(new URL(`../docs/${path}`, import.meta.url), 'utf8');
+
+// What the change of spacing of a warned limit retires does not come back, so a later edit of another section can
+// leave out one that nobody touched. The guide and the annex promise no more than that.
+test('limit: a section nobody touched can be left out after a warned change of spacing, and it is told', t => {
+  const say = (word: string, count: number, gap = '. ') => sentences(word, count).replaceAll('. ', gap);
+  const note = (first: string, second: string) => `# Casa\n\n${first}\n\n${second}\n`;
+  const ws = setup(t, {'a.md': note(say('bomba', 78), say('llave', 50))});
+  ws.save();
+  ws.write('a.md', note(say('bomba', 78, '.      '), say('llave', 44)));
+  assert.match(ws.preview(), FRAGILE);
+  ws.save();
+  ws.write('a.md', note(say('bomba', 78), say('llave', 44)));
+  ws.save();
+  ws.write('a.md', note(say('bomba', 79, '.      '), say('llave', 44)));
+  assert.match(ws.preview(), /Trozos a guardar: 1\.[^]*No vuelven/);
+  ws.save();
+  const texts = new Map(ws.records().map(record => [record.id, record.text]));
+  assert.ok(ws.source('a.md').notes.every(({record_id}) => !texts.get(record_id)!.includes('llave')));
+  for (const path of ['guides/import-notes.md', 'specs/SC-025-A1-incremental-ingestion.md']) {
+    assert.doesNotMatch(DOC(path), /No text is lost/, path);
+    assert.match(DOC(path), /can leave out of the memory a section that nobody touched/, path);
+  }
+});
+
+// Two files that say the same at first, then one is edited as the spaces of both change. Whatever a later change of
+// spacing moves, the import that brought it about said so.
+test('limit: in invented notes in two files, spacing moves nothing that was not warned about', async t => {
+  limits.chunk = 200;
+  t.after(() => { limits.chunk = 4000; });
+  const first = Number(process.env.INGEST_SEED ?? 1), cases = Number(process.env.INGEST_CASES ?? 300);
+  const ws = workspace(t);
+  const failures: string[] = [];
+  for (let seed = first; seed < first + cases && failures.length < 5; seed++) {
+    const {note, render, edited} = invent(seed, true);
+    const folder = join(ws.dir, `n${seed}`), database = join(ws.dir, `d${seed}.sqlite`);
+    mkdirSync(folder);
+    const run = async (a: string, b: string, ...flags: string[]) => {
+      writeFileSync(join(folder, 'a.md'), a);
+      writeFileSync(join(folder, 'b.md'), b);
+      let out = '';
+      await importCommand([folder, ws.scope, database, '--name', 'notas', ...flags],
+        {out: text => { out += text; }, err: text => { out += text; }});
+      return out;
+    };
+    const save = async (a: string, b: string) => {
+      const told = await run(a, b);
+      const hash = /--confirm ([0-9a-f]{16})/.exec(told)?.[1];
+      if (hash) await run(a, b, '--confirm', hash);
+      return /AVISO: en .*hay un apartado/.test(told);
+    };
+    const original = render(note, false), other = edited();
+    let warned = await save(original, original);
+    warned = await save(render(note, true), render(other, true)) || warned;
+    const last = [render(note, seed % 2 === 0), render(other, seed % 3 === 0)];
+    const told = await run(last[0], last[1]);
+    if (!NOTHING.test(told) && !warned) failures.push(`seed ${seed}:\n${original}----\n${last.join('----\n')}`);
+    rmSync(folder, {recursive: true});
+    rmSync(database, {force: true});
+  }
+  assert.equal(failures.length, 0, `${failures.length} invented notes of ${cases}\n${failures.join('\n')}`);
+});
+
 // Parts of one section that begin with the same words: which one is where is told by its number, not by its length.
 function repeatedCut(t: TestContext, unit: string, count: number, gap: string) {
   const spread = (gaps: boolean) => Array.from({length: count},
