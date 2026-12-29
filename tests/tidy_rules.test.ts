@@ -419,3 +419,71 @@ test('C2: in notes of 300 words, two words far apart are found and three are not
   f.look();
   assert.deepEqual(f.cards('similar'), [shifted, ids]);
 });
+
+// ── What the tests above let through ───────────────────────────────────────
+
+test('C1: the same accented text written in two Unicode forms is the very same note', t => {
+  const f = rules(t);
+  const text = 'La reunión de Lerín es el miércoles.';
+  f.add(text);
+  f.add(text.normalize('NFD'));
+  const report = f.look();
+  assert.deepEqual([report.kinds.repeated, report.kinds.similar], [1, 0]);
+});
+
+test('C2: three words changed are too many, also with plenty in common and when the pair is read', t => {
+  const f = rules(t);
+  // Two words taken out and one changed: the shorter note has one word of its own, so the pair is read.
+  const longer = 'El camión del vivero sale de Tudela cada lunes por la mañana con las plantas y las macetas';
+  f.add(longer);
+  f.add('El camión del vivero sale de Olite lunes por la mañana con las plantas y macetas');
+  f.add('La barca del molino cruza el río los sábados por la tarde con los sacos y las cajas');
+  f.add('La barca del molino cruza el canal los sábados por la tarde con los sacos y las cajas');
+  const report = f.look();
+  assert.ok(report.compared >= 2);
+  assert.equal(report.kinds.similar, 1);
+});
+
+test('C2: of several ways of writing one text, only the oldest gets the card with another word', t => {
+  const f = rules(t);
+  const a = f.add('La llave del almacén está en recepción');
+  const b = f.add('la llave del almacén está en recepción');
+  const c = f.add('La llave del almacén está en conserjería');
+  f.look();
+  assert.deepEqual(f.cards('similar'), [[a, b], [a, c]]);
+});
+
+test('C4: a pair with a withdrawn text inside is not counted among the ones left apart', t => {
+  const f = rules(t);
+  const withdrawn = 'El portón se abre con la clave azul.';
+  const id = f.add(withdrawn);
+  f.add(`${withdrawn} El horario del vivero cambia en mayo.`);
+  f.add(`${withdrawn} El horario del vivero cambia en junio.`, {principal: 'berta'});
+  f.add(`${withdrawn} El horario del vivero cambia en julio.`, {kind: 'regla'});
+  f.main(store => store.execute(scope, 'revoke', {record_id: id, expected_version: 1, reason: 'sintético', idempotency_key: 'r0'}));
+  const report = f.look();
+  assert.deepEqual([report.apart, report.other_kind], [0, 0]);
+});
+
+test('C5: a note that was replaced is not in a proposal or in the count', t => {
+  const f = rules(t);
+  const old = f.add(TUDELA);
+  f.add(TUDELA);
+  const {proposal_id, payload_hash} = f.queue(store => store.create(scope, 'correct', {record_id: old, expected_version: 1,
+    text: 'La llave del almacén está en recepción.', reason: 'sintético', provenance: {source_ref: 'acta:invented', observed_at: OBSERVED},
+    idempotency_key: 'c0'}));
+  f.main(main => f.queue(store => store.accept(proposal_id, payload_hash, scope, {main, identityExpired: () => false})));
+  const report = f.look();
+  assert.deepEqual([report.notes, report.possible, report.kinds.repeated, report.kinds.similar], [2, 1, 0, 0]);
+});
+
+test('C6: when not all fit, passed dates go before notes with a few words changed', t => {
+  const f = rules(t);
+  for (let i = 0; i < 30; i++) {
+    f.add(`Ficha ${i} del archivo del vivero de arriba`, {project: `p${i}`});
+    f.add(`Ficha ${i} del archivo del vivero de abajo`, {project: `p${i}`});
+    f.add(`Aviso ${i}: vence el 1/1/2026.`, {project: `q${i}`});
+  }
+  const report = f.look();
+  assert.deepEqual([report.waiting, report.kinds.past_date, report.kinds.similar], [50, 30, 20]);
+});
