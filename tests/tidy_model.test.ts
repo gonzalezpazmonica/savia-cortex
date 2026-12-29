@@ -409,6 +409,52 @@ test('C5: the same idea asks which one to keep and points at what only one says;
   assert.equal(f.cards('same_idea')[0].stays, null);
 });
 
+test('C5: a figure, a name or a word that is not the same is pointed at in both notes, however alike it is written', () => {
+  for (const [first, second, ofFirst, ofSecond] of [
+    ['El teléfono del almacén es 600123456', 'El almacén tiene el teléfono 600129999', '600123456', '600129999'],
+    ['La factura 202612001 está pagada', 'Está pagada la factura 202612002', '202612001', '202612002'],
+    ['El puente cuesta 120000 euros', 'Son 1200000 euros los que cuesta el puente', '120000', '1200000'],
+    ['El puente cuesta 12 000 euros', 'El puente cuesta 12 000 000 euros', '12 000', '12 000 000'],
+    ['La cuota es de 1.200', 'La cuota es de 1,200', '1.200', '1,200'],
+    ['El pozo está a -5 grados', 'El pozo está a 5 grados', '-5', '5'],
+    ['La cuota sube 50 €', 'La cuota sube 50 $', '€', '$'],
+    ['El curso lo da Martín', 'Martínez da el curso', 'Martín', 'Martínez'],
+    ['Fernando cierra la sala', 'La sala la cierra Fernández', 'Fernando', 'Fernández'],
+    ['Lo firman los contratistas', 'Lo firman en el contrato', 'contratistas', 'contrato'],
+    ['Rosa Peña lleva el horno', 'Rosa Pena lleva el horno', 'Peña', 'Pena'],
+    ['Bruno pago la cuota', 'Bruno pagó la cuota', 'pago', 'pagó'],
+    ['El curso es en el aula B', 'El curso es en el aula C', 'B', 'C'],
+    ['El taller abre desde el lunes', 'El taller abre hasta el lunes', 'desde', 'hasta'],
+  ]) {
+    const [one, other] = [onlyIn(first, second), onlyIn(second, first)];
+    // Whole, not as a part of a longer one.
+    const has = (found: string[], words: string) => found.some(line => ` ${line} `.includes(` ${words} `));
+    assert.ok(has(one, ofFirst), `${ofFirst}: ${JSON.stringify(one)}`);
+    assert.ok(has(other, ofSecond), `${ofSecond}: ${JSON.stringify(other)}`);
+  }
+  // Capitals and the punctuation around a word are no difference.
+  assert.deepEqual(onlyIn('El horno (nuevo), 24/12.', 'el HORNO nuevo 24/12'), []);
+});
+
+test('C5: the card shows a phone and a name that differ, and never passes for a whole list of differences', async t => {
+  const f = model(t);
+  f.add('El teléfono del almacén es 600123456, lo lleva Martín');
+  f.add('El almacén tiene el teléfono 600129999 y lo lleva Martínez');
+  server.become('yes');
+  await f.search();
+  const {stdout} = await f.tidy(['ver', 'same_idea']);
+  for (const line of [/solo en la primera: .*600123456/, /solo en la primera: .*Martín$/m, /solo en la segunda: .*600129999/, /solo en la segunda: .*Martínez/]) assert.match(stdout, line);
+  assert.match(stdout, /puede cambiar además el orden o una palabra pequeña: lee las dos enteras/i);
+
+  // The same words in another order: there is none to point at, and it is said.
+  const g = model(t);
+  g.add('Berta debe 30 euros a Carlos');
+  g.add('Carlos debe 30 euros a Berta');
+  server.become('yes');
+  await g.search();
+  assert.match(g.remarks('same_idea')[0], /No hay palabras distintas que señalar\. Puede cambiar el orden o una palabra pequeña: lee las dos enteras/);
+});
+
 test('C5: a contradiction shows both, marks neither, offers the four answers and says the dates as dates', async t => {
   const f = model(t);
   const [first, second] = [f.add(BRIDGE, {at: '2026-03-04T09:00:00Z'}), f.add(BRIDGE_TOO, {at: '2026-05-06T09:00:00Z'})];
