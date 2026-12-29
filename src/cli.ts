@@ -6,7 +6,7 @@ import { isExpired, loadIdentity } from './identity.ts';
 import { parseRead, ReadError } from './read_batch.ts';
 import { ProposalStore, refuseMainDatabase } from './proposal_store.ts';
 import { runProposals } from './proposals_cli.ts';
-import { fts5Problem } from './runtime.ts';
+import { fts5Problem, refuseInsideModelCall } from './runtime.ts';
 import { checkInput, CortexError, MAX_BUNDLE_BYTES, Store } from './store.ts';
 
 const operations = ['observe', 'search', 'find', 'revoke', 'export', 'restore', 'batch', 'status'] as const;
@@ -46,6 +46,7 @@ function answerFlags(command: string | undefined, flags: string[]) {
 
 async function main() {
   process.umask(0o077);
+  refuseInsideModelCall();
   const args = process.argv.slice(2);
   // SC-008 acceptance has its own arguments and reads no standard input.
   if (args[0] === 'proposals') return runProposals(args.slice(1));
@@ -55,6 +56,10 @@ async function main() {
   if (args[0] === 'set-aside' || args[0] === 'recover') return (await import('./set_aside_cli.ts')).setAsideCommand(args);
   // SC-019: the tidy tray.
   if (args[0] === 'ordenar') return (await import('./tidy_cli.ts')).tidyCommand(args.slice(1));
+  // SC-018: what may leave for a language model, shown to the person. It sends nothing.
+  if (args[0] === 'salida') return (await import('./egress_cli.ts')).salidaCommand(args.slice(1));
+  // SC-022: the exam of that model. Only this command loads what reaches it.
+  if (args[0] === 'modelo') return (await import('./model_cli.ts')).modeloCommand(args.slice(1));
   const [operation, configPath, databasePath, ...flags] = args;
   // SC-010 annex A2: `read`, the pair of `batch`, with a usage line of its own.
   const command = operation === 'read' ? 'read' : operations.find(value => value === operation);

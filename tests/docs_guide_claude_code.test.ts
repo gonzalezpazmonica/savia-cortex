@@ -35,6 +35,8 @@ test('the introduction limits the local promise to Cortex and says what reaches 
   const intro = guide.slice(0, guide.indexOf('## 1.'));
   assert.doesNotMatch(intro, /Everything stays on your computer/);
   assert.match(intro, /Cortex makes no network calls/);
+  // True only while no model is configured (SC-022).
+  assert.match(intro, /Cortex makes no network calls and uses no AI model unless you configure one/);
   assert.match(intro, /Claude Code[^\n]*reads[^\n]*model provider/);
 });
 

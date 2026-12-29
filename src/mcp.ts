@@ -9,6 +9,7 @@ import { isExpired, loadIdentity } from './identity.ts';
 import { readBudget } from './mcp_budget.ts';
 import { openProposals, PROPOSAL_MAX_BUFFER } from './mcp_propose.ts';
 import { RECORD_ID, STATUS, TOOLS, envelope } from './mcp_schema.ts';
+import { refuseInsideModelCall } from './runtime.ts';
 import { CortexError, Store } from './store.ts';
 
 // Accept any tools/call params so that every malformed call reaches the handler
@@ -74,6 +75,7 @@ function diagnostic(code: string, detail?: string) {
 
 async function main() {
   process.umask(0o077);
+  refuseInsideModelCall();
   const [scopePath, databasePath, flag, proposalsPath] = process.argv.slice(2);
   // The proposal tools exist only when the launch names a proposal store (docs/contracts/mcp-v0-proposals.md).
   const proposing = process.argv.length === 6 && flag === '--proposals' && !!proposalsPath;

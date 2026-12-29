@@ -624,7 +624,7 @@ export function matching(ledger: Ledger, namespace: string, text: string): strin
 }
 
 // The same for many texts: the key is read once.
-function matcher(ledger: Ledger, namespace: string): (text: string) => string[] {
+export function matcher(ledger: Ledger, namespace: string): (text: string) => string[] {
   const {byMark, keyIds} = marksOf(ledger, namespace);
   if (byMark.size === 0) return () => [];
   const ring = readKeyring();
