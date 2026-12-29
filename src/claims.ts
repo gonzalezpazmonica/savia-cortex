@@ -206,6 +206,23 @@ export function recomputeClaim(db: DatabaseSync, namespace: string, claim: strin
   db.prepare('UPDATE claims SET state=?, pending=0 WHERE namespace=? AND id=?').run(state, namespace, claim);
 }
 
+// SC-013 annex A1: writes the claims of a copy, one by one, once its notes are as they are going to stay and its references
+// are there. The state is worked out from them. A statement that came out of a note no longer in force is not written, and
+// `shown` is given each one that is. False for a claim that says it is withheld and nothing withholds it.
+export function restorer(db: DatabaseSync, namespace: string, shown: (claim: string, statement: string) => void) {
+  const hidden = derivedFromWithdrawn(db, namespace);
+  const left = db.prepare(`SELECT 1 FROM statement_sources s JOIN records r ON r.namespace=s.namespace AND r.id=s.record_id
+    WHERE s.namespace=? AND s.claim_id=? AND r.version<>1 LIMIT 1`);
+  const insert = db.prepare('INSERT INTO claims VALUES(?,?,?,?,?,0)');
+  return (claim: string, statement: string | null, threshold: number): boolean => {
+    const withheld = left.get(namespace, claim) !== undefined;
+    if (statement === null && !withheld) return false;
+    if (!withheld) shown(claim, statement!);
+    insert.run(namespace, claim, withheld ? '' : statement, threshold, evaluate(refsOf(db, namespace, claim, hidden), threshold).state);
+    return true;
+  };
+}
+
 export function recomputePending(db: DatabaseSync, namespace: string): number {
   const rows = db.prepare('SELECT id, threshold FROM claims WHERE namespace=? AND pending=1 ORDER BY id').all(namespace);
   for (const row of rows) recomputeClaim(db, namespace, String(row.id), Number(row.threshold));
