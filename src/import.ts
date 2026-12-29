@@ -239,13 +239,23 @@ function sameSaid<I extends {said: Read}, R extends {read: Read; record: unknown
       ...(token.heading?.bare ? [`${token.path}\n`] : [])];
     for (const key of keys) addTo(starts, key, at);
   });
+  // Parts of one section may say the same: each text is looked for once.
+  const sought = new Map<string, Range[]>();
+  const places = (read: Read) => {
+    const key = `${read.path}\n${read.words.join(' ')}`;
+    let found = sought.get(key);
+    if (!found) {
+      sought.set(key, found = (starts.get(`${read.path}\n${read.words[0] ?? ''}`) ?? []).flatMap(from => {
+        const to = fit(row, read, from);
+        if (to === undefined) return [];
+        for (let at = from; at < to; at++) if (!row[at].heading && !needed.has(at)) return [];
+        return [{from, to}];
+      }));
+    }
+    return found;
+  };
   const candidates: Array<Range & {entry: R}> = records.flatMap(entry =>
-    (starts.get(`${entry.read.path}\n${entry.read.words[0] ?? ''}`) ?? []).flatMap(from => {
-      const to = fit(row, entry.read, from);
-      if (to === undefined) return [];
-      for (let at = from; at < to; at++) if (!row[at].heading && !needed.has(at)) return [];
-      return [{entry, from, to}];
-    }));
+    places(entry.read).map(({from, to}) => ({entry, from, to})));
   const root = new Map<number, number>();
   const find = (at: number): number => {
     let top = at;
@@ -254,7 +264,7 @@ function sameSaid<I extends {said: Read}, R extends {read: Read; record: unknown
     return top;
   };
   const join = (a: number, b: number) => { if (find(a) !== find(b)) root.set(find(a), find(b)); };
-  for (const {from, to} of [...placed, ...candidates]) {
+  for (const {from, to} of [...placed, ...[...sought.values()].flat()]) {
     for (let at = from + 1; at < to; at++) join(row[at].section, row[from].section);
   }
   const groups = new Map<number, {placed: typeof placed; at: number[]; from: Map<number, typeof candidates>}>();
