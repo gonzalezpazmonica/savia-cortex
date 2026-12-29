@@ -241,6 +241,8 @@ function sameSaid<I extends {said: Read}, R extends {read: Read; record: unknown
       ...(token.heading?.bare ? [`${token.path}\n`] : [])];
     for (const key of keys) addTo(starts, key, at);
   });
+  // Most records have a word that the note does not: they are not looked for.
+  const spoken = new Set(row.map(token => token.word));
   // Parts of one section may say the same: each text is looked for once.
   const sought = new Map<string, Range[]>();
   const places = (read: Read) => {
@@ -248,6 +250,7 @@ function sameSaid<I extends {said: Read}, R extends {read: Read; record: unknown
       work.joined += read.words.length;
       read.key = `${read.path}\n${read.words.join(' ')}`;
     }
+    if (!read.words.every(word => spoken.has(word))) return [];
     let found = sought.get(read.key);
     if (!found) {
       sought.set(read.key, found = (starts.get(`${read.path}\n${read.words[0] ?? ''}`) ?? []).flatMap(from => {
