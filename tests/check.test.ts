@@ -2,12 +2,14 @@
 import { HANG_MS } from './support/hang.ts';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, truncateSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, statSync, truncateSync, writeFileSync,
+  writeSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test, type TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import * as checks from '../src/check.ts';
 import { Store } from '../src/store.ts';
 
 const NODE = ['--disable-warning=ExperimentalWarning', '--experimental-strip-types'];
@@ -134,6 +136,71 @@ test('C3: an index whose bytes are broken is said and built again', t => {
   const before = untouchable(w);
   assert.equal(check(w, '--repair-index').healthy, true);
   assert.equal(untouchable(w), before);
+});
+
+// SQLite words the same damage differently from one version to another, and from one fault to another.
+for (const [name, sql] of [
+  ['its size table is empty', 'DELETE FROM rel_ns_1_docsize'],
+  ['its structure is zeros', 'UPDATE rel_ns_1_data SET block=zeroblob(length(block)) WHERE id=10'],
+  ['its blocks are zeros', 'UPDATE rel_ns_1_data SET block=zeroblob(length(block)) WHERE id>10'],
+] as const) {
+  test(`C3: the relevance index is said to be broken, and built again, when ${name}`, t => {
+    const w = workspace(t);
+    const db = new DatabaseSync(w.path);
+    db.enableDefensive?.(false);
+    db.exec(sql);
+    db.close();
+    has(check(w), 'INDEX_DAMAGED', null);
+    const before = untouchable(w);
+    assert.equal(check(w, '--repair-index').healthy, true);
+    assert.equal(untouchable(w), before);
+  });
+}
+
+// What SQLite 3.49.1 (Node 22.16.0) and 3.51.3 (Node 22.23.2) said of a broken index.
+test('C3: what each version of SQLite says of a broken index of Cortex is known, and nothing else is taken for one', () => {
+  const {damagedIndex} = checks as {damagedIndex?: (line: string) => number | undefined};
+  assert.ok(damagedIndex, 'src/check.ts says which index a line is about');
+  for (const [line, number] of [
+    ['malformed inverted index for FTS5 table main.fts_ns_1', 1],
+    ['malformed inverted index for FTS5 table main.rel_ns_27', 27],
+    ['fts5: corruption found reading blob 137438953473 from table "fts_ns_1"', 1],
+    ['fts5: corruption found reading blob 10 from table "rel_ns_27"', 27],
+    ['fts5: checksum mismatch for table "rel_ns_3"', 3],
+  ] as const) assert.equal(damagedIndex(line), number, line);
+  for (const line of [
+    'malformed inverted index for FTS5 table main.records',
+    'malformed inverted index for FTS5 table temp.fts_ns_1',
+    'malformed inverted index for FTS5 table main.fts_ns_1x',
+    'malformed inverted index for FTS5 table main.fts_ns_1\nTree 4 page 4: btreeInitPage() returns error code 11',
+    'fts5: corruption found reading blob 10 from table "words"',
+    'fts5: something not seen before about table "fts_ns_1"',
+    'Tree 4 page 4: btreeInitPage() returns error code 11',
+    'row 1 missing from index fts_ns_1',
+    'NULL value in records.id',
+    '',
+  ]) assert.equal(damagedIndex(line), undefined, line);
+});
+
+// A page of the notes that is broken too is still damage of the file, whatever is said of an index beside it.
+test('C3: a broken index beside a broken table is a damaged file, and nothing is written', t => {
+  const w = workspace(t);
+  const db = new DatabaseSync(w.path);
+  db.enableDefensive?.(false);
+  db.exec('UPDATE rel_ns_1_data SET block=zeroblob(length(block)) WHERE id>10');
+  const {rootpage} = db.prepare("SELECT rootpage FROM sqlite_schema WHERE name='claims'").get() as {rootpage: number};
+  const size = Number(db.prepare('PRAGMA page_size').get()!.page_size);
+  db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+  db.close();
+  const file = openSync(w.path, 'r+');
+  writeSync(file, Buffer.alloc(size, 0xff), 0, size, (rootpage - 1) * size);
+  closeSync(file);
+  const before = held(w.dir);
+  assert.deepEqual(check(w).problems.map(problem => problem.code), ['DATABASE_DAMAGED']);
+  const repaired = check(w, '--repair-index');
+  assert.deepEqual(repaired.problems.map(problem => problem.code), ['DATABASE_DAMAGED']);
+  assert.equal(repaired.repair?.done, false);
+  assert.deepEqual(held(w.dir), before);
 });
 
 test('C3: a broken index of another namespace says to repair with the scope of that one', t => {
