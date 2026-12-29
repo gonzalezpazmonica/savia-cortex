@@ -6,11 +6,14 @@ import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync,
 import { basename, dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { runAgenda } from '../src/agenda.ts';
-import { SECTIONS } from '../src/bundle_set.ts';
 import { depends } from '../src/dependencies_cli.ts';
+import { READS } from '../src/reads.ts';
 import { runResearch } from '../src/research.ts';
 import { recordImport, runSources } from '../src/sources.ts';
+import { readRequest } from '../src/start.ts';
 import { observeFields, type Store, type StoreOptions } from '../src/store.ts';
 import { cli, observation, refused, revocation, saved, scope, type Workspace, workspace } from './support/sc014.ts';
 
@@ -376,4 +379,188 @@ test('C3: importing a folder again knows a note whose condition is not met: it i
   assert.equal(load(), true);
   assert.deepEqual(store.history(scope.namespace, record_id).length, 2);
   assert.deepEqual(notes().records, [], 'the correction inherits the condition');
+});
+
+const LAPSED = 'el zumaque inventado crece en la ladera', TASK = 'podar el zumaque inventado', PLAIN = 'el zumaque inventado da sombra';
+// A note whose condition is not met, the note of an intention that is not due, and one in force, that say the same words.
+// All three are of one project, kind and source; the first two are also where a claim, a source and an inquiry name them.
+function three(w: Workspace) {
+  const store = w.open(w.db, DAY);
+  const fields = {project: 'faro', kind: 'dato'};
+  const [base, lapsed, plain] = [['base', 'texto inventado base'], ['lapsed', LAPSED], ['plain', PLAIN]].map(([key, text]) => saved(store, key, text, fields));
+  const task = (runAgenda(store, scope, 'add', {...observation('task', TASK), ...fields, type: 'intention', match: 'all',
+    conditions: [{on: 'date', at: day(100)}], expires_at: day(200)}) as {agenda_id: string}).agenda_id;
+  const {claim_id} = store.execute(scope, 'claim_add', {statement: 'una afirmación inventada', idempotency_key: 'c',
+    support: [{record_id: lapsed, group: 'g1'}, {record_id: plain, group: 'g2'}]}) as {claim_id: string};
+  const {source_id} = runSources(store, scope, 'register', {domain: 'actas', resource: 'acta-1', state: 'no_access', idempotency_key: 's'}) as {source_id: string};
+  runSources(store, scope, 'link', {source_id, revision: 1, notes: [lapsed, plain, task].map(record_id => ({record_id, expected_version: 1})), idempotency_key: 'l'});
+  const {research_id} = runResearch(store, scope, 'open', {question_record_id: plain, idempotency_key: 'o'}) as {research_id: string};
+  runResearch(store, scope, 'link', {research_id, role: 'test', record_id: lapsed, idempotency_key: 'rt'});
+  runResearch(store, scope, 'link', {research_id, role: 'test', record_id: plain, idempotency_key: 'rp'});
+  depends(w.db, scope, 'add', {dependent_id: lapsed, condition_id: base});
+  store.execute(scope, 'revoke', revocation('r', base));
+  return {store, lapsed, plain, task, claim_id, source_id, research_id};
+}
+
+test('C3: no published read that looks for notes gives, names or counts one whose condition is not met or an intention', async t => {
+  const w = workspace(t);
+  const {store, lapsed, plain, task, claim_id, source_id, research_id} = three(w);
+  const reader = store.reader(scope);
+  const step = (steps: object[]) => (reader.batch({schema_version: 1, steps}).steps as unknown as Array<Record<string, any>>);
+  const read = (steps: object[]) => (readRequest(store, scope, {schema_version: 1, steps}) as {steps: Array<Record<string, any>>}).steps;
+  const ask = {op: 'start', project: 'faro', kinds: ['dato'], max_bytes: 50_000};
+  // What each read says, without the place where it says of its own that something waits or is still to be done.
+  const reads: Record<keyof typeof READS | 'withStart', () => unknown> = {
+    search: () => reader.search({query: 'zumaque', limit: 10}),
+    find: () => reader.find({query: 'zumaque inventado', limit: 10}),
+    batch: () => step([{op: 'list', limit: 10, text: true}, {op: 'list', limit: 10, project: 'faro', kind: 'dato'},
+      {op: 'search', query: 'zumaque', limit: 10}, {op: 'find', query: 'zumaque inventado', limit: 10}]),
+    withStart: () => read([ask, {...ask, all: true}, {op: 'list', limit: 10}]),
+    context: () => ['card', 'summary'].map(layer => ({...reader.context({intent: 'zumaque inventado', project: 'faro', layer}), pending: []})),
+    claims: () => [lapsed, task].map(record_id => reader.claims({record_id})),
+    explain: () => reader.explain({claim_id}),
+    sources: () => [reader.sources({op: 'list'}), reader.sources({op: 'show', source_id})],
+    research: () => [reader.research({op: 'list'}), reader.research({op: 'show', research_id}), reader.research({op: 'similar', research_id})],
+    // Those that ask for one by its identifier, or for the agenda.
+    history: () => [], depends: () => [], agenda: () => [], retired: () => [],
+  };
+  assert.deepEqual(Object.keys(reads).sort(), Object.keys(READS).sort(), 'a read that nobody said here how it treats them');
+  for (const [name, answer] of Object.entries(reads)) {
+    const said = JSON.stringify(answer());
+    for (const hidden of [lapsed, task, LAPSED, TASK]) assert.ok(!said.includes(hidden), `${name} gives ${hidden}: ${said}`);
+    if (['search', 'find', 'batch', 'withStart', 'context', 'explain', 'sources', 'research'].includes(name)) assert.ok(said.includes(plain), name);
+  }
+  // The counts.
+  const [all, mine] = step([{op: 'list', limit: 10}, {op: 'list', limit: 10, project: 'faro', kind: 'dato'}]);
+  const [start] = read([ask]);
+  assert.deepEqual([all.total, mine.total, start.total, start.totals[0].total], [1, 1, 1, 1]);
+  assert.deepEqual(reader.claims({record_id: lapsed}).total + reader.claims({record_id: task}).total, 0);
+  const [{notes}] = (reader.sources({op: 'list'}) as {sources: Array<{notes: number}>}).sources;
+  assert.equal(notes, 1);
+  // Neither has left: an import does not take them for withdrawn.
+  const left = reader.retired({source_prefix: 'fixture:', key_prefix: 'import'});
+  assert.deepEqual([left.records.length, left.not_current], [1, 1]);
+  // Asked by its own identifier each gives its text, which whoever corrects or withdraws it has to read.
+  const [{records}] = step([{op: 'get', record_ids: [lapsed, task]}]);
+  assert.deepEqual(records.map((note: {status: string; text: string}) => [note.status, note.text]), [['condition_not_met', LAPSED], ['current', TASK]]);
+  assert.deepEqual([lapsed, task].map(id => reader.history({record_id: id}).versions[0].text), [LAPSED, TASK]);
+  // Neither serves as a fact of an intention or of an inquiry.
+  for (const [i, record_id] of [lapsed, task].entries()) {
+    refused(() => runAgenda(store, scope, 'resolve', {agenda_id: task, proof_record_id: record_id, idempotency_key: `p${i}`}), 'NOT_FOUND');
+    refused(() => runAgenda(store, scope, 'add', {...observation(`t${i}`, `otra tarea ${i}`), type: 'intention', match: 'all',
+      conditions: [{on: 'note_changed', record_id}], expires_at: day(200)}), 'NOT_FOUND');
+    refused(() => runResearch(store, scope, 'open', {question_record_id: record_id, idempotency_key: `o${i}`}), 'NOT_FOUND');
+    refused(() => runResearch(store, scope, 'link', {research_id, role: 'result', record_id, about: claim_id, says: 'for', idempotency_key: `q${i}`}), 'NOT_FOUND');
+  }
+  store.close();
+
+  const client = new Client({name: 'cortex-cycle-test', version: '1.0.0'});
+  await client.connect(new StdioClientTransport({command: process.execPath, stderr: 'ignore', cwd: join(import.meta.dirname, '..'),
+    args: ['--disable-warning=ExperimentalWarning', '--experimental-strip-types', 'src/mcp.ts', w.scope, w.db], env: {...process.env as Record<string, string>}}));
+  t.after(() => client.close());
+  const call = async (name: string, args: object) => {
+    const reply = await client.callTool({name, arguments: args as Record<string, unknown>}) as Record<string, any>;
+    assert.notEqual(reply.isError, true, JSON.stringify(reply));
+    return reply.structuredContent.data;
+  };
+  const tools: Record<string, () => Promise<any>> = {
+    cortex_status: () => call('cortex_status', {}),
+    cortex_search: () => call('cortex_search', {query: 'zumaque'}),
+    cortex_find: () => call('cortex_find', {query: 'zumaque inventado'}),
+    cortex_context: async () => ({...await call('cortex_context', {intent: 'zumaque inventado', project: 'faro'}), pending: []}),
+    cortex_explain: () => call('cortex_explain', {claim_id}),
+    cortex_get: async () => [], cortex_history: async () => [],
+  };
+  assert.deepEqual((await client.listTools()).tools.map(tool => tool.name).sort(), Object.keys(tools).sort());
+  for (const [name, answer] of Object.entries(tools)) {
+    const said = JSON.stringify(await answer());
+    for (const hidden of [lapsed, task, LAPSED, TASK]) assert.ok(!said.includes(hidden), `${name}: ${said}`);
+    if (name === 'cortex_status') assert.match(said, /"(records|notes|current_notes|notes_in_force|record_count)":1\b/);
+  }
+});
+
+// C4
+
+const context = (store: Store, extra: object = {}) => store.reader(scope).context({intent: 'pintar la verja inventada', ...extra}) as Record<string, any>;
+
+test('C4: an intention of the asked project that is due is among what is pending, as an intention and not as a permission', t => {
+  const w = workspace(t);
+  const time = {now: NOW + 3 * 86_400_000};
+  const store = w.open(w.db, {clock: () => time.now});
+  saved(store, 'note', 'la verja inventada se pinta de verde', {project: 'faro'});
+  const base = saved(store, 'base', 'texto inventado base');
+  const add = (key: string, extra: object = {}, when = 1) => (runAgenda(store, scope, 'add', {...observation(key, `llamar al taller inventado ${key}\nsegunda línea`), project: 'faro',
+    type: 'commitment', match: 'all', conditions: [{on: 'date', at: day(when)}], expires_at: day(200), ...extra}) as {agenda_id: string}).agenda_id;
+  const task = add('uno');
+  add('otro proyecto', {project: 'muelle'});
+  add('sin proyecto', {project: undefined});
+  add('todavía no', {}, 100);
+  const [closed, later, waits] = [add('cerrada'), add('aplazada'), add('caída')];
+  runAgenda(store, scope, 'abandon', {agenda_id: closed, reason_code: 'mistaken', idempotency_key: 'x'});
+  runAgenda(store, scope, 'defer', {agenda_id: later, until: day(50), idempotency_key: 'y'});
+  depends(w.db, scope, 'add', {dependent_id: waits, condition_id: base});
+  store.execute(scope, 'revoke', revocation('r', base));
+  for (const layer of ['card', 'summary']) {
+    const reply = context(store, {project: 'faro', layer});
+    assert.deepEqual(reply.pending.map((item: any) => [item.id, item.kind, item.state, item.first_line]),
+      [[task, 'intention', 'due', 'llamar al taller inventado uno']], layer);
+    assert.deepEqual([reply.grants, reply.state, reply.reasons, reply.notes.length], ['none', 'sufficient', [], 1]);
+  }
+  // It is said whatever the words, and it does not make up for having found nothing.
+  const other = context(store, {project: 'faro', intent: 'palabra ajena'});
+  assert.deepEqual([other.pending.map((item: any) => item.id), other.state, other.reasons], [[task], 'insufficient', ['nothing_relevant']]);
+  // Only when its project is asked for.
+  assert.deepEqual(context(store).pending, []);
+  // A clock that decides nothing says nothing of the agenda.
+  time.now = Date.parse('2001-01-01T00:00:00Z');
+  assert.deepEqual(context(store, {project: 'faro'}).pending, []);
+});
+
+test('C4: many intentions leave room for what the task asks, and what does not fit is counted', t => {
+  const w = workspace(t);
+  const store = w.open(w.db, DAY);
+  for (let i = 0; i < 4; i++) saved(store, `n${i}`, `la verja inventada ${i} ${'se pinta de verde. '.repeat(12)}`, {project: 'faro'});
+  for (let i = 0; i < 60; i++) runAgenda(store, scope, 'add', {...observation(`t${i}`, `tarea inventada ${i} ${'x'.repeat(150)}`), project: 'faro',
+    type: 'intention', match: 'all', conditions: [{on: 'date', at: day(1)}], expires_at: day(200)});
+  const alone = context(store, {max_bytes: 4096, layer: 'card'});
+  const reply = context(store, {max_bytes: 4096, layer: 'card', project: 'faro'});
+  assert.ok(Buffer.byteLength(JSON.stringify(reply)) < 4096);
+  assert.deepEqual(reply.notes.length, alone.notes.length);
+  assert.ok(reply.pending.length > 0);
+  assert.deepEqual([reply.pending.length + reply.coverage.left_out, reply.reasons], [60, ['did_not_fit']]);
+});
+
+test('C4: a conclusion and a note whose condition is not met wait for attention at the start, without saying what is not met', t => {
+  const w = workspace(t);
+  const store = w.open(w.db, DAY);
+  const save = (key: string, extra: object = {}) => saved(store, key, `texto inventado ${key}`, {project: 'faro', ...extra});
+  const [base, note, elsewhere, source, plain, held] = [save('base'), save('note'), save('elsewhere', {project: 'muelle'}), save('source'), save('plain'), save('held')];
+  const claim = (key: string, record_id: string) => (store.execute(scope, 'claim_add', {statement: `afirmación inventada ${key}`, idempotency_key: key,
+    support: [{record_id, group: key}]}) as {claim_id: string}).claim_id;
+  const [direct, through] = [claim('direct', plain), claim('through', source)];
+  const add = (key: string, when: number) => (runAgenda(store, scope, 'add', {...observation(key, `tarea inventada ${key}`), project: 'faro', type: 'intention',
+    match: 'all', conditions: [{on: 'date', at: day(when)}], expires_at: day(200)}) as {agenda_id: string}).agenda_id;
+  const [dueTask, laterTask] = [add('due', 1), add('later', 100)];
+  const attention = () => (readRequest(store, scope, {schema_version: 1, steps: [{op: 'start', project: 'faro', kinds: ['dato'], max_bytes: 50_000,
+    attention: {max_bytes: 30_000}}]}) as {steps: any[]}).steps[0].attention;
+  assert.deepEqual(attention().items.map((item: any) => item.kind), ['due']);
+  for (const id of [note, elsewhere, source, direct, dueTask, laterTask]) depends(w.db, scope, 'add', {dependent_id: id, condition_id: base});
+  store.execute(scope, 'revoke', revocation('r', base));
+  const reply = attention();
+  const of = (kind: string) => reply.items.filter((item: any) => item.kind === kind).map((item: any) => item.claim_id ?? item.agenda_id ?? item.record_id).sort();
+  assert.deepEqual([of('condition'), of('claim'), of('due')], [[note, source, direct, dueTask, laterTask].sort(), [through], []]);
+  assert.deepEqual([reply.counts.condition, reply.total, reply.authorizes_action], [5, 6, false]);
+  for (const item of reply.items) if (item.kind === 'condition') assert.deepEqual(item.changes.at(0), {on: 'condition_not_met'});
+  const said = JSON.stringify(reply);
+  assert.ok(!said.includes(base) && !said.includes('afirmación inventada') && !said.includes(elsewhere) && !said.includes(held));
+  assert.equal(reply.items.find((item: any) => item.record_id === note).untrusted_text, 'texto inventado note');
+  // A conclusion can be put off, and asks again when something else of it falls; linked with what holds now, it stops asking.
+  runAgenda(store, scope, 'defer', {claim_id: direct, until: day(50), idempotency_key: 'd'});
+  assert.ok(attention().items.every((item: any) => item.claim_id !== direct));
+  depends(w.db, scope, 'remove', {dependent_id: note, condition_id: base});
+  assert.ok(attention().items.every((item: any) => item.record_id !== note));
+  // The command says the same to the person.
+  const shown = cli(w, ['agenda', 'due', w.scope, w.db, '--project', 'faro'], {}).stdout;
+  assert.match(shown, new RegExp(`Nota ${source}: `));
+  assert.ok(!shown.includes('undefined') && !shown.includes(base), shown);
 });
