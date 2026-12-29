@@ -1116,3 +1116,122 @@ test('C4: in invented notes, spacing moves nothing and any change of what is sai
   }
   assert.deepEqual(failures, []);
 });
+
+// Parts of one section that begin with the same words: which one is where is told by its number, not by its length.
+function repeatedCut(t: TestContext, unit: string, count: number, gap: string) {
+  const spread = (gaps: boolean) => Array.from({length: count},
+    (_, i) => gaps && i < count / 2 ? unit.replaceAll(' ', gap) : unit).join(unit.endsWith('.') ? ' ' : '\n');
+  for (const [before, after] of [[true, false], [false, true]]) {
+    const ws = setup(t, {'a.md': `# Huerto\n\n${spread(before)}\n`});
+    ws.save();
+    const first = ws.records();
+    ws.write('a.md', `# Huerto\n\n${spread(after)}\n`);
+    const plan = ws.preview();
+    assert.match(plan, NOTHING, `${unit}: ${before ? 'fewer' : 'more'} spaces\n${plan}`);
+    ws.save();
+    assert.deepEqual(ws.records(), first);
+  }
+}
+
+test('C4: spaces move nothing in a long note of identical lines, sentences or table rows', t => {
+  repeatedCut(t, '- [ ] regar el limonero', 220, '   ');
+  repeatedCut(t, 'La casa se revisa cada semana.', 330, '   ');
+  repeatedCut(t, '| lunes | nada |', 450, '   ');
+});
+
+test('C4: spaces move nothing when a repetitive word longer than a chunk follows other text', async t => {
+  limits.chunk = 200;
+  t.after(() => { limits.chunk = 4000; });
+  const ws = workspace(t);
+  const moved: string[] = [];
+  for (const [count, length] of [[5, 500], [5, 1000], [10, 250], [10, 700], [10, 2000]]) {
+    const note = (gap: string) => `# H\n\n${sentences('casa', count).replaceAll('. ', gap)}\n\n` +
+      `${'x'.repeat(length)} ${'x'.repeat(length + 100)}\n`;
+    for (const [i, [before, after]] of [['. ', '.      '], ['.      ', '. ']].entries()) {
+      const name = `n${count}-${length}-${i}`;
+      const folder = join(ws.dir, name), database = join(ws.dir, `${name}.sqlite`);
+      mkdirSync(folder);
+      const run = async (source: string, ...flags: string[]) => {
+        writeFileSync(join(folder, 'a.md'), source);
+        let out = '';
+        await importCommand([folder, ws.scope, database, '--name', 'notas', ...flags],
+          {out: text => { out += text; }, err: text => { out += text; }});
+        return out;
+      };
+      const original = note(before);
+      await run(original, '--confirm', /--confirm ([0-9a-f]{16})/.exec(await run(original))![1]);
+      if (!NOTHING.test(await run(note(after)))) moved.push(name);
+    }
+  }
+  assert.deepEqual(moved, []);
+});
+
+// The words of a stored note are put together once, not once for each file that is compared with it.
+test('C10: the words of what is stored are joined once, however many files were edited', async t => {
+  const note = (i: number, word: string) => `# campos\n\n${`Apunte ${word} ${i}. `.repeat(20)}\n`;
+  const files = (word: string) => Object.fromEntries(Array.from({length: 30}, (_, i) => [`n${i}.md`, note(i, word)]));
+  const ws = setup(t, files('inventado'));
+  ws.save();
+  const stored = ws.records().reduce((sum, record) => sum + record.text.split(/\s+/).length, 0);
+  for (const [name, content] of Object.entries(files('corregido'))) ws.write(name, content);
+  let out = '';
+  work.joined = 0;
+  await importCommand([ws.folder, ws.scope, ws.database], {out: text => { out += text; }, err: text => { out += text; }});
+  assert.match(out, /Trozos a guardar: 30\./);
+  // A stored note is read in two ways at most, and a new one in one.
+  assert.ok(work.joined > 0 && work.joined <= 4 * stored, `${work.joined} words joined of ${stored} stored`);
+});
+
+// The invented notes above never say the same twice. These say little else.
+test('C4: in invented notes full of repeated text, spacing moves nothing and one line more or less is saved', async t => {
+  limits.chunk = 200;
+  t.after(() => { limits.chunk = 4000; });
+  const ws = workspace(t);
+  const failures: string[] = [];
+  const units = ['La casa se revisa.', '- [ ] regar', '| lunes | nada |', 'La casa se revisa cada semana.'];
+  for (let seed = 1; seed <= 150 && failures.length < 5; seed++) {
+    let state = seed;
+    const next = () => {
+      state = (state + 0x6d2b79f5) | 0;
+      let x = Math.imul(state ^ (state >>> 15), 1 | state);
+      x = (x + Math.imul(x ^ (x >>> 7), 61 | x)) ^ x;
+      return ((x ^ (x >>> 14)) >>> 0) / 4294967296;
+    };
+    const below = (n: number) => Math.floor(next() * n);
+    const unit = units[below(units.length)];
+    // A block is a word longer than a chunk, or lines that are nearly all the same one.
+    const block = (): string | string[] => next() < 0.2 ? 'x'.repeat(100 + below(900)) :
+      Array.from({length: 1 + below(30)}, () => next() < 0.8 ? unit : units[below(units.length)]);
+    const parts = Array.from({length: 1 + below(3)}, () => ({title: ['A', 'B', 'H'][below(3)], level: 1 + below(3),
+      blocks: Array.from({length: 1 + below(3)}, block)}));
+    const render = (of: typeof parts, loose: boolean) => '# H\n\n' + of.map(part => `${'#'.repeat(part.level)} ` +
+      `${part.title}\n\n` + part.blocks.map(lines => typeof lines === 'string' ? lines :
+        lines.map(line => loose && next() < 0.5 ? line.replaceAll(' ', '    ') : line)
+          .join(loose && next() < 0.3 ? '\n' : ' ')).join('\n\n')).join('\n\n') + '\n';
+    const folder = join(ws.dir, `n${seed}`), database = join(ws.dir, `d${seed}.sqlite`);
+    mkdirSync(folder);
+    const run = async (source: string, ...flags: string[]) => {
+      writeFileSync(join(folder, 'a.md'), source);
+      let out = '';
+      await importCommand([folder, ws.scope, database, '--name', 'notas', ...flags],
+        {out: text => { out += text; }, err: text => { out += text; }});
+      return out;
+    };
+    const original = render(parts, next() < 0.5);
+    await run(original, '--confirm', /--confirm ([0-9a-f]{16})/.exec(await run(original))![1]);
+    const loose = render(parts, next() < 0.7);
+    if (!NOTHING.test(await run(loose))) failures.push(`seed ${seed}, spacing:\n${original}----\n${loose}`);
+    const changed = structuredClone(parts);
+    const lists = changed.flatMap(part => part.blocks).filter(lines => Array.isArray(lines));
+    if (lists.length > 0) {
+      const lines = lists[below(lists.length)];
+      if (next() < 0.5 || lines.length === 1) lines.push(unit);
+      else lines.pop();
+      const content = render(changed, false);
+      if (NOTHING.test(await run(content))) failures.push(`seed ${seed}, content:\n${original}----\n${content}`);
+    }
+    rmSync(folder, {recursive: true});
+    rmSync(database, {force: true});
+  }
+  assert.deepEqual(failures, []);
+});
