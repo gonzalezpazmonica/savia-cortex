@@ -386,6 +386,26 @@ test('C4: a claim that waits because of a withdrawn condition is answered like o
   assert.equal(shape.properties.conditions_not_met, undefined);
 });
 
+// A withdrawal cut off between its record and the recomputation leaves the claim waiting: the terminal says `denied`.
+test('C4: over MCP a claim that waits to be recomputed is answered like one that does not exist', {timeout: 60_000}, async t => {
+  const {w, second, claim} = scene(t);
+  const reason = w.note('Invented reason of a withdrawal.');
+  const s = await connect(t, w);
+  const reply = (claim_id: string) => s.raw('cortex_explain', {claim_id});
+  const absent = await reply('absent');
+  assert.equal((await s.call('cortex_explain', {claim_id: claim})).claim.state, 'current');
+  const cut = new Store(w.database, false, undefined, undefined, {afterWithdrawalRecorded: () => { throw new Error('cut'); }});
+  try {
+    assert.throws(() => cut.execute(scope, 'withdraw', {reason_record_id: reason, record_ids: [second], idempotency_key: 'w-cut'}), /cut/);
+  } finally {
+    cut.close();
+  }
+  assert.deepEqual(explain(w, claim), {claim_id: claim, state: 'denied'});
+  assert.deepEqual(await reply(claim), absent);
+  w.run('recompute', {});
+  assert.equal((await s.call('cortex_explain', {claim_id: claim})).claim.state, 'stale');
+});
+
 // ── C5 and C6 ──────────────────────────────────────────────────────────────
 
 test('C5: the descriptions say when to use each tool and what a reply does not mean', {timeout: 60_000}, async t => {
