@@ -182,19 +182,24 @@ test('C3: what each version of SQLite says of a broken index of Cortex is known,
   ]) assert.equal(damagedIndex(line), undefined, line);
 });
 
-// A page of the notes that is broken too is still damage of the file, whatever is said of an index beside it.
-test('C3: a broken index beside a broken table is a damaged file, and nothing is written', t => {
+// A page that is not of an index of Cortex and is broken too is still damage of the file. SQLite says the two at once.
+test('C3: a broken index beside another broken page is a damaged file, and nothing is written', t => {
   const w = workspace(t);
   const db = new DatabaseSync(w.path);
   db.enableDefensive?.(false);
   db.exec('UPDATE rel_ns_1_data SET block=zeroblob(length(block)) WHERE id>10');
-  const {rootpage} = db.prepare("SELECT rootpage FROM sqlite_schema WHERE name='claims'").get() as {rootpage: number};
+  const {rootpage} = db.prepare("SELECT rootpage FROM sqlite_schema WHERE type='index' AND tbl_name='receipts'").get() as {rootpage: number};
   const size = Number(db.prepare('PRAGMA page_size').get()!.page_size);
   db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
   db.close();
   const file = openSync(w.path, 'r+');
   writeSync(file, Buffer.alloc(size, 0xff), 0, size, (rootpage - 1) * size);
   closeSync(file);
+  const reader = new DatabaseSync(w.path, {readOnly: true});
+  const said = reader.prepare('PRAGMA quick_check').all().map(row => String(row.quick_check));
+  reader.close();
+  assert.match(said[0], /btreeInitPage/);
+  assert.match(said.at(-1)!, /rel_ns_1/);
   const before = held(w.dir);
   assert.deepEqual(check(w).problems.map(problem => problem.code), ['DATABASE_DAMAGED']);
   const repaired = check(w, '--repair-index');
