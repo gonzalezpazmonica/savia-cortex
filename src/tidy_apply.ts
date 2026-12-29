@@ -60,7 +60,7 @@ function joinedOf(main: Store, scope: Scope, row: TidyRow, notes: TidyNote[]): J
 
 // The card as it is now, every note whole. Its hash covers all of it.
 function cardOf(main: Store, scope: Scope, row: TidyRow): Card {
-  const now = main.tidyStandings(scope.namespace, [idsOf(row)])[0];
+  const now = main.tidyInForce(scope.namespace, [idsOf(row)])[0];
   const changed = idsOf(row).filter(id => now.get(id) !== 'current').map(record_id => ({record_id, now: now.get(record_id)!}));
   if (changed.length > 0) throw new NotApplied('CHANGED', changed);
   const {proposal_id, kind, reason, said_by, proposed_at} = row;

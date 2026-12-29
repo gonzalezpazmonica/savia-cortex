@@ -118,7 +118,9 @@ export type AsideReply = {action: 'set_aside' | 'recover'; record_id: string; al
 type AsideAs = {via: string; at: string};
 
 // SC-019: how a note of a card stands now, by the one rule of what is served.
-export type Standing = 'current' | 'replaced' | 'withdrawn' | 'set_aside' | 'not_found';
+export type Standing = 'current' | 'replaced' | 'withdrawn' | 'set_aside' | 'not_found' |
+  // Kept and not in force: only from `tidyInForce`.
+  'condition_not_met' | 'agenda';
 // A note of a card as the person is shown it. `depend_on_it` are the notes derived from it, and `conclusions` those that rest on it.
 export type TidyNote = {record_id: string; version: number; text: string; source_ref: string; observed_at: string; recorded_at: string} &
   NoteFields & {depend_on_it: string[]; conclusions: string[]};
@@ -1181,6 +1183,17 @@ export class Store {
         return [id, how === 'withdrawn' || derived.has(id) ? 'withdrawn' : how ?? (aside.has(id) ? 'set_aside' : 'current')];
       }));
     });
+  }
+
+  // The same for a card that waits or is about to, which is only about notes that every read gives as in force (`currentNotes`
+  // in src/reads.ts): not one whose condition is not met, nor the text of an intention. What was applied is undone without
+  // asking it, because a note can wait for a condition and be where the card left it.
+  tidyInForce(namespace: string, cards: string[][]): Array<Map<string, Standing>> {
+    const {replaced} = this.named(namespace);
+    const own = new Set(cards.flatMap(ids => ids.filter(id => ids.includes(replaced.get(id) ?? ''))));
+    const {lapsed} = claims.conditions(this.db, namespace, new Set([...this.hiddenByLedger(namespace)].filter(id => !own.has(id))));
+    return this.tidyStandings(namespace, cards).map(card => new Map([...card].map(([id, how]): [string, Standing] =>
+      [id, how !== 'current' ? how : lapsed.has(id) ? 'condition_not_met' : agenda.isIntention(this.db, namespace, id) ? 'agenda' : how])));
   }
 
   // The notes of a card, whole. Only for ones that `tidyStandings` has as current.

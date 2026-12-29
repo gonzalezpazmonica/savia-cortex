@@ -293,7 +293,7 @@ export class TidyStore {
   // Gives those left that can be shown.
   private prune(main: Store, scope: Scope, {gone, away}: Fallen): TidyRow[] {
     const waiting = this.rows(scope, "state='waiting'");
-    const now = main.tidyStandings(scope.namespace, waiting.map(idsOf));
+    const now = main.tidyInForce(scope.namespace, waiting.map(idsOf));
     return waiting.filter((row, i) => {
       if (current(row.notes, now[i]) && !gone.has(row.proposal_id)) return !away.has(row.proposal_id);
       this.drop(row.proposal_id);
@@ -347,7 +347,7 @@ export class TidyStore {
         return false;
       });
       const said: Proposed = {added: [], already_waiting: 0, answered_before: 0, not_in_force: 0, not_repeated: 0, left_out: 0};
-      const now = main.tidyStandings(scope.namespace, candidates.map(idsOf));
+      const now = main.tidyInForce(scope.namespace, candidates.map(idsOf));
       let room = Math.max(0, MAX_WAITING - waiting.length);
       const at = new Date().toISOString();
       const covered = (asked: Parameters<typeof resolution>[3]) => rules.length > 0 && this.resolution(main, scope, rules, asked).change !== undefined;

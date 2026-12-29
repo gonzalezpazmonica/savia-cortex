@@ -541,7 +541,7 @@ export async function searchUnions(where: Where, scope: Scope, yes: string, sign
       asked++;
       if (reply.picks.length === 0) { memory.tellUnion(scope, model, item.pair, 'no'); continue; }
       const card: Candidate = {kind: 'union', reason: 'each_adds', notes: item.notes.map(({record_id, version}) => ({record_id, version})), sentences: reply.picks};
-      const notes = sharing(where.database, main => main.tidyStandings(scope.namespace, [item.notes.map(note => note.record_id)])[0]);
+      const notes = sharing(where.database, main => main.tidyInForce(scope.namespace, [item.notes.map(note => note.record_id)])[0]);
       if ([...notes.values()].some(standing => standing !== 'current')) { changed++; continue; }
       // Numbers that are there and yet make no union: out of order, of one note alone, or that say a thing twice.
       if (unionOf(item.notes, reply.picks) === undefined) {

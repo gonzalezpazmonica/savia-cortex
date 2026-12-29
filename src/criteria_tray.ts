@@ -57,7 +57,7 @@ export function resolution(main: Store, scope: Scope, held: Criterion[], asked: 
   const mine = held.filter(one => one.rule.kind === asked.kind);
   if (mine.length === 0 || !inClass(asked)) return none;
   const ids = asked.notes.map(note => note.record_id);
-  const now = main.tidyStandings(namespace, [ids])[0];
+  const now = main.tidyInForce(namespace, [ids])[0];
   if (ids.some(id => now.get(id) !== 'current')) return none;
   const notes = main.tidyNotes(namespace, ids);
   if (notes.length === 2) {

@@ -175,7 +175,7 @@ The order is refused whole, before any card, with `INVALID_INPUT` (shape, an ans
 
 | `code` | Meaning |
 |---|---|
-| `CHANGED` | A note, also the one that would stay, was corrected, set aside or withdrawn. `changed` names it and how it is now. The proposal leaves the tray |
+| `CHANGED` | A note, also the one that would stay, was corrected, set aside or withdrawn, or no read gives it as in force: its condition is not met, or it is of the agenda. `changed` names it and how it is now. The proposal leaves the tray |
 | `HASH_MISMATCH` | What was shown is not what there is now. Show it again |
 | `HAS_DEPENDENTS` | Another note derives from the one that would leave and would be erased with it, with no way back. Keep that one, or set it aside |
 | `JOIN_NOT_AVAILABLE` | The card does not say with which sentences: only one of kind `union` does. It goes on waiting |
