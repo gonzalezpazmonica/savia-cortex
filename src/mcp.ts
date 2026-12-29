@@ -123,8 +123,8 @@ function diagnostic(code: string, detail?: string) {
 async function main() {
   process.umask(0o077);
   refuseInsideModelCall();
-  // --tidy, last, publishes the tools of the tidy tray (SC-021); --form, before it, asks the person in the client (SC-008 A2).
-  // Both off unless given.
+  // --criteria, last, publishes those of the criteria (SC-029); --tidy, before it, those of the tidy tray (SC-021); --form,
+  // before both, asks the person in the client (SC-008 A2). All off unless given.
   const argv = process.argv.slice(2);
   // SC-006 annex A7: --default stands for the two paths, and --proposals after it for the queue of that memory.
   if (argv[0] === '--default') {
@@ -133,6 +133,8 @@ async function main() {
     argv.splice(0, 1, found.identity.path, found.database.path);
     argv.splice(3, 0, ...queue);
   }
+  const ruling = argv.length > 4 && argv.at(-1) === '--criteria';
+  if (ruling) argv.pop();
   const tidying = argv.length > 4 && argv.at(-1) === '--tidy';
   if (tidying) argv.pop();
   const form = argv.length === 5 && argv[4] === '--form';
@@ -141,7 +143,7 @@ async function main() {
   // The proposal tools exist only when the launch names a proposal store (docs/contracts/mcp-v0-proposals.md).
   const proposing = argv.length === 4 && flag === '--proposals' && !!proposalsPath;
   if (!(argv.length === 2 || proposing) || !scopePath || !databasePath) {
-    process.stderr.write('Usage: node --experimental-strip-types src/mcp.ts <scope.json> <database> [--proposals <proposal-store> [--form] [--tidy]]\n');
+    process.stderr.write('Usage: node --experimental-strip-types src/mcp.ts <scope.json> <database> [--proposals <proposal-store> [--form] [--tidy] [--criteria]]\n');
     process.exitCode = 2;
     return;
   }
@@ -182,10 +184,13 @@ async function main() {
   // The tray lives in the proposal store: where that cannot be used, neither can the tray.
   const tidy = tidying && proposals ? openTidy({scopePath, databasePath, proposalsPath: proposalsPath!, identity, diagnostic, warnings,
     client: form ? formClient : undefined}) : undefined;
+  // Neither can the criteria, whose drafts live there too. Loaded only then, so that no other launch takes longer.
+  const criteria = ruling && proposals ? (await import('./mcp_criteria.ts')).openCriteria({scopePath, databasePath, proposalsPath: proposalsPath!,
+    identity, diagnostic, warnings, client: formClient}) : undefined;
   const server = new CortexServer({name: 'savia-cortex', version: VERSION}, {
     capabilities: {tools: {}}, instructions: instructions(!!proposals, !!tidy),
   }, () => isExpired(identity));
-  const tools = [...readTools(!!proposals, !!tidy), ...proposals?.tools ?? [], ...tidy?.tools ?? []];
+  const tools = [...readTools(!!proposals, !!tidy), ...proposals?.tools ?? [], ...tidy?.tools ?? [], ...criteria?.tools ?? []];
   let storeOpen = true;
   const closeStore = () => {
     if (!storeOpen) return;
@@ -232,6 +237,7 @@ async function main() {
     if (typeof call.name !== 'string') throw invalidInput('name', 'must be a string');
     if (call.task !== undefined) throw invalidInput('task', 'is not supported');
     if (tidy?.serves(call.name)) return tidy.handle(call.name as string, call.arguments, extra.signal);
+    if (criteria?.serves(call.name)) return criteria.handle(call.name as string, call.arguments, extra.signal);
     if (!TOOLS.some(tool => tool.name === call.name)) {
       throw new McpError(ErrorCode.InvalidParams, 'Unknown Cortex tool. Change the request.', {code: 'UNKNOWN_TOOL', action: 'change'});
     }

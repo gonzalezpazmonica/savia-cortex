@@ -473,6 +473,7 @@ test('C5: only the tools that change move their version', () => {
     cortex_status: '2', cortex_search: '3', cortex_find: '3', cortex_get: '3', cortex_history: '2',
     cortex_propose_observe: '3', cortex_propose_correct: '3', cortex_propose_revoke: '2', cortex_proposal_status: '1',
     cortex_tidy_batch: '2', cortex_tidy_ask: '2', cortex_tidy_undo: '2',
+    cortex_criteria: '2', cortex_criterion_propose: '2', cortex_criterion_ask: '2',
   });
 });
 

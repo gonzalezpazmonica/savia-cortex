@@ -4,6 +4,8 @@
 // person was shown are not kept either. Nothing here changes a note: that is src/tidy_apply.ts.
 import { createHash, randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
+import { type Criterion, type Rule, ruleFrom, sameRule } from './criteria.ts';
+import { type Change, resolution, usable } from './criteria_tray.ts';
 import { CortexError } from './errors.ts';
 import { ProposalStore } from './proposal_store.ts';
 import type { Scope } from './schema.ts';
@@ -40,10 +42,14 @@ export type TidyRow = Candidate & {proposal_id: string; said_by: {source: 'rule'
   state: State; answer: string | null; subject: string | null; batch_id: string | null; position: number | null; answered_at: string | null};
 export type Proposed = {added: string[]; already_waiting: number; answered_before: number; not_in_force: number; not_repeated: number; left_out: number;
   // Unions that cannot be made of those sentences, or of those notes. Only when there is any.
-  not_joinable?: number};
+  not_joinable?: number;
+  // SC-029: those that a criterion of the person covered. They were applied and are not in `added`.
+  resolved?: string[]};
 // What a pass of the rules adds to a call of `propose`: which cards, waiting or proposed, still stand, and how many more
 // candidates it has behind these, which are left out too once these do not fit.
 export type Pass = {stands?: (card: Candidate & {said_by?: TidyRow['said_by']}) => boolean; more?: number};
+// SC-029: a rule that waits for a yes, and who wrote it.
+export type Draft = {draft_id: string; rule: Rule; replaces: string | null; by: 'person' | 'assistant'; proposed_at: string};
 export type Batch = {batch_id: string; kind: Kind; applied_at: string;
   cards: Array<{proposal_id: string; state: 'applied' | 'undone'; answer: string; record_ids: string[]}>};
 export type Summary = {waiting: number; max: number;
@@ -69,7 +75,18 @@ const SCHEMA = `
     principal TEXT NOT NULL, namespace TEXT NOT NULL, source TEXT NOT NULL, left_out INTEGER NOT NULL, ended_at TEXT NOT NULL,
     PRIMARY KEY(principal, namespace, source)
   ) STRICT;
+  CREATE TABLE IF NOT EXISTS criterion_drafts (
+    id TEXT PRIMARY KEY, principal TEXT NOT NULL, namespace TEXT NOT NULL, rule TEXT NOT NULL, replaces TEXT,
+    source TEXT NOT NULL CHECK (source IN ('person','assistant')), proposed_at TEXT NOT NULL
+  ) STRICT;
+  CREATE TABLE IF NOT EXISTS criterion_noes (
+    principal TEXT NOT NULL, namespace TEXT NOT NULL, rule TEXT NOT NULL, PRIMARY KEY(principal, namespace, rule)
+  ) STRICT;
+  CREATE TABLE IF NOT EXISTS criterion_seen (
+    principal TEXT NOT NULL, namespace TEXT NOT NULL, seen_at TEXT NOT NULL, PRIMARY KEY(principal, namespace)
+  ) STRICT;
 `;
+const MAX_DRAFTS = 20;
 
 export function only(data: Record<string, unknown>, keys: string[]) {
   if (Object.keys(data).some(key => !keys.includes(key))) throw new CortexError('INVALID_INPUT');
@@ -222,7 +239,9 @@ export class TidyStore {
     if (model !== null && (typeof model !== 'string' || !MODEL.test(model))) throw new CortexError('INVALID_INPUT');
     if (!Array.isArray(items) || items.length > MAX_CANDIDATES) throw new CortexError('INVALID_INPUT');
     const candidates = items.map(candidateFrom);
-    return this.transaction(() => {
+    const said_by: TidyRow['said_by'] = {source: model === null ? 'rule' : 'model', model};
+    const rules = main.writable ? usable(main, scope) : [];
+    const reply = this.transaction(() => {
       this.settle(main, scope);
       this.prune(main, scope);
       for (const row of this.rows(scope, "state='waiting'")) if (!stands(row)) this.drop(row.proposal_id);
@@ -230,6 +249,7 @@ export class TidyStore {
       const now = main.tidyStandings(scope.namespace, candidates.map(idsOf));
       let room = MAX_WAITING - this.rows(scope, "state='waiting'").length;
       const at = new Date().toISOString();
+      const covered = (asked: Parameters<typeof resolution>[3]) => rules.length > 0 && this.resolution(main, scope, rules, asked).change !== undefined;
       candidates.forEach((candidate, i) => {
         const {kind, reason, notes} = candidate;
         const before = this.rows(scope, 'kind=? AND pair=?', kind, pairOf(notes));
@@ -239,14 +259,15 @@ export class TidyStore {
         // They take one yes for all of them, so it is not left to who proposes.
         else if (kind === 'repeated' && !this.identical(main, scope, candidate)) said.not_repeated++;
         else if (kind === 'union' && !this.joinable(main, scope, candidate)) said.not_joinable = (said.not_joinable ?? 0) + 1;
-        else if (room === 0) said.left_out++;
+        // SC-029: what a criterion covers takes no room, because it does not stay.
+        else if (room <= 0 && !covered({...candidate, said_by})) said.left_out++;
         else if (stands(candidate)) {
+          if (!covered({...candidate, said_by})) room--;
           const id = randomUUID();
           this.db.prepare("INSERT INTO tidy_proposals VALUES(?,?,?,?,?,?,?,?,?,?,'waiting',NULL,NULL,NULL,NULL,NULL,?)").run(id, scope.principal, scope.namespace,
             kind, reason, model === null ? 'rule' : 'model', model, JSON.stringify(notes.map(note => [note.record_id, note.version])), pairOf(notes), at,
             candidate.sentences === undefined ? null : JSON.stringify(candidate.sentences.map(({record_id, sentence}) => [idsOf(candidate).indexOf(record_id), sentence])));
           said.added.push(id);
-          room--;
         }
       });
       if (said.left_out > 0) said.left_out += more;
@@ -254,6 +275,119 @@ export class TidyStore {
         .run(scope.principal, scope.namespace, model === null ? 'rule' : `model:${model}`, said.left_out, at);
       return said;
     });
+    if (rules.length === 0) return reply;
+    const resolved = new Set(this.resolve(main, scope));
+    const mine = reply.added.filter(id => resolved.has(id));
+    return {...reply, added: reply.added.filter(id => !resolved.has(id)), ...(mine.length > 0 && {resolved: mine})};
+  }
+
+  // SC-029: which of these criteria cover a proposal, and their answer. What the person already answered of the same notes under
+  // any kind is not left to a criterion: it waits for them.
+  resolution(main: Store, scope: Scope, held: Criterion[], asked: Parameters<typeof resolution>[3]): ReturnType<typeof resolution> {
+    const found = resolution(main, scope, held, asked);
+    if (found.criteria.length === 0) return found;
+    const before = this.rows(scope, `kind IN (${quoted(KIND_NAMES)}) AND pair=?`, pairOf(asked.notes));
+    return this.decided(main, scope, before) ? {criteria: []} : found;
+  }
+
+  // The proposals that wait and that a criterion of the person covers.
+  covered(main: Store, owner: Scope): Array<{row: TidyRow; criterion: string; change: Change}> {
+    const scope = scopeFrom(owner);
+    const rules = usable(main, scope);
+    if (rules.length === 0) return [];
+    return KIND_NAMES.flatMap(kind => this.waiting(main, scope, kind)).flatMap(row => {
+      const {criteria, change} = this.resolution(main, scope, rules, row);
+      return change ? [{row, criterion: criteria[0], change}] : [];
+    });
+  }
+
+  // SC-029: applies them, each on its own, whole or not at all, and gives which ones. All is looked at again in the transaction
+  // that writes: a criterion revoked or a note changed in between leaves the proposal where it was.
+  resolve(main: Store, owner: Scope): string[] {
+    const scope = scopeFrom(owner);
+    const batches = Map.groupBy(this.covered(main, scope), found => found.criterion);
+    return [...batches].flatMap(([criterion, cards]) => {
+      const batch_id = batchIdOf(cards.map(({row}) => row.proposal_id));
+      return cards.flatMap(({row, change}, position) => {
+        const id = row.proposal_id;
+        const check = () => {
+          const now = this.resolution(main, scope, usable(main, scope), row);
+          if (now.criteria[0] !== criterion || JSON.stringify(now.change) !== JSON.stringify(change)) throw new CortexError('CHANGED');
+        };
+        try {
+          this.transaction(() => {
+            const {door, ...does} = change;
+            this.applied(id, main.applyTidy(scope, id, {...does, batch_id, position, criterion}, check, door));
+          });
+          return [id];
+        } catch (error) {
+          if (error instanceof CortexError && ['CHANGED', 'HAS_DEPENDENTS', 'STALE_VERSION'].includes(error.code)) return [];
+          throw error;
+        }
+      });
+    });
+  }
+
+  // Every proposal that has an answer, the first answered first.
+  answers(main: Store, owner: Scope): TidyRow[] {
+    const scope = scopeFrom(owner);
+    return this.transaction(() => {
+      this.settle(main, scope);
+      return this.rows(scope, "state<>'waiting'").sort((a, b) => a.answered_at! < b.answered_at! ? -1 : a.answered_at! > b.answered_at! ? 1 : a.position! - b.position!);
+    });
+  }
+
+  // The rules that wait for a yes. One that does not fit the closed form, written by hand, is not one.
+  drafts(owner: Scope): Draft[] {
+    const {principal, namespace} = scopeFrom(owner);
+    return this.db.prepare('SELECT * FROM criterion_drafts WHERE principal=? AND namespace=? ORDER BY rowid').all(principal, namespace).flatMap(row => {
+      try {
+        return [{draft_id: String(row.id), rule: ruleFrom(JSON.parse(String(row.rule))), replaces: row.replaces as string | null,
+          by: row.source as Draft['by'], proposed_at: String(row.proposed_at)}];
+      } catch { return []; }
+    });
+  }
+
+  // The same rule asked for again is the same draft.
+  addDraft(owner: Scope, rule: Rule, by: Draft['by'], replaces: string | null): string {
+    const scope = scopeFrom(owner);
+    return this.transaction(() => {
+      const held = this.drafts(scope);
+      const same = held.find(one => sameRule(one.rule, rule) && one.replaces === replaces);
+      if (same) return same.draft_id;
+      if (held.length >= MAX_DRAFTS) throw new CortexError('LIMIT_EXCEEDED');
+      const id = randomUUID();
+      this.db.prepare('INSERT INTO criterion_drafts VALUES(?,?,?,?,?,?,?)').run(id, scope.principal, scope.namespace, JSON.stringify(rule), replaces, by,
+        new Date().toISOString());
+      return id;
+    });
+  }
+
+  dropDraft(owner: Scope, id: string) {
+    const {principal, namespace} = scopeFrom(owner);
+    this.transaction(() => this.db.prepare('DELETE FROM criterion_drafts WHERE id=? AND principal=? AND namespace=?').run(id, principal, namespace));
+  }
+
+  // The rules that Cortex proposed and the person did not want.
+  noes(owner: Scope): string[] {
+    const {principal, namespace} = scopeFrom(owner);
+    return this.db.prepare('SELECT rule FROM criterion_noes WHERE principal=? AND namespace=?').all(principal, namespace).map(row => String(row.rule));
+  }
+
+  sayNo(owner: Scope, rule: Rule) {
+    const {principal, namespace} = scopeFrom(owner);
+    this.transaction(() => this.db.prepare('INSERT OR IGNORE INTO criterion_noes VALUES(?,?,?)').run(principal, namespace, JSON.stringify(rule)));
+  }
+
+  // Up to when the person has been told what the criteria did; '' for never.
+  seen(owner: Scope): string {
+    const {principal, namespace} = scopeFrom(owner);
+    return String(this.db.prepare('SELECT seen_at FROM criterion_seen WHERE principal=? AND namespace=?').get(principal, namespace)?.seen_at ?? '');
+  }
+
+  setSeen(owner: Scope, at: string) {
+    const {principal, namespace} = scopeFrom(owner);
+    this.transaction(() => this.db.prepare('INSERT OR REPLACE INTO criterion_seen VALUES(?,?,?)').run(principal, namespace, at));
   }
 
   // Applied, and yet all of its notes are in force: the person has recovered by hand what the card set aside. Without its

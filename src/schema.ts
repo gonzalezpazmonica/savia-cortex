@@ -24,6 +24,8 @@ export type Labels = {kind: string | null; project: string | null};
 export type NoteFields = Labels & {entered_via: Door; principal: string | null};
 export const NO_FIELDS: NoteFields = {kind: null, project: null, entered_via: 'unknown', principal: null};
 const MAX_LABEL_BYTES = 128;
+// SC-029: what a criterion may do by itself. All of it can be undone.
+export const CRITERION_ACTIONS = ['keep_newest', 'keep_oldest', 'set_aside'] as const;
 
 const FIELD_COLUMNS = [
   ['kind', 'TEXT'],
@@ -109,6 +111,15 @@ export const TABLES = [
         namespace TEXT NOT NULL, union_id TEXT NOT NULL, position INTEGER NOT NULL CHECK (position>0),
         source_id TEXT NOT NULL, source_version INTEGER NOT NULL, sentence INTEGER NOT NULL CHECK (sentence>0),
         PRIMARY KEY(namespace, union_id, position), UNIQUE(namespace, union_id, source_id, sentence)
+      );
+      -- SC-029: the decisions of a person kept as a rule. \`text\` is what they said yes to and \`hash\` ties it to \`rule\`. What
+      -- each one did is in the receipts. \`forgiven\` is how many of its applications were undone when it was last kept.
+      CREATE TABLE IF NOT EXISTS criteria (
+        namespace TEXT NOT NULL, id TEXT NOT NULL, principal TEXT NOT NULL, text TEXT NOT NULL,
+        rule TEXT NOT NULL CHECK (ifnull(json_extract(rule,'$.action'),'') IN (${CRITERION_ACTIONS.map(action => `'${action}'`).join(',')})),
+        hash TEXT NOT NULL, state TEXT NOT NULL CHECK (state IN ('active','paused','revoked')),
+        via TEXT NOT NULL CHECK (via IN (${DOORS.map(door => `'${door}'`).join(',')})), approved_at TEXT NOT NULL,
+        changed_at TEXT NOT NULL, forgiven INTEGER NOT NULL, PRIMARY KEY(namespace, id)
       ) STRICT;
   `,
 ];
@@ -173,6 +184,13 @@ export const GUARDS = [
       CREATE TRIGGER IF NOT EXISTS guard_union_leaves AFTER INSERT ON departures WHEN NEW.how='withdrawn'
       BEGIN DELETE FROM union_sentences WHERE namespace=NEW.namespace AND union_id=NEW.id; END;
   `,
+  // SC-029: what was approved does not change, and a criterion that was revoked is not in force again.
+  `
+      CREATE TRIGGER IF NOT EXISTS guard_criteria_update BEFORE UPDATE ON criteria
+      WHEN OLD.state='revoked' OR NEW.namespace<>OLD.namespace OR NEW.id<>OLD.id OR NEW.principal<>OLD.principal OR
+        NEW.text<>OLD.text OR NEW.rule<>OLD.rule OR NEW.hash<>OLD.hash OR NEW.via<>OLD.via OR NEW.approved_at<>OLD.approved_at
+      BEGIN SELECT RAISE(ABORT, 'impossible change of a criterion'); END;
+  `,
 ];
 
 // SC-006 A3: the number a database carries (`user_version`). It goes up when an older program must not open the
@@ -180,9 +198,10 @@ export const GUARDS = [
 // 1 was the first number; 2 is annex A4, whose notes an older program would copy without their fields; 3 is SC-008 annex
 // A5: an older program would withdraw a replaced note without saying so, and copy no reason and no link; 4 is SC-008 annex
 // A6: an older program would withdraw a note of a union and leave its text inside it; 5 is SC-017: an older program would
-// serve the notes set aside; 6 is SC-019: the guard of an older database would not let a tidy be undone;
-// 7 is SC-024: an older program would copy a union without saying where its sentences come from.
-export const SCHEMA_VERSION = 7;
+// serve the notes set aside; 6 is SC-019: the guard of an older database would not let a tidy be undone; 7 was given by two
+// changes made at the same time, each to its own table; 8 is the one number of both (SC-024 and SC-029): an older program
+// would copy a union without saying where its sentences come from, or leave the criteria out without saying so.
+export const SCHEMA_VERSION = 8;
 // Their condition changed with number 4, and that of the first one with 6: an older database has them as they were.
 const CHANGED_GUARDS = ['guard_records_update', 'guard_replacement_delete', 'guard_departure_delete'];
 const SQLITE_READONLY = 8;

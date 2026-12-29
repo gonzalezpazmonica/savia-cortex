@@ -87,6 +87,8 @@ async function main() {
   if (args[0] === 'salida') return (await import('./egress_cli.ts')).salidaCommand(args.slice(1));
   // SC-022: the exam of that model. Only this command loads what reaches it.
   if (args[0] === 'modelo') return (await import('./model_cli.ts')).modeloCommand(args.slice(1));
+  // SC-029: the criteria that answer the tray for the person.
+  if (args[0] === 'criterio') return (await import('./criteria_cli.ts')).criteriaCommand(args.slice(1));
   const [operation, configPath, databasePath, ...flags] = args;
   // SC-010 annex A2: `read`, the pair of `batch`, with a usage line of its own.
   const command = operation === 'read' ? 'read' : operations.find(value => value === operation);

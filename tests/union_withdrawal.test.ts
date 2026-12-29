@@ -964,7 +964,7 @@ test('the tables let a replaced note come back only with its own text and once w
   join1(f, [a, b], JOINED, 'm');
   const db = new DatabaseSync(f.database);
   t.after(() => db.close());
-  assert.equal(db.prepare('PRAGMA user_version').get()!.user_version, 7);
+  assert.equal(db.prepare('PRAGMA user_version').get()!.user_version, 8);
   for (const sql of [`UPDATE records SET version=1, text='${WATERING}', withdrawn_at=NULL WHERE id='${b}'`,
     `DELETE FROM supersessions WHERE old_id='${b}'`, `DELETE FROM departures WHERE id='${b}'`]) {
     assert.throws(() => db.exec(sql), /impossible/, sql);

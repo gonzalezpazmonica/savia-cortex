@@ -411,7 +411,7 @@ test('C5: each sentence of the union has its note and version, and both travel i
   assert.deepEqual(f.main(store => store.history(scope.namespace, ids[0]).find(version => version.record_id === ids[0])!.text), A);
   for (const history of [false, true]) {
     const bundle = f.exported(history);
-    assert.deepEqual([bundle.schema_version, bundle.unions], [6, [{record_id: union, sentences: rows.map(({source_id, sentence}) => ({record_id: source_id, version: 1, sentence}))}]]);
+    assert.deepEqual([bundle.schema_version, bundle.criteria, bundle.unions], [7, [], [{record_id: union, sentences: rows.map(({source_id, sentence}) => ({record_id: source_id, version: 1, sentence}))}]]);
     const {path, warnings} = f.restore(bundle, `copy-${history}`);
     assert.deepEqual(warnings.filter(w => w.warning === 'UNION_NOT_CHECKED'), []);
     f.inside(path, store => {

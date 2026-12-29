@@ -3,9 +3,10 @@
 import { resolve } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import * as claims from './claims.ts';
+import * as criteria from './criteria.ts';
 import { CortexError, WithdrawnBefore } from './errors.ts';
 import * as history from './history.ts';
-import { allMarks, correctedIds, currentWatermark, type Entry, type Ledger, type Mark, matching, type Named, recognise, RECOVERY, recordAnswer, skippedCheck, syncLedgers, WATERMARK } from './ledger.ts';
+import { allMarks, correctedIds, currentWatermark, type Entry, type Ledger, type Mark, matching, type Named, recognise, RECOVERY, recordAnswer, skippedCheck, syncLedgers, WATERMARK, within } from './ledger.ts';
 import { loose, normalise, unlabelled } from './marks.ts';
 import { redact } from './reads.ts';
 import { bounded, type Dict, DOORS, fieldColumns, fieldsFrom, integer, NO_FIELDS, object, reasonCode, type RecordRow, sha, timestamp, uncheckedUnions } from './schema.ts';
@@ -94,6 +95,12 @@ function asideIn(db: DatabaseSync, namespace: string, inForce: (id: string) => b
   }).map(({id, root, via, at}) => ({record_id: id, with: root, via: via as SetAside['via'], at}));
 }
 
+// SC-029: the criteria of the namespace. Version 6 is a copy that has any, for the same reason. One that names a text that was
+// withdrawn stays out: the copy would give that text.
+function criteriaIn(db: DatabaseSync, ledger: Ledger, namespace: string): criteria.Criterion[] {
+  return criteria.stored(db, namespace).filter(({rule}) => criteria.wordsOf(rule).every(name => within(ledger, namespace, name).length === 0));
+}
+
 function readAside(value: unknown): SetAside {
   const data = object(value);
   const via = DOORS.find(door => door === data.via);
@@ -109,8 +116,9 @@ function asideFits(records: Core[], aside: SetAside[]): boolean {
 }
 
 // SC-024: a union of the copy, a note that replaced two or more. `sentences` says which one of which note each of its sentences is, null
-// for one written by hand. Version 6 is a copy with any made of sentences, and it names every union it has, so that one whose
-// sentences are missing is told apart.
+// for one written by hand. Version 7 is a copy with any made of sentences or with criteria (SC-029): it always has the list of the
+// criteria, also empty, and names every union it has, so that one whose sentences are missing is told apart. Version 6 was given
+// by two changes made at the same time, each with its own list: both are read.
 type Union = {record_id: string; sentences: Array<Sentence & {version: number}> | null};
 
 // Each note of these that replaced two or more, with them.
@@ -122,7 +130,7 @@ function joinedBy(left: Array<Pick<Left, 'record_id' | 'how' | 'replaced_by'>>):
   return new Map([...found].filter(([, notes]) => notes.size > 1));
 }
 
-function unionsIn(db: DatabaseSync, namespace: string, left: Left[], withdrawn: (id: string) => boolean): Union[] {
+function unionsIn(db: DatabaseSync, namespace: string, left: Left[], withdrawn: (id: string) => boolean, all: boolean): Union[] {
   const joined = [...joinedBy(left).keys()].filter(id => !withdrawn(id)).sort();
   if (joined.length === 0 || !db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='union_sentences'").get()) return [];
   const rows = db.prepare(`SELECT source_id AS record_id, source_version AS version, sentence FROM union_sentences
@@ -135,7 +143,15 @@ function unionsIn(db: DatabaseSync, namespace: string, left: Left[], withdrawn: 
     const sentences = rows.all(namespace, record_id).map(row => ({...row})) as NonNullable<Union['sentences']>;
     return {record_id, sentences: sentences.length > 0 || unchecked.has(record_id) || made.get(namespace, record_id) ? sentences : null};
   });
-  return unions.some(union => union.sentences !== null) ? unions : [];
+  return all || unions.some(union => union.sentences !== null) ? unions : [];
+}
+
+// What a copy carries besides its notes, only when there is any.
+function moreOf(db: DatabaseSync, ledger: Ledger, namespace: string, left: Left[], aside: SetAside[]) {
+  const rules = criteriaIn(db, ledger, namespace);
+  const unions = unionsIn(db, namespace, left, isWithdrawn(left), rules.length > 0);
+  if (aside.length + rules.length + unions.length === 0) return undefined;
+  return {set_aside: aside, ...(unions.length + rules.length > 0 && {unions, criteria: rules})};
 }
 
 function readUnion(value: unknown): Union {
@@ -208,7 +224,7 @@ function isWithdrawn(left: Left[]) {
 }
 
 // Size of the plain export without writing it, so it can be asked after every save. Reads only.
-export function backupStatus(db: DatabaseSync, namespace: string, hidden: Hidden): BackupStatus {
+export function backupStatus(db: DatabaseSync, ledger: Ledger, namespace: string, hidden: Hidden): BackupStatus {
   const records = Number(db.prepare('SELECT COUNT(*) AS n FROM records WHERE namespace=?').get(namespace)!.n);
   const limits = {records, max_records: MAX_BUNDLE_RECORDS, max_bytes: MAX_BUNDLE_BYTES};
   const over: BackupStatus = {state: 'over_limit', ...limits, bytes: null, notes_left: 0};
@@ -248,9 +264,8 @@ export function backupStatus(db: DatabaseSync, namespace: string, hidden: Hidden
     withdrawals: [], withdrawal_hashes: [], departures: [], history: [], history_left_out: replaced, watermark: `${withdrawn}:${blank}`, sha256: blank}), 'utf8');
   // A list of n entries has n-1 commas, not n.
   const aside = asideIn(db, namespace, id => inForce.has(id));
-  const unions = unionsIn(db, namespace, all, isWithdrawn(all));
-  const set = aside.length + unions.length === 0 ? 0 : Buffer.byteLength(`,"set_aside":${JSON.stringify(aside)}` +
-    (unions.length === 0 ? '' : `,"unions":${JSON.stringify(unions)}`), 'utf8');
+  const more = moreOf(db, ledger, namespace, all, aside);
+  const set = more === undefined ? 0 : Buffer.byteLength(JSON.stringify(more), 'utf8') - 1;
   const bytes = empty + notes - (records ? 2 : 0) + manifest - (withdrawn ? 2 : 0) - (departures ? 1 : 0) + set;
   if (bytes >= MAX_BUNDLE_BYTES) return over;
   const slots = MAX_BUNDLE_RECORDS - records;
@@ -305,11 +320,10 @@ export function exportBundle(db: DatabaseSync, ledger: Ledger, namespace: string
   const inForce = new Set(records.filter(record => record.version === 1).map(record => record.id));
   const aside = asideIn(db, namespace, id => inForce.has(id));
   const ways = [...replaced, ...withdrawn];
-  const unions = unionsIn(db, namespace, ways, isWithdrawn(ways));
-  const bundle = {schema_version: unions.length > 0 ? 6 : aside.length === 0 ? 4 : 5, namespace, records, record_hashes: records.map(sha),
+  const more = moreOf(db, ledger, namespace, ways, aside);
+  const bundle = {schema_version: more === undefined ? 4 : more.criteria ? 7 : 5, namespace, records, record_hashes: records.map(sha),
     withdrawals, withdrawal_hashes: withdrawals.map(sha), departures: ways, history: old,
-    history_left_out: versions - old.length, ...(aside.length + unions.length > 0 && {set_aside: aside}),
-    ...(unions.length > 0 && {unions}), watermark: currentWatermark(db, ledger, namespace)};
+    history_left_out: versions - old.length, ...more, watermark: currentWatermark(db, ledger, namespace)};
   const result = {...bundle, sha256: sha(bundle)};
   const size = Buffer.byteLength(JSON.stringify(result), 'utf8');
   if (size < MAX_BUNDLE_BYTES) return result;
@@ -374,7 +388,7 @@ function leftFits(records: Core[], departures: Left[], old: Array<{record_id: st
 // What versions 1 to 3 do not say of their notes is not known.
 export function readBundle(namespace: string, data: Dict) {
   const version = data.schema_version;
-  if ((version !== 1 && version !== 2 && version !== 3 && version !== 4 && version !== 5 && version !== 6) || data.namespace !== namespace ||
+  if ((version !== 1 && version !== 2 && version !== 3 && version !== 4 && version !== 5 && version !== 6 && version !== 7) || data.namespace !== namespace ||
       !Array.isArray(data.records) || data.records.length > MAX_BUNDLE_RECORDS) {
     throw new CortexError('INVALID_BUNDLE');
   }
@@ -383,13 +397,18 @@ export function readBundle(namespace: string, data: Dict) {
   let old: Array<{record_id: string; text: string}> = [];
   let aside: SetAside[] = [];
   let unions: Union[] | undefined;
+  let rules: criteria.Criterion[] | undefined;
   try {
     records = data.records.map(version >= 3 ? validateNote : validateRecord);
+    if (data.criteria !== undefined) {
+      if (version < 6) throw new CortexError('INVALID_BUNDLE');
+      rules = criteria.fromCopy(data.criteria);
+    } else if (version === 7) throw new CortexError('INVALID_BUNDLE');
     if (version >= 5) {
       if (!Array.isArray(data.set_aside)) throw new CortexError('INVALID_BUNDLE');
       aside = data.set_aside.map(readAside);
     } else if (data.set_aside !== undefined) throw new CortexError('INVALID_BUNDLE');
-    // A copy of version 6 without the list is read: its unions stay unused until somebody looks at them.
+    // A copy without the list is read: its unions stay unused until somebody looks at them.
     if (data.unions !== undefined) {
       if (version < 6 || !Array.isArray(data.unions)) throw new CortexError('INVALID_BUNDLE');
       unions = data.unions.map(readUnion);
@@ -408,7 +427,7 @@ export function readBundle(namespace: string, data: Dict) {
     {schema_version: version, namespace, records, record_hashes, withdrawals: data.withdrawals,
       withdrawal_hashes: data.withdrawal_hashes,
       ...(version >= 4 && {departures, history: old, history_left_out: data.history_left_out}),
-      ...(version >= 5 && {set_aside: aside}), ...(unions && {unions}), watermark: data.watermark};
+      ...(version >= 5 && {set_aside: aside}), ...(unions && {unions}), ...(rules && {criteria: rules}), watermark: data.watermark};
   if (!Array.isArray(data.record_hashes) ||
       data.record_hashes.length !== record_hashes.length ||
       record_hashes.some((hash, index) => hash !== (data.record_hashes as unknown[])[index]) ||
@@ -420,8 +439,10 @@ export function readBundle(namespace: string, data: Dict) {
   }
   const named = version !== 1 ? manifestIds(data, records) : new Set<string>();
   if (version >= 4 && !leftFits(records, departures, old, data.history_left_out)) throw new CortexError('INVALID_BUNDLE');
+  // One of these versions is only made when there is a criterion or a union.
+  if (version >= 6 && !rules?.length && joinedBy(departures).size === 0) throw new CortexError('INVALID_BUNDLE');
   if ((version === 5 || aside.length > 0) && !asideFits(records, aside)) throw new CortexError('INVALID_BUNDLE');
-  return {version, records: records.map((record): RecordRow => ({...NO_FIELDS, ...record})), named, departures, old, aside,
+  return {version, records: records.map((record): RecordRow => ({...NO_FIELDS, ...record})), named, departures, old, aside, rules: rules ?? [],
     unions: version < 6 ? {right: [], wrong: []} : checkUnions(records, departures, old, unions ?? [])};
 }
 

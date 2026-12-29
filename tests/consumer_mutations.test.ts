@@ -16,7 +16,7 @@ const COPIED = ['package.json', 'src', 'docs/contracts/consumers.md', SUITE, 'te
 
 type Mutation = [promise: string, breaks: string, file: string, from: string, to: string];
 const RESTORE_TARGET = `if (this.db.prepare('SELECT 1 FROM records LIMIT 1').get() ||
-          this.db.prepare('SELECT 1 FROM receipts LIMIT 1').get()) {`;
+          this.db.prepare('SELECT 1 FROM receipts LIMIT 1').get() || this.db.prepare('SELECT 1 FROM criteria LIMIT 1').get()) {`;
 const RESTORE = 'return this.restoreLocked(namespace, bundle, bundle.version === 1 ? undefined : data.watermark as string);';
 const READ = 'return this.reader(scope)[operation](input, budget);';
 const STATUS_OPENS = 'new Store(databasePath, command === \'status\' || command === \'read\',';

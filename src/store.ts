@@ -3,6 +3,7 @@ import { backup, DatabaseSync } from 'node:sqlite';
 import { backupStatus, type BackupStatus, checkRestored, exportBundle, type JoinAnswers, type JoinSide, planJoin, type JoinPlan, planRestore, readBundle, readSide } from './bundle.ts';
 import type { BatchNote, Replacing } from './batch.ts';
 import * as claims from './claims.ts';
+import * as criteria from './criteria.ts';
 import { CortexError, saying, SimilarExists, WithdrawnBefore } from './errors.ts';
 import * as fts from './fts.ts';
 import * as history from './history.ts';
@@ -115,8 +116,9 @@ export type TidyNote = {record_id: string; version: number; text: string; source
   NoteFields & {depend_on_it: string[]; conclusions: string[]};
 // What one answer does: `left` goes to the history of `kept`, or is set aside when there is none. `batch_id`, `position` in it and `answer`
 // are for the tray to know, from the receipt alone, what a cut did not let it write.
+// `criterion`: the one that gave the answer (SC-029), when it was not the person.
 export type TidyChange = {kept: string | null; left: string[]; reason_code: history.ReasonCode; batch_id: string; position: number;
-  answer: string};
+  answer: string; criterion?: string};
 export type TidyReceipt = Receipt & Omit<TidyChange, 'reason_code'> & {at: string};
 // SC-024: a union to be written: its text and which sentence of which note each part is. `make` in `applyUnion` gives it.
 export type UnionText = {text: string; source_ref: string; observed_at: string; sentences: Array<{record_id: string; sentence: number}>};
@@ -273,6 +275,9 @@ export class Store {
 
   // What the command has to tell the operator besides its reply.
   get warnings(): ledgers.StoreWarning[] { return this.ledger.warnings; }
+
+  // Whether it was opened for writing.
+  get writable(): boolean { return !this.readOnly; }
 
   // Every read that src/reads.ts publishes, for this scope.
   reader(scope: Scope): Reader {
@@ -1104,7 +1109,7 @@ export class Store {
   // Undoes what `applyTidy` or `applyUnion` did of one card, all of it or nothing: each note that left is in force as it was. Without `apply`
   // it only says what would happen. It never chooses: a note withdrawn since is not brought back, and neither is anything
   // when what stayed is no longer in force.
-  undoTidy(scope: Scope, cardId: string, apply: boolean): TidyUndone {
+  undoTidy(scope: Scope, cardId: string, apply: boolean, stopAfter = criteria.limitsFromEnv().stopAfter): TidyUndone {
     const namespace = scope.namespace;
     this.hiddenByLedger(namespace);
     this.ledger.marks = undefined;
@@ -1122,6 +1127,11 @@ export class Store {
         }
         this.keyed(scope, 'tidy_undo', cardId, [cardId], () => ({record_id: applied.record_id, version: 1, receipt: randomUUID()}));
       });
+      // SC-029: a criterion that the person goes against stops, in the same step, until they say what to do with it.
+      if (applied.criterion !== undefined) {
+        this.db.prepare(`UPDATE criteria SET state='paused', changed_at=? WHERE namespace=? AND id=? AND principal=? AND state='active' AND ?-forgiven>=?`)
+          .run(new Date().toISOString(), namespace, applied.criterion, scope.principal, this.undoneOf(scope, applied.criterion), stopAfter);
+      }
       return {...reply, outcome: 'undone', not_in_use: this.setAsideAmong(namespace, reply.returns)};
     });
   }
@@ -1131,6 +1141,54 @@ export class Store {
     this.undone.unions.add(id);
     this.eraseRecords(namespace, [id], leaving(), () => undefined);
     for (const entry of this.ledger.pending) if (entry.namespace === namespace && entry.id === id) delete entry.mark;
+  }
+
+  // SC-029: the criteria of this person, the first approved first, and what each one did.
+  criteria(scope: Scope): criteria.Criterion[] {
+    return criteria.stored(this.db, scope.namespace, scope.principal);
+  }
+
+  criterionUses(scope: Scope): Map<string, criteria.Use[]> {
+    return criteria.usesOf(this.db, scope);
+  }
+
+  private undoneOf(scope: Scope, id: string): number {
+    return this.criterionUses(scope).get(id)?.filter(use => use.undone).length ?? 0;
+  }
+
+  // Writes down a criterion that the person has just said yes to; the one it takes the place of ends in the same step. False if it
+  // was there already: the same yes again.
+  addCriterion(scope: Scope, id: string, rule: criteria.Rule, door: Door, replaces: string | null): boolean {
+    const text = criteria.textOf(rule);
+    return this.transaction(() => {
+      const held = this.criteria(scope);
+      if (held.some(one => one.criterion_id === id)) return false;
+      if (replaces !== null) this.endCriterion(scope, replaces);
+      if (held.some(one => one.state !== 'revoked' && one.criterion_id !== replaces && criteria.sameRule(one.rule, rule))) throw new CortexError('CONFLICT');
+      const at = new Date().toISOString();
+      criteria.insert(this.db, scope.namespace, {criterion_id: id, principal: scope.principal, text, rule, hash: criteria.sealOf(text, rule),
+        state: 'active', via: door, approved_at: at, changed_at: at});
+      return true;
+    });
+  }
+
+  // `active` keeps one that had stopped, and counts from now; `revoked` is for good. Neither undoes anything.
+  setCriterion(scope: Scope, id: string, state: 'active' | 'revoked'): void {
+    this.transaction(() => {
+      if (state === 'revoked') return this.endCriterion(scope, id);
+      const held = this.criteria(scope).find(one => one.criterion_id === id);
+      if (!held) throw new CortexError('NOT_FOUND');
+      if (held.state === 'revoked') throw new CortexError('ALREADY_REVOKED');
+      this.db.prepare("UPDATE criteria SET state='active', changed_at=?, forgiven=? WHERE namespace=? AND id=?")
+        .run(new Date().toISOString(), this.undoneOf(scope, id), scope.namespace, id);
+    });
+  }
+
+  private endCriterion(scope: Scope, id: string) {
+    const held = this.criteria(scope).find(one => one.criterion_id === id);
+    if (!held) throw new CortexError('NOT_FOUND');
+    if (held.state === 'revoked') throw new CortexError('ALREADY_REVOKED');
+    this.db.prepare("UPDATE criteria SET state='revoked', changed_at=? WHERE namespace=? AND id=?").run(new Date().toISOString(), scope.namespace, id);
   }
 
   private tidyBack(scope: Scope, cardId: string): {reply: TidyUndone; applied?: TidyReceipt} {
@@ -1655,7 +1713,7 @@ export class Store {
 
   // Size of the export without writing it, so it can be asked after every save. Reads only.
   backupStatus(scope: Scope): BackupStatus {
-    return backupStatus(this.db, scope.namespace, this.hidden(scope.namespace));
+    return backupStatus(this.db, this.ledger, scope.namespace, this.hidden(scope.namespace));
   }
 
   private recompute(namespace: string): number {
@@ -1873,7 +1931,7 @@ export class Store {
   private restoreLocked(namespace: string, bundle: ReturnType<typeof readBundle>, carried: string | undefined) {
     return this.transaction(() => {
       if (this.db.prepare('SELECT 1 FROM records LIMIT 1').get() ||
-          this.db.prepare('SELECT 1 FROM receipts LIMIT 1').get()) {
+          this.db.prepare('SELECT 1 FROM receipts LIMIT 1').get() || this.db.prepare('SELECT 1 FROM criteria LIMIT 1').get()) {
         throw new CortexError('TARGET_NOT_EMPTY');
       }
       const {rows, left, texts, set, unions, unchecked, waiting} = planRestore(bundle, this.gate(namespace, carried), new Date().toISOString());
@@ -1900,6 +1958,10 @@ export class Store {
           (waiting.length === 0 ? 'They are' : `${unchecked.length} are`) + ' set aside: not used, not lost. Read each one and, if it is right, ' +
           'run cortex recover <scope.json> <database> <record_id> --version 1') + (unchecked.length === 0 || waiting.length === 0 ? '' : '. ') +
           (waiting.length === 0 ? '' : `${waiting.length} were replaced by a later note (${waiting.join(', ')}): not used now, and set aside if they come back`)});
+      }
+      // SC-029: what each one did stays in the database it was made from, and so does the count of what was undone.
+      for (const one of bundle.rules) {
+        if (criteria.wordsOf(one.rule).every(name => ledgers.within(this.ledger, namespace, name).length === 0)) criteria.insert(this.db, namespace, one);
       }
       fts.rebuild(this.db, namespace);
       relevance.rebuild(this.db, namespace);

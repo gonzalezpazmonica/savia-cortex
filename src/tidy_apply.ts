@@ -203,11 +203,12 @@ export type UndoneCard = {proposal_id: string; kind: Kind; answer: string; outco
   notes: Before[]; now: Before | null; returns: string[]; not_in_use: string[]};
 export type UndoReply = {schema_version: 1; batch_id: string; applied: boolean; cards: UndoneCard[]};
 
-// Undoes a card, or every applied card of a batch, from the last one to the first. Without `apply` it only says, card by card,
+// Undoes a card, or every applied card of a batch or of a criterion (SC-029), from the last one to the first. Without `apply` it only says, card by card,
 // what would happen; a batch whose cards share a note says of each one what would happen to it alone.
 export function undo(tray: TidyStore, main: Store, owner: Scope, id: string, apply: boolean): UndoReply {
   const scope = scopeFrom(owner);
-  const rows = tray.done(main, scope, id).filter(row => row.state === 'applied' || row.state === 'undone');
+  const byCriterion = main.criterionUses(scope).get(id)?.flatMap(use => tray.done(main, scope, use.proposal_id));
+  const rows = (byCriterion ?? tray.done(main, scope, id)).filter(row => row.state === 'applied' || row.state === 'undone');
   if (rows.length === 0) throw new CortexError('NOT_FOUND');
   const cards = rows.toReversed().map((row): UndoneCard => {
     const before = describe(main, scope, row);
