@@ -46,7 +46,7 @@ Every element has `id`, `version`, `source_ref`, `observed_at`, `recorded_at` an
 | `notes` | Notes in force | `first_line`, `same_origin_count` | `text_bytes`, `fragments`, `same_origin_count`, `same_origin`, `rests_on` |
 | `objections` | Notes in force that speak against a claim of the reply | as `notes`, with `disputes` and `group` | as `notes`, with `disputes` and `group` |
 | `pending` | `kind` `note` or `claim`: kept, and not in force because a condition is not met. `state` is `condition_not_met` | `first_line` (`null` for a claim), `objections` | the same and `rests_on` |
-| `pending` | `kind` `intention`: an entry of the [agenda](agenda-v0.md) of the asked project that is due. `id` is its `agenda_id` and `state` is `due` | `first_line`, `objections` (empty) | the same and `rests_on` (empty) |
+| `pending` | `kind` `intention`: an entry of the [agenda](agenda-v0.md) of the asked project that is due. `id` is that of the note that holds its text now, its `record_id` there, and `state` is `due` | `first_line`, `objections` (empty) | the same and `rests_on` (empty) |
 | `gaps` | Claims without enough support: `stale` or `abstain` | `objections` | `objections`, `support_groups`, `threshold`, `support`, `rests_on` |
 
 - `first_line`: the first line with something in it, at most 160 characters, cut without a mark.

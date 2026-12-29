@@ -506,9 +506,17 @@ test('C4: an intention of the asked project that is due is among what is pending
       [[task, 'intention', 'due', 'llamar al taller inventado uno']], layer);
     assert.deepEqual([reply.grants, reply.state, reply.reasons, reply.notes.length], ['none', 'sufficient', [], 1]);
   }
+  // It is named by the note that holds its text now, which is what a reader can ask for.
+  const again = store.inBatch(scope, steps => {
+    const {receipt} = steps.observe({...observeFields({...observation('uno-bis', 'llamar al otro taller inventado'), project: 'faro'}),
+      replacing: {targets: [{record_id: task, expected_version: 1}], reason_code: 'outdated'}});
+    steps.settle();
+    return receipt.record_id;
+  });
+  assert.deepEqual(context(store, {project: 'faro'}).pending.map((item: any) => [item.id, item.first_line]), [[again, 'llamar al otro taller inventado']]);
   // It is said whatever the words, and it does not make up for having found nothing.
   const other = context(store, {project: 'faro', intent: 'palabra ajena'});
-  assert.deepEqual([other.pending.map((item: any) => item.id), other.state, other.reasons], [[task], 'insufficient', ['nothing_relevant']]);
+  assert.deepEqual([other.pending.map((item: any) => item.id), other.state, other.reasons], [[again], 'insufficient', ['nothing_relevant']]);
   // Only when its project is asked for.
   assert.deepEqual(context(store).pending, []);
   // A clock that decides nothing says nothing of the agenda.
