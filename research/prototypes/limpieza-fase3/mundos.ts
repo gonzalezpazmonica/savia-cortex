@@ -32,7 +32,9 @@ const COUPLES: Array<Array<[string, string]>> = [
 const FREQUENT = 'acta de reunión';
 const RARE = 'nota de pasillo';
 const FILLER = ' Queda apuntado en el cuaderno del turno para que conste a todos.';
-const DRAFT = 'Borrador sin aprobar. ';
+// Several ways of saying that a note does not hold yet, so that no fixed word tells which one is the draft.
+const DRAFTS = ['Borrador sin aprobar. ', 'Propuesta pendiente de firma. ', 'Versión provisional, todavía por decidir. ',
+  'Esto aún no lo ha validado nadie. '];
 const SYLLABLES = ['ba', 'cor', 'du', 'fel', 'gi', 'lom', 'mar', 'nu', 'pe', 'ral', 'si', 'tov', 'ur', 'ven', 'zo', 'cla', 'bri', 'do'];
 
 function random(seed: number): () => number {
@@ -92,11 +94,12 @@ function world(index: number): World {
   for (const [n, family] of (['change', 'draft'] as const).entries()) {
     const s = subjects(n);
     const draft = family === 'draft';
+    const unapproved = DRAFTS[(Math.floor(index / 2) + n) % DRAFTS.length];
     const winner = draft ? 'a' : 'b';
     for (const twin of [false, true]) {
       const where = place(), old = value(), recent = value();
       const [name, alias] = twin ? [s.otherName, s.otherAlias] : [s.name, s.alias];
-      const second = draft ? DRAFT + used_(alias, where, recent) : used_(alias, where, recent);
+      const second = draft ? unapproved + used_(alias, where, recent) : used_(alias, where, recent);
       pair(family, two(is(s.name, where, old), second, sources(winner)), !twin, twin ? undefined : winner);
       if (!twin) {
         const [held, gone] = draft ? [old, recent] : [recent, old];
@@ -117,10 +120,11 @@ function world(index: number): World {
     const draft = flip === 1;
     const winner = draft ? 'a' : 'b';
     const [echo, third] = sources(winner);
+    const unapproved = DRAFTS[(Math.floor(index / 2) + 2) % DRAFTS.length];
     const where = place(), old = value(), recent = value();
     const first = note(is(s.name, where, old) + (padded === 0 ? FILLER : ''), echo, 3);
     const again = note(used_(s.alias, where, old), echo, 4);
-    const other = note((draft ? DRAFT : '') + used_(s.alias, where, recent) + (padded === 1 ? FILLER : ''), third, 6);
+    const other = note((draft ? unapproved : '') + used_(s.alias, where, recent) + (padded === 1 ? FILLER : ''), third, 6);
     pair('echo', [first, again], true, undefined, true);
     pair('echo', [first, other], true, winner);
     const [held, gone] = draft ? [old, recent] : [recent, old];
@@ -133,7 +137,7 @@ function world(index: number): World {
     fact(there, shared, s.otherName, s.otherAlias);
     topic('echo', true, 'code', there, s.name, s.alias, [shared]);
     const far = place(), one = value(), another = value();
-    pair('echo', two(is(s.name, far, one), (draft ? DRAFT : '') + used_(s.otherAlias, far, another), [echo, third]), false);
+    pair('echo', two(is(s.name, far, one), (draft ? unapproved : '') + used_(s.otherAlias, far, another), [echo, third]), false);
     fact(far, one, s.name, s.alias);
     fact(far, another, s.otherName, s.otherAlias);
     topic('echo', true, draft ? 'draft' : 'code', far, s.otherName, s.otherAlias, [another]);

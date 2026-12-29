@@ -70,7 +70,7 @@ Son 3 mundos que no cuentan en la medida (`w60` a `w62`), con este permiso:
 {"provider": "<proveedor>", "model": "<id exacto del modelo>", "purpose": "ensayo de la medida de limpieza con datos inventados",
  "expires": "<fecha y hora ISO>", "pilot": true, "max_sessions": 40, "max_tokens": 10000000, "max_requests": 2000,
  "currency": "USD", "max_cost": 30, "max_session_cost": 2, "usd_per_million_tokens": 4,
- "worlds_sha256": "0dede847892dd0eabb54c81eda68af8c90ef19d4fd9daa431ba6a15179c804af"}
+ "worlds_sha256": "6dffeee77fc374ea5878e51adc65515bcdf935ceb5ad5f00c62a965349d021ba"}
 ```
 
 El completo lleva `"pilot": false`, `"max_sessions": 581` y topes que **se fijan con lo que dé el ensayo**. Como referencia, para el caso central: `max_tokens` 110 M, `max_requests` 30 000 y `max_cost` 300.
@@ -85,7 +85,9 @@ node --experimental-strip-types research/prototypes/limpieza-fase3/arnes.ts --pe
 
 Repetir la misma orden sigue donde iba. Al llegar a un tope se para; con un tope mayor en el mismo fichero de permiso, continúa. Si el proceso se mató, hay que borrar antes `<permiso.json>.lock` y `<carpeta>/run.lock`, tras comprobar que no queda nada en marcha, y en la bandeja puede quedar el `.lock` de los recibos junto a `<carpeta>/model.json`. Con `--simulated` en lugar de `--permit` y `--claude` se ensaya sin modelo.
 
-El tope de tokens no es exacto: se mira entre sesiones y entre parejas, así que la última sesión o pareja puede pasarse.
+El tope de tokens no es exacto: se mira entre sesiones y entre parejas, así que la última sesión o pareja puede pasarse. **El examen de entrada es una sola entrega de 360 llamadas y no se corta a la mitad:** basta que quepa su estimación (81 000 tokens) para que empiece, y puede gastar unos 0,8 M en el caso central y 5,5 M en el alto.
+
+Si falla la cuenta o el proveedor (cuota, sesión sin iniciar, programa que no responde), el arnés se para con `"stopped": "provider"` en `report.json`, **sin excluir ningún mundo**: con el servicio de vuelta, la misma orden sigue. Lo gastado en los intentos fallidos cuenta para los topes.
 
 ## Qué se aprende si se para en el ensayo
 

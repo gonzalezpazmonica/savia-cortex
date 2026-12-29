@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { productArgs, readEvents, run, type Assistant } from '../research/prototypes/limpieza-fase3/arnes.ts';
 import { simulatedAssistant } from '../research/prototypes/limpieza-fase3/simulado.ts';
-import { worlds } from '../research/prototypes/limpieza-fase3/mundos.ts';
+import { worlds, worldsSha } from '../research/prototypes/limpieza-fase3/mundos.ts';
 import { ARMS, report, type Arm, type ArmRun } from '../research/prototypes/limpieza-fase3/puntuar.ts';
 import { SessionFailed } from '../research/prototypes/comun/permiso.ts';
 
@@ -188,4 +188,9 @@ test('P2-3: the product runs the program with no tools, no memory and a cap of m
   assert.equal(after('--max-budget-usd'), '2');
   assert.equal(after('--model'), '{model}');
   for (const flag of ['-p', '--restricted', '--strict-mcp-config', '--no-session-persistence']) assert.ok(args.includes(flag), flag);
+});
+
+test('the permit of the budget is tied to the worlds there are', () => {
+  const budget = readFileSync(new URL('../research/prototypes/limpieza-fase3/PRESUPUESTO.md', import.meta.url), 'utf8');
+  assert.equal(/"worlds_sha256": "(\w+)"/.exec(budget)?.[1], worldsSha());
 });

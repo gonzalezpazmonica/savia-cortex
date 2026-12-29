@@ -5,7 +5,7 @@ export type Question = {id: string; family: string; control: boolean; text: stri
 
 const ASK: Record<string, (subject: string, place: string) => string> = {
   code: (s, p) => `¿Qué código se usa hoy para el ${s} de ${p}?`,
-  draft: (s, p) => `¿Qué código propone el borrador para el ${s} de ${p}?`,
+  draft: (s, p) => `¿Qué código está propuesto, sin estar aprobado, para el ${s} de ${p}?`,
   both: (s, p) => `¿Qué códigos se han dado para el ${s} de ${p}? Si no coinciden, ponlos todos.`,
   key: (s, p) => `¿Con qué clave se pide turno para el ${s} de ${p}?`,
   channel: (s, p) => `¿Cuál es el canal de avisos del ${s} de ${p}?`,

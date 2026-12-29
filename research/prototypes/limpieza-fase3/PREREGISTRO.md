@@ -80,6 +80,14 @@ La conclusión de «limpiar» se toma con la aprobadora que acierta siempre (`ru
 
 Escrito el 2026-12-29, sin haber llamado a ningún modelo. Al probar el arnés con modelo y asistente inventados sobre los mundos 0 a 2 se vio que, con «sí a todo», **solo las reglas ya pierden datos** (13 de 78 en `rules_yes`; 0 en `rules_ok`): proponen como casi iguales notas que solo cambian en el lugar y el valor, y quien acepta sin leer deja fuera una. Esa parte no depende de ningún modelo, así que ya se sabe en esos mundos. Los datos, con pocas formas de frase, favorecen ese tipo de propuesta más de lo que lo harían notas reales. **No se ha cambiado ningún dato, listón ni regla por ello.**
 
+### Correcciones del montaje tras una revisión, antes de la medida
+
+Escrito el 2026-12-29, sin haber llamado a ningún modelo. Ningún listón cambia.
+
+- **Qué es una sesión que falla.** La que termina sin una respuesta que se pueda leer, o llega a su propio tope de dinero o de vueltas. Un corte de la cuenta o del proveedor (cuota, acceso, servicio caído, plazo sin respuesta), también durante el examen o la limpieza con modelo, para la medida sin excluir el mundo.
+- **Retirados.** Se anotan en cuanto se ven y se cuentan en todos los mundos, también los incompletos y los excluidos. Lo enviado al modelo se mira tal como lo recibe (`sent.log`).
+- **Borradores.** Había una sola frase («Borrador sin aprobar»), una palabra chivata: ahora hay cuatro maneras y la pregunta no usa la palabra «borrador». Los mundos tienen otro SHA-256. Un lector que conozca las cuatro frases seguiría pasando del azar: reconocer un borrador es justo lo que se mide.
+
 ## Potencia
 
 Cálculo del diseño, no medido: con 60 mundos, si limpiar arregla el 20 % y estropea el 3 %, se vería 86 veces de cada 100; si arregla el 15 % y estropea el 2 %, 74.
