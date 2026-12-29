@@ -27,32 +27,46 @@ const STARTS = /^["'«“‘(\[]*[¿¡\p{Lu}\p{Lt}\p{N}]/u;
 // After these a name or a number follows, so their full stop ends nothing.
 const LEADS = new Set(['sr', 'sra', 'srta', 'sres', 'dr', 'dra', 'd', 'dña', 'dn', 'art', 'arts', 'pág', 'págs', 'pag', 'pags', 'núm', 'núms', 'num', 'av',
   'avda', 'ctra', 'tel', 'tfno', 'cap', 'vol', 'fig', 'ej', 'mr', 'mrs', 'ms', 'prof', 'ing', 'lic']);
-// After these it may end a sentence or not.
-const EITHER = new Set(['etc', 'aprox', 'máx', 'mín', 'max', 'min', 'seg', 'ud', 'uds', 'ca', 'ed', 'ee', 'uu', 'izq', 'dcha', 'esq', 'ene', 'feb', 'mar', 'abr', 'jun', 'jul',
+// After these it may end a sentence or not. The list is never whole: it has those that look like any other word, and `SHAPE` and
+// `stops` doubt of the ones that nobody wrote here.
+const EITHER = new Set(['cía', 'cia', 'gral', 'excmo', 'excma', 'exmo', 'exma', 'ilmo', 'ilma', 'depto', 'admón', 'admon', 'admin', 'dir', 'col', 'cód', 'cod', 'mod',
+  'res', 'urb', 'pol', 'del', 'fra', 'tít', 'tit', 'trad', 'adj', 'plta', 'pral', 'mín', 'nal', 'gen', 'cor', 'hno', 'hna', 'cdo',
+  'etc', 'aprox', 'máx', 'max', 'min', 'seg', 'ud', 'uds', 'ca', 'ed', 'ee', 'uu', 'izq', 'dcha', 'esq', 'ene', 'feb', 'mar', 'abr', 'jun', 'jul',
   'ago', 'sep', 'sept', 'oct', 'nov', 'dic', 'inc', 'st']);
+// Letters that make no whole word of Spanish: an ending or a beginning that none has, no vowel, or «y» before a consonant.
+const SHAPE = /^[^aeiouyáéíóúü]*$|[bcfghkmpqtvwxñ]$|[^aeiouyáéíóúü]{2}$|^(?!(?:[bcdfgpt]r|[bcfgp]l|ch|ll|ps))[^aeiouyáéíóúü]{2}|y[^aeiouyáéíóúü]/u;
+// What is said alone as a whole sentence, short as it is.
+const ALONE = new Set(['hola', 'adiós', 'sí', 'no', 'vale', 'bien', 'listo', 'lista', 'hecho', 'fin', 'nada']);
 // Tables, code and characters that cut a line in some programs and not in others.
 const NOT_PROSE = /```|~~~|^\s*\||[\u000b\u000c\u001c-\u001f\u0085\u2028\u2029]/mu;
 
-// Whether the full stop of `before` ends a sentence, given what follows it; undefined when it cannot be told.
-function stops(before: string, next: string): boolean | undefined {
+// Whether the full stop of `before`, which starts where its sentence does, ends it, given what follows it; undefined when it cannot be
+// told. `same_line`: what follows goes on in the line, so that only the full stop says that the sentence ends.
+function stops(before: string, next: string, same_line: boolean): boolean | undefined {
   // The number of an item of a list.
   if (/^\s*\d{1,3}$/u.test(before)) return false;
-  const word = /[\p{L}\p{M}\p{N}.]*$/u.exec(before)![0].toLowerCase();
+  const written = /[\p{L}\p{M}\p{N}.]*$/u.exec(before)![0].normalize('NFC');
+  const word = written.toLowerCase();
   if (LEADS.has(word)) return false;
   const letters = /^[\p{L}\p{M}.]+$/u.test(word);
   if (EITHER.has(word) || (word === 'no' && /^\p{N}/u.test(next)) ||
-      // An initial, «a.m», an address, or letters that make no word: «kg».
-      (letters && (/^.$/u.test(word) || word.includes('.') || !/[aeiouyáéíóúü]/u.test(word)))) return undefined;
+      // An initial, «a.m», an address, or letters that make no word: «kg», «Ayto».
+      (letters && (/^.$/u.test(word) || word.includes('.') || SHAPE.test(word)))) return undefined;
+  // A short word that is all there is before the stop, or a short name: «Exp. 33», «la Fra. 33». It may be a shortened one.
+  const alone = !/[\p{L}\p{N}]/u.test(before.normalize('NFC').slice(0, -written.length || undefined));
+  if (same_line && letters && (alone ? word.length <= 5 && !ALONE.has(word) : word.length <= 4 && /^\p{Lu}/u.test(written))) return undefined;
   return true;
 }
 
 // Every quotation or parenthesis that opens in it closes in it.
 function whole(piece: string): boolean {
   const text = piece.replace(/^\s*(?:\d{1,3}|\p{L})\)\s/u, '');
-  if ((text.split('"').length - 1) % 2 !== 0) return false;
-  return ['«»', '“”', '()', '[]'].every(([open, close]) => {
+  // Between two letters it is an apostrophe.
+  const quoted = text.replace(/(?<=\p{L})['’](?=\p{L})/gu, '');
+  if (['"', "'", '`'].some(mark => (quoted.split(mark).length - 1) % 2 !== 0)) return false;
+  return ['«»', '“”', '‘’', '‹›', '()', '[]'].every(([open, close]) => {
     let depth = 0;
-    for (const c of text) {
+    for (const c of quoted) {
       if (c === open) depth++;
       if (c === close && --depth < 0) return false;
     }
@@ -71,7 +85,9 @@ export function split(text: string): {pieces: string[]; safe: boolean} {
     cuts.push(to);
     // A line that ends without a stop and goes on in the next one may be one sentence.
     const blank = (found[0].match(/\r\n|\r|\n/g) ?? []).length > 1;
-    if (!blank && !ENDED.test(text.slice(0, from)) && !ITEM.test(text.slice(to))) safe = false;
+    if (blank || ITEM.test(text.slice(to))) continue;
+    const before = text.slice(cuts.at(-2) ?? 0, from).replace(/["'»”’)\]]*$/u, '');
+    if (!ENDED.test(text.slice(0, from)) || (/[^.]\.$/.test(before) && stops(before.slice(0, -1), text.slice(to), false) !== true)) safe = false;
   }
   const lines = [0, ...cuts, text.length];
   for (let i = 0; i + 1 < lines.length; i++) {
@@ -81,7 +97,7 @@ export function split(text: string): {pieces: string[]; safe: boolean} {
       const to = found.index + found[0].length;
       const next = line.slice(to);
       if (!STARTS.test(next)) continue;
-      const ends = /…|\.\./.test(found[1]) ? undefined : found[1] === '.' ? stops(line.slice(start, found.index), next) : true;
+      const ends = /…|\.\./.test(found[1]) ? undefined : found[1] === '.' ? stops(line.slice(start, found.index), next, true) : true;
       if (ends === false) continue;
       if (ends === undefined) safe = false;
       cuts.push(lines[i] + to);

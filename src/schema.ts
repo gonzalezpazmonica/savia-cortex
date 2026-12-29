@@ -253,6 +253,23 @@ export function restoreMark(db: DatabaseSync): string | undefined {
   return row === undefined ? undefined : String(row.value);
 }
 
+// SC-024: the unions of a copy whose sentences were missing or did not fit and that were history already when it was restored. They cannot
+// be set aside until they come back, which `comeBack` of src/store.ts does; the mark goes then. It holds identifiers only.
+const UNCHECKED = 'union_not_checked:';
+const uncheckedKey = (namespace: string, id: string) => UNCHECKED + JSON.stringify([namespace, id]);
+export function uncheckedUnions(db: DatabaseSync, namespace: string): Set<string> {
+  if (!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='cortex_meta'").get()) return new Set();
+  const rows = db.prepare('SELECT key FROM cortex_meta WHERE substr(key, 1, ?)=?').all(UNCHECKED.length, UNCHECKED);
+  return new Set(rows.map(row => JSON.parse(String(row.key).slice(UNCHECKED.length)) as [string, string])
+    .filter(([held]) => held === namespace).map(([, id]) => id));
+}
+export function markUnchecked(db: DatabaseSync, namespace: string, id: string) {
+  db.prepare("INSERT OR IGNORE INTO cortex_meta VALUES(?, '1')").run(uncheckedKey(namespace, id));
+}
+export function clearUnchecked(db: DatabaseSync, namespace: string, id: string) {
+  db.prepare('DELETE FROM cortex_meta WHERE key=?').run(uncheckedKey(namespace, id));
+}
+
 // SC-008 A1 (G6): the restore mark, created by the first open for writing and replaced by every restore.
 // Read first: an open that finds one writes nothing.
 export function ensureRestoreMark(db: DatabaseSync) {

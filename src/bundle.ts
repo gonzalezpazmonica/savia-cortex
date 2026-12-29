@@ -6,7 +6,7 @@ import { CortexError, WithdrawnBefore } from './errors.ts';
 import * as history from './history.ts';
 import { currentWatermark, type Ledger, matching, type Named, RECOVERY, recordAnswer, skippedCheck, syncLedgers, WATERMARK } from './ledger.ts';
 import { redact } from './reads.ts';
-import { bounded, type Dict, DOORS, fieldColumns, fieldsFrom, integer, NO_FIELDS, object, reasonCode, type RecordRow, sha, timestamp } from './schema.ts';
+import { bounded, type Dict, DOORS, fieldColumns, fieldsFrom, integer, NO_FIELDS, object, reasonCode, type RecordRow, sha, timestamp, uncheckedUnions } from './schema.ts';
 import { fits, type Pick as Sentence } from './tidy_union.ts';
 
 const MAX_BUNDLE_RECORDS = 4096;
@@ -127,9 +127,11 @@ function unionsIn(db: DatabaseSync, namespace: string, left: Left[], withdrawn: 
     WHERE namespace=? AND union_id=? ORDER BY position`);
   const made = db.prepare(`SELECT 1 FROM receipts WHERE namespace=? AND operation='tidy' AND json_extract(response,'$.answer')='join'
     AND json_extract(response,'$.record_id')=?`);
+  // One that no copy said rightly goes on being so in the next copy, until somebody looks at it.
+  const unchecked = uncheckedUnions(db, namespace);
   const unions = joined.map((record_id): Union => {
     const sentences = rows.all(namespace, record_id).map(row => ({...row})) as NonNullable<Union['sentences']>;
-    return {record_id, sentences: sentences.length > 0 || made.get(namespace, record_id) ? sentences : null};
+    return {record_id, sentences: sentences.length > 0 || unchecked.has(record_id) || made.get(namespace, record_id) ? sentences : null};
   });
   return unions.some(union => union.sentences !== null) ? unions : [];
 }
@@ -487,9 +489,11 @@ export function planRestore({version, records, named, departures, old, aside, un
   const unions = said.right.filter(({record_id, sentences}) => !gone.has(record_id) && sentences.every(row => links.get(row.record_id) === record_id));
   const inForce = new Set(rows.filter(row => row.version === 1 && !texts.has(row.id)).map(row => row.id));
   const unchecked = said.wrong.filter(id => inForce.has(id));
+  // One that was joined again or corrected is history: it is said too, and set aside if it comes back.
+  const waiting = said.wrong.filter(id => !inForce.has(id) && !gone.has(id));
   const already = new Set(set.map(entry => entry.record_id));
   for (const id of unchecked) if (!already.has(id)) set.push({record_id: id, with: id, via: 'unknown', at: now});
-  return {rows, left, texts, set, unions, unchecked};
+  return {rows, left, texts, set, unions, unchecked, waiting};
 }
 
 // SC-014 on `restore`: a record that would come back with a text withdrawn under another identifier, one

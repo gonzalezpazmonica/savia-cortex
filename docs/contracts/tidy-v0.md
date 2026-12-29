@@ -262,7 +262,7 @@ It keeps two more tables in the proposal store: `tidy_asked`, the pairs with a n
 
 [SC-024](../specs/SC-024-verbatim-union.md). A union is a note made only of sentences copied from two others. The model says numbers; the program copies.
 
-**Cutting.** `split(text)` gives the sentences with the spaces that follow them, so that together they are the text byte for byte, and `safe`. It is false when it cannot be told where one ends (an initial, «etc.» before a capital, a line that goes on in the next one), when a quotation or parenthesis would be broken, and for tables and code. Such a note is not joined. Sentences count from 1; 40 at most.
+**Cutting.** `split(text)` gives the sentences with the spaces that follow them, so that together they are the text byte for byte, and `safe`. It is false when it cannot be told where one ends (an initial, a line that goes on in the next one, or a full stop after what may be a shortened word: a known one, letters that make no word of Spanish, a short word alone before the stop or a capitalised one of up to four letters, as in «la Fra. 33»), when a quotation or parenthesis would be broken, and for tables and code. Such a note is not joined. Sentences count from 1; 40 at most.
 
 **Proposing.** A candidate of kind `union` adds `sentences: [{record_id, sentence}]`, in the order of the union. The tray keeps those numbers and never what they say. `not_joinable` counts, only when there is any, those refused:
 
@@ -291,7 +291,7 @@ One sentence goes on each line. `lost` are those that stay out; they go on in th
 
 **Applying** makes the card again inside the write and compares its hash. The table `union_sentences` of the main database keeps, for each sentence, its note, version and number.
 
-**Copies.** A copy with such a union has version 6: `unions` lists every union of the copy as `{record_id, sentences: [{record_id, version, sentence}]}`, with `sentences` null for one written by hand. A union that the list lacks, or whose sentences do not fit, comes back set aside with the warning `UNION_NOT_CHECKED`; `cortex recover` puts it in use once the person has read it. Without the old texts (a copy made without `history`) the notes and the number of sentences are checked, not their words.
+**Copies.** A copy with such a union has version 6: `unions` lists every union of the copy as `{record_id, sentences: [{record_id, version, sentence}]}`, with `sentences` null for one written by hand. A union that the list lacks, or whose sentences do not fit, comes back set aside with the warning `UNION_NOT_CHECKED`; `cortex recover` puts it in use once the person has read it. One that was already history, joined again or corrected, is named in that warning too and is set aside if it comes back; the next copy goes on saying that it was not checked (`sentences: []`). Without the old texts (a copy made without `history`) the notes and the number of sentences are checked, not their words.
 
 **Withdrawing** either note undoes the union ([SC-008 annex A6](../specs/SC-008-A6-undoing-unions.md)): the other one is back whole. **Undoing** the card brings back both and erases the union, which leaves no mark as a withdrawn text. It answers `CHANGED_SINCE` if something rests on the union. If it is cut between the ledger and the database, neither the union nor its notes are served until the same order is sent again, which ends it.
 

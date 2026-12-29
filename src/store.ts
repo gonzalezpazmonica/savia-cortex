@@ -15,7 +15,7 @@ import { type Compared, currentNotes, reader, type Reader, shown } from './reads
 import * as relevance from './relevance.ts';
 import { acquireRestoreLock, READ_RESTORE_WAIT_MS, RESTORE_WAIT_MS, type RestoreLock, waitForRestore } from './restore_lock.ts';
 import { fts5Problem } from './runtime.ts';
-import { bounded, correctedLabels, createTables, type Dict, type Door, ensureRestoreMark, fieldColumns, integer, type LabelFilter, labelFilter, type Labels, labelsFrom, NO_FIELDS, type NoteFields, object, OBSERVE_KEYS, reasonCode, type RecordRow, restoreMark, type Scope, sha, sharedLabels, type Target, targetsFrom, timestamp, updateIndexes } from './schema.ts';
+import { bounded, clearUnchecked, correctedLabels, createTables, type Dict, type Door, ensureRestoreMark, fieldColumns, integer, type LabelFilter, labelFilter, type Labels, labelsFrom, markUnchecked, NO_FIELDS, type NoteFields, object, OBSERVE_KEYS, reasonCode, type RecordRow, restoreMark, type Scope, sha, sharedLabels, type Target, targetsFrom, timestamp, uncheckedUnions, updateIndexes } from './schema.ts';
 
 // What the other files of the store give is imported from here.
 export { CortexError, SimilarExists, WithdrawnBefore };
@@ -646,9 +646,9 @@ export class Store {
       return value;
     } catch (error) {
       try { this.db.exec('ROLLBACK'); } catch { /* the original error is the one to report */ }
-      // No union was undone.
+      // No union was undone, and none came back.
       for (let at = this.ledger.warnings.length - 1; at >= said; at--) {
-        if (this.ledger.warnings[at].warning === 'UNION_UNDONE') this.ledger.warnings.splice(at, 1);
+        if (['UNION_UNDONE', 'UNION_NOT_CHECKED'].includes(this.ledger.warnings[at].warning)) this.ledger.warnings.splice(at, 1);
       }
       throw error;
     } finally {
@@ -1331,7 +1331,7 @@ export class Store {
       }
     }
     const aside = this.asideAmongUnions(namespace, unions);
-    const held = claims.setAsideIds(this.db, namespace);
+    const held = new Set([...claims.setAsideIds(this.db, namespace), ...uncheckedUnions(this.db, namespace)]);
     for (const name of waiting) {
       if (told.also_withdrawn.includes(name)) continue;
       const text = this.textHere(namespace, name);
@@ -1384,12 +1384,14 @@ export class Store {
       if (ids.length > 0) relevance.purge(this.db, namespace);
       // Asked before any of them comes back, which takes its link away.
       const aside = new Map(ids.map(id => [id, this.asideAbove(namespace, id, this.undone.aside)]));
+      const marked = uncheckedUnions(this.db, namespace);
       for (const id of ids) this.comeBack(namespace, id, aside.get(id));
       if (unions.size > 0) {
         const back = ids.filter(id => !this.isReplaced(namespace, id));
         const joined = back.filter(id => aside.get(id));
-        const derived = this.setAsideAmong(namespace, back).filter(id => !aside.get(id));
-        this.sayUndone(back, joined, derived, [...unions], [...also]);
+        const unchecked = back.filter(id => marked.has(id) && !aside.get(id));
+        const derived = this.setAsideAmong(namespace, back).filter(id => !aside.get(id) && !unchecked.includes(id));
+        this.sayUndone(back, joined, derived, unchecked, [...unions], [...also]);
       }
       this.undone = {unions: new Set(), texts: [], back: new Set(), also: new Set(), aside: new Map()};
       return any;
@@ -1414,6 +1416,14 @@ export class Store {
       if (normalise(this.goneTexts.get(union)?.text ?? '') === normalise(text)) this.goneTexts.delete(union);
     }
     history.comeBack(this.db, namespace, id, text);
+    // SC-024: a union restored without its sentences, or with others, is served once the person has looked at it, not before.
+    if (uncheckedUnions(this.db, namespace).has(id)) {
+      clearUnchecked(this.db, namespace, id);
+      aside ??= {via: 'unknown', at: new Date().toISOString()};
+      this.ledger.warnings.push({warning: 'UNION_NOT_CHECKED', record_ids: [id], detail: 'a note that joined others is back, set aside: the copy it was ' +
+        'restored from did not say, or said wrongly, which note each of its sentences comes from. Read it and, if it is right, ' +
+        'run cortex recover <scope.json> <database> <record_id> --version 1'});
+    }
     // SC-017: what the person set aside as a union does not come back into use by undoing it.
     if (aside) this.db.prepare('INSERT INTO set_aside VALUES(?,?,?,?,?)').run(namespace, id, id, aside.via, aside.at);
     const {rowid, source_ref} = this.db.prepare('SELECT rowid, source_ref FROM records WHERE namespace=? AND id=?').get(namespace, id)!;
@@ -1421,14 +1431,17 @@ export class Store {
     if (!aside) relevance.add(this.db, relevance.indexTable(this.db, namespace)!, rowid as number, id, String(source_ref), text);
   }
 
-  // `aside` come back set aside as their union was; `derived`, not served because what they derive from is set aside.
-  private sayUndone(record_ids: string[], aside: string[], derived: string[], unions: string[], also: string[]) {
-    const held = derived.length === 0 ? '' : `. ${derived.length} of them derive from a note that is set aside and are not used ` +
-      `until it is recovered (${derived.join(', ')})`;
-    const back = aside.length === 0 ? (derived.length === 0 ? 'in force again (record_ids)' : 'back (record_ids)') :
+  // `aside` come back set aside as their union was; `derived`, not served because what they derive from is set aside; `unchecked`, set aside
+  // because nobody has looked at them since a copy that did not say where their sentences come from.
+  private sayUndone(record_ids: string[], aside: string[], derived: string[], unchecked: string[], unions: string[], also: string[]) {
+    const held = (derived.length === 0 ? '' : `. ${derived.length} of them derive from a note that is set aside and are not used ` +
+      `until it is recovered (${derived.join(', ')})`) + (unchecked.length === 0 ? '' : `. ${unchecked.length} of them are set aside until ` +
+      `they are looked at (${unchecked.join(', ')})`);
+    const all = derived.length + unchecked.length === 0;
+    const back = aside.length === 0 ? (all ? 'in force again (record_ids)' : 'back (record_ids)') :
       aside.length === record_ids.length ? 'back, set aside as the note that joined them was (record_ids)' :
       `back (record_ids); ${aside.length} of them are set aside as the note that joined them was (${aside.join(', ')})` +
-        (derived.length === 0 ? ' and the rest are in force' : '');
+        (all ? ' and the rest are in force' : '');
     this.ledger.warnings.push({warning: 'UNION_UNDONE', record_ids, withdrawn_ids: [...unions, ...also],
       detail: `a withdrawn note had been joined with others: ${unions.length} note(s) that replaced them were withdrawn with it, and ` +
         `${record_ids.length} of the others are ${back}` + held + (also.length === 0 ? '' :
@@ -1766,7 +1779,7 @@ export class Store {
           this.db.prepare('SELECT 1 FROM receipts LIMIT 1').get()) {
         throw new CortexError('TARGET_NOT_EMPTY');
       }
-      const {rows, left, texts, set, unions, unchecked} = planRestore(bundle, this.gate(namespace, carried), new Date().toISOString());
+      const {rows, left, texts, set, unions, unchecked, waiting} = planRestore(bundle, this.gate(namespace, carried), new Date().toISOString());
       checkRestored(this.db, this.ledger, namespace, rows.filter(row => row.version === 1), this.options);
       for (const row of rows) this.insert(namespace, row);
       // An old version is written as the note it was and leaves the current ones here, before anything is indexed.
@@ -1782,10 +1795,14 @@ export class Store {
       }
       const copied = this.db.prepare('INSERT INTO union_sentences VALUES(?,?,?,?,?,?)');
       for (const {record_id, sentences} of unions) sentences.forEach((row, i) => copied.run(namespace, record_id, i + 1, row.record_id, row.version, row.sentence));
-      if (unchecked.length > 0) {
-        this.ledger.warnings.push({warning: 'UNION_NOT_CHECKED', record_ids: unchecked, detail: `${unchecked.length} note(s) of this copy join others, and ` +
-          'the copy does not say, or says wrongly, which note each sentence comes from. They are set aside: not used, not lost. Read each one and, if it is right, ' +
-          'run cortex recover <scope.json> <database> <record_id> --version 1'});
+      for (const id of waiting) markUnchecked(this.db, namespace, id);
+      const wrong = [...unchecked, ...waiting];
+      if (wrong.length > 0) {
+        this.ledger.warnings.push({warning: 'UNION_NOT_CHECKED', record_ids: wrong, detail: `${wrong.length} note(s) of this copy join others, and ` +
+          'the copy does not say, or says wrongly, which note each sentence comes from. ' + (unchecked.length === 0 ? '' :
+          (waiting.length === 0 ? 'They are' : `${unchecked.length} are`) + ' set aside: not used, not lost. Read each one and, if it is right, ' +
+          'run cortex recover <scope.json> <database> <record_id> --version 1') + (unchecked.length === 0 || waiting.length === 0 ? '' : '. ') +
+          (waiting.length === 0 ? '' : `${waiting.length} were replaced by a later note (${waiting.join(', ')}): not used now, and set aside if they come back`)});
       }
       fts.rebuild(this.db, namespace);
       relevance.rebuild(this.db, namespace);
