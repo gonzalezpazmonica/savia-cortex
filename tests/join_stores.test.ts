@@ -10,7 +10,14 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test, type TestContext } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { runAgenda } from '../src/agenda.ts';
+import * as bundle from '../src/bundle.ts';
+import { ruleFrom } from '../src/criteria.ts';
+import { depends } from '../src/dependencies_cli.ts';
 import { withStateDir } from '../src/marks.ts';
+import { runResearch } from '../src/research.ts';
+import { TABLES } from '../src/schema.ts';
+import { runSources } from '../src/sources.ts';
 import { Store } from '../src/store.ts';
 
 type Json = Record<string, any>;
@@ -1063,4 +1070,81 @@ test('the same file twice is refused, and the guide names the real script', t =>
     'hidden already', 'the one exception']) {
     assert.ok(guide.includes(word), word);
   }
+});
+
+// ── What another line of work added ────────────────────────────────────────
+
+// One of each thing that a join does not take, and what the summary calls it.
+const NOT_YET: Array<[string, (b: Base) => void]> = [
+  ['set_aside', b => setAside(b, b.save('un aviso inventado que ya no se usa'))],
+  ['unions', b => void unite(b)],
+  ['criteria', b => b.use(store => store.addCriterion(b.scope, 'criterion-1', ruleFrom({kind: 'repeated', action: 'keep_newest'}), 'terminal', null))],
+  ['conditions', b => void withStateDir(b.state, () => depends(b.database, b.scope, 'add',
+    {dependent_id: b.save('una nota inventada que depende'), condition_id: b.save('la nota inventada de la que depende')}))],
+  ['sources', b => void b.use(store => runSources(store, b.scope, 'register', {domain: 'actas', resource: 'acta-1', state: 'no_access', idempotency_key: 's'}))],
+  ['agenda', b => void b.use(store => intend(b, store, 'una tarea inventada'))],
+  ['inquiries', b => { const question = b.save('¿por qué gotea el depósito inventado?');
+    b.use(store => runResearch(store, b.scope, 'open', {question_record_id: question, idempotency_key: 'o'})); }],
+];
+const inDays = (days: number) => new Date(Date.now() + days * 86_400_000).toISOString();
+const intend = (b: Base, store: Store, text: string) => (runAgenda(store, b.scope, 'add', {source_ref: 'invented:agenda', observed_at: '2026-12-20T09:00:00Z', text,
+  type: 'intention', match: 'all', conditions: [{on: 'date', at: inDays(10)}], expires_at: inDays(20), idempotency_key: text}) as Json).agenda_id as string;
+const setAside = (b: Base, record_id: string) => void b.use(store => store.setAside(b.scope, 'set_aside', {record_id, expected_version: 1}, true));
+function unite(b: Base): string {
+  const texts = ['El molino inventado muele los martes. Tiene dos ruedas.', 'El molino inventado lo lleva una vecina. Los lunes descansa.'];
+  const left = texts.map(text => b.save(text));
+  return b.use(store => store.applyUnion(b.scope, 'card-1', {left, batch_id: 'batch-1', position: 0}, () => {
+    const sentences = [{record_id: left[0], sentence: 1, text: 'El molino inventado muele los martes.'}, {record_id: left[1], sentence: 2, text: 'Los lunes descansa.'}];
+    return {text: sentences.map(({text}) => text).join('\n'), source_ref: 'invented:a', observed_at: '2026-12-20T09:00:00Z', sentences};
+  }, 'terminal').record_id);
+}
+
+test('what a join cannot take yet is said, and it stops before it writes or copies anything', t => {
+  for (const [name, add] of NOT_YET) {
+    const w = workspace(t);
+    const [to, from] = [w.base('main'), w.base('two')];
+    from.save('una nota inventada del origen');
+    add(from);
+    const before = [to.bytes(), from.bytes()];
+    const said = w.summary(to, from);
+    assert.deepEqual([name, said.cannot_join_yet], [name, {source: {[name]: 1}, destination: []}]);
+    assert.match(w.run(w.argv('summary', to, from).filter(flag => flag !== '--json')).stdout, /No se puede juntar todavía[^]*No se ha escrito nada/);
+    const refused = w.apply(to, from, said.fingerprint);
+    assert.deepEqual([refused.status, refused.stdout, JSON.parse(refused.stderr).error], [1, '', 'JOIN_NOT_YET'], name);
+    assert.deepEqual([[to.bytes(), from.bytes()], readdirSync(w.backups)], [before, []], name);
+    // The store does not either, whoever calls it.
+    assert.throws(() => withStateDir(from.state, () => from.use(source => source.joining(from.scope, side => withStateDir(to.state, () => {
+      const store = new Store(to.database);
+      try { store.join(to.scope, side, {}, said.fingerprint, 'nowhere'); } finally { store.close(); }
+    })), true)), {code: 'JOIN_NOT_YET'});
+  }
+});
+
+test('a note that the destination has and does not use is said, and the join does not pass over it', t => {
+  const w = workspace(t);
+  const TEXT = 'el pozo inventado se limpia en abril';
+  const to = w.base('to'), from = w.base('from');
+  const kept = to.save(TEXT);
+  from.save(TEXT);
+  setAside(to, kept);
+  assert.deepEqual(w.summary(to, from).cannot_join_yet, {source: {}, destination: [kept]});
+  const other = w.base('other');
+  const task = other.use(store => intend(other, store, TEXT));
+  assert.deepEqual(w.summary(other, from).cannot_join_yet, {source: {}, destination: [task]});
+  // Those it has and that are about something else are no trouble.
+  const third = w.base('third');
+  for (const [, add] of NOT_YET) add(third);
+  const done = w.joined(third, from);
+  assert.equal(done.joined, true);
+  assert.deepEqual(third.search('pozo inventado').length, 1);
+});
+
+test('every table of the database is known to the join, by the copy it makes first too', () => {
+  const declared = [...TABLES.join('\n').matchAll(/CREATE TABLE IF NOT EXISTS (\w+)/g)].map(found => found[1]);
+  const taken = ['cortex_meta', 'records', 'receipts', 'proposal_outcomes', 'supersessions', 'superseded_texts', 'departures', 'withdrawal_overrides', 'claims', 'claim_refs',
+    'statement_sources', 'withdrawals', 'withdrawal_sources'];
+  const parts = ['agenda_outcomes', 'agenda_deferrals', 'source_revisions', 'source_notes', 'source_reasons', 'source_seals', 'research_links', 'research_reopenings'];
+  assert.deepEqual(declared.filter(name => !taken.includes(name) && !parts.includes(name)).sort(), Object.values((bundle as Json).NOT_JOINED).sort());
+  // One that is not in this list has to be put in one of the two: joined, or said by name.
+  assert.deepEqual(Object.keys((bundle as Json).NOT_JOINED).sort(), NOT_YET.map(([name]) => name).sort());
 });
