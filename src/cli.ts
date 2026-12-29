@@ -4,10 +4,11 @@ import { BatchError, parseBatch, runBatch } from './batch.ts';
 import { checkSet, openSet, setRequest } from './bundle_set.ts';
 import { WithdrawnBefore } from './errors.ts';
 import { isExpired, loadIdentity } from './identity.ts';
-import { parseRead, ReadError } from './read_batch.ts';
+import { parseReadWithStart, ReadError } from './read_batch.ts';
 import { ProposalStore, refuseMainDatabase } from './proposal_store.ts';
 import { runProposals } from './proposals_cli.ts';
 import { fts5Problem } from './runtime.ts';
+import { readRequest } from './start.ts';
 import { checkInput, CortexError, MAX_BUNDLE_BYTES, Store } from './store.ts';
 
 const operations = ['observe', 'search', 'find', 'revoke', 'export', 'restore', 'batch', 'status', 'export-set', 'restore-set'] as const;
@@ -74,6 +75,9 @@ async function main() {
   if (args[0] === 'sources') return (await import('./sources_cli.ts')).sourcesCommand(args.slice(1));
   // `cortex import <folder>` has its own arguments, and writes only after an explicit yes.
   if (args[0] === 'import') return (await import('./import.ts')).importCommand(args.slice(1));
+  // SC-006 annex A5: `check` takes no standard input, and only this command loads it.
+  if (args[0] === 'check') return (await import('./check.ts')).checkCommand(args.slice(1));
+  if (args[0] === 'agenda') return (await import('./agenda_cli.ts')).agendaCommand(args.slice(1));
   const [operation, configPath, databasePath, ...flags] = args;
   // SC-010 annex A2: `read`, the pair of `batch`, with a usage line of its own.
   const command = operation === 'read' ? 'read' : operations.find(value => value === operation);
@@ -91,7 +95,7 @@ async function main() {
   // SC-010: every shape and input limit of a batch is checked before the database is opened.
   const batch = command === 'batch' ? parseBatch(input) : undefined;
   // As a batch, `read` is checked before the database is opened.
-  if (command === 'read') parseRead(input);
+  if (command === 'read') parseReadWithStart(input);
   if (command === 'export-set') {
     setRequest(input, true);
     // A mistyped path would otherwise give an empty copy that looks good.
@@ -119,7 +123,7 @@ async function main() {
       let reply, done = false;
       try {
         reply = command === 'batch' ? runBatch(store, scope, batch!) :
-          command === 'read' ? store.reader(scope).batch(input) : store.execute(scope, command, input);
+          command === 'read' ? readRequest(store, scope, input) : store.execute(scope, command, input);
         done = true;
       } finally {
         // Also when the command is refused: an older database is said (SC-014 rule 8). A damaged ledger is

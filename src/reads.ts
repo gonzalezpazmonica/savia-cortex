@@ -3,6 +3,7 @@
 //
 // The lookup of `get` is still in src/store.ts: tests/mcp_get.test.ts reads it there. Its reply is `shown`.
 import type { DatabaseSync } from 'node:sqlite';
+import { noteRows, notAgenda, readAgenda } from './agenda.ts';
 import * as claims from './claims.ts';
 import { work } from './context.ts';
 import { LINKED_TO_EARLIER, NONE_DECLARED, type Link } from './dependencies.ts';
@@ -32,6 +33,8 @@ export type ReadContext = {
   warnWithheld: (ids: string[]) => void;
   // For a read that has to bring its index into step first.
   transaction: <T>(apply: () => T) => T;
+  // The instant of a read, in milliseconds since the epoch.
+  clock: () => number;
 };
 
 // How a record is shown to any reader: a row the visibility rule hides (claims.hiddenRow, selected as
@@ -44,19 +47,21 @@ export function redact<Row extends Pick<RecordRow, 'version' | 'text' | 'withdra
   return hidden && !keepStored ? {...record, text: null} : record;
 }
 
-// Which note is current, the one rule of every read here: neither retired nor replaced by a correction, not
-// derived from one that is, nor named by a ledger newer than the database, nor resting on a condition that is not met
-// (SC-007 annex A7). As a SQL condition over a `records` row; `bind` gives its parameters. A text that was replaced is
-// history, never current.
+// Which note is in force, the one rule of every read here: neither retired nor replaced by a correction, not derived from
+// one that is, nor named by a ledger newer than the database; nor resting on a condition that is not met (SC-007 annex A7),
+// nor the text of an intention, which is not a fact (SC-027). As a SQL condition over a `records` row; `bind` gives its
+// parameters. A text that was replaced is history, never current.
 export function currentNotes(db: DatabaseSync, namespace: string, named: ReadonlySet<string>,
   {lapsed}: Pick<Conditions, 'lapsed'> = claims.conditions(db, namespace, named)) {
   const kept = keptNotes(db, namespace, named);
-  if (lapsed.size === 0) return kept;
-  return {sql: `(${kept.sql} AND id NOT IN (SELECT value FROM json_each(?)))`, bind: [...kept.bind, JSON.stringify([...lapsed.keys()])]};
+  const facts = notAgenda(db, namespace);
+  const waits = lapsed.size === 0 ? {sql: '', bind: []} : {sql: ' AND id NOT IN (SELECT value FROM json_each(?))', bind: [JSON.stringify([...lapsed.keys()])]};
+  return {sql: `(${kept.sql}${facts.sql}${waits.sql})`, bind: [...kept.bind, ...facts.bind, ...waits.bind]};
 }
 
-// The same without the last part: the notes that have not left, in force or not. For whoever looks for a text that is
-// still kept, never to give one as current.
+// The same without the last two: the notes that have not left, in force or not. For a note asked for by its own
+// identifier, which whoever withdraws or corrects it has to be able to read, and for whoever looks for a text that is
+// still kept. Never to give one as current.
 export function keptNotes(db: DatabaseSync, namespace: string, named: ReadonlySet<string>) {
   const rule = claims.hiddenRow(db, named);
   return {sql: `(version=1 AND text IS NOT NULL AND NOT ${rule.sql})`, bind: rule.bind(namespace)};
@@ -214,6 +219,8 @@ function findInSnapshot(context: ReadContext, words: {searched: string[]; ignore
     }
     inTime();
   }
+  // Nor do the notes of the agenda (SC-027), which are not facts.
+  for (const key of noteRows(db, namespace)) matched.delete(key);
   // Nor do the notes that the filter leaves out. The statistics of the ranking stay those of the whole namespace, so
   // the ones that remain keep the order they have without it.
   const labels = labelFilter(db, filter);
@@ -229,7 +236,7 @@ function findInSnapshot(context: ReadContext, words: {searched: string[]; ignore
   const relevant = relevance.aboveFloor(matched, documents, required);
   inTime();
   if (relevant.size === 0) return answer([]);
-  // What the ledger names was taken out of `matched` above.
+  // What the ledger names, what waits for a condition and the notes of the agenda were taken out of `matched` above.
   const current = currentNotes(db, namespace, new Set(), conditions);
   const {titleWeight, bodyWeight} = relevance.RULES;
   const ranked = db.prepare(`
@@ -263,7 +270,7 @@ type Current = ReturnType<typeof currentNotes>;
 // not, whether it was replaced or withdrawn, why, by which door, when, what replaced it and which note is in force at the
 // end of that, or null when none is. Never a text.
 // One that is kept and whose condition is not met has its text, under a status of its own that says what is missing.
-function getStep(context: ReadContext, current: Current, {lapsed}: Conditions, asked: string[], take: Take, step: number) {
+function getStep(context: ReadContext, {lapsed}: Conditions, asked: string[], take: Take, step: number) {
   const {db, namespace} = context;
   const named = context.hiddenByLedger();
   const kept = keptNotes(db, namespace, named);
@@ -271,7 +278,6 @@ function getStep(context: ReadContext, current: Current, {lapsed}: Conditions, a
   // Asked by (namespace, id): a note of another namespace and one that does not exist are the same answer.
   const held = db.prepare('SELECT id, version, withdrawn_at FROM records WHERE namespace=? AND id=?');
   type Held = Pick<RecordRow, 'id' | 'version' | 'withdrawn_at'>;
-  const served = db.prepare(`SELECT 1 FROM records WHERE namespace=? AND id=? AND ${current.sql}`);
   const left = history.departures(db, namespace, context.gone(), named);
   return asked.map(id => {
     const row = note.get(namespace, id, ...kept.bind);
@@ -290,7 +296,8 @@ function getStep(context: ReadContext, current: Current, {lapsed}: Conditions, a
     const {how, reason_code, via, at} = ways.at(-1) ?? {how: 'withdrawn', reason_code: null, via: 'unknown', at: null};
     const last = history.lastOf(db, namespace, id);
     return take(step, {record_id: id, status: how, reason_code, via, at, replaced_by: ways[0]?.replaced_by ?? null,
-      current: last !== id && served.get(namespace, last, ...current.bind) ? last : null});
+      // One that would be given here as `current`.
+      current: last !== id && !lapsed.has(last) && note.get(namespace, last, ...kept.bind) ? last : null});
   });
 }
 
@@ -350,7 +357,7 @@ function batch(context: ReadContext, data: Dict) {
       switch (step.op) {
         case 'get':
           take(index, {op: step.op, records: []});
-          return {op: step.op, records: getStep(snapshot, current, conditions, step.record_ids, take, index)};
+          return {op: step.op, records: getStep(snapshot, conditions, step.record_ids, take, index)};
         case 'list':
           return listStep(snapshot, current, step, take, index);
         case 'search': {
@@ -469,16 +476,22 @@ function retired({db, namespace, hiddenByLedger}: ReadContext, data: Dict) {
       .map(row => ({record_id: String(row.record_id), request_key: String(row.request_key)}));
     const not_current = Number(db.prepare(`SELECT count(*) AS n FROM records WHERE namespace=? AND NOT ${kept.sql}`)
       .get(namespace, ...kept.bind)!.n);
-    // Those notes that are kept and are not in force, with their text: no list gives them, and the import holds them.
-    const current = currentNotes(db, namespace, hiddenByLedger());
+    // Those notes that are kept and whose condition is not met, with their text: no list gives them, and the import holds them.
+    const {lapsed: waiting} = claims.conditions(db, namespace, hiddenByLedger());
+    const facts = notAgenda(db, namespace);
     const lapsed = db.prepare(`SELECT id, source_ref, text FROM records WHERE namespace=? AND substr(source_ref,1,length(?))=?
-      AND ${kept.sql} AND NOT ${current.sql} ORDER BY rowid`).all(namespace, source, source, ...kept.bind, ...current.bind)
+      AND ${kept.sql}${facts.sql} AND id IN (SELECT value FROM json_each(?)) ORDER BY rowid`)
+      .all(namespace, source, source, ...kept.bind, ...facts.bind, JSON.stringify([...waiting.keys()]))
       .map(row => ({id: String(row.id), source_ref: String(row.source_ref), text: String(row.text)}));
     return {records, retirements, not_current, lapsed};
   } finally {
     db.exec('COMMIT');
   }
 }
+
+// SC-027: the intentions, and whether each one asks for attention now (src/agenda.ts).
+const agenda = (context: ReadContext, data: Dict) =>
+  readAgenda(context, () => keptNotes(context.db, context.namespace, context.hiddenByLedger()), data);
 
 // Each one gets the input as an object of this namespace, and the budget if the caller has one.
 export const READS = {
@@ -494,6 +507,7 @@ export const READS = {
   sources: ({db, namespace, hiddenByLedger, gone}: ReadContext, data: Dict) => readSources(db, data,
     {namespace, current: () => sourceRule(data.op)(db, namespace, hiddenByLedger()), gone: () => new Set([...gone(), ...hiddenByLedger()])}),
   retired,
+  agenda,
 };
 
 type Reads = typeof READS;
