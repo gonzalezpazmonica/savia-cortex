@@ -1192,6 +1192,77 @@ test('C4: in invented notes with repeated titles and sections, spacing moves not
   if (first === 1 && cases === 300) assert.deepEqual(limited, [27]);
 });
 
+test('C4: a title written twice, the first time with nothing under it, reads the same whole or cut', t => {
+  sameWholeOrCut(t, body => `Intro.\n\n# A\n\n# A\n\n${body}\n`);
+});
+
+// Two sections that say the same are stored once. One is edited as the spaces change, and they change back.
+test('C4: after one of two equal sections is edited and respaced, spacing moves nothing', t => {
+  const say = (count: number, spaces: number) => sentences('bomba', count).replaceAll('. ', `.${' '.repeat(spaces)}`);
+  const note = (first: string, second: string) => `# Casa\n\n## Semana\n\n${first}\n\n## Semana\n\n${second}\n`;
+  for (const [count, more, spaces, other] of [[300, -1, 1, 6], [300, -1, 6, 1], [300, 1, 1, 6], [80, 1, 1, 6]]) {
+    const ws = setup(t, {'a.md': note(say(count, spaces), say(count, spaces))});
+    ws.save();
+    ws.write('a.md', note(say(count, other), say(count + more, other)));
+    assert.doesNotMatch(ws.preview(), /AVISO: en a\.md hay un apartado/);
+    ws.save();
+    const kept = ws.records();
+    ws.write('a.md', note(say(count, spaces), say(count + more, spaces)));
+    const plan = ws.preview();
+    assert.match(plan, NOTHING, `${count} sentences, ${more}, ${spaces} and ${other} spaces\n${plan}`);
+    ws.save();
+    assert.deepEqual(ws.records(), kept);
+  }
+});
+
+// The second paragraph begins, as it is cut, with the line end of one blank line more.
+test('C4: one blank line more or less where a section is cut moves nothing', t => {
+  const paragraph = (size: number) => 'a'.repeat(9) + ' bomba'.repeat(1000).slice(0, size - 9);
+  const note = (gap: string) => `# Casa\n\n${paragraph(2000)}${gap}${paragraph(1998)}\n`;
+  const ws = setup(t, {'a.md': note('\n\n\n')});
+  ws.save();
+  assert.equal(ws.records().length, 2);
+  const first = ws.records();
+  ws.write('a.md', note('\n\n'));
+  const plan = ws.preview();
+  assert.match(plan, NOTHING, plan);
+  ws.save();
+  assert.deepEqual(ws.records(), first);
+});
+
+// The two limits of the annex: what happens today, and that the import that brings it about says so.
+const FRAGILE = /AVISO: en (\S+) hay un apartado que queda guardado en partes de cortes distintos/;
+
+test('limit: a part kept with its old size beside a new one can be saved again when spaces change', t => {
+  const say = (word: string, count: number, gap = '. ') => sentences(word, count).replaceAll('. ', gap);
+  const note = (first: string, second: string) => `# Casa\n\n${first}\n\n${second}\n`;
+  const ws = setup(t, {'a.md': note(say('bomba', 78), say('llave', 50))});
+  ws.save();
+  assert.equal(ws.records().length, 2);
+  // Shorter, and with spaces in the first paragraph that still keep the note cut.
+  ws.write('a.md', note(say('bomba', 78, '.      '), say('llave', 44)));
+  const told = ws.preview();
+  assert.match(told, /Trozos a guardar: 1\. Trozos a retirar: 0\./);
+  assert.equal(FRAGILE.exec(told)?.[1], 'a.md', told);
+  ws.save();
+  ws.write('a.md', note(say('bomba', 78), say('llave', 44)));
+  assert.match(ws.preview(), /Trozos a guardar: 1\. Trozos a retirar: 2\./);
+});
+
+test('limit: a copy that ends another way, taken in part from notes of another cut, is saved again later', t => {
+  const ws = setup(t, {'a.md': riego(180)});
+  ws.save();
+  ws.write('a.md', spacedRiego(180));
+  ws.write('b.md', spacedRiego(180).replace('lunes.\n\n## Poda', 'jueves.\n\n## Poda'));
+  const told = ws.preview();
+  assert.equal(FRAGILE.exec(told)?.[1], 'b.md', told);
+  ws.save();
+  ws.write('b.md', riego(180).replace('lunes.\n\n## Poda', 'jueves.\n\n## Poda'));
+  const again = ws.preview();
+  assert.match(again, /Trozos a guardar: 1\. Trozos a retirar: 0\./);
+  assert.match(again, /Sustituyen a otro trozo, que queda como historia: 1\./);
+});
+
 // Parts of one section that begin with the same words: which one is where is told by its number, not by its length.
 function repeatedCut(t: TestContext, unit: string, count: number, gap: string) {
   const spread = (gaps: boolean) => Array.from({length: count},
