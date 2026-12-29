@@ -8,7 +8,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Store } from '../../../src/store.ts';
 import { type TidyRow, TidyStore } from '../../../src/tidy_store.ts';
-import { CARDS, fingerprint, readCards, type ReviewCard, SCOPE } from './preparar.ts';
+import { CARDS, fingerprint, PREREGISTRATION, readCards,type ReviewCard, SCOPE } from './preparar.ts';
 
 const LATER = 'dejar para luego';
 const LIMIT_BAD = 2, LIMIT_GOOD_NOT_APPROVED = 9;
@@ -75,6 +75,7 @@ export function score(folder: string) {
   const file = (name: string) => join(dir, name);
   const session = JSON.parse(readFileSync(file('sesion.json'), 'utf8'));
   if (session.huella_tarjetas !== fingerprint(CARDS)) throw new Error('Las tarjetas han cambiado desde que se preparó la sesión: no se puntúa.');
+  if (session.huella_prerregistro !== fingerprint(PREREGISTRATION)) throw new Error('El prerregistro ha cambiado desde que se preparó la sesión: no se puntúa.');
   process.env.CORTEX_STATE_DIR = file('state');
   const byId = new Map(readCards().map(card => [card.id, card]));
   const proposals = session.propuestas as Record<string, string>;
