@@ -436,6 +436,28 @@ test('C4: scripts/measure_check.ts asks for a directory to work in', () => {
   assert.match(run.stderr, /^Usage: measure_check\.ts <workdir>/);
 });
 
+test('C4: scripts/measure_check.ts times check and the repair on as many invented notes as asked', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'cortex-measure-'));
+  t.after(() => rmSync(dir, {recursive: true, force: true}));
+  const script = fileURLToPath(new URL('../scripts/measure_check.ts', import.meta.url));
+  const measure = (...flags: string[]) => spawnSync(process.execPath, [...NODE, script, dir, ...flags],
+    {encoding: 'utf8', timeout: HANG_MS, killSignal: 'SIGKILL'});
+  // What it cannot measure is refused, not measured as something else.
+  for (const wrong of [['--notes', '0'], ['--repeat', '0'], ['--notes', 'many']]) assert.equal(measure(...wrong).status, 2, wrong.join(' '));
+  assert.deepEqual(readdirSync(dir), [], 'a refusal creates nothing');
+  const run = measure('--notes', '20', '--repeat', '2');
+  assert.equal(run.status, 0, run.stderr);
+  assert.match(run.stdout, /^20 notes, database [1-9]\d* bytes, /);
+  for (const name of ['check', 'check --repair-index']) {
+    const lines = run.stdout.split('\n').filter(line => line.startsWith(`${name} run `));
+    assert.equal(lines.length, 2, run.stdout);
+    for (const line of lines) assert.match(line, /, healthy true, notes 20$/);
+    const [, median, min, max] = new RegExp(`^${name}: median ([\\d.]+) s, min ([\\d.]+) s, max ([\\d.]+) s$`, 'm').exec(run.stdout)!.map(Number);
+    assert.ok(min > 0 && min <= median && median <= max, run.stdout);
+  }
+  assert.deepEqual(readdirSync(dir), [], 'it leaves nothing behind');
+});
+
 test('C4: the times of the guide are those of the recorded runs with 4000 notes', () => {
   const read = (path: string) => readFileSync(new URL(`../docs/${path}`, import.meta.url), 'utf8');
   const recorded = read('measurements/2026-12-28-tanda-m.md');
@@ -452,4 +474,7 @@ test('C4: the times of the guide are those of the recorded runs with 4000 notes'
     `the guide says ${[check, checkMax, repair, repairMax]}`);
   // Times of a loaded machine are not read as those of an idle one.
   assert.ok(guide.includes(`load ${load} to ${loadMax} on 12 cores`), `the guide says how busy it was: ${[load, loadMax]}`);
+  // And whoever reads them can take them again: the guide leads to the measures, and those name the script.
+  assert.ok(guide.includes('](../measurements/2026-12-28-tanda-m.md)'));
+  assert.match(recorded, /`scripts\/measure_check\.ts <workdir>`/);
 });
