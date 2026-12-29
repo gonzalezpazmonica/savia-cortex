@@ -564,3 +564,273 @@ test('C4: a conclusion and a note whose condition is not met wait for attention 
   assert.match(shown, new RegExp(`Nota ${source}: `));
   assert.ok(!shown.includes('undefined') && !shown.includes(base), shown);
 });
+
+// C5
+
+test('C5: with the public commands, the context after losing the folder and bringing the copy back is the one there was before', t => {
+  const w = workspace(t);
+  const home = join(w.dir, 'memoria'), away = join(w.dir, 'otro-disco'), folder = join(w.dir, 'notas');
+  for (const dir of [home, away, folder]) mkdirSync(dir, {mode: 0o700});
+  const db = join(home, 'cortex.sqlite'), key = join(w.state, 'withdrawal.key');
+  // What a person writes in a terminal. Each command is a process of its own.
+  const run = (args: string[], input: unknown = '', env: Record<string, string> = {}) => {
+    const done = cli(w, args, input, env);
+    assert.equal(done.status, 0, `${args[0]}: ${done.stderr}`);
+    return done.stdout;
+  };
+  const json = (args: string[], input: unknown = '', env: Record<string, string> = {}) => JSON.parse(run(args, input, env));
+
+  // Ingest.
+  writeFileSync(join(folder, 'junta.md'), '# Depósito inventado\n\nLa junta del depósito inventado está seca.\n');
+  writeFileSync(join(folder, 'tinta.md'), '# Prueba inventada\n\nLa tinta no pasa por la junta del depósito inventado.\n');
+  const load = ['import', folder, w.scope, db];
+  run([...load, '--confirm', /--confirm ([0-9a-f]{16})/.exec(run(load))![1]]);
+  const [{records}] = json(['read', w.scope, db], {schema_version: 1, steps: [{op: 'list', limit: 9, text: true}]}).steps;
+  const [dry, ink] = ['seca', 'tinta'].map(word => records.find((note: {text: string}) => note.text.includes(word)).record_id);
+  const observe = (name: string, text: string) => json(['observe', w.scope, db], {...observation(name, text), project: 'taller'}).record_id;
+  const [question, sealed, unwanted] = [observe('q', '¿por qué gotea el depósito inventado?'), observe('s', 'el depósito inventado se selló en enero'),
+    observe('u', 'una nota inventada que ya no se quiere')];
+  json(['revoke', w.scope, db], revocation('r', unwanted));
+  // Claim.
+  const claim = (name: string, statement: string, record_id: string, contradiction: object[] = []) => json(['claims', 'add', w.scope, db, '--json'],
+    {statement, support: [{record_id, group: name}], contradiction, idempotency_key: name}).claim_id;
+  const cause = claim('c1', 'el depósito inventado gotea por la junta', dry, [{record_id: ink, group: 'c3'}]);
+  const plan = claim('c2', 'conviene cambiar la junta del depósito inventado', question);
+  // Link: one condition holds, and the other does not any more.
+  run(['depends', 'add', w.scope, db, plan, cause]);
+  run(['depends', 'add', w.scope, db, sealed, dry]);
+  // An inquiry.
+  const {research_id} = json(['research', 'open', w.scope, db, '--json'], {question_record_id: question, idempotency_key: 'o'});
+  json(['research', 'link', w.scope, db, '--json'], {research_id, role: 'hypothesis', claim_id: cause, idempotency_key: 'h'});
+  json(['research', 'link', w.scope, db, '--json'], {research_id, role: 'test', record_id: ink, about: cause, idempotency_key: 't'});
+  // An intention, that is due since a note of the project was saved.
+  const {agenda_id} = json(['agenda', 'add', w.scope, db, '--json'], {...observation('a', 'llamar al taller inventado por la junta'), project: 'taller',
+    type: 'intention', match: 'all', conditions: [{on: 'note_added', project: 'taller', kind: 'dato'}], expires_at: day(200)});
+  json(['observe', w.scope, db], {...observation('n', 'el taller inventado abre los lunes'), project: 'taller', kind: 'dato'});
+  json(['research', 'link', w.scope, db, '--json'], {research_id, role: 'pending', agenda_id, idempotency_key: 'p'});
+
+  const ask = ['card', 'summary'].flatMap(layer => [{intent: 'cambiar la junta del depósito inventado', layer, max_bytes: 32_768},
+    {intent: 'cambiar la junta del depósito inventado', project: 'taller', layer, max_bytes: 32_768}]);
+  const contexts = () => ask.map(request => {
+    const {snapshot, ...rest} = json(['context', w.scope, db, '--json'], request);
+    assert.equal(typeof snapshot, 'string');
+    return rest;
+  });
+  const files = () => [json(['research', 'show', w.scope, db, research_id, '--json']), json(['agenda', 'due', w.scope, db, '--json']),
+    json(['sources', 'list', w.scope, db], {}), json(['depends', 'list', w.scope, db, plan, '--json'])];
+  const [before, seen] = [contexts(), files()];
+  const ids = (list: Array<{id: string}>) => list.map(item => item.id);
+  assert.deepEqual(ids(before[2].claims).sort(), [cause, plan].sort());
+  assert.ok(ids(before[2].objections).includes(ink));
+  assert.ok(ids(before[3].pending).includes(agenda_id));
+
+  // Copy, and keep it with the ledger, the key and the watermark in another place.
+  const set = join(away, 'copia');
+  const {watermark} = json(['export-set', w.scope, db], {directory: set, history: true});
+  copyFileSync(db + '.withdrawn', join(away, 'withdrawn'));
+  copyFileSync(key, join(away, 'withdrawal.key'));
+
+  // The computer is lost: the database, all that was beside it and the state of the program.
+  rmSync(home, {recursive: true});
+  rmSync(w.state, {recursive: true});
+  for (const dir of [home, w.state]) mkdirSync(dir, {mode: 0o700});
+  copyFileSync(join(away, 'withdrawn'), db + '.withdrawn');
+  copyFileSync(join(away, 'withdrawal.key'), key);
+
+  assert.equal(json(['check-set', w.scope], {directory: set}).complete, true);
+  json(['restore-set', w.scope, db], {directory: set}, {CORTEX_WITHDRAWAL_WATERMARK: watermark});
+  assert.deepEqual(contexts(), before);
+  assert.deepEqual(files(), seen);
+  // The folder is known: importing it again saves nothing.
+  assert.doesNotMatch(run(load), /--confirm/);
+});
+
+// C6
+
+test('C6: a phrase withdrawn after the copy comes out of nothing, nor is in the bytes, once the copy is restored with the ledger of today', async t => {
+  const w = workspace(t);
+  const store = w.open(w.db, DAY);
+  const PHRASE = 'zarzaparrilla cobalto inventada';
+  const NOTE = `la ${PHRASE} se guarda en el sótano`;
+  const note = saved(store, 'n', NOTE, {project: 'faro', kind: 'dato'});
+  const plain = saved(store, 'plain', 'una nota inventada que se queda', {project: 'faro', kind: 'dato'});
+  const {claim_id} = store.execute(scope, 'claim_add', {statement: `consta que ${NOTE}`, statement_from: [note], idempotency_key: 'c',
+    support: [{record_id: note, group: 'g'}, {record_id: plain, group: 'h'}]}) as {claim_id: string};
+  const {agenda_id} = runAgenda(store, scope, 'add', {...observation('task', `comprar la ${PHRASE}`), project: 'faro', type: 'intention', match: 'all',
+    conditions: [{on: 'date', at: day(1)}], expires_at: day(200)}) as {agenda_id: string};
+  const question = saved(store, 'q', `¿dónde está la ${PHRASE}?`, {project: 'faro'});
+  const {research_id} = runResearch(store, scope, 'open', {question_record_id: question, idempotency_key: 'o'}) as {research_id: string};
+  // Another inquiry, whose question stays, that names the claim, the intention and the note.
+  const {research_id: other} = runResearch(store, scope, 'open', {question_record_id: plain, idempotency_key: 'o2'}) as {research_id: string};
+  for (const id of [research_id, other]) {
+    runResearch(store, scope, 'link', {research_id: id, role: 'hypothesis', claim_id, idempotency_key: `h-${id}`});
+    runResearch(store, scope, 'link', {research_id: id, role: 'test', record_id: note, about: claim_id, idempotency_key: `t-${id}`});
+    runResearch(store, scope, 'link', {research_id: id, role: 'pending', agenda_id, idempotency_key: `p-${id}`});
+  }
+  // One source whose content is the phrase, one whose content is the text of the note, and one with the content of the first
+  // that no note ties to it.
+  const [source_id, second] = [PHRASE, NOTE, PHRASE].map((content, i) => (runSources(store, scope, 'register', {domain: 'actas', resource: `acta-${i}`,
+    state: 'received', content_sha256: sha(content), idempotency_key: `s${i}`}) as {source_id: string}).source_id);
+  for (const id of [source_id, second]) runSources(store, scope, 'link', {source_id: id, revision: 1, notes: [{record_id: note, expected_version: 1}],
+    idempotency_key: `l-${id}`});
+  depends(w.db, scope, 'add', {dependent_id: claim_id, condition_id: plain});
+  const set = join(w.dir, 'set');
+  exported(store, set);
+  const copied = readdirSync(set).map(name => readFileSync(join(set, name), 'utf8')).join('\n');
+  for (const inside of [NOTE, `consta que ${NOTE}`, `comprar la ${PHRASE}`, `¿dónde está la ${PHRASE}?`, sha(PHRASE), sha(NOTE)]) assert.ok(copied.includes(inside), inside);
+
+  for (const id of [note, agenda_id, question]) store.execute(scope, 'revoke', revocation(`r-${id}`, id));
+  const {watermark} = store.execute(scope, 'status', {}) as {watermark: string};
+  store.close();
+  const path = restored(w, set, watermark, DAY);
+  const back = w.open(path, DAY);
+
+  // Every published read, asked by the phrase and by each identifier.
+  const reader = back.reader(scope);
+  const said: Record<string, string> = {};
+  const keep = (name: string, answer: () => unknown) => {
+    try { said[name] = JSON.stringify(answer()); } catch (error) { said[name] = `${(error as {code?: string}).code} ${(error as {detail?: string}).detail ?? ''} ${String(error)}`; }
+  };
+  const all = [note, agenda_id, question, claim_id];
+  const step = (steps: object[]) => readRequest(back, scope, {schema_version: 1, steps});
+  const reads: Record<keyof typeof READS, () => unknown> = {
+    search: () => reader.search({query: 'zarzaparrilla', limit: 10}),
+    find: () => reader.find({query: PHRASE, limit: 10}),
+    batch: () => reader.batch({schema_version: 1, steps: [{op: 'list', limit: 10, text: true}, {op: 'get', record_ids: [note, agenda_id, question]},
+      {op: 'search', query: 'zarzaparrilla', limit: 10}, {op: 'find', query: PHRASE, limit: 10}]}),
+    withStart: () => step([{op: 'start', project: 'faro', kinds: ['dato'], max_bytes: 50_000, attention: {max_bytes: 30_000}}]),
+    context: () => ['card', 'summary'].flatMap(layer => ['faro', undefined].map(project => reader.context({intent: PHRASE, project, layer}))),
+    claims: () => [reader.claims({}), ...all.map(record_id => reader.claims({record_id}))],
+    explain: () => reader.explain({claim_id}),
+    sources: () => [reader.sources({op: 'list'}), ...[source_id, second].map(id => reader.sources({op: 'show', source_id: id}))],
+    research: () => [reader.research({op: 'list'}), reader.research({op: 'show', research_id: other}), reader.research({op: 'similar', research_id: other})],
+    history: () => reader.history({record_id: note}),
+    depends: () => depends(path, scope, 'list', {id: claim_id}),
+    agenda: () => ['list', 'due'].map(op => runAgenda(back, scope, op as 'list', {})),
+    retired: () => reader.retired({source_prefix: 'fixture:', key_prefix: 'import'}),
+  };
+  assert.deepEqual(Object.keys(reads).sort(), Object.keys(READS).sort());
+  // Only the history of a withdrawn note may be refused: any other read has to answer, and to answer without it.
+  for (const [name, answer] of Object.entries(reads)) name === 'history' ? keep(name, answer) : said[name] = JSON.stringify(answer());
+  for (const op of ['show', 'similar']) keep(`research ${op}`, () => reader.research({op, research_id}));
+  for (const id of all) {
+    keep(`history ${id}`, () => reader.history({record_id: id}));
+    keep(`agenda show ${id}`, () => runAgenda(back, scope, 'show', {agenda_id: id}));
+    keep(`source layer ${id}`, () => reader.context({layer: 'source', record_id: id, version: 1}));
+  }
+  assert.match(said.batch, /una nota inventada que se queda/, 'what was not withdrawn came back');
+  // A copy made from what came back.
+  const late = join(w.dir, 'late');
+  keep('export-set', () => exported(back, late));
+  for (const name of readdirSync(late)) said[`copy ${name}`] = readFileSync(join(late, name), 'utf8');
+  keep('export', () => back.execute(scope, 'export', {}));
+  back.close();
+
+  // The commands, in the words that a person reads and as JSON.
+  const command = (args: string[], input: unknown = '') => {
+    const done = cli(w, args, input);
+    said[args.slice(0, 2).join(' ') + (args.includes('--json') ? ' --json' : '')] = done.stdout + done.stderr;
+  };
+  for (const json of [[], ['--json']]) {
+    command(['agenda', 'list', w.scope, path, ...json]);
+    command(['agenda', 'due', w.scope, path, ...json]);
+    command(['research', 'list', w.scope, path, ...json]);
+    command(['research', 'show', w.scope, path, other, ...json]);
+    command(['claims', 'list', w.scope, path, ...json]);
+    command(['claims', 'explain', w.scope, path, claim_id, ...json]);
+    command(['depends', 'list', w.scope, path, claim_id, ...json]);
+    command(['context', w.scope, path, ...json], {intent: PHRASE, project: 'faro'});
+  }
+  command(['sources', 'list', w.scope, path], {});
+  command(['sources', 'show', w.scope, path], {source_id});
+  command(['check', w.scope, path]);
+  command(['status', w.scope, path], {});
+
+  const client = new Client({name: 'cortex-cycle-test', version: '1.0.0'});
+  await client.connect(new StdioClientTransport({command: process.execPath, stderr: 'ignore', cwd: join(import.meta.dirname, '..'),
+    args: ['--disable-warning=ExperimentalWarning', '--experimental-strip-types', 'src/mcp.ts', w.scope, path], env: {...process.env as Record<string, string>}}));
+  t.after(() => client.close());
+  const calls: Record<string, object[]> = {cortex_status: [{}], cortex_search: [{query: 'zarzaparrilla'}], cortex_find: [{query: PHRASE}],
+    cortex_context: [{intent: PHRASE, project: 'faro'}], cortex_explain: [{claim_id}], cortex_get: all.map(record_id => ({record_id})),
+    cortex_history: all.map(record_id => ({record_id}))};
+  assert.deepEqual((await client.listTools()).tools.map(tool => tool.name).sort(), Object.keys(calls).sort());
+  for (const [name, list] of Object.entries(calls)) for (const [i, args] of list.entries()) {
+    said[`${name} ${i}`] = JSON.stringify(await client.callTool({name, arguments: args as Record<string, unknown>}));
+  }
+
+  // The words that were asked for come back in some replies, one by one: what may not is the phrase, or a text that held it.
+  for (const [name, text] of Object.entries(said)) {
+    assert.ok(text.length > 0, name);
+    for (const hidden of [PHRASE, 'se guarda en el sótano', sha(PHRASE), sha(NOTE)]) assert.ok(!text.includes(hidden), `${name}: ${text.slice(0, 400)}`);
+  }
+  for (const hidden of [PHRASE, 'zarzaparrilla', 'cobalto', sha(PHRASE), sha(NOTE)]) assert.deepEqual([hidden, inBytes(path, hidden)], [hidden, []]);
+  // Nor in the state that the program keeps.
+  const state = readdirSync(w.state, {recursive: true, withFileTypes: true}).filter(entry => entry.isFile());
+  assert.ok(state.length > 0);
+  for (const entry of state) assert.ok(!readFileSync(join(entry.parentPath, entry.name)).includes('zarzaparrilla'), entry.name);
+});
+
+// C7
+
+const LINKED = ['dependencies'], REGISTRY = ['sources', 'source_revisions', 'source_notes'], IMPORTED = ['source_reasons', 'source_seals'];
+const AGENDA = ['agenda', 'agenda_outcomes'], DEFERRED = ['agenda_deferrals'];
+const NEW_TABLES = [...LINKED, ...REGISTRY, ...IMPORTED, ...AGENDA, ...DEFERRED, ...RESEARCH];
+
+test('C7: a database of main, and one of each line of work with its own number and tables, comes up to date and loses nothing', async t => {
+  const {SCHEMA_VERSION, TABLES} = await import('../src/schema.ts');
+  const w = workspace(t);
+  const store = w.open(w.db, DAY);
+  const {question, claim_id, support, agenda_id} = inquiry(store);
+  store.execute(scope, 'claim_add', {statement: 'una afirmación inventada', statement_from: [support], idempotency_key: 'c'});
+  const gone = saved(store, 'gone', 'texto inventado que se retira');
+  store.execute(scope, 'revoke', revocation('gone', gone));
+  corrected(store, 'bis', saved(store, 'uno', 'texto inventado uno'), 'texto inventado uno, corregido');
+  depends(w.db, scope, 'add', {dependent_id: question, condition_id: support});
+  const {source_id} = runSources(store, scope, 'register', {domain: 'actas', resource: 'acta-1', state: 'received', content_sha256: sha('x'), idempotency_key: 's'}) as {source_id: string};
+  runSources(store, scope, 'link', {source_id, revision: 1, notes: [{record_id: support, expected_version: 1}], idempotency_key: 'l'});
+  runAgenda(store, scope, 'defer', {agenda_id, until: day(50), idempotency_key: 'd'});
+  runAgenda(store, scope, 'abandon', {agenda_id, reason_code: 'mistaken', idempotency_key: 'x'});
+  store.close();
+  const db = new DatabaseSync(w.db);
+  recordImport(db, scope.namespace, 'import:notas', [{resource: 'a.md', hash: sha('y'), state: 'partial', reason: 'secret', notes: [support],
+    content: 'y', told: {secrets: [{line: 3, kind: 'contraseña en una dirección'}], flags: ['secret'], recognised: []}}]);
+  db.close();
+
+  const tables = (path: string) => {
+    const db = new DatabaseSync(path, {readOnly: true});
+    try { return db.prepare("SELECT name FROM sqlite_schema WHERE type='table' ORDER BY name").all().map(row => String(row.name)); } finally { db.close(); }
+  };
+  const declared = [...TABLES.join('\n').matchAll(/CREATE TABLE IF NOT EXISTS (\w+)/g)].map(found => found[1]).filter(name => name !== 'cortex_meta');
+  assert.deepEqual(NEW_TABLES.filter(name => !declared.includes(name)), []);
+  const number = (path: string) => {
+    const db = new DatabaseSync(path, {readOnly: true});
+    try { return db.prepare('PRAGMA user_version').get()!.user_version; } finally { db.close(); }
+  };
+  for (const [line, version, own] of [['main', 3, []], ['dependencies', 4, LINKED], ['sources', 4, REGISTRY], ['sources, used by an import', 4, [...REGISTRY, ...IMPORTED]],
+    ['agenda', 4, AGENDA], ['agenda, with something put off', 4, [...AGENDA, ...DEFERRED]], ['inquiries', 5, [...AGENDA, ...DEFERRED, ...RESEARCH]],
+    ['all of them', SCHEMA_VERSION, NEW_TABLES]] as const) {
+    const path = join(w.dir, `${line.replaceAll(/\W+/g, '-')}.sqlite`);
+    copyFileSync(w.db, path);
+    copyFileSync(w.db + '.withdrawn', path + '.withdrawn');
+    const missing = NEW_TABLES.filter(name => !(own as readonly string[]).includes(name));
+    damage(path, `DROP TRIGGER dependencies_follow_correction; ${missing.map(name => `DROP TABLE ${name};`).join('')} PRAGMA user_version = ${version}`);
+    const held = declared.filter(name => !missing.includes(name));
+    const before = held.map(name => [name, rows(path, name)] as const);
+    for (const [name, list] of before) if (!['proposal_outcomes', 'withdrawal_overrides', 'withdrawals', 'withdrawal_sources'].includes(name)) assert.ok(list.length > 0, `${line}: ${name}`);
+    const opened = w.open(path, DAY);
+    assert.equal(number(path), SCHEMA_VERSION, line);
+    assert.deepEqual(declared.filter(name => !tables(path).includes(name)), [], line);
+    assert.deepEqual(held.map(name => [name, rows(path, name)]), before, line);
+    for (const name of missing) assert.deepEqual([line, name, rows(path, name)], [line, name, []]);
+    // And everything can be used on it, and copied.
+    const note = saved(opened, 'later', 'texto inventado que llega después');
+    depends(path, scope, 'add', {dependent_id: claim_id, condition_id: note});
+    runSources(opened, scope, 'register', {domain: 'actas', resource: 'acta-2', state: 'no_access', idempotency_key: 's2'});
+    runAgenda(opened, scope, 'add', {...observation('t2', 'otra tarea inventada'), type: 'intention', match: 'all', conditions: [{on: 'date', at: day(1)}], expires_at: day(200)});
+    runResearch(opened, scope, 'open', {question_record_id: note, idempotency_key: 'o2'});
+    const set = join(w.dir, `set-${line.replaceAll(/\W+/g, '-')}`);
+    exported(opened, set);
+    opened.close();
+    assert.deepEqual(rows(restored({...w, db: path}, set), 'records'), rows(path, 'records'), line);
+  }
+});
