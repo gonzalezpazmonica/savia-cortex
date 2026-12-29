@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -79,6 +79,18 @@ test('reader(scope) gives what reads.ts publishes, under the rules of every comm
     assert.throws(() => reader[operation]({...input, namespace: 'two'}), {code: 'UNAUTHORIZED'});
     assert.throws(() => reader[operation](null), {code: 'INVALID_INPUT'});
   }
+});
+
+// SC-026: an episode is not knowledge. Only its own command reaches the file, and only when that command is run.
+test('no read of notes, no start-up and no MCP module reaches the episode store', () => {
+  const sources = readdirSync(SRC, {recursive: true, encoding: 'utf8'}).filter(file => file.endsWith('.ts'));
+  const naming = (module: string) => sources.filter(file => file !== `${module}.ts` &&
+    new RegExp(`['"/]${module}\\.ts['"]`).test(readFileSync(join(SRC, file), 'utf8'))).sort();
+  assert.deepEqual(naming('episode_store'), ['episodes_cli.ts']);
+  assert.deepEqual(naming('episodes_cli'), ['cli.ts']);
+  // Loaded only by `cortex episodes`: no static import of it.
+  assert.ok(!imports('cli', true).includes('episodes_cli'));
+  assert.match(readFileSync(join(SRC, 'cli.ts'), 'utf8'), /args\[0\] === 'episodes'\) return \(await import\('\.\/episodes_cli\.ts'\)\)/);
 });
 
 // A copy of src/ with one line added at the head of a list. store.ts is never among the edited files.

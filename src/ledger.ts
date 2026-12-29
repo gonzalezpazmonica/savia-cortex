@@ -640,19 +640,36 @@ function matcher(ledger: Ledger, namespace: string): (text: string) => string[] 
   };
 }
 
-// Whether a phrase holds a withdrawn text whole, between any two of its words and whatever punctuation touches them. A
-// mark recognises only a whole text, so every stretch of the phrase is asked for: only for short phrases.
-export function repeatsWithdrawn(ledger: Ledger, namespace: string, phrase: string): boolean {
+// Which characters are inside a word. A mark belongs to what it follows, so an accent after a letter is part of its
+// word and the variation selector of an emoji is not. A pictograph is not part of one even when Unicode calls it a
+// letter (U+2139), and an enclosing mark (the key of a keycap) ends it.
+function wordChars(chars: string[]): boolean[] {
+  const inWord: boolean[] = [];
+  for (const [at, char] of chars.entries()) {
+    inWord.push(/[\p{Extended_Pictographic}\p{Me}]/u.test(char) ? false :
+      /\p{M}/u.test(char) ? inWord[at - 1] === true : /[\p{L}\p{N}]/u.test(char));
+  }
+  return inWord;
+}
+
+// Whether a phrase holds a withdrawn text whole: between any two places of it that are not inside a word, so also
+// glued to another by punctuation or an emoji (`logs/text`, `text.log`). A mark recognises only a whole text, so
+// every stretch of the phrase is asked for: only for short phrases. With more than `ceiling` pairs of places to cut
+// the phrase is taken to hold one, without comparing.
+export function repeatsWithdrawn(ledger: Ledger, namespace: string, phrase: string, ceiling = Infinity): boolean {
   const matches = matcher(ledger, namespace);
-  const words = phrase.split(/\s+/u).filter(Boolean);
-  // `«word».` may start at `«word».` or `word».`, and end in any of its marks.
-  const starts = words.map(word => { const cut = /^[^\p{L}\p{N}]*/u.exec(word)![0].length; return [...Array(cut + 1).keys()].map(i => word.slice(i)); });
-  const ends = words.map(word => { const cut = /[^\p{L}\p{N}]*$/u.exec(word)![0].length; return [...Array(cut + 1).keys()].map(i => word.length - i); });
-  return words.some((_, i) => words.slice(i).some((last, length) => starts[i].some(start => ends[i + length].some(end => {
-    const cut = last.length - end;
-    const stretch = [start, ...words.slice(i + 1, i + length + 1)].join(' ');
-    return cut < stretch.length && matches(stretch.slice(0, stretch.length - cut)).length > 0;
-  }))));
+  if (marksOf(ledger, namespace).byMark.size === 0) return false;
+  const chars = [...phrase];
+  const inWord = wordChars(chars);
+  const space = chars.map(char => /\s/u.test(char));
+  // A mark that shows nothing (a variation selector) after the last letter does not hide the end of a text.
+  const unseen = chars.map(char => /(?=\p{M})\p{Default_Ignorable_Code_Point}/u.test(char));
+  const cuts = [...Array(chars.length + 1).keys()].filter(at => !(inWord[at - 1] && inWord[at]) || unseen[at]);
+  // A stretch neither starts nor ends in white space: the mark would be that of the stretch without it.
+  const starts = cuts.filter(at => at < chars.length && !space[at]);
+  const ends = cuts.filter(at => at > 0 && !space[at - 1]);
+  if (starts.length * ends.length > ceiling) return true;
+  return starts.some(start => ends.some(end => end > start && matches(chars.slice(start, end).join('')).length > 0));
 }
 
 // SC-008 annex A6: the withdrawn records whose whole text is inside this one, between any two of its words, whatever

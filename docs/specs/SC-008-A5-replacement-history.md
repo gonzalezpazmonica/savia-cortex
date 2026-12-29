@@ -16,7 +16,7 @@
 
 ## Reasons written before this
 
-One that repeats a withdrawn text is erased, on withdrawing and once when the database is first opened for writing. With many long reasons that first open is slow; other commands can write meanwhile. The others stay in that database, shown by `proposals history`, and no copy or `get` carries them. A reason that quotes only part of a text, or a text withdrawn without a mark, is not recognised.
+One that repeats a withdrawn text is erased, on withdrawing and once when the database is first opened for writing. With many long reasons that first open is slow; other commands can write meanwhile. A long reason that is mostly punctuation, code or single letters has too many places to cut (more than 100 000 pairs): if anything was withdrawn with a mark in its namespace, it is erased without comparing, even when it repeats nothing. The others stay in that database, shown by `proposals history`, and no copy or `get` carries them. A reason that quotes only part of a text, or a text withdrawn without a mark, is not recognised.
 
 ## What is lost, and limits
 
