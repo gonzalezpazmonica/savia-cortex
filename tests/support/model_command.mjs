@@ -9,6 +9,9 @@ export const readPrompt = prompt => ({code: /^Code: (\S+)$/m.exec(prompt)?.[1],
   contradiction: /contradict each other/.test(prompt),
   notes: JSON.parse(/^Notes: (.*)$/m.exec(prompt)[1]).notes.map(note => note.text)});
 
+// The question of joining: its sentences are numbered from 1 through the two notes.
+const joins = prompt => /^Which sentences would one note need/m.test(prompt);
+
 const PAIRS = JSON.parse(readFileSync(new URL('../../src/model_exam_pairs.json', import.meta.url), 'utf8'));
 const truth = ({contradiction, notes}) => PAIRS[contradiction ? 'contradiction' : 'same']
   .some(({yes}) => yes.every(text => notes.includes(text)));
@@ -16,6 +19,11 @@ const truth = ({contradiction, notes}) => PAIRS[contradiction ? 'contradiction' 
 // What the model says: {text} or {problem}. `problem` is told by each provider in its own way.
 export function answerFor(mode, prompt) {
   const asked = readPrompt(prompt);
+  // `join:{...}`: what it says when it is asked to join. To anything else it answers as `knows`.
+  if (mode.startsWith('join:')) {
+    if (joins(prompt)) return {text: JSON.stringify({code: asked.code, ...JSON.parse(mode.slice(5))})};
+    return answerFor('knows', prompt);
+  }
   const say = (answer, more = {}) => ({text: JSON.stringify({code: asked.code, answer, ...more})});
   switch (mode) {
     case 'yes': case 'no': return say(mode);
