@@ -158,13 +158,17 @@ test('SC-022: only model_client.ts starts a program or opens a connection; the p
 
 test('SC-022: nothing that opens, finds, saves, withdraws or serves by MCP loads what reaches a model', () => {
   assert.deepEqual(sources().filter(name => /['"`]\.\/model_client\.ts['"`]/.test(readFileSync(join(SRC, name), 'utf8'))), ['model_exam.ts']);
-  const apart = ['model_client.ts', 'model_exam.ts', 'model_cli.ts'];
+  // SC-023: tidy_model.ts asks the model about notes, and only `cortex ordenar buscar --con-modelo` loads it.
+  const apart = ['model_client.ts', 'model_exam.ts', 'model_cli.ts', 'tidy_model.ts'];
+  const whenAsked = ['cli.ts', 'tidy_cli.ts'];
   for (const name of sources().filter(name => name.endsWith('.ts') && !apart.includes(name))) {
-    // cli.ts loads the command only when it is asked for.
-    const loaded = loads(name, name !== 'cli.ts');
+    // cli.ts loads the command only when it is asked for, and tidy_cli.ts the model only with its option.
+    const loaded = loads(name, !whenAsked.includes(name));
     assert.deepEqual(apart.filter(other => loaded.has(other)), [], name);
   }
   assert.ok(loads('cli.ts', true).has('model_client.ts'));
+  assert.deepEqual(sources().filter(name => /['"`]\.\/tidy_model\.ts['"`]/.test(readFileSync(join(SRC, name), 'utf8'))), ['tidy_cli.ts']);
+  assert.deepEqual(sources().filter(name => /['"`]\.\/tidy_cli\.ts['"`]/.test(readFileSync(join(SRC, name), 'utf8'))), ['cli.ts']);
 });
 
 test('SC-022: what reaches a model cannot write in the memory: it loads nothing that opens it', () => {
