@@ -1,6 +1,6 @@
 # The tidy tray (contract v0)
 
-**Status:** proposed, with [SC-019](../specs/SC-019-tidy-tray.md). Names and shapes are not frozen. It is for whoever writes a detector (rules or a model) and for whoever shows the tray (the terminal, a conversation, a page): both use this interface and neither writes to the main database.
+**Status:** proposed, with [SC-019](../specs/SC-019-tidy-tray.md); the model with [SC-023](../specs/SC-023-tidy-with-model.md). Names and shapes are not frozen. It is for whoever writes a detector (rules or a model) and for whoever shows the tray (the terminal, a conversation, a page): both use this interface and neither writes to the main database.
 
 Cortex proposes, a person answers, and nothing in the tray is used to answer anything before that. The data below is invented.
 
@@ -221,10 +221,45 @@ The reply, which `cortex ordenar buscar --json` prints:
 
 What a card adds to its notes is not kept: `remarks(card)` works it out when it is shown, as `{says, words?}`: why the first stays, the words that change, a warning when an accent, a negation, a figure or the order of the words changes, and whether both notes name the same source. `words` come from the notes and are data. `ver` prints them; `--json` gives the card without them.
 
+## Asking a model (`src/tidy_model.ts`)
+
+[SC-023](../specs/SC-023-tidy-with-model.md). `prepareSearch(where, scope)` says what would be asked and sends nothing. `searchWithModel(where, scope, yes, signal)` asks, after a yes to that notice, and proposes into the tray as `{model: name}`. `where` is `{configPath, scopePath, database, proposals, without}`. Neither changes a note.
+
+**Which pairs.** `chooseCandidates` (`src/tidy_candidates.ts`) works here, with no model: of the notes in force of each allowed project, each one with its five most alike by the words they share. The likeness only chooses; it is not kept and no proposal says it. Left out:
+
+- the pairs that the rules already put in the tray or that the person answered there, and the copy that would go;
+- a note that holds a withdrawn text whole. It is counted in `held_back` and never named;
+- for "same idea", pairs of two persons, of an unknown one or of two kinds (`apart`). A contradiction is asked all the same.
+
+**What is asked.** Of each pair, first "same idea" and then, if it was not, "contradiction"; each one only if [the exam](cir-v0.md#the-exam) of that kind was passed. A pair is asked three times in each order and only six times yes is a proposal; the first no ends it. A reply out of its closed format is thrown away.
+
+| Model says | Proposed |
+|---|---|
+| Same idea | `same_idea`, `same_meaning` |
+| Contradiction, of one person and on two days | `contradiction`, `newer_data` |
+| Any other contradiction | `contradiction`, `conflict` |
+
+**The notice.** `status` is `NOTICE` with `notes` (whole), `pairs`, `calls` and `estimated_tokens` (at most), the destination and a `fingerprint`; or why there is nothing to ask: `NOT_CONFIGURED`, `NOT_EXAMINED`, `OUTDATED`, `NO_KIND`, `NO_PROJECT`, `TRAY_FULL`, `CAP` or `ALL_COMPARED`. The fingerprint covers [the notice of the way out](egress-v0.md#notice-and-yes) for these notes, the pairs, the questions and the caps, and it is good for one pass. Each call then leaves by the way out on its own, with its last look and its receipt. It stops if the destination changes, and a note that changed or is not in the notice is not sent.
+
+**The reply** has `added`, `asked`, `unusable`, `changed`, `used`, `kinds`, `stopped` and `counts`:
+
+```json
+{"possible": 3741, "chosen": 322, "compared": 300, "left": 22, "held_back": 1, "apart": 0}
+```
+
+- `stopped` is null or why it ended early: a state of the model, `CAP`, `TRAY_FULL`, `NOTICE_CHANGED` or `OUTCOME_UNKNOWN`. What was proposed stays, and the next pass asks only what is left. The caps of a pass are those of the whole pass.
+- A pair answered by the person or by this model is not asked again while its notes do not change. One without a usable answer waits behind those never asked.
+- `kinds` says of each question `searched`, `not_passed` or `refused`. It is `refused`, and not asked any more of this model, when the person refused more than half of at least ten: a no, "both hold" and undoing count as refusing.
+- A note withdrawn, or found to hold a withdrawn text, while the model answers gets no proposal.
+
+It keeps two more tables in the proposal store: `tidy_asked`, the pairs with a no or without a usable answer, and `tidy_clean`, which notes held no withdrawn text and at which state of the withdrawals. They hold references, never a text nor a hash of one.
+
+**What the card says.** `cardRemarks(tray, main, scope, card)` works it out when it is shown; `ver` prints it and `--json` does not. Of the same idea: which one to keep, and the words that only one has. Of a contradiction: the four answers, the two dates as dates, the two persons when they are not one, and, if another waiting note names the same source as one of them, that both are one support. `words` are data.
+
 ## The command
 
 ```text
-cortex ordenar buscar   <scope.json> <database> <proposal-store> [--json]
+cortex ordenar buscar   <scope.json> <database> <proposal-store> [--con-modelo [--without <record_id>]... [--huella <fingerprint>]] [--json]
 cortex ordenar lista    <scope.json> <database> <proposal-store> [--json]
 cortex ordenar ver      <scope.json> <database> <proposal-store> <kind> [--skip <n>] [--limit <n>] [--json]
 cortex ordenar ver      <scope.json> <database> <proposal-store> <batch_id|proposal_id> [--json]
@@ -232,6 +267,8 @@ cortex ordenar aplicar  <scope.json> <database> <proposal-store> [--json] < orde
 cortex ordenar deshacer <scope.json> <database> <proposal-store> <batch_id|proposal_id> [--yes] [--json]
 ```
 
+`buscar --con-modelo` searches with the rules and then shows the notice of the model, without sending anything; with `--huella` and its fingerprint it asks. `--json` adds `model` with the objects of that section. Without the option, `buscar` neither reads the configuration of the model nor calls it.
+
 `--json` prints the objects above, with hidden characters escaped as `\uXXXX`. Without it the output is plain Spanish, with every text behind a `|` margin. `ver` with a batch or a card already applied shows what undoing it would do, as `deshacer` without `--yes`.
 
-Exit status: 0 done, 1 refused or some card not applied or not undone, 2 wrong arguments. Errors are one JSON line on stderr, never with a text.
+Exit status: 0 done, 1 refused, some card not applied or not undone, or a search with the model that ended early, 2 wrong arguments. Errors are one JSON line on stderr, never with a text.

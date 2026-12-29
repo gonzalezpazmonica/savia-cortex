@@ -1,6 +1,6 @@
 # Connect a language model (optional)
 
-Cortex works without a model. With one, it will be able to say that two notes repeat or contradict each other. **For now you can only connect it and examine it: nothing is proposed yet.**
+Cortex works without a model. With one, it can propose that two notes say the same or contradict each other. **It only proposes: nothing changes without your answer.**
 
 Before you start:
 
@@ -73,5 +73,13 @@ npm run --silent cortex -- modelo ver
 ```
 
 The first command says how many calls it will make and of what size, and waits for you to write `sí`. With a subscription, that uses quota. Press Ctrl-C to stop it. The second says what the model may propose: "misma idea", "contradicción", both or nothing. If you change the model, the program or its arguments, examine it again.
+
+## Look for what the rules do not see
+
+```sh
+npm run --silent cortex -- ordenar buscar scope.json cortex.db proposals.db --con-modelo
+```
+
+It shows the notes that would leave, where to and at most how much, and sends nothing. To say yes, repeat it adding `--huella` and the fingerprint it gives. To take a note out, `--without` and its identifier. The proposals wait in the tray: `ordenar lista`.
 
 What each part does and what it does not cover: [inference contract](../contracts/cir-v0.md#reaching-a-model) and [way out](../contracts/egress-v0.md).

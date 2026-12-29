@@ -160,7 +160,7 @@ export function remarks({kind, stays, notes}: Card): Remark[] {
 // ── Looking ────────────────────────────────────────────────────────────────
 
 // Every note that is served, by the one rule of the reads (src/reads.ts), oldest first.
-function currentNotes(main: Store, scope: Scope): Note[] {
+export function currentNotes(main: Store, scope: Scope): Note[] {
   const read = main.reader(scope);
   const notes: Note[] = [];
   let limit = 500;
