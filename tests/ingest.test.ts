@@ -1005,7 +1005,8 @@ test('C4: spaces before a word longer than a chunk move nothing', t => {
 type Block = {code: boolean; lines: string[][]}; // the words of each sentence, or of each line of code
 type Invented = {front: string[][] | undefined; preamble: Block[]; parts: Array<{level: number; title: string[]; blocks: Block[]}>};
 
-function invent(seed: number) {
+// With `repeats`, titles are written twice, with and without text under them, and whole sections are copied.
+function invent(seed: number, repeats = false) {
   let state = seed, serial = 0;
   const next = () => {
     state = (state + 0x6d2b79f5) | 0;
@@ -1032,6 +1033,25 @@ function invent(seed: number) {
     preamble: often(0.4) ? list(1 + below(2), block) : [],
     parts: list(below(5), () => ({level: often(0.4) ? 1 : 2 + below(2), title: title(), blocks: list(below(4), block)})),
   };
+  if (repeats) {
+    const prose = (): Block => ({code: false, lines: list(2 + below(5), sentence)});
+    // The title of the note with nothing under it, and written again with text.
+    const twice = (blocks: Block[], first: Block[]) =>
+      [{level: 1, title: own, blocks: first}, {level: 1, title: own, blocks}];
+    if (often(0.3)) {
+      // A short note, which spaces alone leave whole or cut.
+      note.front = often(0.7) ? undefined : note.front;
+      note.preamble = often(0.8) ? [{code: false, lines: [sentence()]}] : [];
+      note.parts = twice([{code: false, lines: list(3 + below(5), sentence)}], often(0.8) ? [] : [prose()]);
+    } else {
+      if (often(0.4)) note.parts.unshift(...twice(list(1 + below(3), prose), often(0.8) ? [] : [prose()]));
+      // Two sections that say the same, long enough to be cut.
+      const part = {level: 2, title: ['Semana'], blocks: list(1 + below(4), prose)};
+      const copy = structuredClone(part);
+      if (often(0.15)) copy.blocks = [];
+      note.parts.push(part, ...(often(0.3) ? [{level: 2, title: ['Otro'], blocks: [prose()]}] : []), copy);
+    }
+  }
   if (note.preamble.length === 0 && !note.parts.some(part => part.blocks.length > 0)) note.preamble.push({code: false, lines: [sentence()]});
 
   // As a file. With `loose`, spaces, tabs and line ends change and no word does.
@@ -1080,7 +1100,18 @@ function invent(seed: number) {
     line[line.length - 1] = word();
     return ['word changed', of];
   };
-  return {note, render, changed};
+  // A sentence more or less in one section.
+  const edited = (): Invented => {
+    const of = structuredClone(note);
+    const groups = [of.preamble, ...of.parts.map(part => part.blocks)].filter(items => items.length > 0);
+    const items = groups[below(groups.length)];
+    const item = items[below(items.length)];
+    if (item.lines.length > 1 && often(0.5)) item.lines.splice(below(item.lines.length), 1);
+    else item.lines.splice(often(0.6) ? item.lines.length : below(item.lines.length + 1), 0,
+      item.code ? ['run', word()] : sentence());
+    return of;
+  };
+  return {note, render, changed, edited};
 }
 
 // A limit of this property, told in the annex: a block moved between two sections with the same title and the
@@ -1115,6 +1146,50 @@ test('C4: in invented notes, spacing moves nothing and any change of what is sai
     rmSync(database, {force: true});
   }
   assert.deepEqual(failures, []);
+});
+
+// Titles written twice and sections copied. One section is edited and respaced at once, and then only respaced.
+// A limit of this property, told in the annex and said by the import that brings it about: a part kept with the
+// size it had, beside a new one that would fit with it. The seeds that fall in it are listed.
+test('C4: in invented notes with repeated titles and sections, spacing moves nothing, also after an edit', async t => {
+  limits.chunk = 200;
+  t.after(() => { limits.chunk = 4000; });
+  const first = Number(process.env.INGEST_SEED ?? 1), cases = Number(process.env.INGEST_CASES ?? 300);
+  const ws = workspace(t);
+  const failures: string[] = [], limited: number[] = [];
+  for (let seed = first; seed < first + cases; seed++) {
+    const {note, render, edited} = invent(seed, true);
+    const folder = join(ws.dir, `n${seed}`), database = join(ws.dir, `d${seed}.sqlite`);
+    mkdirSync(folder);
+    const run = async (source: string, ...flags: string[]) => {
+      writeFileSync(join(folder, 'a.md'), source);
+      let out = '';
+      await importCommand([folder, ws.scope, database, '--name', 'notas', ...flags],
+        {out: text => { out += text; }, err: text => { out += text; }});
+      return out;
+    };
+    const save = async (source: string) => {
+      const hash = /--confirm ([0-9a-f]{16})/.exec(await run(source))?.[1];
+      if (hash) await run(source, '--confirm', hash);
+    };
+    const original = render(note, seed % 2 === 0);
+    await save(original);
+    const loose = render(note, true);
+    if (!NOTHING.test(await run(loose))) failures.push(`seed ${seed}, spacing:\n${original}----\n${loose}`);
+    else {
+      const other = edited(), middle = render(other, true);
+      const told = await run(middle);
+      await save(middle);
+      const last = render(other, seed % 3 > 0);
+      if (NOTHING.test(await run(last))) { /* nothing moves */ }
+      else if (/AVISO: en a\.md hay un apartado/.test(told)) limited.push(seed);
+      else failures.push(`seed ${seed}, spacing after an edit:\n${original}----\n${middle}----\n${last}`);
+    }
+    rmSync(folder, {recursive: true});
+    rmSync(database, {force: true});
+  }
+  assert.equal(failures.length, 0, `${failures.length} of ${cases} invented notes\n${failures.slice(0, 5).join('\n')}`);
+  if (first === 1 && cases === 300) assert.deepEqual(limited, [27]);
 });
 
 // Parts of one section that begin with the same words: which one is where is told by its number, not by its length.
