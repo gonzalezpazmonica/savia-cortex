@@ -6,8 +6,8 @@ import { CortexError, WithdrawnBefore } from './errors.ts';
 import * as history from './history.ts';
 import { currentWatermark, type Ledger, matching, type Named, RECOVERY, recordAnswer, skippedCheck, syncLedgers, WATERMARK } from './ledger.ts';
 import { redact } from './reads.ts';
-import { fits, type Pick as Sentence } from './tidy_union.ts';
 import { bounded, type Dict, DOORS, fieldColumns, fieldsFrom, integer, NO_FIELDS, object, reasonCode, type RecordRow, sha, timestamp } from './schema.ts';
+import { fits, type Pick as Sentence } from './tidy_union.ts';
 
 const MAX_BUNDLE_RECORDS = 4096;
 export const MAX_BUNDLE_BYTES = 8 * 1024 * 1024;
@@ -300,10 +300,10 @@ export function exportBundle(db: DatabaseSync, ledger: Ledger, namespace: string
   }
   const inForce = new Set(records.filter(record => record.version === 1).map(record => record.id));
   const aside = asideIn(db, namespace, id => inForce.has(id));
-  const left_all = [...replaced, ...withdrawn];
-  const unions = unionsIn(db, namespace, left_all, isWithdrawn(left_all));
+  const ways = [...replaced, ...withdrawn];
+  const unions = unionsIn(db, namespace, ways, isWithdrawn(ways));
   const bundle = {schema_version: unions.length > 0 ? 6 : aside.length === 0 ? 4 : 5, namespace, records, record_hashes: records.map(sha),
-    withdrawals, withdrawal_hashes: withdrawals.map(sha), departures: left_all, history: old,
+    withdrawals, withdrawal_hashes: withdrawals.map(sha), departures: ways, history: old,
     history_left_out: versions - old.length, ...(aside.length + unions.length > 0 && {set_aside: aside}),
     ...(unions.length > 0 && {unions}), watermark: currentWatermark(db, ledger, namespace)};
   const result = {...bundle, sha256: sha(bundle)};

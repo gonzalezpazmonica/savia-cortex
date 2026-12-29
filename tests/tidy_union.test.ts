@@ -528,6 +528,18 @@ test('C7: a sentence that is or holds a withdrawn text enters no union, neither 
   assert.equal(f.open((tray, main) => tray.summary(main, scope)).kinds.union ?? 0, 0);
 });
 
+test('C7: a note withdrawn, or found to hold a withdrawn text, while the model answers gets no union', async t => {
+  for (const act of [(f: ReturnType<typeof fixture>, ids: string[]) => f.revoke(ids[0]), (f: ReturnType<typeof fixture>) => f.revoke(f.add('Los lunes cierra'))]) {
+    const f = fixture(t);
+    const ids = [f.add(A), f.add(B)];
+    f.same(ids);
+    server.become('join:{"sentences":[3,2]}');
+    server.server.prependOnceListener('request', () => { act(f, ids); });
+    const done = await f.search();
+    assert.deepEqual([done.added, done.changed, server.seen.length, f.cards()], [[], 1, 1, []]);
+  }
+});
+
 test('C7: undoing gives back the exact originals, and the union is not proposed again; a refused one neither', async t => {
   const f = fixture(t);
   const ids = [f.add(A), f.add(B)];
