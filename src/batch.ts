@@ -2,6 +2,8 @@
 // Shapes and input limits are checked before the database is opened; the items are then applied with
 // the same steps, payload hashes and receipts as `observe` and `revoke` (src/store.ts).
 import { CortexError, WithdrawnBefore } from './errors.ts';
+import type { ReasonCode } from './history.ts';
+import { OBSERVE_KEYS, reasonCode, type Target, targetsFrom } from './schema.ts';
 import { object, observeFields, revokeFields, type Store } from './store.ts';
 
 export const MAX_BATCH_ITEMS = 500;
@@ -10,10 +12,12 @@ export const MAX_BATCH_WITHDRAWN = 1000;
 
 type List = 'observe' | 'retire';
 type Scope = Parameters<Store['inBatch']>[0];
-export type Batch = {observe: ReturnType<typeof observeFields>[]; retire: ReturnType<typeof revokeFields>[]};
+// SC-008 annex A5: a note that replaces others, which stay as its history. One that only retires them erases them.
+export type Replacing = {targets: Target[]; reason_code?: ReasonCode};
+export type BatchNote = ReturnType<typeof observeFields> & {replacing?: Replacing};
+export type Batch = {observe: BatchNote[]; retire: ReturnType<typeof revokeFields>[]};
 
-const OBSERVE_KEYS = ['source_ref', 'observed_at', 'text', 'idempotency_key', 'despite_withdrawal'];
-const RETIRE_KEYS = ['record_id', 'expected_version', 'reason', 'idempotency_key'];
+const RETIRE_KEYS = ['record_id', 'expected_version', 'reason', 'reason_code', 'idempotency_key'];
 
 // What a failure adds to its code: the position of an item or the name of a limit. No caller data.
 export class BatchError extends CortexError {
@@ -47,7 +51,7 @@ export function parseBatch(input: unknown): Batch {
   if (data.schema_version !== 1 || !Array.isArray(observe) || !Array.isArray(retire) ||
       observe.length + retire.length === 0) throw new CortexError('INVALID_INPUT');
   if (observe.length + retire.length > MAX_BATCH_ITEMS) throw new CortexError('LIMIT_EXCEEDED');
-  // A repeated key within a list, or a record retired twice, fails at its second occurrence.
+  // A repeated key within a list, or a record that leaves twice, fails at its second occurrence.
   const once = (seen: Set<string>, value: string) => {
     if (seen.has(value)) throw new CortexError('INVALID_INPUT');
     seen.add(value);
@@ -57,9 +61,17 @@ export function parseBatch(input: unknown): Batch {
   const records = new Set<string>();
   return {
     observe: observe.map((value, index) => at('observe', index, () => {
-      const item = observeFields(closed(value, OBSERVE_KEYS));
+      const {replaces, reason_code, ...note} = closed(value, [...OBSERVE_KEYS, 'replaces', 'reason_code']);
+      const item = observeFields(note);
       once(observed, item.idempotency_key);
-      return item;
+      if (replaces === undefined) {
+        if (reason_code !== undefined) throw new CortexError('INVALID_INPUT');
+        return item;
+      }
+      const targets = targetsFrom(replaces);
+      for (const target of targets) once(records, target.record_id);
+      const code = reasonCode({reason_code});
+      return {...item, replacing: {targets, ...(code !== undefined && {reason_code: code})}};
     })),
     retire: retire.map((value, index) => at('retire', index, () => {
       const item = revokeFields(closed(value, RETIRE_KEYS));
@@ -71,7 +83,8 @@ export function parseBatch(input: unknown): Batch {
 }
 
 export function runBatch(store: Store, scope: Scope, batch: Batch) {
-  return store.inBatch(scope, steps => {
+  const replaces = batch.observe.some(item => item.replacing !== undefined);
+  const reply = store.inBatch(scope, steps => {
     // SC-014: every item that holds a withdrawn text is named, then the batch fails as a whole.
     const stopped: NonNullable<BatchError['context']['items']> = [];
     let refusal: string | undefined;
@@ -88,12 +101,15 @@ export function runBatch(store: Store, scope: Scope, batch: Batch) {
     if (stopped.length > 0) throw new BatchError('WITHDRAWN_BEFORE', {items: stopped}, refusal);
     const retire = batch.retire.map((item, index) => at('retire', index, () => steps.retire(item)));
     // Derived records go once, after all items. A batch that only replays retirements erases nothing.
-    if (retire.some(done => !done.replayed)) {
+    if (retire.some(done => !done.replayed) || observe.some((done, index) => !done!.replayed && batch.observe[index].replacing)) {
       // Before any derived record is erased and before the ledger append.
       if (steps.withdrawnCount() > MAX_BATCH_WITHDRAWN) {
         throw new BatchError('LIMIT_EXCEEDED', {limit: 'withdrawn_records'});
       }
-      steps.settle();
+      // What derived from them leaves for the same reason when they all share one.
+      const codes = new Set([...batch.retire.map(item => item.reason_code ?? 'other'),
+        ...batch.observe.flatMap(item => item.replacing ? [item.replacing.reason_code ?? 'other' as const] : [])]);
+      steps.settle(codes.size === 1 ? [...codes][0] : 'other');
     }
     // `replayed` and `state` describe this call; the rest is the stored receipt.
     const stored = observe.map(done => done!);
@@ -102,6 +118,14 @@ export function runBatch(store: Store, scope: Scope, batch: Batch) {
       version: receipt.version, receipt: receipt.receipt, replayed,
       state: hidden.has(receipt.record_id) ? 'withdrawn' : 'active'});
     return {observe: stored.map(shown), retire: retire.map(shown),
-      ...(retire.length > 0 && {watermark: steps.watermark()})};
+      ...(retire.length > 0 && !replaces && {watermark: steps.watermark()})};
   });
+  if (!replaces) return reply;
+  // The ledger gets the notes that were replaced after the commit, and the code counts them. The batch stands either way.
+  try {
+    return {...reply, watermark: store.watermark(scope.namespace)};
+  } catch (error) {
+    if (!(error instanceof CortexError)) throw error;
+    return {...reply, watermark_problem: error.detail ?? error.code};
+  }
 }

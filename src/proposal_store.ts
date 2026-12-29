@@ -3,6 +3,7 @@ import { closeSync, constants, existsSync, fchmodSync, fstatSync, lstatSync, ope
 import { basename, dirname, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { CortexError } from './errors.ts';
+import { type Door, labelsFrom, reasonCode, targetsFrom } from './schema.ts';
 import { bounded, integer, object, scopeFrom, Store, timestamp } from './store.ts';
 
 // SC-008 decision 1 (option A): proposals live in a database of their own, so the process that
@@ -12,7 +13,7 @@ import { bounded, integer, object, scopeFrom, Store, timestamp } from './store.t
 // tools create and read through it (src/mcp_propose.ts); src/proposals_cli.ts accepts and rejects.
 
 type Scope = {principal: string; namespace: string};
-type Tool = 'observe' | 'revoke';
+type Tool = 'observe' | 'revoke' | 'correct';
 export type ProposalState = 'PENDING' | 'ACCEPTED' | 'REJECTED' | 'EXPIRED' | 'FAILED';
 
 // Ceilings fixed by SC-008 "Limits". Configuration may lower them, never raise them.
@@ -42,10 +43,12 @@ export type ProposalOptions = {
   forRestore?: boolean;
 };
 
-export type ApplyReceipt = {record_id: string; version: number; receipt: string};
+export type ApplyReceipt = {record_id: string; version: number; receipt: string; existing?: true};
 export type AcceptOutcome = {
   proposal: ProposalView; state: ProposalState; failure_code: string | null;
   applied: ApplyReceipt | null; repeated: boolean;
+  // The text was already kept: no note was created (SC-008 annex A3).
+  alreadySaved: boolean;
 };
 export type ProposalStatus = {
   proposal_id: string; state: ProposalState; record_id?: string; version?: number; error?: string;
@@ -53,7 +56,7 @@ export type ProposalStatus = {
 
 // Refusals of the recheck at acceptance that end the proposal. Anything else (a busy or unreadable
 // database) says nothing about the proposal, which stays PENDING.
-const FINAL_REFUSALS = ['NOT_FOUND', 'STALE_VERSION', 'ALREADY_REVOKED', 'IDENTITY_EXPIRED', 'NAMESPACE_RESTORED'];
+const FINAL_REFUSALS = ['NOT_FOUND', 'STALE_VERSION', 'ALREADY_REVOKED', 'SAME_TEXT', 'IDENTITY_EXPIRED', 'NAMESPACE_RESTORED'];
 
 export type ProposalMeta = {clientName?: string; clientVersion?: string};
 
@@ -169,21 +172,43 @@ function provenance(value: unknown) {
   return {source_ref: bounded(data.source_ref, 1024), observed_at: timestamp(data.observed_at)};
 }
 
+// Only when it is given, so that a proposal without it keeps the hash it always had.
+function closedReason(data: Record<string, unknown>) {
+  const reason_code = reasonCode(data);
+  return reason_code === undefined ? {} : {reason_code};
+}
+
 // The canonical payload is every input field except the key; its hash is what acceptance binds to.
 // Exported so that a caller can refuse a bad shape or size before any storage access.
 export function checkProposal(tool: unknown, input: unknown): {payload: Record<string, unknown>; key: string} {
   const data = object(input);
   if (tool === 'observe') {
-    only(data, ['text', 'provenance', 'idempotency_key', 'expected_version']);
+    only(data, ['text', 'kind', 'project', 'provenance', 'idempotency_key', 'expected_version']);
     const payload = {operation: 'observe', text: bounded(data.text, 65536), provenance: provenance(data.provenance),
-      expected_version: integer(data.expected_version, 0, 0)};
+      expected_version: integer(data.expected_version, 0, 0), ...labelsFrom(data)};
     return {payload, key: bounded(data.idempotency_key, 256)};
   }
   if (tool === 'revoke') {
-    only(data, ['record_id', 'expected_version', 'reason', 'provenance', 'idempotency_key']);
+    only(data, ['record_id', 'expected_version', 'reason', 'reason_code', 'provenance', 'idempotency_key']);
     const payload = {operation: 'revoke', record_id: bounded(data.record_id, 128),
       expected_version: integer(data.expected_version, 1, Number.MAX_SAFE_INTEGER),
-      reason: bounded(data.reason, 1024), provenance: provenance(data.provenance)};
+      reason: bounded(data.reason, 1024), provenance: provenance(data.provenance), ...closedReason(data)};
+    return {payload, key: bounded(data.idempotency_key, 256)};
+  }
+  // SC-008 annex A3: the note, the version the person saw, its new text and why. SC-006 annex A4: the new note keeps the
+  // kind and the project of the old one; a value gives it another and null takes it away. SC-008 annex A5: `replaces`
+  // names from 1 to 20 notes instead of one; a list of one is the same request as naming it.
+  if (tool === 'correct') {
+    only(data, ['record_id', 'expected_version', 'replaces', 'reason_code', 'text', 'kind', 'project', 'reason', 'provenance', 'idempotency_key']);
+    const without = (['kind', 'project'] as const).filter(name => data[name] === null);
+    if (data.replaces !== undefined && (data.record_id !== undefined || data.expected_version !== undefined)) {
+      throw new CortexError('INVALID_INPUT');
+    }
+    const targets = targetsFrom(data.replaces ?? [{record_id: data.record_id, expected_version: data.expected_version}]);
+    const payload = {operation: 'correct', ...(targets.length === 1 ? targets[0] : {replaces: targets}), text: bounded(data.text, 65536),
+      change_reason: bounded(data.reason, 1024), provenance: provenance(data.provenance),
+      ...labelsFrom({...data, ...Object.fromEntries(without.map(name => [name, undefined]))}),
+      ...Object.fromEntries(without.map(name => [name, null])), ...closedReason(data)};
     return {payload, key: bounded(data.idempotency_key, 256)};
   }
   throw new CortexError('INVALID_INPUT');
@@ -324,17 +349,30 @@ export class ProposalStore {
 
   // G1, G2 and G3: a store written by S5 gets the result columns and the new trigger, and loses the
   // text it kept in proposals that had already ended.
+  // Annex A3: the table is rebuilt so that it admits corrections; SQLite cannot change a CHECK in place.
   private migrate() {
     const version = () => Number(this.db.prepare('PRAGMA user_version').get()?.user_version);
     if (version() >= SCHEMA_VERSION) return;
     this.atomically(() => {
-      if (version() >= SCHEMA_VERSION) return;
+      const from = version();
+      if (from >= SCHEMA_VERSION) return;
+      this.db.exec('DROP TRIGGER IF EXISTS proposals_immutable');
+      if (from < 1) {
+        this.db.exec(`
+          UPDATE proposals SET payload=NULL WHERE state<>'PENDING';
+          ALTER TABLE proposals ADD COLUMN record_id TEXT;
+          ALTER TABLE proposals ADD COLUMN record_version INTEGER;
+          ALTER TABLE proposals ADD COLUMN apply_receipt TEXT;
+        `);
+      }
       this.db.exec(`
-        DROP TRIGGER IF EXISTS proposals_immutable;
-        UPDATE proposals SET payload=NULL WHERE state<>'PENDING';
-        ALTER TABLE proposals ADD COLUMN record_id TEXT;
-        ALTER TABLE proposals ADD COLUMN record_version INTEGER;
-        ALTER TABLE proposals ADD COLUMN apply_receipt TEXT;
+        DROP INDEX proposals_pending;
+        ALTER TABLE proposals RENAME TO proposals_before;
+        ${table(', record_id TEXT, record_version INTEGER, apply_receipt TEXT')}
+        INSERT INTO proposals(rowid, ${COLUMNS}, idempotency_key, receipt)
+          SELECT rowid, ${COLUMNS}, idempotency_key, receipt FROM proposals_before;
+        DROP TABLE proposals_before;
+        ${INDEX}
         ${TRIGGER}
         PRAGMA user_version = ${SCHEMA_VERSION};
       `);
@@ -492,6 +530,16 @@ export class ProposalStore {
     });
   }
 
+  // The proposals of an owner whose idempotency_key starts with `prefix`, by key, read in one transaction.
+  keyed(owner: Scope, tool: Tool, prefix: string): Map<string, {proposal_id: string; state: ProposalState; proposed_at: string}> {
+    const {principal, namespace} = scopeFrom(owner);
+    return this.transaction(() => new Map(this.db.prepare(`SELECT idempotency_key, id, state, proposed_at FROM proposals
+      WHERE principal=? AND namespace=? AND operation=? AND substr(idempotency_key, 1, ?)=?`)
+      .all(principal, namespace, tool, prefix.length, prefix)
+      .map(row => [String(row.idempotency_key), {proposal_id: String(row.id), state: String(row.state) as ProposalState,
+        proposed_at: String(row.proposed_at)}])));
+  }
+
   // With an owner, a proposal of another principal or namespace is the same as an absent one: the filter
   // is in the query (G10).
   private find(id: string, owner?: Scope): Row | undefined {
@@ -560,7 +608,10 @@ export class ProposalStore {
   // included, so nothing else can end the proposal in between (G15). The change is applied with the
   // principal and namespace of the proposal (G5), which `owner` must equal (G4).
   accept(id: string, hash: string, owner: Scope,
-         options: {main: Store; identityExpired: () => boolean; despite?: string[]}): AcceptOutcome {
+         options: {main: Store; identityExpired: () => boolean; despite?: string[]; keepBoth?: boolean;
+           // SC-006 annex A4: where the person was asked. Kept with the note as `unknown` when the caller does not say.
+           door?: Exclude<Door, 'direct' | 'unknown'>}): AcceptOutcome {
+    if (options.door !== undefined && !['form', 'terminal'].includes(options.door)) throw new CortexError('INVALID_INPUT');
     const wanted = bounded(id, 128);
     const seen = bounded(hash, 128);
     const scope = scopeFrom(owner);
@@ -568,10 +619,11 @@ export class ProposalStore {
       const before = this.find(wanted, scope);
       if (!before) return 'NOT_FOUND';
       if (before.payload_hash !== seen) return 'HASH_MISMATCH';
-      const done = (repeated: boolean, shown: Row = before): AcceptOutcome => {
+      const done = (repeated: boolean, shown: Row = before, alreadySaved = false): AcceptOutcome => {
         const after = this.find(wanted)!;
         return {proposal: view(shown), state: after.state as ProposalState,
-          failure_code: after.failure_code === null ? null : String(after.failure_code), applied: applied(after), repeated};
+          failure_code: after.failure_code === null ? null : String(after.failure_code), applied: applied(after), repeated,
+          alreadySaved};
       };
       if (before.state !== 'PENDING') return done(true);
       // The trigger keeps the payload from changing; this catches a file edited around it.
@@ -599,7 +651,7 @@ export class ProposalStore {
           const late = this.clockBehind(before);
           if (late) throw late;
           if (String(before.expires_at) <= this.iso()) throw new CortexError('PROPOSAL_EXPIRED');
-        }, options.despite);
+        }, options.despite, options.keepBoth, options.door);
       } catch (error) {
         if (!(error instanceof CortexError)) throw error;
         if (error.code === 'PROPOSAL_EXPIRED') this.expire();
@@ -608,7 +660,7 @@ export class ProposalStore {
         return done(false);
       }
       this.accepted(wanted, receipt);
-      return done(false);
+      return done(false, before, receipt.existing === true);
     });
     if (typeof outcome === 'string') throw new CortexError(outcome);
     if (outcome instanceof CortexError) throw outcome;
@@ -625,25 +677,31 @@ export class ProposalStore {
   }
 }
 
-const SCHEMA = `
+const table = (results: string) => `
   CREATE TABLE IF NOT EXISTS proposals (
     id TEXT PRIMARY KEY, principal TEXT NOT NULL, namespace TEXT NOT NULL,
-    operation TEXT NOT NULL CHECK (operation IN ('observe','revoke')),
+    operation TEXT NOT NULL CHECK (operation IN ('observe','revoke','correct')),
     idempotency_key TEXT NOT NULL,
     state TEXT NOT NULL CHECK (state IN ('PENDING','ACCEPTED','REJECTED','EXPIRED','FAILED')),
     payload_hash TEXT NOT NULL, payload TEXT,
     proposed_at TEXT NOT NULL, expires_at TEXT NOT NULL, decided_at TEXT, failure_code TEXT,
-    client_name TEXT, client_version TEXT, receipt TEXT NOT NULL,
+    client_name TEXT, client_version TEXT, receipt TEXT NOT NULL${results},
     UNIQUE(principal, namespace, operation, idempotency_key)
-  ) STRICT;
-  CREATE INDEX IF NOT EXISTS proposals_pending ON proposals(principal, namespace, state);
+  ) STRICT;`;
+
+const INDEX = 'CREATE INDEX IF NOT EXISTS proposals_pending ON proposals(principal, namespace, state);';
+
+// The result columns are added by the migration, to a new store as to an old one.
+const SCHEMA = `
+  ${table('')}
+  ${INDEX}
   CREATE TABLE IF NOT EXISTS binding (
     one INTEGER PRIMARY KEY CHECK (one = 1), main_path TEXT NOT NULL, restore_mark TEXT NOT NULL
   ) STRICT;
 `;
 
-// Raised by the first write of a new store and by the migration of an S5 one.
-const SCHEMA_VERSION = 1;
+// Raised by the first write of a new store and by the migration of an older one: 1 is S7, 2 annex A3.
+const SCHEMA_VERSION = 2;
 
 // A proposal changes only on its way out of PENDING, and no final state keeps the text.
 const TRIGGER = `

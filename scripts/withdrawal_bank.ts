@@ -4,8 +4,8 @@
 //   node --disable-warning=ExperimentalWarning --experimental-strip-types \
 //     scripts/withdrawal_bank.ts --workdir <dir> [--seed 20261224] [--jobs 6] [--per-family <n>]
 //     [--only <scenario id>] [--src <root with another src/>] [--keep]
-// Prints one JSON report. Exit 1 when there is an undeclared reappearance, a kept record that was
-// not served or a scenario that did not run as written.
+// Prints one JSON report. Exit 1 when there is an undeclared reappearance, a valid note stopped, a
+// kept record that was not served or a scenario that did not run as written.
 // What it measures and what it does not: docs/research/withdrawal-bank.md.
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
@@ -91,6 +91,13 @@ export async function runBank(options: Options) {
     if (!options.keep) rmSync(dir, {recursive: true, force: true});
   }
   const declared = tally(verdicts, v => v.declared);
+  // An open case is a reappearance that no document declares: it is shown apart, and is not a limit.
+  const isOpen = (v: Verdict) => v.family.startsWith('open-');
+  const closed = verdicts.filter(v => !isOpen(v));
+  const attempts = {retired: 0, returned: 0, valid: 0, stopped: 0};
+  for (const v of closed) {
+    for (const key of Object.keys(attempts) as Array<keyof typeof attempts>) attempts[key] += v.attempts[key];
+  }
   const families: Record<string, {scenarios: number; undeclared: number; declared: number}> = {};
   for (const v of verdicts) {
     const row = families[v.family] ??= {scenarios: 0, undeclared: 0, declared: 0};
@@ -108,7 +115,10 @@ export async function runBank(options: Options) {
     retired_materials: verdicts.reduce((n, v) => n + v.retired, 0),
     outputs_read: verdicts.reduce((n, v) => n + v.outputs, 0),
     families,
-    undeclared: tally(verdicts, v => v.undeclared),
+    attempts,
+    stopped: verdicts.flatMap(v => v.stopped.map(f => ({...f, scenario: v.scenario}))),
+    undeclared: tally(closed, v => v.undeclared),
+    open: tally(verdicts.filter(isOpen), v => v.undeclared),
     declared: Object.fromEntries((Object.keys(LIMITS) as Limit[]).map(limit => {
       const found = declared.findings.filter(f => f.limit === limit);
       return [limit, {scenarios: new Set(found.map(f => f.scenario)).size,
@@ -137,7 +147,8 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const report = await runBank({workdir: values.workdir, seed: numbers[0], jobs: numbers[1], perFamily: numbers[2],
     only: values.only, src: values.src, keep: values.keep});
   process.stdout.write(JSON.stringify(report, null, 2) + '\n');
-  if (report.undeclared.findings.length || report.controlMisses.length || report.invalid.length || !report.scenarios) {
+  if (report.undeclared.findings.length || report.stopped.length || report.controlMisses.length ||
+      report.invalid.length || !report.scenarios) {
     process.exitCode = 1;
   }
 }

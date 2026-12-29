@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
-import { homedir, tmpdir } from 'node:os';
+import { homedir, tmpdir, userInfo } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { CLI_TIMEOUT_MS } from '../scripts/sc006_limits.ts';
@@ -41,7 +41,8 @@ test('SC-006 scenario walks the CLI end to end and emits a reproducible receipt'
   assert.ok(receipt.install_steps.length > 0);
   assert.ok(receipt.fixtures.observation.text);
   const text = run.stdout;
-  for (const local of new Set([dir, realpathSync(dir), homedir()])) {
+  // HOME is the temporary one of the suite; the account's own home is the one that must not leak.
+  for (const local of new Set([dir, realpathSync(dir), homedir(), userInfo().homedir])) {
     assert.equal(text.includes(local), false, 'receipt leaks a local path');
   }
 

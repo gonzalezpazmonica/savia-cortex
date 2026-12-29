@@ -1,3 +1,4 @@
+import { HANG_MS } from './support/hang.ts';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -7,6 +8,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { test, type TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { Store } from '../src/store.ts';
+import {advice} from '../src/mcp_schema.ts';
 
 // G2 slice S1 (docs/plans/g2-mcp-stdio.md): SC-003 A1 and A5 observed through a
 // client the repository did not write, the command-line mode of
@@ -22,7 +24,7 @@ const CLIENT_PACKAGE = '@modelcontextprotocol/inspector';
 const CLIENT_VERSION = '1.0.8';
 const CLIENT_BIN = join(root, 'node_modules', CLIENT_PACKAGE, 'cli', 'build', 'cli.js');
 const PHRASE = 'harbor lantern';
-const ALLOWED_TOOLS = ['cortex_find', 'cortex_get', 'cortex_search', 'cortex_status'];
+const ALLOWED_TOOLS = ['cortex_find', 'cortex_get', 'cortex_history', 'cortex_search', 'cortex_status'];
 
 type Json = Record<string, unknown>;
 type Run = {code: number | null, stdout: string, stderr: string};
@@ -68,7 +70,7 @@ function launch(server: string[], method: string[], env: Record<string, string> 
   const child = spawn(process.execPath, [CLIENT_BIN, '--cli', process.execPath,
     '--disable-warning=ExperimentalWarning', '--experimental-strip-types', ...server, ...method],
   {cwd: root, stdio: ['ignore', 'pipe', 'pipe'], env: {...process.env, ...env}});
-  const timer = setTimeout(() => child.kill('SIGKILL'), 20_000);
+  const timer = setTimeout(() => child.kill('SIGKILL'), HANG_MS);
   let stdout = '';
   let stderr = '';
   child.stdout.setEncoding('utf8').on('data', chunk => { stdout += chunk; });
@@ -105,7 +107,7 @@ test('the third-party client is pinned to an exact version, with a lockfile entr
   assert.doesNotMatch(license, /\b(GPL|AGPL|SSPL|Commons Clause)\b/i);
 });
 
-test('A1: a third-party client initializes, discovers exactly the allowed tools and reads in scope', {timeout: 60_000}, async t => {
+test('A1: a third-party client initializes, discovers exactly the allowed tools and reads in scope', {timeout: HANG_MS}, async t => {
   const {scopePath, database, own, foreign} = fixture(t);
 
   const list = json(await client(scopePath, database, '--method', 'tools/list')) as {tools: Array<{name: string, inputSchema: Json, annotations?: Json}>};
@@ -118,7 +120,8 @@ test('A1: a third-party client initializes, discovers exactly the allowed tools 
   }
 
   const status = json(await client(scopePath, database, ...call('cortex_status', {}))) as {structuredContent: Json};
-  assert.deepEqual(status.structuredContent.data, {status: 'ready', mode: 'reference-read-only'});
+  assert.deepEqual(status.structuredContent.data,
+    {status: 'ready', mode: 'reference-read-only', can_propose: false, records: 1, pending: null, version: '0.1.0-preview'});
 
   const search = json(await client(scopePath, database, ...call('cortex_search', {query: PHRASE, limit: 5}))) as
     {structuredContent: {data: {hits: Array<{record_id: string}>, truncated: boolean}}};
@@ -127,12 +130,12 @@ test('A1: a third-party client initializes, discovers exactly the allowed tools 
   assert.ok(!JSON.stringify(search).includes(foreign), 'a record of another namespace must not appear');
 });
 
-test('A1: a caller-supplied namespace, an unknown tool and a malformed call are typed InvalidParams through the real client', {timeout: 60_000}, async t => {
+test('A1: a caller-supplied namespace, an unknown tool and a malformed call are typed InvalidParams through the real client', {timeout: HANG_MS}, async t => {
   const {scopePath, database} = fixture(t);
   const cases: Array<[string, string[]]> = [
     ['forged namespace', call('cortex_search', {query: PHRASE, limit: 5, namespace: 'beta'})],
     ['forged principal', call('cortex_search', {query: PHRASE, limit: 5, principal: 'other'})],
-    ['missing limit', call('cortex_search', {query: PHRASE})],
+    ['limit out of range', call('cortex_search', {query: PHRASE, limit: 0})],
     ['unknown tool', call('cortex_write', {text: 'x'})],
   ];
   for (const [label, args] of cases) {
@@ -144,7 +147,7 @@ test('A1: a caller-supplied namespace, an unknown tool and a malformed call are 
   }
 });
 
-test('resources and prompts stay unsupported: MethodNotFound through the real client', {timeout: 60_000}, async t => {
+test('resources and prompts stay unsupported: MethodNotFound through the real client', {timeout: HANG_MS}, async t => {
   const {scopePath, database} = fixture(t);
   for (const method of ['resources/list', 'prompts/list']) {
     const run = await client(scopePath, database, '--method', method);
@@ -154,10 +157,10 @@ test('resources and prompts stay unsupported: MethodNotFound through the real cl
   }
 });
 
-test('A5: stdout holds only protocol frames, checked on the bytes the server wrote while the real client ran', {timeout: 60_000}, async t => {
+test('A5: stdout holds only protocol frames, checked on the bytes the server wrote while the real client ran', {timeout: HANG_MS}, async t => {
   const {scopePath, database, dir} = fixture(t);
   const methods = [['--method', 'tools/list'], call('cortex_status', {}), call('cortex_search', {query: PHRASE, limit: 5}),
-    call('cortex_search', {query: PHRASE}), ['--method', 'resources/list']];
+    call('cortex_search', {query: PHRASE, limit: 0}), ['--method', 'resources/list']];
   const seen = new Set<string>();
   for (const [index, method] of methods.entries()) {
     const log = join(dir, `server-stdout-${index}.log`);
@@ -195,7 +198,7 @@ test('A5: stdout holds only protocol frames, checked on the bytes the server wro
 
 // Isolated on purpose: this pins a third-party message, not server behavior. If a patch release rewords it,
 // only this test breaks, and the fix is to update the pattern here.
-test('the pinned v1 client announces its deprecation on stderr, never on stdout', {timeout: 60_000}, async t => {
+test('the pinned v1 client announces its deprecation on stderr, never on stdout', {timeout: HANG_MS}, async t => {
   const {scopePath, database} = fixture(t);
   const run = await client(scopePath, database, '--method', 'tools/list');
   assert.equal(run.code, 0, run.stderr);
@@ -203,7 +206,7 @@ test('the pinned v1 client announces its deprecation on stderr, never on stdout'
   assert.doesNotMatch(run.stdout, /deprecated/);
 });
 
-test('the client reads the store read-only: a session leaves the database bytes unchanged', {timeout: 60_000}, async t => {
+test('the client reads the store read-only: a session leaves the database bytes unchanged', {timeout: HANG_MS}, async t => {
   const {scopePath, database} = fixture(t);
   const before = readFileSync(database);
   json(await client(scopePath, database, ...call('cortex_search', {query: PHRASE, limit: 5})));
@@ -268,7 +271,7 @@ function bigFixture(t: TestContext) {
   return {scopePath, database: base.database};
 }
 
-test('S2: through the third-party client a call over the deadline and a call over the work cap are typed tool errors, with no data', {timeout: 120_000}, async t => {
+test('S2: through the third-party client a call over the deadline and a call over the work cap are typed tool errors, with no data', {timeout: HANG_MS}, async t => {
   const {scopePath, database} = bigFixture(t);
   const cases: Array<[string, Record<string, string>]> = [
     ['DEADLINE_EXCEEDED', {CORTEX_MCP_DEADLINE_MS: '1', CORTEX_MCP_WORK_CAP: '1000000'}],
@@ -279,12 +282,12 @@ test('S2: through the third-party client a call over the deadline and a call ove
     const reply = JSON.parse(run.stdout) as {isError?: boolean, structuredContent?: unknown, content: Array<{text: string}>};
     assert.equal(reply.isError, true, `${code}: exit ${run.code}, stderr ${run.stderr}`);
     assert.equal(reply.structuredContent, undefined, `${code}: no partial hits`);
-    assert.deepEqual(reply.content.map(c => c.text), [code]);
+    assert.deepEqual(reply.content.map(c => c.text), [code, advice(code).text]);
     assert.doesNotMatch(run.stdout, /synthetic|big|fixture/);
   }
 });
 
-test('S2: the same client gets the unchanged answer under default limits and under limits that are not reached', {timeout: 60_000}, async t => {
+test('S2: the same client gets the unchanged answer under default limits and under limits that are not reached', {timeout: HANG_MS}, async t => {
   const {scopePath, database, own} = fixture(t);
   for (const env of [{}, {CORTEX_MCP_DEADLINE_MS: '30000', CORTEX_MCP_WORK_CAP: '10'}]) {
     const search = json(await limitedClient(env, scopePath, database, ...call('cortex_search', {query: PHRASE, limit: 5}))) as
@@ -296,21 +299,23 @@ test('S2: the same client gets the unchanged answer under default limits and und
 
 // G2 slice S3: the envelope and the typed errors as a third-party client sees them. No network is involved:
 // the client launches the server on stdio (scripts/test_mcp_real_client_offline.sh runs this file in a network namespace).
-test('S3: the third-party client reads the versioned envelope and the published output schemas', {timeout: 60_000}, async t => {
+const VERSIONS: Record<string, string> = {cortex_status: '2', cortex_search: '3', cortex_find: '3', cortex_get: '3', cortex_history: '2'};
+test('S3: the third-party client reads the versioned envelope and the published output schemas', {timeout: HANG_MS}, async t => {
   const {scopePath, database, own} = fixture(t);
   const list = json(await client(scopePath, database, '--method', 'tools/list')) as {tools: Array<{name: string, outputSchema: Json, _meta?: Json}>};
   for (const tool of list.tools) {
-    assert.deepEqual((tool.outputSchema.properties as Json).schema_version, {const: '1'}, tool.name);
-    assert.equal(tool._meta?.schema_version, '1', tool.name);
+    assert.deepEqual((tool.outputSchema.properties as Json).schema_version, {const: VERSIONS[tool.name]}, tool.name);
+    assert.equal(tool._meta?.schema_version, VERSIONS[tool.name], tool.name);
   }
   const status = json(await client(scopePath, database, ...call('cortex_status', {}))) as {structuredContent: Json};
-  assert.deepEqual(status.structuredContent, {schema_version: '1', status: 'ok', warnings: [], data: {status: 'ready', mode: 'reference-read-only'}});
+  assert.deepEqual(status.structuredContent, {schema_version: '2', status: 'ok', warnings: [], data: {status: 'ready', mode: 'reference-read-only',
+    can_propose: false, records: 1, pending: null, version: '0.1.0-preview'}});
   const search = json(await client(scopePath, database, ...call('cortex_search', {query: PHRASE, limit: 5}))) as {structuredContent: Json};
-  assert.equal(search.structuredContent.schema_version, '1');
+  assert.equal(search.structuredContent.schema_version, '3');
   assert.deepEqual((search.structuredContent.data as {hits: Array<{record_id: string}>}).hits.map(hit => hit.record_id), [own]);
 });
 
-test('S3: through the third-party client, invalid input and an unknown tool are distinct typed denials and echo nothing of the payload', {timeout: 60_000}, async t => {
+test('S3: through the third-party client, invalid input and an unknown tool are distinct typed denials and echo nothing of the payload', {timeout: HANG_MS}, async t => {
   const {scopePath, database} = fixture(t);
   // The inspector prints the JSON-RPC code and message but not the error's data member, so the typed code in
   // `data` is asserted with the hand-written client (tests/mcp_error_table.test.ts). Here: code and message.
@@ -322,13 +327,13 @@ test('S3: through the third-party client, invalid input and an unknown tool are 
   for (const [message, tool, args] of cases) {
     const run = await client(scopePath, database, ...call(tool, args));
     assert.equal(run.code, 1, run.stderr);
-    assert.match(run.stdout + run.stderr, new RegExp(`MCP error -32602: MCP error -32602: ${message}\\n`));
+    assert.match(run.stdout + run.stderr, new RegExp(`MCP error -32602: MCP error -32602: ${message}[:.][^\\n]*\\n`));
     assert.equal(run.stdout, '', 'a denial writes no result to the client output');
     assert.doesNotMatch(run.stderr, /zebra|beta|store\.sqlite|SQLITE/, `${message}: no payload or path in the answer`);
   }
 });
 
-test('S3: through the third-party client an expired identity is a typed tool error with no data', {timeout: 60_000}, async t => {
+test('S3: through the third-party client an expired identity is a typed tool error with no data', {timeout: HANG_MS}, async t => {
   const {dir, database} = fixture(t);
   const scopePath = join(dir, 'expired-scope.json');
   writeFileSync(scopePath, JSON.stringify({principal: 'fixture', namespace: 'alpha', expires_at: '2020-01-01T00:00:00Z'}), {mode: 0o600});
@@ -336,25 +341,26 @@ test('S3: through the third-party client an expired identity is a typed tool err
     {isError?: boolean, structuredContent?: unknown, content: Array<{text: string}>};
   assert.equal(reply.isError, true);
   assert.equal(reply.structuredContent, undefined);
-  assert.deepEqual(reply.content.map(c => c.text), ['IDENTITY_EXPIRED']);
+  assert.deepEqual(reply.content.map(c => c.text), ['IDENTITY_EXPIRED', advice('IDENTITY_EXPIRED').text]);
 });
 
 // G2 slice S4: cortex_get and the equal denial as a third-party client sees them. No network is involved.
 // The client prints the whole tool result, so the NOT_FOUND text and the absence of any data are observed here.
-test('S4: through the third-party client cortex_get returns the own record, in the envelope', {timeout: 60_000}, async t => {
+test('S4: through the third-party client cortex_get returns the own record, in the envelope', {timeout: HANG_MS}, async t => {
   const {scopePath, database, own} = fixture(t);
   const run = json(await client(scopePath, database, ...call('cortex_get', {record_id: own}))) as {structuredContent: Json};
   const body = run.structuredContent as {schema_version: string, status: string, warnings: unknown[], data: Json};
-  assert.equal(body.schema_version, '1');
+  assert.equal(body.schema_version, '3');
   assert.equal(body.status, 'ok');
-  assert.deepEqual(Object.keys(body.data).sort(), ['observed_at', 'record_id', 'recorded_at', 'source_ref', 'text', 'version', 'withdrawn_at']);
+  assert.deepEqual(Object.keys(body.data).sort(), ['entered_via', 'kind', 'observed_at', 'principal', 'project', 'record_id', 'recorded_at',
+    'source_ref', 'text', 'version', 'withdrawn_at']);
   assert.equal(body.data.record_id, own);
   assert.equal(body.data.text, `${PHRASE} kept in alpha`);
   const list = json(await client(scopePath, database, '--method', 'tools/list')) as {tools: Array<{name: string, outputSchema: Json}>};
   assert.ok(list.tools.some(tool => tool.name === 'cortex_get'), 'cortex_get is published');
 });
 
-test('S4: through the third-party client an absent id and an id of another namespace are the same bytes, with no data', {timeout: 60_000}, async t => {
+test('S4: through the third-party client an absent id and an id of another namespace are the same bytes, with no data', {timeout: HANG_MS}, async t => {
   const {scopePath, database, foreign} = fixture(t);
   const absent = await client(scopePath, database, ...call('cortex_get', {record_id: '00000000-0000-4000-8000-000000000000'}));
   const other = await client(scopePath, database, ...call('cortex_get', {record_id: foreign}));
@@ -363,17 +369,17 @@ test('S4: through the third-party client an absent id and an id of another names
   const reply = JSON.parse(absent.stdout) as {isError?: boolean, structuredContent?: unknown, content: Array<{text: string}>};
   assert.equal(reply.isError, true);
   assert.equal(reply.structuredContent, undefined);
-  assert.deepEqual(reply.content.map(c => c.text), ['NOT_FOUND']);
+  assert.deepEqual(reply.content.map(c => c.text), ['NOT_FOUND', advice('NOT_FOUND').text]);
   assert.doesNotMatch(other.stdout + other.stderr, /beta|kept in|fixture:/i, 'nothing of the other namespace');
 });
 
-test('S4: through the third-party client a forged namespace, a forged principal and a bad id are InvalidParams, and an expired identity is typed', {timeout: 60_000}, async t => {
+test('S4: through the third-party client a forged namespace, a forged principal and a bad id are InvalidParams, and an expired identity is typed', {timeout: HANG_MS}, async t => {
   const {dir, scopePath, database, own} = fixture(t);
   for (const args of [{record_id: own, namespace: 'beta'}, {record_id: own, principal: 'other'}, {record_id: 'a b'}, {record_id: 'x'.repeat(129)}]) {
     const run = await client(scopePath, database, ...call('cortex_get', args));
     assert.equal(run.code, 1, JSON.stringify(args));
     assert.equal(run.stdout, '');
-    assert.match(run.stderr, /MCP error -32602: MCP error -32602: Invalid Cortex tool arguments\n/);
+    assert.match(run.stderr, /MCP error -32602: MCP error -32602: Invalid Cortex tool arguments: [^\n]+\n/);
     assert.doesNotMatch(run.stderr, /harbor|beta|alpha|store\.sqlite/i);
   }
   const expired = join(dir, 'expired-scope.json');
@@ -382,15 +388,15 @@ test('S4: through the third-party client a forged namespace, a forged principal 
     {isError?: boolean, structuredContent?: unknown, content: Array<{text: string}>};
   assert.equal(reply.isError, true);
   assert.equal(reply.structuredContent, undefined);
-  assert.deepEqual(reply.content.map(c => c.text), ['IDENTITY_EXPIRED']);
+  assert.deepEqual(reply.content.map(c => c.text), ['IDENTITY_EXPIRED', advice('IDENTITY_EXPIRED').text]);
 });
 
 // SC-009: cortex_find as a third-party client sees it. No network is involved.
-test('SC-009: through the third-party client cortex_find ranks the own record only, in the envelope', {timeout: 60_000}, async t => {
+test('SC-009: through the third-party client cortex_find ranks the own record only, in the envelope', {timeout: HANG_MS}, async t => {
   const {scopePath, database, own, foreign} = fixture(t);
   const run = json(await client(scopePath, database, ...call('cortex_find', {query: `where is ${PHRASE}?`, limit: 5}))) as
     {structuredContent: {schema_version: string, data: {outcome: string, hits: Array<{record_id: string}>}}};
-  assert.equal(run.structuredContent.schema_version, '1');
+  assert.equal(run.structuredContent.schema_version, '3');
   assert.equal(run.structuredContent.data.outcome, 'matches');
   assert.deepEqual(run.structuredContent.data.hits.map(hit => hit.record_id), [own]);
   assert.ok(!JSON.stringify(run).includes(foreign), 'a record of another namespace must not appear');

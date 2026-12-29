@@ -1,12 +1,13 @@
 // An ordinary open that meets the empty file a restore has just created waits for that restore and
 // looks again, instead of answering DATABASE_EMPTIED. The interleaving is forced through a test seam:
 // the restore takes the lock and creates the file after the open has waited and before it reads the size.
+import { HANG_MS } from './support/hang.ts';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { existsSync, writeFileSync } from 'node:fs';
 import { test, type TestContext } from 'node:test';
 import { Store } from '../src/store.ts';
-import { ledgeredTarget } from './support/restore_gate.ts';
+import { absentTarget } from './support/restore_gate.ts';
 
 const lockOf = (database: string) => database + '.restore-lock';
 
@@ -25,7 +26,7 @@ function restoreElsewhere(t: TestContext, database: string, end: 'writes' | 'fai
         db.close();
       }
       unlinkSync(database + '.restore-lock');
-    }, end === 'hangs' ? 60000 : 200);
+    }, end === 'hangs' ? ${HANG_MS} : 200);
   `;
   const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', '-e', script, database, end],
     {stdio: 'ignore'});
@@ -34,26 +35,26 @@ function restoreElsewhere(t: TestContext, database: string, end: 'writes' | 'fai
   writeFileSync(database, '', {mode: 0o600, flag: 'wx'});
 }
 
-function open(database: string, beforeFileCheck: () => void, restoreWaitMs?: number) {
+function open(database: string, beforeFileCheck: () => void, restoreWaitMs = HANG_MS) {
   return new Store(database, false, () => undefined, undefined, {beforeFileCheck, restoreWaitMs});
 }
 
 test('an open that meets the file a running restore has just created waits for it', t => {
-  const database = ledgeredTarget();
+  const database = absentTarget();
   const store = open(database, () => restoreElsewhere(t, database, 'writes'));
   t.after(() => store.close());
   assert.equal(existsSync(lockOf(database)), false, 'the open went on only after the restore ended');
 });
 
 test('a restore that leaves the file empty still ends in DATABASE_EMPTIED', t => {
-  const database = ledgeredTarget();
+  const database = absentTarget();
   assert.throws(() => open(database, () => restoreElsewhere(t, database, 'fails')),
     {code: 'UNAVAILABLE', detail: /^DATABASE_EMPTIED/});
   assert.equal(existsSync(lockOf(database)), false);
 });
 
 test('a restore that does not end is waited for only up to the limit', t => {
-  const database = ledgeredTarget();
+  const database = absentTarget();
   assert.throws(() => open(database, () => restoreElsewhere(t, database, 'hangs'), 300),
     {code: 'RESTORE_IN_PROGRESS'});
 });

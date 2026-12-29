@@ -2,15 +2,43 @@
 // namespace and normalised text under a random key of this instance. The key lives in a file of its owner
 // under the state directory, never inside the database, the ledger or a bundle.
 import { createHmac, randomBytes, randomUUID } from 'node:crypto';
-import { closeSync, constants, fstatSync, fsyncSync, linkSync, mkdirSync, openSync, readFileSync, unlinkSync, writeSync } from 'node:fs';
+import { closeSync, constants, fstatSync, fsyncSync, linkSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, unlinkSync, writeSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, isAbsolute, join } from 'node:path';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
 
-export function stateDir(): string {
+// The state directory of the database in use, when a command uses two (SC-006 annex A6).
+let chosen: string | undefined;
+export function withStateDir<T>(directory: string, use: () => T): T {
+  const before = chosen;
+  chosen = directory;
+  try { return use(); } finally { chosen = before; }
+}
+
+function defaultStateDir(): string {
   // XDG spec: a relative XDG_STATE_HOME is invalid and must be ignored.
   const xdg = process.env.XDG_STATE_HOME;
   const base = xdg && isAbsolute(xdg) ? xdg : join(homedir(), '.local', 'state');
-  return process.env.CORTEX_STATE_DIR || join(base, 'savia-cortex');
+  return join(base, 'savia-cortex');
+}
+
+// `node --test` sets NODE_TEST_CONTEXT and what a test starts inherits it. A test that begins without a state
+// directory of its own never gets to the one of the person: it stops at the first use, before opening anything.
+const usesDefault = () => {
+  const named = chosen ?? process.env.CORTEX_STATE_DIR;
+  return !named || resolve(named) === resolve(defaultStateDir());
+};
+const refused = Boolean(process.env.NODE_TEST_CONTEXT) && usesDefault();
+
+export function stateDir(): string {
+  if (refused && usesDefault()) {
+    const message = 'CORTEX_STATE_DIR is not set to a temporary directory: this test would use your real Cortex ' +
+      'state. Set it to one. In the Cortex repository, run `npm test` or add ' +
+      '`--import ./tests/support/state_dir.ts` before `--test`.';
+    // The command line answers UNAVAILABLE and nothing else: the reason goes to stderr too.
+    console.error(message);
+    throw new Error(message);
+  }
+  return chosen ?? (process.env.CORTEX_STATE_DIR || defaultStateDir());
 }
 
 const keyFile = () => join(stateDir(), 'withdrawal.key');
@@ -25,13 +53,15 @@ const hmac = (key: Buffer, value: string) => createHmac('sha256', key).update(va
 const idOf = (key: Buffer) => hmac(key, 'cortex withdrawal key id').slice(0, 16);
 
 export function readKeyring(): Keyring {
+  // Outside the `try`: the refusal of stateDir() is not a key that cannot be read.
+  const file = keyFile();
   let content: string;
   try {
-    const fd = openSync(keyFile(), constants.O_RDONLY | constants.O_NONBLOCK);
+    const fd = openSync(file, constants.O_RDONLY | constants.O_NONBLOCK);
     try {
-      const file = fstatSync(fd);
+      const stat = fstatSync(fd);
       // A key that others can read protects nothing: it is refused, not tightened.
-      if (!file.isFile() || (file.mode & 0o077) !== 0) return {status: 'unreadable'};
+      if (!stat.isFile() || (stat.mode & 0o077) !== 0) return {status: 'unreadable'};
       content = readFileSync(fd, 'utf8');
     } finally {
       closeSync(fd);
@@ -78,9 +108,49 @@ export function createKeyring(): Keyring {
   return readKeyring();
 }
 
+// Adds keys of another instance after those of this one, whose first key goes on making the marks. Whole or not at all.
+export function addKeys(wanted: Map<string, Buffer>): Keyring {
+  let ring = readKeyring();
+  if (ring.status === 'absent') ring = createKeyring();
+  if (ring.status !== 'ok') return ring;
+  const held = ring.keys;
+  const missing = [...wanted].filter(([id]) => !held.has(id)).map(([, key]) => key);
+  if (missing.length === 0) return ring;
+  const file = realpathSync(keyFile());
+  const draft = `${file}.${randomUUID()}`;
+  const fd = openSync(draft, 'wx', 0o600);
+  try {
+    try {
+      writeSync(fd, [...held.values(), ...missing].map(key => key.toString('hex') + '\n').join(''));
+      fsyncSync(fd);
+    } finally {
+      closeSync(fd);
+    }
+    renameSync(draft, file);
+  } catch (error) {
+    try { unlinkSync(draft); } catch { /* not there */ }
+    throw error;
+  }
+  const directory = openSync(dirname(file), constants.O_RDONLY);
+  try { fsyncSync(directory); } finally { closeSync(directory); }
+  return readKeyring();
+}
+
 // Unicode NFC, each run of white space one space, ends trimmed, lower case independent of locale.
 export function normalise(text: string): string {
   return text.normalize('NFC').replace(/\s+/gu, ' ').trim().toLowerCase().normalize('NFC');
+}
+
+// Two texts are the same note when they differ only in how the characters are encoded; they are similar when
+// they differ only in spaces, capitals or accents. The tilde of «ñ» is a letter and is kept.
+export const loose = (text: string) => normalise(text).normalize('NFD').replace(/(?<!n)\u0303|(?!\u0303)\p{M}/gu, '').normalize('NFC');
+
+// A text without the labels that some programs write inside it: `[decision]`, `#rule`, `project=alfa`. Only to say
+// that two notes look alike: nothing is decided or stored by it.
+export function unlabelled(text: string): string {
+  const bare = text.replace(/\[[^\[\]\n]{1,128}\]|(?<!\S)#[\p{L}\p{N}][^\s#]*|(?<!\S)(?:kind|type|project|tipo|proyecto)[=:]\s?\S+/giu, ' ')
+    .replace(/\s+/gu, ' ').trim();
+  return bare === '' ? text : bare;
 }
 
 export function markOf(keyId: string, key: Buffer, namespace: string, text: string): string {

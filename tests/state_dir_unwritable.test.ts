@@ -39,7 +39,8 @@ test('an unwritable state directory does not stop open, revoke or restore', () =
       assert.match(readFileSync(path + '.withdrawn', 'utf8'), new RegExp(id));
     } finally { store.close(); }
     for (const suffix of ['', '-wal', '-shm', '-journal']) rmSync(path + suffix, {force: true});
-    store = new Store(path);
+    // The open of `restore`: a lost database is recovered through no other (SC-006 A3).
+    store = new Store(path, false, undefined, undefined, {exclusive: true});
     try {
       store.execute(scope, 'restore', bundle);
       assert.equal((store.execute(scope, 'get', {record_id: id}) as Record<string, unknown>).text, null);

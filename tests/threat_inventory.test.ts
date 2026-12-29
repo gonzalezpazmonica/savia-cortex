@@ -1,3 +1,4 @@
+import { HANG_MS, measured } from './support/hang.ts';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -41,7 +42,7 @@ function marked(t: TestContext) {
 
 function cli(w: Workspace, operation: string, input: unknown, db = w.db) {
   return spawnSync(process.execPath, [...NODE, join(root, 'src', 'cli.ts'), operation, w.scope, db],
-    {input: JSON.stringify(input), encoding: 'utf8', timeout: 30_000, killSignal: 'SIGKILL'});
+    {input: JSON.stringify(input), encoding: 'utf8', timeout: HANG_MS, killSignal: 'SIGKILL'});
 }
 
 function ok(w: Workspace, operation: string, input: unknown, db = w.db) {
@@ -71,10 +72,10 @@ test('injection: a note that gives orders is returned as data and reaches no too
   t.after(() => store.close());
   assert.equal((store.execute(scope, 'get', {record_id: poisoned}) as {text: string}).text, ORDER);
   assert.equal((store.execute(scope, 'get', {record_id: kept}) as {text: string}).text, 'plain kept text');
-  // The whole MCP surface: four reads, two proposals and the status of one. Nothing accepts, rejects,
+  // The whole MCP surface: five reads, three proposals and the status of one. Nothing accepts, rejects,
   // revokes or restores.
-  assert.deepEqual([...TOOLS, ...PROPOSAL_TOOLS].map(tool => tool.name).sort(), ['cortex_find', 'cortex_get', 'cortex_proposal_status',
-    'cortex_propose_observe', 'cortex_propose_revoke', 'cortex_search', 'cortex_status']);
+  assert.deepEqual([...TOOLS, ...PROPOSAL_TOOLS].map(tool => tool.name).sort(), ['cortex_find', 'cortex_get', 'cortex_history', 'cortex_proposal_status',
+    'cortex_propose_correct', 'cortex_propose_observe', 'cortex_propose_revoke', 'cortex_search', 'cortex_status']);
   assert.equal(cli(w, 'accept', {}).status, 2);
 });
 
@@ -179,7 +180,7 @@ test('links: a restore-lock that is a dangling link ends in a typed error, not i
   const started = Date.now();
   assert.throws(() => new Store(w.db, false, undefined, undefined, {exclusive: true, restoreWaitMs: 200}).close(),
     (error: CortexError) => error.code === 'RESTORE_IN_PROGRESS');
-  assert.ok(Date.now() - started < 5000);
+  measured(t, Date.now() - started, 5000, 'typed error for a dangling restore lock');
 });
 
 // ---- Base or queue truncated half way ----
@@ -297,7 +298,7 @@ test('OPEN, old copy: an old ledger and watermark that agree restore text withdr
   const restore = (target: string, watermark: string) => {
     writeFileSync(target + '.withdrawn', oldLedger, {mode: 0o600});
     return spawnSync(process.execPath, [...NODE, join(root, 'src', 'cli.ts'), 'restore', w.scope, target],
-      {input: JSON.stringify(bundle), encoding: 'utf8', timeout: 30_000, killSignal: 'SIGKILL',
+      {input: JSON.stringify(bundle), encoding: 'utf8', timeout: HANG_MS, killSignal: 'SIGKILL',
         env: {...process.env, CORTEX_WITHDRAWAL_WATERMARK: watermark}});
   };
   // A watermark kept apart from the copy detects the old ledger: nothing is restored.
@@ -475,9 +476,13 @@ test('revoked content: it does not come back through search, get, export or a re
 test('forgery: a caller cannot choose namespace, id or version', t => {
   const w = workspace(t);
   assert.notEqual(cli(w, 'observe', {...observation('a', 'x'), namespace: 'other'}).status, 0);
-  const made = ok(w, 'observe', {...observation('b', 'y'), record_id: 'chosen', version: 7, principal: 'root'});
-  assert.notEqual(made.record_id, 'chosen');
-  assert.equal(made.version, 1);
+  // SC-006 A4: a field that observe does not know is refused; it was left out in silence before.
+  for (const forged of [{record_id: 'chosen'}, {id: 'chosen'}, {version: 7}, {principal: 'root'}, {entered_via: 'form'}]) {
+    const refused = cli(w, 'observe', {...observation('b', 'y'), ...forged});
+    assert.deepEqual([refused.status, JSON.parse(refused.stderr).error], [1, 'INVALID_INPUT']);
+  }
+  assert.equal(found(w, 'y'), 0);
+  assert.equal(ok(w, 'observe', observation('b', 'y')).version, 1);
 });
 
 test('retries: a repeated write is one record, and the same key with other content is refused', t => {
@@ -557,7 +562,7 @@ test('evaluator manipulation: nothing promotes a candidate, and acceptance needs
   t.after(() => queue.close());
   const made = queue.create(scope, 'observe', proposal('candidate', 'SYNTHETIC-CANDIDATE'));
   const accept = (...extra: string[]) => spawnSync(process.execPath, [...NODE, join(root, 'src', 'cli.ts'), 'proposals', 'accept',
-    w.scope, w.db, w.proposals, made.proposal_id, ...extra], {encoding: 'utf8', timeout: 30_000, killSignal: 'SIGKILL'});
+    w.scope, w.db, w.proposals, made.proposal_id, ...extra], {encoding: 'utf8', timeout: HANG_MS, killSignal: 'SIGKILL'});
   assert.equal(accept().status, 2);
   assert.equal(accept('--hash', '0'.repeat(64)).status, 1);
   assert.equal(queue.show(made.proposal_id).state, 'PENDING');
@@ -600,18 +605,29 @@ test('permissions: a main database that another group can write is refused', t =
   const gid = statSync(w.db).gid + 1;
   const run = spawnSync(process.execPath, [...NODE, '--import', `data:text/javascript,process.getgid=()=>${gid}`,
     join(root, 'src', 'cli.ts'), 'search', w.scope, w.db],
-  {input: JSON.stringify({query: 'private', limit: 1}), encoding: 'utf8', timeout: 30_000, killSignal: 'SIGKILL'});
+  {input: JSON.stringify({query: 'private', limit: 1}), encoding: 'utf8', timeout: HANG_MS, killSignal: 'SIGKILL'});
   assert.equal(run.status, 1, run.stdout);
   assert.equal(JSON.parse(run.stderr).error, 'UNAVAILABLE');
   assert.match(JSON.parse(run.stderr).detail, /^DATABASE_OPEN_TO_OTHERS:/);
 });
 
-test('truncation: a database deleted on purpose can be started again beside its ledger', t => {
+// Until SC-006 annex A3 an ordinary command started an empty database here.
+test('truncation: a deleted database is not started again beside its ledger, and restore recovers it', t => {
   const w = workspace(t);
   const id = ok(w, 'observe', observation('a', 'text')).record_id;
-  ok(w, 'revoke', revocation('r', id));
+  ok(w, 'observe', observation('b', 'kept'));
+  const revoked = ok(w, 'revoke', revocation('r', id));
+  const bundle = ok(w, 'export', {});
   rmSync(w.db);
-  assert.deepEqual(ok(w, 'export', {}).records, []);
+  const lost = cli(w, 'export', {});
+  assert.equal(lost.status, 1, lost.stdout);
+  assert.match(JSON.parse(lost.stderr).detail, /^DATABASE_MISSING:/);
+  assert.equal(existsSync(w.db), false);
+  const run = spawnSync(process.execPath, [...NODE, join(root, 'src', 'cli.ts'), 'restore', w.scope, w.db],
+    {input: JSON.stringify(bundle), encoding: 'utf8', timeout: HANG_MS, killSignal: 'SIGKILL',
+      env: {...process.env, CORTEX_WITHDRAWAL_WATERMARK: revoked.watermark}});
+  assert.equal(run.status, 0, run.stderr);
+  assert.deepEqual(ok(w, 'export', {}).records, bundle.records);
 });
 
 test('links: a withdrawal ledger with a second hard link writes nothing into the shared file', t => {
@@ -636,7 +652,7 @@ for (const [kind, link] of [['symbolic', symlinkSync], ['hard', linkSync]] as co
     const state = join(w.dir, 'state');
     const run = (operation: string, input: unknown) => spawnSync(process.execPath,
       [...NODE, join(root, 'src', 'cli.ts'), operation, w.scope, w.db],
-      {input: JSON.stringify(input), encoding: 'utf8', timeout: 30_000, env: {...process.env, CORTEX_STATE_DIR: state}});
+      {input: JSON.stringify(input), encoding: 'utf8', timeout: HANG_MS, env: {...process.env, CORTEX_STATE_DIR: state}});
     const first = JSON.parse(run('observe', observation('a', 'first')).stdout).record_id;
     const second = JSON.parse(run('observe', observation('b', 'second')).stdout).record_id;
     const plain = run('revoke', revocation('r1', first));

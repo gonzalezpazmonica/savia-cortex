@@ -1,3 +1,4 @@
+import { HANG_MS } from './support/hang.ts';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
@@ -52,7 +53,7 @@ function rawServer(t: {after: (fn: () => unknown) => void}, scopePath: string, d
   t.after(async () => {
     child.stdin.end();
     if (child.exitCode === null && child.signalCode === null) {
-      const timer = setTimeout(() => child.kill('SIGKILL'), 5_000);
+      const timer = setTimeout(() => child.kill('SIGKILL'), HANG_MS);
       await exited;
       clearTimeout(timer);
     }
@@ -94,7 +95,7 @@ function rawServer(t: {after: (fn: () => unknown) => void}, scopePath: string, d
   return {request, initialize, finish, lines, sentIds};
 }
 
-test('initialize advertises tools only, under the savia-cortex name; ping and tools/list stay minimal', {timeout: 15_000}, async t => {
+test('initialize advertises tools only, under the savia-cortex name; ping and tools/list stay minimal', {timeout: HANG_MS}, async t => {
   const {scopePath, database} = fixture(t);
   const server = rawServer(t, scopePath, database);
 
@@ -114,10 +115,10 @@ test('initialize advertises tools only, under the savia-cortex name; ping and to
   const list = await server.request('tools/list', {});
   assert.equal(list.error, undefined, JSON.stringify(list.error));
   const tools = (list.result as {tools: Array<{name: string}>}).tools;
-  assert.deepEqual(tools.map(tool => tool.name).sort(), ['cortex_find', 'cortex_get', 'cortex_search', 'cortex_status']);
+  assert.deepEqual(tools.map(tool => tool.name).sort(), ['cortex_find', 'cortex_get', 'cortex_history', 'cortex_search', 'cortex_status']);
 });
 
-test('resource, prompt, completion and logging methods are MethodNotFound without leaking data or paths', {timeout: 15_000}, async t => {
+test('resource, prompt, completion and logging methods are MethodNotFound without leaking data or paths', {timeout: HANG_MS}, async t => {
   const {dir, scopePath, database, own, other} = fixture(t);
   const server = rawServer(t, scopePath, database);
   await server.initialize(LATEST_PROTOCOL_VERSION);
@@ -158,7 +159,7 @@ test('resource, prompt, completion and logging methods are MethodNotFound withou
   assert.deepEqual((await server.request('ping')).result, {});
 });
 
-test('a scoped search session carries no server-initiated requests on stdout', {timeout: 15_000}, async t => {
+test('a scoped search session carries no server-initiated requests on stdout', {timeout: HANG_MS}, async t => {
   const {scopePath, database, own, other} = fixture(t);
   const server = rawServer(t, scopePath, database);
   await server.initialize(LATEST_PROTOCOL_VERSION);
@@ -183,7 +184,7 @@ test('a scoped search session carries no server-initiated requests on stdout', {
   }
 });
 
-test('protocol version negotiation echoes a supported version and falls back to one the pinned SDK supports', {timeout: 15_000}, async t => {
+test('protocol version negotiation echoes a supported version and falls back to one the pinned SDK supports', {timeout: HANG_MS}, async t => {
   const {scopePath, database} = fixture(t);
 
   const current = rawServer(t, scopePath, database);

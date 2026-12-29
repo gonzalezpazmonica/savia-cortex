@@ -72,7 +72,7 @@ export const DERIVED_FROM_WITHDRAWN = `
     SELECT c.record_id FROM claim_refs c JOIN hidden h ON c.derived_from=h.id WHERE c.namespace=?
   ) SELECT id FROM hidden`;
 
-// A stored withdrawal. The partial index `records_withdrawn` (src/store.ts) has this very condition:
+// A stored withdrawal. The partial index `records_withdrawn` (src/schema.ts) has this very condition:
 // a query uses it only when the condition is written the same way.
 export const WITHDRAWN_ROW = 'withdrawn_at IS NOT NULL OR version<>1';
 

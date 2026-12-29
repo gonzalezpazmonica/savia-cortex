@@ -117,7 +117,8 @@ test('B17: a COMMIT that fails without a crash applies nothing and resubmitting 
   t.after(() => reader.close());
   reader.exec('BEGIN');
   reader.prepare('SELECT count(*) FROM records').get();
-  ws.fails(ws.cli('batch', ws.input), {error: 'UNAVAILABLE'});
+  ws.fails(ws.cli('batch', ws.input), {error: 'UNAVAILABLE', detail: 'DATABASE_BUSY: another process is using the ' +
+    'database file. Nothing is wrong with it. Wait a moment and run the command again'});
   reader.exec('COMMIT');
   assert.deepEqual(ws.state(), before);
   for (const id of ws.old) assert.ok(listed(ws, id));

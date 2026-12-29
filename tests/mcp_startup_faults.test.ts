@@ -1,3 +1,4 @@
+import { HANG_MS } from './support/hang.ts';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -12,8 +13,7 @@ import { Store } from '../src/store.ts';
 // must exit on its own, keep stdout free of MCP frames and report only a typed code.
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const MARKER = 'SYNTHETIC-STARTUP-MARKER-41d9';
-const USAGE = 'Usage: node --experimental-strip-types src/mcp.ts <scope.json> <database> [--proposals <proposal-store>]\n';
-const DEADLINE_MS = 10_000;
+const USAGE = 'Usage: node --experimental-strip-types src/mcp.ts <scope.json> <database> [--proposals <proposal-store> [--form]]\n';
 
 type Run = {status: number | null, signal: NodeJS.Signals | null, stdout: string, stderr: string};
 
@@ -38,8 +38,8 @@ function mcp(args: string[], options: {initialize?: boolean} = {}): Promise<Run>
     child.stderr.setEncoding('utf8').on('data', chunk => { stderr += chunk; });
     const timer = setTimeout(() => {
       child.kill('SIGKILL');
-      reject(new Error(`mcp.ts still alive after ${DEADLINE_MS} ms: ${JSON.stringify({stdout, stderr})}`));
-    }, DEADLINE_MS);
+      reject(new Error(`mcp.ts still alive after ${HANG_MS} ms: ${JSON.stringify({stdout, stderr})}`));
+    }, HANG_MS);
     child.on('error', error => { clearTimeout(timer); reject(error); });
     child.on('close', (status, signal) => {
       clearTimeout(timer);
@@ -61,17 +61,21 @@ function validDatabase(dir: string) {
   return database;
 }
 
-function assertTypedFailure(run: Run, code: string, label: string) {
+function assertTypedFailure(run: Run, code: string, label: string, detail?: RegExp) {
   assert.equal(run.signal, null, label);
   assert.notEqual(run.status, 0, label);
   assert.notEqual(run.status, null, label);
   assert.equal(run.stdout, '', label);
-  assert.equal(run.stderr, JSON.stringify({error: code}) + '\n', label);
+  if (detail) {
+    const {error, detail: said, ...rest} = JSON.parse(run.stderr);
+    assert.deepEqual([error, rest, run.stderr.split('\n').length], [code, {}, 2], label);
+    assert.match(said, detail, label);
+  } else assert.equal(run.stderr, JSON.stringify({error: code}) + '\n', label);
   assert.ok(!run.stderr.includes(MARKER), label);
   assert.ok(!/\bat \S|Error:/.test(run.stderr), label);
 }
 
-test('wrong argv shapes exit 2 with usage on stderr and never open the database', {timeout: 20_000}, async t => {
+test('wrong argv shapes exit 2 with usage on stderr and never open the database', {timeout: HANG_MS}, async t => {
   const dir = workspace(t);
   const scope = join(dir, 'scope.json');
   writeFileSync(scope, JSON.stringify({principal: 'fixture', namespace: 'one'}));
@@ -93,7 +97,7 @@ test('wrong argv shapes exit 2 with usage on stderr and never open the database'
   assert.deepEqual(readdirSync(dir), ['scope.json']);
 });
 
-test('broken scope files fail with one typed line and no scope content', {timeout: 20_000}, async t => {
+test('broken scope files fail with one typed line and no scope content', {timeout: HANG_MS}, async t => {
   const dir = workspace(t);
   const database = validDatabase(dir);
   const scope = (name: string, content: string) => {
@@ -136,7 +140,7 @@ test('broken scope files fail with one typed line and no scope content', {timeou
   }
 });
 
-test('unusable database files fail UNAVAILABLE without changing bytes or adding side files', {timeout: 20_000}, async t => {
+test('unusable database files fail UNAVAILABLE without changing bytes or adding side files', {timeout: HANG_MS}, async t => {
   const dir = workspace(t);
   const scope = join(dir, 'scope.json');
   writeFileSync(scope, JSON.stringify({principal: 'fixture', namespace: 'one'}));
@@ -153,7 +157,7 @@ test('unusable database files fail UNAVAILABLE without changing bytes or adding 
   for (const database of [notSqlite, empty, noRecords]) {
     const before = readFileSync(database);
     const entries = readdirSync(dir).sort();
-    assertTypedFailure(await mcp([scope, database]), 'UNAVAILABLE', database);
+    assertTypedFailure(await mcp([scope, database]), 'UNAVAILABLE', database, database === notSqlite ? /^DATABASE_DAMAGED: / : undefined);
     assert.deepEqual(readFileSync(database), before, database);
     assert.deepEqual(readdirSync(dir).sort(), entries, database);
   }

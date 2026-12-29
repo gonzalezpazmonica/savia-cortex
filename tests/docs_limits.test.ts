@@ -62,28 +62,34 @@ const code = (file: string, name: string, pattern: RegExp): Target =>
   ({name: `${name} in ${file}`, value: () => codeValue(file, pattern, name)});
 
 const SEARCH_MAX = [
-  code('src/store.ts', 'integer(data.limit, 1, max) in search', /integer\(data\.limit,\s*\d+,\s*([^)]+)\)/),
+  code('src/reads.ts', 'integer(data.limit, 1, max) in search', /integer\(data\.limit,\s*\d+,\s*([^)]+)\)/),
   code('src/mcp_schema.ts', 'cortex_search inputSchema limit.maximum', /limit:\s*\{[^}]*maximum:\s*([\d* ]+?)\s*[,}]/),
 ];
 const SEARCH_MIN = [
-  code('src/store.ts', 'integer(data.limit, min, 50) in search', /integer\(data\.limit,\s*(\d+),/),
+  code('src/reads.ts', 'integer(data.limit, min, 50) in search', /integer\(data\.limit,\s*(\d+),/),
   code('src/mcp_schema.ts', 'cortex_search inputSchema limit.minimum', /limit:\s*\{[^}]*minimum:\s*([\d* ]+?)\s*[,}]/),
 ];
 const QUERY_BYTES = [
-  code('src/store.ts', 'bounded(data.query, n) in search', /bounded\(data\.query,\s*([^)]+)\)/),
+  code('src/reads.ts', 'bounded(data.query, n) in search', /bounded\(data\.query,\s*([^)]+)\)/),
   code('src/mcp_schema.ts', 'cortex_search inputSchema query.maxLength', /query:\s*\{[^}]*maxLength:\s*([\d* ]+?)\s*[,}]/),
   code('src/mcp_schema.ts', 'cortex_search inputSchema query.description', /up to (\d+) UTF-8 bytes/),
 ];
 const TEXT_BYTES = [
   code('src/store.ts', 'bounded(data.text, n) in observe', /bounded\(data\.text,\s*([^)]+)\)/),
-  code('src/store.ts', 'bounded(row.text, n) in record reads', /bounded\(row\.text,\s*([^)]+)\)/),
+  code('src/bundle.ts', 'bounded(row.text, n) in record reads', /bounded\(row\.text,\s*([^)]+)\)/),
 ];
-const BUNDLE_RECORDS = [code('src/store.ts', 'MAX_BUNDLE_RECORDS', /const MAX_BUNDLE_RECORDS = (\d+);/)];
+const BUNDLE_RECORDS = [code('src/bundle.ts', 'MAX_BUNDLE_RECORDS', /const MAX_BUNDLE_RECORDS = (\d+);/)];
 const BUNDLE_BYTES = [
   {name: 'MAX_BUNDLE_BYTES exported by src/store.ts', value: () => MAX_BUNDLE_BYTES},
-  code('src/store.ts', 'MAX_BUNDLE_BYTES', /export const MAX_BUNDLE_BYTES = ([^;]+);/),
+  code('src/bundle.ts', 'MAX_BUNDLE_BYTES', /export const MAX_BUNDLE_BYTES = ([^;]+);/),
   code('src/cli.ts', 'stdin cap in readInput (size > ...)', /if \(size > ([^)]+)\) throw new CortexError\('LIMIT_EXCEEDED'\)/),
 ];
+
+const LABEL_BYTES = [
+  code('src/mcp_schema.ts', 'MAX_LABEL_BYTES', /export const MAX_LABEL_BYTES = ([^;]+);/),
+  code('src/schema.ts', 'MAX_LABEL_BYTES', /const MAX_LABEL_BYTES = ([^;]+);/),
+];
+const HISTORY_BYTES = [code('src/mcp_schema.ts', 'MAX_HISTORY_BYTES', /export const MAX_HISTORY_BYTES = ([^;]+);/)];
 
 type Check = {
   doc: string;
@@ -112,6 +118,10 @@ const CHECKS: Check[] = [
     pattern: /Bound input text to ([\d.,]+ ?(?:[KMG]iB|bytes))/, targets: TEXT_BYTES},
   {doc: 'docs/specs/SC-006-deterministic-first-slice.md', claim: 'query size',
     pattern: /queries to ([\d.,]+ ?(?:[KMG]iB|bytes)) in UTF-8/, targets: QUERY_BYTES},
+  {doc: 'docs/contracts/mcp-v0.md', claim: 'kind and project size',
+    pattern: /`kind` and `project`, both optional \(1 to ([\d,]+ UTF-8 bytes)\)/, targets: LABEL_BYTES},
+  {doc: 'docs/contracts/mcp-v0.md', claim: 'text of one cortex_history reply',
+    pattern: /at most \d+ versions and ([\d,]+ KiB) of text/, targets: HISTORY_BYTES},
 ];
 
 for (const check of CHECKS) {

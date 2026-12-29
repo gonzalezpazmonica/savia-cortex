@@ -1,3 +1,4 @@
+import { HANG_MS } from './support/hang.ts';
 import assert from 'node:assert/strict';
 import { type ChildProcess, spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -96,7 +97,7 @@ function busyLimits(t: TestContext) {
   };
 }
 
-test('observe waits for a writer that holds the lock longer than the old 3 s limit', {timeout: 30_000}, async t => {
+test('observe waits for a writer that holds the lock longer than the old 3 s limit', {timeout: HANG_MS}, async t => {
   const h = setup(t);
   const writer = await h.hold('BEGIN IMMEDIATE');
   const started = Date.now();
@@ -126,7 +127,7 @@ test('observe waits for a writer that holds the lock longer than the old 3 s lim
   assert.ok(Date.now() - started >= 3500, 'it must have waited for the writer, not skipped it');
 });
 
-test('the wait is bounded: a lock held past the limit fails explicitly, with its cause', {timeout: 30_000}, async t => {
+test('the wait is bounded: a lock held past the limit fails explicitly, with its cause', {timeout: HANG_MS}, async t => {
   const h = setup(t);
   const writer = await h.hold('BEGIN IMMEDIATE');
   const limits = busyLimits(t);
@@ -143,8 +144,11 @@ test('the wait is bounded: a lock held past the limit fails explicitly, with its
     }
   });
   const waited = Date.now() - started;
-  // The CLI maps this raw SQLite error to UNAVAILABLE and, with CORTEX_DIAGNOSE=1, names it.
-  assert.equal((error as {errcode?: number}).errcode, 5, 'SQLITE_BUSY is the named cause');
+  // The code and the detail are for the operator; with CORTEX_DIAGNOSE=1 the CLI names the raw cause.
+  assert.ok(error instanceof CortexError);
+  assert.equal(error.code, 'UNAVAILABLE');
+  assert.match(error.detail ?? '', /^DATABASE_BUSY: /);
+  assert.equal((error.cause as {errcode?: number} | undefined)?.errcode, 5, 'SQLITE_BUSY is the named cause');
   assert.ok(waited >= 250, `waited ${waited} ms: it did not wait for the limit`);
   // Bounded by the limit, not by the writer, without timing it: the writer has not let go, SQLite
   // was given this limit and no other, and the write lock was asked for once, with no retry around it.
@@ -156,14 +160,14 @@ test('the wait is bounded: a lock held past the limit fails explicitly, with its
   await writer.release();
 });
 
-test('a lock that outlasts the wait on the very first read keeps its cause (not read as a missing FTS5)', {timeout: 30_000}, async t => {
+test('a lock that outlasts the wait on the very first read keeps its cause (not read as a missing FTS5)', {timeout: HANG_MS}, async t => {
   const h = setup(t);
   const writer = await h.hold('BEGIN EXCLUSIVE');
   const limits = busyLimits(t);
   const error = caught(() => new Store(h.database, false, undefined, 200));
   assert.ok(error instanceof CortexError);
   assert.equal(error.code, 'UNAVAILABLE');
-  assert.equal(error.detail, undefined);
+  assert.match(error.detail ?? '', /^DATABASE_BUSY: /);
   assert.equal((error.cause as {errcode?: number} | undefined)?.errcode, 5);
   assert.deepEqual(limits.pragmas(), ['PRAGMA busy_timeout = 200']);
   assert.deepEqual(limits.inForce, [200]);
@@ -173,7 +177,7 @@ test('a lock that outlasts the wait on the very first read keeps its cause (not 
 
 // SC-010 B12: a batch that retires many records holds the exclusive lock for the whole of its
 // COMMIT, longer since freed pages are zeroed (SC-009). A reader waits as long as a tool call may take.
-test('a read-only store waits for a commit that holds the lock longer than the old 3 s limit', {timeout: 30_000}, async t => {
+test('a read-only store waits for a commit that holds the lock longer than the old 3 s limit', {timeout: HANG_MS}, async t => {
   const h = setup(t);
   const writer = await h.hold('BEGIN EXCLUSIVE');
   const mark = join(h.dir, 'read-attempt');

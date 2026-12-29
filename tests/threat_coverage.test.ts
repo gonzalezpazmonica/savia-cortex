@@ -1,3 +1,4 @@
+import { HANG_MS } from './support/hang.ts';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -24,7 +25,7 @@ function workspace(t: {after: (fn: () => void) => void}) {
   return {dir, scope, database: join(dir, 'store.sqlite')};
 }
 
-function cli(scope: string, database: string, command: string, input: unknown, timeout = 30_000) {
+function cli(scope: string, database: string, command: string, input: unknown, timeout = HANG_MS) {
   const started = Date.now();
   const run = spawnSync(process.execPath, [
     '--disable-warning=ExperimentalWarning', '--experimental-strip-types', 'src/cli.ts',
@@ -73,9 +74,12 @@ test('export fails closed on a withdrawn row whose text survived in storage', t 
   const {record_id} = store.execute(alice, 'observe', observation('stale-1')) as {record_id: string};
   store.execute(alice, 'revoke', {record_id, expected_version: 1, reason: REASON,
     idempotency_key: 'stale-revoke'});
-  // Test-only direct write: a state the public API cannot produce.
-  (store as unknown as {db: DatabaseSync}).db
-    .prepare('UPDATE records SET text=? WHERE id=?').run(TEXT, record_id);
+  // Test-only direct write: a state the public API cannot produce, and that the database refuses (SC-006 A4).
+  const {db} = store as unknown as {db: DatabaseSync};
+  const survive = () => db.prepare('UPDATE records SET text=? WHERE id=?').run(TEXT, record_id);
+  assert.throws(survive, /impossible state/);
+  db.exec('DROP TRIGGER guard_records_update');
+  survive();
 
   let exported: unknown;
   assert.throws(() => { exported = store.execute(alice, 'export', {}); }, error =>
@@ -128,14 +132,14 @@ test('a CLI write blocked by a held lock fails in bounded time with a redacted t
   const holder = new DatabaseSync(database);
   t.after(() => { if (holder.isOpen) holder.close(); });
   holder.exec('BEGIN IMMEDIATE');
-  const blocked = cli(scope, database, 'observe', observation('locked-1'), 15_000);
+  const blocked = cli(scope, database, 'observe', observation('locked-1'));
   holder.exec('ROLLBACK');
   holder.close();
 
   assert.equal(blocked.signal, null, `CLI still waiting after ${blocked.elapsed} ms`);
   assert.equal(blocked.status, 1, blocked.stderr);
   assert.equal(blocked.stdout, '');
-  assert.match(blocked.stderr, /^\{"error":"[A-Z_]+"\}\n$/);
+  assert.match(blocked.stderr, /^\{"error":"UNAVAILABLE","detail":"DATABASE_BUSY: [^"\\]+"\}\n$/);
   for (const secret of [TEXT, dir]) assert.ok(!blocked.stderr.includes(secret), secret);
 
   const exported = cli(scope, database, 'export', {});

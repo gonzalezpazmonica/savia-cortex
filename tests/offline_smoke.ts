@@ -1,15 +1,19 @@
+// First: scripts/ starts this file with `node` alone, where nothing else keeps it off the real state directory.
+import './support/state_dir.ts';
 import assert from 'node:assert/strict';
 import { copyFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { Store } from '../src/store.ts';
+import { Store, type StoreOptions } from '../src/store.ts';
 
 const scope = {principal: 'offline-fixture', namespace: 'synthetic'};
 const query = {query: 'readiness', limit: 5};
 const work = mkdtempSync(join(tmpdir(), 'cortex-offline-'));
+// scripts/test_offline.sh runs this file on its own: the state stays in the directory it removes.
+process.env.CORTEX_STATE_DIR = join(work, 'state');
 
-function useStore<T>(path: string, run: (store: Store) => T): T {
-  const store = new Store(join(work, path));
+function useStore<T>(path: string, run: (store: Store) => T, options: StoreOptions = {}): T {
+  const store = new Store(join(work, path), false, undefined, undefined, options);
   try {
     return run(store);
   } finally {
@@ -50,7 +54,7 @@ try {
   useStore('target.sqlite', store => {
     assert.deepEqual(store.execute(scope, 'restore', bundle), {restored: 1});
     assert.deepEqual(store.execute(scope, 'search', query), {hits: [], truncated: false});
-  });
+  }, {exclusive: true}); // as `restore` opens it: a ledger without its database is refused otherwise (SC-006 A3)
   process.stdout.write('Offline store scenario passed\n');
 } finally {
   rmSync(work, {recursive: true, force: true});

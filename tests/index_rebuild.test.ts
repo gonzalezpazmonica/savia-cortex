@@ -1,6 +1,7 @@
 // SC-006 G1: indexes are derived data, rebuilt from the canonical records table.
 // AC4 (withdrawal survives restart and rebuild), AC5 (restore), and rollback of the index
 // together with records. Synthetic data only, in temporary directories.
+import { HANG_MS } from './support/hang.ts';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, writeFileSync } from 'node:fs';
@@ -10,7 +11,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { test, type TestContext } from 'node:test';
 import { indexTable } from '../src/fts.ts';
 import { CortexError, Store } from '../src/store.ts';
-import { carryLedger } from './support/restore_gate.ts';
+import { startTarget } from './support/restore_gate.ts';
 
 type Scope = { principal: string; namespace: string };
 type Result = { hits: { record_id: string }[]; truncated: boolean };
@@ -92,7 +93,7 @@ function cli(dir: string, scope: Scope, database: string, input: unknown) {
   writeFileSync(config, JSON.stringify(scope));
   const run = spawnSync(process.execPath, [
     '--disable-warning=ExperimentalWarning', '--experimental-strip-types', 'src/cli.ts', 'search', config, database,
-  ], {encoding: 'utf8', input: JSON.stringify(input), timeout: 15_000, killSignal: 'SIGKILL'});
+  ], {encoding: 'utf8', input: JSON.stringify(input), timeout: HANG_MS, killSignal: 'SIGKILL'});
   assert.ifError(run.error);
   assert.equal(run.status, 0, run.stderr);
   return JSON.parse(run.stdout) as Result;
@@ -212,7 +213,7 @@ test('restore leaves the index built; a damaged bundle leaves the target empty, 
   });
 
   // A failure in the middle of the restore transaction also leaves no index behind.
-  const failing = carryLedger(join(dir, 'failing.sqlite'), source);
+  const failing = startTarget(join(dir, 'failing.sqlite'), source);
   new Store(failing).close();
   direct(failing, db => db.exec(`CREATE TRIGGER fail_second BEFORE INSERT ON records
     WHEN (SELECT count(*) FROM records) >= 1 BEGIN SELECT RAISE(ABORT, 'injected'); END`));
@@ -222,7 +223,7 @@ test('restore leaves the index built; a damaged bundle leaves the target empty, 
     assert.equal(count(db, 'namespaces'), 0);
   });
 
-  const target = carryLedger(join(dir, 'target.sqlite'), source);
+  const target = startTarget(join(dir, 'target.sqlite'), source);
   assert.deepEqual(open(target, store => store.execute(ONE, 'restore', bundle)), {restored: 12});
   direct(target, db => {
     assert.equal(indexed(db, 'one'), 8);

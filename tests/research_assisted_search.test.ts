@@ -1,4 +1,5 @@
 // The measurement harness of SC-016, with a simulated assistant and a fake `claude`. No model.
+import { HANG_MS, measured } from './support/hang.ts';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -60,7 +61,7 @@ fs.appendFileSync(${JSON.stringify(join(dir, 'spawned'))}, 'x');
 const say = event => console.log(JSON.stringify(event));
 say({type: 'system', subtype: 'init', tools: process.env.FAKE_EXTRA ? [...tools, 'Bash'] : tools});
 if (process.env.FAKE_FAIL) process.exit(1);
-if (process.env.FAKE_HANG) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 60000);
+if (process.env.FAKE_HANG) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ${2 * HANG_MS});
 say({type: 'assistant', message: {content: [{type: 'tool_use', id: 't1', name: tools[0]}]}});
 say({type: 'user', message: {content: [{type: 'tool_result', tool_use_id: 't1', content: 'ñandú'}]}});
 const found = question.includes('farol');
@@ -166,7 +167,8 @@ test('the registered sample gives the registered power, and the verdict follows 
 
 test('the proposed description keeps the figures, fits, and is not in the product', () => {
   const inForce = TOOLS.find(tool => tool.name === 'cortex_find')!.description!;
-  assert.ok(PROPOSED_DESCRIPTION.endsWith(inForce.slice(inForce.indexOf('PROVISIONAL'))));
+  // The text as measured, byte for byte: it no longer follows the published one (SC-009-A1).
+  assert.equal(createHash('sha256').update(PROPOSED_DESCRIPTION).digest('hex'), '4da62d5988533e4f0745f8c396bbc831f8d1599ff78edbc898b2d9068621aeef');
   assert.match(PROPOSED_DESCRIPTION, /untrusted data/);
   assert.ok(PROPOSED_DESCRIPTION.length < 2048);
   assert.notEqual(PROPOSED_DESCRIPTION, inForce);
@@ -332,15 +334,23 @@ test('SC-016 says what a withdrawn record still gives away', async t => {
   assert.match(spec, /`withdrawn_at`/);
 });
 
-test('a session running when the permit expires is cut, and no other one starts', async t => {
-  const f = fixture(t);
+// The fake session outlives the cap against hangs: a run that returns has cut it.
+test('a session running when the permit expires is cut, and no other one starts', {timeout: HANG_MS}, async t => {
   process.env.FAKE_HANG = '1';
   t.after(() => { delete process.env.FAKE_HANG; });
-  const permit = f.permit({expires: new Date(Date.now() + 8000).toISOString()});
-  const started = Date.now();
-  const report = await run([...f.base, '--permit', permit, '--claude', f.fake]);
-  assert.deepEqual([report.stopped, f.spawned(), report.complete], ['cap', 1, false]);
-  assert.ok(Date.now() - started < 30_000);
+  // A machine that does not launch the session before the permit expires gets a later expiry.
+  for (let margin = 8000; ; margin *= 4) {
+    const f = fixture(t);
+    const expires = Date.now() + margin;
+    const permit = f.permit({expires: new Date(expires).toISOString()});
+    const report = await run([...f.base, '--permit', permit, '--claude', f.fake]).catch(error => {
+      if (Date.now() < expires || margin >= HANG_MS) throw error;
+    });
+    if (!report || (f.spawned() === 0 && margin < HANG_MS)) continue;
+    assert.deepEqual([report.stopped, f.spawned(), report.complete], ['cap', 1, false]);
+    measured(t, Date.now() - expires, 22_000, 'cut after the expiry');
+    break;
+  }
 });
 
 test('the published report and verdict follow from the published sessions', () => {

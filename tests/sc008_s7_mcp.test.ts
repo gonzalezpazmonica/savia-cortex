@@ -1,3 +1,4 @@
+import { HANG_MS } from './support/hang.ts';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
@@ -21,7 +22,7 @@ async function connect(t: TestContext, f: ReturnType<typeof proposalsFixture>, s
   return {client, tools, status, stderr: () => stderr};
 }
 
-test('the status tool follows a proposal to its end and never returns its text', {timeout: 90_000}, async t => {
+test('the status tool follows a proposal to its end and never returns its text', {timeout: HANG_MS}, async t => {
   const f = proposalsFixture(t);
   const s = await connect(t, f);
   const call = await s.client.callTool({name: 'cortex_propose_observe', arguments: observeInput()}) as Json;
@@ -34,7 +35,7 @@ test('the status tool follows a proposal to its end and never returns its text',
   assert.doesNotMatch(JSON.stringify(done), /invernadero/);
 });
 
-test('an unknown id and another identity\'s id answer the same bytes (criterion 14)', {timeout: 90_000}, async t => {
+test('an unknown id and another identity\'s id answer the same bytes (criterion 14)', {timeout: HANG_MS}, async t => {
   const f = proposalsFixture(t);
   const foreign = f.propose('observe', observeInput(), {}, {...scope, principal: 'bob'});
   const s = await connect(t, f);
@@ -46,11 +47,11 @@ test('an unknown id and another identity\'s id answer the same bytes (criterion 
   }
 });
 
-test('no MCP tool accepts, rejects, edits or lists, and calls that try change nothing', {timeout: 90_000}, async t => {
+test('no MCP tool accepts, rejects, edits or lists, and calls that try change nothing', {timeout: HANG_MS}, async t => {
   const f = proposalsFixture(t);
   const receipt = f.propose('observe', observeInput());
   const s = await connect(t, f);
-  assert.deepEqual(s.tools.map(tool => tool.name).sort(), ['cortex_find', 'cortex_get', 'cortex_proposal_status', 'cortex_propose_observe',
+  assert.deepEqual(s.tools.map(tool => tool.name).sort(), ['cortex_find', 'cortex_get', 'cortex_history', 'cortex_proposal_status', 'cortex_propose_correct', 'cortex_propose_observe',
     'cortex_propose_revoke', 'cortex_search', 'cortex_status']);
   const args = {proposal_id: receipt.proposal_id, hash: receipt.payload_hash};
   for (const name of ['accept', 'proposals_accept', 'cortex_accept_proposal', 'cortex_proposal_accept', 'cortex_proposal_reject',
@@ -70,7 +71,7 @@ test('the MCP modules do not reach the acceptance code', async () => {
   }
 });
 
-test('on a database without a restore mark the server offers no proposal tool and creates no store (G6)', {timeout: 90_000}, async t => {
+test('on a database without a restore mark the server offers no proposal tool and creates no store (G6)', {timeout: HANG_MS}, async t => {
   const f = proposalsFixture(t);
   const db = new DatabaseSync(f.database);
   db.exec('DROP TABLE cortex_meta');
@@ -78,13 +79,13 @@ test('on a database without a restore mark the server offers no proposal tool an
   const {rmSync} = await import('node:fs');
   rmSync(f.proposals);
   const s = await connect(t, f);
-  assert.deepEqual(s.tools.map(tool => tool.name).sort(), ['cortex_find', 'cortex_get', 'cortex_search', 'cortex_status']);
+  assert.deepEqual(s.tools.map(tool => tool.name).sort(), ['cortex_find', 'cortex_get', 'cortex_history', 'cortex_search', 'cortex_status']);
   assert.equal(existsSync(f.proposals), false);
   assert.match(s.stderr(), /PROPOSALS_UNAVAILABLE_NO_RESTORE_MARK/);
   // Any local command on the database gives it the mark; after a relaunch the tools are there.
   f.main(() => {});
   const again = await connect(t, f);
-  assert.equal(again.tools.length, 7);
+  assert.equal(again.tools.length, 9);
   const call = await again.client.callTool({name: 'cortex_propose_observe', arguments: observeInput()}) as Json;
   const {proposal_id, payload_hash} = call.structuredContent.data;
   assert.equal(f.cli('accept', [proposal_id, '--hash', payload_hash]).status, 0, 'the first mark is not read as a restore');

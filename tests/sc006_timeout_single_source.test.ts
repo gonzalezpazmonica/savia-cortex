@@ -14,5 +14,5 @@ test('the SC-006 CLI bound is declared once and imported by the scenario and its
   assert.doesNotMatch(acceptance, declaration, 'acceptance test must not redeclare the bound');
   assert.match(scenario, /import\s*\{[^}]*\bCLI_TIMEOUT_MS\b[^}]*\}\s*from\s*'\.\/sc006_limits\.ts'/);
   assert.match(acceptance, /import\s*\{[^}]*\bCLI_TIMEOUT_MS\b[^}]*\}\s*from\s*'\.\.\/scripts\/sc006_limits\.ts'/);
-  assert.match(read('scripts/sc006_limits.ts'), /export\s+const\s+CLI_TIMEOUT_MS\s*=\s*15_000/);
+  assert.match(read('scripts/sc006_limits.ts'), /export\s+const\s+CLI_TIMEOUT_MS\s*=\s*HANG_MS/);
 });

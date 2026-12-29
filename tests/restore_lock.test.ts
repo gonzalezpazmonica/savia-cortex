@@ -1,3 +1,4 @@
+import { HANG_MS } from './support/hang.ts';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {syncBuiltinESMExports} from 'node:module';
@@ -9,7 +10,7 @@ import test, { type TestContext } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import * as lockModule from '../src/restore_lock.ts';
 import { CortexError, Store } from '../src/store.ts';
-import { carryLedger } from './support/restore_gate.ts';
+import { startTarget } from './support/restore_gate.ts';
 
 // Restore takes an exclusive lock of the store for as long as it runs (decision of
 // 2026-12-08). Every other open waits for it up to a deadline and then fails with the typed
@@ -42,7 +43,7 @@ function setup(t: TestContext) {
     for (const child of children) child.kill('SIGKILL');
     rmSync(dir, {recursive: true, force: true});
   });
-  const database = carryLedger(join(dir, 'store'));
+  const database = startTarget(join(dir, 'store'));
   const scopeFile = join(dir, 'scope.json');
   writeFileSync(scopeFile, JSON.stringify(scope));
   const bundleFile = join(dir, 'bundle.json');
@@ -62,7 +63,7 @@ function setup(t: TestContext) {
           process.stdout.write('locked\\n');
           // The bound only ends an orphan left by a test run that died.
           for (let i = 0; !existsSync(releaseFile); i++) {
-            if (i === 6000) process.exit(3);
+            if (i * 10 > ${HANG_MS}) process.exit(3);
             Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
           }
           if (fail === '1') throw new Error('restore failed half way');
@@ -103,7 +104,7 @@ const markLockSeen = 'data:text/javascript,' + encodeURIComponent(`
 const observation = {source_ref: 'fixture:racer', observed_at: '2026-11-28T13:00:00Z',
   text: 'observation during a restore', idempotency_key: 'racer'};
 
-test('while a restore holds the lock, an open past its deadline fails with RESTORE_IN_PROGRESS', {timeout: 30_000}, async t => {
+test('while a restore holds the lock, an open past its deadline fails with RESTORE_IN_PROGRESS', {timeout: HANG_MS}, async t => {
   const h = setup(t);
   const restore = h.pausedRestore();
   await restore.locked;
@@ -124,7 +125,7 @@ test('while a restore holds the lock, an open past its deadline fails with RESTO
   assert.equal(await restore.closed, 0);
 });
 
-test('observe waits for a restore that ends inside the deadline and then succeeds', {timeout: 30_000}, async t => {
+test('observe waits for a restore that ends inside the deadline and then succeeds', {timeout: HANG_MS}, async t => {
   const h = setup(t);
   const restore = h.pausedRestore();
   await restore.locked;
@@ -132,7 +133,7 @@ test('observe waits for a restore that ends inside the deadline and then succeed
   const mark = join(h.dir, 'lock-seen');
   const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', '--experimental-strip-types',
     '--import', markLockSeen, cli, 'observe', h.scopeFile, h.database], {stdio: ['pipe', 'pipe', 'pipe'],
-    env: {...process.env, CORTEX_RESTORE_WAIT_MS: '15000', CORTEX_DIAGNOSE: '1', LOCK_SEEN_MARK: mark}});
+    env: {...process.env, CORTEX_RESTORE_WAIT_MS: String(HANG_MS), CORTEX_DIAGNOSE: '1', LOCK_SEEN_MARK: mark}});
   t.after(() => child.kill('SIGKILL'));
   const run = {status: null as number | null, stdout: '', stderr: ''};
   child.stdout.setEncoding('utf8').on('data', chunk => { run.stdout += chunk; });
@@ -161,7 +162,7 @@ test('observe waits for a restore that ends inside the deadline and then succeed
   }
 });
 
-test('observe gets the typed error when the restore outlasts its deadline', {timeout: 30_000}, async t => {
+test('observe gets the typed error when the restore outlasts its deadline', {timeout: HANG_MS}, async t => {
   const h = setup(t);
   const restore = h.pausedRestore();
   await restore.locked;
@@ -176,7 +177,7 @@ test('observe gets the typed error when the restore outlasts its deadline', {tim
   assert.equal(await restore.closed, 0);
 });
 
-test('a restore that fails half way releases the lock', {timeout: 30_000}, async t => {
+test('a restore that fails half way releases the lock', {timeout: HANG_MS}, async t => {
   const h = setup(t);
   const restore = h.pausedRestore(true);
   await restore.locked;
@@ -194,7 +195,7 @@ test('a restore that fails half way releases the lock', {timeout: 30_000}, async
   }
 });
 
-test('a restore refused with TARGET_NOT_EMPTY, and one with an invalid bundle, release the lock', {timeout: 30_000}, t => {
+test('a restore refused with TARGET_NOT_EMPTY, and one with an invalid bundle, release the lock', {timeout: HANG_MS}, t => {
   const h = setup(t);
   assert.equal(cliRun(h, 'observe', observation).status, 0);
   const refused = cliRun(h, 'restore', bundle());
@@ -211,17 +212,17 @@ test('a restore refused with TARGET_NOT_EMPTY, and one with an invalid bundle, r
   assert.equal(existsSync(lockOf(h.database)), false);
 });
 
-test('a lock left by a killed restore does not block the store', {timeout: 30_000}, t => {
+test('a lock left by a killed restore does not block the store', {timeout: HANG_MS}, t => {
   const h = setup(t);
   new Store(h.database).close();
   const dead = spawnSync(process.execPath, ['-e', 'process.stdout.write(String(process.pid))'], {encoding: 'utf8'});
   writeFileSync(lockOf(h.database), `${dead.stdout}\n`);
-  const run = cliRun(h, 'observe', observation, {CORTEX_RESTORE_WAIT_MS: '2000'});
+  const run = cliRun(h, 'observe', observation, {CORTEX_RESTORE_WAIT_MS: String(HANG_MS)});
   assert.equal(run.status, 0, run.stderr);
   assert.equal(existsSync(lockOf(h.database)), false);
 });
 
-test('CORTEX_RESTORE_WAIT_MS must be a positive integer', {timeout: 30_000}, t => {
+test('CORTEX_RESTORE_WAIT_MS must be a positive integer', {timeout: HANG_MS}, t => {
   const h = setup(t);
   for (const bad of ['0', '-5', 'abc', '1.5', '']) {
     const run = cliRun(h, 'observe', observation, {CORTEX_RESTORE_WAIT_MS: bad});
@@ -233,7 +234,7 @@ function deadPid(): string {
   return spawnSync(process.execPath, ['-e', 'process.stdout.write(String(process.pid))'], {encoding: 'utf8'}).stdout;
 }
 
-test('retiring an orphan lock never removes a live lock that replaced it in between (review r1 P2-2)', {timeout: 30_000}, t => {
+test('retiring an orphan lock never removes a live lock that replaced it in between (review r1 P2-2)', {timeout: HANG_MS}, t => {
   const h = setup(t);
   const lock = lockOf(h.database);
   writeFileSync(lock, `${deadPid()}\n`);
@@ -247,7 +248,7 @@ test('retiring an orphan lock never removes a live lock that replaced it in betw
   assert.deepEqual(readdirSync(h.dir).filter(name => name.includes('.stale-')), [], 'no grave is left behind');
 });
 
-test('an empty orphan replaced by a fresh empty lock is not retired: identity, not content (audit P2, PR #66)', {timeout: 30_000}, t => {
+test('an empty orphan replaced by a fresh empty lock is not retired: identity, not content (audit P2, PR #66)', {timeout: HANG_MS}, t => {
   const h = setup(t);
   const lock = lockOf(h.database);
   writeFileSync(lock, '');
@@ -266,7 +267,7 @@ test('an empty orphan replaced by a fresh empty lock is not retired: identity, n
   assert.deepEqual(readdirSync(h.dir).filter(name => name.includes('.stale-')), [], 'no grave is left behind');
 });
 
-test('retiring an old empty orphan never removes a fresh empty lock that replaced it (audit P2)', {timeout: 30_000}, t => {
+test('retiring an old empty orphan never removes a fresh empty lock that replaced it (audit P2)', {timeout: HANG_MS}, t => {
   const h = setup(t);
   const lock = lockOf(h.database);
   writeFileSync(lock, '');
@@ -282,7 +283,7 @@ test('retiring an old empty orphan never removes a fresh empty lock that replace
   assert.deepEqual(readdirSync(h.dir).filter(name => name.includes('.stale-')), [], 'no grave is left behind');
 });
 
-test('an empty lock older than the grace period is retired instead of blocking the store (review r1 P2-3)', {timeout: 30_000}, t => {
+test('an empty lock older than the grace period is retired instead of blocking the store (review r1 P2-3)', {timeout: HANG_MS}, t => {
   const h = setup(t);
   new Store(h.database).close();
   const lock = lockOf(h.database);
@@ -290,12 +291,12 @@ test('an empty lock older than the grace period is retired instead of blocking t
   writeFileSync(lock, '');
   const old = new Date(Date.now() - 3_600_000);
   utimesSync(lock, old, old);
-  const run = cliRun(h, 'observe', observation, {CORTEX_RESTORE_WAIT_MS: '2000'});
+  const run = cliRun(h, 'observe', observation, {CORTEX_RESTORE_WAIT_MS: String(HANG_MS)});
   assert.equal(run.status, 0, run.stderr);
   assert.equal(existsSync(lock), false);
 });
 
-test('a fresh empty lock is still an owner between create and write, and is waited for', {timeout: 30_000}, t => {
+test('a fresh empty lock is still an owner between create and write, and is waited for', {timeout: HANG_MS}, t => {
   const h = setup(t);
   new Store(h.database).close();
   writeFileSync(lockOf(h.database), '');
@@ -304,7 +305,7 @@ test('a fresh empty lock is still an owner between create and write, and is wait
   assert.equal(existsSync(lockOf(h.database)), true);
 });
 
-test('retiring an old empty lock never removes a fresh empty lock that replaced it (review r2 P2)', {timeout: 30_000}, t => {
+test('retiring an old empty lock never removes a fresh empty lock that replaced it (review r2 P2)', {timeout: HANG_MS}, t => {
   const h = setup(t);
   const lock = lockOf(h.database);
   writeFileSync(lock, '');
@@ -321,7 +322,7 @@ test('retiring an old empty lock never removes a fresh empty lock that replaced 
   assert.deepEqual(readdirSync(h.dir).filter(name => name.includes('.stale-')), [], 'no grave is left behind');
 });
 
-test('retiring an orphan lock reports the lock present when a live one appears right after (review r2 P2)', {timeout: 30_000}, t => {
+test('retiring an orphan lock reports the lock present when a live one appears right after (review r2 P2)', {timeout: HANG_MS}, t => {
   const h = setup(t);
   const lock = lockOf(h.database);
   writeFileSync(lock, `${deadPid()}\n`);
@@ -330,7 +331,7 @@ test('retiring an orphan lock reports the lock present when a live one appears r
   assert.equal(readFileSync(lock, 'utf8').trim(), String(process.pid));
 });
 
-test('a lock taken right after the orphan is renamed away is not reported as gone (Codex fusion2, PR #78)', {timeout: 30_000}, t => {
+test('a lock taken right after the orphan is renamed away is not reported as gone (Codex fusion2, PR #78)', {timeout: HANG_MS}, t => {
   const h = setup(t);
   const lock = lockOf(h.database);
   writeFileSync(lock, `${deadPid()}\n`);
@@ -352,7 +353,7 @@ test('a lock taken right after the orphan is renamed away is not reported as gon
   }
 });
 
-test('waitForRestore keeps waiting when a live lock appears right after the orphan is retired (Codex fusion2, PR #78)', {timeout: 30_000}, t => {
+test('waitForRestore keeps waiting when a live lock appears right after the orphan is retired (Codex fusion2, PR #78)', {timeout: HANG_MS}, t => {
   const h = setup(t);
   const lock = lockOf(h.database);
   writeFileSync(lock, `${deadPid()}\n`);
@@ -417,17 +418,17 @@ function retireWithInodeCollision(t: TestContext, collides: (released: boolean) 
 
 // A filesystem such as ext4 hands a freed inode number to the next file, but never while a
 // descriptor still refers to the old one. tmpfs does not reuse numbers, so this is modelled.
-test('a new lock that reuses the inode of the orphan is not retired (Codex fusion112, PR #78)', {timeout: 30_000}, t => {
+test('a new lock that reuses the inode of the orphan is not retired (Codex fusion112, PR #78)', {timeout: HANG_MS}, t => {
   retireWithInodeCollision(t, released => released);
 });
 
 // Fail closed even where identity cannot be trusted at all: the judged orphan has no link left.
-test('a new lock is not retired even if dev, ino and content all match the deleted orphan (PR #78)', {timeout: 30_000}, t => {
+test('a new lock is not retired even if dev, ino and content all match the deleted orphan (PR #78)', {timeout: HANG_MS}, t => {
   retireWithInodeCollision(t, () => true);
 });
 
 // Outside the repository root a path resolved against the CWD points nowhere (review r1 P2-4).
-test('the adversarial lock suite does not depend on the working directory', {timeout: 60_000}, t => {
+test('the adversarial lock suite does not depend on the working directory', {timeout: HANG_MS}, t => {
   const h = setup(t);
   const env = {...process.env};
   delete env.NODE_TEST_CONTEXT; // otherwise the nested runner reports to this one and exits 0

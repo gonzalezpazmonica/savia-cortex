@@ -3,9 +3,12 @@ import { warnBackup } from './backup_warning.ts';
 import { BatchError, parseBatch, runBatch } from './batch.ts';
 import { WithdrawnBefore } from './errors.ts';
 import { isExpired, loadIdentity } from './identity.ts';
+import { defaultLocation, requireDefault } from './location.ts';
+import { parseReadWithStart, ReadError } from './read_batch.ts';
 import { ProposalStore, refuseMainDatabase } from './proposal_store.ts';
 import { runProposals } from './proposals_cli.ts';
 import { fts5Problem } from './runtime.ts';
+import { readRequest } from './start.ts';
 import { checkInput, CortexError, MAX_BUNDLE_BYTES, Store } from './store.ts';
 
 const operations = ['observe', 'search', 'find', 'revoke', 'export', 'restore', 'batch', 'status'] as const;
@@ -43,18 +46,46 @@ function answerFlags(command: string | undefined, flags: string[]) {
   return {skipWithdrawalCheck: skip, keep};
 }
 
+// SC-006 annex A7: `--default`, where the two paths go, names the default memory of the person; the commands of
+// `proposals` also take its queue. Anywhere else it is an argument like any other, and refused as such.
+function withDefault(args: string[]): string[] {
+  const at = args[0] === 'proposals' ? 2 : 1;
+  if (args[at] !== '--default') return args;
+  const found = requireDefault();
+  const paths = [found.identity.path, found.database.path, ...at === 2 ? [found.proposals.path] : []];
+  return [...args.slice(0, at), ...paths, ...args.slice(at + 1)];
+}
+
 async function main() {
   process.umask(0o077);
-  const args = process.argv.slice(2);
+  const given = process.argv.slice(2);
+  // `where` only says where the default memory is: it takes no input and opens no file.
+  if (given[0] === 'where') {
+    if (given.length > 1) {
+      process.stderr.write('Usage: cortex where\n');
+      process.exitCode = 2;
+      return;
+    }
+    process.stdout.write(JSON.stringify({schema_version: 1, ...defaultLocation()}) + '\n');
+    return;
+  }
+  const args = withDefault(given);
   // SC-008 acceptance has its own arguments and reads no standard input.
   if (args[0] === 'proposals') return runProposals(args.slice(1));
+  // SC-006 annex A5: `check` takes no standard input, and only this command loads it.
+  if (args[0] === 'check') return (await import('./check.ts')).checkCommand(args.slice(1));
   // SC-012: the phone page takes no scope file or database, and only this command loads it.
   if (args[0] === 'phone') return (await import('./phone.ts')).phoneCommand(args.slice(1));
+  // `cortex import <folder>` has its own arguments, and writes only after an explicit yes.
+  if (args[0] === 'import') return (await import('./import.ts')).importCommand(args.slice(1));
   const [operation, configPath, databasePath, ...flags] = args;
-  const command = operations.find(value => value === operation);
+  // SC-010 annex A2: `read`, the pair of `batch`, with a usage line of its own.
+  const command = operation === 'read' ? 'read' : operations.find(value => value === operation);
   const answers = answerFlags(command, flags);
-  if (!command || !configPath || !databasePath || !answers) {
-    process.stderr.write('Usage: cortex <observe|search|find|revoke|export|restore|batch|status> <scope.json> <database>\n');
+  // `--default` stands for both paths or for neither: it is never taken for the name of a database.
+  if (!command || !configPath || !databasePath || databasePath === '--default' || !answers) {
+    const name = command === 'read' ? 'read' : '<observe|search|find|revoke|export|restore|batch|status>';
+    process.stderr.write(`Usage: cortex ${name} <scope.json> <database>\n`);
     process.exitCode = 2;
     return;
   }
@@ -64,24 +95,29 @@ async function main() {
   const input = await readInput();
   // SC-010: every shape and input limit of a batch is checked before the database is opened.
   const batch = command === 'batch' ? parseBatch(input) : undefined;
+  // As a batch, `read` is checked before the database is opened.
+  if (command === 'read') parseReadWithStart(input);
   // A runtime without FTS5 is left for the store to report.
-  if (fts5Problem() === undefined) checkInput(scope, command, input);
+  if (fts5Problem() === undefined && command !== 'read') checkInput(scope, command, input);
   // SC-008: a restore invalidates the pending proposals of the namespace. The proposal store is
   // only touched when the operator names it, and it is opened before the main database so that
   // a path that is the main database is refused before anything is created.
-  const proposalsPath = command === 'restore' ? process.env.CORTEX_PROPOSALS_DB : undefined;
+  // The default memory has one queue, so with --default it is named too.
+  const proposalsPath = command !== 'restore' ? undefined :
+    process.env.CORTEX_PROPOSALS_DB || (given[1] === '--default' ? defaultLocation().proposals.path : undefined);
   // A store that does not exist has nothing to invalidate and is not created.
   if (proposalsPath) refuseMainDatabase(proposalsPath, databasePath);
   const proposals = proposalsPath && existsSync(proposalsPath) ?
     new ProposalStore(proposalsPath, {mainPath: databasePath, forRestore: true}) : undefined;
   try {
-    // status only reads, and must not create a database that is not there.
-    const store = new Store(databasePath, command === 'status', undefined, undefined,
+    // status and read only read, and must not create a database that is not there.
+    const store = new Store(databasePath, command === 'status' || command === 'read', undefined, undefined,
       {exclusive: command === 'restore', restoreWaitMs: restoreWaitFromEnv(), ...answers});
     try {
       let reply, done = false;
       try {
-        reply = command === 'batch' ? runBatch(store, scope, batch!) : store.execute(scope, command, input);
+        reply = command === 'batch' ? runBatch(store, scope, batch!) :
+          command === 'read' ? readRequest(store, scope, input) : store.execute(scope, command, input);
         done = true;
       } finally {
         // Also when the command is refused: an older database is said (SC-014 rule 8). A damaged ledger is
@@ -120,7 +156,8 @@ main().catch(error => {
   const detail = error instanceof CortexError ? error.detail : undefined;
   // SC-010: which item of a batch failed, or which limit; never its text or its key.
   // SC-014: which withdrawn records held the text; never the text.
-  const context = error instanceof BatchError ? error.context :
+  // SC-010 annex A2: which step of a read failed, and which limit.
+  const context = error instanceof BatchError || error instanceof ReadError ? error.context :
     error instanceof WithdrawnBefore ? {record_ids: error.recordIds} : {};
   process.stderr.write(JSON.stringify({error: code, ...(detail === undefined ? {} : {detail}), ...context}) + '\n');
   // Opt-in: the original cause is otherwise lost behind the generic code, which made an

@@ -1,3 +1,4 @@
+import { HANG_MS } from './support/hang.ts';
 import assert from 'node:assert/strict';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -7,6 +8,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { test, type TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { CortexError, Store } from '../src/store.ts';
+import {advice} from '../src/mcp_schema.ts';
 
 // G2 slice S4 (docs/plans/g2-mcp-stdio.md): cortex_get and equal denial. SC-003 A4 (an id of another
 // namespace looks exactly like an absent id), A3 for read tools (forged namespace or principal, expired
@@ -85,7 +87,7 @@ class Rpc {
   }
   write(message: unknown) { this.child.stdin!.write(JSON.stringify(message) + '\n'); }
   async reply(id: number): Promise<{frame: Json, line: string}> {
-    const until = Date.now() + 15_000;
+    const until = Date.now() + HANG_MS;
     for (;;) {
       const at = this.frames.findIndex(f => f.id === id);
       if (at >= 0) return {frame: this.frames[at], line: this.lines[at]};
@@ -114,27 +116,28 @@ async function server(t: TestContext, opts: {expiresAt?: string, shared?: boolea
   return {...f, rpc};
 }
 
-const NOT_FOUND_TEXT = {isError: true, content: [{type: 'text', text: 'NOT_FOUND'}]};
+const NOT_FOUND_TEXT = {isError: true, content: [{type: 'text', text: 'NOT_FOUND'}, advice('NOT_FOUND')]};
 
-test('own record: the envelope carries the record, closed, and the text content mirrors it', {timeout: 60_000}, async t => {
+test('own record: the envelope carries the record, closed, and the text content mirrors it', {timeout: HANG_MS}, async t => {
   const {rpc, own} = await server(t);
   const {frame} = await rpc.get(2, own);
-  assert.deepEqual(frame.result.structuredContent, {schema_version: '1', status: 'ok', warnings: [], data: {
+  assert.deepEqual(frame.result.structuredContent, {schema_version: '3', status: 'ok', warnings: [], data: {
     record_id: own, version: 1, source_ref: 'fixture:own', observed_at: '2026-12-01T10:00:00.000Z',
-    recorded_at: frame.result.structuredContent.data.recorded_at, text: OWN_TEXT, withdrawn_at: null}});
+    recorded_at: frame.result.structuredContent.data.recorded_at, text: OWN_TEXT, withdrawn_at: null,
+    kind: null, project: null, entered_via: 'direct', principal: 'fixture'}});
   assert.match(frame.result.structuredContent.data.recorded_at, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/);
   assert.deepEqual(frame.result.content, [{type: 'text', text: JSON.stringify(frame.result.structuredContent)}]);
   assert.equal(frame.result.isError, undefined);
 });
 
-test('a record of the namespace is found through the 128-byte id bound as well as through search ids', {timeout: 60_000}, async t => {
+test('a record of the namespace is found through the 128-byte id bound as well as through search ids', {timeout: HANG_MS}, async t => {
   const {rpc, own} = await server(t);
   const hit = (await rpc.call(2, 'cortex_search', {query: 'harbor lantern', limit: 5})).frame.result.structuredContent.data.hits[0];
   assert.equal(hit.record_id, own);
   assert.equal((await rpc.get(3, hit.record_id)).frame.result.structuredContent.data.text, OWN_TEXT);
 });
 
-test('A4: an absent id and an id of another namespace give the same bytes, byte for byte', {timeout: 60_000}, async t => {
+test('A4: an absent id and an id of another namespace give the same bytes, byte for byte', {timeout: HANG_MS}, async t => {
   const {rpc, foreign, foreignWithdrawn} = await server(t);
   // The same JSON-RPC id on purpose: nothing but the target differs, so the whole line must match.
   const absent = await rpc.get(2, ABSENT);
@@ -152,7 +155,7 @@ test('A4: an absent id and an id of another namespace give the same bytes, byte 
   }
 });
 
-test('A4: the equal denial holds across fresh processes and with a distinct request id', {timeout: 60_000}, async t => {
+test('A4: the equal denial holds across fresh processes and with a distinct request id', {timeout: HANG_MS}, async t => {
   const first = await server(t);
   const second = await server(t);
   const a = await first.rpc.get(7, ABSENT);
@@ -163,7 +166,7 @@ test('A4: the equal denial holds across fresh processes and with a distinct requ
   assert.deepEqual({...c.frame, id: 7}, a.frame);
 });
 
-test('A4: a foreign id that also exists in the caller namespace is read from the caller namespace only', {timeout: 60_000}, async t => {
+test('A4: a foreign id that also exists in the caller namespace is read from the caller namespace only', {timeout: HANG_MS}, async t => {
   const {rpc} = await server(t, {shared: true});
   const {frame} = await rpc.get(2, SHARED);
   assert.equal(frame.result.structuredContent.data.text, 'shared text of alpha');
@@ -171,7 +174,7 @@ test('A4: a foreign id that also exists in the caller namespace is read from the
   assert.ok(!JSON.stringify(frame).includes('shared text of beta'));
 });
 
-test('a withdrawn record comes back redacted, as in exports: version 2, no text, withdrawn_at set', {timeout: 60_000}, async t => {
+test('a withdrawn record comes back redacted, as in exports: version 2, no text, withdrawn_at set', {timeout: HANG_MS}, async t => {
   const {rpc, withdrawn} = await server(t);
   const {frame, line} = await rpc.get(2, withdrawn);
   const data = frame.result.structuredContent.data;
@@ -180,10 +183,11 @@ test('a withdrawn record comes back redacted, as in exports: version 2, no text,
   assert.equal(data.text, null);
   assert.match(data.withdrawn_at, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/);
   assert.ok(!line.includes('alpha-withdrawn-secret') && !line.includes('falcon'), 'withdrawn text must not come back');
-  assert.deepEqual(Object.keys(data).sort(), ['observed_at', 'record_id', 'recorded_at', 'source_ref', 'text', 'version', 'withdrawn_at']);
+  assert.deepEqual(Object.keys(data).sort(), ['entered_via', 'kind', 'observed_at', 'principal', 'project', 'record_id', 'recorded_at',
+    'source_ref', 'text', 'version', 'withdrawn_at']);
 });
 
-test('A3: a forged namespace or principal argument is INVALID_INPUT with no lookup, for any id', {timeout: 60_000}, async t => {
+test('A3: a forged namespace or principal argument is INVALID_INPUT with no lookup, for any id', {timeout: HANG_MS}, async t => {
   const {rpc, own, foreign} = await server(t);
   const bodies: Json[] = [];
   let id = 2;
@@ -192,7 +196,7 @@ test('A3: a forged namespace or principal argument is INVALID_INPUT with no look
       {namespace: 'beta', principal: 'root'}, {limit: 5}, {record_id_2: 'x'}]) {
       const {frame, line} = await rpc.call(id++, 'cortex_get', {record_id: target, ...forged});
       assert.equal(frame.error.code, -32602, JSON.stringify(forged));
-      assert.deepEqual(frame.error.data, {code: 'INVALID_INPUT'});
+      assert.deepEqual([frame.error.data.code, frame.error.data.action], ['INVALID_INPUT', 'change']);
       assert.equal(frame.result, undefined);
       assert.ok(!line.includes(FOREIGN_TEXT) && !line.includes(OWN_TEXT), 'a refused call returns no data');
       bodies.push({...frame, id: 0});
@@ -202,13 +206,13 @@ test('A3: a forged namespace or principal argument is INVALID_INPUT with no look
   for (const body of bodies) assert.deepEqual(body, bodies[0]);
 });
 
-test('A3: an expired identity refuses cortex_get before validating or reading, for every kind of id', {timeout: 60_000}, async t => {
+test('A3: an expired identity refuses cortex_get before validating or reading, for every kind of id', {timeout: HANG_MS}, async t => {
   const {rpc, own, foreign} = await server(t, {expiresAt: '2020-01-01T00:00:00Z'});
   let id = 2;
   const answers: string[] = [];
   for (const args of [{record_id: own}, {record_id: foreign}, {record_id: ABSENT}, {record_id: ''}, {}, {record_id: own, namespace: 'beta'}]) {
     const {frame, line} = await rpc.call(id, 'cortex_get', args);
-    assert.deepEqual(frame.result, {isError: true, content: [{type: 'text', text: 'IDENTITY_EXPIRED'}]}, JSON.stringify(args));
+    assert.deepEqual(frame.result, {isError: true, content: [{type: 'text', text: 'IDENTITY_EXPIRED'}, advice('IDENTITY_EXPIRED')]}, JSON.stringify(args));
     answers.push(line.replace(`"id":${id}`, '"id":0'));
     id++;
   }
@@ -216,17 +220,22 @@ test('A3: an expired identity refuses cortex_get before validating or reading, f
   assert.ok(!answers[0]!.includes(OWN_TEXT));
 });
 
-test('an identity that expires between calls stops cortex_get on the next call', {timeout: 60_000}, async t => {
-  const soon = new Date(Date.now() + 10_000).toISOString().replace(/\.\d{3}Z$/, 'Z');
-  const {rpc, own} = await server(t, {expiresAt: soon});
-  // A loaded CI runner can take seconds to bring the server up; the expiry window must absorb it.
-  await new Promise(resolve => setTimeout(resolve, 3000));
-  assert.equal((await rpc.get(2, own)).frame.result.structuredContent.data.text, OWN_TEXT);
+test('an identity that expires between calls stops cortex_get on the next call', {timeout: HANG_MS}, async t => {
+  // The first call has to be answered before the expiry. A machine too slow for the window gets a wider one.
+  let soon = '', rpc: Rpc, own = '', first: Awaited<ReturnType<Rpc['get']>>;
+  for (let margin = 10_000; ; margin *= 2) {
+    soon = new Date(Date.now() + margin).toISOString().replace(/\.\d{3}Z$/, 'Z');
+    ({rpc, own} = await server(t, {expiresAt: soon}));
+    first = await rpc.get(2, own);
+    if (Date.now() < Date.parse(soon)) break;
+    assert.ok(margin < HANG_MS, 'no call was answered before the expiry of its identity');
+  }
+  assert.equal(first.frame.result.structuredContent.data.text, OWN_TEXT);
   await new Promise(resolve => setTimeout(resolve, Date.parse(soon) - Date.now() + 1100));
-  assert.deepEqual((await rpc.get(3, own)).frame.result, {isError: true, content: [{type: 'text', text: 'IDENTITY_EXPIRED'}]});
+  assert.deepEqual((await rpc.get(3, own)).frame.result, {isError: true, content: [{type: 'text', text: 'IDENTITY_EXPIRED'}, advice('IDENTITY_EXPIRED')]});
 });
 
-test('id limits: length 1 to 128 and the charset A-Z a-z 0-9 . _ : - ; everything else is INVALID_INPUT before any lookup', {timeout: 60_000}, async t => {
+test('id limits: length 1 to 128 and the charset A-Z a-z 0-9 . _ : - ; everything else is INVALID_INPUT before any lookup', {timeout: HANG_MS}, async t => {
   const {rpc} = await server(t);
   let id = 2;
   const notFound = async (value: string) => (await rpc.get(id++, value)).frame.result;
@@ -240,16 +249,16 @@ test('id limits: length 1 to 128 and the charset A-Z a-z 0-9 . _ : - ; everythin
   ];
   for (const value of bad) {
     const {frame} = await rpc.call(id++, 'cortex_get', {record_id: value});
-    assert.deepEqual(frame.error?.data, {code: 'INVALID_INPUT'}, JSON.stringify(value)?.slice(0, 40));
+    assert.deepEqual([frame.error?.data.code, frame.error?.data.action], ['INVALID_INPUT', 'change'], JSON.stringify(value)?.slice(0, 40));
     assert.equal(frame.error.code, -32602);
   }
   for (const args of [{}, [], 'x', null, 7]) {
     const {frame} = await rpc.call(id++, 'cortex_get', args);
-    assert.deepEqual(frame.error?.data, {code: 'INVALID_INPUT'}, JSON.stringify(args));
+    assert.deepEqual([frame.error?.data.code, frame.error?.data.action], ['INVALID_INPUT', 'change'], JSON.stringify(args));
   }
 });
 
-test('the match is exact: a prefix, a truncation or another case of a real id finds nothing', {timeout: 60_000}, async t => {
+test('the match is exact: a prefix, a truncation or another case of a real id finds nothing', {timeout: HANG_MS}, async t => {
   const {rpc, own} = await server(t);
   assert.deepEqual((await rpc.get(2, own.slice(0, 8))).frame.result, NOT_FOUND_TEXT);
   assert.deepEqual((await rpc.get(3, own.slice(0, -1))).frame.result, NOT_FOUND_TEXT);
@@ -257,14 +266,14 @@ test('the match is exact: a prefix, a truncation or another case of a real id fi
   assert.equal((await rpc.get(5, own)).frame.result.structuredContent.data.record_id, own);
 });
 
-test('the published tool is closed, read-only and versioned, and its bounds are the ones enforced', {timeout: 60_000}, async t => {
+test('the published tool is closed, read-only and versioned, and its bounds are the ones enforced', {timeout: HANG_MS}, async t => {
   const {rpc} = await server(t);
   const {frame} = await (async () => { rpc.write({jsonrpc: '2.0', id: 2, method: 'tools/list'}); return rpc.reply(2); })();
   const tools = frame.result.tools as Json[];
-  assert.deepEqual(tools.map(tool => tool.name).sort(), ['cortex_find', 'cortex_get', 'cortex_search', 'cortex_status']);
+  assert.deepEqual(tools.map(tool => tool.name).sort(), ['cortex_find', 'cortex_get', 'cortex_history', 'cortex_search', 'cortex_status']);
   const get = tools.find(tool => tool.name === 'cortex_get')!;
   assert.equal(get.annotations.readOnlyHint, true);
-  assert.deepEqual(get._meta, {schema_version: '1'});
+  assert.deepEqual(get._meta, {schema_version: '3'});
   assert.equal(get.inputSchema.additionalProperties, false);
   assert.deepEqual(Object.keys(get.inputSchema.properties), ['record_id']);
   assert.deepEqual(get.inputSchema.required, ['record_id']);
@@ -278,13 +287,14 @@ test('the published tool is closed, read-only and versioned, and its bounds are 
   assert.doesNotMatch(Object.keys(get.inputSchema.properties).join(' '), /namespace|principal/i);
   const out = get.outputSchema;
   assert.equal(out.additionalProperties, false);
-  assert.deepEqual(out.properties.schema_version, {const: '1'});
+  assert.deepEqual(out.properties.schema_version, {const: '3'});
   const data = out.properties.data;
   assert.equal(data.additionalProperties, false);
-  assert.deepEqual([...data.required].sort(), ['observed_at', 'record_id', 'recorded_at', 'source_ref', 'text', 'version', 'withdrawn_at']);
+  assert.deepEqual([...data.required].sort(), ['entered_via', 'kind', 'observed_at', 'principal', 'project', 'record_id', 'recorded_at',
+    'source_ref', 'text', 'version', 'withdrawn_at']);
 });
 
-test('the server answers a get after every kind of denial, and a session leaves the database bytes unchanged', {timeout: 60_000}, async t => {
+test('the server answers a get after every kind of denial, and a session leaves the database bytes unchanged', {timeout: HANG_MS}, async t => {
   const {rpc, own, foreign, database} = await server(t);
   const before = readFileSync(database);
   await rpc.get(2, ABSENT);
@@ -295,14 +305,15 @@ test('the server answers a get after every kind of denial, and a session leaves 
   assert.ok(before.equals(readFileSync(database)), 'a read tool must not write');
 });
 
-test('a store failure on cortex_get is UNAVAILABLE with no detail, and the server keeps serving', {timeout: 60_000}, async t => {
+test('a store failure on cortex_get is UNAVAILABLE with no detail, and the server keeps serving', {timeout: HANG_MS}, async t => {
   const {rpc, own, database} = await server(t);
   const raw = new DatabaseSync(database);
   try { raw.exec('ALTER TABLE records RENAME TO records_moved'); } finally { raw.close(); }
   const {frame, line} = await rpc.get(2, own);
-  assert.deepEqual(frame.result, {isError: true, content: [{type: 'text', text: 'UNAVAILABLE'}]});
+  assert.deepEqual(frame.result, {isError: true, content: [{type: 'text', text: 'UNAVAILABLE'}, advice('UNAVAILABLE')]});
   assert.ok(!/records|SQLITE|store\.sqlite/.test(line));
-  assert.equal((await rpc.call(3, 'cortex_status', {})).frame.result.structuredContent.data.status, 'ready');
+  // Still serving; and cortex_status, which reads the database, does not call it ready.
+  assert.deepEqual((await rpc.call(3, 'cortex_status', {})).frame.result.content[0], {type: 'text', text: 'UNAVAILABLE'});
 });
 
 // The store level: the ACL is part of the query, so a foreign row is never read.

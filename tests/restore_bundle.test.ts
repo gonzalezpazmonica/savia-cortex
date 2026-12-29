@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { CortexError, Store } from '../src/store.ts';
-import { carryLedger, ledgeredTarget } from './support/restore_gate.ts';
+import { ledgeredTarget, startTarget } from './support/restore_gate.ts';
 
 type Bundle = {
   schema_version: unknown; namespace: unknown; records: any;
@@ -24,7 +24,7 @@ function sha(value: unknown): string {
 // the one reached instead of an earlier hash mismatch.
 function reseal(bundle: Bundle): Bundle {
   const record_hashes = bundle.records.map(sha);
-  // Everything the bundle carries besides these is sealed too (v2: manifest and watermark).
+  // Everything the bundle carries besides these is sealed too (manifest and watermark, since v2).
   const {schema_version, namespace, records, record_hashes: _old, sha256: _seal, ...rest} = bundle;
   return {...bundle, record_hashes, sha256: sha({schema_version, namespace, records, record_hashes, ...rest})};
 }
@@ -52,6 +52,20 @@ function source(scope = one, from = ledgeredTarget()): Bundle {
   }
 }
 
+// The export orders by an identifier made at random: here the withdrawn note always comes first.
+function withdrawnFirst(bundle: Bundle): Bundle {
+  bundle.records.sort((a: {version: number}, b: {version: number}) => b.version - a.version);
+  assert.deepEqual(bundle.records.map((r: {version: number}) => r.version), [2, 1, 1]);
+  return bundle;
+}
+
+// A bundle of `count` copies of one live record, and nothing withdrawn in it.
+function clones(bundle: Bundle, count: number): Bundle {
+  const live = bundle.records.find((r: {version: number}) => r.version === 1);
+  const records = Array.from({length: count}, (_, i) => ({...live, id: 'r' + String(i).padStart(5, '0')}));
+  return reseal({...bundle, records, withdrawals: [], withdrawal_hashes: [], departures: []} as Bundle);
+}
+
 function rejects(store: Store, input: unknown, code: string, scope = one) {
   assert.throws(() => store.execute(scope, 'restore', input),
     error => error instanceof CortexError && error.code === code);
@@ -75,17 +89,18 @@ test('malformed manifests are INVALID_BUNDLE and leave the target empty and usab
   const clone = () => structuredClone(bundle);
   const cases: Array<[string, unknown]> = [];
 
-  // A v2 bundle relabelled as v1: its seal covers the v2 fields and it still carries a manifest.
-  cases.push(['schema_version 1 on a v2 bundle', {...clone(), schema_version: 1}]);
-  cases.push(['schema_version 3', {...clone(), schema_version: 3}]);
+  // A v4 bundle relabelled as an earlier one: its seal covers the fields that version does not have.
+  cases.push(['schema_version 1 on a v4 bundle', {...clone(), schema_version: 1}]);
+  cases.push(['schema_version 2 on a v4 bundle', {...clone(), schema_version: 2}]);
+  cases.push(['schema_version 3 on a v4 bundle', {...clone(), schema_version: 3}]);
+  cases.push(['schema_version 5', {...clone(), schema_version: 5}]);
   cases.push(['schema_version 0', {...clone(), schema_version: 0}]);
   cases.push(['schema_version "1"', {...clone(), schema_version: '1'}]);
   cases.push(['schema_version absent', (() => { const b: any = clone(); delete b.schema_version; return b; })()]);
   cases.push(['records object', {...clone(), records: {0: bundle.records[0]}}]);
   cases.push(['records null', {...clone(), records: null}]);
-  const many = clone();
-  many.records = Array.from({length: 4097}, (_, i) => ({...bundle.records[0], id: 'r' + String(i).padStart(5, '0')}));
-  cases.push(['4097 records', reseal(many)]);
+  // Right in everything but its size.
+  cases.push(['4097 records', clones(clone(), 4097)]);
 
   cases.push(['record_hashes absent', (() => { const b = clone(); delete b.record_hashes; return b; })()]);
   cases.push(['record_hashes not array', {...clone(), record_hashes: 'x'}]);
@@ -138,13 +153,11 @@ test('malformed manifests are INVALID_BUNDLE and leave the target empty and usab
 
 test('exactly 4096 records is accepted at the boundary', t => {
   const from = ledgeredTarget();
-  const bundle = source(one, from);
-  bundle.records = Array.from({length: 4096}, (_, i) => ({...bundle.records[0], id: 'r' + String(i).padStart(5, '0')}));
+  const bundle = clones(withdrawnFirst(source(one, from)), 4096);
   const target = new Store(ledgeredTarget(from));
   t.after(() => target.close());
-  // Every clone is of a live record: nothing is withdrawn in this bundle.
-  Object.assign(bundle, {withdrawals: [], withdrawal_hashes: []});
-  assert.deepEqual(target.execute(one, 'restore', reseal(bundle)), {restored: 4096});
+  assert.ok(bundle.records.every((r: {version: number}) => r.version === 1), 'the copies are of the withdrawn note');
+  assert.deepEqual(target.execute(one, 'restore', bundle), {restored: 4096});
 });
 
 test('a bundle from another namespace is UNAUTHORIZED before restore runs', t => {
@@ -165,7 +178,7 @@ test('a target holding only receipts is TARGET_NOT_EMPTY and keeps its state', t
   const dir = mkdtempSync(join(tmpdir(), 'cortex-restore-'));
   t.after(() => rmSync(dir, {recursive: true, force: true}));
   const path = join(dir, 'target.db');
-  new Store(carryLedger(path)).close();
+  new Store(startTarget(path)).close();
   const raw = new DatabaseSync(path);
   raw.prepare('INSERT INTO receipts VALUES(?, ?, ?, ?, ?, ?)').run(
     'fixture', 'one', 'observe', 'orphan', sha('x'), JSON.stringify({record_id: 'x', version: 1, receipt: 'y'}));

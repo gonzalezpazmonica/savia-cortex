@@ -66,8 +66,7 @@ function apply(store: any, observe: string[], retire: string[], atEnd: () => voi
       ids.push(id);
     }
     for (const id of retire) {
-      const row = store.db.prepare('SELECT rowid FROM records WHERE namespace=? AND id=?').get(SCOPE.namespace, id);
-      store.withdrawRecord(SCOPE.namespace, id, row.rowid);
+      store.withdrawRecord(SCOPE.namespace, id);
       receipt('revoke', id);
     }
     if (retire.length > 0) store.settleDerived(SCOPE.namespace);

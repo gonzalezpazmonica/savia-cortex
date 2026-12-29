@@ -4,27 +4,31 @@
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { warnBackup } from './backup_warning.ts';
-import { CortexError, WithdrawnBefore } from './errors.ts';
+import { CortexError, SimilarExists, WithdrawnBefore } from './errors.ts';
 import { isExpired, loadIdentity } from './identity.ts';
-import { ProposalStore } from './proposal_store.ts';
-import { describe, describeList, describeOutcome, explain, shellQuote } from './proposal_view.ts';
+import { ProposalStore, type ProposalView } from './proposal_store.ts';
+import { commandLine, describe, describeHistory, describeList, describeOutcome, describeRejection, describeVersions, explain,
+  type Same } from './proposal_view.ts';
+import { correctedLabels, NO_FIELDS, sharedLabels, type Target } from './schema.ts';
 import { Store } from './store.ts';
 
 export const PROPOSALS_USAGE = `Usage: cortex proposals list <scope.json> <database> <proposal-store> [--all] [--json]
        cortex proposals show <scope.json> <database> <proposal-store> <id> [--json]
        cortex proposals accept <scope.json> <database> <proposal-store> <id> --hash <payload_hash> [--json]
-                               [--despite-withdrawal <record_id>]... [--skip-withdrawal-check]
+                               [--despite-withdrawal <record_id>]... [--skip-withdrawal-check] [--keep-both]
        cortex proposals reject <scope.json> <database> <proposal-store> <id> [--json]
+       cortex proposals history <scope.json> <database> <proposal-store> [<record_id>] [--json]
+       cortex proposals history <scope.json> <database> <proposal-store> <record_id> --with-text [--json]
 `;
 
-const VERBS = ['list', 'show', 'accept', 'reject'] as const;
+const VERBS = ['list', 'show', 'accept', 'reject', 'history'] as const;
 type Verb = typeof VERBS[number];
 type Args = {verb: Verb; scopePath: string; database: string; proposalStore: string; id: string; hash: string; json: boolean; all: boolean;
-  despite: string[]; skip: boolean};
+  despite: string[]; skip: boolean; keepBoth: boolean; withText: boolean};
 
 function parse(argv: string[]): Args | undefined {
   const positional: string[] = [];
-  let json = false, all = false, hash: string | undefined, skip = false;
+  let json = false, all = false, hash: string | undefined, skip = false, keepBoth = false, withText = false;
   const despite: string[] = [];
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
@@ -33,22 +37,25 @@ function parse(argv: string[]): Args | undefined {
     else if (arg === '--hash' && hash === undefined && i + 1 < argv.length) hash = argv[++i];
     else if (arg === '--despite-withdrawal' && i + 1 < argv.length) despite.push(argv[++i]);
     else if (arg === '--skip-withdrawal-check' && !skip) skip = true;
+    else if (arg === '--keep-both' && !keepBoth) keepBoth = true;
+    else if (arg === '--with-text' && !withText) withText = true;
     else if (arg.startsWith('--')) return undefined;
     else positional.push(arg);
   }
   const verb = VERBS.find(value => value === positional[0]);
-  if (!verb || positional.length !== (verb === 'list' ? 4 : 5) || positional.some(value => !value) ||
-      (hash !== undefined) !== (verb === 'accept') || (all && verb !== 'list') ||
-      ((despite.length > 0 || skip) && verb !== 'accept')) return undefined;
+  const counts = verb === 'list' ? [4] : verb === 'history' && !withText ? [4, 5] : [5];
+  if (!verb || !counts.includes(positional.length) || positional.some(value => !value) ||
+      (hash !== undefined) !== (verb === 'accept') || (all && verb !== 'list') || (withText && verb !== 'history') ||
+      ((despite.length > 0 || skip || keepBoth) && verb !== 'accept')) return undefined;
   const [, scopePath, database, proposalStore, id = ''] = positional;
-  return {verb, scopePath, database, proposalStore, id, hash: hash ?? '', json, all, despite, skip};
+  return {verb, scopePath, database, proposalStore, id, hash: hash ?? '', json, all, despite, skip, keepBoth, withText};
 }
 
 // The command the person can copy to decide, with the same files this one was given.
 function commandFor(args: Args, verb: Verb, extra: string[]): string {
   const cli = fileURLToPath(new URL('./cli.ts', import.meta.url));
-  return [process.execPath, '--disable-warning=ExperimentalWarning', '--experimental-strip-types', cli,
-    'proposals', verb, args.scopePath, args.database, args.proposalStore, ...extra].map(shellQuote).join(' ');
+  return commandLine([process.execPath, '--disable-warning=ExperimentalWarning', '--experimental-strip-types', cli,
+    'proposals', verb, args.scopePath, args.database, args.proposalStore, ...extra]);
 }
 
 // JSON.stringify leaves direction and invisible characters as they are; escaped, the value parses the same
@@ -84,21 +91,52 @@ function run(args: Args): number {
     try {
       const print = (data: Record<string, unknown>, human: () => string) =>
         process.stdout.write(args.json ? safeJson({schema_version: 1, ...data}) + '\n' : human());
+      // Accepting reads the ledger on its way; the others say it here (SC-014 rule 8).
+      const byLedger = new Set(args.verb === 'accept' ? [] : main.checkLedger(scope.namespace));
+      // The notes that a proposal is about: one, or the several that a correction replaces.
+      const several = (view: ProposalView) => (view.payload?.replaces as Target[] | undefined)?.map(item => item.record_id);
       // What a revocation would take away, read from the database as it is now.
       const target = (id: unknown) => {
         try {
-          const record = main.execute(scope, 'get', {record_id: id}) as {version: number; text: string | null; source_ref: string};
+          const record = main.note(scope, String(id));
           // Hidden by the ledger alone (SC-014 rule 8): still live here, so accepting would erase it.
-          const byLedger = main.warnings.some(warning => warning.warning === 'WITHDRAWN_BY_LEDGER' &&
-            warning.record_ids?.includes(String(id)));
-          return {...record, ...(byLedger ? {version: 1} : {}), dependents: main.dependents(scope.namespace, String(id))};
+          return {...record, ...(byLedger.has(String(id)) ? {version: 1} : {}), dependents: main.dependents(scope.namespace, String(id)),
+            replaced: main.isReplaced(scope.namespace, String(id)), textHere: main.isHistory(scope.namespace, String(id)), keepsText: main.keepsText(scope.namespace, String(id)),
+            earlier: main.earlierVersions(scope.namespace, String(id))};
         } catch (error) {
           if (error instanceof CortexError && error.code === 'NOT_FOUND') return undefined;
           throw error;
         }
       };
-      // Accepting reads the ledger on its way; the others say it here (SC-014 rule 8).
-      if (args.verb !== 'accept') main.checkLedger(scope.namespace);
+      // What the proposed text meets in the database: the notes that hold it and, if none does, whether it was
+      // withdrawn before. What a yes would do depends on both.
+      const check = (view: ProposalView) => {
+        // SC-014 rule 5: the person is told before deciding. A key problem does not hide the proposal.
+        let withdrawn: ReturnType<Store['withdrawnBefore']> = [];
+        let problem: string | undefined;
+        const text = view.state !== 'PENDING' || view.operation === 'revoke' ? undefined : view.payload?.text;
+        // The note being corrected is not a duplicate of its own replacement.
+        const same: Same = {identical: [], similar: []};
+        if (typeof text === 'string') {
+          const except = view.operation === 'correct' ? several(view) ?? [String(view.payload!.record_id)] : [];
+          const labels = correctedLabels(view.payload!, except.length === 0 ? NO_FIELDS : sharedLabels(except.map(id => target(id) ?? NO_FIELDS)));
+          const found = main.sameText(view.namespace, text, except, labels);
+          same.identical = found.identical;
+          same.similar = found.similar.map(record_id => {
+            const {text, kind, project} = main.note(scope, record_id);
+            return {record_id, text: String(text), kind, project};
+          });
+        }
+        // A text that is already kept is not stored again, so there is nothing to ask about it.
+        if (typeof text === 'string' && same.identical.length === 0) {
+          try { withdrawn = main.withdrawnBefore(view.namespace, text); } catch (error) {
+            if (!(error instanceof CortexError && error.detail?.startsWith('WITHDRAWAL_'))) throw error;
+            problem = error.detail;
+          }
+        }
+        const ids = view.state === 'PENDING' ? several(view) : undefined;
+        return {withdrawn, problem, same, together: ids && main.replacing(scope.namespace, ids)};
+      };
       if (args.verb === 'list') {
         const listed = proposals.list(args.all ? {} : {state: 'PENDING'}, scope);
         // One proposal the clock cannot judge does not hide the others: it is named without its text.
@@ -110,56 +148,78 @@ function run(args: Args): number {
             throw error;
           }
         });
-        print({proposals: views.map(item => 'withheld' in item ? item : describe(item, target).data)},
+        // Only a program reads the effect of each one, and checking it reads the whole namespace.
+        const data = !args.json ? [] : views.map(item => {
+          // Withheld by the clock: nothing of it can be checked.
+          if ('withheld' in item) return {...item, effect: {code: 'unknown'}};
+          const {withdrawn, problem, same, together} = check(item);
+          return describe(item, target, withdrawn, problem, same, together).data;
+        });
+        print({proposals: data},
           () => describeList(views, (verb, id) => commandFor(args, verb, [id]), process.stdout.columns));
         return 0;
       }
       if (args.verb === 'show') {
         const view = proposals.show(args.id, scope);
-        // SC-014 rule 5: the person is told before deciding. A key problem does not hide the proposal.
-        let withdrawn: ReturnType<Store['withdrawnBefore']> = [];
-        let problem: string | undefined;
-        const text = view.operation === 'observe' ? view.payload?.text : undefined;
-        if (typeof text === 'string') {
-          try { withdrawn = main.withdrawnBefore(view.namespace, text); } catch (error) {
-            if (!(error instanceof CortexError && error.detail?.startsWith('WITHDRAWAL_'))) throw error;
-            problem = error.detail;
-          }
-        }
-        const described = describe(view, target, withdrawn, problem);
-        const answer = withdrawn.flatMap(entry => ['--despite-withdrawal', entry.record_id]);
+        const {withdrawn, problem, same, together} = check(view);
+        const described = describe(view, target, withdrawn, problem, same, together);
+        const answer = [...withdrawn.flatMap(entry => ['--despite-withdrawal', entry.record_id]),
+          ...(same.identical.length === 0 && same.similar.length > 0 ? ['--keep-both'] : [])];
         print({proposal: described.data}, () => described.text({
           accept: commandFor(args, 'accept', [view.proposal_id, '--hash', view.payload_hash, ...answer]),
           reject: commandFor(args, 'reject', [view.proposal_id]),
         }, process.stdout.columns));
         return 0;
       }
+      if (args.verb === 'history' && args.withText) {
+        const {data, text} = describeVersions(main.history(scope.namespace, args.id));
+        print({supersessions: main.supersessions(scope.namespace, args.id), versions: data}, () => text(process.stdout.columns));
+        return 0;
+      }
+      if (args.verb === 'history') {
+        const found = main.supersessions(scope.namespace, args.id || undefined).map(row => ({...row,
+          text: (main.execute(scope, 'get', {record_id: row.new_id}) as {text: string | null}).text}));
+        // The text is on the screen for a person only; a program asks for it by identifier.
+        print({supersessions: found.map(({text, ...row}) => row)}, () => describeHistory(found, process.stdout.columns));
+        return 0;
+      }
       if (args.verb === 'reject') {
         proposals.reject(args.id, scope, main);
-        print({outcome: 'rejected', proposal_id: args.id},
-          () => 'Rechazada. No se ha cambiado ningún recuerdo y el texto propuesto se ha borrado de la cola.\n');
+        // A no after a cut withdrawal does not bring its note back. All of them, not the ones the warning lists.
+        const hidden = main.checkLedger(scope.namespace);
+        // Nor does it bring back the old versions that the withdrawal had already named.
+        const versions = main.withheldVersions(scope.namespace);
+        const named = [...hidden, ...versions];
+        print({outcome: 'rejected', proposal_id: args.id, ...(named.length === 0 ? {} : {withdrawn_by_ledger: named})},
+          () => describeRejection(hidden, versions));
         return 0;
       }
       const outcome = proposals.accept(args.id, args.hash, scope,
-        {main, identityExpired: () => isExpired(identity), despite: args.despite});
+        {main, identityExpired: () => isExpired(identity), despite: args.despite, keepBoth: args.keepBoth,
+          door: 'terminal'});
       let watermark: string | undefined;
       let watermarkProblem: string | undefined;
-      if (outcome.applied && outcome.proposal.operation === 'revoke') {
+      // A correction names the replaced note in the ledger too, so the code changes with it.
+      if (outcome.applied && outcome.proposal.operation !== 'observe') {
         // The change stands either way; what may fail is only the code the operator has to keep.
         try { watermark = main.watermark(scope.namespace); } catch (error) {
           watermarkProblem = error instanceof CortexError ? error.detail ?? error.code : 'UNAVAILABLE';
         }
       }
       const accepted = outcome.state === 'ACCEPTED';
+      const corrected = outcome.proposal.operation !== 'correct' ? [] :
+        several(outcome.proposal) ?? [outcome.proposal.payload?.record_id].filter(id => typeof id === 'string');
+      const kept = !accepted || corrected.length === 0 ? undefined :
+        corrected.filter(id => main.isHistory(scope.namespace, id)).length;
       if (main.mirrorLinked) process.stderr.write(JSON.stringify({warning: 'WITHDRAWAL_MIRROR_NOT_WRITTEN'}) + '\n');
       print({
         outcome: accepted ? 'accepted' : 'not_accepted', proposal_id: outcome.proposal.proposal_id, state: outcome.state,
         operation: outcome.proposal.operation, already_decided: outcome.repeated, error: outcome.failure_code,
-        applied: outcome.applied, ...(watermark === undefined ? {} : {watermark}),
+        applied: outcome.applied, ...(outcome.alreadySaved ? {already_saved: true} : {}), ...(watermark === undefined ? {} : {watermark}),
         ...(watermarkProblem === undefined ? {} : {watermark_problem: watermarkProblem}),
-      }, () => describeOutcome(outcome, watermark, watermarkProblem));
+      }, () => describeOutcome(outcome, watermark, watermarkProblem, kept));
       // Only an accepted note takes room in a backup, as with observe; a withdrawal saves no record.
-      if (accepted && outcome.proposal.operation === 'observe') warnBackup(main, scope);
+      if (accepted && outcome.proposal.operation !== 'revoke' && !outcome.alreadySaved) warnBackup(main, scope);
       return accepted ? 0 : 1;
     } finally {
       for (const warning of main.warnings) process.stderr.write(JSON.stringify(warning) + '\n');
@@ -184,7 +244,7 @@ export function runProposals(argv: string[]) {
     const code = error instanceof CortexError ? error.code :
       error instanceof SyntaxError || error instanceof TypeError ? 'INVALID_INPUT' : 'UNAVAILABLE';
     const detail = error instanceof CortexError ? error.detail : undefined;
-    const ids = error instanceof WithdrawnBefore ? {record_ids: error.recordIds} : {};
+    const ids = error instanceof WithdrawnBefore || error instanceof SimilarExists ? {record_ids: error.recordIds} : {};
     process.stderr.write(JSON.stringify({error: code, ...(detail === undefined ? {} : {detail}), ...ids}) + '\n');
     if (!args.json) process.stderr.write(explain(code, detail) + '\n');
     process.exitCode = 1;

@@ -1,3 +1,4 @@
+import { HANG_MS } from './support/hang.ts';
 import assert from 'node:assert/strict';
 import { cpSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -38,7 +39,13 @@ const store = (from: string, to: string): Edit => ({file: 'store.ts', from, to})
 // restore has to remove both, or nothing leaks and there is nothing to notice.
 const NO_LEDGER_READS = {file: 'store.ts', from: 'this.checkDamage(false);',
   to: 'this.checkDamage(false); if (namespace) return new Set<string>();'};
-const RESTORE = 'return this.restoreLocked(namespace, records, named, version === 2 ? data.watermark as string : undefined);';
+const RESTORE = 'return this.restoreLocked(namespace, bundle, bundle.version === 1 ? undefined : data.watermark as string);';
+// Since SC-008 A5 the plan of a restore is made in bundle.ts, and what it writes with a text is checked against the
+// marks, also under its own identifier: a mutation of restore has to remove both.
+const RESTORE_PLAN: Edit[] = [
+  {file: 'bundle.ts', from: '...[...named].filter(id => !replacedHere.has(id))]);',
+    to: '...[...named].filter(id => !replacedHere.has(id))].slice(0, 0));'},
+  store('rows.filter(row => row.version === 1), this.options);', '[], this.options);')];
 const REVOKED = 'return {record_id: id, version: 2, receipt: randomUUID()};';
 const READ_TEXT = store('const current = this.db.prepare(\'SELECT rowid, version FROM',
   'const current = this.db.prepare(\'SELECT rowid, version, text FROM');
@@ -48,18 +55,18 @@ const leaks = (report: Seen) =>
 
 const PROBES: Probe[] = [
   {name: 'restore ignores the ledger and the manifest', scenarios: ['old-copy-05'],
-    edits: [store('record.version === 1 && withdrawn.has(record.id) ?', 'false ?'), NO_LEDGER_READS], expect: leaks},
+    edits: [...RESTORE_PLAN, NO_LEDGER_READS], expect: leaks},
   {name: 'a withdrawn text can be stored again', scenarios: ['limit-resave-00'],
     edits: [store('if (found.some(id => !named.has(id))) {', 'if (found.length < 0) {')], expect: leaks},
   {name: 'an old database shows what its ledger names', scenarios: ['limit-file-copy-00'],
     edits: [NO_LEDGER_READS], expect: leaks},
   {name: 'a refused restore leaves the records written', scenarios: ['refused-restore-00', 'refused-restore-03'],
     edits: [store(RESTORE, `try { ${RESTORE} } catch (error) {
-      this.transaction(() => { for (const r of records) this.insert(namespace, r); fts.rebuild(this.db, namespace); });
+      this.transaction(() => { for (const r of bundle.records) this.insert(namespace, r); fts.rebuild(this.db, namespace); });
       throw error; }`)],
     expect: reappears('get', 'b', 'refused-restore-00', 'refused-restore-03')},
   {name: 'a cut restore leaves the records written', scenarios: ['old-copy-03'],
-    edits: [store('record.version === 1 && withdrawn.has(record.id) ?', 'false ?'), NO_LEDGER_READS,
+    edits: [...RESTORE_PLAN, NO_LEDGER_READS,
       store('relevance.rebuild(this.db, namespace);\n      this.syncLedgers();',
         'relevance.rebuild(this.db, namespace);\n      this.db.exec(\'COMMIT\'); this.db.exec(\'BEGIN IMMEDIATE\');\n      this.syncLedgers();')],
     expect: reappears('get', 'b', 'old-copy-03')},
@@ -88,6 +95,48 @@ const PROBES: Probe[] = [
       JSON.stringify(report.controlMisses))},
 ];
 
+// Family «same phrase»: a way of storing that does not look, or a mark that takes the kind in again. Each is seen
+// as a retired phrase stored on that way. Between them, `same-phrase-00` and `-01` change the kind on every way.
+const returns = (...ways: string[]) => (report: Seen) => {
+  for (const way of ways) {
+    assert.ok(report.undeclared.findings.some(f => f.surface === `save-${way}`),
+      `not noticed on ${way}: ${JSON.stringify([report.undeclared.findings.map(f => f.surface), report.invalid])}`);
+  }
+};
+const SAME = ['same-phrase-00'];
+const UNCHECKED = store('const answer = this.checkWithdrawn(scope.namespace, text, despite);',
+  'const answer = operation === \'unchecked\' ? [] : this.checkWithdrawn(scope.namespace, text, despite);');
+const unchecked = (from: string, to: string) => [UNCHECKED, store(from, to)];
+PROBES.push(
+  {name: 'the mark takes the kind in again', scenarios: ['same-phrase-00', 'same-phrase-01'], edits: [
+    store('this.checkWithdrawn(scope.namespace, text, despite)',
+      'this.checkWithdrawn(scope.namespace, String(labels.kind) + \' \' + text, despite)'),
+    {file: 'ledger.ts', from: 'markOf(ring.current, ring.keys.get(ring.current)!, namespace, text)};',
+      to: 'markOf(ring.current, ring.keys.get(ring.current)!, namespace, String(db.prepare(' +
+        '\'SELECT kind FROM records WHERE namespace=? AND id=?\').get(namespace, id)?.kind) + \' \' + text)};'},
+  ], expect: returns('store', 'batch', 'accept', 'correct')},
+  {name: 'saving directly does not look', scenarios: SAME, edits: unchecked(
+    'return this.write(...this.observeItem(scope, observeFields(data)));',
+    'return this.write(...this.observeItem(scope, observeFields(data), \'unchecked\'));'), expect: returns('store')},
+  {name: 'a batch does not look', scenarios: SAME, edits: unchecked(
+    'observe: item => this.keyed(...this.observeItem(scope, item)),',
+    'observe: item => this.keyed(...this.observeItem(scope, item, \'unchecked\')),'), expect: returns('batch')},
+  {name: 'accepting a proposal does not look', scenarios: SAME, edits: unchecked(
+    'this.observeItem(scope, item, \'accept\', door)',
+    'this.observeItem(scope, item, replaced.length === 0 ? \'unchecked\' : \'accept\', door)'), expect: returns('accept')},
+  {name: 'a correction does not look', scenarios: SAME, edits: unchecked(
+    'this.observeItem(scope, item, \'accept\', door)',
+    'this.observeItem(scope, item, replaced.length === 0 ? \'accept\' : \'unchecked\', door)'), expect: returns('correct')},
+  {name: 'restoring does not look', scenarios: SAME, edits: [
+    store('checkRestored(this.db, this.ledger, namespace,', 'if (namespace === \'\') checkRestored(this.db, this.ledger, namespace,'),
+  ], expect: returns('restore')},
+  {name: 'retiring leaves the history where it was', scenarios: ['correction-00', 'correction-01'], edits: [
+    store('if (replaced !== undefined) history.erase(this.db, namespace, name);', ''),
+    // The table that says why a note left refuses it too.
+    {file: 'history.ts', from: "OR (NEW.how='withdrawn' AND EXISTS (SELECT 1 FROM superseded_texts WHERE namespace=NEW.namespace AND id=NEW.id))", to: ''},
+  ], expect: reappears('database', 'a', 'correction-00', 'correction-01')},
+);
+
 async function mutate(t: TestContext, edits: Edit[], scenarios: string[]): Promise<Seen> {
   const dir = mkdtempSync(join(tmpdir(), 'cortex-bank-mutant-'));
   t.after(() => rmSync(dir, {recursive: true, force: true}));
@@ -114,14 +163,14 @@ async function mutate(t: TestContext, edits: Edit[], scenarios: string[]): Promi
 }
 
 for (const mutation of MUTATIONS) {
-  test(`the bank falls when ${mutation.name}`, {timeout: 600_000}, async t => {
+  test(`the bank falls when ${mutation.name}`, {timeout: HANG_MS}, async t => {
     const report = await mutate(t, [mutation], mutation.scenarios);
     assert.ok(report.undeclared.findings.length > 0, `the bank did not notice: ${JSON.stringify(report.invalid)}`);
   });
 }
 
 for (const probe of PROBES) {
-  test(`the bank falls when ${probe.name}`, {timeout: 600_000}, async t => {
+  test(`the bank falls when ${probe.name}`, {timeout: HANG_MS}, async t => {
     probe.expect(await mutate(t, probe.edits, probe.scenarios));
   });
 }

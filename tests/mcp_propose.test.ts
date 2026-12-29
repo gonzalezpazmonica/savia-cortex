@@ -1,3 +1,4 @@
+import { HANG_MS, measured } from './support/hang.ts';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -16,14 +17,15 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { LATEST_PROTOCOL_VERSION } from '@modelcontextprotocol/sdk/types.js';
 import { MAX_PENDING_PER_PRINCIPAL, ProposalStore } from '../src/proposal_store.ts';
 import { CortexError, Store } from '../src/store.ts';
+import {advice} from '../src/mcp_schema.ts';
 
 // G2 slice S6 (docs/plans/g2-mcp-stdio.md): cortex_propose_observe and cortex_propose_revoke over
 // stdio, against SC-008. Synthetic data only. Acceptance is slice S7 and is not exercised here.
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const NODE_FLAGS = ['--disable-warning=ExperimentalWarning', '--experimental-strip-types'];
-const READ_TOOLS = ['cortex_find', 'cortex_get', 'cortex_search', 'cortex_status'];
-const PROPOSE = ['cortex_propose_observe', 'cortex_propose_revoke'];
+const READ_TOOLS = ['cortex_find', 'cortex_get', 'cortex_history', 'cortex_search', 'cortex_status'];
+const PROPOSE = ['cortex_propose_correct', 'cortex_propose_observe', 'cortex_propose_revoke'];
 // S7 adds the status tool; it proposes nothing and decides nothing (tests/sc008_s7_mcp.test.ts).
 const ALL_TOOLS = [...READ_TOOLS, ...PROPOSE, 'cortex_proposal_status'].sort();
 const scope = {principal: 'fixture', namespace: 'alpha'};
@@ -82,7 +84,7 @@ async function server(t: TestContext, f: Fixture, options: {proposals?: string |
   const stop = async () => {
     child.stdin.end();
     if (child.exitCode === null && child.signalCode === null) {
-      const timer = setTimeout(() => child.kill('SIGKILL'), 10_000);
+      const timer = setTimeout(() => child.kill('SIGKILL'), HANG_MS);
       await exited;
       clearTimeout(timer);
     }
@@ -117,15 +119,15 @@ function receiptOf(response: Json): Json {
 }
 
 // SC-008 "Typed errors": a tool result with isError and structuredContent {error}.
-function assertDomain(response: Json, code: string) {
+function assertDomain(response: Json, code: string, cause?: unknown) {
   assert.equal(response.error, undefined, `${code}: ${JSON.stringify(response.error)}`);
-  assert.deepEqual(response.result, {isError: true, structuredContent: {error: code}, content: [{type: 'text', text: code}]});
+  assert.deepEqual(response.result, {isError: true, structuredContent: {error: code}, content: [{type: 'text', text: code}, advice(code, cause)]});
 }
 
 function assertInvalid(response: Json, label: string) {
   assert.equal(response.result, undefined, `${label}: ${JSON.stringify(response.result)}`);
   assert.equal(response.error.code, -32602, label);
-  assert.deepEqual(response.error.data, {code: 'INVALID_INPUT'}, label);
+  assert.deepEqual([response.error.data.code, response.error.data.action], ['INVALID_INPUT', 'change'], label);
 }
 
 function rows(path: string): Json[] {
@@ -155,20 +157,20 @@ function exportHash(f: Fixture): string {
   }
 }
 
-test('without a proposal store the server is as before: the read tools, and the proposal names are unknown', {timeout: 60_000}, async t => {
+test('without a proposal store the server is as before: the read tools, and the proposal names are unknown', {timeout: HANG_MS}, async t => {
   const f = fixture(t);
   const s = await server(t, f, {proposals: null});
   assert.deepEqual((await s.tools()).map(tool => tool.name).sort(), READ_TOOLS);
   for (const name of PROPOSE) {
     const response = await s.call(name, observe());
     assert.equal(response.error.code, -32602);
-    assert.deepEqual(response.error.data, {code: 'UNKNOWN_TOOL'});
+    assert.deepEqual(response.error.data, {code: 'UNKNOWN_TOOL', action: 'change'});
   }
   await s.stop();
   assert.deepEqual(readdirSync(f.dir).filter(name => name.startsWith('proposals')), []);
 });
 
-test('CORTEX_PROPOSALS_DB alone publishes nothing: only the launch argument does', {timeout: 60_000}, async t => {
+test('CORTEX_PROPOSALS_DB alone publishes nothing: only the launch argument does', {timeout: HANG_MS}, async t => {
   const f = fixture(t);
   const before = process.env.CORTEX_PROPOSALS_DB;
   process.env.CORTEX_PROPOSALS_DB = f.proposals;
@@ -178,7 +180,7 @@ test('CORTEX_PROPOSALS_DB alone publishes nothing: only the launch argument does
   assert.equal(existsSync(f.proposals), false);
 });
 
-test('discovery: closed and versioned schemas, no identity or decision argument, no tool that decides', {timeout: 60_000}, async t => {
+test('discovery: closed and versioned schemas, no identity or decision argument, no tool that decides', {timeout: HANG_MS}, async t => {
   const f = fixture(t);
   const s = await server(t, f);
   const tools = await s.tools();
@@ -186,7 +188,9 @@ test('discovery: closed and versioned schemas, no identity or decision argument,
   for (const tool of tools.filter(tool => PROPOSE.includes(tool.name))) {
     assert.equal(tool.inputSchema.additionalProperties, false, tool.name);
     assert.equal(tool.inputSchema.properties.provenance.additionalProperties, false, tool.name);
-    assert.deepEqual([...tool.inputSchema.required].sort(), Object.keys(tool.inputSchema.properties).sort(), tool.name);
+    assert.deepEqual(tool.inputSchema.required,
+      {cortex_propose_observe: ['text'], cortex_propose_correct: ['record_id', 'expected_version', 'text', 'reason'],
+        cortex_propose_revoke: ['record_id', 'expected_version', 'reason']}[tool.name as string], tool.name);
     assert.doesNotMatch(Object.keys(tool.inputSchema.properties).join(' '),
       /namespace|principal|state|accept|reject|approv|decid|ttl|expires|proposal_id|path/i, tool.name);
     // Two closed forms: the envelope with the receipt, and the SC-008 refusal.
@@ -198,19 +202,19 @@ test('discovery: closed and versioned schemas, no identity or decision argument,
     assert.deepEqual(Object.keys(refused.properties), ['error'], tool.name);
     assert.equal(tool.annotations.readOnlyHint, false, tool.name);
     assert.equal(tool.annotations.destructiveHint, false, tool.name);
-    assert.equal(tool._meta.schema_version, '1', tool.name);
+    assert.equal(tool._meta.schema_version, tool.name === 'cortex_propose_revoke' ? '2' : '3', tool.name);
   }
   for (const name of ['cortex_accept_proposal', 'cortex_reject_proposal', 'cortex_proposals_accept',
     'cortex_proposals_list', 'cortex_observe', 'cortex_revoke']) {
     const response = await s.call(name, {proposal_id: 'x'});
-    assert.deepEqual(response.error.data, {code: 'UNKNOWN_TOOL'}, name);
+    assert.deepEqual(response.error.data, {code: 'UNKNOWN_TOOL', action: 'change'}, name);
   }
   for (const method of ['resources/list', 'prompts/list', 'proposals/accept']) {
     assert.equal((await s.request(method, {})).error.code, -32601, method);
   }
 });
 
-test('the SDK client proposes both changes; the store records the launch identity and the client as declared', {timeout: 60_000}, async t => {
+test('the SDK client proposes both changes; the store records the launch identity and the client as declared', {timeout: HANG_MS}, async t => {
   const f = fixture(t);
   const client = new Client({name: 'cortex-sdk-proposer', version: '1.2.3'});
   t.after(() => client.close());
@@ -244,7 +248,7 @@ test('the SDK client proposes both changes; the store records the launch identit
   assert.equal(statSync(f.proposals).mode & 0o777, 0o600);
 });
 
-test('a client name the store cannot hold is dropped, not a refusal', {timeout: 60_000}, async t => {
+test('a client name the store cannot hold is dropped, not a refusal', {timeout: HANG_MS}, async t => {
   const f = fixture(t);
   const client = new Client({name: 'x'.repeat(300), version: ' '});
   t.after(() => client.close());
@@ -255,7 +259,7 @@ test('a client name the store cannot hold is dropped, not a refusal', {timeout: 
   assert.deepEqual([rows(f.proposals)[0]!.client_name, rows(f.proposals)[0]!.client_version], [null, null]);
 });
 
-test('a proposal session changes neither a byte of the main database, nor its ledger, export or search', {timeout: 90_000}, async t => {
+test('a proposal session changes neither a byte of the main database, nor its ledger, export or search', {timeout: HANG_MS}, async t => {
   const f = fixture(t);
   const hash = exportHash(f);
   const before = mainState(f);
@@ -277,7 +281,7 @@ test('a proposal session changes neither a byte of the main database, nor its le
   assert.equal(exportHash(f), hash);
 });
 
-test('replay: byte-identical receipt, also after a restart; a changed field is CONFLICT; identities are independent', {timeout: 90_000}, async t => {
+test('replay: byte-identical receipt, also after a restart; a changed field is CONFLICT; identities are independent', {timeout: HANG_MS}, async t => {
   const f = fixture(t);
   const s = await server(t, f);
   const observed = await s.resultBytes('cortex_propose_observe', observe());
@@ -313,7 +317,7 @@ test('replay: byte-identical receipt, also after a restart; a changed field is C
   assert.equal(rows(f.proposals).length, 4);
 });
 
-test('an identical replay of a revoke already applied returns its receipt, not STALE_VERSION (gap G8)', {timeout: 60_000}, async t => {
+test('an identical replay of a revoke already applied returns its receipt, not STALE_VERSION (gap G8)', {timeout: HANG_MS}, async t => {
   const f = fixture(t);
   const s = await server(t, f);
   const first = await s.resultBytes('cortex_propose_revoke', revoke(f.own));
@@ -326,7 +330,7 @@ test('an identical replay of a revoke already applied returns its receipt, not S
   assertDomain(await again.call('cortex_propose_revoke', revoke(f.own, 'r-new')), 'STALE_VERSION');
 });
 
-test('a replay returns the original receipt after the proposal expired or a restore ended it', {timeout: 60_000}, async t => {
+test('a replay returns the original receipt after the proposal expired or a restore ended it', {timeout: HANG_MS}, async t => {
   const f = fixture(t);
   const s = await server(t, f);
   const receipt = await s.resultBytes('cortex_propose_observe', observe());
@@ -338,7 +342,7 @@ test('a replay returns the original receipt after the proposal expired or a rest
   assert.equal(rows(f.proposals)[0]!.state, 'FAILED');
 });
 
-test('an id of another namespace and an absent id answer the same bytes, with no trace on stderr', {timeout: 60_000}, async t => {
+test('an id of another namespace and an absent id answer the same bytes, with no trace on stderr', {timeout: HANG_MS}, async t => {
   const f = fixture(t);
   const s = await server(t, f);
   const absent = await s.resultBytes('cortex_propose_revoke', revoke('00000000-0000-4000-8000-000000000000'));
@@ -350,7 +354,7 @@ test('an id of another namespace and an absent id answer the same bytes, with no
   assert.equal(s.stderr(), '');
 });
 
-test('the launch identity is the only one: forged identity, decision and unknown arguments are INVALID_INPUT', {timeout: 60_000}, async t => {
+test('the launch identity is the only one: forged identity, decision and unknown arguments are INVALID_INPUT', {timeout: HANG_MS}, async t => {
   const f = fixture(t);
   const s = await server(t, f);
   for (const [name, args] of [['cortex_propose_observe', observe()], ['cortex_propose_revoke', revoke(f.own)]] as const) {
@@ -361,7 +365,8 @@ test('the launch identity is the only one: forged identity, decision and unknown
     for (const bad of [null, [], 'text', 7]) assertInvalid(await s.call(name, bad), `${name} arguments ${JSON.stringify(bad)}`);
     assertInvalid(await s.request('tools/call', {name}), `${name} without arguments`);
     assertInvalid(await s.request('tools/call', {name, arguments: args, task: {ttl: 1000}}), `${name} task`);
-    for (const missing of Object.keys(args)) {
+    // What the schema requires; the server fills in the rest.
+    for (const missing of name === 'cortex_propose_observe' ? ['text'] : ['record_id', 'expected_version', 'reason']) {
       const {[missing]: _, ...rest} = args;
       assertInvalid(await s.call(name, rest), `${name} without ${missing}`);
     }
@@ -370,7 +375,7 @@ test('the launch identity is the only one: forged identity, decision and unknown
   assert.equal(s.stderr(), '');
 });
 
-test('size and type bounds of SC-008: the limit is accepted, one byte more is INVALID_INPUT', {timeout: 90_000}, async t => {
+test('size and type bounds of SC-008: the limit is accepted, one byte more is INVALID_INPUT', {timeout: HANG_MS}, async t => {
   const f = fixture(t);
   const s = await server(t, f);
   const prov = (source_ref: string) => ({provenance: {source_ref, observed_at: OBSERVED}});
@@ -410,7 +415,7 @@ test('size and type bounds of SC-008: the limit is accepted, one byte more is IN
   assert.equal(rows(f.proposals).length, good.length);
 });
 
-test('pending quota: LIMIT_EXCEEDED changes nothing, replays keep answering, the quota is checked before the revoke target', {timeout: 120_000}, async t => {
+test('pending quota: LIMIT_EXCEEDED changes nothing, replays keep answering, the quota is checked before the revoke target', {timeout: HANG_MS}, async t => {
   const f = fixture(t);
   const s = await server(t, f);
   const first = await s.resultBytes('cortex_propose_observe', observe());
@@ -427,7 +432,7 @@ test('pending quota: LIMIT_EXCEEDED changes nothing, replays keep answering, the
   receiptOf(await other.call('cortex_propose_observe', observe()));
 });
 
-test('store size ceiling: LIMIT_EXCEEDED over the wire, and a replay still answers', {timeout: 240_000}, async t => {
+test('store size ceiling: LIMIT_EXCEEDED over the wire, and a replay still answers', {timeout: HANG_MS}, async t => {
   const f = fixture(t);
   const s = await server(t, f);
   const first = await s.resultBytes('cortex_propose_observe', observe());
@@ -471,7 +476,7 @@ test('the store runs the advisory check only for a new proposal under quota, ins
   assert.equal(calls, 1);
 });
 
-test('expired identity: both tools refuse, also an identical replay, and neither database changes', {timeout: 60_000}, async t => {
+test('expired identity: both tools refuse, also an identical replay, and neither database changes', {timeout: HANG_MS}, async t => {
   const f = fixture(t);
   const s = await server(t, f);
   receiptOf(await s.call('cortex_propose_observe', observe()));
@@ -513,13 +518,13 @@ test('unit: an injected clock moves the expiry boundary, and validation and expi
   assert.notDeepEqual(touched, []);
 });
 
-test('a locked proposal store is UNAVAILABLE: nothing stored, only the code on stderr, the server keeps serving', {timeout: 60_000}, async t => {
+test('a locked proposal store is UNAVAILABLE: nothing stored, only the code on stderr, the server keeps serving', {timeout: HANG_MS}, async t => {
   const f = fixture(t);
   const s = await server(t, f);
   const lock = new DatabaseSync(f.proposals);
   lock.exec('BEGIN EXCLUSIVE');
   assertDomain(await s.call('cortex_propose_observe', observe('SECRETKEY', {text: 'SECRETTEXT',
-    provenance: {source_ref: 'SECRETSOURCE', observed_at: OBSERVED}})), 'UNAVAILABLE');
+    provenance: {source_ref: 'SECRETSOURCE', observed_at: OBSERVED}})), 'UNAVAILABLE', {errcode: 5});
   lock.exec('ROLLBACK');
   lock.close();
   assert.equal(rows(f.proposals).length, 0);
@@ -527,7 +532,7 @@ test('a locked proposal store is UNAVAILABLE: nothing stored, only the code on s
   assert.equal(s.stderr(), '{"error":"UNAVAILABLE"}\n');
 });
 
-test('disconnect while a proposal waits for a lock: exit within 2000 ms and nothing half-written', {timeout: 60_000}, async t => {
+test('disconnect while a proposal waits for a lock: exit within 2000 ms and nothing half-written', {timeout: HANG_MS}, async t => {
   const f = fixture(t);
   const s = await server(t, f);
   const lock = new DatabaseSync(f.proposals);
@@ -538,12 +543,12 @@ test('disconnect while a proposal waits for a lock: exit within 2000 ms and noth
   s.child.stdin.end();
   const [code] = await s.exited;
   assert.equal(code, 0, s.stderr());
-  assert.ok(Date.now() - started < 2000, `took ${Date.now() - started} ms`);
+  measured(t, Date.now() - started, 2000, 'exit while waiting for the proposal store');
   lock.exec('ROLLBACK');
   assert.equal(rows(f.proposals).length, 0);
 });
 
-test('disconnect while a revoke check waits for the main database: UNAVAILABLE, exit within 2000 ms, nothing queued', {timeout: 60_000}, async t => {
+test('disconnect while a revoke check waits for the main database: UNAVAILABLE, exit within 2000 ms, nothing queued', {timeout: HANG_MS}, async t => {
   const f = fixture(t);
   const s = await server(t, f);
   const lock = new DatabaseSync(f.database);
@@ -555,13 +560,13 @@ test('disconnect while a revoke check waits for the main database: UNAVAILABLE, 
   const [code] = await s.exited;
   const took = Date.now() - started;
   assert.equal(code, 0, s.stderr());
-  assert.ok(took < 2000, `took ${took} ms`);
-  assertDomain(await answer, 'UNAVAILABLE');
+  measured(t, took, 2000, 'exit while waiting for the main database');
+  assertDomain(await answer, 'UNAVAILABLE', {errcode: 5});
   lock.exec('ROLLBACK');
   assert.equal(rows(f.proposals).length, 0);
 });
 
-test('disconnect right after a proposal call leaves it whole or absent, and a replay agrees',{timeout: 60_000}, async t => {
+test('disconnect right after a proposal call leaves it whole or absent, and a replay agrees',{timeout: HANG_MS}, async t => {
   const f = fixture(t);
   const s = await server(t, f);
   s.send({jsonrpc: '2.0', id: 90, method: 'tools/call', params: {name: 'cortex_propose_observe', arguments: observe()}});
@@ -575,7 +580,7 @@ test('disconnect right after a proposal call leaves it whole or absent, and a re
   assert.equal(rows(f.proposals).length, 1);
 });
 
-test('several queued proposals and end of input: the first is answered, the rest are dropped and can be sent again', {timeout: 60_000}, async t => {
+test('several queued proposals and end of input: the first is answered, the rest are dropped and can be sent again', {timeout: HANG_MS}, async t => {
   const f = fixture(t);
   const s = await server(t, f);
   let stdout = '';
@@ -593,7 +598,7 @@ test('several queued proposals and end of input: the first is answered, the rest
   assert.equal(code, 0, s.stderr());
   const answers = stdout.split('\n').filter(Boolean).map(line => JSON.parse(line) as Json);
   assert.deepEqual(answers.map(answer => answer.id), [100]);
-  assertDomain(answers[0]!, 'UNAVAILABLE');
+  assertDomain(answers[0]!, 'UNAVAILABLE', {errcode: 5});
   lock.exec('ROLLBACK');
   assert.equal(rows(f.proposals).length, 0);
   const again = await server(t, f);
@@ -616,7 +621,7 @@ test('the S6 scope confirmation is not tied to one pull request and is not claim
   assert.doesNotMatch(read('docs/contracts/receipts/EC-04-acceptance-draft.md'), /S6, not granted/);
 });
 
-test('startup refuses a proposal path that is the main database or open to others, without touching either', {timeout: 90_000}, async t => {
+test('startup refuses a proposal path that is the main database or open to others, without touching either', {timeout: HANG_MS}, async t => {
   const f = fixture(t);
   const before = mainState(f);
   symlinkSync(f.database, join(f.dir, 'soft.sqlite'));
@@ -629,7 +634,7 @@ test('startup refuses a proposal path that is the main database or open to other
     let stdout = '', stderr = '';
     child.stdout.setEncoding('utf8').on('data', chunk => { stdout += chunk; });
     child.stderr.setEncoding('utf8').on('data', chunk => { stderr += chunk; });
-    const timer = setTimeout(() => child.kill('SIGKILL'), 15_000);
+    const timer = setTimeout(() => child.kill('SIGKILL'), HANG_MS);
     const [code] = await once(child, 'close');
     clearTimeout(timer);
     return {code, stdout, stderr};
@@ -654,7 +659,7 @@ test('startup refuses a proposal path that is the main database or open to other
   assert.deepEqual(mainState(f), before);
 });
 
-test('a third-party client proposes both changes', {timeout: 90_000}, async t => {
+test('a third-party client proposes both changes', {timeout: HANG_MS}, async t => {
   const f = fixture(t);
   const cli = join(root, 'node_modules', '@modelcontextprotocol', 'inspector', 'cli', 'build', 'cli.js');
   const run = async (name: string, args: Json) => {
@@ -665,7 +670,7 @@ test('a third-party client proposes both changes', {timeout: 90_000}, async t =>
     let stdout = '', stderr = '';
     child.stdout.setEncoding('utf8').on('data', chunk => { stdout += chunk; });
     child.stderr.setEncoding('utf8').on('data', chunk => { stderr += chunk; });
-    const timer = setTimeout(() => child.kill('SIGKILL'), 30_000);
+    const timer = setTimeout(() => child.kill('SIGKILL'), HANG_MS);
     const [code] = await once(child, 'close');
     clearTimeout(timer);
     assert.equal(code, 0, stderr);

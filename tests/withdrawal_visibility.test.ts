@@ -54,7 +54,8 @@ test('a withdrawal hides the text in search, get, export and in the restore of a
     closed = true;
     rmSync(db);
     process.env.CORTEX_WITHDRAWAL_WATERMARK = watermark;
-    const restored = new Store(db);
+    // The open of `restore`: a lost database is recovered through no other (SC-006 A3).
+    const restored = new Store(db, false, undefined, undefined, {exclusive: true});
     try {
       assert.deepEqual(restored.execute(scope, 'restore', oldBundle), {restored: 1});
       assert.equal((restored.execute(scope, 'get', {record_id}) as any).text, null);

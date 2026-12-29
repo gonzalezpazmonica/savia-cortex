@@ -1,3 +1,4 @@
+import { HANG_MS } from './support/hang.ts';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -27,7 +28,7 @@ function observe(scope: string, database: string, diagnose: boolean) {
   return spawnSync(process.execPath, [
     '--disable-warning=ExperimentalWarning', '--experimental-strip-types', cli, 'observe', scope, database,
   ], {input: JSON.stringify({source_ref: 'fixture:1', observed_at: '2026-11-28T12:00:00Z',
-    text: 'synthetic note', idempotency_key: 'k1'}), encoding: 'utf8', env, timeout: 15_000});
+    text: 'synthetic note', idempotency_key: 'k1'}), encoding: 'utf8', env, timeout: HANG_MS});
 }
 
 // Two ways the store fails with a raw error: at open (a directory is not a database)
@@ -76,7 +77,7 @@ test('with CORTEX_DIAGNOSE=1 an expected CortexError adds nothing', t => {
   const {dir, scope} = setup(t);
   const run = spawnSync(process.execPath, [
     '--disable-warning=ExperimentalWarning', '--experimental-strip-types', cli, 'observe', scope, join(dir, 'unused.sqlite'),
-  ], {input: '{"not":"an observation"}', encoding: 'utf8', env: {...process.env, CORTEX_DIAGNOSE: '1'}, timeout: 15_000});
+  ], {input: '{"not":"an observation"}', encoding: 'utf8', env: {...process.env, CORTEX_DIAGNOSE: '1'}, timeout: HANG_MS});
   assert.equal(run.status, 1);
   assert.equal(run.stderr.split('\n').length, 2, run.stderr);
 });
