@@ -5,7 +5,7 @@ import { deliver, deliverExam, type ExamPlan, type Notice, type Package, type Pl
   type Usage, type Where } from './egress.ts';
 import { loadModelConfig, type ModelConfig } from './egress_config.ts';
 import { CortexError } from './errors.ts';
-import { askModel, type Kind, promptBytes, questionBytes, QUESTIONS_TEXT, type Reply, type State } from './model_client.ts';
+import { askModel, askUnion, type Kind, promptBytes, questionBytes, QUESTIONS_TEXT, type Reply, type State, unionBytes, type UnionReply } from './model_client.ts';
 import { sha } from './schema.ts';
 
 export type { Kind };
@@ -156,4 +156,25 @@ export async function judgePair(request: Omit<Where, 'plan'> & {yes: string; sig
     if (reply.answer === 'no') return {state: 'OK', propose: false};
   }
   return {state: 'OK', propose: true};
+}
+
+// ---- Two notes to join (SC-024)
+
+// `cut` gives the numbered sentences of a note. The question has no exam of its own: it is asked only of a model that passed the
+// one of "same idea", it answers with numbers alone, and the person reads all that they come to.
+export type Cut = (text: string) => string[];
+
+const unionPlan = (texts: string[], cut: Cut): Plan => ({calls: 1, overhead_bytes: unionBytes(texts.map(cut)) -
+  Buffer.byteLength(JSON.stringify({schema_version: 1, notes: texts.map((text, i) => ({n: i + 1, text}))}), 'utf8')});
+
+export const unionNotice = (where: Omit<Where, 'plan'>, texts: string[], cut: Cut): Notice => prepareNotice({...where, plan: unionPlan(texts, cut)});
+
+// The numbers it chose, counted through the two notes as the notice lists them.
+export async function judgeUnion(request: Omit<Where, 'plan'> & {yes: string; signal?: AbortSignal}, texts: string[], cut: Cut): Promise<UnionReply> {
+  const {signal, ...where} = request;
+  if (!standing(where.configPath).may_propose.same) {
+    throw new CortexError('MODEL_NOT_EXAMINED', 'the model of the configuration has not passed the exam for this. Nothing left');
+  }
+  const answer = await deliver({...where, plan: unionPlan(texts, cut)}, (pack, route) => askUnion(route, pack, cut, signal));
+  return answer.reply as UnionReply;
 }

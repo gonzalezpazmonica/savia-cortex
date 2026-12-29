@@ -11,11 +11,11 @@ import { Store } from './store.ts';
 import { type Applied, type AnswerName, applyBatch, type ApplyReply, type BatchView, type Before, showBatch, undo, type UndoneCard, type UndoReply } from './tidy_apply.ts';
 import { cardRemarks } from './tidy_candidates.ts';
 // Only the types: what reaches a model is loaded when --con-modelo asks for it.
-import type { Prepared, Searched, SearchNotice } from './tidy_model.ts';
+import type { Prepared, PreparedUnions, Searched, SearchedUnions, SearchNotice, UnionNotice } from './tidy_model.ts';
 import { type Remark, remarks, type Report, searchNotes } from './tidy_rules.ts';
 import { type Kind, KIND_NAMES, MAX_WAITING, type Reason, type Summary, TidyStore } from './tidy_store.ts';
 
-export const TIDY_USAGE = `Usage: cortex ordenar buscar <scope.json> <database> <proposal-store> [--con-modelo [--without <record_id>]... [--huella <fingerprint>]] [--json]
+export const TIDY_USAGE = `Usage: cortex ordenar buscar <scope.json> <database> <proposal-store> [--con-modelo [--unir] [--without <record_id>]... [--huella <fingerprint>]] [--json]
        cortex ordenar lista <scope.json> <database> <proposal-store> [--json]
        cortex ordenar ver <scope.json> <database> <proposal-store> <${KIND_NAMES.join('|')}> [--skip <n>] [--limit <n>] [--json]
        cortex ordenar ver <scope.json> <database> <proposal-store> <batch_id|proposal_id> [--json]
@@ -29,13 +29,14 @@ type Verb = typeof VERBS[number];
 type Args = {verb: Verb; scopePath: string; database: string; proposals: string; id: string; json: boolean; yes: boolean;
   page: {skip?: number; limit?: number};
   // SC-023, of `buscar`: the notes taken out of the list and the fingerprint of the notice that the person says yes to.
-  model: {without: string[]; yes?: string} | undefined};
+  // `join`: which sentences to join of the notes that already wait as the same idea (SC-024).
+  model: {without: string[]; join: boolean; yes?: string} | undefined};
 
 function parse([first, ...argv]: string[]): Args | undefined {
   const verb = VERBS.find(name => name === first);
   const positional: string[] = [];
   const page: Args['page'] = {};
-  let json = false, yes = false, withModel = false, accepted: string | undefined;
+  let json = false, yes = false, withModel = false, join = false, accepted: string | undefined;
   const without: string[] = [];
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
@@ -44,6 +45,7 @@ function parse([first, ...argv]: string[]): Args | undefined {
     else if (arg === '--yes' && verb === 'deshacer' && !yes) yes = true;
     else if (name && verb === 'ver' && page[name] === undefined && /^\d{1,15}$/.test(argv[i + 1] ?? '')) page[name] = Number(argv[++i]);
     else if (arg === '--con-modelo' && verb === 'buscar' && !withModel) withModel = true;
+    else if (arg === '--unir' && verb === 'buscar' && !join) join = true;
     else if (arg === '--without' && verb === 'buscar' && argv[i + 1]) without.push(argv[++i]);
     else if (arg === '--huella' && verb === 'buscar' && accepted === undefined && /^[0-9a-f]{64}$/.test(argv[i + 1] ?? '')) accepted = argv[++i];
     else if (arg.startsWith('--')) return undefined;
@@ -51,10 +53,10 @@ function parse([first, ...argv]: string[]): Args | undefined {
   }
   const [scopePath, database, proposals, id = ''] = positional;
   const wanted = verb === 'ver' || verb === 'deshacer' ? 4 : 3;
-  if (!verb || (!withModel && (without.length > 0 || accepted !== undefined)) || positional.length !== wanted || positional.some(value => !value) ||
+  if (!verb || (!withModel && (join || without.length > 0 || accepted !== undefined)) || positional.length !== wanted || positional.some(value => !value) ||
       (Object.keys(page).length > 0 && !KIND_NAMES.some(kind => kind === id))) return undefined;
   return {verb, scopePath, database, proposals, id, json, yes, page,
-    model: withModel ? {without, ...(accepted !== undefined && {yes: accepted})} : undefined};
+    model: withModel ? {without, join, ...(accepted !== undefined && {yes: accepted})} : undefined};
 }
 
 async function readOrder(): Promise<unknown> {
@@ -93,13 +95,15 @@ function quote(text: string): string {
 const one = (value: string) => visible(value, true).shown;
 
 const TITLES: Record<Kind, string> = {repeated: 'repetidas palabra por palabra', similar: 'casi iguales', same_idea: 'la misma idea con otras palabras',
-  contradiction: 'se contradicen', past_date: 'hablan de una fecha que ya pasó'};
+  contradiction: 'se contradicen', past_date: 'hablan de una fecha que ya pasó',
+  union: 'se pueden unir con sus propias frases'};
 const REASONS: Record<Reason, string> = {same_text: 'el texto es el mismo', spacing_or_accents: 'solo cambian espacios, mayúsculas o acentos',
   few_words: 'cambian una o pocas palabras', same_meaning: 'dicen lo mismo de dos maneras', conflict: 'no pueden valer las dos',
-  newer_data: 'una da un dato más nuevo que la otra', date_passed: 'la fecha que dice ya pasó'};
+  newer_data: 'una da un dato más nuevo que la otra', date_passed: 'la fecha que dice ya pasó',
+  each_adds: 'dicen casi lo mismo y cada una aporta algo'};
 const ANSWERS: Record<AnswerName, string> = {keep: 'quedarse con una (record_id): la otra pasa a su historia',
   set_aside: 'apartar una (record_id): deja de usarse y se puede recuperar', both: 'las dos valen', neither: 'ninguna vale: se apartan las dos',
-  join: 'unirlas: todavía no se puede', reject: 'no: dejarlo como está y no volver a proponerlo', later: 'decidirlo en otro momento'};
+  join: 'unirlas en una nota: solo en las tarjetas de tipo «union»', reject: 'no: dejarlo como está y no volver a proponerlo', later: 'decidirlo en otro momento'};
 const DOORS: Record<string, string> = {form: 'con tu sí en el formulario', terminal: 'con tu sí en el terminal', direct: 'escrita directamente, sin preguntar',
   unknown: 'no consta cómo'};
 const STATES: Record<string, string> = {current: 'vigente', replaced: 'sustituida', set_aside: 'apartada', withdrawn: 'retirada', not_found: 'no está'};
@@ -107,7 +111,8 @@ const CODES: Record<NonNullable<Applied['code']>, string> = {
   CHANGED: 'alguna de sus notas ya no está como cuando se propuso. La propuesta se ha quitado',
   HASH_MISMATCH: 'lo que se vio no es lo que hay ahora. Vuelve a mirarla con «ver»',
   HAS_DEPENDENTS: 'otra nota deriva de la que se iría y se borraría con ella. Puedes quedarte con esa, o apartarla',
-  JOIN_NOT_AVAILABLE: 'unir notas todavía no se puede. Sigue en la bandeja',
+  JOIN_NOT_AVAILABLE: 'esta tarjeta no dice con qué frases unirlas. Para eso: «cortex ordenar buscar --con-modelo --unir». Sigue en la bandeja',
+  NOT_JOINABLE: 'ya no se pueden unir: ha cambiado algo de ellas o de lo que se apoya en ellas, o llevan un texto retirado o apartado. La propuesta se ha quitado',
   ANSWERED_BEFORE: 'ya se había respondido otra cosa',
   NOT_FOUND: 'ya no está en la bandeja: sus notas cambiaron, o no es de este permiso'};
 const UNDONE: Record<NonNullable<UndoneCard['code']>, string> = {
@@ -127,7 +132,7 @@ function noteText(note: Omit<Before, 'state'>, title: string, more: string[] = [
 function listText({waiting, max, kinds, left_out, batches}: Summary): string {
   const lines = [waiting === 0 ? 'No hay ninguna propuesta de limpieza.' : waiting === 1 ? '1 propuesta de limpieza espera tu respuesta.' :
     `${waiting} propuestas de limpieza esperan tu respuesta.`];
-  for (const kind of KIND_NAMES) if (kinds[kind] > 0) lines.push(`  ${kind}: ${kinds[kind]} (${TITLES[kind]})`);
+  for (const kind of KIND_NAMES) if ((kinds[kind] ?? 0) > 0) lines.push(`  ${kind}: ${kinds[kind]} (${TITLES[kind]})`);
   if (waiting > 0) lines.push('Nada cambia ni se usa para responder hasta que lo apruebes. Para verlas: «cortex ordenar ver» con uno de esos nombres.');
   if (left_out > 0) lines.push(`${count(left_out, 'propuesta quedó', 'propuestas quedaron')} fuera por no haber sitio (caben ${max}). Vuelve a buscarlas cuando respondas a estas.`);
   if (batches.length > 0) lines.push('', 'Limpiezas hechas, la última primero:');
@@ -141,7 +146,7 @@ function listText({waiting, max, kinds, left_out, batches}: Summary): string {
 function searchText({notes, compared, possible, added, waiting, kinds, left_out, apart, other_kind}: Report, withModel = false): string {
   const lines = [`He mirado ${count(notes, 'nota vigente', 'notas vigentes')} y comparado ${compared} parejas de ${possible} posibles.`,
     `Propuestas nuevas: ${added}. Esperan tu respuesta: ${waiting}.`];
-  for (const kind of KIND_NAMES) if (kinds[kind] > 0) lines.push(`  ${kind}: ${kinds[kind]} (${TITLES[kind]})`);
+  for (const kind of KIND_NAMES) if ((kinds[kind] ?? 0) > 0) lines.push(`  ${kind}: ${kinds[kind]} (${TITLES[kind]})`);
   if (apart > 0) lines.push(`${count(apart, 'pareja no se propone', 'parejas no se proponen')} porque vienen de personas o proyectos distintos y no consta la relación.`);
   if (other_kind > 0) lines.push(`${count(other_kind, 'pareja no se propone', 'parejas no se proponen')} porque sus notas son de tipos distintos.`);
   if (left_out > 0) lines.push(`${count(left_out, 'propuesta queda', 'propuestas quedan')} fuera por no haber sitio (caben ${MAX_WAITING}). Vuelve a buscar cuando respondas a estas.`);
@@ -187,21 +192,62 @@ function modelLines({counts, kinds}: Pick<Prepared, 'counts' | 'kinds'>): string
 function noticeText(notice: SearchNotice): string {
   return [`Van a salir ${count(notice.notes.length, 'nota', 'notas')}, en ${count(notice.pairs, 'pareja', 'parejas')}: como mucho ${calls(notice.calls)} y unos ` +
       `${notice.estimated_tokens} tokens (estimados, sin contar la respuesta). Suele ser mucho menos: el primer «no» descarta la pareja.`,
-    `Destino: ${describeDestination(notice)}`, `Modelo: ${one(notice.model!)}`, `Proyectos permitidos: ${notice.projects.map(one).join(', ')}`,
-    ...notice.notes.map((note, i) => `\n${i + 1}. ${one(note.record_id)}  proyecto ${one(note.project)}\n${quote(note.text)}`),
-    '\nDe cada nota sale solo su texto, con un número. Para quitar una: --without <identificador>.', ...modelLines(notice),
-    `Huella de este aviso: ${notice.fingerprint}`,
-    'Todavía no se ha enviado nada. Para decir que sí, repite la orden añadiendo --huella y esa huella.', ''].join('\n');
+    ...noticeLines(notice), ...modelLines(notice), ...yesLines(notice.fingerprint)].join('\n');
 }
+
+function noticeLines(notice: SearchNotice | UnionNotice): string[] {
+  return [`Destino: ${describeDestination(notice)}`, `Modelo: ${one(notice.model!)}`, `Proyectos permitidos: ${notice.projects.map(one).join(', ')}`,
+    ...notice.notes.map((note, i) => `\n${i + 1}. ${one(note.record_id)}  proyecto ${one(note.project)}\n${quote(note.text)}`),
+    '\nDe cada nota sale solo su texto, con un número. Para quitar una: --without <identificador>.'];
+}
+const yesLines = (fingerprint: string) => [`Huella de este aviso: ${fingerprint}`,
+  'Todavía no se ha enviado nada. Para decir que sí, repite la orden añadiendo --huella y esa huella.', ''];
 
 function searchedText(done: Searched): string {
   const lines = [`Propuestas nuevas del modelo ${one(done.model)}: ${done.added.length}. En esta pasada se ha preguntado por ${count(done.asked, 'pareja', 'parejas')}, ` +
     `en ${calls(done.used.calls)} y unos ${done.used.tokens} tokens.`, ...modelLines(done)];
+  return [...lines, ...endLines(done), ''].join('\n');
+}
+
+function endLines(done: Pick<Searched, 'unusable' | 'changed' | 'stopped'>): string[] {
+  const lines: string[] = [];
   if (done.unusable > 0) lines.push(`${count(done.unusable, 'respuesta no servía y se ha descartado', 'respuestas no servían y se han descartado')}.`);
   if (done.changed > 0) lines.push(`${count(done.changed, 'pareja no se propone', 'parejas no se proponen')} porque sus notas han cambiado mientras tanto.`);
   if (done.stopped !== null) lines.push(`La búsqueda se ha parado: ${STOPPED[done.stopped]}. Lo ya propuesto se queda y la próxima sigue donde iba.`);
   lines.push('El recibo: «cortex salida recibos». Las propuestas: «cortex ordenar lista».');
-  return lines.join('\n') + '\n';
+  return lines;
+}
+
+// All that the union would say, sentence by sentence, and what stays out of it.
+function unionLines({source_ref, sentences, lost, same_source}: NonNullable<BatchView['cards'][number]['union']>): string[] {
+  const list = (copied: typeof sentences) => copied.flatMap(({record_id, sentence, text}) => [`  Frase ${sentence} de ${one(record_id)}:`, quote(text)]);
+  return ['  Así quedaría la nota, con estas frases copiadas tal cual, en este orden:', ...list(sentences), '  Su origen sería:', quote(source_ref),
+    ...(lost.length === 0 ? ['  No se pierde ninguna frase.'] : ['  Se perderían de lo que se usa, y quedarían en la historia de su nota:', ...list(lost)]),
+    same_source ? '  Las dos vienen de la misma fuente: la unión cuenta como un solo apoyo.' : '  La unión es una nota y cuenta como un solo apoyo.',
+    '  Las dos notas pasan a su historia. Si después se retira una, la unión se deshace y la otra vuelve entera.'];
+}
+
+function unionCounts({counts, kind}: Pick<PreparedUnions, 'counts' | 'kind'>): string[] {
+  const lines: string[] = [];
+  if (kind?.state === 'not_passed') lines.push(`El modelo no ha aprobado la parte «${QUESTIONS.same}» del examen, y sin ella no se le pregunta cómo unir.`);
+  if (kind?.state === 'refused') lines.push(`Ya no se buscan uniones: has dicho que no a ${kind.refused} de ${kind.answered} de este modelo.`);
+  if (counts !== null) {
+    lines.push(`De ${count(counts.waiting, 'pareja que espera', 'parejas que esperan')} como «${QUESTIONS.same}» de este modelo, quedan ${counts.left} por preguntar.`);
+    if (counts.not_joinable > 0) lines.push(`${count(counts.not_joinable, 'no se puede unir', 'no se pueden unir')}: no consta bien de quién o de dónde son, ` +
+      'algo se apoya en ellas, no está claro dónde acaba cada frase, o llevan dentro un texto retirado.');
+  }
+  return lines;
+}
+
+function unionNoticeText(notice: UnionNotice): string {
+  return [`Van a salir ${count(notice.notes.length, 'nota', 'notas')}, en ${count(notice.pairs, 'pareja', 'parejas')}: ${calls(notice.calls)} y unos ` +
+      `${notice.estimated_tokens} tokens (estimados, sin contar la respuesta). El modelo solo contesta con números de frase; Cortex copia las frases.`,
+    ...noticeLines(notice), ...unionCounts(notice), ...yesLines(notice.fingerprint)].join('\n');
+}
+
+function searchedUnionsText(done: SearchedUnions): string {
+  const lines = [`Uniones propuestas por el modelo ${one(done.model)}: ${done.added.length}, en ${calls(done.used.calls)} y unos ${done.used.tokens} tokens.`, ...unionCounts(done)];
+  return [...lines, ...endLines(done), ''].join('\n');
 }
 
 function batchText({kind, total, next, cards, batch_hash}: BatchView, more: (card: BatchView['cards'][number]) => Remark[]): string {
@@ -215,6 +261,7 @@ function batchText({kind, total, next, cards, batch_hash}: BatchView, more: (car
       lines.push(noteText(note, 'Nota', [...(below.length === 0 ? [] : [`  De ella derivan ${count(below.length, 'nota', 'notas')}.`]),
         ...(conclusions.length === 0 ? [] : [`  En ella se apoyan ${count(conclusions.length, 'conclusión', 'conclusiones')}.`])]));
     }
+    if (card.union !== undefined) lines.push(...unionLines(card.union));
     if (card.stays !== null) lines.push(`  Con un solo sí para todas se quedaría ${one(card.stays)}.`);
     for (const {says, words} of [...remarks(card), ...more(card)]) lines.push(`  ${says}`, ...(words === undefined ? [] : [quote(words)]));
     lines.push(`  Huella de la tarjeta: ${card.card_hash}`);
@@ -308,9 +355,9 @@ export async function tidyCommand(argv: string[]) {
 const ENDING = ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGQUIT'] as const;
 
 // SC-023. The rules have already searched, and what they found is in the tray whatever happens here.
-async function askTheModel(args: Args, {without, yes}: NonNullable<Args['model']>, scope: Scope, report: Report,
+async function askTheModel(args: Args, {without, join, yes}: NonNullable<Args['model']>, scope: Scope, report: Report,
     print: (value: object, text: string) => void) {
-  const {prepareSearch, searchWithModel} = await import('./tidy_model.ts');
+  const {prepareSearch, prepareUnions, searchUnions, searchWithModel} = await import('./tidy_model.ts');
   const where = {configPath: configPathFromEnv(), scopePath: args.scopePath, database: args.database, proposals: args.proposals, without};
   const progress = (what: 'reading' | 'asking', done: number, of: number) => {
     if (done > 0 && done % 20 === 0) process.stderr.write(`${what === 'reading' ? 'notas miradas' : 'parejas preguntadas'}: ${done} de ${of}\n`);
@@ -319,6 +366,13 @@ async function askTheModel(args: Args, {without, yes}: NonNullable<Args['model']
     const contradictions = model.status === 'SEARCHED' && model.kinds.contradiction.state === 'searched' ? 'searched' : report.contradictions;
     print({schema_version: 1, ...report, contradictions, model}, searchText(report, true) + '\n' + text);
   };
+  const sayUnions = (unions: PreparedUnions | SearchedUnions, text: string) =>
+    print({schema_version: 1, ...report, unions}, searchText(report, true) + '\n' + text);
+  if (yes === undefined && join) {
+    const prepared = prepareUnions(where, scope);
+    return sayUnions(prepared, prepared.status === 'NOTICE' ? unionNoticeText(prepared) :
+      [`${NOTHING[prepared.status]}. No ha salido ninguna nota.`, ...unionCounts(prepared), ''].join('\n'));
+  }
   if (yes === undefined) {
     const prepared = prepareSearch(where, scope, progress);
     return say(prepared, prepared.status === 'NOTICE' ? noticeText(prepared) :
@@ -329,8 +383,8 @@ async function askTheModel(args: Args, {without, yes}: NonNullable<Args['model']
   // The program of the model has a group of its own: whatever ends Cortex has to end it.
   for (const name of ENDING) process.once(name, cancel);
   try {
-    const done = await searchWithModel(where, scope, yes, stop.signal, progress);
-    say(done, searchedText(done));
+    const done = join ? await searchUnions(where, scope, yes, stop.signal, progress) : await searchWithModel(where, scope, yes, stop.signal, progress);
+    if ('kind' in done) sayUnions(done, searchedUnionsText(done)); else say(done, searchedText(done));
     if (done.stopped !== null) process.exitCode = 1;
   } finally {
     for (const name of ENDING) process.off(name, cancel);

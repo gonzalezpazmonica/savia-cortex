@@ -1,12 +1,12 @@
 # The tidy tray (contract v0)
 
-**Status:** proposed, with [SC-019](../specs/SC-019-tidy-tray.md); the model with [SC-023](../specs/SC-023-tidy-with-model.md). Names and shapes are not frozen. It is for whoever writes a detector (rules or a model) and for whoever shows the tray (the terminal, a conversation, a page): both use this interface and neither writes to the main database.
+**Status:** proposed, with [SC-019](../specs/SC-019-tidy-tray.md); the model with [SC-023](../specs/SC-023-tidy-with-model.md); joining with [SC-024](../specs/SC-024-verbatim-union.md). Names and shapes are not frozen. It is for whoever writes a detector (rules or a model) and for whoever shows the tray (the terminal, a conversation, a page): both use this interface and neither writes to the main database.
 
 Cortex proposes, a person answers, and nothing in the tray is used to answer anything before that. The data below is invented.
 
 ## Files
 
-- The tray is two tables, `tidy_proposals` and `tidy_passes`, in the proposal store that the person already configures ([its rules](mcp-v0-proposals.md#one-database-per-proposal-store) apply: one store per database, owner only). The main database gets no table.
+- The tray is two tables, `tidy_proposals` and `tidy_passes`, in the proposal store that the person already configures ([its rules](mcp-v0-proposals.md#one-database-per-proposal-store) apply: one store per database, owner only). The main database gets one table, for [joining](#joining-two-notes-srctidy_unionts).
 - It keeps the identifier and version of each note, the kind, the reason, who says it and the answer. It keeps no text, no hash of a text, and none of the hashes that `ver` gives.
 - Every proposal belongs to one principal and namespace. Those of another are as if they were not there.
 
@@ -27,6 +27,7 @@ tray.summary(main, scope);
 | `same_idea` | `same_meaning` | 2 |
 | `contradiction` | `conflict`, `newer_data` | 2 |
 | `past_date` | `date_passed` | 1 |
+| `union` | `each_adds` | 2, and [which sentences](#joining-two-notes-srctidy_unionts) of them |
 
 There is no kind, reason or answer that withdraws a note. A malformed candidate, or a model name with spaces, refuses the whole call with `INVALID_INPUT`.
 
@@ -144,7 +145,7 @@ A proposal does not expire. It goes by itself when any of its notes is corrected
 | `both` | Both hold. Nothing changes, and it is remembered | Pairs |
 | `reject` | No. Nothing changes, and it is remembered | All |
 | `later` | It goes on waiting | All |
-| `join` | Declared and refused for now (`JOIN_NOT_AVAILABLE`) | Pairs |
+| `join` | Writes one note with the sentences that the card shows, and both go to its history. On any other pair it is refused (`JOIN_NOT_AVAILABLE`) | `union` |
 
 For `repeated`, one yes for all: `"all": "keep_first"` in the order, and no `answer` in its cards. That is the only order of more than 10 cards.
 
@@ -174,7 +175,8 @@ The order is refused whole, before any card, with `INVALID_INPUT` (shape, an ans
 | `CHANGED` | A note, also the one that would stay, was corrected, set aside or withdrawn. `changed` names it and how it is now. The proposal leaves the tray |
 | `HASH_MISMATCH` | What was shown is not what there is now. Show it again |
 | `HAS_DEPENDENTS` | Another note derives from the one that would leave and would be erased with it, with no way back. Keep that one, or set it aside |
-| `JOIN_NOT_AVAILABLE` | See `join` |
+| `JOIN_NOT_AVAILABLE` | The card does not say with which sentences: only one of kind `union` does. It goes on waiting |
+| `NOT_JOINABLE` | Of a `union`: it can no longer be made of its notes, or holds a text withdrawn or set aside since. The proposal leaves the tray |
 | `ANSWERED_BEFORE` | It has another answer already |
 | `NOT_FOUND` | It is not in the tray: a note changed before, or it is of somebody else |
 
@@ -256,10 +258,49 @@ It keeps two more tables in the proposal store: `tidy_asked`, the pairs with a n
 
 **What the card says.** `cardRemarks(tray, main, scope, card)` works it out when it is shown; `ver` prints it and `--json` does not. Of the same idea: which one to keep, and the words that only one has, compared whole: a figure with its signs, an accent or a plural that changes is pointed at; capitals are not. It does not see a change of order nor of most small words, and the card says so. Of a contradiction: the four answers, the two dates as dates, the two persons when they are not one, and, if another waiting note names the same source as one of them, that both are one support. `words` are data.
 
+## Joining two notes (`src/tidy_union.ts`)
+
+[SC-024](../specs/SC-024-verbatim-union.md). A union is a note made only of sentences copied from two others. The model says numbers; the program copies.
+
+**Cutting.** `split(text)` gives the sentences with the spaces that follow them, so that together they are the text byte for byte, and `safe`. It is false when it cannot be told where one ends (an initial, «etc.» before a capital, a line that goes on in the next one), when a quotation or parenthesis would be broken, and for tables and code. Such a note is not joined. Sentences count from 1; 40 at most.
+
+**Proposing.** A candidate of kind `union` adds `sentences: [{record_id, sentence}]`, in the order of the union. The tray keeps those numbers and never what they say. `not_joinable` counts, only when there is any, those refused:
+
+- a number that is not there, is repeated or is out of the order of its note; two sentences that say the same; a note that adds nothing, or that the other says whole;
+- two persons, projects or kinds, any of them or the door unknown, a note that others derive from or rest on, or a pair with a contradiction in the tray or refused as one;
+- a text withdrawn before, whole or inside, in a note or in the union.
+
+**The card** has `answers` `join`, `reject` and `later`, and `union`, copied from the notes at that moment and covered by `card_hash`:
+
+```json
+{
+  "text": "El taller abre a las nueve.\nLa llave la tiene Ana.",
+  "source_ref": "acta 3 + correo de Eva",
+  "observed_at": "2026-12-22T09:00:00.000Z",
+  "sentences": [
+    {"record_id": "b", "sentence": 1, "text": "El taller abre a las nueve."},
+    {"record_id": "a", "sentence": 2, "text": "La llave la tiene Ana."}
+  ],
+  "lost": [{"record_id": "a", "sentence": 1, "text": "El taller abre a las 9."}],
+  "same_source": false,
+  "supports": 1
+}
+```
+
+One sentence goes on each line. `lost` are those that stay out; they go on in the history of their note. `supports` is always 1: a union is one note, and `same_source` says whether its two notes name one source.
+
+**Applying** makes the card again inside the write and compares its hash. The table `union_sentences` of the main database keeps, for each sentence, its note, version and number.
+
+**Copies.** A copy with such a union has version 6: `unions` lists every union of the copy as `{record_id, sentences: [{record_id, version, sentence}]}`, with `sentences` null for one written by hand. A union that the list lacks, or whose sentences do not fit, comes back set aside with the warning `UNION_NOT_CHECKED`; `cortex recover` puts it in use once the person has read it. Without the old texts (a copy made without `history`) the notes and the number of sentences are checked, not their words.
+
+**Withdrawing** either note undoes the union ([SC-008 annex A6](../specs/SC-008-A6-undoing-unions.md)): the other one is back whole. **Undoing** the card brings back both and erases the union, which leaves no mark as a withdrawn text. It answers `CHANGED_SINCE` if something rests on the union. If it is cut between the ledger and the database, neither the union nor its notes are served until the same order is sent again, which ends it.
+
+**Asking a model** (`prepareUnions`, `searchUnions`, in `src/tidy_model.ts`): one call for each pair that waits as `same_idea` of that model, which needs the exam of that kind. The notice, caps, receipts and `stopped` are those of [the search](#asking-a-model-srctidy_modelts), with a yes of its own. The reply is `{"code", "sentences": [numbers]}` and nothing else; anything more is thrown away. An empty list is a no and is not asked again while the notes do not change. One more table of the proposal store, `tidy_asked_union`, remembers it.
+
 ## The command
 
 ```text
-cortex ordenar buscar   <scope.json> <database> <proposal-store> [--con-modelo [--without <record_id>]... [--huella <fingerprint>]] [--json]
+cortex ordenar buscar   <scope.json> <database> <proposal-store> [--con-modelo [--unir] [--without <record_id>]... [--huella <fingerprint>]] [--json]
 cortex ordenar lista    <scope.json> <database> <proposal-store> [--json]
 cortex ordenar ver      <scope.json> <database> <proposal-store> <kind> [--skip <n>] [--limit <n>] [--json]
 cortex ordenar ver      <scope.json> <database> <proposal-store> <batch_id|proposal_id> [--json]
@@ -267,7 +308,7 @@ cortex ordenar aplicar  <scope.json> <database> <proposal-store> [--json] < orde
 cortex ordenar deshacer <scope.json> <database> <proposal-store> <batch_id|proposal_id> [--yes] [--json]
 ```
 
-`buscar --con-modelo` searches with the rules and then shows the notice of the model, without sending anything; with `--huella` and its fingerprint it asks. `--json` adds `model` with the objects of that section. Without the option, `buscar` neither reads the configuration of the model nor calls it.
+`buscar --con-modelo` searches with the rules and then shows the notice of the model, without sending anything; with `--huella` and its fingerprint it asks. `--json` adds `model` with the objects of that section. With `--unir` it asks which sentences to join instead, and `--json` adds `unions`. Without `--con-modelo`, `buscar` neither reads the configuration of the model nor calls it.
 
 `--json` prints the objects above, with hidden characters escaped as `\uXXXX`. Without it the output is plain Spanish, with every text behind a `|` margin. `ver` with a batch or a card already applied shows what undoing it would do, as `deshacer` without `--yes`.
 

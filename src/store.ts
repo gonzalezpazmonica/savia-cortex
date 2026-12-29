@@ -122,6 +122,8 @@ export type TidyNote = {record_id: string; version: number; text: string; source
 export type TidyChange = {kept: string | null; left: string[]; reason_code: history.ReasonCode; batch_id: string; position: number;
   answer: string};
 export type TidyReceipt = Receipt & Omit<TidyChange, 'reason_code'> & {at: string};
+// SC-024: a union to be written: its text and which sentence of which note each part is. `make` in `applyUnion` gives it.
+export type UnionText = {text: string; source_ref: string; observed_at: string; sentences: Array<{record_id: string; sentence: number}>};
 // What undoing a card does, would do, or why it cannot. `returns` are in force again; `not_in_use`, those that still are not
 // served because they derive from a note set aside.
 export type TidyUndone = {outcome: 'undone' | 'would_undo' | 'already_undone' | 'not_undone'; returns: string[]; not_in_use: string[];
@@ -746,21 +748,23 @@ export class Store {
       // SC-017: the text of a note set aside is not stored again without saying so.
       const aside = this.asideWith(scope.namespace, text);
       if (aside.some(id => !despiteAside.includes(id))) throw new CortexError('SET_ASIDE', setAsideDetail(aside));
-      const id = randomUUID();
+      const id = this.addNote(scope.namespace, {source_ref, observed_at, text, ...labels, entered_via: door, principal: scope.principal});
       if (replacing) this.written.set(id, {text, despite: new Set(despite), waits});
-      const table = fts.ensureIndex(this.db, scope.namespace);
-      const rowid = this.insert(scope.namespace, {
-        id, version: 1, source_ref, observed_at, text,
-        recorded_at: new Date().toISOString(), withdrawn_at: null,
-        ...labels, entered_via: door, principal: scope.principal
-      });
-      fts.indexRecord(this.db, table, rowid, text);
-      relevance.add(this.db, relevance.indexTable(this.db, scope.namespace)!, rowid, id, source_ref, text);
       ledgers.recordAnswer(this.db, scope.namespace, id, operation, answer);
       return {record_id: id, version: 1, receipt: randomUUID()};
     };
     return [scope, 'observe', idempotency_key, [source_ref, observed_at, text, ...labelled, ...(replacing ? [replacing] : [])],
       replacing ? () => this.replaceItem(scope.namespace, replacing, door, create) : create] as const;
+  }
+
+  // Writes a new note, in force and in both indexes, and gives its identifier.
+  private addNote(namespace: string, note: Pick<RecordRow, 'source_ref' | 'observed_at' | keyof NoteFields> & {text: string}): string {
+    const id = randomUUID();
+    const table = fts.ensureIndex(this.db, namespace);
+    const rowid = this.insert(namespace, {id, version: 1, ...note, recorded_at: new Date().toISOString(), withdrawn_at: null});
+    fts.indexRecord(this.db, table, rowid, note.text);
+    relevance.add(this.db, relevance.indexTable(this.db, namespace)!, rowid, id, note.source_ref, note.text);
+    return id;
   }
 
   // The item of a batch that replaces notes. What derives from them is settled with the rest of the batch.
@@ -979,7 +983,28 @@ export class Store {
     }) as TidyReceipt;
   }
 
-  // Undoes what `applyTidy` did of one card, all of it or nothing: each note that left is in force as it was. Without `apply`
+  // SC-024: writes a union in place of its notes, once: all of it or nothing. `make` runs in the transaction and gives it from the
+  // notes as they are there, or throws. A text withdrawn before, whole or inside, is refused: here there is no answer to that.
+  applyUnion(scope: Scope, cardId: string, {left, batch_id, position}: Pick<TidyChange, 'left' | 'batch_id' | 'position'>,
+      make: () => UnionText, door: Door): TidyReceipt {
+    const namespace = scope.namespace;
+    return this.write(scope, 'tidy', cardId, ['join', left], () => {
+      const {text, source_ref, observed_at, sentences} = make();
+      const notes = this.tidyNotes(namespace, left);
+      const found = ledgers.within(this.ledger, namespace, text);
+      if (found.length > 0) throw new WithdrawnBefore(found, beforeDetail(true));
+      const aside = this.asideWith(namespace, text);
+      if (aside.length > 0) throw new CortexError('SET_ASIDE', setAsideDetail(aside));
+      const [{kind, project, principal}] = notes;
+      const {record_id, receipt} = this.replace(namespace, notes.map(note => ({id: note.record_id, text: note.text})), leaving('duplicate', door),
+        () => ({record_id: this.addNote(namespace, {source_ref, observed_at, text, kind, project, principal, entered_via: door}), version: 1, receipt: randomUUID()}));
+      const insert = this.db.prepare('INSERT INTO union_sentences VALUES(?,?,?,?,?,?)');
+      sentences.forEach((copied, i) => insert.run(namespace, record_id, i + 1, copied.record_id, 1, copied.sentence));
+      return {record_id, version: 1, receipt, kept: record_id, left, batch_id, position, answer: 'join', at: new Date().toISOString()};
+    }) as TidyReceipt;
+  }
+
+  // Undoes what `applyTidy` or `applyUnion` did of one card, all of it or nothing: each note that left is in force as it was. Without `apply`
   // it only says what would happen. It never chooses: a note withdrawn since is not brought back, and neither is anything
   // when what stayed is no longer in force.
   undoTidy(scope: Scope, cardId: string, apply: boolean): TidyUndone {
@@ -991,6 +1016,7 @@ export class Store {
       const {reply, applied} = this.tidyBack(scope, cardId);
       if (reply.outcome !== 'would_undo' || !applied) return reply;
       this.maintaining(namespace, () => {
+        if (applied.answer === 'join') this.eraseUnion(namespace, applied.kept!);
         if (applied.kept !== null) for (const id of reply.returns) this.comeBack(namespace, id, undefined);
         else if (reply.returns.length > 0) {
           this.db.prepare('DELETE FROM set_aside WHERE namespace=? AND root IN (SELECT value FROM json_each(?))')
@@ -1003,6 +1029,13 @@ export class Store {
     });
   }
 
+  // The union goes and its notes can come back. Nobody withdrew what it said, so no mark is left of it.
+  private eraseUnion(namespace: string, id: string) {
+    this.undone.unions.add(id);
+    this.eraseRecords(namespace, [id], leaving(), () => undefined);
+    for (const entry of this.ledger.pending) if (entry.namespace === namespace && entry.id === id) delete entry.mark;
+  }
+
   private tidyBack(scope: Scope, cardId: string): {reply: TidyUndone; applied?: TidyReceipt} {
     const namespace = scope.namespace;
     const no = (code: TidyUndone['code']) => ({reply: {outcome: 'not_undone' as const, returns: [], not_in_use: [], code}});
@@ -1011,8 +1044,11 @@ export class Store {
     if (!held) return no('NOT_IN_DATABASE');
     const {applied, undone} = held;
     if (undone) return {reply: {outcome: 'already_undone', returns: [], not_in_use: []}};
-    const {kept, left, at} = applied;
+    const {kept, left, at, answer} = applied;
     const now = this.tidyStandings(namespace, [[...(kept === null ? [] : [kept]), ...left]])[0];
+    // SC-024: undoing this union was cut once the ledger said so and before the database did. It is ended here.
+    if (answer === 'join' && this.erasable(namespace, kept!) && left.every(id => this.reinstated(namespace).get(id) === kept &&
+        history.replacedInto(this.db, namespace, id) === kept)) now.set(kept!, 'current');
     if ([...now.values()].some(standing => standing === 'withdrawn' || standing === 'not_found')) return no('WITHDRAWN');
     // One that the person has recovered is where undoing would leave it.
     const returns = left.filter(id => kept !== null || now.get(id) !== 'current');
@@ -1022,6 +1058,9 @@ export class Store {
       now.get(kept) === 'current' && left.every(id => history.replacedInto(this.db, namespace, id) === kept);
     if (!there) return no('CHANGED_SINCE');
     if (kept !== null && !left.every(id => this.isHistory(namespace, id))) return no('NOT_IN_DATABASE');
+    // Undoing a union erases it, so nothing may have come to rest on it, nor another note been put in its history.
+    if (answer === 'join' && (this.derivedFrom(namespace, [kept!]).length > 0 || claims.restingOn(this.db, namespace, [kept!]).length > 0 ||
+        history.replacedDirectly(this.db, namespace, kept!).length !== left.length)) return no('CHANGED_SINCE');
     return {reply: {outcome: 'would_undo', returns, not_in_use: []}, applied};
   }
 
@@ -1727,7 +1766,7 @@ export class Store {
           this.db.prepare('SELECT 1 FROM receipts LIMIT 1').get()) {
         throw new CortexError('TARGET_NOT_EMPTY');
       }
-      const {rows, left, texts, set} = planRestore(bundle, this.gate(namespace, carried), new Date().toISOString());
+      const {rows, left, texts, set, unions, unchecked} = planRestore(bundle, this.gate(namespace, carried), new Date().toISOString());
       checkRestored(this.db, this.ledger, namespace, rows.filter(row => row.version === 1), this.options);
       for (const row of rows) this.insert(namespace, row);
       // An old version is written as the note it was and leaves the current ones here, before anything is indexed.
@@ -1740,6 +1779,13 @@ export class Store {
       for (const {record_id, ...way} of left) history.depart(this.db, namespace, record_id, way);
       for (const entry of set) {
         this.db.prepare('INSERT INTO set_aside VALUES(?,?,?,?,?)').run(namespace, entry.record_id, entry.with, entry.via, entry.at);
+      }
+      const copied = this.db.prepare('INSERT INTO union_sentences VALUES(?,?,?,?,?,?)');
+      for (const {record_id, sentences} of unions) sentences.forEach((row, i) => copied.run(namespace, record_id, i + 1, row.record_id, row.version, row.sentence));
+      if (unchecked.length > 0) {
+        this.ledger.warnings.push({warning: 'UNION_NOT_CHECKED', record_ids: unchecked, detail: `${unchecked.length} note(s) of this copy join others, and ` +
+          'the copy does not say, or says wrongly, which note each sentence comes from. They are set aside: not used, not lost. Read each one and, if it is right, ' +
+          'run cortex recover <scope.json> <database> <record_id> --version 1'});
       }
       fts.rebuild(this.db, namespace);
       relevance.rebuild(this.db, namespace);

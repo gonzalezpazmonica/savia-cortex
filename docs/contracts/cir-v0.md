@@ -34,7 +34,7 @@ Persist provider/model/adapter versions, purpose, policy decision, timestamps, s
 
 Implementation: `src/model_client.ts`, `src/model_exam.ts`, `src/model_cli.ts`. Configuration, notice, caps and receipts: [egress-v0](egress-v0.md). Example: [guide](../guides/language-model.md).
 
-`src/model_client.ts` is the only file that reaches a model. Nothing that opens, finds, saves, withdraws or serves by MCP loads it, and it loads nothing that opens the memory. It is given two texts and a question (same idea, or contradiction) and gives back yes, no or a state. It never tries again and never goes from one provider to the other.
+`src/model_client.ts` is the only file that reaches a model. Nothing that opens, finds, saves, withdraws or serves by MCP loads it, and it loads nothing that opens the memory. It is given two texts and a question (same idea, or contradiction) and gives back yes, no or a state; or two notes cut into numbered sentences, and gives back only the numbers to [join](tidy-v0.md#joining-two-notes-srctidy_unionts) or a state. It never tries again and never goes from one provider to the other.
 
 **`orden`** runs the program of the configuration, with its arguments as a list and no shell. The question goes on standard input and the reply is read from standard output: the answer alone, or a JSON object with `result` (or `structured_output`), `is_error` and, if given, `stop_reason` and `usage`. It runs in an empty temporary folder, with only these variables: `PATH`, `HOME`, `USER`, `LOGNAME`, `LANG`, `LC_ALL`, `TZ`, `TMPDIR` (that folder) and `CORTEX_MODEL_CALL=1`. Its standard error is not read. When it ends, or the deadline passes, its process group is killed.
 

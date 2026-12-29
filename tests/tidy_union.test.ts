@@ -253,7 +253,7 @@ test('C3: the card has the whole union, the note of each sentence and the senten
   const union = f.main(store => store.history(scope.namespace, ids[0])).at(-1)!;
   assert.deepEqual([union.text, union.project, union.principal, union.entered_via, union.source_ref], [card.union.text, PROJECT, scope.principal, 'terminal', card.union.source_ref]);
   assert.deepEqual(f.status(...ids, union.record_id), ['replaced', 'replaced', 'current']);
-  assert.equal(f.main(store => store.execute(scope, 'search', {query: 'armario fondo', limit: 5}) as Json).hits.length, 1);
+  assert.equal(f.main(store => store.execute(scope, 'search', {query: 'armario', limit: 5}) as Json).hits.length, 1);
 });
 
 test('C3: a note that changed after the yes stops the union, and the card goes', t => {
@@ -262,7 +262,7 @@ test('C3: a note that changed after the yes stops the union, and the card goes',
   f.propose(ids, [[1, 1], [0, 2]]);
   const order = f.order();
   f.correct(ids[1], 'El taller de Tudela abre a las diez.');
-  assert.deepEqual([f.apply(order).cards[0].code, f.cards().length, f.rows().length], ['NOT_FOUND', 0, 0]);
+  assert.deepEqual([f.apply(order).cards[0].code, f.cards().length, f.rows().length], ['CHANGED', 0, 0]);
 });
 
 // ── C4: where and whom from ────────────────────────────────────────────────
@@ -394,6 +394,63 @@ test('C5: the tray put back from before the union learns from the database that 
   assert.equal(f.back(batch_id).cards[0].outcome, 'undone');
 });
 
+// Runs the command killed at every step that writes, `every` one at a time, and once more to its end.
+async function cuts(t: TestContext, make: () => {f: ReturnType<typeof fixture>; args: string[]; input: string; check: (label: string, ended: boolean) => void}) {
+  const run = ({f, args, input}: Pick<ReturnType<typeof make>, 'f' | 'args' | 'input'>, env: Json = {}): Promise<{status: number | null; signal: string | null; stderr: string}> => new Promise(resolve => {
+    const child = spawn(process.execPath, [...NODE_FLAGS, '--import', './tests/support/accept_hook.ts', 'src/cli.ts', 'ordenar', args[0], f.scopePath, f.database, f.proposals,
+      ...args.slice(1)], {cwd: root, env: {...process.env, ...env}, stdio: ['pipe', 'ignore', 'pipe']});
+    let stderr = '';
+    child.stderr.on('data', chunk => { stderr += chunk; });
+    child.on('close', (status, signal) => resolve({status, signal, stderr}));
+    child.stdin.on('error', () => {});
+    child.stdin.end(input);
+  });
+  const whole = make();
+  const steps = join(whole.f.dir, 'steps');
+  assert.equal((await run(whole, {CORTEX_STEPS: steps})).status, 0);
+  whole.check('whole', true);
+  const all = readFileSync(steps, 'utf8').trim().split('\n');
+  const from = all.indexOf('exec BEGIN IMMEDIATE') + 1;
+  const left = Array.from({length: all.length - from + 1}, (_, i) => from + i);
+  await Promise.all(Array.from({length: 4}, async () => {
+    for (let n = left.shift(); n !== undefined; n = left.shift()) {
+      const one = make();
+      const ended = await run(one, {CORTEX_KILL_AT: String(n)});
+      assert.equal(ended.signal, 'SIGKILL', `step ${n} was not reached: ${ended.stderr}`);
+      one.check(`after step ${n} ${all[n - 1]}`, false);
+      const again = await run(one);
+      assert.equal(again.status, 0, `step ${n} ${all[n - 1]}: ${again.stderr}`);
+      one.check(`after step ${n} ${all[n - 1]}, sent again`, true);
+    }
+  }));
+}
+
+test('C5: joining, killed at any step, leaves the two notes or the union with its sentences, and the same order ends it', async t => {
+  await cuts(t, () => {
+    const f = fixture(t);
+    const ids = [f.add(A), f.add(B)];
+    f.propose(ids, [[1, 1], [0, 2]]);
+    return {f, args: ['aplicar'], input: JSON.stringify(f.order()), check: (label, ended) => {
+      const now = f.status(...ids);
+      assert.ok(now[0] === now[1] && (now[0] === 'replaced' || (!ended && now[0] === 'current')), `${label}: ${now}`);
+      assert.equal(f.rows().length, now[0] === 'replaced' ? 2 : 0, label);
+    }};
+  });
+});
+
+test('C7: undoing, killed at any step, ends with the same order', async t => {
+  await cuts(t, () => {
+    const f = fixture(t);
+    const ids = [f.add(A), f.add(B)];
+    const {card, union} = f.joined(ids, [[1, 1], [0, 2]]);
+    return {f, args: ['deshacer', card, '--yes'], input: '', check: (label, ended) => {
+      const now = f.status(...ids, union);
+      if (ended) return assert.deepEqual([now, f.rows(), ids.map(f.text)], [['current', 'current', 'withdrawn'], [], [A, B]], label);
+      assert.ok(now[0] === now[1] && (now[0] === 'current') !== (now[2] === 'current') || (now[0] === 'replaced' && now[2] === 'withdrawn'), `${label}: ${now}`);
+    }};
+  });
+});
+
 // ── C6: withdrawing an original ────────────────────────────────────────────
 
 test('C6: withdrawing a note undoes the union: its sentence is nowhere, and the other is back with all it said', async t => {
@@ -413,7 +470,7 @@ test('C6: withdrawing a note undoes the union: its sentence is nowhere, and the 
   // It can be known that a note was withdrawn, not what it said.
   const told = f.back(card, false);
   assert.deepEqual([told.cards[0].code, told.cards[0].notes, told.cards[0].now], ['WITHDRAWN', [], null]);
-  assert.deepEqual(f.main(store => store.history(scope.namespace, ids[0])).map(version => [version.state, version.text]), [['withdrawn', null]]);
+  assert.deepEqual(f.main(store => store.history(scope.namespace, ids[0])).map(version => [version.state, version.text]), [['withdrawn', null], ['withdrawn', null]]);
   // Nothing of it goes to the model afterwards.
   server.seen.length = 0;
   server.become('join:{"sentences":[1,4]}');

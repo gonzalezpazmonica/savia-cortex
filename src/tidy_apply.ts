@@ -5,6 +5,7 @@ import { CortexError } from './errors.ts';
 import type { ReasonCode, Version } from './history.ts';
 import { type Door, type Scope, sha } from './schema.ts';
 import { bounded, integer, object, scopeFrom, type Standing, type Store, type TidyNote, type TidyUndone } from './store.ts';
+import { type Joined, unionOf } from './tidy_union.ts';
 import { batchIdOf, type Kind, kindFrom, only, type Reason, type TidyRow, type TidyStore } from './tidy_store.ts';
 
 export const MAX_CARDS = 10;
@@ -13,20 +14,24 @@ const MAX_REPEATED = 50;
 
 export const ANSWERS = ['keep', 'set_aside', 'both', 'neither', 'join', 'reject', 'later'] as const;
 export type AnswerName = typeof ANSWERS[number];
-// `keep` and `set_aside` name a note of the card. `join` is declared and refused until there is something to join with.
+// `keep` and `set_aside` name a note of the card. `join` works on a card of kind `union`, which says with which sentences, and is
+// refused on the others.
 const OF_TWO: AnswerName[] = ['keep', 'set_aside', 'both', 'join', 'reject', 'later'];
 const ANSWERS_OF: Record<Kind, AnswerName[]> = {repeated: OF_TWO, similar: OF_TWO, same_idea: OF_TWO,
-  contradiction: ['keep', 'set_aside', 'both', 'neither', 'join', 'reject', 'later'], past_date: ['set_aside', 'reject', 'later']};
+  contradiction: ['keep', 'set_aside', 'both', 'neither', 'join', 'reject', 'later'], past_date: ['set_aside', 'reject', 'later'],
+  union: ['join', 'reject', 'later']};
 // Why the note that is replaced left, as its history says it.
 const WHY: Record<Kind, ReasonCode> = {repeated: 'duplicate', similar: 'duplicate', same_idea: 'duplicate', contradiction: 'outdated',
-  past_date: 'outdated'};
+  past_date: 'outdated', union: 'duplicate'};
 
 export type Card = {proposal_id: string; kind: Kind; reason: Reason; said_by: TidyRow['said_by']; proposed_at: string; notes: TidyNote[];
   // Of the repeated ones, the note that a yes for all would keep.
-  stays: string | null; answers: AnswerName[]; card_hash: string};
+  stays: string | null; answers: AnswerName[];
+  // SC-024, only of a union: all it would say, the note of each sentence and the sentences that stay out.
+  union?: Joined; card_hash: string};
 export type BatchView = {schema_version: 1; kind: Kind; total: number; next: number | null; cards: Card[]; batch_hash: string};
 
-export type CardCode = 'CHANGED' | 'HASH_MISMATCH' | 'HAS_DEPENDENTS' | 'JOIN_NOT_AVAILABLE' | 'ANSWERED_BEFORE' | 'NOT_FOUND';
+export type CardCode = 'CHANGED' | 'HASH_MISMATCH' | 'HAS_DEPENDENTS' | 'JOIN_NOT_AVAILABLE' | 'NOT_JOINABLE' | 'ANSWERED_BEFORE' | 'NOT_FOUND';
 export type Applied = {proposal_id: string; answer: AnswerName; outcome: 'applied' | 'recorded' | 'waiting' | 'already' | 'not_applied';
   code?: CardCode; changed?: Array<{record_id: string; now: Standing}>};
 export type ApplyReply = {schema_version: 1; batch_id: string; kind: Kind; applied: number; not_applied: number; cards: Applied[]};
@@ -42,14 +47,22 @@ class NotApplied extends CortexError {
 
 const idsOf = (row: TidyRow) => row.notes.map(note => note.record_id);
 
+// The union, copied now from its notes. One that cannot be made any more, or with a text withdrawn since, is not shown.
+function joinedOf(main: Store, scope: Scope, row: TidyRow, notes: TidyNote[]): Joined {
+  const union = unionOf(notes, row.sentences ?? []);
+  if (union === undefined || [union, ...notes].some(({text}) => main.withdrawnBefore(scope.namespace, text, true).length > 0)) throw new NotApplied('NOT_JOINABLE');
+  return union;
+}
+
 // The card as it is now, every note whole. Its hash covers all of it.
 function cardOf(main: Store, scope: Scope, row: TidyRow): Card {
   const now = main.tidyStandings(scope.namespace, [idsOf(row)])[0];
   const changed = idsOf(row).filter(id => now.get(id) !== 'current').map(record_id => ({record_id, now: now.get(record_id)!}));
   if (changed.length > 0) throw new NotApplied('CHANGED', changed);
   const {proposal_id, kind, reason, said_by, proposed_at} = row;
-  const card = {proposal_id, kind, reason, said_by, proposed_at, notes: main.tidyNotes(scope.namespace, idsOf(row)),
-    stays: kind === 'repeated' ? row.notes[0].record_id : null, answers: ANSWERS_OF[kind]};
+  const notes = main.tidyNotes(scope.namespace, idsOf(row));
+  const card = {proposal_id, kind, reason, said_by, proposed_at, notes, stays: kind === 'repeated' ? row.notes[0].record_id : null,
+    answers: ANSWERS_OF[kind], ...(kind === 'union' && {union: joinedOf(main, scope, row, notes)})};
   return {...card, card_hash: sha(card)};
 }
 
@@ -66,7 +79,8 @@ export function showBatch(tray: TidyStore, main: Store, owner: Scope, kindName: 
   const cards = rows.slice(skip, skip + limit).flatMap(row => {
     // Changed since it was listed, a moment ago: it is not there any more.
     try { return [cardOf(main, scope, row)]; } catch (error) {
-      if (error instanceof CortexError && ['CHANGED', 'STALE_VERSION'].includes(error.code)) return [];
+      if (error instanceof CortexError && error.code === 'NOT_JOINABLE') tray.transaction(() => tray.drop(row.proposal_id));
+      if (error instanceof CortexError && ['NOT_JOINABLE', 'CHANGED', 'STALE_VERSION'].includes(error.code)) return [];
       throw error;
     }
   });
@@ -131,7 +145,7 @@ export function applyBatch(tray: TidyStore, main: Store, owner: Scope, input: un
       // It is about the card. Anything else is about the files.
       if (error instanceof NotApplied) {
         // The notes it was about are not those any more, so neither is the proposal.
-        if (error.code === 'CHANGED') tray.transaction(() => tray.drop(card.proposal_id));
+        if (error.code === 'CHANGED' || error.code === 'NOT_JOINABLE') tray.transaction(() => tray.drop(card.proposal_id));
         return {...said, outcome: 'not_applied', code: error.code as CardCode, ...(error.changed && {changed: error.changed})};
       }
       throw error;
@@ -150,12 +164,26 @@ function answerCard(tray: TidyStore, main: Store, scope: Scope, {proposal_id, ca
     throw new NotApplied('ANSWERED_BEFORE');
   }
   if (answer === 'later') return 'waiting';
-  if (answer === 'join') throw new NotApplied('JOIN_NOT_AVAILABLE');
+  if (answer === 'join' && row.kind !== 'union') throw new NotApplied('JOIN_NOT_AVAILABLE');
   const check = () => { if (cardOf(main, scope, row).card_hash !== card_hash) throw new NotApplied('HASH_MISMATCH'); };
   if (answer === 'both' || answer === 'reject') {
     check();
     tray.answered(proposal_id, answer === 'both' ? 'both' : 'rejected', answer, null, batchId, position);
     return 'recorded';
+  }
+  if (answer === 'join') {
+    try {
+      // The card is made again inside the write, and what is written is what it says.
+      tray.applied(proposal_id, main.applyUnion(scope, proposal_id, {left: idsOf(row), batch_id: batchId, position}, () => {
+        const card = cardOf(main, scope, row);
+        if (card.card_hash !== card_hash) throw new NotApplied('HASH_MISMATCH');
+        return card.union!;
+      }, door));
+    } catch (error) {
+      if (error instanceof CortexError && ['WITHDRAWN_BEFORE', 'SET_ASIDE'].includes(error.code)) throw new NotApplied('NOT_JOINABLE');
+      throw error;
+    }
+    return 'applied';
   }
   const left = answer === 'neither' ? idsOf(row) : answer === 'set_aside' ? [record_id!] : idsOf(row).filter(id => id !== record_id);
   try {

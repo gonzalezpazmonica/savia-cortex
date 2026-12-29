@@ -103,6 +103,14 @@ export const TABLES = [
         PRIMARY KEY(namespace, id, root)
       ) STRICT;
   `,
+  `
+      -- SC-024: of a note made of copied sentences, which note, at which version, each one was copied from, and which sentence of it.
+      CREATE TABLE IF NOT EXISTS union_sentences (
+        namespace TEXT NOT NULL, union_id TEXT NOT NULL, position INTEGER NOT NULL CHECK (position>0),
+        source_id TEXT NOT NULL, source_version INTEGER NOT NULL, sentence INTEGER NOT NULL CHECK (sentence>0),
+        PRIMARY KEY(namespace, union_id, position), UNIQUE(namespace, union_id, source_id, sentence)
+      ) STRICT;
+  `,
 ];
 
 const VALID_STATE = `((NEW.version=1 AND NEW.text IS NOT NULL AND NEW.withdrawn_at IS NULL) OR
@@ -114,6 +122,7 @@ const TIDIED = `EXISTS (SELECT 1 FROM superseded_texts t JOIN supersessions s ON
   JOIN receipts r ON r.namespace=s.namespace AND r.operation='tidy' AND json_extract(r.response,'$.kept')=s.new_id
     AND json_extract(r.response,'$.left[0]')=s.old_id
   WHERE t.namespace=NEW.namespace AND t.id=NEW.id AND t.text=NEW.text)`;
+const withdrawn = (row: string) => `EXISTS (SELECT 1 FROM departures WHERE namespace=${row}.namespace AND id=${row}.union_id AND how='withdrawn')`;
 // SC-006 annex A4: the states a note cannot be in, refused by the database whoever writes. They are triggers and not
 // constraints of the table so that a database made before keeps every row where it is, also one that was already wrong.
 export const GUARDS = [
@@ -145,6 +154,25 @@ export const GUARDS = [
       CREATE TRIGGER IF NOT EXISTS guard_set_aside_leaves AFTER UPDATE OF version ON records WHEN NEW.version<>1
       BEGIN DELETE FROM set_aside WHERE namespace=NEW.namespace AND id=NEW.id; END;
   `,
+  // SC-024: only a note that replaced its sources has sentences of them. They do not change, and go when it is withdrawn.
+  `
+      CREATE TRIGGER IF NOT EXISTS guard_union_insert BEFORE INSERT ON union_sentences
+      WHEN NOT EXISTS (SELECT 1 FROM supersessions WHERE namespace=NEW.namespace AND old_id=NEW.source_id AND new_id=NEW.union_id)
+        OR ${withdrawn('NEW')}
+      BEGIN SELECT RAISE(ABORT, 'impossible state of a union'); END;
+  `,
+  `
+      CREATE TRIGGER IF NOT EXISTS guard_union_update BEFORE UPDATE ON union_sentences
+      BEGIN SELECT RAISE(ABORT, 'impossible state of a union'); END;
+  `,
+  `
+      CREATE TRIGGER IF NOT EXISTS guard_union_delete BEFORE DELETE ON union_sentences WHEN NOT ${withdrawn('OLD')}
+      BEGIN SELECT RAISE(ABORT, 'impossible state of a union'); END;
+  `,
+  `
+      CREATE TRIGGER IF NOT EXISTS guard_union_leaves AFTER INSERT ON departures WHEN NEW.how='withdrawn'
+      BEGIN DELETE FROM union_sentences WHERE namespace=NEW.namespace AND union_id=NEW.id; END;
+  `,
 ];
 
 // SC-006 A3: the number a database carries (`user_version`). It goes up when an older program must not open the
@@ -152,8 +180,9 @@ export const GUARDS = [
 // 1 was the first number; 2 is annex A4, whose notes an older program would copy without their fields; 3 is SC-008 annex
 // A5: an older program would withdraw a replaced note without saying so, and copy no reason and no link; 4 is SC-008 annex
 // A6: an older program would withdraw a note of a union and leave its text inside it; 5 is SC-017: an older program would
-// serve the notes set aside; 6 is SC-019: the guard of an older database would not let a tidy be undone.
-export const SCHEMA_VERSION = 6;
+// serve the notes set aside; 6 is SC-019: the guard of an older database would not let a tidy be undone;
+// 7 is SC-024: an older program would copy a union without saying where its sentences come from.
+export const SCHEMA_VERSION = 7;
 // Their condition changed with number 4, and that of the first one with 6: an older database has them as they were.
 const CHANGED_GUARDS = ['guard_records_update', 'guard_replacement_delete', 'guard_departure_delete'];
 const SQLITE_READONLY = 8;

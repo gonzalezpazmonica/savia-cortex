@@ -5,11 +5,11 @@
 import type { Scope } from './schema.ts';
 import { loose, type Store, type TidyNote } from './store.ts';
 import type { Card } from './tidy_apply.ts';
-import type { Candidate, Kind, Pass, TidyStore } from './tidy_store.ts';
+import type { Candidate, Kind, Pass, Summary, TidyStore } from './tidy_store.ts';
 
 type Note = Pick<TidyNote, 'record_id' | 'version' | 'text' | 'source_ref' | 'recorded_at' | 'kind' | 'project' | 'entered_via' | 'principal'>;
 
-export type Report = {notes: number; compared: number; possible: number; added: number; waiting: number; kinds: Record<Kind, number>;
+export type Report = {notes: number; compared: number; possible: number; added: number; waiting: number; kinds: Summary['kinds'];
   left_out: number; apart: number; other_kind: number; contradictions: 'not_searched'};
 
 // Almost equal: this many words changed at most, and at least this many the same.
