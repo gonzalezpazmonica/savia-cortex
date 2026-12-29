@@ -13,11 +13,12 @@ import { gateError, keyError, type Ledger, reaches, WATERMARK } from './ledger.t
 import { keyedHash, normalise, readKeyring } from './marks.ts';
 import type { Budget } from './mcp_budget.ts';
 import { afterOpen, beforeOpen, checkRuntime, type Opening } from './open.ts';
-import { type Compared, reader, type Reader, shown, type ShownVersion } from './reads.ts';
+import { type Compared, keptNotes, reader, type Reader, shown, type ShownVersion } from './reads.ts';
 import * as relevance from './relevance.ts';
 import { acquireRestoreLock, READ_RESTORE_WAIT_MS, RESTORE_WAIT_MS, type RestoreLock, waitForRestore } from './restore_lock.ts';
 import { fts5Problem } from './runtime.ts';
 import { bounded, correctedLabels, createTables, type Dict, type Door, ensureRestoreMark, fieldColumns, integer, type LabelFilter, type Labels, labelsFrom, NO_FIELDS, type NoteFields, object, OBSERVE_KEYS, reasonCode, type RecordRow, restoreMark, type Scope, sha, sharedLabels, type Target, targetsFrom, timestamp, updateIndexes } from './schema.ts';
+import { forgetWithdrawnSources, type SourceWrite } from './sources.ts';
 
 // What the other files of the store give is imported from here.
 export { CortexError, SimilarExists, WithdrawnBefore };
@@ -107,6 +108,8 @@ export type BatchSteps = {
   hidden(ids: string[]): Set<string>;
   // Appends the ledger and reports the watermark in force, as `revoke` does.
   watermark(): string;
+  // SC-025 annex A1: writes of the registry of sources in this same transaction.
+  sources(apply: (db: DatabaseSync, namespace: string) => void): void;
 };
 
 export type StoreOptions = {
@@ -499,6 +502,18 @@ export class Store {
     return below?.filter(child => version.get(namespace, child)?.version === 1).length;
   }
 
+  // SC-025: one idempotent write of the registry of sources. What it is and what it writes is in src/sources.ts.
+  inSources(scope: Scope, write: SourceWrite): object {
+    return this.transaction(() => {
+      // A source is linked to any note that has not left, in force or not.
+      const current = () => keptNotes(this.db, scope.namespace, this.hiddenByLedger(scope.namespace));
+      const {receipt, replayed} = this.keyed(scope, write.operation, write.key, write.payload,
+        () => write.apply(this.db, scope.namespace, current()) as unknown as Receipt);
+      if (replayed) write.replayed(this.db, scope.namespace, receipt);
+      return receipt;
+    });
+  }
+
   // Rebuild one namespace index from the canonical records table; returns the indexed count.
   rebuildIndex(namespace: string): number {
     if (this.readOnly) throw new CortexError('UNAVAILABLE');
@@ -530,6 +545,8 @@ export class Store {
     this.unsaid = [];
     try {
       const value = apply();
+      // SC-025: before `keyReceipts`, which empties the list of what was erased.
+      forgetWithdrawnSources(this.db, this.erased);
       this.keyReceipts();
       this.recordWithdrawn();
       this.ledger.pending = [];
@@ -705,6 +722,7 @@ export class Store {
         return this.ledger.pending.length + [...all].filter(id => this.erasable(namespace, id)).length;
       },
       settle: code => this.settleDerived(namespace, leaving(code)),
+      sources: apply => apply(this.db, namespace),
       hidden: ids => {
         const derived = claims.hasClaims(this.db) ? claims.derivedFromWithdrawn(this.db, namespace) : new Set<string>();
         const version = this.db.prepare('SELECT version FROM records WHERE namespace=? AND id=?');

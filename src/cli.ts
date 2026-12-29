@@ -70,6 +70,10 @@ async function main() {
   if (args[0] === 'phone') return (await import('./phone.ts')).phoneCommand(args.slice(1));
   // SC-013 annex A1: looks at a copy, so it takes no database.
   if (args[0] === 'check-set') return checkCopy(args.slice(1));
+  // SC-025: the registry of sources has its own operations.
+  if (args[0] === 'sources') return (await import('./sources_cli.ts')).sourcesCommand(args.slice(1));
+  // `cortex import <folder>` has its own arguments, and writes only after an explicit yes.
+  if (args[0] === 'import') return (await import('./import.ts')).importCommand(args.slice(1));
   const [operation, configPath, databasePath, ...flags] = args;
   // SC-010 annex A2: `read`, the pair of `batch`, with a usage line of its own.
   const command = operation === 'read' ? 'read' : operations.find(value => value === operation);

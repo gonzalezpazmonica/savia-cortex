@@ -416,7 +416,7 @@ test('C5: a database of the version before is read as it is, and opening it to w
     assert.equal(save(store, 'live', 'amapola vigente'), live);
   });
   assert.deepEqual(rows(f.database), held);
-  assert.equal(shape(f.database).number, 4);
+  assert.equal(shape(f.database).number, 6);
 });
 
 test('C5: cut at each step, the database is the one of before or the new one, and the next command finishes it', {timeout: 600_000}, async t => {
@@ -440,7 +440,7 @@ test('C5: cut at each step, the database is the one of before or the new one, an
   const whole = await run(0, log);
   assert.equal(whole.signal, null, whole.stderr);
   const after = shape(whole.path);
-  assert.deepEqual([after.number, after.fields], [4, 4]);
+  assert.deepEqual([after.number, after.fields], [6, 4]);
   assert.ok(Number(after.guards) > 0);
   const steps = readFileSync(log, 'utf8').trim().split('\n');
   const commit = steps.indexOf('exec COMMIT') + 1;

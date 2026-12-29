@@ -14,6 +14,7 @@ import { type Budget, spend, type Tally } from './mcp_budget.ts';
 import { atStep, meter, parseRead, readCursor, type ReadStep, writeCursor } from './read_batch.ts';
 import * as relevance from './relevance.ts';
 import { bounded, type Dict, fieldColumns, integer, type LabelFilter, labelFilter, labelsFrom, object, type RecordRow, restoreMark } from './schema.ts';
+import { readSources } from './sources.ts';
 
 // Per namespace, how far its relevance index has been compared with the records, and at which data_version.
 export type Compared = Map<string, {version: number; after: bigint | null; done: boolean}>;
@@ -444,6 +445,36 @@ function depends(context: ReadContext, data: Dict) {
   });
 }
 
+// `cortex import` asks which notes have left, and one whose condition is not met has not. `list` and `show` name and
+// count the ones in force.
+const sourceRule = (op: unknown): typeof keptNotes => op === 'import' || op === 'resting' ? keptNotes : currentNotes;
+
+// What has left, by a withdrawal or a correction, of the notes whose `source_ref` starts with `source_prefix`, without
+// any text, and the retirements of the namespace whose key starts with `key_prefix`, of any origin. `cortex import`
+// needs both to tell what it retired itself from what the person withdrew. `not_current` counts the whole namespace, of any origin:
+// it grows with every retirement.
+function retired({db, namespace, hiddenByLedger}: ReadContext, data: Dict) {
+  const source = bounded(data.source_prefix, 1024);
+  const key = bounded(data.key_prefix, 128);
+  db.exec('BEGIN');
+  try {
+    // One whose condition is not met has not left: the person did not withdraw it.
+    const kept = keptNotes(db, namespace, hiddenByLedger());
+    const records = db.prepare(`SELECT id AS record_id, source_ref FROM records
+      WHERE namespace=? AND substr(source_ref,1,length(?))=? AND NOT ${kept.sql} ORDER BY rowid`)
+      .all(namespace, source, source, ...kept.bind)
+      .map(row => ({record_id: String(row.record_id), source_ref: String(row.source_ref)}));
+    const retirements = db.prepare(`SELECT json_extract(response,'$.record_id') AS record_id, request_key FROM receipts
+      WHERE namespace=? AND operation='revoke' AND substr(request_key,1,length(?))=?`).all(namespace, key, key)
+      .map(row => ({record_id: String(row.record_id), request_key: String(row.request_key)}));
+    const not_current = Number(db.prepare(`SELECT count(*) AS n FROM records WHERE namespace=? AND NOT ${kept.sql}`)
+      .get(namespace, ...kept.bind)!.n);
+    return {records, retirements, not_current};
+  } finally {
+    db.exec('COMMIT');
+  }
+}
+
 // Each one gets the input as an object of this namespace, and the budget if the caller has one.
 export const READS = {
   search,
@@ -454,6 +485,10 @@ export const READS = {
   explain: explanation.explain,
   depends,
   context: (context: ReadContext, data: Dict, budget?: Budget) => work(context, data, findInSnapshot, budget),
+  // SC-025: `list` and `show` of the registry of sources.
+  sources: ({db, namespace, hiddenByLedger, gone}: ReadContext, data: Dict) => readSources(db, data,
+    {namespace, current: () => sourceRule(data.op)(db, namespace, hiddenByLedger()), gone: () => new Set([...gone(), ...hiddenByLedger()])}),
+  retired,
 };
 
 type Reads = typeof READS;
