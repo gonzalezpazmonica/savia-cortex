@@ -6,9 +6,9 @@
 
 1. **`cortex_propose_correct`** takes the note, its version, the whole new text and the reason, with the checks of a withdrawal. Its description and that of `cortex_propose_revoke` say when to use each: correct if the fact changed (the old text is kept as history); withdraw to leave no trace (its earlier versions are erased too, and it cannot be undone).
 2. **The form of a correction** shows the old and the new text as stored, whole, and says that the old one is kept as history. The form of a withdrawal says how many earlier versions go too. If the texts, or what a yes does, do not fit, or one of several texts has a line break, nobody is asked: the proposal waits and the reply gives the terminal command.
-3. **`effect.code` decides whether to ask**, not a sentence. A code the form does not know is not asked about. `withdrawn_before` is asked about like any other text, as annex A2 says, and so is `unknown`, the code of that same check when it cannot be made: that yes is refused.
+3. **`effect.code` decides whether to ask**, not a sentence. A code the form does not know is not asked about. It knows `withdrawn_before`, asked about like any other text as annex A2 says, and the code named `unknown`: that same check when it cannot be made, as annex A2 says too. In both the yes is refused.
 4. **A text that is already kept** gets `ALREADY_SAVED` and the note that holds it, and no proposal. An almost equal one (spaces, capitals, accents) is said in `similar`, and the form shows both texts: `guardar las dos` passes `--keep-both`.
-5. **Correcting to a text that another note holds** is still proposed, and the reply names that note. Refusing would leave the old fact in force, with withdrawal, which erases, as the only way out.
+5. **Correcting to a text that another note holds** is answered the same way, `ALREADY_SAVED` with that note and no proposal, and the reply says that the note to correct is still in force. A replay with its own key returns its receipt with `already_saved`.
 
 Schema versions stay at `"2"`: that version has not been in `main` yet. The new tool starts there because `"1"` has no warnings.
 
@@ -18,6 +18,7 @@ Schema versions stay at `"2"`: that version has not been in `main` yet. The new 
 
 ## What is lost
 
+- When another note already holds the new text, the old one stays in force: correcting cannot move it to the history, and withdrawing it, which erases, is what takes it out of the search.
 - The assistant learns that a text it proposes is kept, and in which note. It could already find it by searching. It is never told that a text was withdrawn (rule 5 of [SC-014](SC-014-withdrawn-content-seen-again.md)).
 - Proposing a saved note again without a key no longer returns its first receipt.
 - Two texts share the four rows of the form, so a correction goes to the terminal sooner than a note.

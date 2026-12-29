@@ -39,7 +39,7 @@ One yes to a correction changes both things, the new text in and the old one out
 
 ## Something you already have
 
-If the text is already kept, the assistant is told which note holds it and you are not asked. If a note differs only in spaces, capitals or accents, the form shows both and you choose `guardar las dos` or `descartar`.
+If the text is already kept, the assistant is told which note holds it and you are not asked. The same when a correction would change a note into what another note already says: nothing is proposed, the old note stays as it was, and the assistant is told to tell you. If a note differs only in spaces, capitals or accents, the form shows both and you choose `guardar las dos` or `descartar`.
 
 ## When there is no form
 

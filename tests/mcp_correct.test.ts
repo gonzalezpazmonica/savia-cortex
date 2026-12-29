@@ -389,16 +389,50 @@ test('C4: an almost equal text is said and the person chooses', {timeout: 90_000
   assert.equal(data(await plain.call('cortex_propose_observe', {text: 'algo distinto'})).similar, undefined);
 });
 
-test('C4: correcting to a text that another note holds replaces the old one and points to that note', {timeout: 60_000}, async t => {
+test('C4: correcting to a text that another note holds names that note and proposes nothing', {timeout: 90_000}, async t => {
   const f = fixture(t);
   const other = seed(f, NEW);
-  const s = await connect(t, f, {answer: say('corregir')});
-  const out = data(await s.call('cortex_propose_correct', correct(f.own)));
-  assert.equal(out.already_saved, other);
+  for (const form of [false, true]) {
+    const s = await connect(t, f, {form, answer: say('corregir')});
+    for (const args of [correct(f.own), correct(f.own, NEW.normalize('NFD')), correct(f.own, NEW, {idempotency_key: 'mine'})]) {
+      const out = data(await s.call('cortex_propose_correct', args));
+      assert.equal(out.state, 'ALREADY_SAVED');
+      assert.equal(out.record_id, other);
+      // The note that was to be corrected stays as it was, and the reply must not read as if it had changed.
+      assert.ok(out.message.includes(`${f.own} sigue vigente`), out.message);
+      assert.equal(out.proposal_id, undefined);
+    }
+    assert.equal(s.asked.length, 0);
+  }
+  assert.equal(queue(f).length, 0);
+  assert.deepEqual(held(f), {live: [OLD, NEW].sort(), history: [OLD]});
+});
+
+test('C4: a correction proposed before another note held its text is not proposed again', {timeout: 90_000}, async t => {
+  const f = fixture(t);
+  let answer: Answer = CLOSE;
+  const s = await connect(t, f, {answer: asked => answer(asked)});
+  const keyed = correct(f.own, NEW, {idempotency_key: 'mine'});
+  data(await s.call('cortex_propose_correct', correct(f.own)));
+  const first = data(await s.call('cortex_propose_correct', keyed));
+  const other = seed(f, NEW);
+  const again = data(await s.call('cortex_propose_correct', correct(f.own)));
+  assert.equal(again.state, 'ALREADY_SAVED');
+  assert.equal(again.record_id, other);
+  assert.equal(queue(f).length, 2);
+  // With its own key the call is a replay: the form says that the new text is kept, and a yes makes no other copy.
+  answer = say('corregir');
+  const replay = data(await s.call('cortex_propose_correct', keyed));
+  assert.equal(replay.proposal_id, first.proposal_id);
+  assert.equal(replay.already_saved, other);
   assert.match(s.field().description, /se conserva como historia.*ya está guardado/);
-  assert.equal(out.approval.state, 'ACCEPTED');
-  assert.equal(out.approval.record_id, other);
+  assert.equal(replay.approval.state, 'ACCEPTED');
+  assert.equal(replay.approval.record_id, other);
   assert.deepEqual(held(f), {live: [NEW], history: [OLD, NEW]});
+  // Once the old note is history there is nothing left in force to speak of.
+  const after = data(await s.call('cortex_propose_correct', keyed));
+  assert.equal(after.already_saved, undefined);
+  assert.equal(after.message, undefined);
 });
 
 /** A reply without what is each proposal's own. */

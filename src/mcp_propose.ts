@@ -240,6 +240,12 @@ export function proposalHandler(deps: ProposalDependencies): (call: Call, signal
   const notesLike = (operation: Operation, input: Record<string, unknown>) => operation === 'revoke' ? undefined :
     records.sameText(scope.namespace, input.text as string, operation === 'correct' ? input.record_id as string : undefined);
 
+  // The note a correction is about, and whether it is still in force at the version the call names.
+  const target = (input: Record<string, unknown>) => {
+    const record = records.execute(scope, 'get', {record_id: input.record_id}) as {version: number; text: string | null};
+    return {...record, inForce: record.version === input.expected_version && record.text !== null};
+  };
+
   // Creates the proposal of one call, filling in what the caller did not say.
   const create = (operation: Operation, input: Record<string, unknown>, holder: string | undefined) => {
     const origin = (input.provenance ?? {}) as {source_ref?: string; observed_at?: string};
@@ -253,11 +259,14 @@ export function proposalHandler(deps: ProposalDependencies): (call: Call, signal
         if (holder !== undefined) throw new AlreadySaved(holder);
         return;
       }
-      const record = records.execute(scope, 'get', {record_id: input.record_id}) as {version: number; text: string | null};
+      const record = target(input);
       if (record.version !== input.expected_version) throw new CortexError('STALE_VERSION');
-      if (operation === 'correct' && record.text?.normalize('NFC') === (input.text as string).normalize('NFC')) {
+      if (operation !== 'correct') return;
+      if (record.text?.normalize('NFC') === (input.text as string).normalize('NFC')) {
         throw new AlreadySaved(input.record_id as string);
       }
+      // Another note holds the new text. A note that is no longer there is left to the view, as in a withdrawal.
+      if (holder !== undefined && record.inForce) throw new AlreadySaved(holder);
     };
     const client = deps.clientInfo();
     const meta = {clientName: declared(client?.name), clientVersion: declared(client?.version)};
@@ -285,7 +294,8 @@ export function proposalHandler(deps: ProposalDependencies): (call: Call, signal
 
     if (input.idempotency_key !== undefined) return under(input.idempotency_key as string);
     // Without a key nobody asks for an earlier receipt back: a text kept since then is said to be kept.
-    if (operation === 'observe' && holder !== undefined) throw new AlreadySaved(holder);
+    // A correction already applied moved its note to the history: that repeat still gets its receipt.
+    if (holder !== undefined && (operation === 'observe' || target(input).inForce)) throw new AlreadySaved(holder);
     // The key comes from what was sent, so that repeating the call does not propose twice.
     const content = createHash('sha256')
       .update(JSON.stringify([operation, change, source_ref, origin.observed_at ?? null])).digest('hex');
@@ -309,13 +319,14 @@ export function proposalHandler(deps: ProposalDependencies): (call: Call, signal
       const notes = notesLike(operation, input);
       const holder = notes?.identical[0];
       const created = create(operation, input, holder);
+      // Only a replay gets here with a holder, and only while the note to correct is in force is there news in it.
+      const kept = operation === 'correct' && holder !== undefined && target(input).inForce ? holder : undefined;
       // Read now, as the warnings are: a replay repeats the receipt, not this.
       const receipt = {...created,
         ...(notes && !holder && notes.similar.length > 0 ? {similar: notes.similar.slice(0, MAX_SIMILAR),
           message: 'Ya hay algún recuerdo casi igual: solo cambian espacios, mayúsculas o acentos. Díselo a la persona, que elige.'} : {}),
-        // The note to correct is not the one that holds the new text: the correction still replaces it.
-        ...(operation === 'correct' && holder ? {already_saved: holder, message: 'El texto nuevo ya está guardado en el recuerdo ' +
-          `${holder}. Si la persona dice que sí, no se crea otro y el corregido pasa a la historia.`} : {})};
+        ...(kept ? {already_saved: kept, message: 'El texto nuevo ya está guardado en el recuerdo ' +
+          `${kept}. Si la persona dice que sí, no se crea otro y el corregido pasa a la historia.`} : {})};
       if (!deps.approve) return answer(name, receipt);
       // The proposal is stored whatever happens while asking: the receipt is answered either way.
       return deps.approve(receipt.proposal_id, {signal}).then(approval => answer(name, {...receipt, approval}), () => {
@@ -325,7 +336,9 @@ export function proposalHandler(deps: ProposalDependencies): (call: Call, signal
     } catch (error) {
       if (!(error instanceof AlreadySaved)) return failure(error);
       return answer(name, {schema_version: 1, operation, state: 'ALREADY_SAVED', record_id: error.recordId,
-        message: `Ese texto ya está guardado en el recuerdo ${error.recordId}: no se ha propuesto nada.`});
+        message: `Ese texto ya está guardado en el recuerdo ${error.recordId}: no se ha propuesto nada.` +
+          (operation === 'correct' && error.recordId !== input.record_id ?
+            ` El recuerdo ${input.record_id} sigue vigente sin cambios: díselo a la persona.` : '')});
     }
   };
 }
