@@ -52,7 +52,7 @@ const current = (f: Fixture, id: string) =>
 const texts = (f: Fixture, id: string) => reading(f, store => store.history(scope.namespace, id).map(version => version.text));
 const withText = (f: Fixture, id: string) => reply(f.cli('history', [id, '--with-text', '--json'])).versions as Json[];
 
-const ledger = (f: Fixture) => readFileSync(f.database + '.withdrawn', 'utf8').trim().split('\n').map(line => JSON.parse(line) as Json);
+const ledger = (f: Fixture) => readFileSync(f.database + '.withdrawn', 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line) as Json);
 const marked = (f: Fixture) => ledger(f).filter(line => line.mark !== undefined).map(line => String(line.id)).sort();
 
 // No file beside the database, the proposal store included, holds the bytes of the text.
@@ -634,3 +634,99 @@ for (const [name, stores] of [['one proposal store', 1], ['two proposal stores',
     }
   });
 }
+
+// Annex A3, «After a cut»: a yes cut after its commit and before the ledger line. `old` is the database as it was
+// before the correction, put back beside the ledger of today.
+async function cutBeforeTheLine(t: TestContext, then: (f: Fixture, p: Receipt, ids: [string, string], old: () => void) => void) {
+  let windows = 0;
+  await cuts(() => {
+    const f = proposalsFixture(t);
+    const first = f.seed('first', FIRST);
+    const copy = join(f.dir, 'kept-copy');
+    copyFileSync(f.database, copy);
+    const p = f.propose('correct' as 'observe', correction(first, SECOND, 'c'));
+    return {f, run: env => f.launch('accept', [p.proposal_id, '--hash', p.payload_hash, '--json'], {hook: true, env}), check: () => {
+      // Read without opening to write, which would add the line.
+      if (current(f, first) !== null || ledger(f).some(line => line.superseded_by !== undefined)) return;
+      windows++;
+      const second = reading(f, store => store.sameText(scope.namespace, SECOND).identical[0]);
+      then(f, p, [first, second], () => copyFileSync(copy, f.database));
+    }};
+  });
+  assert.ok(windows > 0, 'no cut fell between the commit and the ledger line');
+}
+
+test('C4: cut before the ledger line, repeating the same yes finishes it and an older database stays hidden', {timeout: 600_000}, async t => {
+  await cutBeforeTheLine(t, (f, p, [first, second], old) => {
+    // The limit the guide states: put back before anything is written again, the older copy shows the text it had.
+    // It was replaced, not withdrawn.
+    const now = readFileSync(f.database);
+    old();
+    assert.equal(current(f, first), FIRST);
+    assert.deepEqual(marked(f), []);
+    writeFileSync(f.database, now);
+    reply(accept(f, p));
+    assert.deepEqual(ledger(f).map(line => [line.id, line.superseded_by]), [[first, second]]);
+    assert.deepEqual(texts(f, second), [FIRST, SECOND]);
+    old();
+    assert.equal(current(f, first), null);
+  });
+});
+
+for (const [name, version, target] of [['the new note', 1, 1], ['the old version', 2, 0]] as const) {
+  test(`C4: cut before the ledger line, then ${name} withdrawn: no older database serves what was withdrawn`, {timeout: 600_000}, async t => {
+    await cutBeforeTheLine(t, (f, p, ids, old) => {
+      f.main(store => store.execute(scope, 'revoke', revoke(ids[target], version)));
+      // The cut left the proposal waiting with the new text in its own file: no `proposals` command shows it, and
+      // the first one ends it and erases that copy. The same yes, repeated, answers that it was done.
+      for (const extra of [['list', '--all', '--json'], ['show', p.proposal_id, '--json'], ['show', p.proposal_id]]) {
+        const run = f.cli(extra[0]!, extra.slice(1));
+        if (target === 1) assert.doesNotMatch(run.stdout + run.stderr, /jueves/, extra.join(' '));
+      }
+      assert.equal(reply(accept(f, p)).already_decided, true);
+      erased(f, ...(target === 1 ? [FIRST, SECOND] : [FIRST]));
+      old();
+      assert.equal(current(f, ids[0]), null);
+      assert.deepEqual(texts(f, ids[0]), [null]);
+    });
+  });
+}
+
+test('C4: a corrected note, its withdrawal cut at any step: the old text is never served and the same yes finishes it', {timeout: 600_000}, async t => {
+  await cuts(() => {
+    const f = proposalsFixture(t);
+    const first = f.seed('first', FIRST);
+    const copy = join(f.dir, 'kept-copy');
+    copyFileSync(f.database, copy);
+    const second = correct(f, first, SECOND);
+    const p = f.propose('revoke', revokeInput(second));
+    return {f, run: env => f.launch('accept', [p.proposal_id, '--hash', p.payload_hash, '--json'], {hook: true, env}), check: (n, label) => {
+      const step = `step ${n} ${label}`;
+      const whole = wholeOrWithdrawn(f, second, step);
+      const now = readFileSync(f.database);
+      copyFileSync(copy, f.database);
+      assert.equal(current(f, first), null, step);
+      writeFileSync(f.database, now);
+      assert.equal(wholeOrWithdrawn(f, second, step), whole, step);
+      reply(accept(f, p));
+      assert.deepEqual(texts(f, second), [null, null], step);
+      erased(f, FIRST, SECOND);
+      copyFileSync(copy, f.database);
+      assert.equal(current(f, first), null, step);
+    }};
+  });
+});
+
+test('C4: the guide and the annex tell the cut before the ledger line, what stays hidden and how to finish it', () => {
+  const read = (path: string) => readFileSync(join(root, path), 'utf8');
+  const guide = read('docs/guides/local-claude-code.md');
+  const annex = read('docs/specs/SC-008-A3-correction-and-duplicates.md');
+  for (const told of [guide.split('\n').find(line => line.startsWith('**A correction cut half way.**')),
+    annex.split('## After a cut')[1]!.split('\n## ')[0]!.split('\n').find(line => line.startsWith('- **Correction, after the commit:**'))]) {
+    assert.ok(told, 'not told');
+    assert.match(told, /before the withdrawal ledger got its line/);
+    assert.match(told, /replaced, not withdrawn/);
+    assert.match(told, /same `proposals accept` command again/);
+    assert.match(told, /[Ww]ithdrawing the note/);
+  }
+});
