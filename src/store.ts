@@ -710,9 +710,10 @@ export class Store {
 
   // Before a text leaves its record: nothing that a search or a reason of a correction would find is left of it.
   private unindex(namespace: string, id: string, replaced?: string) {
-    const row = this.db.prepare('SELECT rowid, version, text FROM records WHERE namespace=? AND id=?').get(namespace, id)!;
+    const row = this.db.prepare('SELECT rowid, text FROM records WHERE namespace=? AND id=?').get(namespace, id)!;
     this.forgetInReasons(namespace, row.text ?? replaced);
-    if (row.version === 1) fts.unindexRecord(this.db, fts.ensureIndex(this.db, namespace), row.rowid as number);
+    // Whatever its version says: linking a note as replaced already took it out of `records`, not out of the index.
+    fts.unindexRecord(this.db, fts.ensureIndex(this.db, namespace), row.rowid as number);
   }
 
   // Leaves the record as every read shows a withdrawn one: without text and out of the index.
