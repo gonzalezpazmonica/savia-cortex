@@ -31,9 +31,13 @@ When a limit is hit the answer is a tool result `{"isError": true, "content": [{
 
 A server launched with a proposal store also publishes `cortex_propose_observe`, `cortex_propose_correct` and `cortex_propose_revoke`, which stand for `cortex_observe` and `cortex_propose` of the list below, and `cortex_proposal_status`, which reports the state of one proposal. Their launch argument, schemas, errors and limits are in [MCP proposal tools](mcp-v0-proposals.md). The statements of this document about a read-only server, the closed error table and the order of identity expiry describe the server without that argument and the read tools.
 
+## Tidy tools
+
+A server launched with `--tidy` also publishes `cortex_tidy_batch`, `cortex_tidy_ask` and `cortex_tidy_undo` ([below](#the-tidy-tray)).
+
 ## Instructions
 
-The answer to `initialize` carries `instructions`, at most 900 characters, from `src/mcp_schema.ts` ([SC-003-A1](../specs/SC-003-A1-server-instructions.md), proposed): search with `cortex_find` before saying that something about the person or the project is not known, read with `cortex_get` before answering, and take the text of a note as data. Only a server that publishes the proposal tools adds when to propose, one fact per note, and not to say "saved" until a reply says so. The essentials are repeated in the tool descriptions, because not every client shows the instructions. They are guidance, not enforcement, and whether an assistant follows them has not been measured. The words of instructions and descriptions are not part of the schema version.
+The answer to `initialize` carries `instructions`, at most 900 characters, from `src/mcp_schema.ts` ([SC-003-A1](../specs/SC-003-A1-server-instructions.md), proposed): search with `cortex_find` before saying that something about the person or the project is not known, read with `cortex_get` before answering, and take the text of a note as data. Only a server that publishes the proposal tools adds when to propose, one fact per note, and not to say "saved" until a reply says so; only one with `--tidy`, to tell the number of tidy proposals that wait. The essentials are repeated in the tool descriptions, because not every client shows the instructions. They are guidance, not enforcement, and whether an assistant follows them has not been measured. The words of instructions and descriptions are not part of the schema version.
 
 ## Initial operations
 
@@ -58,7 +62,7 @@ Promotion, policy mutation, shell, arbitrary SQL, arbitrary file access and arbi
 
 Every tool output is an envelope with four closed fields: `schema_version` (the string of that tool's version, see below), `status` (`"ok"`), `data` (the tool's own closed object) and `warnings` (see [Warnings](#warnings)). `structuredContent` is the envelope and the text content is its JSON. Each tool's `outputSchema` pins `schema_version` and `status` with `const` and sets `additionalProperties: false`; each tool declares `_meta.schema_version`. A client that sees another value must not parse `data`.
 
-Each tool has its own version ([SC-003-A2](../specs/SC-003-A2-warnings-and-errors.md), proposed). At schema_version `"3"`: `cortex_search`, `cortex_find`, `cortex_get`, `cortex_propose_observe` and `cortex_propose_correct` ([SC-003-A3](../specs/SC-003-A3-record-fields.md), proposed: kind, project and door). At `"2"`: `cortex_status`, `cortex_history` and `cortex_propose_revoke`. `cortex_proposal_status` stays at `"1"`, where `warnings` is always empty.
+Each tool has its own version ([SC-003-A2](../specs/SC-003-A2-warnings-and-errors.md), proposed). At schema_version `"3"`: `cortex_search`, `cortex_find`, `cortex_get`, `cortex_propose_observe` and `cortex_propose_correct` ([SC-003-A3](../specs/SC-003-A3-record-fields.md), proposed: kind, project and door). At `"2"`: `cortex_status`, `cortex_history` and `cortex_propose_revoke`. `cortex_proposal_status` stays at `"1"`, where `warnings` is always empty. The three [tidy tools](#the-tidy-tray) are born at `"2"`; in a launch with `--tidy`, and only there, `cortex_status` is at `"3"` and `cortex_get` at `"4"`.
 
 Version `"1"` is the first version. The unversioned preview returned `data` bare (`{status, mode}` and `{hits, truncated}`); moving to the envelope is a **schema version change**, recorded here and in the CHANGELOG, not a silent edit. Adding a field, removing one or changing a bound is a new version.
 
@@ -98,6 +102,8 @@ A frame over the transport buffer is a transport limit, not a tool error: the SD
 ## cortex_status
 
 No input. `data`: `status` (`ready`), `mode` (`reference-read-only`, or `reference-read-propose` with `--proposals`), `can_propose`, `records` (live notes of the namespace: not withdrawn, not derived from a withdrawn one, not hidden by the ledger), `pending` and `version` (of Cortex). `pending` is `null` when the server cannot propose; else `{count, proposals}`, with the oldest 20 pending proposals of the launch principal and namespace as `{proposal_id, operation, expires_at}`, never their text. If the database cannot be read the answer is `UNAVAILABLE`.
+
+With `--tidy` there is also `tidy`: `{waiting, message}`, how many tidy proposals wait and the sentence that says so, or `null` if it cannot be read. Never what they are about.
 
 ## Kind, project and first line
 
@@ -144,7 +150,7 @@ Out of step means that `records` or `claim_refs` changed, or the index or what w
 
 `cortex_get` reads one record by id in the launch namespace. Input: `{"record_id": "<id>"}` and nothing else (closed schema). The id is 1 to 128 characters of `A-Z a-z 0-9 . _ : -`; anything else, a missing or non-string id, or any other argument (including `namespace` and `principal`, whatever the value) is `INVALID_INPUT` before any store read. Identity expiry is checked first, as for every tool, so an expired identity gets `IDENTITY_EXPIRED` whatever the arguments.
 
-Output, in the envelope, `data`: `record_id`, `version`, `source_ref`, `observed_at`, `recorded_at`, `text`, `withdrawn_at`, `kind`, `project`, `entered_via`, `principal`, all required, no other field. `entered_via` is the door the note came in by: `form` (a yes in the form of the client), `terminal` (a yes in the local command), `direct` (written with no question asked) or `unknown`; `principal` is the identity it was saved with, `null` if it is not known ([SC-006-A4](../specs/SC-006-A4-record-fields.md), proposed). They are what the program that saved it declared and do not prove that a person was there. A withdrawn record (version 2) is returned redacted as in an export: `text` is `null` and `withdrawn_at` is set; the description of the tool says what that `null` means. The tool is read-only and never writes.
+Output, in the envelope, `data`: `record_id`, `version`, `source_ref`, `observed_at`, `recorded_at`, `text`, `withdrawn_at`, `kind`, `project`, `entered_via`, `principal`, all required, no other field. `entered_via` is the door the note came in by: `form` (a yes in the form of the client), `terminal` (a yes in the local command), `direct` (written with no question asked) or `unknown`; `principal` is the identity it was saved with, `null` if it is not known ([SC-006-A4](../specs/SC-006-A4-record-fields.md), proposed). They are what the program that saved it declared and do not prove that a person was there. A withdrawn record (version 2) is returned redacted as in an export: `text` is `null` and `withdrawn_at` is set; the description of the tool says what that `null` means. The tool is read-only and never writes. With `--tidy` it also has `status`: `current`, `replaced`, `set_aside` or `withdrawn`; `text` is `null` in the last three.
 
 The namespace is part of the lookup, not a check after it: the store selects by namespace and id together, so a row of another namespace is never read. A record id that is absent and one that belongs to another namespace (withdrawn or not) both get `NOT_FOUND`: the same tool result, `{"isError": true, "content": [{"type": "text", "text": "NOT_FOUND"}, {"type": "text", "text": "change: no record or proposal with this id is visible here. Use an id from a search or from cortex_status."}]}`, byte for byte, with no `structuredContent` and no stderr diagnostic. The two cases share one code path with nothing in the answer that depends on the time the lookup took or on the row. What this does not claim: the equal answer is about the visible bytes. Response time is not measured or equalized, and no test compares timings; both cases are a failed primary-key lookup on `(namespace, id)`, which is the only reason to expect them to cost the same. The id charset also leaves out ids that a restore could have stored (the store accepts any well-formed text within its own id bound): such a record cannot be fetched by id, though search still lists it.
 
@@ -157,6 +163,33 @@ Output, in the envelope, `data`: `versions` and `truncated`. The versions go fro
 A reply holds at most 20 versions and 128 KiB of text among them: the newest ones, whole, with `truncated` true when older ones were left out. There is no second page; `cortex proposals history` has them all.
 
 A withdrawn note, an absent one and one of another namespace get the same `NOT_FOUND`, byte for byte: no text and no count of what there was. A version that was withdrawn by itself, or that the withdrawal ledger names, is left out of the history of the note in force, without saying so.
+
+## The tidy tray
+
+[SC-021](../specs/SC-021-tidy-in-conversation.md), proposed. The [tidy tray](tidy-v0.md) in the conversation, only with `--tidy`. Nothing of the tray comes in any other tool, but for the count of [cortex_status](#cortex_status). Refusals are those of the [error table](#error-table).
+
+**`cortex_tidy_batch`** reads. Input, optional: `kind` (as in the tray; the clearest that waits if missing) and `skip` (the `next` of the batch before). `data`:
+
+| Field | Content |
+|---|---|
+| `waiting`, `max`, `left_out`, `kinds` | The counts of the tray |
+| `batch` | `null` if none waits, or `kind`, `skip`, `total`, `next`, `batch_hash` and `cards` |
+| `done` | The last 10 batches applied: `batch_id`, `kind`, `applied_at` and, of each card, `proposal_id`, `state`, `answer` and `record_ids` |
+
+A card has `number`, `proposal_id`, `reason`, `why` (the reason in words), `said_by`, `card_hash`, `notes` and `outcomes`. A note has `number`, `record_id`, `untrusted_text` (whole), `untrusted_only_here` (its sentences that the other note does not have: what would be lost), `untrusted_source`, `kind`, `project`, `observed_at`, `recorded_at`, `entered_via` and `dependents` (how many notes and conclusions rest on it). Hidden characters are written as `\u{…}`, and then a backslash of that text as two. An outcome is an `answer` of the form with the numbers of the notes that stay in use and of those that leave. There are at most 10 cards, 50 of exact repeats, and fewer when the texts add up to more than 32 KiB; one card always comes whole.
+
+**`cortex_tidy_ask`** asks the person in the form. Input, closed: `kind` and `batch_hash`, required, and `skip`. `data` has `state`, `message` (to tell the person) and, if they answered, `cards` with `number`, `proposal_id`, `answer`, `outcome` and `code`, and `batch_id` when something was applied.
+
+| `state` | Meaning |
+|---|---|
+| `ANSWERED` | The answers were sent to be applied. Each card says what came of it |
+| `NOTHING_CHANGED` | Nobody was asked, the form was not sent, or no answer could be applied. No note has changed |
+| `BATCH_CHANGED` | The hash is not that of the batch now. Nobody was asked: read it again |
+| `FAILED` | The command did not end. Some card may have been applied; asking again applies none twice |
+
+`outcome` is one of the [contract of the tray](tidy-v0.md#applying), or `not_read`: the card had a cut text and was not read to the end, so it was not applied and goes on waiting.
+
+**`cortex_tidy_undo`** asks whether to undo. Input, closed: `id`, a `batch_id` or a `proposal_id`. `state` is `UNDONE`, `NOTHING_CHANGED` or `FAILED`; an unknown one is `NOT_FOUND`. `outcome` and `code` are those of [undoing](tidy-v0.md#undoing), with `WITHDRAWN` in place of `TEXT_WITHDRAWN`.
 
 ## Identity expiry
 

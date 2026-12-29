@@ -1,6 +1,6 @@
 # SC-008 annex A5 — Why a note left, what replaced it, and one note for several
 
-**Status:** PROPOSED. It would amend [annex A3](SC-008-A3-correction-and-duplicates.md), the inputs of [SC-008](SC-008-mcp-proposals.md) and [SC-010](SC-010-batch-load.md), [`read-v1`](../contracts/read-v1.md) and the bundle of [SC-006 annex A4](SC-006-A4-record-fields.md). The code is on the same branch; merging it is the decision. It marks no criterion as met.
+**Status:** PROPOSED, with the withdrawal of a joined note changed by [annex A6](SC-008-A6-undoing-unions.md). It would amend [annex A3](SC-008-A3-correction-and-duplicates.md), the inputs of [SC-008](SC-008-mcp-proposals.md) and [SC-010](SC-010-batch-load.md), [`read-v1`](../contracts/read-v1.md) and the bundle of [SC-006 annex A4](SC-006-A4-record-fields.md). The code is on the same branch; merging it is the decision. It marks no criterion as met.
 
 ## Why
 

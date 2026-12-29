@@ -369,8 +369,13 @@ Nothing was written. To store it anyway, name every record in `record_ids`:
 | `observe`, `batch` | Add `"despite_withdrawal":["5b0c…"]` to the input, or to the item of the batch |
 | `proposals accept` | `--despite-withdrawal 5b0c…` (`proposals show` prints the line to copy) |
 | `restore` | `--keep <record_id>` for each record the refusal names |
+| `recover` | `--despite-withdrawal 5b0c…` (the reply without `--yes` prints it) |
 
 Your answer is recorded in the database. A reworded text is not recognised, and neither is a withdrawal made with an earlier version. An assistant using the MCP tools is told nothing about it.
+
+**A note that was joined with others.** When one note replaces several, at once or one after another, its text may repeat any of them. Withdraw one of those (`expected_version` 2) and the union is undone: the note that joined them is withdrawn too, with whatever replaced it later, and the others are in force again as they were. `proposals show` says it before your yes, and any command that does it warns `UNION_UNDONE`: `record_ids` are back and `withdrawn_ids` went with it. `revoke` and `batch` say it only afterwards, so propose the withdrawal if you want to look first. One that repeats the whole withdrawn text goes with it; one that only shares a sentence comes back, and the view tells you. Withdraw the union itself and all of it goes. If the command is cut half way nothing withdrawn is shown, but the others may stay hidden: send the same command again to finish.
+
+**A note that replaces others** is checked for withdrawn text inside it as well, and stops with the same error. In a batch, that includes what the batch itself withdraws, also the text of a union that it undoes. If the batch joins notes and withdraws an old version of one of them, the union is undone there and then: `state` says `withdrawn`, and the notes are in force again.
 
 **Carry the key with the ledger.** To restore on another machine, copy `withdrawal.key` to its state directory too (`chmod 600`). Keep it apart from the database and the backups: who has both can test guesses of what you withdrew. If it is missing, unreadable or another one, writes and `restore` fail with `UNAVAILABLE` and `WITHDRAWAL_KEY_…`; nothing is lost, and `detail` says what to do. If the other instance has its own key, add the line of the old one to yours. If the key is lost for good, `--skip-withdrawal-check` writes without the check, one command at a time.
 

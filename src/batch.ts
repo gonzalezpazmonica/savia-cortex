@@ -98,7 +98,13 @@ export function runBatch(store: Store, scope: Scope, batch: Batch) {
         return undefined;
       }
     }));
-    if (stopped.length > 0) throw new BatchError('WITHDRAWN_BEFORE', {items: stopped}, refusal);
+    const stop = () => {
+      const {notes, detail} = steps.repeating();
+      const items = [...stopped, ...notes.map(({record_id, withdrawn}) => ({list: 'observe' as const,
+        index: observe.findIndex(done => done?.receipt.record_id === record_id), record_ids: withdrawn}))].sort((a, b) => a.index - b.index);
+      if (items.length > 0) throw new BatchError('WITHDRAWN_BEFORE', {items}, refusal ?? detail);
+    };
+    if (stopped.length > 0) stop();
     const retire = batch.retire.map((item, index) => at('retire', index, () => steps.retire(item)));
     // Derived records go once, after all items. A batch that only replays retirements erases nothing.
     if (retire.some(done => !done.replayed) || observe.some((done, index) => !done!.replayed && batch.observe[index].replacing)) {
@@ -110,6 +116,8 @@ export function runBatch(store: Store, scope: Scope, batch: Batch) {
       const codes = new Set([...batch.retire.map(item => item.reason_code ?? 'other'),
         ...batch.observe.flatMap(item => item.replacing ? [item.replacing.reason_code ?? 'other' as const] : [])]);
       steps.settle(codes.size === 1 ? [...codes][0] : 'other');
+      // What it writes in place of others does not say what it has just withdrawn.
+      stop();
     }
     // `replayed` and `state` describe this call; the rest is the stored receipt.
     const stored = observe.map(done => done!);

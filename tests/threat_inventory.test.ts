@@ -10,6 +10,7 @@ import { test, type TestContext } from 'node:test';
 import { identityFrom, isExpired } from '../src/identity.ts';
 import { PROPOSAL_TOOLS } from '../src/mcp_propose.ts';
 import { TOOLS } from '../src/mcp_schema.ts';
+import { TIDY_TOOLS } from '../src/mcp_tidy.ts';
 import { ProposalStore } from '../src/proposal_store.ts';
 import { CortexError, Store } from '../src/store.ts';
 
@@ -76,6 +77,9 @@ test('injection: a note that gives orders is returned as data and reaches no too
   // revokes or restores.
   assert.deepEqual([...TOOLS, ...PROPOSAL_TOOLS].map(tool => tool.name).sort(), ['cortex_find', 'cortex_get', 'cortex_history', 'cortex_proposal_status',
     'cortex_propose_correct', 'cortex_propose_observe', 'cortex_propose_revoke', 'cortex_search', 'cortex_status']);
+  // With --tidy, one more read and two that ask the person: none takes an answer.
+  assert.deepEqual(TIDY_TOOLS.map(tool => tool.name).sort(), ['cortex_tidy_ask', 'cortex_tidy_batch', 'cortex_tidy_undo']);
+  assert.deepEqual(TIDY_TOOLS.flatMap(tool => Object.keys(tool.inputSchema.properties ?? {})).sort(), ['batch_hash', 'id', 'kind', 'kind', 'skip', 'skip']);
   assert.equal(cli(w, 'accept', {}).status, 2);
 });
 

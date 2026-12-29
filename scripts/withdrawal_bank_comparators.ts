@@ -40,7 +40,9 @@ function stops(path: string, row: {kind: unknown; date: unknown; origin: unknown
       appendFileSync(retiredNotes(this.path), JSON.stringify(this.db.prepare(
         'SELECT kind, observed_at AS date, source_ref AS origin FROM records WHERE namespace=? AND id=?')
         .get(namespace, name)) + '\\n');`],
-  ['const answer = this.checkWithdrawn(scope.namespace, text, despite);',
+  // A correction looks once more before it stores: here only the comparator looks.
+  ['      if (replaced.length > 0) this.checkWithdrawn(scope.namespace, item.text, item.despite, true);\n', ''],
+  ['const answer = this.checkWithdrawn(scope.namespace, text, despite, replaces, replacing && waits);',
     `if (stops(this.path, {kind: labels.kind, date: observed_at, origin: source_ref})) {
         throw new WithdrawnBefore(['comparator'], 'stopped by the comparator');
       }

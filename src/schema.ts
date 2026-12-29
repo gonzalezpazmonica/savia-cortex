@@ -94,11 +94,26 @@ export const TABLES = [
       ) STRICT;
   `,
   claims.SCHEMA,
+  `
+      -- SC-017: the notes set aside. The note stays in \`records\` as it was. \`root\` is the note that was set aside: \`id\`
+      -- itself, or the one it derives from in a database restored from a copy.
+      CREATE TABLE IF NOT EXISTS set_aside (
+        namespace TEXT NOT NULL, id TEXT NOT NULL, root TEXT NOT NULL,
+        via TEXT NOT NULL CHECK (via IN (${DOORS.map(door => `'${door}'`).join(',')})), recorded_at TEXT NOT NULL,
+        PRIMARY KEY(namespace, id, root)
+      ) STRICT;
+  `,
 ];
 
 const VALID_STATE = `((NEW.version=1 AND NEW.text IS NOT NULL AND NEW.withdrawn_at IS NULL) OR
   (NEW.version=2 AND NEW.text IS NULL AND NEW.withdrawn_at IS NOT NULL))`;
 
+// SC-019: a note that a tidy put in the history of another may come back while that other one is in force: only one with the
+// receipt of having been put there, and with the very text it had.
+const TIDIED = `EXISTS (SELECT 1 FROM superseded_texts t JOIN supersessions s ON s.namespace=t.namespace AND s.old_id=t.id
+  JOIN receipts r ON r.namespace=s.namespace AND r.operation='tidy' AND json_extract(r.response,'$.kept')=s.new_id
+    AND json_extract(r.response,'$.left[0]')=s.old_id
+  WHERE t.namespace=NEW.namespace AND t.id=NEW.id AND t.text=NEW.text)`;
 // SC-006 annex A4: the states a note cannot be in, refused by the database whoever writes. They are triggers and not
 // constraints of the table so that a database made before keeps every row where it is, also one that was already wrong.
 export const GUARDS = [
@@ -109,7 +124,8 @@ export const GUARDS = [
   `,
   `
       CREATE TRIGGER IF NOT EXISTS guard_records_update BEFORE UPDATE ON records
-      WHEN NOT ${VALID_STATE} OR (OLD.version<>1 AND NEW.version=1) OR NEW.namespace<>OLD.namespace OR NEW.id<>OLD.id
+      WHEN NOT ${VALID_STATE} OR (OLD.version<>1 AND NEW.version=1 AND NOT ${history.COMES_BACK} AND NOT ${TIDIED})
+        OR NEW.namespace<>OLD.namespace OR NEW.id<>OLD.id
       BEGIN SELECT RAISE(ABORT, 'impossible state of a note'); END;
   `,
   // A withdrawal is remembered by its row, and a history by the note that replaced it.
@@ -119,13 +135,27 @@ export const GUARDS = [
       BEGIN SELECT RAISE(ABORT, 'impossible state of a note'); END;
   `,
   ...history.GUARDS,
+  // SC-017: only a note in force is set aside, and one that leaves, by any way, is no longer so.
+  `
+      CREATE TRIGGER IF NOT EXISTS guard_set_aside_insert BEFORE INSERT ON set_aside
+      WHEN NOT EXISTS (SELECT 1 FROM records WHERE namespace=NEW.namespace AND id=NEW.id AND version=1)
+      BEGIN SELECT RAISE(ABORT, 'impossible state of a note'); END;
+  `,
+  `
+      CREATE TRIGGER IF NOT EXISTS guard_set_aside_leaves AFTER UPDATE OF version ON records WHEN NEW.version<>1
+      BEGIN DELETE FROM set_aside WHERE namespace=NEW.namespace AND id=NEW.id; END;
+  `,
 ];
 
 // SC-006 A3: the number a database carries (`user_version`). It goes up when an older program must not open the
 // database any more; a table that an older program can ignore does not need it. 0 is a database without a number.
 // 1 was the first number; 2 is annex A4, whose notes an older program would copy without their fields; 3 is SC-008 annex
-// A5: an older program would withdraw a replaced note without saying so, and copy no reason and no link.
-export const SCHEMA_VERSION = 3;
+// A5: an older program would withdraw a replaced note without saying so, and copy no reason and no link; 4 is SC-008 annex
+// A6: an older program would withdraw a note of a union and leave its text inside it; 5 is SC-017: an older program would
+// serve the notes set aside; 6 is SC-019: the guard of an older database would not let a tidy be undone.
+export const SCHEMA_VERSION = 6;
+// Their condition changed with number 4, and that of the first one with 6: an older database has them as they were.
+const CHANGED_GUARDS = ['guard_records_update', 'guard_replacement_delete', 'guard_departure_delete'];
 const SQLITE_READONLY = 8;
 
 // Refuses a database of a later version, and answers whether this one still lacks the current number.
@@ -157,6 +187,7 @@ function bringUpToDate(db: DatabaseSync) {
     for (const table of TABLES) db.exec(table);
     const held = new Set(db.prepare("SELECT name FROM pragma_table_info('records')").all().map(row => row.name));
     for (const [name, type] of FIELD_COLUMNS) if (!held.has(name)) db.exec(`ALTER TABLE records ADD COLUMN ${name} ${type}`);
+    for (const name of CHANGED_GUARDS) db.exec(`DROP TRIGGER IF EXISTS ${name}`);
     for (const guard of GUARDS) db.exec(guard);
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     db.exec('COMMIT');
@@ -253,7 +284,8 @@ export function timestamp(value: unknown): string {
 }
 
 // The input of one `observe`, alone or in a batch. It has no way to say its door or its principal.
-export const OBSERVE_KEYS = ['source_ref', 'observed_at', 'text', 'kind', 'project', 'idempotency_key', 'despite_withdrawal'];
+export const OBSERVE_KEYS = ['source_ref', 'observed_at', 'text', 'kind', 'project', 'idempotency_key', 'despite_withdrawal',
+  'despite_set_aside'];
 
 // `kind` and `project` of an input, only those it gives.
 export function labelsFrom(data: Dict): LabelFilter {

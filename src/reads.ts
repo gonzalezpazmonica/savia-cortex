@@ -40,8 +40,8 @@ export function redact<Row extends Pick<RecordRow, 'version' | 'text' | 'withdra
   return hidden && !keepStored ? {...record, text: null} : record;
 }
 
-// Which note is current, the one rule of every read here: neither retired nor replaced by a correction, not
-// derived from one that is, nor named by a ledger newer than the database. As a SQL condition over a
+// Which note is current, the one rule of every read here: neither retired nor replaced by a correction, nor set
+// aside (SC-017), not derived from one that is, nor named by a ledger newer than the database. As a SQL condition over a
 // `records` row; `bind` gives its parameters. A text that was replaced is history, never current.
 export function currentNotes(db: DatabaseSync, namespace: string, named: ReadonlySet<string>) {
   const rule = claims.hiddenRow(db, named);
@@ -50,8 +50,11 @@ export function currentNotes(db: DatabaseSync, namespace: string, named: Readonl
 
 // The reply of `get`. The MCP server publishes a closed schema of it, and its consumers count on these very fields
 // (docs/contracts/consumers.md, P25): those of annex A4 are given by `Store.note` and by `cortex read`.
-export function shown(row: Omit<RecordRow, 'kind' | 'project' | 'entered_via' | 'principal'> & {hidden: number}) {
-  const record = redact(row);
+// A note set aside (SC-017) has no text and no withdrawal date: the closed schema has no other way to say it.
+export function shown(row: Omit<RecordRow, 'kind' | 'project' | 'entered_via' | 'principal'> & {hidden: number; aside?: number}) {
+  const {aside, ...held} = row;
+  const record = redact(held);
+  if (aside && !held.hidden) record.text = null;
   return {record_id: record.id, version: record.version, source_ref: record.source_ref, observed_at: record.observed_at,
     recorded_at: record.recorded_at, text: record.text, withdrawn_at: record.withdrawn_at};
 }
@@ -239,6 +242,8 @@ function getStep(context: ReadContext, current: Current, asked: string[], take: 
   type Held = Pick<RecordRow, 'id' | 'version' | 'withdrawn_at'>;
   const served = db.prepare(`SELECT 1 FROM records WHERE namespace=? AND id=? AND ${current.sql}`);
   const left = history.departures(db, namespace, context.gone(), context.hiddenByLedger());
+  const aside = new Map(claims.setAside(db, namespace).map(row => [row.id, row]));
+  const derived = claims.hasClaims(db) ? claims.derivedFromWithdrawn(db, namespace) : new Set<string>();
   return asked.map(id => {
     const row = note.get(namespace, id, ...current.bind);
     if (row) {
@@ -250,6 +255,10 @@ function getStep(context: ReadContext, current: Current, asked: string[], take: 
     const gone = held.get(namespace, id) as Held | undefined;
     if (!gone) return take(step, {record_id: id, status: 'not_found'});
     const ways = left(gone);
+    const set = aside.get(id);
+    if (ways.length === 0 && set && gone.version === 1 && !derived.has(id)) {
+      return take(step, {record_id: id, status: 'set_aside', via: set.via, at: set.at});
+    }
     // Left out by the rule of what is current, whatever else is known of it.
     const {how, reason_code, via, at} = ways.at(-1) ?? {how: 'withdrawn', reason_code: null, via: 'unknown', at: null};
     const last = history.lastOf(db, namespace, id);
@@ -349,8 +358,9 @@ function versions(context: ReadContext, data: Dict) {
     const named = context.hiddenByLedger();
     const current = currentNotes(db, namespace, named);
     const live = db.prepare(`SELECT text FROM records WHERE namespace=? AND id=? AND ${current.sql}`);
+    const aside = claims.setAsideIds(db, namespace);
     const {total, versions, withheld} = history.versions(db, namespace, id, [skip, skip + HISTORY_PAGE], context.gone(), named,
-      fieldColumns(db).all, name => (live.get(namespace, name, ...current.bind)?.text ?? null) as string | null);
+      fieldColumns(db).all, name => (live.get(namespace, name, ...current.bind)?.text ?? null) as string | null, aside);
     context.warnWithheld(withheld);
     return {total, versions, next: skip + HISTORY_PAGE < total ? skip + HISTORY_PAGE : null};
   } finally {
@@ -383,6 +393,30 @@ function retired({db, namespace, hiddenByLedger}: ReadContext, data: Dict) {
   }
 }
 
+// SC-017: the notes set aside, asked for by name, with their text and when. Not a read of use. Never the text of one
+// that is withdrawn or that the ledger hides.
+export const ASIDE_PAGE = 50;
+function asideNotes(context: ReadContext, data: Dict) {
+  const {db, namespace} = context;
+  if (Object.keys(data).some(key => key !== 'namespace' && key !== 'skip')) throw new CortexError('INVALID_INPUT');
+  const skip = data.skip === undefined ? 0 : integer(data.skip, 0, Number.MAX_SAFE_INTEGER);
+  db.exec('BEGIN');
+  try {
+    const own = claims.setAside(db, namespace).filter(row => row.id === row.root);
+    if (own.length === 0) return {total: 0, notes: [], next: null};
+    const rule = claims.hiddenRow(db, context.hiddenByLedger(), true);
+    const read = db.prepare(`SELECT ${noteColumns(db)}, text FROM records WHERE namespace=? AND id=? AND NOT ${rule.sql}`);
+    const held = own.flatMap(({id, at, via}) => {
+      const row = read.get(namespace, id, ...rule.bind(namespace));
+      return row ? [{...row, set_aside_at: at, via}] : [];
+    });
+    return {total: held.length, notes: held.slice(skip, skip + ASIDE_PAGE),
+      next: skip + ASIDE_PAGE < held.length ? skip + ASIDE_PAGE : null};
+  } finally {
+    db.exec('COMMIT');
+  }
+}
+
 // Each one gets the input as an object of this namespace, and the budget if the caller has one.
 export const READS = {
   search,
@@ -390,6 +424,7 @@ export const READS = {
   batch,
   history: versions,
   retired,
+  set_aside: asideNotes,
 };
 
 type Reads = typeof READS;

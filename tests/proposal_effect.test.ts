@@ -287,6 +287,7 @@ test('the sentence of every code is the one chosen by it', t => {
     nothing_changed: () => describe(view.revoke, at(2)),
     nothing_gone: () => describe(late, at(expected)),
     nothing_same: () => describe(view.correct, at(1, NEW)),
+    target_set_aside: () => describe(view.correct, () => ({...at(1)(), aside: true})),
     unknown: () => describe(view.observe, at(1), [], 'WITHDRAWAL_KEY_MISSING'),
   };
   assert.deepEqual(Object.keys(EFFECT_PHRASES).sort(), Object.keys(cases).sort());

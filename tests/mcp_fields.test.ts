@@ -120,12 +120,15 @@ test('C1: a correction keeps kind and project unless told otherwise, and the for
     [{project: 'cocina'}, 'tipo «regla», proyecto «huerto»', 'tipo «regla», proyecto «cocina»', ['regla', 'cocina']],
     [{kind: null}, 'tipo «regla», proyecto «huerto»', 'sin tipo, proyecto «huerto»', [null, 'huerto']],
   ] as const) {
-    const id = seed(f, `${OLD} ${keys}`, labels);
+    const was_text = `${OLD} ${keys}`;
+    const id = seed(f, was_text, labels);
     const text = `${NEW} ${keys}`;
     const out = await s.call('cortex_propose_correct', correct(id, text, extra));
-    const [first, second] = s.asked.at(-1)!.message.split('\n');
-    assert.ok(first.startsWith(`Ahora pone (${was}): «La reunión`), first);
-    assert.equal(second, `Pasará a poner (${now}): «${text}»`);
+    // Both texts whole, letter by letter, in rows that the client does not cut (docs/specs/SC-021-tidy-in-conversation.md).
+    const rows = s.asked.at(-1)!.message.split('\n') as string[];
+    assert.equal(rows.join(''), `Ahora pone (${was}): «${was_text}»Pasará a poner (${now}): «${text}»`);
+    assert.ok(rows.some(row => row.startsWith(`Pasará a poner (${now}): «`)), 'the new text begins its own row');
+    assert.ok(rows.length <= 4 && rows.every(row => row.length <= 74), JSON.stringify(rows));
     assert.equal(out.approval.state, 'ACCEPTED');
     const saved = note(f, out.approval.record_id);
     assert.deepEqual([saved.kind, saved.project], after);
@@ -469,6 +472,7 @@ test('C5: only the tools that change move their version', () => {
   assert.deepEqual(TOOL_VERSIONS, {
     cortex_status: '2', cortex_search: '3', cortex_find: '3', cortex_get: '3', cortex_history: '2',
     cortex_propose_observe: '3', cortex_propose_correct: '3', cortex_propose_revoke: '2', cortex_proposal_status: '1',
+    cortex_tidy_batch: '2', cortex_tidy_ask: '2', cortex_tidy_undo: '2',
   });
 });
 

@@ -78,6 +78,35 @@ function manifestIds(data: Dict, records: Core[]): Set<string> {
   return named;
 }
 
+// SC-017: that a note of the copy is set aside, or derives from one (`with`) that is. Version 5 is a copy that has any: a
+// version of Cortex that does not know of them refuses it, instead of serving those notes.
+type SetAside = {record_id: string; with: string; via: typeof DOORS[number]; at: string};
+
+// Those of these records, both ends in force in the copy.
+function asideIn(db: DatabaseSync, namespace: string, inForce: (id: string) => boolean): SetAside[] {
+  const seen = new Set<string>();
+  return claims.setAside(db, namespace).filter(({id, root}) => {
+    const key = JSON.stringify([id, root]);
+    if (seen.has(key) || !inForce(id) || !inForce(root)) return false;
+    seen.add(key);
+    return true;
+  }).map(({id, root, via, at}) => ({record_id: id, with: root, via: via as SetAside['via'], at}));
+}
+
+function readAside(value: unknown): SetAside {
+  const data = object(value);
+  const via = DOORS.find(door => door === data.via);
+  if (via === undefined) throw new CortexError('INVALID_BUNDLE');
+  return {record_id: bounded(data.record_id, 128), with: bounded(data.with, 128), via, at: timestamp(data.at)};
+}
+
+function asideFits(records: Core[], aside: SetAside[]): boolean {
+  const versions = new Map(records.map(row => [row.id, row.version]));
+  const own = new Set(aside.filter(entry => entry.record_id === entry.with).map(entry => entry.record_id));
+  return aside.length > 0 && new Set(aside.map(entry => JSON.stringify([entry.record_id, entry.with]))).size === aside.length &&
+    aside.every(entry => versions.get(entry.record_id) === 1 && own.has(entry.with));
+}
+
 // The part of a record that every version of the bundle has.
 type Core = Omit<RecordRow, keyof typeof NO_FIELDS>;
 
@@ -122,7 +151,7 @@ export function backupStatus(db: DatabaseSync, namespace: string, hidden: Hidden
   const over: BackupStatus = {state: 'over_limit', ...limits, bytes: null, notes_left: 0};
   if (records > MAX_BUNDLE_RECORDS) return over;
   const named = hidden.hiddenByLedger();
-  const rule = claims.hiddenRow(db, named);
+  const rule = claims.hiddenRow(db, named, true);
   const left = leaving(db, namespace, named, hidden);
   const rows = db.prepare(`
     SELECT id,version,source_ref,observed_at,recorded_at,text,withdrawn_at,${fieldColumns(db).all},${rule.sql} AS hidden
@@ -134,8 +163,10 @@ export function backupStatus(db: DatabaseSync, namespace: string, hidden: Hidden
   let withdrawn = 0;
   let departures = 0;
   let replaced = 0;
+  const inForce = new Set<string>();
   for (const row of rows) {
     const record = redact(row, true);
+    if (record.version === 1) inForce.add(record.id);
     notes += Buffer.byteLength(JSON.stringify(record), 'utf8') + HASH + 2; // two array commas
     if (record.version === 2) {
       withdrawn++;
@@ -151,7 +182,9 @@ export function backupStatus(db: DatabaseSync, namespace: string, hidden: Hidden
   const empty = Buffer.byteLength(JSON.stringify({schema_version: 4, namespace, records: [], record_hashes: [],
     withdrawals: [], withdrawal_hashes: [], departures: [], history: [], history_left_out: replaced, watermark: `${withdrawn}:${blank}`, sha256: blank}), 'utf8');
   // A list of n entries has n-1 commas, not n.
-  const bytes = empty + notes - (records ? 2 : 0) + manifest - (withdrawn ? 2 : 0) - (departures ? 1 : 0);
+  const aside = asideIn(db, namespace, id => inForce.has(id));
+  const set = aside.length === 0 ? 0 : Buffer.byteLength(`,"set_aside":${JSON.stringify(aside)}`, 'utf8');
+  const bytes = empty + notes - (records ? 2 : 0) + manifest - (withdrawn ? 2 : 0) - (departures ? 1 : 0) + set;
   if (bytes >= MAX_BUNDLE_BYTES) return over;
   const slots = MAX_BUNDLE_RECORDS - records;
   const fitting = records ? Math.floor((MAX_BUNDLE_BYTES - 1 - bytes) / ((notes + manifest) / records)) : slots;
@@ -165,7 +198,7 @@ export function exportBundle(db: DatabaseSync, ledger: Ledger, namespace: string
   const records: RecordRow[] = [];
   let bytes = 0;
   const named = hidden.hiddenByLedger();
-  const rule = claims.hiddenRow(db, named);
+  const rule = claims.hiddenRow(db, named, true);
   const left = leaving(db, namespace, named, hidden);
   // By the place of their link: a restore writes them in this order, which is the order of the versions.
   const place = new Map(history.supersessions(db, namespace).map((row, index) => [row.old_id, index]));
@@ -202,9 +235,12 @@ export function exportBundle(db: DatabaseSync, ledger: Ledger, namespace: string
       throw new CortexError('UNAVAILABLE', `WITHDRAWAL_LEDGER_UNREADABLE: ${RECOVERY.WITHDRAWAL_LEDGER_UNREADABLE}`, error);
     }
   }
-  const bundle = {schema_version: 4, namespace, records, record_hashes: records.map(sha),
+  const inForce = new Set(records.filter(record => record.version === 1).map(record => record.id));
+  const aside = asideIn(db, namespace, id => inForce.has(id));
+  const bundle = {schema_version: aside.length === 0 ? 4 : 5, namespace, records, record_hashes: records.map(sha),
     withdrawals, withdrawal_hashes: withdrawals.map(sha), departures: [...replaced, ...withdrawn], history: old,
-    history_left_out: versions - old.length, watermark: currentWatermark(db, ledger, namespace)};
+    history_left_out: versions - old.length, ...(aside.length > 0 && {set_aside: aside}),
+    watermark: currentWatermark(db, ledger, namespace)};
   const result = {...bundle, sha256: sha(bundle)};
   const size = Buffer.byteLength(JSON.stringify(result), 'utf8');
   if (size < MAX_BUNDLE_BYTES) return result;
@@ -269,16 +305,21 @@ function leftFits(records: Core[], departures: Left[], old: Array<{record_id: st
 // What versions 1 to 3 do not say of their notes is not known.
 export function readBundle(namespace: string, data: Dict) {
   const version = data.schema_version;
-  if ((version !== 1 && version !== 2 && version !== 3 && version !== 4) || data.namespace !== namespace ||
+  if ((version !== 1 && version !== 2 && version !== 3 && version !== 4 && version !== 5) || data.namespace !== namespace ||
       !Array.isArray(data.records) || data.records.length > MAX_BUNDLE_RECORDS) {
     throw new CortexError('INVALID_BUNDLE');
   }
   let records: Core[];
   let departures: Left[] = [];
   let old: Array<{record_id: string; text: string}> = [];
+  let aside: SetAside[] = [];
   try {
     records = data.records.map(version >= 3 ? validateNote : validateRecord);
-    if (version === 4) {
+    if (version === 5) {
+      if (!Array.isArray(data.set_aside)) throw new CortexError('INVALID_BUNDLE');
+      aside = data.set_aside.map(readAside);
+    } else if (data.set_aside !== undefined) throw new CortexError('INVALID_BUNDLE');
+    if (version >= 4) {
       if (!Array.isArray(data.departures) || !Array.isArray(data.history)) throw new CortexError('INVALID_BUNDLE');
       departures = data.departures.map(readLeft);
       old = data.history.map(readText);
@@ -291,7 +332,8 @@ export function readBundle(namespace: string, data: Dict) {
   const sealed = version === 1 ? {schema_version: 1, namespace, records, record_hashes} :
     {schema_version: version, namespace, records, record_hashes, withdrawals: data.withdrawals,
       withdrawal_hashes: data.withdrawal_hashes,
-      ...(version === 4 && {departures, history: old, history_left_out: data.history_left_out}), watermark: data.watermark};
+      ...(version >= 4 && {departures, history: old, history_left_out: data.history_left_out}),
+      ...(version === 5 && {set_aside: aside}), watermark: data.watermark};
   if (!Array.isArray(data.record_hashes) ||
       data.record_hashes.length !== record_hashes.length ||
       record_hashes.some((hash, index) => hash !== (data.record_hashes as unknown[])[index]) ||
@@ -302,42 +344,60 @@ export function readBundle(namespace: string, data: Dict) {
     throw new CortexError('INVALID_BUNDLE');
   }
   const named = version !== 1 ? manifestIds(data, records) : new Set<string>();
-  if (version === 4 && !leftFits(records, departures, old, data.history_left_out)) throw new CortexError('INVALID_BUNDLE');
-  return {version, records: records.map((record): RecordRow => ({...NO_FIELDS, ...record})), named, departures, old};
+  if (version >= 4 && !leftFits(records, departures, old, data.history_left_out)) throw new CortexError('INVALID_BUNDLE');
+  if (version === 5 && !asideFits(records, aside)) throw new CortexError('INVALID_BUNDLE');
+  return {version, records: records.map((record): RecordRow => ({...NO_FIELDS, ...record})), named, departures, old, aside};
 }
 
 // What a restore writes. `old` are the notes that come back with their text as history: written as current ones, and moved
 // to the history once what replaced them is there. `withdrawn` and `replaced` are what the ledgers say.
-export function planRestore({version, records, named, departures, old}: ReturnType<typeof readBundle>, {withdrawn, replaced}: Named, now: string) {
+export function planRestore({version, records, named, departures, old, aside}: ReturnType<typeof readBundle>, {withdrawn, replaced, reinstated}: Named, now: string) {
   const held = new Set(records.map(row => row.id));
   const says = (how: Left['how']) => new Map(departures.filter(way => way.how === how).map(way => [way.record_id, way]));
   const [replacedHere, withdrawnHere] = [says('replaced'), says('withdrawn')];
   // An older copy lists a replaced note among the withdrawn: the ledger may still tell them apart, and by what.
-  if (version !== 4) {
+  if (version < 4) {
     // In the order they left, which is the one the versions are given in.
     const when = (row: RecordRow) => row.withdrawn_at ?? '';
     for (const {id, version: at, withdrawn_at} of records.toSorted((a, b) => when(a) < when(b) ? -1 : when(a) > when(b) ? 1 : 0)) {
-      const by = at === 2 ? replaced.get(id) : undefined;
+      const by = at === 2 ? replaced.get(id) ?? reinstated.get(id) : undefined;
       if (by === undefined) continue;
       replacedHere.set(id, {record_id: id, how: 'replaced', reason_code: null, via: 'unknown', at: withdrawn_at,
         replaced_by: held.has(by) && by !== id ? by : null});
     }
   }
   const gone = new Set([...withdrawn, ...withdrawnHere.keys(), ...[...named].filter(id => !replacedHere.has(id))]);
+  // SC-017: what derives from a note set aside goes when that one was withdrawn since.
+  for (const entry of aside) if (gone.has(entry.with)) gone.add(entry.record_id);
+  // SC-008 annex A6: a union that was undone after the copy was made. What came back from it is in force again, if the copy
+  // has its text.
+  const back = new Set([...replacedHere.values()].filter(({record_id, replaced_by}) =>
+    replaced_by !== null && reinstated.get(record_id) === replaced_by && !gone.has(record_id)).map(way => way.record_id));
   // What a withdrawn note replaced was withdrawn with it, also when the ledger does not name it.
   const before = new Map<string, string[]>();
   for (const {record_id, replaced_by} of replacedHere.values()) {
-    if (replaced_by !== null) before.set(replaced_by, [...before.get(replaced_by) ?? [], record_id]);
+    if (replaced_by !== null && !back.has(record_id)) before.set(replaced_by, [...before.get(replaced_by) ?? [], record_id]);
   }
   for (const next = [...gone]; next.length > 0;) {
     for (const id of before.get(next.pop()!) ?? []) if (!gone.has(id)) { gone.add(id); next.push(id); }
   }
   const texts = new Map(old.filter(row => !gone.has(row.record_id)).map(row => [row.record_id, row.text]));
+  const current = new Map([...back].filter(id => !gone.has(id) && texts.has(id)).map(id => [id, texts.get(id)!]));
+  // SC-017: what comes back from a union that was set aside is set aside too.
+  const own = new Map(aside.filter(entry => entry.record_id === entry.with).map(entry => [entry.record_id, entry]));
+  const joined = [...current.keys()].flatMap(id => {
+    for (let by = replacedHere.get(id)?.replaced_by; by; by = replacedHere.get(by)?.replaced_by) {
+      const entry = own.get(by);
+      if (entry) return [{...entry, record_id: id, with: id}];
+    }
+    return [];
+  });
+  for (const id of current.keys()) { texts.delete(id); replacedHere.delete(id); }
   const unknown = {reason_code: null, via: 'unknown', at: null, replaced_by: null} as const;
   const left: Left[] = [...replacedHere.values()];
   const rows = records.map((record): RecordRow => {
     const {id} = record;
-    const text = texts.get(id);
+    const text = texts.get(id) ?? current.get(id);
     if (text !== undefined) return {...record, version: 1, text, withdrawn_at: null};
     // Current in the copy and only replaced since, by a note that the copy does not have.
     const since = record.version === 1 && !gone.has(id) && replaced.has(id);
@@ -349,7 +409,8 @@ export function planRestore({version, records, named, departures, old}: ReturnTy
     }
     return record.version === 1 && (since || gone.has(id)) ? {...record, version: 2, text: null, withdrawn_at: now} : record;
   });
-  return {rows, left, texts};
+  const set = [...aside.filter(entry => !gone.has(entry.record_id) && !gone.has(entry.with)), ...joined];
+  return {rows, left, texts, set};
 }
 
 // SC-014 on `restore`: a record that would come back with a text withdrawn under another identifier, one
