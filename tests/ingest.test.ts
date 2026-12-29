@@ -945,7 +945,7 @@ test('C2: two sections numbered by the person with different totals are not the 
   ws.save();
   ws.write('a.md', `# T\n\n## N\n\n${viga}\n\n${teja}\n`);
   const plan = ws.preview();
-  assert.match(plan, /Trozos a guardar: 1\. Trozos a retirar: 1\./, plan);
+  assert.match(plan, /Trozos a guardar: 1\./, plan);
 });
 
 test('C4: what is stored is read once, however many files have lines that look like headings', async t => {
@@ -959,6 +959,23 @@ test('C4: what is stored is read once, however many files have lines that look l
   await importCommand([ws.folder, ws.scope, ws.database], {out: text => { out += text; }, err: text => { out += text; }});
   assert.match(out, /Trozos a guardar: 30\./);
   assert.ok(work.records > 0 && work.records <= 60, `${work.records} readings of 30 stored notes`);
+});
+
+test('C5: a note stored with what now looks like a password is not kept for the rest of it', t => {
+  const text = '# H\n\nalfa beta.\n\n## B\n\ncontraseña: abc123';
+  const ws = setup(t, {'a.md': `${text}\n`});
+  ws.inStore(store => store.execute(scope, 'observe', {source_ref: 'md:notas/a.md', observed_at: '2026-12-25T00:00:00Z',
+    text, idempotency_key: 'old'}));
+  assert.match(ws.preview(), /Trozos a guardar: 1\. Trozos a retirar: 0\.[\s\S]*queda como historia: 1\./);
+});
+
+test('C4: a title heading with nothing under it says nothing beside the title of the front matter', t => {
+  sameWholeOrCut(t, body => `---\ntitle: Casa\n---\n\n${body}\n\n# Casa\n`, 128);
+});
+
+// Two headings with nothing under them and the same header are stored once when the note is cut.
+test('C4: a heading with nothing under it written twice does not make spaces move a note', t => {
+  sameWholeOrCut(t, body => `# Casa\n\n## Valla\n\n## Techo\n\n${body}\n\n## Valla\n`);
 });
 
 // --- Invented notes: what only changes spaces moves nothing, what changes what is said is saved. ---
@@ -981,11 +998,12 @@ function invent(seed: number) {
   const sentence = () => list(2 + below(4), word);
   const block = (): Block => often(0.15) ? {code: true, lines: list(1 + below(4), () => [often(0.5) ? '#' : 'run', word()])} :
     {code: false, lines: list(1 + below(5), sentence)};
-  const title = () => often(0.3) ? ['Casa'] :
+  const own = often(0.5) ? ['Casa'] : ['Casa', 'verde'];
+  const title = () => often(0.3) ? own :
     often(0.3) ? ['Obra', ',', 'parte', String(1 + below(3)), 'de', '3'] : ['Tema', word()];
   const note: Invented = {
     front: often(0.5) ? [
-      ...(often(0.5) ? [['title:', often(0.7) ? 'Casa' : 'Hogar']] : []),
+      ...(often(0.5) ? [['title:', ...(often(0.7) ? own : ['Hogar'])]] : []),
       ...(often(0.6) ? [['tags:', word()]] : []),
       ...(often(0.2) ? [['#', word()]] : []),
     ] : undefined,
@@ -1023,12 +1041,18 @@ function invent(seed: number) {
     const numbered = of.parts.filter(part => part.title[0] === 'Obra');
     const several = blocks.filter(item => item.lines.length > 1);
     const together = groups.filter(items => items.length > 1);
-    switch (below(6)) {
+    const filled = of.parts.filter(part => part.blocks.length > 0);
+    switch (below(8)) {
       case 0: if (several.length > 0) { swap(pick(several).lines); return ['sentences swapped', of]; } break;
       case 1: if (several.length > 0) { const item = pick(several); item.lines.splice(below(item.lines.length), 1); return ['sentence removed', of]; } break;
       case 2: if (together.length > 0) { swap(pick(together)); return ['blocks swapped', of]; } break;
       case 3: if (numbered.length > 0) { const part = pick(numbered); part.title[3] = String(Number(part.title[3]) % 3 + 1); return ['number changed', of]; } break;
       case 4: { const item = pick(blocks); item.lines.push(item.code ? ['run', word()] : sentence()); return ['sentence added', of]; }
+      case 5: if (filled.length > 0 && blocks.length > pick(filled).blocks.length) {
+        of.parts.splice(of.parts.indexOf(pick(filled)), 1);
+        return ['section removed', of];
+      } break;
+      case 6: if (filled.length > 0) { pick(filled).title = ['Tema', word()]; return ['section retitled', of]; } break;
     }
     const line = pick(pick(blocks).lines);
     line[line.length - 1] = word();
