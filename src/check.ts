@@ -178,6 +178,23 @@ function impossibleNumber(db: DatabaseSync, namespace: string): boolean {
     .get(namespace, Number.MAX_SAFE_INTEGER) !== undefined;
 }
 
+// The ways in which SQLite says that a full-text index is broken: they change with its version and with the fault.
+const INDEX_FAULTS = [
+  /^malformed inverted index for FTS5 table main\.(?:fts|rel)_ns_(\d+)$/,
+  /^fts5: corruption [^\n]*"(?:fts|rel)_ns_(\d+)"$/,
+  /^fts5: checksum mismatch for table "(?:fts|rel)_ns_(\d+)"$/,
+];
+
+// The number of the namespace whose index a line of the quick check says is broken. A line that is not known to
+// speak of an index of Cortex has none: it is damage of the file.
+export function damagedIndex(line: string): number | undefined {
+  for (const fault of INDEX_FAULTS) {
+    const number = fault.exec(line)?.[1];
+    if (number !== undefined) return Number(number);
+  }
+  return undefined;
+}
+
 // The quick check of SQLite, over the whole file. What it says of a search index can be repaired; anything else
 // is damage. Its messages are read and never repeated.
 function fileProblems(db: DatabaseSync, path: string, namespace: string): Problem[] {
@@ -187,10 +204,10 @@ function fileProblems(db: DatabaseSync, path: string, namespace: string): Proble
   if (statSync(path).size < size) return [problem('DATABASE_DAMAGED')];
   const said = db.prepare('PRAGMA quick_check').all().map(row => String(row.quick_check)).filter(line => line !== 'ok');
   if (said.length === 0) return [];
-  const indexes = said.map(line => /^fts5: corruption [^\n]*"(?:fts|rel)_ns_(\d+)"$/.exec(line)?.[1]);
+  const indexes = said.map(damagedIndex);
   if (indexes.includes(undefined)) return [problem('DATABASE_DAMAGED')];
   const own = impossibleNumber(db, namespace) ? undefined : fts.namespaceId(db, namespace);
-  const other = indexes.some(id => Number(id) !== own);
+  const other = indexes.some(id => id !== own);
   return [problem('INDEX_DAMAGED', null, other ? OTHER_INDEX_DAMAGED : undefined)];
 }
 
