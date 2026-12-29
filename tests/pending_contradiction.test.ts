@@ -22,10 +22,10 @@ function workshop(t: TestContext) {
     const tidy = new TidyStore(f.proposals, {mainPath: f.database});
     try { return f.main(main => use(tidy, main)); } finally { tidy.close(); }
   };
-  const detect = (ids: string[], kind: 'contradiction' | 'union' = 'contradiction', sentences?: Candidate['sentences']) =>
-    open((tidy, main) => tidy.propose(main, scope, 'rule', [{kind, reason: kind === 'union' ? 'each_adds' : 'conflict',
+  const detect = (ids: string[], kind: 'contradiction' | 'union' | 'same_idea' = 'contradiction', sentences?: Candidate['sentences']) =>
+    open((tidy, main) => tidy.propose(main, scope, 'rule', [{kind, reason: kind === 'union' ? 'each_adds' : kind === 'same_idea' ? 'same_meaning' : 'conflict',
       notes: ids.map(record_id => ({record_id, version: 1})), ...(sentences && {sentences})}]));
-  const answer = (given: (card: Json) => Json, kind: 'contradiction' | 'union' = 'contradiction') => open((tidy, main) => {
+  const answer = (given: (card: Json) => Json, kind: 'contradiction' | 'union' | 'same_idea' = 'contradiction') => open((tidy, main) => {
     const shown = showBatch(tidy, main, scope, kind);
     return applyBatch(tidy, main, scope, {schema_version: 1, kind, batch_hash: shown.batch_hash,
       cards: shown.cards.map(card => ({proposal_id: card.proposal_id, card_hash: card.card_hash, ...given(card)}))}) as Json;
@@ -279,4 +279,170 @@ test('C7: over MCP the mark is an optional field of the published schema, in the
   await without.listTools();
   const reply = await without.callTool({name: 'cortex_search', arguments: {query: 'a las 8', limit: 5}}) as Json;
   assert.deepEqual(flags(reply.structuredContent.data), {});
+});
+
+// ── A card whose notes left and came back ─────────────────────────────────
+
+// Two notes that can be joined, with a union and a contradiction waiting about them.
+function joinable(t: TestContext) {
+  const f = workshop(t);
+  // Only notes of one known project are joined.
+  const add = (key: string, text: string) => f.main(store => (store.execute(scope, 'observe',
+    {source_ref: `fixture:${key}`, observed_at: OBSERVED, text, project: 'taller', idempotency_key: key}) as Json).record_id as string);
+  const [a, b] = [add('a', 'El taller abre a las 8. El taller tiene banco de trabajo.'),
+    add('b', 'El taller abre a las 9. El taller presta herramientas.')];
+  f.detect([a, b], 'union', [{record_id: a, sentence: 1}, {record_id: a, sentence: 2}, {record_id: b, sentence: 2}]);
+  const [proposal] = f.detect([a, b]).added;
+  return {...f, a, b, proposal};
+}
+
+test('C4: undoing a union brings the mark back, although the tray was looked at in between', t => {
+  const f = joinable(t);
+  const reply = f.answer(() => ({answer: 'join'}), 'union');
+  assert.deepEqual(f.waiting(), []);
+  assert.equal(f.open((tidy, main) => tidy.summary(main, scope)).waiting, 0);
+  assert.equal(f.open((tidy, main) => undo(tidy, main, scope, reply.batch_id, true)).cards[0].outcome, 'undone');
+  assert.deepEqual(f.waiting(), [f.proposal]);
+  assert.deepEqual(flags(f.search('taller')), {[f.a]: flagged(f.proposal), [f.b]: flagged(f.proposal)});
+});
+
+test('C4: undoing a «same idea» brings back the mark of a contradiction about one of its notes', t => {
+  const f = clash(t);
+  const c = f.seed('c', 'El taller de bicicletas abre temprano, a las 8.');
+  f.detect([f.b, c], 'same_idea');
+  const reply = f.answer(() => ({answer: 'keep', record_id: c}), 'same_idea');
+  assert.equal(reply.applied, 1);
+  assert.deepEqual(f.waiting(), []);
+  f.open((tidy, main) => undo(tidy, main, scope, reply.batch_id, true));
+  assert.deepEqual(f.waiting(), [f.proposal]);
+  assert.deepEqual(flags(f.search()), {[f.a]: flagged(f.proposal), [f.b]: flagged(f.proposal)});
+});
+
+const aside = (f: Workshop, id: string, action: 'set_aside' | 'recover') =>
+  f.main(store => store.setAside(scope, action, {record_id: id, expected_version: 1}, true));
+
+test('C4: a note set aside and recovered is marked again, although the tray was looked at in between', t => {
+  const f = clash(t);
+  aside(f, f.b, 'set_aside');
+  assert.deepEqual(f.waiting(), []);
+  aside(f, f.b, 'recover');
+  assert.deepEqual(f.waiting(), [f.proposal]);
+  assert.deepEqual(flags(f.search()), {[f.a]: flagged(f.proposal), [f.b]: flagged(f.proposal)});
+});
+
+test('C4: answering a card whose note was set aside does not lose it', t => {
+  const f = clash(t);
+  const shown = f.open((tidy, main) => showBatch(tidy, main, scope, 'contradiction'));
+  aside(f, f.b, 'set_aside');
+  const reply = f.open((tidy, main) => applyBatch(tidy, main, scope, {schema_version: 1, kind: 'contradiction', batch_hash: shown.batch_hash,
+    cards: shown.cards.map(card => ({proposal_id: card.proposal_id, card_hash: card.card_hash, answer: 'both'}))}) as Json);
+  assert.equal(reply.cards[0].code, 'CHANGED');
+  aside(f, f.b, 'recover');
+  assert.deepEqual(flags(f.search()), {[f.a]: flagged(f.proposal), [f.b]: flagged(f.proposal)});
+});
+
+// Fifty contradictions of one note with fifty others.
+function fifty(t: TestContext) {
+  const f = workshop(t);
+  const hub = f.seed('hub', AT_8);
+  const others = Array.from({length: 51}, (_, i) => f.seed(`o${i}`, `El banco número ${i} está libre.`));
+  for (const other of others.slice(0, 50)) f.detect([hub, other]);
+  return {...f, hub, others};
+}
+
+test('a contradiction kept while a note of it is away takes no room of the fifty', t => {
+  const f = fifty(t);
+  aside(f, f.hub, 'set_aside');
+  assert.equal(f.open((tidy, main) => tidy.summary(main, scope)).waiting, 0);
+  const [a, b] = [f.seed('x', 'La sala abre a las 8.'), f.seed('y', 'La sala abre a las 9.')];
+  assert.equal(f.detect([a, b]).added.length, 1);
+});
+
+test('C7: a reply with more than fifty cards on one note still fits the published schema', async t => {
+  const f = fifty(t);
+  // One is answered, another one takes its room, and the answer is undone: 51 wait.
+  const reply = f.answer((card: Json) => card.notes.some((note: Json) => note.record_id === f.others[0])
+    ? {answer: 'keep', record_id: f.hub} : {answer: 'later'});
+  assert.equal(reply.applied, 1);
+  assert.equal(f.detect([f.hub, f.others[50]]).added.length, 1);
+  f.open((tidy, main) => undo(tidy, main, scope, reply.batch_id, true));
+  assert.equal(f.waiting().length, 51);
+  const client = new Client({name: 'cortex-conflict-test', version: '1.0.0'});
+  t.after(() => client.close());
+  await client.connect(new StdioClientTransport({command: process.execPath, cwd: root, stderr: 'pipe',
+    env: {...process.env} as Record<string, string>, args: [...NODE_FLAGS, 'src/mcp.ts', f.scopePath, f.database, '--proposals', f.proposals]}));
+  await client.listTools();
+  const found = await client.callTool({name: 'cortex_search', arguments: {query: 'a las 8', limit: 5}}) as Json;
+  assert.deepEqual(flags(found.structuredContent.data)[f.hub].proposal_ids, f.waiting().slice(0, 50));
+});
+
+test('a search whose tray read ends past the deadline fails whole, as find does', t => {
+  const f = clash(t);
+  // The clock of the test: it moves only when the tray is read.
+  let now = 0;
+  t.mock.method(performance, 'now', () => now);
+  const prepare = DatabaseSync.prototype.prepare;
+  t.mock.method(DatabaseSync.prototype, 'prepare', function (this: DatabaseSync, sql: string) {
+    if (sql.includes('tidy_proposals')) now += 500;
+    return prepare.call(this, sql);
+  });
+  for (const [operation, query] of [['search', 'a las 8'], ['find', 'taller bicicletas']] as const) {
+    assert.throws(() => f.reading(store => store.reader(scope)[operation]({query, limit: 5}, {deadlineMs: 200, workCap: 1000})),
+      {code: 'DEADLINE_EXCEEDED'}, operation);
+  }
+});
+
+test('only a contradiction marks: a «same idea» and a union that wait do not', t => {
+  const f = joinable(t);
+  f.answer(() => ({answer: 'later'}));
+  const g = workshop(t);
+  const [a, b] = [g.seed('a', AT_8), g.seed('b', AT_9)];
+  g.detect([a, b], 'same_idea');
+  assert.deepEqual(flags(g.search()), {});
+  assert.deepEqual(Object.values(flags(f.search('taller'))).map((conflict: any) => conflict.proposal_ids), [[f.proposal], [f.proposal]]);
+});
+
+test('undoing a card that is not a contradiction does not bring it back', t => {
+  const f = workshop(t);
+  const [a, b] = [f.seed('a', AT_8), f.seed('b', AT_9)];
+  f.detect([a, b], 'same_idea');
+  const reply = f.answer(() => ({answer: 'keep', record_id: a}), 'same_idea');
+  f.open((tidy, main) => undo(tidy, main, scope, reply.batch_id, true));
+  assert.deepEqual(f.open((tidy, main) => tidy.waiting(main, scope, 'same_idea')), []);
+});
+
+test('undoing a contradiction about notes that already have a card waiting adds no second one', t => {
+  const f = clash(t);
+  const reply = f.answer(() => ({answer: 'set_aside', record_id: f.b}));
+  aside(f, f.b, 'recover');
+  // As a restored copy leaves it: the same notes were proposed again while the first card was not in its receipts.
+  const db = new DatabaseSync(f.proposals);
+  db.exec(`INSERT INTO tidy_proposals SELECT 'again', principal, namespace, kind, reason, source, model, notes, pair, proposed_at,
+    'waiting', NULL, NULL, NULL, NULL, NULL, sentences FROM tidy_proposals`);
+  db.close();
+  assert.equal(f.open((tidy, main) => undo(tidy, main, scope, reply.batch_id, true)).cards[0].outcome, 'undone');
+  assert.deepEqual(f.waiting(), ['again']);
+});
+
+test('«both» and «reject» cannot be undone, and the guide says so', t => {
+  for (const no of ['both', 'reject']) {
+    const f = clash(t);
+    const reply = f.answer(() => ({answer: no}));
+    assert.throws(() => f.open((tidy, main) => undo(tidy, main, scope, reply.batch_id, true)), {code: 'NOT_FOUND'});
+  }
+  for (const path of ['docs/guides/pending-contradiction.md', 'docs/specs/SC-019-A1-pending-contradiction.md']) {
+    assert.match(readFileSync(`${root}/${path}`, 'utf8'), /cannot be undone/, path);
+  }
+});
+
+test('the statements that annex A1 changes point to it', () => {
+  const linked = (path: string, start: string) => {
+    const line = readFileSync(`${root}/${path}`, 'utf8').split('\n').find(text => text.includes(start));
+    assert.match(line ?? '', /SC-019-A1-pending-contradiction\.md/, `${path}: ${start}`);
+  };
+  linked('docs/contracts/mcp-v0.md', 'Adding a field, removing one');
+  linked('docs/specs/SC-019-tidy-tray.md', 'No read of Cortex looks at it');
+  linked('docs/specs/SC-019-tidy-tray.md', '**Answers are remembered**');
+  linked('docs/specs/SC-019-tidy-tray.md', '**No expiry.**');
+  linked('docs/contracts/tidy-v0.md', 'A proposal does not expire.');
 });
