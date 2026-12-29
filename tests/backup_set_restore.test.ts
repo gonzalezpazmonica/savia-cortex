@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test, type TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { insert, runAgenda } from '../src/agenda.ts';
 import { SECTIONS } from '../src/bundle_set.ts';
 import { depends } from '../src/dependencies_cli.ts';
 import { ProposalStore } from '../src/proposal_store.ts';
@@ -119,6 +120,7 @@ function scene(store: Store, w: Workspace): Ids {
   ids.withheld = claimed(store, 'withheld', 'una conclusión inventada', {statement_from: [ids.gone], support: [{record_id: ids.kept, group: 'g1'}]});
   store.execute(scope, 'withdraw', {record_ids: [ids.gone], reason_record_id: ids.reason, reason_code: 'private', idempotency_key: 'withdraw'});
   linked(w.db, ids);
+  asked(store, w.db, ids.reason);
   return ids;
 }
 
@@ -131,6 +133,18 @@ function linked(database: string, ids: Ids) {
   } finally { db.close(); }
   depends(database, scope, 'add', {dependent_id: ids.derived, condition_id: ids.new, group: 'by-hand'});
   depends(database, scope, 'add', {dependent_id: ids.withheld, condition_id: ids.claim});
+}
+
+// A note that is an intention: put off, closed and open again.
+function asked(store: Store, database: string, id: string) {
+  const db = new DatabaseSync(database);
+  try {
+    insert(db, scope.namespace, id, {type: 'commitment', match: 'any', conditions: [{on: 'date', at: '2020-01-01T00:00:00.000Z'}],
+      expires_at: '2099-01-01T00:00:00.000Z'}, new Date().toISOString());
+  } finally { db.close(); }
+  runAgenda(store, scope, 'defer', {agenda_id: id, until: '2098-01-01T00:00:00Z', idempotency_key: 'a-defer'});
+  runAgenda(store, scope, 'abandon', {agenda_id: id, reason_code: 'mistaken', idempotency_key: 'a-abandon'});
+  runAgenda(store, scope, 'reopen', {agenda_id: id, idempotency_key: 'a-reopen'});
 }
 
 // A workspace with that scene, copied with its history, and the store closed.

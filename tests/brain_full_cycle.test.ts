@@ -6,6 +6,7 @@ import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync,
 import { basename, dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
+import { runAgenda } from '../src/agenda.ts';
 import { SECTIONS } from '../src/bundle_set.ts';
 import { depends } from '../src/dependencies_cli.ts';
 import { recordImport, runSources } from '../src/sources.ts';
@@ -212,6 +213,64 @@ test('C6: a source whose name is a withdrawn text stops the restore until the pe
   store.execute(scope, 'revoke', revocation('r', note));
   assert.throws(() => restored(w, set, watermark), (error: any) => error.code === 'WITHDRAWN_BEFORE' && error.recordIds.includes(source_id));
   restored(w, set, watermark, {keep: [source_id]});
+});
+
+const NOW = Date.now();
+const day = (days: number) => new Date(NOW + days * 86_400_000).toISOString();
+const DAY = {clock: () => NOW + 3 * 86_400_000};
+
+test('C2: the agenda comes back with its conditions, its closings and what was put off, and asks for the same', t => {
+  const w = workspace(t);
+  const store = w.open(w.db, DAY);
+  const [base, proof] = ['base', 'proof'].map(key => saved(store, key, `texto inventado ${key}`));
+  const claim = (store.execute(scope, 'claim_add', {statement: 'una afirmación inventada', idempotency_key: 'c',
+    support: [{record_id: base, group: 'g'}]}) as {claim_id: string}).claim_id;
+  const add = (key: string, conditions: object[], extra: object = {}) => (runAgenda(store, scope, 'add', {...observation(key, `tarea inventada ${key}`),
+    type: 'intention', match: 'any', conditions, expires_at: day(200), project: 'faro', ...extra}) as {agenda_id: string}).agenda_id;
+  const [first, second, third, fourth] = [add('a1', [{on: 'date', at: day(1)}]), add('a2', [{on: 'note_changed', record_id: base}, {on: 'claim_state', claim_id: claim, state: 'current'}]),
+    add('a3', [{on: 'note_added', project: 'faro', kind: 'dato'}]), add('a4', [{on: 'date', at: day(100)}])];
+  // What enters is known by the order in which notes were saved.
+  saved(store, 'entered', 'texto inventado que entra', {project: 'faro', kind: 'dato'});
+  saved(store, 'late', 'texto inventado de otra clase', {project: 'faro', kind: 'idea'});
+  const fifth = add('a5', [{on: 'note_added', project: 'faro', kind: 'dato'}]);
+  corrected(store, 'a3-bis', third, 'tarea inventada a3, corregida');
+  runAgenda(store, scope, 'defer', {agenda_id: first, until: day(50), idempotency_key: 'd1'});
+  runAgenda(store, scope, 'defer', {agenda_id: second, until: day(50), idempotency_key: 'd2'});
+  runAgenda(store, scope, 'resolve', {agenda_id: fourth, proof_record_id: proof, idempotency_key: 'r4'});
+  runAgenda(store, scope, 'abandon', {agenda_id: second, reason_code: 'mistaken', idempotency_key: 'r2'});
+  runAgenda(store, scope, 'reopen', {agenda_id: second, idempotency_key: 'o2'});
+  const seen = (from: Store) => [runAgenda(from, scope, 'list', {}), runAgenda(from, scope, 'due', {}), runAgenda(from, scope, 'show', {agenda_id: fifth})];
+  const before = seen(store);
+  assert.deepEqual((before[0] as {intentions: Array<{attention: string}>}).intentions.map(one => one.attention), ['due', 'due', 'due', 'none', 'not_yet']);
+  const set = join(w.dir, 'set');
+  exported(store, set);
+  const path = restored(w, set);
+  for (const table of ['agenda', 'agenda_outcomes', 'agenda_deferrals']) assert.deepEqual([table, rows(path, table)], [table, rows(w.db, table)]);
+  assert.deepEqual(seen(w.open(path, DAY)), before);
+});
+
+test('C2: what the agenda names and the copy does not have is said, also inside a condition', t => {
+  const w = workspace(t);
+  const store = w.open(w.db, DAY);
+  const [base, proof] = ['base', 'proof'].map(key => saved(store, key, `texto inventado ${key}`));
+  const {agenda_id} = runAgenda(store, scope, 'add', {...observation('a', 'tarea inventada'), type: 'intention', match: 'any',
+    conditions: [{on: 'note_changed', record_id: base}, {on: 'date', at: day(1)}], expires_at: day(200)}) as {agenda_id: string};
+  runAgenda(store, scope, 'defer', {agenda_id, until: day(50), idempotency_key: 'd'});
+  runAgenda(store, scope, 'resolve', {agenda_id, proof_record_id: proof, idempotency_key: 'r'});
+  store.close();
+  const lost = '00000000-0000-4000-8000-000000000003';
+  for (const [sql, table] of [[`UPDATE agenda SET conditions=replace(conditions, '${base}', '${lost}')`, 'agenda'],
+    [`UPDATE agenda SET record_id='${lost}'`, 'agenda'], [`UPDATE agenda_outcomes SET proof_id='${lost}'`, 'agenda_outcomes'],
+    [`UPDATE agenda_deferrals SET id='${lost}'`, 'agenda_deferrals']]) {
+    const broken = join(w.dir, `broken-${targets}.sqlite`);
+    copyFileSync(w.db, broken);
+    copyFileSync(w.db + '.withdrawn', broken + '.withdrawn');
+    damage(broken, `DROP TRIGGER guard_agenda_outcomes_update; ${sql}`);
+    const set = join(w.dir, `set-${targets}`);
+    exported(w.open(broken, DAY), set);
+    const error = refused(() => restored(w, set), 'INVALID_BUNDLE', /^SET_LINKS_MISSING: /);
+    assert.ok(error.detail!.includes(`${table}: ${lost}`), error.detail);
+  }
 });
 
 // C3
