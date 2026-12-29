@@ -39,6 +39,13 @@ test('README and ROADMAP do not call pending what is in the tree, nor promise wh
   assert.match(roadmap, /docs\/plans\/digital-brain\.md/);
 });
 
+test('README does not list as missing the yes in the conversation, and says how it is turned on', () => {
+  const [before, after] = read('README.md').split('\n## Not built yet\n');
+  assert.doesNotMatch(after.split('\n## ')[0], /yes inside the conversation/i);
+  const row = before.split('\n').find(line => line.startsWith('| Say yes or no to a proposal '))!;
+  assert.match(row, /`--form`[^|]*\(docs\/guides\/form-approval\.md\)/);
+});
+
 test('the Digital Brain plan says that find and SC-014 are built, and that find is provisional', () => {
   const plan = flat('docs/plans/digital-brain.md');
   assert.doesNotMatch(plan, /no existe la orden `find`|fuera de `main`|SC-014[^)]*\), sin construir/);

@@ -435,6 +435,43 @@ test('C4: a correction proposed before another note held its text is not propose
   assert.equal(after.message, undefined);
 });
 
+test('a note with no text in force cannot be corrected: nothing is proposed or asked', {timeout: 90_000}, async t => {
+  const f = fixture(t);
+  const withdrawn = seed(f, 'La nota inventada retirada.');
+  retire(f, withdrawn);
+  const other = seed(f, 'Otra nota inventada ya guardada.');
+  let answer: Answer = say('corregir');
+  const s = await connect(t, f, {answer: asked => answer(asked)});
+  data(await s.call('cortex_propose_correct', correct(f.own)));
+  answer = CLOSE;
+  const asked = s.asked.length, stored = queue(f).length;
+  for (const id of [f.own, withdrawn]) {
+    for (const args of [correct(id), correct(id, 'Un tercer texto inventado.'), correct(id, 'Otra nota inventada ya guardada.'),
+      correct(id, NEW, {idempotency_key: `late-${id}`})]) {
+      const reply = await s.call('cortex_propose_correct', {...args, expected_version: 2});
+      assert.deepEqual(reply.structuredContent, {error: 'STALE_VERSION'}, JSON.stringify(reply));
+      // Asking again for the version of the note would not help: it says to find the one in force.
+      assert.match(reply.content[1].text, /^change: .*cortex_find/);
+    }
+  }
+  assert.equal(s.asked.length, asked);
+  assert.equal(queue(f).length, stored);
+  assert.ok(held(f).live.includes(NEW) && other);
+  // Withdrawing an old version is still proposed: it erases what the history keeps.
+  assert.equal(data(await s.call('cortex_propose_revoke', revoke(f.own, {expected_version: 2}))).state, 'PENDING');
+});
+
+test('an almost equal note that appears while the form is open is not accepted by that yes', {timeout: 90_000}, async t => {
+  const f = fixture(t);
+  const text = 'la cena inventada es el lunes';
+  const s = await connect(t, f, {answer: () => { seed(f, text.toUpperCase()); return {action: 'accept', content: {decision: 'guardar'}}; }});
+  const out = data(await s.call('cortex_propose_observe', {text}));
+  assert.deepEqual(s.field().enum, ['guardar', 'descartar']);
+  // The person never saw the other note: they did not choose to keep both.
+  assert.equal(out.approval.state, 'PENDING');
+  assert.ok(!held(f).live.includes(text));
+});
+
 /** A reply without what is each proposal's own. */
 function masked(reply: Json, id: string): string {
   const own = data(reply);
