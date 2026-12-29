@@ -1269,3 +1269,17 @@ test('C4: spaces move nothing when two long sections under one heading say the s
     assert.deepEqual(ws.records(), first);
   }
 });
+
+// A stored note with a word that a file does not have cannot be in it.
+test('C10: a stored note is not tried in a file that lacks one of its words', async t => {
+  const note = (i: number, word: string) => `# campos\n\n${`Apunte ${word} ${i}. `.repeat(20)}\n`;
+  const files = (word: string) => Object.fromEntries(Array.from({length: 30}, (_, i) => [`n${i}.md`, note(i, word)]));
+  const ws = setup(t, files('inventado'));
+  ws.save();
+  for (const [name, content] of Object.entries(files('corregido'))) ws.write(name, content);
+  let out = '';
+  work.tried = 0;
+  await importCommand([ws.folder, ws.scope, ws.database], {out: text => { out += text; }, err: text => { out += text; }});
+  assert.match(out, /Trozos a guardar: 30\./);
+  assert.equal(work.tried, 0, `${work.tried} places tried for notes that are in no file`);
+});

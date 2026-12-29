@@ -22,9 +22,9 @@ const USAGE = 'Usage: cortex import <folder> <scope.json> <database> [--confirm 
 // A chunk aims at this size: a longer note is cut at its headings, a longer section at its paragraphs.
 // The tests lower it to try many small notes.
 export const limits = {chunk: 4000};
-// How many times a stored note was read to compare what it says, and how many of its words were joined to
-// look for it, for the tests to count.
-export const work = {records: 0, joined: 0};
+// How many times a stored note was read to compare what it says, how many of its words were joined to look for
+// it, and at how many places of a file it was tried, for the tests to count.
+export const work = {records: 0, joined: 0, tried: 0};
 const MAX_FILE_BYTES = 1024 * 1024;
 // A longer "heading" is taken as text, so that a title never grows without bound.
 const MAX_HEADING = 200;
@@ -251,6 +251,7 @@ function sameSaid<I extends {said: Read}, R extends {read: Read; record: unknown
     let found = sought.get(read.key);
     if (!found) {
       sought.set(read.key, found = (starts.get(`${read.path}\n${read.words[0] ?? ''}`) ?? []).flatMap(from => {
+        work.tried++;
         const to = fit(row, read, from);
         if (to === undefined) return [];
         for (let at = from; at < to; at++) if (!row[at].heading && !needed.has(at)) return [];
