@@ -110,14 +110,15 @@ function fixture(t: TestContext) {
     try { return db.prepare('SELECT union_id, position, source_id, source_version, sentence FROM union_sentences ORDER BY union_id, position').all(); } finally { db.close(); }
   };
   // The copy, in a new database beside the ledger of now.
-  const restore = (bundle: Json, name = 'restored') => {
+  const restore = (bundle: Json, name = 'restored', pauseWhileLocked?: () => void) => {
     const path = join(f.dir, `${name}.sqlite`);
     copyFileSync(`${f.database}.withdrawn`, `${path}.withdrawn`);
     const known = process.env.CORTEX_WITHDRAWAL_WATERMARK;
     process.env.CORTEX_WITHDRAWAL_WATERMARK = f.main(store => store.watermark(scope.namespace));
-    const store = new Store(path, false, undefined, undefined, {exclusive: true});
+    const store = new Store(path, false, undefined, undefined, {exclusive: true, ...(pauseWhileLocked && {pauseWhileLocked})});
     try {
-      store.execute(scope, 'restore', bundle);
+      if (pauseWhileLocked) assert.throws(() => store.execute(scope, 'restore', bundle), /made up/);
+      else store.execute(scope, 'restore', bundle);
       return {path, warnings: store.warnings.map(warning => ({...warning}))};
     } finally {
       store.close();
@@ -182,7 +183,7 @@ test('C1: a full stop after what may be a shortened word, known or not, is doubt
       .flatMap(word => [`Lo paga la ${word}. Tudela no pone nada.`, `Lo paga la ${word.toLowerCase()}. 33 cerrado.`, `Lo paga la ${word}.\nTudela no pone nada.`]),
     // One that no list has: by the letters it ends or starts with, by being alone, or by its capital.
     'Lo lleva el subneg. Ruiz desde ayer.', 'Lo lleva el Zbo. Ruiz desde ayer.', 'Zelo. 33 cerrado.', 'Ya está. Zelo. 33 cerrado.', 'Lo lleva el Zel. Ruiz desde ayer.',
-    'Lo paga la Ci\u0301a. Tudela no pone nada.',
+    'Lo paga la ci\u0301a. 33 cerrado.',
     "Dijo 'no. Nunca' y fue.", 'Dijo ‘no. Nunca’ y fue.', 'Dijo ‹no. Nunca› y fue.', 'Usa `a. B` siempre.',
   ];
   for (const text of doubtful) {
@@ -437,9 +438,21 @@ test('C5: a union inside another whose sentences do not fit is said on restore, 
         // The person has read it: it is in use, and nothing of it is asked again.
         store.setAside(scope, 'recover', {record_id: inner, expected_version: 1}, true);
         assert.deepEqual(found(store), [inner], name);
+        assert.equal((store.execute(scope, 'export', {history: true}) as Json).unions, undefined, name);
       });
     }
   }
+});
+
+test('C5: a restore that is undone leaves no word of unions that are not there', t => {
+  const f = fixture(t);
+  ledgerless(f);
+  const ids = [f.add(A), f.add(B)];
+  const {union} = f.joined(ids, [[1, 1], [0, 2]]);
+  const {unions: _, ...bundle} = f.exported(true);
+  const {path, warnings} = f.restore(reseal(bundle), 'undone', () => { throw new Error('made up'); });
+  assert.deepEqual(warnings.filter(w => w.warning === 'UNION_NOT_CHECKED'), []);
+  f.inside(path, store => assert.throws(() => store.note(scope, union), {code: 'NOT_FOUND'}));
 });
 
 test('C5: a union made by hand is no worse off beside one of these, and the rows cannot be written by themselves', t => {
