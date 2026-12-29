@@ -214,7 +214,7 @@ type Range = {from: number; to: number};
 const addTo = <K, V>(map: Map<K, V[]>, key: K, value: V) => { map.get(key)?.push(value) ?? map.set(key, [value]); };
 
 // The `items`, chunks of the note of `row`, and the `records` that say the same between them, however each side was
-// cut. The sections that a chunk or a record joins, or that have the same header, are compared together: what
+// cut. The sections that a chunk or a record joins are compared together: what
 // their items say, in order, has to be made up of whole records, one after another. A record is used once, except
 // that, stored once, it stands for every section that says just what it says. So each record is there as it was, the parts of a section are all there in their order, and nothing changes heading.
 // Between records that are not parts of one section there is no order to keep: the memory holds none. Records are
@@ -254,11 +254,6 @@ function sameSaid<I extends {said: Read}, R extends {read: Read; record: unknown
     return top;
   };
   const join = (a: number, b: number) => { if (find(a) !== find(b)) root.set(find(a), find(b)); };
-  const headers = new Map<string, number>();
-  for (const {path, section} of row) {
-    if (headers.has(path)) join(section, headers.get(path)!);
-    else headers.set(path, section);
-  }
   for (const {from, to} of [...placed, ...candidates]) {
     for (let at = from + 1; at < to; at++) join(row[at].section, row[from].section);
   }
@@ -280,12 +275,11 @@ function sameSaid<I extends {said: Read}, R extends {read: Read; record: unknown
     const splits = new Map<number, Read[]>(); // the parts used in each section, in the order used
     for (let i = 0; i < at.length;) {
       const here = row[at[i]];
-      const before = splits.get(here.section)?.at(-1);
       let best: typeof candidates[number] | undefined;
       for (const candidate of from.get(at[i]) ?? []) {
         const {record, read} = candidate.entry;
         const again = used.get(record);
-        if ((again && !(alone(candidate) && alone(again[0]))) || (read.part > 0 && before && read.part <= before.part)) continue;
+        if (again && !(alone(candidate) && alone(again[0]))) continue;
         const longer = best ? candidate.to - best.to : 1;
         // The longest one and, of parts that say the same, the earliest.
         if (longer > 0 || (longer === 0 && read.part < best!.entry.read.part)) best = candidate;

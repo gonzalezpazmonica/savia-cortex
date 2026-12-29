@@ -926,6 +926,15 @@ test('C2: a numbered section that is deleted is not the history of the one added
   }
 });
 
+test('C2: two sections that the person numbered keep each its own history when both are edited', t => {
+  const note = (end: string) => `# T\n\n## Obra, parte 1 de 3\n\n${sentences('viga', 80)}${end}\n\n` +
+    `## Obra, parte 2 de 3\n\n${sentences('teja', 80)}${end}\n`;
+  const ws = setup(t, {'a.md': note('')});
+  ws.save();
+  ws.write('a.md', note(' Y en febrero.'));
+  assert.match(ws.preview(), /Trozos a guardar: 2\. Trozos a retirar: 0\.[\s\S]*queda como historia: 2\./);
+});
+
 // A record that reads two ways, as a title and as a part, is there once.
 test('C2: a section added with the title and the text of a part is saved', t => {
   const note = (gap: string, more = '') => `# T\n\n## N\n\n${sentences('viga', 40).replaceAll('. ', gap)}\n\n` +
@@ -976,6 +985,19 @@ test('C4: a title heading with nothing under it says nothing beside the title of
 // Two headings with nothing under them and the same header are stored once when the note is cut.
 test('C4: a heading with nothing under it written twice does not make spaces move a note', t => {
   sameWholeOrCut(t, body => `# Casa\n\n## Valla\n\n## Techo\n\n${body}\n\n## Valla\n`);
+});
+
+// A word longer than a chunk is cut inside: where depends on what comes before it.
+test('C4: spaces before a word longer than a chunk move nothing', t => {
+  const note = (gap: string) => `# H\n\n${sentences('casa', 31).replaceAll('. ', gap)}\n\n${'a1b2'.repeat(2500)}\n`;
+  const ws = setup(t, {'a.md': note('. ')});
+  ws.save();
+  const first = ws.records();
+  ws.write('a.md', note('.   '));
+  const plan = ws.preview();
+  assert.match(plan, NOTHING, plan);
+  ws.save();
+  assert.deepEqual(ws.records(), first);
 });
 
 // --- Invented notes: what only changes spaces moves nothing, what changes what is said is saved. ---
