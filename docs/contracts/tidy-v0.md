@@ -6,7 +6,7 @@ Cortex proposes, a person answers, and nothing in the tray is used to answer any
 
 ## Files
 
-- The tray is two tables, `tidy_proposals` and `tidy_passes`, and three small ones for [criteria](../specs/SC-029-criteria.md), in the proposal store that the person already configures ([its rules](mcp-v0-proposals.md#one-database-per-proposal-store) apply: one store per database, owner only). The main database gets no table.
+- The tray is two tables, `tidy_proposals` and `tidy_passes`, and three small ones for [criteria](../specs/SC-029-criteria.md), in the proposal store that the person already configures ([its rules](mcp-v0-proposals.md#one-database-per-proposal-store) apply: one store per database, owner only). The tray adds no table to the main database; approved criteria have theirs there, `criteria`.
 - It keeps the identifier and version of each note, the kind, the reason, who says it and the answer. It keeps no text, no hash of a text, and none of the hashes that `ver` gives.
 - Every proposal belongs to one principal and namespace. Those of another are as if they were not there.
 

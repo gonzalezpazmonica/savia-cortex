@@ -54,7 +54,7 @@ export function textOf({kind, action, project, source_ref, older_than_days: days
   const conditions = [
     {repeated: 'dos notas dicen lo mismo palabra por palabra', similar: 'dos notas solo se diferencian en espacios, mayúsculas o acentos',
       past_date: 'una nota habla de una fecha que ya pasó'}[kind],
-    project === undefined ? (one ? 'es de cualquier proyecto' : 'son del mismo proyecto, el que sea') :
+    project === undefined ? (one ? 'tiene cualquier proyecto o ninguno' : 'tienen el mismo proyecto o ninguno') :
       project === null ? (one ? 'no tiene proyecto' : 'no tienen proyecto') : `${one ? 'es' : 'son'} del proyecto «${project}»`,
     ...(source_ref === undefined ? [] : [`${one ? 'su' : 'el'} origen ${one ? '' : 'de las dos '}es «${source_ref}»`]),
     ...(days === undefined ? [] : [`${one ? 'se guardó' : 'se guardaron'} hace más de ${days === 1 ? '1 día' : `${days} días`}`]),

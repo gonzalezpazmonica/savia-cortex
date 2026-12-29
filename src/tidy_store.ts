@@ -4,7 +4,7 @@
 // person was shown are not kept either. Nothing here changes a note: that is src/tidy_apply.ts.
 import { createHash, randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
-import { type Rule, ruleFrom, sameRule } from './criteria.ts';
+import { type Criterion, type Rule, ruleFrom, sameRule } from './criteria.ts';
 import { type Change, resolution, usable } from './criteria_tray.ts';
 import { CortexError } from './errors.ts';
 import { ProposalStore } from './proposal_store.ts';
@@ -220,7 +220,7 @@ export class TidyStore {
         // They take one yes for all of them, so it is not left to who proposes.
         else if (kind === 'repeated' && !this.identical(main, scope, candidate)) said.not_repeated++;
         // SC-029: what a criterion covers takes no room, because it does not stay.
-        else if (resolution(main, scope, rules, {...candidate, said_by}).change === undefined && room-- <= 0) said.left_out++;
+        else if (this.resolution(main, scope, rules, {...candidate, said_by}).change === undefined && room-- <= 0) said.left_out++;
         else {
           const id = randomUUID();
           this.db.prepare("INSERT INTO tidy_proposals VALUES(?,?,?,?,?,?,?,?,?,?,'waiting',NULL,NULL,NULL,NULL,NULL)").run(id, scope.principal, scope.namespace,
@@ -238,13 +238,22 @@ export class TidyStore {
     return {...reply, added: reply.added.filter(id => !resolved.has(id)), ...(mine.length > 0 && {resolved: mine})};
   }
 
+  // SC-029: which of these criteria cover a proposal, and their answer. What the person already answered of the same notes under
+  // any kind is not left to a criterion: it waits for them.
+  resolution(main: Store, scope: Scope, held: Criterion[], asked: Parameters<typeof resolution>[3]): ReturnType<typeof resolution> {
+    const found = resolution(main, scope, held, asked);
+    if (found.criteria.length === 0) return found;
+    const before = this.rows(scope, `kind IN (${quoted(KIND_NAMES)}) AND pair=?`, pairOf(asked.notes));
+    return this.decided(main, scope, before) ? {criteria: []} : found;
+  }
+
   // The proposals that wait and that a criterion of the person covers.
   covered(main: Store, owner: Scope): Array<{row: TidyRow; criterion: string; change: Change}> {
     const scope = scopeFrom(owner);
     const rules = usable(main, scope);
     if (rules.length === 0) return [];
     return KIND_NAMES.flatMap(kind => this.waiting(main, scope, kind)).flatMap(row => {
-      const {criteria, change} = resolution(main, scope, rules, row);
+      const {criteria, change} = this.resolution(main, scope, rules, row);
       return change ? [{row, criterion: criteria[0], change}] : [];
     });
   }
@@ -259,7 +268,7 @@ export class TidyStore {
       return cards.flatMap(({row, change}, position) => {
         const id = row.proposal_id;
         const check = () => {
-          const now = resolution(main, scope, usable(main, scope), row);
+          const now = this.resolution(main, scope, usable(main, scope), row);
           if (now.criteria[0] !== criterion || JSON.stringify(now.change) !== JSON.stringify(change)) throw new CortexError('CHANGED');
         };
         try {

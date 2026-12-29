@@ -55,6 +55,7 @@ const WHO: Record<Pending['by'], string> = {cortex: 'Lo propone Cortex, porque h
 const STATES: Record<Seen['state'], string> = {active: 'vigente', paused: 'parado: has deshecho lo que hizo', revoked: 'revocado'};
 const day = (iso: string) => iso.slice(0, 10);
 const HIDDEN = 'Su texto nombra algo que se retiró: ni se enseña ni se aplica.';
+const GONE = 'Su texto nombra algo que se retiró: ni se enseña ni se puede aprobar.';
 
 const notesText = (notes: CaseNote[]) => notes.map(({record_id, text, stayed}) => `    ${stayed ? 'Se quedó' : 'Nota'} ${one(record_id)}:\n${quote(text!)}`);
 
@@ -68,13 +69,14 @@ function listText({criteria, pending, clashes}: Overview): string {
   const lines = criteria.length === 0 ? ['No tienes ningún criterio. Cada propuesta de limpieza espera tu respuesta.'] : ['Tus criterios:', ...criteria.flatMap(it => ['', ...criterionText(it)])];
   if (criteria.some(it => it.state === 'paused')) lines.push('', 'Los parados esperan que digas si se mantienen («mantener»), se cambian («cambiar») o se retiran («revocar»).');
   if (pending.length > 0) lines.push('', 'Esperan tu sí. No hacen nada hasta entonces; míralos con «cortex criterio ver»:');
-  for (const {draft_id, by, text, cases} of pending) lines.push('', `${draft_id}  ${WHO[by]}${cases.length === 0 ? '' : ` (${cases.length} casos)`}.`, quote(text));
+  for (const {draft_id, by, text, cases} of pending) lines.push('', `${draft_id}  ${WHO[by]}${cases.length === 0 ? '' : ` (${cases.length} casos)`}.`, text === null ? `  ${GONE}` : quote(text));
   if (clashes.length > 0) lines.push('', 'Propuestas en las que chocan dos criterios; las decides tú:');
   for (const {proposal_id, criteria: which} of clashes) lines.push(`  ${proposal_id}: ${which.join(' y ')}`);
   return lines.join('\n') + '\n';
 }
 
 function pendingText({draft_id, by, text, hash, replaces, cases, covers}: Pending & {covers: number}): string {
+  if (text === null) return `${WHO[by]}. ${GONE}\nPara quitarlo: «cortex criterio rechazar» con ${draft_id}\n`;
   const lines = [`${WHO[by]}. Si dices que sí, desde entonces Cortex hará solo esto:`, '', quote(text), '',
     `Ahora mismo resolvería ${count(covers, 'propuesta que espera', 'propuestas que esperan')}. Lo que haga queda anotado y se puede deshacer.`];
   if (replaces !== null) lines.push(`Ocupa el lugar de ${one(replaces)}, que queda revocado.`);
@@ -87,7 +89,7 @@ function pendingText({draft_id, by, text, hash, replaces, cases, covers}: Pendin
 function usedText(it: Seen, notes: Array<CaseNote[] | null>): string {
   const lines = criterionText(it);
   it.uses.forEach((use, i) => lines.push('', `  ${day(use.at)}, tarjeta ${use.proposal_id}${use.undone ? ', deshecha' : ''}`,
-    ...(notes[i] === null ? [`    Notas ${use.record_ids.join(' y ')}: alguna se retiró.`] : notesText(notes[i]!))));
+    ...(notes[i] === null ? [`    Notas ${use.record_ids.join(' y ')}: no se enseñan, porque algo suyo se retiró.`] : notesText(notes[i]!))));
   if (it.uses.some(use => !use.undone)) lines.push('', `Para deshacerlo: «cortex ordenar deshacer» con el número de una tarjeta, o con ${it.criterion_id} para todas.`);
   return lines.join('\n') + '\n';
 }
@@ -126,7 +128,8 @@ export async function criteriaCommand(argv: string[], door: 'terminal' | 'form' 
         }
       } else if (args.verb === 'proponer' || args.verb === 'cambiar') {
         const made = draft(tray, main, scope, args.rule, 'person', args.verb === 'cambiar' ? id : null);
-        print(made, pendingText(showPending(tray, main, scope, made.draft_id)));
+        const pending = showPending(tray, main, scope, made.draft_id);
+        print(pending, pendingText(pending));
       } else if (args.verb === 'aprobar') {
         const done = approve(tray, main, scope, id, args.hash, door);
         print(done, `${done.already ? 'Ya estaba aprobado' : 'Aprobado'}: ${id}.${also(done.resolved)}\n`);

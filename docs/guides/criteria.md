@@ -23,7 +23,7 @@ The reply gives the text, how many waiting proposals it would resolve, and the l
 | `similar` | Only spacing, capitals or accents change | `keep_oldest`, `keep_newest` |
 | `past_date` | A date in the note has passed | `set_aside` |
 
-To narrow it: `--proyecto <name>` or `--sin-proyecto`, `--origen <source>`, and `--dias <n>` for notes saved more than that many days ago.
+To narrow it: `--proyecto <name>` or `--sin-proyecto`, `--origen <source>`, and `--dias <n>` for notes saved more than that many days ago. Without either of the first two, it is for any project and also for notes that have none.
 
 ## See what it did, and undo it
 
@@ -37,11 +37,11 @@ To narrow it: `--proyecto <name>` or `--sin-proyecto`, `--origen <source>`, and 
 
 ## In the conversation
 
-Add `--criteria` at the end of the arguments of the server, after `--proposals <store>`. The assistant can then show your criteria, propose one, and open a form where you approve or revoke it. The yes is always yours: the assistant cannot send it.
+Add `--criteria` at the end of the arguments of the server, after `--proposals <store>`. The assistant can then show your criteria, propose one, and open a form where you approve or revoke it. If Cortex proposed it from your answers, the form says so; `criterio ver` shows them. The yes is always yours: the assistant cannot send it.
 
 ## What to know
 
-- A criterion never withdraws a note, sends anything out, accepts notes from a new source or touches another criterion. In doubt, the proposal waits for you.
+- A criterion never withdraws a note, sends anything out, accepts notes from a new source or touches another criterion. In doubt, the proposal waits for you, and so does one about notes on which you already gave another answer.
 - Your criteria are in your database and in your backups. A new installation has none.
 - Two settings, in the environment: `CORTEX_CRITERIA_SUGGEST_AFTER` (3), the equal answers before Cortex proposes one, at least 2; and `CORTEX_CRITERIA_STOP_AFTER` (2), the undone cases that stop one.
 - The details are in [SC-029](../specs/SC-029-criteria.md).

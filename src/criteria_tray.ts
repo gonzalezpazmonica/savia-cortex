@@ -45,14 +45,12 @@ function changeOf(rule: Rule, notes: TidyNote[], door: Door): Change | undefined
   const order = notes.length === 2 ? inOrder(notes) : undefined;
   if (rule.action !== 'set_aside' && order === undefined) return undefined;
   const [kept, left] = rule.action === 'set_aside' ? [null, notes[0]] : rule.action === 'keep_oldest' ? order! : order!.toReversed();
-  // Something else would stop being used with it, or lose what it rests on.
-  if (left!.depend_on_it.length > 0 || left!.conclusions.length > 0) return undefined;
   return {kept: kept?.record_id ?? null, left: [left!.record_id], reason_code: rule.kind === 'past_date' ? 'outdated' : 'duplicate',
     answer: kept === null ? 'set_aside' : 'keep', door};
 }
 
 // Which of these criteria cover a proposal, and the answer they give. Without `change` it is for the person: none covers it, or
-// those that do (`criteria`) do not give the same answer.
+// those that do (`criteria`) do not give the same answer. What the person answered before is looked at in `TidyStore.resolution`.
 export function resolution(main: Store, scope: Scope, held: Criterion[], asked: Asked): {criteria: string[]; change?: Change} {
   const {namespace} = scope;
   const none = {criteria: []};
@@ -74,7 +72,10 @@ export function resolution(main: Store, scope: Scope, held: Criterion[], asked: 
   if (found.length === 0 || withdrawn(main, namespace, notes.map(note => note.text))) return none;
   const criteria = found.map(one => one.id);
   const agree = found.every(one => one.change.kept === found[0].change.kept && one.change.left[0] === found[0].change.left[0]);
-  return agree ? {criteria, change: found[0].change} : {criteria};
+  if (!agree) return {criteria};
+  // Something else would stop being used with it, or lose what it rests on. Looked at after the clash, which it must not hide.
+  const {change} = found[0];
+  return notes.some(note => change.left.includes(note.record_id) && (note.depend_on_it.length > 0 || note.conclusions.length > 0)) ? none : {criteria, change};
 }
 
 // ── What Cortex proposes ───────────────────────────────────────────────────
@@ -82,13 +83,15 @@ export function resolution(main: Store, scope: Scope, held: Criterion[], asked: 
 // A note of a case, as the person is shown it. `text` is null if it cannot be given.
 export type CaseNote = {record_id: string; text: string | null; project: string | null; recorded_at: string; stayed: boolean};
 export type Case = {proposal_id: string; answered_at: string; notes: CaseNote[]};
-export type Pending = {draft_id: string; by: 'cortex' | Draft['by']; text: string; rule: Rule; hash: string; replaces: string | null;
+type Waiting = {draft_id: string; by: 'cortex' | Draft['by']; text: string; rule: Rule; hash: string; replaces: string | null;
   proposed_at: string | null; cases: Case[]};
+// As it is given to anybody: `text`, `rule` and `hash` are null if it names a text that was withdrawn. It can only be refused.
+export type Pending = Omit<Waiting, 'text' | 'rule' | 'hash'> & {text: string | null; rule: Rule | null; hash: string | null};
 
 // What the person approves: the text, what it does and which one it takes the place of.
 const hashOf = (rule: Rule, replaces: string | null) => sha({criterion_draft: 1, text: textOf(rule), rule, replaces});
 
-// The notes of a proposal that has its answer; undefined if any was withdrawn, or its text was in another note.
+// The notes of a proposal that has its answer; undefined if any was withdrawn, or its text or the name of its project was in another note.
 function notesOf(main: Store, namespace: string, ids: string[], kept: string | null): CaseNote[] | undefined {
   const notes = ids.map(id => {
     const version = main.history(namespace, id).find(one => one.record_id === id);
@@ -96,7 +99,8 @@ function notesOf(main: Store, namespace: string, ids: string[], kept: string | n
     return version && version.state !== 'withdrawn' && text !== null ?
       {record_id: id, text, project: version.project, recorded_at: version.recorded_at, stayed: id === kept} : undefined;
   });
-  return notes.some(note => note === undefined) || withdrawn(main, namespace, notes.map(note => note!.text)) ? undefined : notes as CaseNote[];
+  return notes.some(note => note === undefined) || withdrawn(main, namespace, notes.flatMap(note => [note!.text, note!.project ?? []].flat())) ?
+    undefined : notes as CaseNote[];
 }
 
 const safely = <T>(read: () => T): T | undefined => {
@@ -110,7 +114,7 @@ const safely = <T>(read: () => T): T | undefined => {
 const MAX_ANSWERS = 100;
 
 // A class that the person has resolved the same way the last times, first within one project and then in any.
-function suggestions(tray: TidyStore, main: Store, scope: Scope, drafts: Draft[]): Pending[] {
+function suggestions(tray: TidyStore, main: Store, scope: Scope, drafts: Draft[]): Waiting[] {
   const {suggestAfter} = limitsFromEnv();
   const rows = tray.answers(main, scope).filter(inClass).slice(-MAX_ANSWERS);
   const held = main.criteria(scope);
@@ -128,7 +132,7 @@ function suggestions(tray: TidyStore, main: Store, scope: Scope, drafts: Draft[]
       !order || kept === null ? undefined : order[0].stayed ? 'keep_oldest' : 'keep_newest';
     return [{kind: classOf(row.kind)!, project: notes[0].project, action, seen: {proposal_id: row.proposal_id, answered_at: row.answered_at!, notes}}];
   });
-  const usual = (from: typeof answered, project: {project?: string | null}): Pending[] => {
+  const usual = (from: typeof answered, project: {project?: string | null}): Waiting[] => {
     const last = from.slice(-suggestAfter);
     const {kind, action} = last[0] ?? {};
     if (last.length < suggestAfter || kind === undefined || action === undefined || last.some(one => one.action !== action)) return [];
@@ -149,13 +153,17 @@ function suggestions(tray: TidyStore, main: Store, scope: Scope, drafts: Draft[]
   });
 }
 
-function pendingOf(tray: TidyStore, main: Store, scope: Scope): Pending[] {
+// Whole, for the steps below. What leaves this file goes through `shownOf`.
+function pendingOf(tray: TidyStore, main: Store, scope: Scope): Waiting[] {
   // A yes cut before its end left its draft: the criterion is there.
   const held = new Set(main.criteria(scope).map(one => one.criterion_id));
   const drafts = tray.drafts(scope).filter(one => !held.has(one.draft_id));
-  return [...drafts.map(({draft_id, rule, replaces, by, proposed_at}): Pending => ({draft_id, by, text: textOf(rule), rule, hash: hashOf(rule, replaces),
+  return [...drafts.map(({draft_id, rule, replaces, by, proposed_at}): Waiting => ({draft_id, by, text: textOf(rule), rule, hash: hashOf(rule, replaces),
     replaces, proposed_at, cases: []})), ...suggestions(tray, main, scope, drafts)];
 }
+
+const shownOf = (main: Store, scope: Scope, one: Waiting): Pending =>
+  withdrawn(main, scope.namespace, wordsOf(one.rule)) ? {...one, text: null, rule: null, hash: null} : one;
 
 // ── What the person sees ───────────────────────────────────────────────────
 
@@ -169,7 +177,7 @@ export function clashesOf(tray: TidyStore, main: Store, owner: Scope): Clash[] {
   const scope = scopeFrom(owner);
   const held = usable(main, scope);
   return held.length < 2 ? [] : CLASS_NAMES.flatMap(kind => tray.waiting(main, scope, kind)).flatMap(row => {
-    const {criteria, change} = resolution(main, scope, held, row);
+    const {criteria, change} = tray.resolution(main, scope, held, row);
     return change === undefined && criteria.length > 1 ? [{proposal_id: row.proposal_id, criteria}] : [];
   });
 }
@@ -188,10 +196,11 @@ export function overview(tray: TidyStore, main: Store, owner: Scope): Overview {
   const scope = scopeFrom(owner);
   // What was cut between the two files is put right first.
   tray.answers(main, scope);
-  return {schema_version: 1, criteria: seenOf(main, scope), pending: pendingOf(tray, main, scope), clashes: clashesOf(tray, main, scope)};
+  return {schema_version: 1, criteria: seenOf(main, scope), pending: pendingOf(tray, main, scope).map(one => shownOf(main, scope, one)),
+    clashes: clashesOf(tray, main, scope)};
 }
 
-// The notes of what a criterion did, as they are now; null for a use of which any was withdrawn.
+// The notes of what a criterion did, as they are now; null for a use of which something was withdrawn.
 export function notesUsed(main: Store, owner: Scope, uses: Seen['uses']): Array<CaseNote[] | null> {
   const {namespace} = scopeFrom(owner);
   return uses.map(use => safely(() => notesOf(main, namespace, use.record_ids, use.kept)) ?? null);
@@ -208,14 +217,14 @@ export function newsOf(tray: TidyStore, main: Store, owner: Scope): News {
   return {resolved: criteria.flatMap(({criterion_id, approved_at, kind, uses}) => {
     const count = uses.filter(use => use.at > since && !use.undone).length;
     return count === 0 ? [] : [{criterion_id, approved_at, kind, count}];
-  }), stopped: criteria.filter(one => one.state === 'paused'), clashes, suggested: pending.length,
+  }), stopped: criteria.filter(one => one.state === 'paused'), clashes, suggested: pending.filter(one => one.text !== null).length,
   upTo: criteria.flatMap(one => one.uses.map(use => use.at)).reduce((last, at) => at > last ? at : last, since)};
 }
 
 // ── The steps of the person ────────────────────────────────────────────────
 
-// Writes down a rule for the person to read. It does nothing by itself.
-export function draft(tray: TidyStore, main: Store, owner: Scope, rule: unknown, by: Draft['by'], replaces: string | null = null): Pending {
+// Writes down a rule for the person to read. It does nothing by itself. The reply repeats to its author what they wrote.
+export function draft(tray: TidyStore, main: Store, owner: Scope, rule: unknown, by: Draft['by'], replaces: string | null = null): Waiting {
   const scope = scopeFrom(owner);
   const wanted = ruleFrom(rule);
   const held = main.criteria(scope).filter(one => one.state !== 'revoked');
@@ -227,17 +236,24 @@ export function draft(tray: TidyStore, main: Store, owner: Scope, rule: unknown,
 
 // One that waits for a yes, and how many of the proposals that wait now it would resolve.
 export function showPending(tray: TidyStore, main: Store, owner: Scope, id: string): Pending & {covers: number} {
+  const {gone: _, ...found} = waitingFor(tray, main, owner, id);
+  return {...shownOf(main, scopeFrom(owner), found), covers: found.covers};
+}
+
+// The same whole, for the form that asks: `gone` says that its text cannot be shown.
+export function waitingFor(tray: TidyStore, main: Store, owner: Scope, id: string): Waiting & {covers: number; gone: boolean} {
   const scope = scopeFrom(owner);
   const found = pendingOf(tray, main, scope).find(one => one.draft_id === id);
   if (!found) throw new CortexError('NOT_FOUND');
+  if (withdrawn(main, scope.namespace, wordsOf(found.rule))) return {...found, covers: 0, gone: true};
   const as: Criterion = {criterion_id: id, principal: scope.principal, text: found.text, rule: found.rule, hash: sealOf(found.text, found.rule), state: 'active',
     via: 'unknown', approved_at: '', changed_at: ''};
   const held = [...usable(main, scope).filter(one => one.criterion_id !== found.replaces), as];
   const covers = tray.waiting(main, scope, found.rule.kind).filter(row => {
-    const {criteria, change} = resolution(main, scope, held, row);
+    const {criteria, change} = tray.resolution(main, scope, held, row);
     return change !== undefined && criteria.includes(id);
   }).length;
-  return {...found, covers};
+  return {...found, covers, gone: false};
 }
 
 export type Approved = {criterion_id: string; already: boolean; resolved: string[]};
