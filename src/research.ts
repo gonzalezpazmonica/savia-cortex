@@ -379,15 +379,21 @@ function reopening(view: View, file: File, {claim_id, record_id}: {claim_id: str
   const copy = copiesOf(file, record_id);
   const own = file.links.filter(link => copy(link.ref_id));
   if (own.some(link => link.about === claim_id && link.says === 'unclear')) refuse('an unclear result adds nothing');
-  if (ranBefore(file, testsOf(file, own), link => {
-    const note = file.note(link.ref_id);
-    return note !== undefined && note.first <= mark;
-  })) refuse('it is the same test run again');
+  if (ranBefore(file, testsOf(file, own), record_id, mark)) refuse('it is the same test run again');
 }
 
-// Whether one of these tests had already run: a link that counts gives what came out of it.
-const ranBefore = (file: File, tests: ReadonlySet<string>, counts: (link: Link) => boolean) =>
-  file.links.some(link => link.test_id !== null && counts(link) && among(tests, marks(file, 'copy', link.test_id)));
+// Whether one of these tests had already run when `record_id` comes to reopen: a link gives what came out of it, in a
+// note that is still served and is not that one. A copy of it saved before the refutation, at `mark`, is an earlier
+// note; one saved after it is the same new one. `reopen` and linking afterwards both ask here and nowhere else.
+function ranBefore(file: File, tests: ReadonlySet<string>, record_id: string, mark: number, until = Infinity) {
+  const copy = copiesOf(file, record_id);
+  const itself = (note: Note) => note.record_id === record_id || (copy(note.record_id) && note.first > mark);
+  return file.links.some(link => {
+    if (link.test_id === null || link.position >= until) return false;
+    const note = file.note(link.ref_id);
+    return note !== undefined && !itself(note) && among(tests, marks(file, 'copy', link.test_id));
+  });
+}
 
 // The note that reopened a hypothesis, or a copy of it, may be linked afterwards, and what `reopen` would have refused
 // it for is refused then: an unclear result about that hypothesis, and a test that had already run, about whichever.
@@ -400,10 +406,7 @@ function afterReopening(file: File, about: string | undefined, record_id: string
   }
   const last = reopened.at(-1);
   if (test === undefined || !last) return;
-  // A copy of it saved before the refutation is an earlier note; one saved after it is the same new one.
-  const mark = markOf(file, last.claim_id, last.position);
-  const itself = (other: string) => file.note(other)?.record_id === record_id || (copy(other) && file.note(other)!.first > mark);
-  if (ranBefore(file, new Set(marks(file, 'copy', test)), link => link.position < last.position && !itself(link.ref_id))) {
+  if (ranBefore(file, new Set(marks(file, 'copy', test)), record_id, markOf(file, last.claim_id, last.position), last.position)) {
     throw new CortexError('CONFLICT', 'this note reopened a hypothesis, and it is the same test run again');
   }
 }

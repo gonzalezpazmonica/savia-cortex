@@ -63,7 +63,11 @@ Weighing, linking afterwards and counting ask this in one way. Words are compare
 
 ## Reopening
 
-The note has to be in force and saved after the refutations of that hypothesis. `CONFLICT` if it only corrects an earlier note, has the origin of one already weighed for that hypothesis (what was linked about it or supports its claim from before the refutation, what refuted it, and what reopened it before), or if it, or a copy of it, is linked as an `unclear` result about it or as the result of a test that already had one. Linking the note that reopened, or a copy of it, afterwards is `CONFLICT` too: as an `unclear` result about that hypothesis, or, about any hypothesis, as the result or the refutation of a test that had run before the reopening. What that note itself was linked as is not an earlier run. Give a note that brings something new its own `source_ref`.
+The note has to be in force and saved after the refutations of that hypothesis. `CONFLICT` if it only corrects an earlier note, has the origin of one already weighed for that hypothesis (what was linked about it or supports its claim from before the refutation, what refuted it, and what reopened it before), or if it, or a copy of it, is linked as an `unclear` result about it or as the result of a test that already had one. Linking the note that reopened, or a copy of it, afterwards is `CONFLICT` too: as an `unclear` result about that hypothesis, or, about any hypothesis, as the result or the refutation of a test that had run before the reopening. What that note itself was linked as is not an earlier run.
+
+A test already had a result when a link names it, or a copy of it, as its `test` in a note that is still served, whenever that note was saved: also a test first run after the refutation is not run again until it comes out well. A withdrawn result does not count. Linking afterwards looks at what was linked before the reopening; what is declared after it does not undo it.
+
+A copy of the note that refuted, linked as a `refutation` after a reopening, refutes again: closing does not have to be new. Give a note that brings something new its own `source_ref`.
 
 ## The cap
 

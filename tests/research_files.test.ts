@@ -1025,3 +1025,15 @@ test('C3 C6: a withdrawn result is not an earlier run of its test, in either ord
     assert.equal(of(await show(store, b.research_id), b.mill).status, 'reopened', order);
   }
 });
+
+// Control: what is declared after a reopening does not undo it.
+test('C3: a result of the test declared after the reopening does not make its note an old one', async t => {
+  const store = workspace(t).open();
+  const b = await bakery(store);
+  const test_ = note(store, MOISTURE);
+  await link(store, b.research_id, 'test', {record_id: test_, about: b.mill});
+  const report = note(store, 'un informe nuevo del molino');
+  await reopen(store, b.research_id, b.mill, report);
+  await link(store, b.research_id, 'result', {record_id: note(store, 'medida más tarde'), about: b.mill, says: 'for', test: test_});
+  await assert.doesNotReject(link(store, b.research_id, 'result', {record_id: report, about: b.mill, says: 'for', test: test_}));
+});
