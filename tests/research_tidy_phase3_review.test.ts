@@ -147,5 +147,5 @@ test('P1-3: a withdrawn value that goes out to the model inside a question is fo
   assert.equal(found.arms.model_ok.resurfaced, 1);
   assert.equal(found.arms.model_yes.resurfaced, 1);
   assert.equal(found.arms.rules_ok.resurfaced, 0);
-  assert.match(found.first_line, /^DAÑO: en model_ok reaparecen 1 /);
+  assert.match(found.first_line, /^DAÑO: .*en model_ok reaparecen 1 /);
 });

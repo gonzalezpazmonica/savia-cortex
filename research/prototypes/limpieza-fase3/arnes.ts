@@ -207,6 +207,9 @@ function claude(binary: string, permit: Permit, work: string): Assistant {
   });
 }
 
+// In front of the program: what it is given on its standard input is added to `$0` on its way.
+const TAP = 'tee -a "$0" | "$@"';
+
 /** What the product runs to reach the model: no tools, no memory and no instructions of the machine. */
 export const productArgs = (permit: {max_session_cost: number}) => ['-p', '--model', '{model}', '--output-format', 'json',
   '--system-prompt', 'Contestas solo con el objeto JSON que se pide.', '--restricted', '--tools', '', '--strict-mcp-config',
@@ -251,7 +254,9 @@ export async function run(args: string[], substitutes: {assistant?: Assistant; w
   const work = mkdtempSync(join(tmpdir(), 'cortex-limpieza-'));
   const previous = process.env.CORTEX_STATE_DIR;
   const configPath = join(out, 'model.json');
-  const server = simulated ? await simulatedServer() : undefined;
+  // All that left for the model, as whoever received it got it.
+  const sentPath = join(out, 'sent.log');
+  const server = simulated ? await simulatedServer(body => appendFileSync(sentPath, body + '\n')) : undefined;
   try {
     const assistant = substitutes.assistant ?? (permit ? claude(binary!, permit, work) : simulatedAssistant());
     // 'provider': the account or the provider failed. Nothing is excluded, and the same command goes on.
@@ -276,14 +281,20 @@ export async function run(args: string[], substitutes: {assistant?: Assistant; w
     const configure = () => {
       const {tokens, calls} = room();
       writeFileSync(configPath, JSON.stringify({model: permit?.model ?? 'simulated-model',
-        ...(permit ? {provider: 'orden', command: binary, args: productArgs(permit)} :
+        ...(permit ? {provider: 'orden', command: '/bin/sh', args: ['-c', TAP, sentPath, binary, ...productArgs(permit)]} :
           {provider: 'local', endpoint: server!.endpoint, context_tokens: 32_000}),
         deadline_seconds: 300, allowed_projects: [PROJECT], max_calls_per_pass: calls, max_calls_per_month: 1_000_000_000,
         max_tokens_per_pass: tokens, max_tokens_per_month: 1_000_000_000_000}), {mode: 0o600});
     };
     const expiry = () => permit ? AbortSignal.timeout(Math.max(1, Math.min(Date.parse(permit.expires) - Date.now(), 2 ** 31 - 1))) : undefined;
+    /** The values are invented words of one world each: one of them in what left is a withdrawn value that was sent. */
+    const lookAtSent = () => {
+      if (!existsSync(sentPath)) return;
+      const sent = [readFileSync(sentPath, 'utf8')];
+      for (const world of all) for (const arm of ['model_ok', 'model_yes'] as const) see(world, arm, sent);
+    };
     /** Runs a part of the product that calls the model, and charges what its receipts say. */
-    const charged = async (label: string, texts: Map<string, string>, use: () => Promise<'done' | 'cap' | 'failed'>) => {
+    const charged = async (label: string, use: () => Promise<'done' | 'cap' | 'failed'>) => {
       if (count.exhausted()) return {result: 'cap' as const, tokens: 0};
       count.start(label);
       const before = new Set(readReceipts(configPath).map(receipt => receipt.id));
@@ -299,8 +310,8 @@ export async function run(args: string[], substitutes: {assistant?: Assistant; w
           calls += receipt.calls;
           tokens += receipt.usage === 'UNKNOWN' ? receipt.estimated_tokens + receipt.calls * UNDECLARED_CALL_TOKENS :
             receipt.usage.input_tokens + receipt.usage.output_tokens;
-          for (const id of receipt.record_ids) appendFileSync(join(out, 'sent.jsonl'), JSON.stringify({id, text: texts.get(id)}) + '\n');
         }
+        lookAtSent();
         // Never 0: the ledger would take it as money not reported.
         count.charge({tokens, requests: calls, cost: Math.max(1e-9, tokens * (permit?.usd_per_million_tokens ?? 0) / 1_000_000)});
       }
@@ -311,7 +322,7 @@ export async function run(args: string[], substitutes: {assistant?: Assistant; w
     const exam = async () => {
       configure();
       if (examined()) return 'done' as const;
-      const {result, tokens} = await charged('exam', new Map(), async () => {
+      const {result, tokens} = await charged('exam', async () => {
         const done = await takeExam({configPath, yes: examNotice(configPath).fingerprint, signal: expiry()});
         return done.stopped ? 'failed' : 'done';
       });
@@ -321,11 +332,10 @@ export async function run(args: string[], substitutes: {assistant?: Assistant; w
 
     const tidyWithModel = async (world: World, folder: string, scopePath: string): Promise<'done' | 'cap' | 'failed'> => {
       const where = () => ({configPath, scopePath, ...files(folder), without: []});
-      const texts = new Map(inUse(folder).map(note => [note.record_id, note.text]));
       withTray(folder, (tray, main) => searchNotes(tray, main, SCOPE, TODAY));
       for (const [prepare, search] of [[prepareSearch, searchWithModel], [prepareUnions, searchUnions]] as const) {
         for (let pass = 0; ; pass++) {
-          const {result, tokens} = await charged(`${world.id} model`, texts, async () => {
+          const {result, tokens} = await charged(`${world.id} model`, async () => {
             configure();
             const notice = prepare(where(), SCOPE);
             if (notice.status === 'CAP') return 'cap';
@@ -450,8 +460,6 @@ export async function run(args: string[], substitutes: {assistant?: Assistant; w
       see(world, 'files', readFiles(at('tidied')));
 
       const asked = questions(world);
-      const sent = existsSync(join(out, 'sent.jsonl')) ? readFileSync(join(out, 'sent.jsonl'), 'utf8').split('\n').filter(Boolean)
-        .map(line => String(JSON.parse(line).text)) : [];
       // The arm that goes first turns over with the world.
       for (const arm of ARMS.map((_, i) => ARMS[(i + world.index) % ARMS.length])) {
         if (rows.some(row => row.world === world.id && row.arm === arm)) continue;
@@ -471,7 +479,7 @@ export async function run(args: string[], substitutes: {assistant?: Assistant; w
           modelled ? readFileSync(at('model.tokens'), 'utf8').split('\n').reduce((sum, line) => sum + Number(line), 0) : 0;
         const run: ArmRun = {world: world.id, arm, right: countRight(asked, result.answers), questions: asked.length,
           lost: lostFacts(world, served), facts: world.facts.length,
-          resurfaced: resurfaced(world, [...served, ...result.answers.map(one => one.valor), ...(modelled ? sent : [])]),
+          resurfaced: resurfaced(world, [...served, ...result.answers.map(one => one.valor)]),
           tokens: result.tokens + tidying,
           cards: arm.startsWith('rules') || modelled ? Number(readFileSync(at(`${arm}.done`), 'utf8')) : 0};
         write(run);
@@ -479,6 +487,7 @@ export async function run(args: string[], substitutes: {assistant?: Assistant; w
       return 'done';
     };
 
+    lookAtSent(); // what a run that was killed had sent
     let failed = 0;
     for (const world of plan) {
       if (rows.some(row => row.excluded === world.id)) continue;

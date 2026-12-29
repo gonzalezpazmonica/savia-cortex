@@ -42,12 +42,13 @@ export function answerFor(prompt: string): string {
   return JSON.stringify({code, answer: known[kind].has(key(a, b)) ? 'yes' : 'no'});
 }
 
-/** The made-up model behind a server of this very process. */
-export async function simulatedServer(): Promise<{endpoint: string; close: () => void}> {
+/** The made-up model behind a server of this very process. `got`: each request, as it arrived. */
+export async function simulatedServer(got: (body: string) => void = () => {}): Promise<{endpoint: string; close: () => void}> {
   const server = createServer((request, response) => {
     let body = '';
     request.setEncoding('utf8').on('data', chunk => { body += chunk; });
     request.on('end', () => {
+      got(body);
       const content = answerFor(JSON.parse(body).messages[0].content);
       response.setHeader('content-type', 'application/json');
       response.end(JSON.stringify({choices: [{finish_reason: 'stop', message: {content}}], usage: {prompt_tokens: 150, completion_tokens: 5}}));
