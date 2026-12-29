@@ -2,8 +2,9 @@
 // load of the machine before every run. Usage:
 //   node --disable-warning=ExperimentalWarning --experimental-strip-types scripts/measure_check.ts <workdir>
 //     [--notes 4000] [--repeat 5]
-// It works in a new directory inside <workdir> and removes it at the end, also when it fails or is interrupted
-// (only a SIGKILL leaves it there). It writes and removes nothing else in <workdir>.
+// It works in a new directory inside <workdir> and removes it at the end, also when it fails, is interrupted (SIGINT,
+// SIGTERM, SIGHUP, SIGQUIT) or whoever reads its output goes away. An end that it cannot attend to, as a SIGKILL or a
+// power cut, leaves it there. It writes and removes nothing else in <workdir>.
 import { spawn, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdirSync, mkdtempSync, rmdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -24,13 +25,18 @@ const cli = fileURLToPath(new URL('../src/cli.ts', import.meta.url));
 
 // The commands are not waited for with spawnSync: it would not let a signal be attended to.
 let running: ChildProcess | undefined;
-let interrupted: 'SIGINT' | 'SIGTERM' | 'SIGHUP' | undefined;
-for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) {
-  process.on(signal, () => {
-    interrupted ??= signal;
-    running?.kill('SIGKILL');
-  });
-}
+let interrupted: 'SIGINT' | 'SIGTERM' | 'SIGHUP' | 'SIGQUIT' | 'SIGPIPE' | undefined;
+const interrupt = (signal: NonNullable<typeof interrupted>) => {
+  interrupted ??= signal;
+  running?.kill('SIGKILL');
+};
+for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGQUIT'] as const) process.on(signal, () => interrupt(signal));
+// Node ignores SIGPIPE and gives an error of the output instead, which nobody attended to would end the process here.
+let unwritable: Error | undefined;
+process.stdout.on('error', (error: NodeJS.ErrnoException) => {
+  if (error.code !== 'EPIPE') unwritable ??= error;
+  interrupt('SIGPIPE');
+});
 
 async function cortex(args: string[], input = '') {
   const start = process.hrtime.bigint();
@@ -86,6 +92,7 @@ try {
   await measure(work);
 } catch (error) {
   if (!interrupted) throw error;
+  if (unwritable) process.stderr.write(`The output cannot be written: ${unwritable.message}\n`);
 } finally {
   if (work) rmSync(work, {recursive: true, force: true});
   // What it created on the way goes only if it is empty: nobody else has put anything there.

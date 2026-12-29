@@ -274,6 +274,14 @@ test('C4: a text withdrawn before is asked about, its yes is refused and nothing
 const said = (out: Json): string => out.approval.message.replaceAll(out.proposal_id, '<id>');
 
 test('C4: a check of withdrawals that cannot be made is not named, and reads as a text withdrawn before', {timeout: HANG_MS}, async t => {
+  // The key is taken away from a state directory of this test: another test file may be using the shared one.
+  const shared = process.env.CORTEX_STATE_DIR;
+  const state = mkdtempSync(join(tmpdir(), 'cortex-own-state-'));
+  process.env.CORTEX_STATE_DIR = state;
+  t.after(() => {
+    if (shared === undefined) delete process.env.CORTEX_STATE_DIR; else process.env.CORTEX_STATE_DIR = shared;
+    rmSync(state, {recursive: true, force: true});
+  });
   const f = fixture(t);
   const store = new Store(f.database);
   store.execute(scope, 'revoke', {record_id: f.own, expected_version: 1, reason: 'inventado', idempotency_key: 'gone'});
@@ -282,7 +290,6 @@ test('C4: a check of withdrawals that cannot be made is not named, and reads as 
   const withdrawn = data(await s.call('cortex_propose_observe', observe('again', SEEDED)));
   const key = join(process.env.CORTEX_STATE_DIR!, 'withdrawal.key');
   renameSync(key, `${key}.away`);
-  t.after(() => renameSync(`${key}.away`, key));
   const unchecked = data(await s.call('cortex_propose_observe', observe('fresh', NOTE)));
   assert.equal(s.asked.length, 2);
   assert.equal(unchecked.approval.state, 'PENDING');

@@ -13,6 +13,8 @@ Status: PROPOSED
 
 **The home of the caller.** `npm test`, the acceptance scripts and `scripts/measure_timings.sh` run every test process with a temporary `HOME` and `XDG_STATE_HOME` that hold its state, so a server started with little more than `HOME` finds the state of the test and never `~/.local/state/savia-cortex` of whoever runs them. `tests/home_isolation.test.ts` watches it (with `strace` where it can trace).
 
+**What each process costs.** `tests/support/state_dir.ts` makes every process of the suite load `tests/support/cheap_start.mjs` first, through `NODE_OPTIONS`: V8 no longer optimizes the WebAssembly module with which Node removes the types. What the module answers is the same. A test that gives a child its own `NODE_OPTIONS`, or an environment without it, only loses the saving.
+
 **Why.** A fixed deadline fails on a busy machine without any defect in the product, so a red run stops meaning something.
 
 **What is lost.** A real hang is reported after minutes instead of seconds. `npm test` no longer fails when the server takes longer than its declared 2 s to exit after a disconnect, or a bounded wait runs long: only the measurement run does. A pause kept to observe that something does *not* happen can, on a slow machine, miss it; it never fails a correct build.
