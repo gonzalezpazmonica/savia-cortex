@@ -95,8 +95,9 @@ type Schema = {
 function assertClosed(node: Schema, path: string) {
   if (node.type === 'object') {
     assert.equal(node.additionalProperties, false, `${path} must not admit undeclared properties`);
-    assert.deepEqual([...node.required ?? []].sort(), Object.keys(node.properties ?? {}).sort(),
-      `${path} must require every declared property`);
+    // The one optional field: a hit has `conflict` only while a contradiction about it waits (SC-019 annex A1).
+    const declared = Object.keys(node.properties ?? {}).filter(key => !(key === 'conflict' && path.endsWith('.data.hits[]')));
+    assert.deepEqual([...node.required ?? []].sort(), declared.sort(), `${path} must require every declared property`);
   }
   for (const [key, child] of Object.entries(node.properties ?? {})) assertClosed(child, `${path}.${key}`);
   if (node.items) assertClosed(node.items, `${path}[]`);

@@ -298,10 +298,12 @@ for (const how of ['both', 'reject', 'undo'] as const) {
     const reply = f.apply(order(f.show('contradiction'), card => how === 'undo' ? keepFirst(card) : {answer: how}));
     if (how === 'undo') f.open((tidy, main) => undo(tidy, main, scope, reply.cards[0].proposal_id, true));
     assert.deepEqual(f.status(a, b), ['current', 'current']);
+    // A contradiction whose answer is undone is unanswered again and waits (annex A1): it is not added twice.
+    const said = how === 'undo' ? 'already_waiting' : 'answered_before';
     for (const source of ['rule', {model: 'invented-model'}] as Source[]) {
-      for (const ids of [[a, b], [b, a]]) assert.equal(f.propose([pair('contradiction', ...ids)], source).answered_before, 1);
+      for (const ids of [[a, b], [b, a]]) assert.equal(f.propose([pair('contradiction', ...ids)], source)[said], 1);
     }
-    assert.equal(waiting(f), 0);
+    assert.equal(waiting(f), how === 'undo' ? 1 : 0);
     // Another kind is another question.
     assert.equal(f.propose([pair('same_idea', a, b)]).added.length, 1);
     const now = f.correct(b, 'Las entregas a Lerín son los viernes.');
