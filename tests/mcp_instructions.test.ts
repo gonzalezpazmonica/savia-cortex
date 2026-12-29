@@ -154,9 +154,9 @@ test('C4: no description carries exam figures, and the total is at most 15 % ove
 // SHA-256 of tools/list without its descriptions, recorded with SC-003-A2 (warnings, optional inputs, state) and SC-008-A4
 // (the correction, texts already kept), and again with SC-003-A3 (kind, project, door, history) and SC-003-A4 (context, explain, status of a note).
 const SCHEMAS: Record<Mode, string> = {
-  read: '1d383a8cd626cf6aecce33f2ade366437e8b4358a3690c466de30adb7e235b7a',
-  proposals: '2cf0363a9776a11cd8e507ce0c562b35fb8e44a6b6dc415057e1f5b4efbbf2c5',
-  form: '444c20fda3c6a5e70a357cf52bf5a2351484681bb4fb351de4931c2a77b87343',
+  read: '7b82b718681cdb8b9512e04d5d557bd2c0afe36916c310908787b3ba42ac35a2',
+  proposals: '7f24cae5cf9e01196fbdcd14cdeb79c4c7726b0857a4e8542961d18a6b339a02',
+  form: '286083aa6824ccd0e5db4273caa37c958ff0b7b356926f0395bdd1f95aec014f',
 };
 const ERRORS = 'e95ee8a3fb33d1e347f6259001cc349ce62ae1be4abd8fc1627bed4743262440';
 

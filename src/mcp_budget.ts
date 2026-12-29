@@ -1,4 +1,4 @@
-import { CortexError } from './store.ts';
+import { CortexError } from './errors.ts';
 
 // Per-call limits of the MCP server (G2 slice S2, docs/contracts/mcp-v0.md "Call limits").
 // The store handle is synchronous, so neither limit interrupts a running SQLite statement:
