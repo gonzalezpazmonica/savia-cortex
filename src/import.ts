@@ -136,9 +136,9 @@ function pieces(text: string): string[] {
   return out;
 }
 
-// What a note says is compared as one row of words, with no lines: a line break is spacing. The row of a note in the folder is taken from its structure,
-// before it is cut. A stored chunk is only its header and its words: its markup is not read again. So what is
-// compared does not depend on where either side was cut.
+// What a note says is compared as one row of words, with no lines: a line break is spacing. The row of a note in the
+// folder is taken from its structure, before it is cut. A stored chunk is only its header and its words: its markup is
+// not read again. So what is compared does not depend on where either side was cut.
 // `path` is what the header of a chunk of this section says. The line of a heading is written in the section
 // `above`; it is `bare` with nothing under it, and `title` when it is the one that names the note.
 type Token = {word: string; section: number; path: string; heading?: {above: string; title: boolean; bare: boolean}};
@@ -214,11 +214,11 @@ type Range = {from: number; to: number};
 const addTo = <K, V>(map: Map<K, V[]>, key: K, value: V) => { map.get(key)?.push(value) ?? map.set(key, [value]); };
 
 // The `items`, chunks of the note of `row`, and the `records` that say the same between them, however each side was
-// cut. The sections that a chunk or a record joins are compared together: what
-// their items say, in order, has to be made up of whole records, one after another. A record is used once, except
-// that, stored once, it stands for every section that says just what it says. So each record is there as it was, the parts of a section are all there in their order, and nothing changes heading.
-// Between records that are not parts of one section there is no order to keep: the memory holds none. Records are
-// tried in the order given. `of` gives the records that say an item's words.
+// cut. The sections that a chunk or a record joins are compared together: what their items say, in order, has to be
+// made up of whole records, one after another. A record is used once, except that, stored once, it stands for every
+// section that says just what it says. So each record is there as it was, the parts of a section are all there in
+// their order, and nothing changes heading. Between records that are not parts of one section there is no order to
+// keep: the memory holds none. Records are tried in the order given. `of` gives the records that say an item's words.
 function sameSaid<I extends {said: Read}, R extends {read: Read; record: unknown}>(row: Token[], items: I[], records: R[]) {
   const placed: Array<Range & {item: I}> = [];
   const needed = new Set<number>();
