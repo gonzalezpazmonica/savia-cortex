@@ -158,6 +158,14 @@ function claimOf({db, namespace, named, repeats}: View, claim: string) {
 }
 type Source = {record_id: string; source_ref: string; text: string | null; group: string | null};
 
+function once<T>(ask: (record: string) => T): (record: string) => T {
+  const known = new Map<string, T>();
+  return record => {
+    if (!known.has(record)) known.set(record, ask(record));
+    return known.get(record)!;
+  };
+}
+
 function fileOf(view: View, research: string) {
   const {db, namespace} = view;
   if (!present(db)) throw missing();
@@ -171,9 +179,10 @@ function fileOf(view: View, research: string) {
   const reopenings = db.prepare(`SELECT position, claim_id, record_id, recorded_at FROM research_reopenings
     WHERE namespace=? AND research_id=? ORDER BY position`).all(namespace, research) as unknown as Reopening[];
   return {research_id: research, opened_at: String(row.recorded_at), question, links, reopenings, note,
-    lastOf: (record: string) => history.lastOf(db, namespace, record),
-    placeOf: (record: string) => Number(db.prepare('SELECT rowid AS place FROM records WHERE namespace=? AND id=?')
-      .get(namespace, record)?.place ?? Infinity)};
+    // Asked over and over while a link is weighed against each reopening: nothing they read changes during one call.
+    lastOf: once((record: string) => history.lastOf(db, namespace, record)),
+    placeOf: once((record: string) => Number(db.prepare('SELECT rowid AS place FROM records WHERE namespace=? AND id=?')
+      .get(namespace, record)?.place ?? Infinity))};
 }
 type File = ReturnType<typeof fileOf>;
 
