@@ -10,7 +10,7 @@ TypeScript on Node.js with its own SQLite store ([ADR-003](docs/adr/ADR-003-sqli
 
 | You want to | Terminal (`npm run cortex -- …`) | Assistant, over MCP |
 |---|---|---|
-| Check that it is there, or how full the backup is | `status` | `cortex_status` (readiness only) |
+| Check that it is there, or how full the backup is | `status` | `cortex_status`: whether it can propose, live notes, pending proposals and warnings |
 | Save a note | `observe`, or `batch` for many | `cortex_propose_observe` |
 | Find by words or a question | `find` | `cortex_find` |
 | Find an exact piece of text | `search` | `cortex_search` |

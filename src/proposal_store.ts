@@ -515,6 +515,16 @@ export class ProposalStore {
     });
   }
 
+  // The proposals of an owner whose idempotency_key starts with `prefix`, by key, read in one transaction.
+  keyed(owner: Scope, tool: Tool, prefix: string): Map<string, {proposal_id: string; state: ProposalState; proposed_at: string}> {
+    const {principal, namespace} = scopeFrom(owner);
+    return this.transaction(() => new Map(this.db.prepare(`SELECT idempotency_key, id, state, proposed_at FROM proposals
+      WHERE principal=? AND namespace=? AND operation=? AND substr(idempotency_key, 1, ?)=?`)
+      .all(principal, namespace, tool, prefix.length, prefix)
+      .map(row => [String(row.idempotency_key), {proposal_id: String(row.id), state: String(row.state) as ProposalState,
+        proposed_at: String(row.proposed_at)}])));
+  }
+
   // With an owner, a proposal of another principal or namespace is the same as an absent one: the filter
   // is in the query (G10).
   private find(id: string, owner?: Scope): Row | undefined {

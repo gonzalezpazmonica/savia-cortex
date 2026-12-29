@@ -608,7 +608,7 @@ test('the contract, the usage line and the changelog tell the truth about --form
   assert.match(entry, /not every test was seen failing before its code/);
 });
 
-// SC-014 rule 5 with --form (operator's decision, 2026-12-28): the form is shown for a withdrawn text too,
+// SC-014 rule 5 with --form: the form is shown for a withdrawn text too,
 // so that its absence says nothing. The yes is refused afterwards and only the terminal says why.
 for (const [label, decision, expected] of [
   ['closed without choosing', undefined, 'PENDING'], ['descartar', 'descartar', 'REJECTED'],
