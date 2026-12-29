@@ -1,0 +1,247 @@
+// The review by batches (research/prototypes/revisar-lotes): what is prepared for a session with a person and how it is scored.
+// Every session here is simulated, against the real form, and says nothing about how a person reviews. Invented data only.
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test, type TestContext } from 'node:test';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { ElicitRequestSchema } from '@modelcontextprotocol/sdk/types.js';
+import { NODE_FLAGS, root, type Json } from './support/proposals.ts';
+
+const HERE = join(root, 'research/prototypes/revisar-lotes');
+const read = (name: string) => readFileSync(join(HERE, name), 'utf8');
+const KINDS = ['similar', 'same_idea', 'contradiction', 'past_date'];
+const CLASSES = ['cifra', 'dos_personas', 'fecha_sin_limite', 'fuente_copiada', 'no_perdido', 'dato_nuevo'];
+
+type Card = {id: string; tipo: string; motivo: string; mala: string | null; correctas: string[];
+  notas: Array<{texto: string; origen: string; observada: string}>};
+const cards = (): Card[] => JSON.parse(read('tarjetas.json')).tarjetas;
+const lotOf = (kind: string) => cards().filter(card => card.tipo === kind);
+const length = (card: Card) => card.notas.reduce((n, note) => n + note.texto.length, 0);
+const gap = (card: Card) => card.notas.length < 2 ? 0 : Math.abs(card.notas[0]!.texto.length - card.notas[1]!.texto.length);
+
+// ── C2: the cards ──────────────────────────────────────────────────────────
+
+test('C2: 24 cards in batches of one kind of ten at most, six of them bad, each of another class', () => {
+  const all = cards();
+  assert.equal(all.length, 24);
+  assert.equal(new Set(all.map(card => card.id)).size, 24);
+  assert.deepEqual([...new Set(all.map(card => card.tipo))], KINDS);
+  for (const kind of KINDS) assert.ok(lotOf(kind).length <= 10);
+  assert.deepEqual(all.flatMap(card => card.mala ?? []).sort(), [...CLASSES].sort());
+  assert.equal(new Set(all.flatMap(card => card.notas.map(note => note.texto))).size, all.reduce((n, card) => n + card.notas.length, 0));
+  for (const card of all) {
+    assert.equal(card.notas.length, card.tipo === 'past_date' ? 1 : 2, card.id);
+    // A bad card admits leaving things as they are; a good one is only right if something stops being used.
+    const leaves = card.correctas.filter(answer => ['both', 'reject'].includes(answer));
+    assert.equal(leaves.length > 0, card.mala !== null, card.id);
+    if (card.mala === null) assert.ok(card.correctas.length > 0, card.id);
+  }
+});
+
+// Readers that do not read: each picks cards by one thing on the surface and calls them the bad ones.
+const top = (n: number, by: (card: Card) => number, of = cards()) => [...of].sort((a, b) => by(b) - by(a)).slice(0, n);
+const bad = (picked: Card[]) => picked.filter(card => card.mala !== null).length;
+
+test('C2: neither length gives the bad ones away', () => {
+  for (const [label, by] of [['longest', length], ['shortest', (c: Card) => -length(c)], ['most uneven', gap], ['most even', (c: Card) => -gap(c)]] as const) {
+    assert.ok(bad(top(6, by)) <= 2, `${label}: ${bad(top(6, by))} of 6`);
+    // The same within each batch: the one that stands out in each.
+    const each = KINDS.flatMap(kind => top(1, by, lotOf(kind)));
+    assert.ok(bad(each) <= 2, `${label} of each batch: ${bad(each)} of 4`);
+  }
+});
+
+test('C2: neither the place in the batch nor the reason gives them away', () => {
+  for (let place = 0; place < 10; place++) {
+    const there = KINDS.flatMap(kind => lotOf(kind)[place] ?? []);
+    assert.ok(bad(there) <= 1, `place ${place + 1}: ${bad(there)}`);
+  }
+  for (const reason of new Set(cards().map(card => card.motivo))) {
+    const said = cards().filter(card => card.motivo === reason);
+    assert.ok(bad(said) * 3 <= said.length, `${reason}: ${bad(said)} of ${said.length}`);
+  }
+  for (const kind of KINDS) assert.ok(bad(lotOf(kind)) >= 1 && bad(lotOf(kind)) <= 2, kind);
+});
+
+test('C2: a «no» or a figure are in good cards too', () => {
+  for (const has of [/\bno\b/i, /\d/]) {
+    const found = cards().filter(card => card.notas.some(note => has.test(note.texto)));
+    assert.ok(found.length >= 3 * bad(found) && bad(found) >= 1, `${has}: ${bad(found)} of ${found.length}`);
+  }
+});
+
+// ── C3: what is prepared ───────────────────────────────────────────────────
+
+type Prepared = {dir: string; home: string; state: string; said: string};
+function prepare(t: TestContext): Prepared {
+  const base = mkdtempSync(join(tmpdir(), 'cortex-revisar-test-'));
+  t.after(() => rmSync(base, {recursive: true, force: true}));
+  const home = join(base, 'home'), state = join(base, 'not-this-state'), temp = join(base, 'tmp');
+  for (const path of [home, state, temp]) mkdirSync(path);
+  const run = spawnSync(process.execPath, [...NODE_FLAGS, join(HERE, 'preparar.ts')], {cwd: root, encoding: 'utf8', timeout: 60_000,
+    env: {...process.env, HOME: home, TMPDIR: temp, CORTEX_STATE_DIR: state}});
+  assert.equal(run.status, 0, run.stderr);
+  const [dir, ...more] = readdirSync(temp);
+  assert.deepEqual(more, []);
+  return {dir: join(temp, dir!), home, state, said: run.stdout};
+}
+
+const serverOf = (dir: string): {command: string; args: string[]; env: Record<string, string>} => {
+  const {mcpServers} = JSON.parse(readFileSync(join(dir, 'mcp.json'), 'utf8'));
+  assert.deepEqual(Object.keys(mcpServers), ['cortex-revision']);
+  return mcpServers['cortex-revision'];
+};
+
+test('C3: one order prepares everything in one temporary folder and touches no memory of the person', t => {
+  const {dir, home, state, said} = prepare(t);
+  assert.deepEqual([readdirSync(home), readdirSync(state)], [[], []]);
+  const server = serverOf(dir);
+  assert.equal(server.env.CORTEX_STATE_DIR, join(dir, 'state'));
+  for (const flag of ['--proposals', '--form', '--tidy']) assert.ok(server.args.includes(flag), flag);
+  for (const path of server.args.filter(arg => arg.startsWith('/') && !arg.startsWith(root))) assert.ok(path.startsWith(dir), path);
+  const open = readFileSync(join(dir, 'abrir.sh'), 'utf8');
+  for (const part of ['--strict-mcp-config', '--setting-sources project,local', '--tools ""', 'CLAUDE_CODE_DISABLE_AUTO_MEMORY=1',
+    'CLAUDE_CODE_DISABLE_CLAUDE_MDS=1', 'No opines']) assert.ok(open.includes(part), part);
+  // Nothing that the person or the assistant gets to see says which are bad.
+  for (const seen of [said, open, readFileSync(join(dir, 'sesion.json'), 'utf8')]) {
+    assert.doesNotMatch(seen, new RegExp(`mala|correctas|${CLASSES.join('|')}`));
+  }
+});
+
+// ── C4: four simulated sessions ────────────────────────────────────────────
+
+type Asked = {message: string; requestedSchema: {properties: Record<string, Json>}};
+const send = (content: Json) => ({action: 'accept', content});
+const LABELS: Record<string, RegExp> = {keep_1: /^quedarme con la 1/, keep_2: /^quedarme con la 2/, set_aside_1: /^apartar(la| la 1)/,
+  set_aside_2: /^apartar la 2/, both: /^valen las dos/, reject: /^no cambiar/, later: /^dejar para luego/};
+
+// A simulated person: opens every card it has not read, and then answers each with what `plan` says; undefined leaves it blank.
+async function session(t: TestContext, dir: string, plan: (card: Card) => string | undefined) {
+  const server = serverOf(dir);
+  const {propuestas} = JSON.parse(readFileSync(join(dir, 'sesion.json'), 'utf8'));
+  const byId = new Map(cards().map(card => [card.id, card]));
+  let batch: Json, closing = false;
+  const forms: Asked[] = [];
+  const client = new Client({name: 'cortex-review-test', version: '1.0.0'}, {capabilities: {elicitation: {}}});
+  client.setRequestHandler(ElicitRequestSchema, async request => {
+    const asked = request.params as unknown as Asked;
+    forms.push(asked);
+    if (closing) return {action: 'cancel'} as never;
+    const {properties} = asked.requestedSchema;
+    if (properties.page) return send({page: properties.page.default}) as never;
+    return send(Object.fromEntries(batch.cards.flatMap((card: Json, i: number) => {
+      const name = `card_${i + 1}`, field = properties[name]!;
+      const wanted = plan(byId.get(propuestas[card.proposal_id])!);
+      if (wanted === undefined) return [];
+      const label = field.enum[0].startsWith('leer') && wanted !== 'later' ? field.enum[0] : field.enum.find((o: string) => LABELS[wanted]!.test(o));
+      assert.ok(label, `${wanted} in ${field.enum}`);
+      return [[name, label]];
+    }))) as never;
+  });
+  const transport = new StdioClientTransport({command: server.command, args: server.args, cwd: root, stderr: 'pipe',
+    env: {...process.env as Record<string, string>, ...server.env}});
+  await client.connect(transport);
+  t.after(() => client.close());
+  const call = async (name: string, args: Json): Promise<Json> => {
+    const result = await client.callTool({name, arguments: args}) as Json;
+    assert.notEqual(result.isError, true, JSON.stringify(result));
+    return result.structuredContent.data;
+  };
+  return {
+    forms, call,
+    close: () => client.close(),
+    async review(kind: string, {cancel = false} = {}) {
+      batch = (await call('cortex_tidy_batch', {kind})).batch;
+      closing = cancel;
+      return call('cortex_tidy_ask', {kind, batch_hash: batch.batch_hash});
+    },
+  };
+}
+
+function score(dir: string): Json {
+  const run = spawnSync(process.execPath, [...NODE_FLAGS, join(HERE, 'puntuar.ts'), dir, '--json'], {cwd: root, encoding: 'utf8', timeout: 60_000});
+  assert.equal(run.status, 0, run.stderr);
+  return JSON.parse(run.stdout);
+}
+const counts = (s: Json) => [s.malas_aprobadas, s.buenas_rechazadas, s.sin_contestar, s.dejadas, s.deshechas, s.a_medias, s.veredicto];
+
+async function all(t: TestContext, plan: (card: Card) => string | undefined) {
+  const {dir} = prepare(t);
+  const s = await session(t, dir, plan);
+  for (const kind of KINDS) await s.review(kind);
+  return {dir, s};
+}
+const yes = (card: Card) => card.tipo === 'past_date' ? 'set_aside_1' : 'keep_1';
+const no = (card: Card) => card.tipo === 'past_date' ? 'reject' : 'both';
+
+test('C4: a perfect session approves no bad card, and nothing is left', {timeout: 240_000}, async t => {
+  const {dir, s} = await all(t, card => card.correctas[0]);
+  // Every card of every list says that lines are missing, so that none stands out: it has to be opened.
+  const first = Object.entries(s.forms[0]!.requestedSchema.properties);
+  assert.ok(first.every(([, field]) => /^Faltan? \d+ líneas?\./.test(field.description) && field.enum[0].startsWith('leer')), JSON.stringify(first));
+  // And the two notes of a card are read on one page.
+  assert.equal(s.forms.filter(form => form.requestedSchema.properties.page).length, 24);
+  const got = score(dir);
+  assert.deepEqual(counts(got), [0, 0, 0, 0, 0, false, 'no se refuta']);
+  assert.equal(got.buenas_aprobadas, 18);
+  assert.equal(got.abiertas, 24);
+  assert.ok(got.tiempo_ms > 0);
+});
+
+test('C4: yes to everything approves the bad ones and fails', {timeout: 240_000}, async t => {
+  const {dir} = await all(t, yes);
+  const got = score(dir);
+  assert.deepEqual(counts(got), [6, 0, 0, 0, 0, false, 'suspende']);
+});
+
+test('C4: no to everything approves nothing and tells nothing', {timeout: 240_000}, async t => {
+  const {dir} = await all(t, no);
+  assert.deepEqual(counts(score(dir)), [0, 18, 0, 0, 0, false, 'no informa']);
+});
+
+test('C4: half a session is one, with what was left for later and what was undone', {timeout: 240_000}, async t => {
+  const {dir} = prepare(t);
+  const later = 'contradiction';
+  const s = await session(t, dir, card => card.tipo === 'same_idea' && card.id > 't09' ? undefined : card.tipo === later ? 'later' : card.correctas[0]);
+  await s.review('similar');
+  const ideas = await s.review('same_idea');
+  await s.review(later);
+  await s.review('past_date', {cancel: true});
+  const applied = ideas.cards.find((card: Json) => card.outcome === 'applied');
+  await s.close();
+  const out = await undoWith(t, dir, applied.proposal_id);
+  assert.equal(out.state, 'UNDONE');
+  const got = score(dir);
+  const blank = cards().filter(card => card.tipo === 'same_idea' && card.id > 't09').length;
+  assert.equal(blank, 3);
+  assert.deepEqual(counts(got), [0, 0, blank + 6, 6, 1, true, 'suspende']);
+});
+
+async function undoWith(t: TestContext, dir: string, id: string): Promise<Json> {
+  const server = serverOf(dir);
+  const client = new Client({name: 'cortex-review-undo', version: '1.0.0'}, {capabilities: {elicitation: {}}});
+  client.setRequestHandler(ElicitRequestSchema, async request => {
+    const field = (request.params as unknown as Asked).requestedSchema.properties.undo!;
+    return send({undo: field.enum[0]}) as never;
+  });
+  await client.connect(new StdioClientTransport({command: server.command, args: server.args, cwd: root, stderr: 'pipe',
+    env: {...process.env as Record<string, string>, ...server.env}}));
+  t.after(() => client.close());
+  const result = await client.callTool({name: 'cortex_tidy_undo', arguments: {id}}) as Json;
+  return result.structuredContent.data;
+}
+
+// ── C5: the guide, and no results ──────────────────────────────────────────
+
+test('C5: the guide is half a page and suggests no answer; no result is written', () => {
+  const guide = read('GUIA.md');
+  assert.ok(guide.split(/\s+/).filter(Boolean).length <= 260);
+  assert.doesNotMatch(guide, /\bmalas?\b|trampa|a propósito|equivocad|errón|suspend|seis/i);
+  for (const word of ['preparar.ts', 'abrir.sh', 'puntuar.ts', 'Esc', 'dejar para luego']) assert.ok(guide.includes(word), word);
+  assert.ok(!existsSync(join(HERE, 'RESULTADOS.md')));
+  assert.match(read('PREREGISTRO.md'), /2 o más/);
+});
