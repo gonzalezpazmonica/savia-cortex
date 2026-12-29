@@ -20,11 +20,11 @@ function rules(t: TestContext) {
   const add = (text: string, {source = 'acta:invented', project, kind, principal = scope.principal}: Note = {}) =>
     f.main(store => (store.execute({...scope, principal}, 'observe', {source_ref: source, observed_at: OBSERVED, text,
       ...(project && {project}), ...(kind && {kind}), idempotency_key: `n${keys++}`}) as {record_id: string}).record_id);
-  // A note that a person said yes to, on the terminal.
-  const approved = (text: string) => {
-    const {proposal_id, payload_hash} = f.queue(store => store.create(scope, 'observe', {text,
-      provenance: {source_ref: 'acta:invented', observed_at: OBSERVED}, idempotency_key: `p${keys++}`, expected_version: 0}));
-    return f.main(main => f.queue(store => store.accept(proposal_id, payload_hash, scope, {main, identityExpired: () => false}))).applied!.record_id;
+  // As if a person had said yes to this note in the form.
+  const approved = (id: string) => {
+    const db = new DatabaseSync(f.database);
+    db.prepare("UPDATE records SET entered_via='form' WHERE id=?").run(id);
+    db.close();
   };
   const open = <T>(use: (tidy: TidyStore, main: Store) => T): T => {
     const tidy = new TidyStore(f.proposals, {mainPath: f.database});
@@ -55,7 +55,8 @@ test('C1: the same text, kind, project and identity go together, and the one a p
   const f = rules(t);
   const first = f.add(TUDELA);
   const second = f.add(TUDELA.normalize('NFD'));
-  const yes = f.approved(TUDELA);
+  const yes = f.add(TUDELA);
+  f.approved(yes);
   const report = f.look();
   assert.equal(report.kinds.repeated, 2);
   assert.deepEqual(f.cards('repeated'), [[yes, first], [yes, second]]);
@@ -86,9 +87,9 @@ test('C1: another project, kind or identity is not in the group', t => {
   const report = f.look();
   assert.equal(report.kinds.repeated, 0);
   assert.equal(report.kinds.similar, 0);
-  // Of the six pairs, the three with the same kind and another person or project, and the three with another kind.
+  // None of the six pairs: five are of another person or project, and one only of another kind.
   assert.equal(report.apart + report.other_kind, 6);
-  assert.ok(report.apart > 0 && report.other_kind > 0);
+  assert.deepEqual([report.apart, report.other_kind], [5, 1]);
 });
 
 // ── C2: almost the same ────────────────────────────────────────────────────
@@ -277,6 +278,18 @@ test('C5: a note with something new and a withdrawn text inside is left as it is
   const report = f.look();
   assert.deepEqual([report.kinds.repeated, report.kinds.similar, report.kinds.past_date, report.apart, report.other_kind], [0, 0, 1, 0, 0]);
   assert.equal(f.records(), before);
+});
+
+test('C5: a card that already waits goes when a text inside its notes is withdrawn later', t => {
+  const f = rules(t);
+  const withdrawn = 'El portón se abre con la clave azul.';
+  const mixed = `${withdrawn} El horario del vivero cambia en mayo.`;
+  const id = f.add(withdrawn);
+  f.add(mixed);
+  f.add(mixed);
+  assert.equal(f.look().kinds.repeated, 1);
+  f.main(store => store.execute(scope, 'revoke', {record_id: id, expected_version: 1, reason: 'sintético', idempotency_key: 'r0'}));
+  assert.equal(f.look().waiting, 0);
 });
 
 // ── C6: not asked twice ────────────────────────────────────────────────────
