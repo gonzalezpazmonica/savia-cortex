@@ -1046,13 +1046,14 @@ test('C3: a result of the test declared after the reopening does not make its no
 // nothing weighed before; an accepted `link` adds nothing weighed to any reopening there already is. And the other way
 // round, as the control: what is refused is what the model would not accept, so that refusing more does not pass.
 const FACTS = ['save', 'twin', 'copy', 'like support', 'like earlier', 'like refutation', 'like old result', 'stale',
-  'correct stale', 'correct', 'for', 'against', 'unclear', 'earlier', 'later', 'refute', 'refute with it', 'reopen', 'withdraw',
+  'correct stale', 'words of the stale one', 'correct', 'for', 'against', 'unclear', 'earlier', 'later', 'refute', 'refute with it', 'reopen', 'withdraw',
   'retest'] as const;
 type Fact = typeof FACTS[number];
 const PREFIXES = ['test never run', 'reopened and refuted again', 'test run before the refutation'] as const;
 
 type Held = {id: string; words: Set<string>; sources: Set<string>; saved: number; gone: boolean};
-type Weight = {kind: 'support' | 'result' | 'refutation' | 'reopening'; note: Held; at: number; says?: string; test?: true};
+type Weight = {kind: 'support' | 'result' | 'refutation' | 'reopening'; note: Held; at: number; says?: string; test?: true;
+  elsewhere?: true};
 
 const shares = (a: Set<string>, b: Set<string>) => [...a].some(item => b.has(item));
 
@@ -1065,9 +1066,9 @@ function weighedIn(links: Weight[], index: number): string[] {
   const copy = (note: Held) => !note.gone && shares(note.words, proof.words);
   for (const link of links) {
     const before = link.note.saved < mark || ((link.kind === 'refutation' || link.kind === 'reopening') && link.at < at);
-    if (link.note !== proof && !link.note.gone && before &&
+    if (link.note !== proof && !link.note.gone && !link.elsewhere && before &&
       (shares(link.note.words, proof.words) || shares(link.note.sources, proof.sources))) found.push(`origin ${link.note.id}`);
-    if (link.says === 'unclear' && copy(link.note)) found.push(`unclear ${link.note.id}`);
+    if (link.says === 'unclear' && !link.elsewhere && copy(link.note)) found.push(`unclear ${link.note.id}`);
   }
   if (!links.some(link => link.test && copy(link.note))) return found;
   for (const link of links) {
@@ -1119,7 +1120,7 @@ async function sequence(store: Store, namespace: string, prefix: typeof PREFIXES
       const reopened = Math.max(0, ...links.filter(link => link.kind === 'reopening' && !link.note.gone).map(link => link.at));
       const why = weight.note.gone || added.length > 0 || (operation === 'reopen' ?
         !links.some(link => link.kind === 'refutation' && link.at > reopened) :
-        links.some(link => link.kind === weight.kind && link.note === weight.note));
+        links.some(link => link.kind === weight.kind && link.note === weight.note && !link.elsewhere));
       if (!why) broke(`refused ${name}: nothing was weighed before`);
       return;
     }
@@ -1149,6 +1150,10 @@ async function sequence(store: Store, namespace: string, prefix: typeof PREFIXES
   if (prefix === 'reopened and refuted again') {
     await reopening(first);
     await refute();
+    // The test had also run for another hypothesis: its note weighs nothing about this one, but it is a run.
+    const other = (await write('link', {role: 'hypothesis', statement: 'otra hipótesis'})).claim_id;
+    await write('link', {role: 'result', record_id: stale.id, about: other, says: 'for', test: test.id});
+    links.push({kind: 'result', note: stale, at: ++clock, says: 'for', test: true, elsewhere: true});
   }
 
   const correct = async (note: Held) => {
@@ -1173,6 +1178,7 @@ async function sequence(store: Store, namespace: string, prefix: typeof PREFIXES
     else if (fact === 'like old result') latest = fresh(undefined, 'fixture:lab');
     else if (fact === 'stale') latest = stale;
     else if (fact === 'correct stale') { await correct(stale); latest = stale; }
+    else if (fact === 'words of the stale one') latest = fresh([...stale.words][0]);
     else if (fact === 'correct') await correct(first);
     else if (fact === 'for' || fact === 'against' || fact === 'unclear') await result(latest, fact, fact);
     else if (fact === 'earlier') await result(earlier, 'against', fact);
@@ -1192,9 +1198,9 @@ async function sequence(store: Store, namespace: string, prefix: typeof PREFIXES
 }
 
 // Only a `reopen` or a note linked can break it, so a sequence is run when it has a `reopen` and ends in one of those:
-// any other says nothing that a shorter one does not. All of those of three facts after each prefix are run (673), and
+// any other says nothing that a shorter one does not. All of those of three facts after each prefix are run (728), and
 // with them all the shorter ones, which are their beginnings. Of the longer ones a sample with a fixed seed: 100 of the
-// 15 987 of four facts and 100 of the 367 753 of five, so 383 640 are left out after each prefix.
+// 18 088 of four facts and 100 of the 435 848 of five, so 453 736 are left out after each prefix.
 const CHECKED: Fact[] = ['for', 'against', 'unclear', 'earlier', 'later', 'refute', 'refute with it', 'reopen'];
 const SAMPLE: Record<number, number> = {4: 100, 5: 100};
 function* sequences(length: number): Generator<Fact[]> {
