@@ -383,7 +383,7 @@ test('C6: withdrawing a note takes the episodes that name it and the candidates 
   assert.deepEqual(outcomes(reply), ['CHANGED', 'CHANGED', 'HASH_MISMATCH']);
   assert.ok(!JSON.stringify(reply).includes('armario'));
   assert.deepEqual(f.show().cards.map((card: Json) => [card.lesson.statement, card.lesson.episodes.length]), [['Publicar de noche', 1]]);
-  assert.equal(f.records().length, 0);
+  assert.ok(f.records().every(item => item.text === null || item.text === undefined));
   // The next write takes the bytes out.
   f.episode();
   assert.ok(!holds(f.file, MARKER));
@@ -475,7 +475,14 @@ test('C8: propose, list, see, apply and undo from the terminal', async t => {
   assert.equal(f.records()[0].entered_via, 'terminal');
   assert.match(ok(f.command('ordenar', 'deshacer', [reply.batch_id])), /dejaría de usarse/);
   assert.match(ok(f.command('ordenar', 'deshacer', [reply.batch_id, '--yes'])), /ya no se usa/);
-  assert.equal(f.records().length, 0);
+  assert.equal(f.status(f.summary().batches[0].cards[0].record_ids[0]), 'set_aside');
+});
+
+test('C8: the example of the contract is what the program takes', async t => {
+  const f = await space(t);
+  const contract = readFileSync(join(root, 'docs/contracts/episodes-v0.md'), 'utf8');
+  const example = JSON.parse(/```json\n([\s\S]*?)```/.exec(contract)![1]) as Json;
+  assert.deepEqual(said(f.suggest(example.lessons.map((item: Json) => ({...item, episodes: [f.episode()]})), example.proposed_by)), ['added']);
 });
 
 test('C8: wrong arguments print the usage, and an error never has a text', async t => {
@@ -483,7 +490,7 @@ test('C8: wrong arguments print the usage, and an error never has a text', async
   const id = f.episode();
   for (const args of [[], [f.file, '--min'], [f.file, '--min', 'x'], [f.file, 'more']]) assert.equal(f.command('lessons', 'look', args).status, 2);
   assert.equal(f.command('lessons', 'approve', [f.file]).status, 2);
-  const run = f.command('lessons', 'propose', [f.file], {proposed_by: 'person', lessons: [{...claim([id]), statement: `${MARKER}\n`}]});
+  const run = f.command('lessons', 'propose', [f.file], {proposed_by: 'person', lessons: [{...claim([id]), statement: `${MARKER}\ny otra`}]});
   assert.equal(run.status, 1);
   assert.ok(!run.stderr.includes(MARKER));
   assert.equal(f.command('lessons', 'look', [join(f.dir, 'absent.db')]).status, 1);

@@ -51,6 +51,8 @@ async function main() {
   if (args[0] === 'proposals') return runProposals(args.slice(1));
   // SC-026: episodes have their own file and arguments; nothing else loads them.
   if (args[0] === 'episodes') return (await import('./episodes_cli.ts')).runEpisodes(args.slice(1));
+  // SC-004 A1: candidate lessons, from those episodes to the tidy tray.
+  if (args[0] === 'lessons') return (await import('./lessons_cli.ts')).lessonsCommand(args.slice(1));
   // SC-012: the phone page takes no scope file or database, and only this command loads it.
   if (args[0] === 'phone') return (await import('./phone.ts')).phoneCommand(args.slice(1));
   // SC-017: setting a note aside and recovering it, with arguments of their own and no standard input.

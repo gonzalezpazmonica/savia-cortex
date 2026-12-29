@@ -1,7 +1,7 @@
 // SC-019: the tidy tray. What Cortex proposes about notes that already exist, and what the person answered. It lives in tables
 // of its own inside the proposal store, never in the main database, and holds references only: which notes, at which version,
 // of which kind, for which reason of a closed list and who says so. Never a text nor a hash of one, so the hashes of what a
-// person was shown are not kept either. Nothing here changes a note: that is src/tidy_apply.ts.
+// person was shown are not kept either. Of a candidate lesson it holds the identifier; its text is with the episodes. Nothing here changes a note: that is src/tidy_apply.ts.
 import { createHash, randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { CortexError } from './errors.ts';
@@ -16,6 +16,8 @@ export const KINDS = {
   same_idea: {reasons: ['same_meaning'], notes: 2},
   contradiction: {reasons: ['conflict', 'newer_data'], notes: 2},
   past_date: {reasons: ['date_passed'], notes: 1},
+  // SC-004 A1: a candidate lesson. It is about no note yet, and only src/lessons.ts proposes one (`proposeLesson`).
+  lesson: {reasons: ['from_episodes'], notes: 0},
 } as const;
 export type Kind = keyof typeof KINDS;
 export type Reason = typeof KINDS[Kind]['reasons'][number];
@@ -28,33 +30,58 @@ const MODEL = /^[A-Za-z0-9][\w.:\/@+-]{0,127}$/;
 
 // Who proposes: a rule of Cortex or a model, by its name.
 export type Source = 'rule' | {model: string};
+// What the tray has of a lesson: its identifier, the episode file with its text and, once answered, the episodes of its card.
+export type LessonRef = {lesson_id: string; file: string; seen: string[]};
+// An episode as `cortex episodes` gives it.
+export type LessonEpisode = {episode_id: string; intent: string; reporter: string; observed: string; basis: string; evidence: unknown;
+  verdict: string; uncertainty: string; date: string; project: string; notes: unknown};
+// A lesson as the person is shown it; null is what is not known. `text` and `source_ref` are what a yes saves. `cases` are the
+// episodes that hold it, those with the same proof as one, and `told` the ones without a proof. The rest wanted the same.
+export type LessonShown = {statement: string; applies_when: string | null; not_when: string | null; project: string | null; text: string;
+  source_ref: string; observed_at: string | null; cases: number; told: number; episodes: LessonEpisode[]; ended_otherwise: LessonEpisode[];
+  inconclusive: LessonEpisode[]; ended_alike: LessonEpisode[]};
+// The lessons of one episode file, those that may still be shown.
+export type LessonsHeld = (scope: Scope, ids: string[]) => Map<string, LessonShown>;
+// Opens that file for as long as `use` runs; with `hold`, nobody else changes it meanwhile. The tray does not know how: who opens
+// it says it, so that what never shows a lesson does not load the episodes.
+export type LessonReader = <T>(main: Store, file: string, use: (held: LessonsHeld) => T, hold?: boolean) => T;
+
 // A proposal. Of two notes that say the very same (`repeated`), the first one is the one that would stay.
-export type Candidate = {kind: Kind; reason: Reason; notes: Array<{record_id: string; version: number}>};
+export type Candidate = {kind: Exclude<Kind, 'lesson'>; reason: Exclude<Reason, 'from_episodes'>; notes: Array<{record_id: string; version: number}>};
 export type State = 'waiting' | 'applied' | 'both' | 'rejected' | 'undone';
-export type TidyRow = Candidate & {proposal_id: string; said_by: {source: 'rule' | 'model'; model: string | null}; proposed_at: string;
+export type TidyRow = Pick<Candidate, 'notes'> & {kind: Kind; reason: Reason; lesson: LessonRef | null; proposal_id: string;
+  said_by: {source: 'rule' | 'model' | 'person'; model: string | null}; proposed_at: string;
   state: State; answer: string | null; subject: string | null; batch_id: string | null; position: number | null; answered_at: string | null};
 export type Proposed = {added: string[]; already_waiting: number; answered_before: number; not_in_force: number; not_repeated: number; left_out: number};
 export type Batch = {batch_id: string; kind: Kind; applied_at: string;
   cards: Array<{proposal_id: string; state: 'applied' | 'undone'; answer: string; record_ids: string[]}>};
-export type Summary = {waiting: number; max: number; kinds: Record<Kind, number>; left_out: number; batches: Batch[]};
+export type Summary = {waiting: number; max: number; kinds: Record<Kind, number>; left_out: number;
+  // Lessons that wait and cannot be read now: their episode file is not there, or this program does not read them.
+  out_of_reach: number; batches: Batch[]};
 
 const quoted = (names: string[]) => names.map(name => `'${name}'`).join(',');
 // `notes` in the order they were proposed; `pair`, the same in an order that does not depend on who proposes.
-const SCHEMA = `
+const PROPOSALS = `
   CREATE TABLE IF NOT EXISTS tidy_proposals (
     id TEXT PRIMARY KEY, principal TEXT NOT NULL, namespace TEXT NOT NULL,
     kind TEXT NOT NULL CHECK (kind IN (${quoted(KIND_NAMES)})),
     reason TEXT NOT NULL CHECK (reason IN (${quoted(KIND_NAMES.flatMap(kind => [...KINDS[kind].reasons]))})),
-    source TEXT NOT NULL CHECK (source IN ('rule','model')), model TEXT,
+    source TEXT NOT NULL CHECK (source IN ('rule','model','person')), model TEXT,
     notes TEXT NOT NULL, pair TEXT NOT NULL, proposed_at TEXT NOT NULL,
     state TEXT NOT NULL CHECK (state IN ('waiting','applied','both','rejected','undone')),
     answer TEXT, subject TEXT, batch_id TEXT, position INTEGER, answered_at TEXT
   ) STRICT;
+`;
+const SCHEMA = `
+  ${PROPOSALS}
   CREATE INDEX IF NOT EXISTS tidy_by_pair ON tidy_proposals(principal, namespace, kind, pair);
   CREATE INDEX IF NOT EXISTS tidy_by_state ON tidy_proposals(principal, namespace, state);
   CREATE TABLE IF NOT EXISTS tidy_passes (
     principal TEXT NOT NULL, namespace TEXT NOT NULL, source TEXT NOT NULL, left_out INTEGER NOT NULL, ended_at TEXT NOT NULL,
     PRIMARY KEY(principal, namespace, source)
+  ) STRICT;
+  CREATE TABLE IF NOT EXISTS tidy_lessons (
+    proposal_id TEXT PRIMARY KEY, lesson_id TEXT NOT NULL, file TEXT NOT NULL, seen TEXT NOT NULL
   ) STRICT;
 `;
 
@@ -72,7 +99,8 @@ function candidateFrom(value: unknown): Candidate {
   const data = object(value);
   only(data, ['kind', 'reason', 'notes']);
   const kind = kindFrom(data.kind);
-  const reason = KINDS[kind].reasons.find(name => name === data.reason);
+  if (kind === 'lesson') throw new CortexError('INVALID_INPUT');
+  const reason = (KINDS[kind].reasons as readonly Candidate['reason'][]).find(name => name === data.reason);
   if (reason === undefined || !Array.isArray(data.notes) || data.notes.length !== KINDS[kind].notes) throw new CortexError('INVALID_INPUT');
   const notes = data.notes.map(item => {
     const note = object(item);
@@ -85,6 +113,12 @@ function candidateFrom(value: unknown): Candidate {
 
 const pairOf = (notes: Candidate['notes']) => JSON.stringify(notes.map(note => [note.record_id, note.version]).sort(([a], [b]) => a! < b! ? -1 : 1));
 const idsOf = ({notes}: Pick<Candidate, 'notes'>) => notes.map(note => note.record_id);
+// The notes that an answered card is about: of a lesson, the one it became.
+export const notesOf = (row: TidyRow) => row.kind !== 'lesson' ? idsOf(row) : row.subject === null ? [] : [row.subject];
+const modelFrom = (value: unknown) => {
+  if (typeof value !== 'string' || !MODEL.test(value)) throw new CortexError('INVALID_INPUT');
+  return value;
+};
 const current = (notes: Candidate['notes'], now: Map<string, Standing>) =>
   notes.every(note => note.version === 1 && now.get(note.record_id) === 'current');
 
@@ -93,22 +127,30 @@ export const batchIdOf = (ids: string[]) => createHash('sha256').update(JSON.str
 
 function rowFrom(row: Record<string, unknown>): TidyRow {
   const notes = (JSON.parse(String(row.notes)) as Array<[string, number]>).map(([record_id, version]) => ({record_id, version}));
-  return {proposal_id: String(row.id), kind: row.kind as Kind, reason: row.reason as Reason, notes,
-    said_by: {source: row.source as 'rule' | 'model', model: row.model as string | null}, proposed_at: String(row.proposed_at),
+  const lesson = row.lesson_id === null ? null :
+    {lesson_id: String(row.lesson_id), file: String(row.file), seen: JSON.parse(String(row.seen)) as string[]};
+  return {proposal_id: String(row.id), kind: row.kind as Kind, reason: row.reason as Reason, notes, lesson,
+    said_by: {source: row.source as TidyRow['said_by']['source'], model: row.model as string | null}, proposed_at: String(row.proposed_at),
     state: row.state as State, answer: row.answer as string | null, subject: row.subject as string | null,
     batch_id: row.batch_id as string | null, position: row.position as number | null, answered_at: row.answered_at as string | null};
 }
 
-export type TidyOptions = {mainPath: string; busyMs?: number};
+// Without `lessons` the tray counts the lessons that wait and shows none.
+export type TidyOptions = {mainPath: string; busyMs?: number; lessons?: LessonReader};
+// The lessons that wait and are gone from their file, and those of a file that cannot be read, with why.
+type Fallen = {gone: Set<string>; away: Map<string, unknown>};
 
 // Every method takes the open main database, which it only reads, and the person it answers to: the proposals of another
 // principal or namespace are as if they were not there.
 export class TidyStore {
   private readonly db: DatabaseSync;
+  private readonly reader?: LessonReader;
 
-  constructor(path: string, options: TidyOptions) {
+  constructor(path: string, {lessons, ...options}: TidyOptions) {
+    this.reader = lessons;
     this.db = ProposalStore.open(path, options);
     try {
+      this.widen();
       this.db.exec(SCHEMA);
     } catch (error) {
       this.db.close();
@@ -118,6 +160,24 @@ export class TidyStore {
 
   close() {
     this.db.close();
+  }
+
+  // A tray from before the lessons is built again, with all that it has: SQLite cannot change a CHECK in place.
+  private widen() {
+    const narrow = () => {
+      const sql = this.db.prepare("SELECT sql FROM sqlite_schema WHERE type='table' AND name='tidy_proposals'").get()?.sql;
+      return sql !== undefined && !String(sql).includes("'lesson'");
+    };
+    if (!narrow()) return;
+    this.transaction(() => {
+      if (!narrow()) return;
+      this.db.exec(`
+        ALTER TABLE tidy_proposals RENAME TO tidy_proposals_before;
+        ${PROPOSALS}
+        INSERT INTO tidy_proposals SELECT * FROM tidy_proposals_before ORDER BY rowid;
+        DROP TABLE tidy_proposals_before;
+      `);
+    });
   }
 
   // One write of the tray. What the main database is asked to do inside it stands on its own: a cut in between is put right by
@@ -135,7 +195,8 @@ export class TidyStore {
   }
 
   private rows(scope: Scope, where: string, ...bind: string[]): TidyRow[] {
-    return this.db.prepare(`SELECT * FROM tidy_proposals WHERE principal=? AND namespace=? AND ${where} ORDER BY rowid`)
+    return this.db.prepare(`SELECT p.*, l.lesson_id, l.file, l.seen FROM tidy_proposals AS p LEFT JOIN tidy_lessons AS l ON l.proposal_id=p.id
+      WHERE principal=? AND namespace=? AND ${where} ORDER BY p.rowid`)
       .all(scope.principal, scope.namespace, ...bind).map(rowFrom);
   }
 
@@ -149,17 +210,68 @@ export class TidyStore {
       if (state === 'waiting') this.applied(proposal_id, held.applied);
       if (held.undone) this.undone(proposal_id);
     }
+    // A lesson is accepted as any proposal, and its receipt says only which note it became: the rest was planned before.
+    const lessons = new Map(open.filter(row => row.kind === 'lesson' && row.state === 'waiting').map(row => [row.proposal_id, row]));
+    if (lessons.size === 0) return;
+    for (const [id, receipt] of main.acceptances([...lessons.keys()].map(id => ({...scope, id})))) {
+      const {batch_id, position, answered_at} = lessons.get(id)!;
+      this.answered(id, 'applied', 'approve', receipt.record_id, batch_id ?? batchIdOf([id]), position ?? 0, answered_at ?? undefined);
+    }
+  }
+
+  // Runs `use` with the lessons of a file.
+  withLessons<T>(main: Store, file: string, use: (held: LessonsHeld) => T, hold = false): T {
+    if (!this.reader) throw new CortexError('UNAVAILABLE', 'the lessons of the tray are not shown here. Use: cortex ordenar ver <scope.json> ' +
+      '<database> <proposal-store> lesson');
+    return this.reader(main, file, use, hold);
+  }
+
+  // Those of these lessons that may still be shown, by proposal. `failed` takes the files that cannot be read.
+  shownLessons(main: Store, scope: Scope, rows: TidyRow[], failed: (rows: TidyRow[], error: unknown) => void): Map<string, LessonShown> {
+    const found = new Map<string, LessonShown>();
+    for (const file of new Set(rows.map(row => row.lesson!.file))) {
+      const own = rows.filter(row => row.lesson!.file === file);
+      try {
+        const cards = this.withLessons(main, file, held => held(scope, own.map(row => row.lesson!.lesson_id)));
+        for (const row of own) if (cards.has(row.lesson!.lesson_id)) found.set(row.proposal_id, cards.get(row.lesson!.lesson_id)!);
+      } catch (error) {
+        if (!(error instanceof CortexError)) throw error;
+        failed(own, error);
+      }
+    }
+    return found;
+  }
+
+  // Asked before the tray is locked, since looking for withdrawn texts takes long.
+  private fallen(main: Store, scope: Scope): Fallen {
+    const waiting = this.rows(scope, "state='waiting' AND kind='lesson'");
+    const away = new Map<string, unknown>();
+    const there = this.shownLessons(main, scope, waiting, (rows, error) => { for (const row of rows) away.set(row.proposal_id, error); });
+    return {gone: new Set(waiting.map(row => row.proposal_id).filter(id => !there.has(id) && !away.has(id))), away};
   }
 
   // A proposal goes by itself when any of its notes is no longer the one it was about.
-  private prune(main: Store, scope: Scope) {
+  // Gives those left that can be shown.
+  private prune(main: Store, scope: Scope, {gone, away}: Fallen): TidyRow[] {
     const waiting = this.rows(scope, "state='waiting'");
     const now = main.tidyStandings(scope.namespace, waiting.map(idsOf));
-    waiting.forEach((row, i) => { if (!current(row.notes, now[i])) this.drop(row.proposal_id); });
+    return waiting.filter((row, i) => {
+      if (current(row.notes, now[i]) && !gone.has(row.proposal_id)) return !away.has(row.proposal_id);
+      this.drop(row.proposal_id);
+      return false;
+    });
   }
 
   drop(id: string) {
     this.db.prepare("DELETE FROM tidy_proposals WHERE id=? AND state='waiting'").run(id);
+    this.db.prepare('DELETE FROM tidy_lessons WHERE proposal_id=? AND proposal_id NOT IN (SELECT id FROM tidy_proposals)').run(id);
+  }
+
+  // What the answer to a lesson is going to be, kept before the database is written: after a cut, `settle` has it from here.
+  planned(id: string, batchId: string, position: number, seen: string[]) {
+    this.db.prepare("UPDATE tidy_proposals SET batch_id=?, position=?, answered_at=? WHERE id=? AND state='waiting'")
+      .run(batchId, position, new Date().toISOString(), id);
+    this.db.prepare('UPDATE tidy_lessons SET seen=? WHERE proposal_id=?').run(JSON.stringify(seen), id);
   }
 
   applied(id: string, {answer, kept, left, batch_id, position, at}: TidyReceipt) {
@@ -181,16 +293,16 @@ export class TidyStore {
   // last ones first: `left_out` says how many, and `summary` goes on saying it until this source proposes again.
   propose(main: Store, owner: Scope, source: Source, items: Candidate[]): Proposed {
     const scope = scopeFrom(owner);
-    const model = source === 'rule' ? null : object(source).model;
-    if (model !== null && (typeof model !== 'string' || !MODEL.test(model))) throw new CortexError('INVALID_INPUT');
+    const model = source === 'rule' ? null : modelFrom(object(source).model);
     if (!Array.isArray(items) || items.length > MAX_CANDIDATES) throw new CortexError('INVALID_INPUT');
     const candidates = items.map(candidateFrom);
+    const fallen = this.fallen(main, scope);
     return this.transaction(() => {
       this.settle(main, scope);
-      this.prune(main, scope);
+      const waiting = this.prune(main, scope, fallen);
       const said: Proposed = {added: [], already_waiting: 0, answered_before: 0, not_in_force: 0, not_repeated: 0, left_out: 0};
       const now = main.tidyStandings(scope.namespace, candidates.map(idsOf));
-      let room = MAX_WAITING - this.rows(scope, "state='waiting'").length;
+      let room = Math.max(0, MAX_WAITING - waiting.length);
       const at = new Date().toISOString();
       candidates.forEach((candidate, i) => {
         const {kind, reason, notes} = candidate;
@@ -215,6 +327,25 @@ export class TidyStore {
     });
   }
 
+  // The lessons of this scope, whatever their state, and `use` to add others in the same write, while there is room.
+  lessons<T>(main: Store, owner: Scope, use: (rows: TidyRow[], add: (lessonId: string, file: string, by: 'person' | {model: string}) => string,
+      room: () => number) => T): T {
+    const scope = scopeFrom(owner);
+    const fallen = this.fallen(main, scope);
+    return this.transaction(() => {
+      this.settle(main, scope);
+      let room = MAX_WAITING - this.prune(main, scope, fallen).length;
+      return use(this.rows(scope, "kind='lesson'"), (lessonId, file, by) => {
+        const [id, model] = [randomUUID(), by === 'person' ? null : modelFrom(by.model)];
+        this.db.prepare(`INSERT INTO tidy_proposals VALUES(?,?,?,'lesson','from_episodes',?,?,'[]',?,?,'waiting',NULL,NULL,NULL,NULL,NULL)`)
+          .run(id, scope.principal, scope.namespace, model === null ? 'person' : 'model', model, JSON.stringify([lessonId]), new Date().toISOString());
+        this.db.prepare("INSERT INTO tidy_lessons VALUES(?,?,?,'[]')").run(id, lessonId, file);
+        room--;
+        return id;
+      }, () => room);
+    });
+  }
+
   // Applied, and yet all of its notes are in force: the person has recovered by hand what the card set aside. Without its
   // receipt the database is another copy, where it was not applied.
   private decided(main: Store, scope: Scope, before: TidyRow[]): boolean {
@@ -230,22 +361,23 @@ export class TidyStore {
   // How much waits, by kind, and the batches applied, the last one first. Never a text.
   summary(main: Store, owner: Scope): Summary {
     const scope = scopeFrom(owner);
+    const fallen = this.fallen(main, scope);
     return this.transaction(() => {
       this.settle(main, scope);
-      this.prune(main, scope);
+      const waiting = this.prune(main, scope, fallen);
       const rows = this.rows(scope, "state IN ('waiting','applied','undone')");
-      const waiting = rows.filter(row => row.state === 'waiting');
       const kinds = Object.fromEntries(KIND_NAMES.map(kind => [kind, waiting.filter(row => row.kind === kind).length])) as Record<Kind, number>;
       const batches = new Map<string, Batch>();
       for (const row of rows) {
         if (row.state !== 'applied' && row.state !== 'undone') continue;
         const batch = batches.get(row.batch_id!) ?? {batch_id: row.batch_id!, kind: row.kind, applied_at: row.answered_at!, cards: []};
         if (row.answered_at! < batch.applied_at) batch.applied_at = row.answered_at!;
-        batch.cards.push({proposal_id: row.proposal_id, state: row.state, answer: row.answer!, record_ids: idsOf(row)});
+        batch.cards.push({proposal_id: row.proposal_id, state: row.state, answer: row.answer!, record_ids: notesOf(row)});
         batches.set(batch.batch_id, batch);
       }
       const left = this.db.prepare('SELECT sum(left_out) AS n FROM tidy_passes WHERE principal=? AND namespace=?').get(scope.principal, scope.namespace);
       return {waiting: waiting.length, max: MAX_WAITING, kinds, left_out: Number(left?.n ?? 0),
+        out_of_reach: rows.filter(row => row.state === 'waiting').length - waiting.length,
         batches: [...batches.values()].sort((a, b) => a.applied_at < b.applied_at ? 1 : a.applied_at > b.applied_at ? -1 : 0)};
     });
   }
@@ -253,11 +385,19 @@ export class TidyStore {
   // The proposals of one kind that wait, in the order they came.
   waiting(main: Store, owner: Scope, kind: Kind): TidyRow[] {
     const scope = scopeFrom(owner);
-    return this.transaction(() => {
+    const fallen = this.fallen(main, scope);
+    const rows = this.transaction(() => {
       this.settle(main, scope);
-      this.prune(main, scope);
-      return this.rows(scope, "state='waiting' AND kind=?", kind);
+      return this.prune(main, scope, fallen).filter(row => row.kind === kind);
     });
+    // None can be shown and there are some: why is said, and not that there are none.
+    if (kind === 'lesson' && rows.length === 0 && fallen.away.size > 0) throw [...fallen.away.values()][0];
+    return rows;
+  }
+
+  // The notes that the lessons of this scope became.
+  lessonNotes(scope: Scope): string[] {
+    return [...new Set(this.rows(scope, "kind='lesson'").flatMap(notesOf))];
   }
 
   // These proposals, whatever their state, up to date with the main database. Inside `transaction` too: it writes only what is

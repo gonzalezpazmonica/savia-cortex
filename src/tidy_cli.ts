@@ -6,7 +6,7 @@ import { isExpired, loadIdentity } from './identity.ts';
 import { visible } from './proposal_view.ts';
 import { Store } from './store.ts';
 import { type Applied, type AnswerName, applyBatch, type ApplyReply, type BatchView, type Before, showBatch, undo, type UndoneCard, type UndoReply } from './tidy_apply.ts';
-import { type Kind, KIND_NAMES, type Reason, type Summary, TidyStore } from './tidy_store.ts';
+import { type Kind, KIND_NAMES, type LessonEpisode, type LessonReader, type LessonShown, type Reason, type Summary, TidyStore } from './tidy_store.ts';
 
 export const TIDY_USAGE = `Usage: cortex ordenar lista <scope.json> <database> <proposal-store> [--json]
        cortex ordenar ver <scope.json> <database> <proposal-store> <${KIND_NAMES.join('|')}> [--skip <n>] [--limit <n>] [--json]
@@ -42,7 +42,7 @@ function parse([first, ...argv]: string[]): Args | undefined {
   return {verb, scopePath, database, proposals, id, json, yes, page};
 }
 
-async function readOrder(): Promise<unknown> {
+export async function readOrder(): Promise<unknown> {
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of process.stdin) {
@@ -55,13 +55,13 @@ async function readOrder(): Promise<unknown> {
 }
 
 // Characters that could reorder or hide what a terminal shows are escaped; the value parses the same.
-const safeJson = (value: unknown) => JSON.stringify(value).replace(/[\u007f-\u009f\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/gu,
+export const safeJson = (value: unknown) => JSON.stringify(value).replace(/[\u007f-\u009f\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/gu,
   found => [...Array(found.length).keys()].map(i => '\\u' + found.charCodeAt(i).toString(16).padStart(4, '0')).join(''));
 
 // Everything that comes from a note goes behind a margin on every line of the screen, so that it cannot pass for one of ours.
 // From U+0300 on a character counts double and a tab as eight, so none takes more room than counted.
 const MARGIN = '  | ';
-function quote(text: string): string {
+export function quote(text: string): string {
   const room = Math.max(20, Math.min(72, process.stdout.columns || 72)) - MARGIN.length;
   return visible(text).shown.split('\n').flatMap(line => {
     const rows = [''];
@@ -78,13 +78,13 @@ function quote(text: string): string {
 const one = (value: string) => visible(value, true).shown;
 
 const TITLES: Record<Kind, string> = {repeated: 'repetidas palabra por palabra', similar: 'casi iguales', same_idea: 'la misma idea con otras palabras',
-  contradiction: 'se contradicen', past_date: 'hablan de una fecha que ya pasó'};
+  contradiction: 'se contradicen', past_date: 'hablan de una fecha que ya pasó', lesson: 'lecciones que salen de lo que pasó'};
 const REASONS: Record<Reason, string> = {same_text: 'el texto es el mismo', spacing_or_accents: 'solo cambian espacios, mayúsculas o acentos',
   few_words: 'cambian una o pocas palabras', same_meaning: 'dicen lo mismo de dos maneras', conflict: 'no pueden valer las dos',
-  newer_data: 'una da un dato más nuevo que la otra', date_passed: 'la fecha que dice ya pasó'};
+  newer_data: 'una da un dato más nuevo que la otra', date_passed: 'la fecha que dice ya pasó', from_episodes: 'sale de estos episodios'};
 const ANSWERS: Record<AnswerName, string> = {keep: 'quedarse con una (record_id): la otra pasa a su historia',
   set_aside: 'apartar una (record_id): deja de usarse y se puede recuperar', both: 'las dos valen', neither: 'ninguna vale: se apartan las dos',
-  join: 'unirlas: todavía no se puede', reject: 'no: dejarlo como está y no volver a proponerlo', later: 'decidirlo en otro momento'};
+  join: 'unirlas: todavía no se puede', approve: 'sí: guardarla como una nota más, que se usa para responder', reject: 'no: dejarlo como está y no volver a proponerlo', later: 'decidirlo en otro momento'};
 const DOORS: Record<string, string> = {form: 'con tu sí en el formulario', terminal: 'con tu sí en el terminal', direct: 'escrita directamente, sin preguntar',
   unknown: 'no consta cómo'};
 const STATES: Record<string, string> = {current: 'vigente', replaced: 'sustituida', set_aside: 'apartada', withdrawn: 'retirada', not_found: 'no está'};
@@ -94,14 +94,17 @@ const CODES: Record<NonNullable<Applied['code']>, string> = {
   HAS_DEPENDENTS: 'otra nota deriva de la que se iría y se borraría con ella. Puedes quedarte con esa, o apartarla',
   JOIN_NOT_AVAILABLE: 'unir notas todavía no se puede. Sigue en la bandeja',
   ANSWERED_BEFORE: 'ya se había respondido otra cosa',
-  NOT_FOUND: 'ya no está en la bandeja: sus notas cambiaron, o no es de este permiso'};
+  NOT_FOUND: 'ya no está en la bandeja: sus notas cambiaron, o no es de este permiso',
+  ALREADY_SAVED: 'ya hay una nota que dice lo mismo. Sigue en la bandeja',
+  SIMILAR_NOTE: 'ya hay una nota casi igual. Sigue en la bandeja',
+  NOTE_SET_ASIDE: 'ese texto es el de una nota apartada. Para volver a usarla, recupérala con «cortex recover». Sigue en la bandeja'};
 const UNDONE: Record<NonNullable<UndoneCard['code']>, string> = {
   NOT_IN_DATABASE: 'ya no se puede deshacer: la base se restauró desde una copia y no sabe qué hizo esta limpieza',
   WITHDRAWN: 'no se puede deshacer: una nota de esta tarjeta fue retirada, y lo retirado no vuelve',
   TEXT_WITHDRAWN: 'no se puede deshacer: el texto que volvería se retiró en otra nota, y lo retirado no vuelve',
   CHANGED_SINCE: 'no se ha tocado: lo que quedó cambió después. Abajo están las dos cosas; decide tú cuál vale'};
 
-const count = (n: number, single: string, many: string) => `${n} ${n === 1 ? single : many}`;
+export const count = (n: number, single: string, many: string) => `${n} ${n === 1 ? single : many}`;
 const day = (iso: string) => iso.slice(0, 10);
 
 function noteText(note: Omit<Before, 'state'>, title: string, more: string[] = []): string {
@@ -109,12 +112,34 @@ function noteText(note: Omit<Before, 'state'>, title: string, more: string[] = [
     quote(note.source_ref), quote(note.project ?? '(sin proyecto)'), MARGIN, quote(note.text ?? '(su texto no está)'), ...more].join('\n');
 }
 
-function listText({waiting, max, kinds, left_out, batches}: Summary): string {
+const VERDICTS: Record<string, string> = {good: 'acabó bien', bad: 'acabó mal', partial: 'a medias, no concluyente', unknown: 'no se sabe cómo acabó, no concluyente'};
+
+// Some episodes, each with how it ended and whether it came with a proof.
+export function episodesText(title: string, episodes: LessonEpisode[]): string[] {
+  return episodes.length === 0 ? [] : [`  ${title}`, ...episodes.flatMap(({episode_id, verdict, basis, date, observed, uncertainty}) => [
+    `  - ${one(episode_id)}: ${VERDICTS[verdict]}; ${date === 'unknown' ? 'sin fecha' : `del ${day(date)}`}; ${basis === 'observed' ? 'nombra una prueba' : 'relato sin prueba'}.`,
+    ...(observed === 'unknown' ? [] : [quote(observed)]), ...(uncertainty === 'unknown' ? [] : ['    Lo que no se sabe:', quote(uncertainty)])])];
+}
+export const casesText = (cases: number, told: number) => `${count(cases, 'caso', 'casos')} con prueba y ${count(told, 'relato', 'relatos')} sin prueba`;
+
+function lessonLines(lesson: LessonShown): string[] {
+  const unknown = [...(lesson.applies_when === null ? ['cuándo se aplica'] : []), ...(lesson.not_when === null ? ['cuándo no se aplica'] : [])];
+  return ['  Texto que se guardaría, proyecto y origen:', quote(lesson.text), MARGIN, quote(lesson.project ?? '(sin proyecto)'), quote(lesson.source_ref),
+    ...(unknown.length === 0 ? [] : [`  ATENCIÓN: no se conoce ${unknown.join(' ni ')}.`]),
+    ...episodesText(`La respaldan ${casesText(lesson.cases, lesson.told)} (los que tienen la misma prueba cuentan como uno):`, lesson.episodes),
+    ...episodesText('Con la misma intención, acabaron al revés:', lesson.ended_otherwise),
+    ...episodesText('Con la misma intención, no concluyentes:', lesson.inconclusive),
+    ...episodesText('Con la misma intención, acabaron igual y no se citan:', lesson.ended_alike),
+    '  Es una propuesta: que haya pasado así no quiere decir que vuelva a pasar.'];
+}
+
+function listText({waiting, max, kinds, left_out, out_of_reach, batches}: Summary): string {
   const lines = [waiting === 0 ? 'No hay ninguna propuesta de limpieza.' : waiting === 1 ? '1 propuesta de limpieza espera tu respuesta.' :
     `${waiting} propuestas de limpieza esperan tu respuesta.`];
   for (const kind of KIND_NAMES) if (kinds[kind] > 0) lines.push(`  ${kind}: ${kinds[kind]} (${TITLES[kind]})`);
   if (waiting > 0) lines.push('Nada cambia ni se usa para responder hasta que lo apruebes. Para verlas: «cortex ordenar ver» con uno de esos nombres.');
   if (left_out > 0) lines.push(`${count(left_out, 'propuesta quedó', 'propuestas quedaron')} fuera por no haber sitio (caben ${max}). Vuelve a buscarlas cuando respondas a estas.`);
+  if (out_of_reach > 0) lines.push(`${count(out_of_reach, 'lección espera', 'lecciones esperan')} y ahora no se puede leer su fichero de episodios. No se ha perdido nada: vuelve a ponerlo en su sitio.`);
   if (batches.length > 0) lines.push('', 'Limpiezas hechas, la última primero:');
   for (const {batch_id, applied_at, kind, cards} of batches) {
     const undone = cards.filter(card => card.state === 'undone').length;
@@ -125,10 +150,11 @@ function listText({waiting, max, kinds, left_out, batches}: Summary): string {
 
 function batchText({kind, total, next, cards, batch_hash}: BatchView): string {
   if (cards.length === 0) return `No hay propuestas de este tipo (${TITLES[kind]}).\n`;
-  const lines = [`Notas que ${kind === 'repeated' || kind === 'similar' || kind === 'same_idea' ? 'se repiten: ' : ''}${TITLES[kind]}. Se enseñan ${cards.length} de ${total}.`];
+  const lines = [kind === 'lesson' ? `Lecciones propuestas. Se enseñan ${cards.length} de ${total}.` : `Notas que ${kind === 'repeated' || kind === 'similar' || kind === 'same_idea' ? 'se repiten: ' : ''}${TITLES[kind]}. Se enseñan ${cards.length} de ${total}.`];
   cards.forEach((card, i) => {
     const [who, model] = [card.said_by.source, card.said_by.model];
-    lines.push('', `Tarjeta ${i + 1} de ${cards.length}: ${card.proposal_id}`, `  Motivo: ${REASONS[card.reason]}. Lo dice ${who === 'rule' ? 'una regla' : `el modelo ${one(model!)}`}.`);
+    lines.push('', `Tarjeta ${i + 1} de ${cards.length}: ${card.proposal_id}`, `  Motivo: ${REASONS[card.reason]}. Lo dice ${who === 'rule' ? 'una regla' : who === 'person' ? 'la persona' : `el modelo ${one(model!)}`}.`);
+    if (card.lesson) lines.push(...lessonLines(card.lesson));
     for (const note of card.notes) {
       const {depend_on_it: below, conclusions} = note;
       lines.push(noteText(note, 'Nota', [...(below.length === 0 ? [] : [`  De ella derivan ${count(below.length, 'nota', 'notas')}.`]),
@@ -143,10 +169,10 @@ function batchText({kind, total, next, cards, batch_hash}: BatchView): string {
   return lines.join('\n') + '\n';
 }
 
-function appliedText({batch_id, cards}: ApplyReply): string {
+function appliedText({kind, batch_id, cards}: ApplyReply): string {
   const says: Record<Applied['outcome'], string> = {applied: 'aplicada', recorded: 'respuesta guardada; no cambia ninguna nota', waiting: 'sigue en la bandeja',
     already: 'ya estaba hecha', not_applied: 'no se ha aplicado'};
-  const lines = cards.map(({proposal_id, outcome, code, changed}) => `${one(proposal_id)}: ${says[outcome]}${code ? `: ${CODES[code]}` : ''}.` +
+  const lines = cards.map(({proposal_id, outcome, code, changed}) => `${one(proposal_id)}: ${says[outcome]}${code ? `: ${kind === 'lesson' && code === 'CHANGED' ? 'lo que la respaldaba ya no está. La propuesta se ha quitado' : CODES[code]}` : ''}.` +
     (changed ?? []).map(({record_id, now}) => `\n  ${one(record_id)}: ${STATES[now]}`).join(''));
   if (cards.some(card => card.outcome === 'applied' || card.outcome === 'already')) lines.push(`Para deshacerla: «cortex ordenar deshacer» con ${batch_id}, o con el número de una tarjeta.`);
   return lines.join('\n') + '\n';
@@ -155,7 +181,8 @@ function appliedText({batch_id, cards}: ApplyReply): string {
 function undoneText({applied, cards}: UndoReply): string {
   const says: Record<UndoneCard['outcome'], string> = {undone: 'deshecha: sus notas vuelven a estar como estaban', would_undo: 'se puede deshacer: sus notas volverían a estar como estaban',
     already_undone: 'ya estaba deshecha', not_undone: ''};
-  const lines = cards.flatMap(card => [`Tarjeta ${card.proposal_id} (${TITLES[card.kind]}): ${card.code ? UNDONE[card.code] : says[card.outcome]}.`,
+  const lesson = {...says, undone: 'deshecha: la lección ya no se usa. Se recupera con «cortex recover»', would_undo: 'se puede deshacer: la lección dejaría de usarse'};
+  const lines = cards.flatMap(card => [`Tarjeta ${card.proposal_id} (${TITLES[card.kind]}): ${card.code ? UNDONE[card.code] : (card.kind === 'lesson' ? lesson : says)[card.outcome]}.`,
     ...card.notes.map(note => noteText(note, `Nota ${STATES[note.state]}`)),
     ...(card.now ? [noteText(card.now, `Lo que hay ahora, nota ${STATES[card.now.state]}`)] : []),
     ...(card.not_in_use.length === 0 ? [] : ['  Alguna sigue sin usarse: deriva de una nota apartada. Recupera aquella.'])]);
@@ -163,12 +190,12 @@ function undoneText({applied, cards}: UndoReply): string {
   return lines.join('\n') + '\n';
 }
 
-function open(args: Args): TidyStore {
-  const store = () => new TidyStore(args.proposals, {mainPath: args.database});
+export function openTray(proposals: string, database: string, lessons: LessonReader): TidyStore {
+  const store = () => new TidyStore(proposals, {mainPath: database, lessons});
   try { return store(); } catch (error) {
     // A database from before the restore mark: a local command creates it (SC-008 A1, G6).
     if (!(error instanceof CortexError && error.detail?.startsWith('NO_RESTORE_MARK'))) throw error;
-    new Store(args.database).close();
+    new Store(database).close();
     return store();
   }
 }
@@ -189,7 +216,9 @@ export async function tidyCommand(argv: string[]) {
   if (!existsSync(args.proposals)) throw new CortexError('UNAVAILABLE', 'there is no proposal store at that path');
   const print = (value: object, text: string) => process.stdout.write(args.json ? safeJson(value) + '\n' : text);
   // The tray first: with the two paths swapped it refuses a file with records before anything is written.
-  const tray = open(args);
+  // The episodes are only loaded by this command, never by what imports this file.
+  const {lessonReader} = await import('./lessons.ts');
+  const tray = openTray(args.proposals, args.database, lessonReader(args.database));
   try {
     const main = new Store(args.database, args.verb === 'lista' || args.verb === 'ver');
     try {

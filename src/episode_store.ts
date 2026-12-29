@@ -4,11 +4,12 @@ import { DatabaseSync } from 'node:sqlite';
 import { CortexError, databaseError, WithdrawnBefore } from './errors.ts';
 import { refuseMainDatabase } from './proposal_store.ts';
 import { labelsFrom, sha } from './schema.ts';
-import { bounded, integer, object, scopeFrom, type Store, timestamp } from './store.ts';
+import { bounded, integer, loose, object, scopeFrom, type Store, timestamp } from './store.ts';
 
 // SC-026 (PROPOSED): what happened when something was done. An episode is not knowledge: nothing answers with
-// it, and only src/episodes_cli.ts uses this file. It lives in a database of its own that the person names. The
-// main one is only ever opened read-only, by the caller, to see what was withdrawn.
+// it, and only src/episodes_cli.ts and src/lessons.ts use this file. It lives in a database of its own that the person
+// names. The main one is only read here, to see what was withdrawn. The candidate lessons (SC-004 A1) are kept beside
+// the episodes that hold them, so that they go with them; the tidy tray has only their identifier.
 
 type Scope = {principal: string; namespace: string};
 
@@ -38,6 +39,17 @@ const MAX_FILE_NAME_BYTES = 200;
 const MAX_EVIDENCE = 5;
 const MAX_NOTES = 10;
 const BUSY_MS = 5000;
+export const MAX_LESSONS = 100;
+export const MAX_LESSON_BYTES = 200;
+
+// `applies_when` and `not_when` may be `unknown`, as every field of an episode. `episodes` are those that hold it.
+export type Lesson = {statement: string; applies_when: string; not_when: string; project: string; episodes: string[]};
+export type LessonView = Lesson & {lesson_id: string};
+
+const when = (value: string) => value === 'unknown' ? 'no se conoce' : value;
+// The text that is saved if the person says yes.
+export const lessonText = ({statement, applies_when, not_when}: Lesson) =>
+  `${statement}\nSe aplica cuando: ${when(applies_when)}\nNo se aplica cuando: ${when(not_when)}`;
 
 const INPUT_KEYS = ['idempotency_key', 'intent', 'reporter', 'observed', 'evidence', 'verdict', 'uncertainty', 'date',
   'project', 'notes'];
@@ -104,6 +116,10 @@ function written(key: string, episode: Episode): Array<[string, string]> {
     ...proofs.map((value): [string, string] => ['evidence', value])];
 }
 
+// Whether a text says another one whole, word by word, whatever the spaces, capitals, accents and punctuation.
+const words = (text: string) => ` ${loose(text).split(/[^\p{L}\p{N}]+/u).filter(Boolean).join(' ')} `;
+const says = (text: string, other: string) => words(other).trim() !== '' && words(text).includes(words(other));
+
 // SQLite keeps this number at byte 68 of its header: it tells an episode file from every other database.
 const APPLICATION_ID = 0x43584550;
 const MAGIC = 'SQLite format 3\0';
@@ -146,6 +162,13 @@ const SCHEMA = `
   CREATE TABLE binding (one INTEGER PRIMARY KEY CHECK (one = 1), main_path TEXT NOT NULL) STRICT;
 `;
 
+// Made by the first lesson: a file of episodes alone stays as it was.
+const LESSONS = `
+  CREATE TABLE IF NOT EXISTS lessons (
+    id TEXT PRIMARY KEY, principal TEXT NOT NULL, namespace TEXT NOT NULL, payload TEXT NOT NULL
+  ) STRICT;
+`;
+
 // A new file is built aside and given its name whole, so that nobody sees half of one, and two processes that
 // create it at once end with one.
 function create(path: string, mainPath: string) {
@@ -184,6 +207,7 @@ export type EpisodeOptions = {
 };
 
 type Row = {id: string; namespace: string; request_key: string; payload: string};
+type LessonRow = {id: string; namespace: string; payload: string};
 
 export class EpisodeStore {
   private readonly db: DatabaseSync;
@@ -250,7 +274,46 @@ export class EpisodeStore {
       .all(...params) as Row[];
   }
 
-  private transaction<T>(apply: () => T): T {
+  private lessonRows(where = '', ...params: string[]): LessonRow[] {
+    if (!this.db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='lessons'").get()) return [];
+    return this.db.prepare(`SELECT id, namespace, payload FROM lessons ${where} ORDER BY rowid`).all(...params) as LessonRow[];
+  }
+
+  // The lessons that go when these episodes do: none of their episodes is left, or they say what one of those that go
+  // said and none of those left does.
+  private unheld(lessons: LessonRow[], rows: Row[], gone: ReadonlySet<string>): Set<string> {
+    const kept = new Map(rows.map(row => [row.id, row]));
+    return new Set(lessons.filter(row => {
+      const lesson = JSON.parse(row.payload) as Lesson;
+      const cited = lesson.episodes.flatMap(id => kept.get(id) ?? []);
+      const texts = (which: boolean) => cited.filter(episode => gone.has(episode.id) === which)
+        .flatMap(episode => written(episode.request_key, JSON.parse(episode.payload) as Episode).slice(1).map(([, text]) => text));
+      const left = texts(false);
+      return cited.every(episode => gone.has(episode.id)) ||
+        texts(true).some(text => says(lessonText(lesson), text) && !left.some(other => says(other, text)));
+    }).map(row => row.id));
+  }
+
+  // Those, and the ones that hold a withdrawn text themselves. `gone` are the episodes that `withdrawn` found.
+  private fallen(lessons: LessonRow[], rows: Row[], gone: ReadonlySet<string>, own: string): Set<string> {
+    const found = this.unheld(lessons, rows, gone);
+    for (const namespace of new Set(lessons.map(row => row.namespace))) {
+      const held = lessons.filter(row => row.namespace === namespace && !found.has(row.id)).map(row => {
+        const lesson = JSON.parse(row.payload) as Lesson;
+        return {id: row.id, texts: [lessonText(lesson), ...(lesson.project === 'unknown' ? [] : [lesson.project])]};
+      });
+      const texts = this.main.withdrawnAmong(namespace, [], held.flatMap(item => item.texts), {quiet: namespace !== own}).texts;
+      for (const item of held) if (item.texts.some(text => texts.has(text))) found.add(item.id);
+    }
+    return found;
+  }
+
+  private remove(table: 'episodes' | 'lessons', ids: Iterable<string>) {
+    const remove = this.db.prepare(`DELETE FROM ${table} WHERE id=?`);
+    for (const id of ids) remove.run(id);
+  }
+
+  transaction<T>(apply: () => T): T {
     try {
       this.db.exec('BEGIN IMMEDIATE');
     } catch (error) {
@@ -270,19 +333,25 @@ export class EpisodeStore {
   // takes long, so it is done before the write lock is taken. An episode is never changed, only added or deleted,
   // and one added meanwhile is looked at by the next write.
   private purge(own: string): number {
-    let rows: Row[];
+    let rows: Row[], lessons: LessonRow[];
     try {
-      rows = this.rows();
+      [rows, lessons] = [this.rows(), this.lessonRows()];
     } catch (error) {
       throw databaseError(error);
     }
     const gone = this.withdrawn(rows, own);
-    if (gone.size === 0) return 0;
+    const fallen = this.fallen(lessons, rows, gone, own);
+    if (gone.size + fallen.size === 0) return 0;
     return this.transaction(() => {
-      const remove = this.db.prepare('DELETE FROM episodes WHERE id=?');
-      for (const id of gone) remove.run(id);
-      return gone.size;
+      this.remove('episodes', gone);
+      if (fallen.size > 0) this.remove('lessons', fallen);
+      return gone.size + fallen.size;
     });
+  }
+
+  // For a write that is not `record` nor `forget`: what was withdrawn since leaves the file first.
+  clean(scope: Scope) {
+    if (this.purge(scopeFrom(scope).namespace) > 0) this.compact();
   }
 
   // Leaves no copy of what was deleted in the parts of a page that are not in use. Best effort: the rows are
@@ -318,9 +387,11 @@ export class EpisodeStore {
   }
 
   private views(where: string, ...params: string[]): EpisodeView[] {
-    const rows = this.rows(where, ...params);
     // The first parameters of every read are the principal and the namespace.
-    const gone = this.withdrawn(rows, params[1]);
+    return this.shown(this.rows(where, ...params), params[1]);
+  }
+
+  private shown(rows: Row[], own: string, gone = this.withdrawn(rows, own)): EpisodeView[] {
     return rows.filter(row => !gone.has(row.id)).map(row => {
       const episode = JSON.parse(row.payload) as Episode;
       return {episode_id: row.id, intent: episode.intent, reporter: episode.reporter, observed: episode.observed,
@@ -332,6 +403,45 @@ export class EpisodeStore {
   list(scope: Scope): EpisodeView[] {
     const {principal, namespace} = scopeFrom(scope);
     return this.views('WHERE principal=? AND namespace=?', principal, namespace);
+  }
+
+  // The lessons kept for this scope that may still be shown, each with its episodes and the others that wanted the same in
+  // the same project. With `ids`, only those, and nothing else is looked at.
+  lessons(scope: Scope, ids?: string[]): Array<{lesson: LessonView; episodes: EpisodeView[]}> {
+    const {principal, namespace} = scopeFrom(scope);
+    const lessons = this.lessonRows('WHERE principal=? AND namespace=?', principal, namespace)
+      .filter(row => ids === undefined || ids.includes(row.id));
+    if (lessons.length === 0) return [];
+    const every = this.rows('WHERE principal=? AND namespace=?', principal, namespace)
+      .map(row => ({row, episode: JSON.parse(row.payload) as Episode}));
+    const near = new Map(lessons.map(({id, payload}) => {
+      const {episodes, project} = JSON.parse(payload) as Lesson;
+      const wanted = new Set(every.filter(({row, episode}) => episodes.includes(row.id) && episode.intent !== 'unknown')
+        .map(({episode}) => loose(episode.intent)));
+      return [id, new Set(every.filter(({row, episode}) => episodes.includes(row.id) ||
+        (episode.project === project && wanted.has(loose(episode.intent)))).map(({row}) => row.id))];
+    }));
+    const rows = every.map(({row}) => row).filter(row => [...near.values()].some(set => set.has(row.id)));
+    const gone = this.withdrawn(rows, namespace);
+    const fallen = this.fallen(lessons, rows, gone, namespace);
+    const views = this.shown(rows, namespace, gone);
+    return lessons.filter(row => !fallen.has(row.id)).map(row => ({lesson: {...JSON.parse(row.payload) as Lesson, lesson_id: row.id},
+      episodes: views.filter(view => near.get(row.id)!.has(view.episode_id))}));
+  }
+
+  // Inside `transaction`, once its texts have been looked at (`refuseWithdrawnLesson`).
+  addLesson(scope: Scope, lesson: Lesson): string {
+    const {principal, namespace} = scopeFrom(scope);
+    const here = this.db.prepare('SELECT 1 FROM episodes WHERE id=? AND principal=? AND namespace=?');
+    if (!lesson.episodes.every(id => here.get(id, principal, namespace))) throw new CortexError('NOT_FOUND');
+    this.db.exec(LESSONS);
+    if (Number(this.db.prepare('SELECT count(*) AS n FROM lessons').get()!.n) >= MAX_LESSONS) {
+      throw new CortexError('LIMIT_EXCEEDED', `LESSONS_FULL: the episode file holds ${MAX_LESSONS} lessons, answered or not, its ` +
+        'ceiling. Nothing was added. Forget the episodes of those no longer needed, or name another file');
+    }
+    const id = randomUUID();
+    this.db.prepare('INSERT INTO lessons VALUES(?,?,?,?)').run(id, principal, namespace, JSON.stringify(lesson));
+    return id;
   }
 
   show(scope: Scope, id: string): EpisodeView {
@@ -346,8 +456,14 @@ export class EpisodeStore {
   forget(scope: Scope, id: string): void {
     const {principal, namespace} = scopeFrom(scope);
     const wanted = bounded(id, MAX_NAME_BYTES);
-    const deleted = this.transaction(() => Number(this.db.prepare('DELETE FROM episodes WHERE id=? AND principal=? AND namespace=?')
-      .run(wanted, principal, namespace).changes));
+    const deleted = this.transaction(() => {
+      const mine = 'WHERE principal=? AND namespace=?';
+      const lessons = this.lessonRows(mine, principal, namespace);
+      const unheld = this.unheld(lessons, this.rows(mine, principal, namespace), new Set([wanted]));
+      const {changes} = this.db.prepare(`DELETE FROM episodes ${mine} AND id=?`).run(principal, namespace, wanted);
+      if (unheld.size > 0) this.remove('lessons', unheld);
+      return Number(changes);
+    });
     let purged = 0;
     try {
       purged = this.purge(namespace);
@@ -372,4 +488,17 @@ export function refuseWithdrawn(main: Store, namespace: string, key: string, epi
     throw new CortexError('WITHDRAWN_BEFORE', `the field ${held[0]} holds a text that was withdrawn. Nothing was recorded`);
   }
   for (const record_id of noteIds(episode)) main.execute({principal: '', namespace}, 'get', {record_id});
+}
+
+// The same for a lesson, whose episodes were looked at when they were read. `at` is its place in what was proposed.
+export function refuseWithdrawnLesson(main: Store, namespace: string, lesson: Lesson, at: number) {
+  const {statement, applies_when, not_when, project} = lesson;
+  const fields: Array<[string, string]> = [['statement', statement], ['applies_when', applies_when], ['not_when', not_when],
+    ['project', project]].filter(([, text]) => text !== 'unknown') as Array<[string, string]>;
+  const texts: Array<[string, string]> = [...fields, ['text', lessonText(lesson)]];
+  const gone = main.withdrawnAmong(namespace, [], texts.map(([, text]) => text)).texts;
+  const held = texts.find(([, text]) => gone.has(text));
+  if (held) {
+    throw new CortexError('WITHDRAWN_BEFORE', `the field ${held[0]} of lesson ${at + 1} holds a text that was withdrawn. Nothing was proposed`);
+  }
 }
