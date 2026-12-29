@@ -44,9 +44,17 @@ function rules(t: TestContext) {
   });
   const said = (kind: Kind) => show(kind).cards.map(card => remarks(card).map(line => `${line.says} ${line.words ?? ''}`).join('\n'));
   const records = () => f.main(store => JSON.stringify(store.execute(scope, 'export', {history: true})));
-  const cli = (args: string[]) => spawnSync(process.execPath, [...NODE_FLAGS, 'src/cli.ts', 'ordenar', args[0], f.scopePath, f.database,
-    f.proposals, ...args.slice(1)], {cwd: root, encoding: 'utf8', timeout: 60_000});
-  return {...f, add, approved, open, look, show, cards, answer, said, records, rulesCli: cli};
+  const cli = (args: string[], flags: string[] = []) => spawnSync(process.execPath, [...NODE_FLAGS, ...flags, 'src/cli.ts', 'ordenar', args[0],
+    f.scopePath, f.database, f.proposals, ...args.slice(1)], {cwd: root, encoding: 'utf8', timeout: 120_000});
+  // «buscar» through the command, with the CPU time of its own process: the clock on the wall counts whatever else runs.
+  const timed = () => {
+    const run = cli(['buscar', '--json'], ['--import',
+      'data:text/javascript,process.on("exit",()=>process.stderr.write("CPU="+JSON.stringify(process.cpuUsage())))']);
+    assert.equal(run.status, 0, run.stderr);
+    const {user, system} = JSON.parse(run.stderr.split('CPU=')[1]);
+    return {report: JSON.parse(run.stdout), seconds: (user + system) / 1e6};
+  };
+  return {...f, add, approved, open, look, show, cards, answer, said, records, rulesCli: cli, timed};
 }
 
 // ── C1: the very same note ─────────────────────────────────────────────────
@@ -373,13 +381,41 @@ test('C7: a thousand notes in under ten seconds', t => {
       text: 'La clave del portón es azul.', idempotency_key: 'w'}) as {record_id: string}).record_id;
     store.execute(scope, 'revoke', {record_id: id, expected_version: 1, reason: 'sintético', idempotency_key: 'rw'});
   });
-  const started = performance.now();
-  const run = f.rulesCli(['buscar', '--json']);
-  const seconds = (performance.now() - started) / 1000;
-  assert.equal(run.status, 0, run.stderr);
-  const report = JSON.parse(run.stdout);
-  t.diagnostic(`${seconds.toFixed(2)} s, ${report.compared} of ${report.possible} pairs, ${report.left_out} left out`);
+  const {report, seconds} = f.timed();
+  t.diagnostic(`${seconds.toFixed(2)} s of CPU, ${report.compared} of ${report.possible} pairs, ${report.left_out} left out`);
   assert.equal(report.notes, 1000);
   assert.equal(report.waiting, 50);
   assert.ok(seconds < 10, `${seconds} s`);
+});
+
+test('C7: a thousand notes of some 300 words in under ten seconds', t => {
+  const f = rules(t);
+  // Invented words drawn by a fixed series, so that the notes are the same every time and no two are alike.
+  let seed = 7;
+  const word = () => `w${(seed = (seed * 48271) % 2147483647) % 20000}`;
+  f.main(store => {
+    for (let i = 0; i < 1000; i++) {
+      store.execute(scope, 'observe', {source_ref: 'carga:invented', observed_at: OBSERVED,
+        text: Array.from({length: 300}, word).join(' '), idempotency_key: `k${i}`});
+    }
+  });
+  const {report, seconds} = f.timed();
+  t.diagnostic(`${seconds.toFixed(2)} s of CPU, ${report.compared} of ${report.possible} pairs`);
+  assert.deepEqual([report.notes, report.waiting], [1000, 0]);
+  assert.ok(seconds < 10, `${seconds} s`);
+});
+
+// Long notes are compared as short ones: two words far apart are still found, and three are still too many.
+test('C2: in notes of 300 words, two words far apart are found and three are not', t => {
+  const f = rules(t);
+  const words = (prefix: string) => Array.from({length: 300}, (_, i) => `${prefix}${i}`);
+  const changed = (all: string[], at: number[]) => all.map((word, i) => at.includes(i) ? `otra${i}` : word).join(' ');
+  const two = words('a'), three = words('b'), moved = words('c');
+  const ids = [f.add(two.join(' ')), f.add(changed(two, [0, 299]))];
+  f.add(three.join(' '));
+  f.add(changed(three, [0, 150, 299]));
+  // One taken out near the start and one added near the end.
+  const shifted = [f.add(moved.join(' ')), f.add([...moved.slice(0, 5), ...moved.slice(6, 290), 'nueva', ...moved.slice(290)].join(' '))];
+  f.look();
+  assert.deepEqual(f.cards('similar'), [shifted, ids]);
 });
