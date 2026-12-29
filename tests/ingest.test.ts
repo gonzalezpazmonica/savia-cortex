@@ -8,7 +8,7 @@ import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test, type TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { importCommand } from '../src/import.ts';
+import { importCommand, limits, work } from '../src/import.ts';
 import { runSources } from '../src/sources.ts';
 import { Store } from '../src/store.ts';
 import { workspace } from './support/batch.ts';
@@ -867,4 +867,206 @@ test('C2: two short notes numbered by the person and then made into one without 
   ws.write('a.md', novel('', `${one}\n\n${two}`));
   const plan = ws.preview();
   assert.match(plan, /Trozos a guardar: 1\. Trozos a retirar: 1\./, plan);
+});
+
+// Where a note is cut depends on its spacing. The same note read whole and read cut has to say the same: a
+// note that fits in one chunk with one space after each sentence, and does not with three.
+function sameWholeOrCut(t: TestContext, note: (body: string) => string, count = 122) {
+  for (const [before, after] of [['. ', '.   '], ['.   ', '. ']]) {
+    const ws = setup(t, {'a.md': note(sentences('casa', count).replaceAll('. ', before))});
+    ws.save();
+    const first = ws.records();
+    assert.equal(first.length === 1, before === '. ', 'the spaces decide the cut');
+    ws.write('a.md', note(sentences('casa', count).replaceAll('. ', after)));
+    const plan = ws.preview();
+    assert.match(plan, NOTHING, `${before === '. ' ? 'more' : 'fewer'} spaces\n${plan}`);
+    ws.save();
+    assert.deepEqual(ws.records(), first);
+  }
+}
+
+test('C4: front matter beside a title that the first heading repeats reads the same whole or cut', t => {
+  sameWholeOrCut(t, body => `---\ntitle: Casa\ntags: jardin\n---\n# Casa\n\n${body}\n`);
+});
+
+test('C4: loose text before the heading that names the note reads the same whole or cut', t => {
+  sameWholeOrCut(t, body => `Apunte suelto.\n\n# Casa\n\n${body}\n`);
+});
+
+test('C4: a section that repeats the title of the note reads the same whole or cut', t => {
+  sameWholeOrCut(t, body => `# Casa\n\nLa valla.\n\n## Casa\n\n${body}\n`);
+});
+
+test('C4: a section written before the title of the note reads the same whole or cut', t => {
+  sameWholeOrCut(t, body => `## Antes\n\nLa valla.\n\n# Casa\n\n${body}\n`);
+});
+
+test('C4: a title heading with nothing under it, at the end of a note, reads the same whole or cut', t => {
+  sameWholeOrCut(t, body => `${body}\n\n# Casa\n`, 128);
+});
+
+test('C4: spaces inside a heading do not decide whether it is too long to be one', t => {
+  const title = 'muy largo '.repeat(19).trim();
+  const note = (heading: string) => `# Huerto\n\n## ${heading}\n\n${sentences('casa', 140)}\n`;
+  const ws = setup(t, {'a.md': note(title)});
+  ws.save();
+  ws.write('a.md', note(title.replaceAll(' ', '  ')));
+  assert.match(ws.preview(), NOTHING);
+});
+
+test('C2: a numbered section that is deleted is not the history of the one added with another number', t => {
+  for (const name of [(n: number) => `Obra, parte ${n} de 3`, (n: number) => `Obra ${['uno', 'dos', 'tres'][n - 1]}`]) {
+    const section = (n: number, word: string) => `## ${name(n)}\n\n${sentences(word, 80)}\n`;
+    const ws = setup(t, {'a.md': `# T\n\n${section(1, 'viga')}\n${section(2, 'teja')}`});
+    ws.save();
+    ws.write('a.md', `# T\n\n${section(2, 'teja')}\n${section(3, 'zanja')}`);
+    const plan = ws.preview();
+    assert.match(plan, /Trozos a guardar: 1\. Trozos a retirar: 1\./, plan);
+    assert.doesNotMatch(plan, /como historia/);
+  }
+});
+
+// A record that reads two ways, as a title and as a part, is there once.
+test('C2: a section added with the title and the text of a part is saved', t => {
+  const note = (gap: string, more = '') => `# T\n\n## N\n\n${sentences('viga', 40).replaceAll('. ', gap)}\n\n` +
+    `${sentences('teja', 40).replaceAll('. ', gap)}\n${more}`;
+  const ws = setup(t, {'a.md': note(`.${' '.repeat(30)}`)});
+  ws.save();
+  assert.equal(ws.records().length, 2);
+  ws.write('a.md', note('. ', `\n## N, parte 2 de 2\n\n${sentences('teja', 40)}\n`));
+  const plan = ws.preview();
+  assert.doesNotMatch(plan, NOTHING, plan);
+});
+
+// Parts of one split have the same total.
+test('C2: two sections numbered by the person with different totals are not the parts of one', t => {
+  const viga = sentences('viga', 90), teja = sentences('teja', 90);
+  const ws = setup(t, {'a.md': `# T\n\n## N, parte 1 de 2\n\n${viga}\n\n## N, parte 2 de 3\n\n${teja}\n`});
+  ws.save();
+  ws.write('a.md', `# T\n\n## N\n\n${viga}\n\n${teja}\n`);
+  const plan = ws.preview();
+  assert.match(plan, /Trozos a guardar: 1\. Trozos a retirar: 1\./, plan);
+});
+
+test('C4: what is stored is read once, however many files have lines that look like headings', async t => {
+  const note = (i: number, word: string) => `---\n# campos\n---\n\nApunte ${word} ${i}.\n`;
+  const files = (word: string) => Object.fromEntries(Array.from({length: 30}, (_, i) => [`n${i}.md`, note(i, word)]));
+  const ws = setup(t, files('inventado'));
+  ws.save();
+  for (const [name, content] of Object.entries(files('corregido'))) ws.write(name, content);
+  let out = '';
+  work.records = 0;
+  await importCommand([ws.folder, ws.scope, ws.database], {out: text => { out += text; }, err: text => { out += text; }});
+  assert.match(out, /Trozos a guardar: 30\./);
+  assert.ok(work.records > 0 && work.records <= 60, `${work.records} readings of 30 stored notes`);
+});
+
+// --- Invented notes: what only changes spaces moves nothing, what changes what is said is saved. ---
+
+type Block = {code: boolean; lines: string[][]}; // the words of each sentence, or of each line of code
+type Invented = {front: string[][] | undefined; preamble: Block[]; parts: Array<{level: number; title: string[]; blocks: Block[]}>};
+
+function invent(seed: number) {
+  let state = seed, serial = 0;
+  const next = () => {
+    state = (state + 0x6d2b79f5) | 0;
+    let x = Math.imul(state ^ (state >>> 15), 1 | state);
+    x = (x + Math.imul(x ^ (x >>> 7), 61 | x)) ^ x;
+    return ((x ^ (x >>> 14)) >>> 0) / 4294967296;
+  };
+  const below = (n: number) => Math.floor(next() * n);
+  const often = (share: number) => next() < share;
+  const word = () => `w${seed}n${serial++}`;
+  const list = <T>(n: number, one: () => T) => Array.from({length: n}, one);
+  const sentence = () => list(2 + below(4), word);
+  const block = (): Block => often(0.15) ? {code: true, lines: list(1 + below(4), () => [often(0.5) ? '#' : 'run', word()])} :
+    {code: false, lines: list(1 + below(5), sentence)};
+  const title = () => often(0.3) ? ['Casa'] :
+    often(0.3) ? ['Obra', ',', 'parte', String(1 + below(3)), 'de', '3'] : ['Tema', word()];
+  const note: Invented = {
+    front: often(0.5) ? [
+      ...(often(0.5) ? [['title:', often(0.7) ? 'Casa' : 'Hogar']] : []),
+      ...(often(0.6) ? [['tags:', word()]] : []),
+      ...(often(0.2) ? [['#', word()]] : []),
+    ] : undefined,
+    preamble: often(0.4) ? list(1 + below(2), block) : [],
+    parts: list(below(5), () => ({level: often(0.4) ? 1 : 2 + below(2), title: title(), blocks: list(below(4), block)})),
+  };
+  if (note.preamble.length === 0 && !note.parts.some(part => part.blocks.length > 0)) note.preamble.push({code: false, lines: [sentence()]});
+
+  // As a file. With `loose`, spaces, tabs and line ends change and no word does.
+  const render = (of: Invented, loose: boolean) => {
+    const often2 = (share: number) => loose && often(share);
+    const spaced = (words: string[], breaks: boolean) => words.reduce((text, item) => item === ',' ? `${text},` :
+      text + (text ? often2(0.3) ? breaks && often(0.3) ? '\n' : ' '.repeat(2 + below(6)) : ' ' : '') + item, '');
+    const written = (item: Block) => item.code ?
+      ['```', ...item.lines.map(line => spaced(line, false)), '```'].join('\n') :
+      item.lines.map(line => `${spaced(line, true)}.`).join(often2(0.3) ? '\n' : often2(0.5) ? '   ' : ' ');
+    const chunks = [
+      ...of.preamble.map(written),
+      ...of.parts.flatMap(part => [`${'#'.repeat(part.level)} ${spaced(part.title, false)}`, ...part.blocks.map(written)]),
+    ];
+    const front = of.front?.length ? `---\n${of.front.map(line => spaced(line, false)).join('\n')}\n---\n\n` : '';
+    return front + chunks.map(chunk => chunk + (often2(0.2) ? '  ' : '')).join(often2(0.4) ? '\n\n\n' : '\n\n') + '\n';
+  };
+
+  // One change of what is said: another word, a sentence more or less, another order, another number.
+  const changed = (): [string, Invented] => {
+    const of = structuredClone(note);
+    const blocks = [...of.preamble, ...of.parts.flatMap(part => part.blocks)];
+    const groups = [of.preamble, ...of.parts.map(part => part.blocks)];
+    const swap = <T>(items: T[]) => {
+      const i = below(items.length - 1);
+      [items[i], items[i + 1]] = [items[i + 1], items[i]];
+    };
+    const pick = <T>(items: T[]) => items[below(items.length)];
+    const numbered = of.parts.filter(part => part.title[0] === 'Obra');
+    const several = blocks.filter(item => item.lines.length > 1);
+    const together = groups.filter(items => items.length > 1);
+    switch (below(6)) {
+      case 0: if (several.length > 0) { swap(pick(several).lines); return ['sentences swapped', of]; } break;
+      case 1: if (several.length > 0) { const item = pick(several); item.lines.splice(below(item.lines.length), 1); return ['sentence removed', of]; } break;
+      case 2: if (together.length > 0) { swap(pick(together)); return ['blocks swapped', of]; } break;
+      case 3: if (numbered.length > 0) { const part = pick(numbered); part.title[3] = String(Number(part.title[3]) % 3 + 1); return ['number changed', of]; } break;
+      case 4: { const item = pick(blocks); item.lines.push(item.code ? ['run', word()] : sentence()); return ['sentence added', of]; }
+    }
+    const line = pick(pick(blocks).lines);
+    line[line.length - 1] = word();
+    return ['word changed', of];
+  };
+  return {note, render, changed};
+}
+
+// A limit of this property, told in the annex: a block moved between two sections with the same title and the
+// same headings above, when both are kept as separate notes. The changes made here move nothing between sections.
+test('C4: in invented notes, spacing moves nothing and any change of what is said is saved', async t => {
+  limits.chunk = 200;
+  t.after(() => { limits.chunk = 4000; });
+  const first = Number(process.env.INGEST_SEED ?? 1), cases = Number(process.env.INGEST_CASES ?? 150);
+  const ws = workspace(t);
+  const failures: string[] = [];
+  for (let seed = first; seed < first + cases && failures.length < 5; seed++) {
+    const {note, render, changed} = invent(seed);
+    const folder = join(ws.dir, `n${seed}`), database = join(ws.dir, `d${seed}.sqlite`);
+    mkdirSync(folder);
+    const run = async (source: string, ...flags: string[]) => {
+      writeFileSync(join(folder, 'a.md'), source);
+      let out = '';
+      await importCommand([folder, ws.scope, database, '--name', 'notas', ...flags],
+        {out: text => { out += text; }, err: text => { out += text; }});
+      return out;
+    };
+    const original = render(note, false);
+    const hash = /--confirm ([0-9a-f]{16})/.exec(await run(original))![1];
+    await run(original, '--confirm', hash);
+    const loose = render(note, true);
+    const spacing = await run(loose);
+    if (!NOTHING.test(spacing)) failures.push(`seed ${seed}, spacing:\n${original}----\n${loose}`);
+    const [what, other] = changed();
+    const content = render(other, false);
+    if (NOTHING.test(await run(content))) failures.push(`seed ${seed}, ${what}:\n${original}----\n${content}`);
+    rmSync(folder, {recursive: true});
+    rmSync(database, {force: true});
+  }
+  assert.deepEqual(failures, []);
 });

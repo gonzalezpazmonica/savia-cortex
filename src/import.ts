@@ -20,7 +20,10 @@ import { CortexError, MAX_BUNDLE_BYTES, Store } from './store.ts';
 const USAGE = 'Usage: cortex import <folder> <scope.json> <database> [--confirm <hash>] [--keep-missing] ' +
   '[--name <name>] [--all] [--despite-withdrawal <file>]...\n';
 // A chunk aims at this size: a longer note is cut at its headings, a longer section at its paragraphs.
-const CHUNK_BYTES = 4000;
+// The tests lower it to try many small notes.
+export const limits = {chunk: 4000};
+// How many times a stored note was read to compare what it says, for the tests to count.
+export const work = {records: 0};
 const MAX_FILE_BYTES = 1024 * 1024;
 // A longer "heading" is taken as text, so that a title never grows without bound.
 const MAX_HEADING = 200;
@@ -115,24 +118,24 @@ const allLines = (section: Section): Line[] =>
   [...(section.heading ? [section.heading] : []), ...section.own, ...section.children.flatMap(allLines)];
 const joined = (lines: Line[]) => lines.map(line => line.text).join('\n').replace(/^\s*\n/, '').trimEnd();
 
-// Pieces of at most CHUNK_BYTES, cut at blank lines, else at line ends, else at blanks. Nothing is dropped.
+// Pieces of at most limits.chunk, cut at blank lines, else at line ends, else at blanks. Nothing is dropped.
 function pieces(text: string): string[] {
   const out: string[] = [];
   let current = '';
   const add = (part: string, glue: string) => {
-    if (current && bytes(current) + bytes(glue) + bytes(part) > CHUNK_BYTES) { out.push(current); current = ''; }
+    if (current && bytes(current) + bytes(glue) + bytes(part) > limits.chunk) { out.push(current); current = ''; }
     current = current ? current + glue + part : part;
   };
   for (const block of text.split(/\n[ \t]*\n/)) {
-    if (bytes(block) <= CHUNK_BYTES) { add(block, '\n\n'); continue; }
+    if (bytes(block) <= limits.chunk) { add(block, '\n\n'); continue; }
     for (const [index, line] of block.split('\n').entries()) {
       const glue = index === 0 ? '\n\n' : '\n';
-      if (bytes(line) <= CHUNK_BYTES) { add(line, glue); continue; }
+      if (bytes(line) <= limits.chunk) { add(line, glue); continue; }
       for (const [at, word] of line.split(' ').entries()) {
         const space = at === 0 ? glue : ' ';
-        if (bytes(word) <= CHUNK_BYTES) { add(word, space); continue; }
+        if (bytes(word) <= limits.chunk) { add(word, space); continue; }
         const points = [...word];
-        for (let i = 0; i < points.length; i += CHUNK_BYTES / 4) add(points.slice(i, i + CHUNK_BYTES / 4).join(''), i ? '' : space);
+        for (let i = 0; i < points.length; i += limits.chunk / 4) add(points.slice(i, i + limits.chunk / 4).join(''), i ? '' : space);
       }
     }
   }
@@ -180,6 +183,7 @@ function saidBy(text: string, plain: Set<string>, label?: Label): Said {
 // or written by the person in a title. It is read both ways; as a part, it only counts with all the others
 // (`wholeSplits`).
 function readings(text: string, plain: Set<string>): Said[] {
+  work.records++;
   const title = saidBy(text, plain);
   const found = text.startsWith('# ') ? PART.exec(text.split('\n', 1)[0]) : null;
   const part = Number(found?.[1]), of = Number(found?.[2]);
@@ -188,7 +192,7 @@ function readings(text: string, plain: Set<string>): Said[] {
 
 // Parts are what an import cuts a long text into: all of them, and no two in a row that would have fitted in one.
 const wholeSplits = (splits: Said[][]) => splits.every(parts => parts.length === parts[0].of &&
-  parts.every((said, i) => said.part === i + 1 && (i === 0 || parts[i - 1].size + said.size + 2 > CHUNK_BYTES)));
+  parts.every((said, i) => said.part === i + 1 && (i === 0 || parts[i - 1].size + said.size + 2 > limits.chunk)));
 
 // The runs of chunks one after another, with where the words of each chunk are. A heading with no words of its own
 // and subsections right after it is left out: a note cut at its sections says it only in their paths.
@@ -299,7 +303,7 @@ export function chunkNote(source: string, file: string): {chunks: Chunk[]; secre
   if (titleSecret) return {chunks, secrets: [{line: titleLine ?? first?.heading?.number ?? 1, kind: titleSecret}], plain};
   // `path` holds the headings above the chunk, the title of the note not yet taken out.
   const emit = (path: string[], body: string) => {
-    const parts = bytes(body) <= CHUNK_BYTES ? [body] : pieces(body);
+    const parts = bytes(body) <= limits.chunk ? [body] : pieces(body);
     parts.forEach((part, index) => {
       const label = parts.length > 1 ? `, parte ${index + 1} de ${parts.length}` : '';
       const under = (header: string) => (header && part ? `${header}\n\n${part}` : header || part);
@@ -318,7 +322,7 @@ export function chunkNote(source: string, file: string): {chunks: Chunk[]; secre
     const under = [...section.own, ...section.children.flatMap(allLines)];
     const secret = found(section.heading ? [section.heading, ...under] : under);
     // Whole, when it is short enough and holds nothing that has to stay out.
-    if (secret.length === 0 && bytes(joined(under)) <= CHUNK_BYTES) {
+    if (secret.length === 0 && bytes(joined(under)) <= limits.chunk) {
       // The heading that gives the note its title is already in the header line.
       const body = joined(section === root && first !== undefined && first.title === own ? under.filter(line => line !== first.heading) : under);
       if (body || section.heading || named !== undefined) emit(inside, body);
