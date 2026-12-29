@@ -115,6 +115,30 @@ test('C1: a when that is not known is written so, and the card points it out', a
   assert.match(f.command('ordenar', 'ver', ['lesson']).stdout, /ATENCIÓN: no se conoce cuándo no se aplica/);
 });
 
+test('C1: a when that is said not to be known in other words is pointed out too, and a statement has to say something', async t => {
+  const f = await space(t);
+  const id = f.episode();
+  const ways = ['Unknown', ' UNKNOWN. ', 'no se conoce', 'No se conoce.', 'desconocido', 'No se sabe'];
+  f.suggest(ways.map((way, i) => claim([id], {statement: `Publicar con la red número ${i}`, applies_when: way, not_when: way})));
+  const {cards} = f.show();
+  assert.deepEqual(cards.map((card: Json) => [card.lesson.applies_when, card.lesson.not_when]), ways.map(() => [null, null]));
+  assert.equal(f.command('ordenar', 'ver', ['lesson']).stdout.match(/ATENCIÓN: no se conoce cuándo se aplica ni cuándo no se aplica/g)?.length, ways.length);
+  // One that says more than that is the answer of who proposes.
+  f.suggest([claim([id], {not_when: 'no se conoce la red'})]);
+  assert.equal(f.show().cards.at(-1).lesson.not_when, 'no se conoce la red');
+  for (const statement of ['unknown', 'No se conoce.']) assert.throws(() => f.suggest([claim([id], {statement})]), {code: 'INVALID_INPUT'}, statement);
+});
+
+test('C1: two sentences are refused however they are joined, and an abbreviation does not end one', async t => {
+  const f = await space(t);
+  const id = f.episode();
+  for (const statement of ['Vaciar la caché; publicar de noche', 'Vaciar la caché. publicar de noche', 'Usar la v2. Avisar', '¿Falla la caché? vaciarla',
+    'Vaciar la caché. Publicar de noche']) assert.throws(() => f.suggest([claim([id], {statement})]), {code: 'INVALID_INPUT'}, statement);
+  const single = ['Avisar a la Sra. Inventada antes de publicar', 'Esperar aprox. diez minutos antes de publicar', 'Vaciar imágenes, estilos, etc. antes de publicar',
+    'Usar la versión 2.1 de la web', 'Esperar… y publicar', '1. Vaciar la caché', 'Revisar p. ej. la caché', 'Publicar con la opción "¡ya!" puesta'];
+  assert.deepEqual(said(f.suggest(single.map(statement => claim([id], {statement})))), single.map(() => 'added'));
+});
+
 test('C1: several statements are several cards, and rejecting one leaves the others', async t => {
   const f = await space(t);
   const id = f.episode();
@@ -263,6 +287,72 @@ test('C3: after a cut between the database and the tray, the note is there once 
   const {batches} = f.summary();
   assert.deepEqual(batches.map((batch: Json) => [batch.batch_id, batch.cards.length]), [[again.batch_id, 2]]);
   assert.deepEqual(outcomes(f.undoing(again.batch_id)), ['undone', 'undone']);
+});
+
+test('C3: undoing says which other notes stop being used with the lesson, before and after', async t => {
+  const f = await space(t);
+  f.suggest([claim([f.episode()])]);
+  const note = approved(f);
+  const below = f.seed('below', 'Derivada inventada.');
+  const conclusion = (f.main(store => store.execute(scope, 'claim_add', {statement: 'Conclusión inventada.', idempotency_key: 'k',
+    support: [{record_id: note, group: 'g'}, {record_id: below, derived_from: note}]})) as Json).claim_id;
+  const {batch_id} = f.summary().batches[0];
+  const preview = f.undoing(batch_id, false);
+  assert.deepEqual([outcomes(preview), preview.cards[0].also_affected], [['would_undo'], [below]]);
+  assert.deepEqual(preview.cards[0].also_claims, [conclusion]);
+  assert.match(f.command('ordenar', 'deshacer', [batch_id]).stdout, new RegExp(`dejaría de usarse[^]*también[^]*${below}`));
+  assert.equal(f.status(below), 'current');
+  const undone = f.undoing(batch_id);
+  assert.deepEqual([outcomes(undone), undone.cards[0].also_affected], [['undone'], [below]]);
+  assert.equal(f.status(below), 'set_aside');
+});
+
+test('C3: one undone and recovered by hand is in use, and undoing does not say the contrary', async t => {
+  const f = await space(t);
+  f.suggest([claim([f.episode()])]);
+  const note = approved(f);
+  const {batch_id} = f.summary().batches[0];
+  f.undoing(batch_id);
+  f.main(store => store.setAside(scope, 'recover', {record_id: note, expected_version: 1}, true));
+  for (const apply of [false, true]) {
+    const reply = f.undoing(batch_id, apply);
+    assert.deepEqual([outcomes(reply), reply.cards[0].now?.record_id, reply.cards[0].now?.state], [['CHANGED_SINCE'], note, 'current']);
+  }
+  assert.equal(f.status(note), 'current');
+});
+
+test('C3: a lesson that changes while its yes is being written is not saved', async t => {
+  const f = await space(t);
+  f.suggest([claim([f.episode()])]);
+  const sent = order(f.show(), yes);
+  const {lessonReader} = await lessonsModule();
+  // The lesson changes between the first look of the write and the one inside it.
+  let looks = 0;
+  const reader = (main: Store, file: string, use: any, hold?: boolean) => lessonReader(f.database)(main, file, (held: any) => use((...asked: any[]) => {
+    const found = held(...asked);
+    return hold && ++looks === 2 ? new Map([...found].map(([id, lesson]: any) => [id, {...lesson, told: lesson.told + 1}])) : found;
+  }), hold);
+  const reply = f.open((tray, main) => applyBatch(tray, main, scope, sent), {lessons: reader});
+  assert.deepEqual([looks, outcomes(reply), f.records().length], [2, ['HASH_MISMATCH'], 0]);
+});
+
+test('C3: nobody changes the episode file while a yes is being written', async t => {
+  const f = await space(t);
+  f.suggest([claim([f.episode()])]);
+  const sent = order(f.show(), yes);
+  const tried: string[] = [];
+  f.open((tray, main) => {
+    const accept = main.acceptProposal.bind(main);
+    main.acceptProposal = (...args) => {
+      const other = new DatabaseSync(f.file);
+      try { other.exec('PRAGMA busy_timeout = 0; BEGIN IMMEDIATE; ROLLBACK'); tried.push('free'); } catch (error) { tried.push((error as Error).message); }
+      other.close();
+      return accept(...args);
+    };
+    assert.deepEqual(outcomes(applyBatch(tray, main, scope, sent)), ['applied']);
+  });
+  assert.equal(tried.length, 1);
+  assert.match(tried[0], /locked/);
 });
 
 // ── C4: what repeats ───────────────────────────────────────────────────────
@@ -439,6 +529,50 @@ test('C7: what was answered is not proposed again without a new episode, whoever
   assert.equal(f.look().repeated.length, 1);
   assert.deepEqual(said(f.suggest([claim([fresh])], model)), ['added']);
   assert.equal(f.look().repeated[0].waiting.length, 1);
+});
+
+test('C7: an episode from before the answer, or of something else, does not bring back what was answered', async t => {
+  const f = await space(t);
+  const others = ['ordenar las fotos', 'regar las macetas', 'pintar la valla'].map(intent => f.episode({intent, verdict: 'good'}));
+  const nameless = f.episode({intent: undefined});
+  const bad = f.episode();
+  f.suggest([claim([bad])]);
+  f.answer(f.show(), no);
+  for (const other of [...others, nameless]) {
+    assert.deepEqual(said(f.suggest([claim([bad, other])])), ['answered_before']);
+    assert.deepEqual(said(f.suggest([claim([other])])), ['answered_before']);
+  }
+  // Nor one from after it that is of something else.
+  assert.deepEqual(said(f.suggest([claim([bad, f.episode({intent: 'ordenar las fotos'})])])), ['answered_before']);
+  assert.equal(f.summary().waiting, 0);
+  // A new case of the same does, also when it ended the other way.
+  assert.deepEqual(said(f.suggest([claim([bad, f.episode({verdict: 'good'})])])), ['added']);
+});
+
+test('C7: the same holds for one that was undone', async t => {
+  const f = await space(t);
+  const other = f.episode({intent: 'ordenar las fotos'});
+  const bad = f.episode();
+  f.suggest([claim([bad])]);
+  approved(f);
+  f.undoing(f.summary().batches[0].batch_id);
+  assert.deepEqual(said(f.suggest([claim([bad, other])])), ['answered_before']);
+  assert.deepEqual(said(f.suggest([claim([bad, f.episode()])])), ['added']);
+});
+
+test('C7: with the database back to a copy from before the yes, the lesson can be proposed and approved again', async t => {
+  const f = await space(t);
+  const ids = [f.episode(), f.episode(), f.episode()];
+  f.suggest([claim(ids)]);
+  copyFileSync(f.database, `${f.database}.copy`);
+  approved(f);
+  assert.deepEqual([f.look().repeated.length, f.look().answered], [0, 1]);
+  copyFileSync(`${f.database}.copy`, f.database);
+  assert.equal(f.records().length, 0);
+  assert.deepEqual([f.look().repeated.length, f.look().answered], [1, 0]);
+  assert.deepEqual(said(f.suggest([claim(ids)])), ['added']);
+  approved(f);
+  assert.equal(f.records().length, 1);
 });
 
 test('C7: one in use is not proposed again, and one undone needs a new episode', async t => {
