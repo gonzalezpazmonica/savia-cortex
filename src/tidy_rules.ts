@@ -77,9 +77,17 @@ function diff(a: Word[], b: Word[], most = Infinity): Diff | undefined {
 
 const NEGATIONS = new Set(['no', 'ni', 'nunca', 'jamas', 'tampoco', 'nada', 'nadie', 'ningun', 'ninguno', 'ninguna', 'sin']);
 
-// An accent («pago», «pagó»), a negation or a figure that changes may turn what the note says.
-function maySayOtherwise({replaced, removed, added, accents}: Diff): boolean {
-  return accents.length > 0 || [...replaced.flat(), ...removed, ...added].some(word => NEGATIONS.has(word.fold) || /\p{N}/u.test(word.fold));
+// A word that leaves one place and turns up in another: «Ana debe a Luis», «Luis debe a Ana».
+function moved({replaced, removed, added}: Diff): boolean {
+  const left = new Set([...replaced.map(([word]) => word), ...removed].map(word => word.fold));
+  return [...replaced.map(([, word]) => word), ...added].some(word => left.has(word.fold));
+}
+
+// An accent («pago», «pagó»), a negation, a figure or the order of the words that changes may turn what the note says.
+function maySayOtherwise(changes: Diff): boolean {
+  const {replaced, removed, added, accents} = changes;
+  return accents.length > 0 || moved(changes) ||
+    [...replaced.flat(), ...removed, ...added].some(word => NEGATIONS.has(word.fold) || /\p{N}/u.test(word.fold));
 }
 
 // ── A limit that has passed ────────────────────────────────────────────────
@@ -93,7 +101,7 @@ const ORDINAL = String.raw`(?:\.?[º°])?`;
 // Day, month and year, the three of them: «30 de junio de 2026», «30/06/2026», «30-06-2026» or «2026-06-30».
 const FULL_DATE = new RegExp(BEFORE_DATE + String.raw`(?:(\d{1,2})${ORDINAL}\s+de\s+(${MONTH})\s+(?:de|del)\s+(\d{4})|` +
   String.raw`(\d{1,2})([/-])(\d{1,2})\5(\d{4})|(\d{4})-(\d{2})-(\d{2}))(?![\p{L}\p{N}]|[/-]\d)`, 'u');
-const SOME_DATE = new RegExp(BEFORE_DATE + String.raw`(?:\d{1,2}${ORDINAL}(?:\s+de\s+(?:${MONTH})|[/-]\d)|(?:${MONTH})(?!\p{L}))`, 'u');
+const SOME_DATE = new RegExp(BEFORE_DATE + String.raw`(?:\d{1,2}${ORDINAL}(?:\s+de\s+(?:${MONTH})|[/.-]\d)|\d{4}[/.-]\d|(?:${MONTH})(?!\p{L}))`, 'u');
 const NEGATED = /(?<!\p{L})(?:no|nunca|ni|tampoco|jam[aá]s)(?!\p{L})/u;
 
 // Whether the text gives limits with a full date and all of them are before today. Doubt is a no: a limit without a year,
@@ -143,7 +151,7 @@ export function remarks({kind, stays, notes}: Card): Remark[] {
       ...changes.removed.map(word => `solo en la primera: ${word.shown}`), ...changes.added.map(word => `solo en la segunda: ${word.shown}`)];
     if (lines.length > 0) said.push({says: 'Cambian estas palabras, de la primera nota a la segunda:', words: lines.join('\n')});
     if (/\.\s*$/u.test(a.text) !== /\.\s*$/u.test(b.text)) said.push({says: 'Cambia el punto final.'});
-    if (maySayOtherwise(changes)) said.push({says: 'Ojo: puede cambiar el sentido (un acento, un «no» o una cifra).'});
+    if (maySayOtherwise(changes)) said.push({says: 'Ojo: puede cambiar el sentido (un acento, un «no», una cifra o el orden de las palabras).'});
   }
   if (a.source_ref === b.source_ref) said.push({says: 'Las dos dicen venir de la misma fuente.'});
   return said;

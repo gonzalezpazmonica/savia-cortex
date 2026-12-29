@@ -202,11 +202,12 @@ A busy or damaged file stops the order with its error. Sending the same order ag
 | `repeated` | The same text (after Unicode NFC), kind, project and identity. The first note is the one approved by a person (`form` or `terminal`) and, among equals, the oldest |
 | `similar`, `spacing_or_accents` | They differ only in spaces, capitals, accents or a final full stop. «ñ» is a letter, not an accent. Each is set against the oldest only |
 | `similar`, `few_words` | One or two words changed, added or taken out, with at least three the same (four when two change). A note is in 5 cards of almost equal ones at most |
-| `past_date` | The text gives a limit («hasta el», «vence el», «caduca el», «válido hasta») with day, month and year, and every limit in it is before today. A limit without a year, or with a negation before it in its sentence, proposes nothing |
+| `past_date` | The text gives a limit («hasta el», «vence el», «caduca el», «válido hasta») with day, month and year, and every limit in it is before today. A limit without a year or written any other way (with dots, with a time), or with a negation before it in its sentence, proposes nothing |
 
 - Two notes of different persons or projects, or of an unknown identity, are not proposed: nothing says how they are related. Neither are two of different kinds. Both are counted.
 - A note that holds a withdrawn text whole is in no card, also not in one that waited from before.
 - Candidates go in this order: `repeated`, spaces and accents, past dates, a few words (those that may change the sense last).
+- Looking again takes out the rules' cards about a copy that no longer is the one that stays, such as when a copy a person approved arrives.
 
 The reply, which `cortex ordenar buscar --json` prints:
 
@@ -218,7 +219,7 @@ The reply, which `cortex ordenar buscar --json` prints:
 
 `compared` counts the pairs whose words were read out of the `possible` ones. A pair that is not read cannot be almost equal, so none is lost by it. `apart` are the pairs left for their person or project, `other_kind` those left for their kind.
 
-What a card adds to its notes is not kept: `remarks(card)` works it out when it is shown, as `{says, words?}`: why the first stays, the words that change, a warning when an accent, a negation or a figure changes, and whether both notes name the same source. `words` come from the notes and are data. `ver` prints them; `--json` gives the card without them.
+What a card adds to its notes is not kept: `remarks(card)` works it out when it is shown, as `{says, words?}`: why the first stays, the words that change, a warning when an accent, a negation, a figure or the order of the words changes, and whether both notes name the same source. `words` come from the notes and are data. `ver` prints them; `--json` gives the card without them.
 
 ## The command
 
