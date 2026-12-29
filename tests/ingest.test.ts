@@ -1235,3 +1235,31 @@ test('C4: in invented notes full of repeated text, spacing moves nothing and one
   }
   assert.deepEqual(failures, []);
 });
+
+// A record says one section. Another section under the same heading cannot take it again as a piece of its own.
+test('C2: a line added to a section that another section under the same heading says alone is saved', t => {
+  const note = (more = '') => `# Casa\n\n## B\n\nLa valla está rota.\n\n## B\n\n${sentences('bomba', 100)}${more}\n\n` +
+    `## C\n\n${sentences('llave', 100)}\n`;
+  const ws = setup(t, {'a.md': note()});
+  ws.save();
+  assert.equal(ws.records().length, 3);
+  ws.write('a.md', note('\n\nLa valla está rota.'));
+  const plan = ws.preview();
+  assert.doesNotMatch(plan, NOTHING, plan);
+});
+
+test('C4: spaces move nothing when two long sections under one heading say the same, however each was spaced', t => {
+  const note = (first: string, second: string) => `# Casa\n\n## B\n\n${sentences('bomba', 200).replaceAll('. ', first)}` +
+    `\n\n## B\n\n${sentences('bomba', 200).replaceAll('. ', second)}\n`;
+  for (const [before, after] of [[['. ', '. '], ['.   ', '.   ']], [['.   ', '. '], ['. ', '. ']],
+    [['. ', '.   '], ['. ', '. ']]]) {
+    const ws = setup(t, {'a.md': note(before[0], before[1])});
+    ws.save();
+    const first = ws.records();
+    ws.write('a.md', note(after[0], after[1]));
+    const plan = ws.preview();
+    assert.match(plan, NOTHING, `${JSON.stringify([before, after])}\n${plan}`);
+    ws.save();
+    assert.deepEqual(ws.records(), first);
+  }
+});
