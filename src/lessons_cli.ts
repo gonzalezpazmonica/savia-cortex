@@ -40,7 +40,7 @@ function lookText({min, repeated, answered, short_of_proof}: LookReply): string 
 }
 
 const OUTCOMES: Record<ProposeReply['lessons'][number]['outcome'], string> = {added: 'espera en la bandeja', already_waiting: 'ya estaba esperando en la bandeja',
-  already_saved: 'ya hay una nota que dice lo mismo', answered_before: 'ya la respondiste, y no trae ningún episodio nuevo',
+  already_saved: 'ya hay una nota que dice lo mismo', answered_before: 'ya la respondiste, y no trae ningún caso nuevo de lo mismo',
   left_out: 'no cabe: responde antes a las que esperan'};
 const proposeText = ({lessons}: ProposeReply) => [...lessons.map(({outcome, proposal_id}, i) => `Lección ${i + 1}: ${OUTCOMES[outcome]}${proposal_id ? ` (${proposal_id})` : ''}.`),
   'Nada se usa para responder hasta que lo apruebes. Para verlas: «cortex ordenar ver» con lesson.'].join('\n') + '\n';

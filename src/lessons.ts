@@ -25,8 +25,18 @@ export type LookReply = {schema_version: 1; min: number; repeated: Repeated[]; a
 
 const refused = (at: number, why: string) => new CortexError('INVALID_INPUT', `lesson ${at + 1}: ${why}. Nothing was proposed`);
 
-// A sentence that ends, after a word that is not an abbreviation, and another one that begins.
-const TWO_SENTENCES = /[\p{L}\p{N}]{3}[.!?…]["»”')\]]*\s+["«“'(¿¡]*\p{Lu}/u;
+// A sentence that ends and another one that begins, with a capital or without it. A word of one or two letters, or one of these
+// before a small letter, is an abbreviation, as a title always is; a number at the start is that of a list.
+const TITLES = new Set(['dra', 'prof', 'sra', 'srta']);
+const SHORTENED = new Set(['aprox', 'approx', 'art', 'avda', 'cap', 'dept', 'dpto', 'etc', 'ext', 'fig', 'max', 'min', 'num', 'pag', 'pags', 'tel', 'vol']);
+function twoSentences(text: string): boolean {
+  if (/;\s+\S/u.test(text)) return true;
+  return [...text.matchAll(/([\p{L}\p{N}]+)([.!?…]+)(["»”')\]]*)\s+["«“'(¿¡]*(\p{L})/gu)].some(({index, 1: word, 2: mark, 3: closing, 4: next}) => {
+    if ([...word].length < 3 && !(/\p{N}/u.test(word) && index > 0)) return false;
+    if (TITLES.has(loose(word))) return false;
+    return /\p{Lu}/u.test(next) || (/^[.!?]$/.test(mark) && closing === '' && !SHORTENED.has(loose(word)));
+  });
+}
 const line = (value: unknown, at: number, name: string) => {
   let text: string;
   try { text = bounded(value, MAX_LESSON_BYTES).trim(); } catch { throw refused(at, `${name} is needed, of ${MAX_LESSON_BYTES} bytes at most`); }
@@ -35,13 +45,23 @@ const line = (value: unknown, at: number, name: string) => {
   return text;
 };
 
+// The same words whatever their capitals, accents, spaces and final stops.
+const bare = (text: string) => loose(text).replace(/[\s.!…]+$/u, '');
+// Said in other words, it is not known either, and the card has to point it out.
+const UNKNOWN = new Set(['unknown', 'not known', 'no se conoce', 'no se sabe', 'desconocido']);
+const isUnknown = (text: string) => UNKNOWN.has(bare(text));
+
 type Asked = Omit<Lesson, 'project'> & {project?: string};
 function askedFrom(value: unknown, at: number): Asked {
   const data = object(value);
   only(data, ['statement', 'applies_when', 'not_when', 'project', 'episodes']);
   const statement = line(data.statement, at, 'statement');
-  if (TWO_SENTENCES.test(statement)) throw refused(at, 'statement says more than one thing. Propose one lesson for each');
-  const [applies_when, not_when] = (['applies_when', 'not_when'] as const).map(name => line(data[name], at, `${name} (or "unknown")`));
+  if (isUnknown(statement)) throw refused(at, 'statement says nothing');
+  if (twoSentences(statement)) throw refused(at, 'statement says more than one thing. Propose one lesson for each');
+  const [applies_when, not_when] = (['applies_when', 'not_when'] as const).map(name => {
+    const text = line(data[name], at, `${name} (or "unknown")`);
+    return isUnknown(text) ? 'unknown' : text;
+  });
   if (!Array.isArray(data.episodes) || data.episodes.length < 1 || data.episodes.length > MAX_CITED) {
     throw refused(at, `episodes names from 1 to ${MAX_CITED} episodes`);
   }
@@ -105,7 +125,6 @@ export const lessonReader = (database: string): LessonReader => (main, episodes,
 });
 
 // The same question: the same three sentences about the same project, whatever their capitals, accents, spaces and final stops.
-const bare = (text: string) => loose(text).replace(/[\s.!…]+$/u, '');
 const question = ({statement, applies_when, not_when, project}: Lesson) => JSON.stringify([statement, applies_when, not_when, project].map(bare));
 
 // Takes what the person or their assistant wrote to the tray, each statement as a card of its own. It is refused whole if any of them is wrong,
@@ -143,7 +162,7 @@ export function propose(tray: TidyStore, main: Store, owner: Scope, paths: Paths
         if (main.sameText(scope.namespace, lessonText(lesson), [], {kind: null, project: orNull(lesson.project)}).identical.length > 0) {
           return {outcome: 'already_saved' as const, proposal_id: null};
         }
-        if (before.length > 0 && lesson.episodes.every(id => isKnown(views.get(id)!, seenIn(before, views)))) {
+        if (before.length > 0 && !lesson.episodes.some(id => isNewCase(views.get(id)!, seenIn(before, views)))) {
           return {outcome: 'answered_before' as const, proposal_id: null};
         }
         if (room() <= 0) return {outcome: 'left_out' as const, proposal_id: null};
@@ -167,6 +186,10 @@ function seenIn(rows: TidyRow[], views: Map<string, EpisodeView>): Seen {
 }
 // Nothing new: one of those, or another account of the same proof.
 const isKnown = (episode: EpisodeView, {ids, episodes}: Seen) => ids.has(episode.episode_id) || episodes.some(other => sameProof(episode, other));
+// Something new about what was answered. A card has every episode there is of the intent of those it cites, so another one of
+// that intent came after the answer. One of something else, or without an intent, says nothing of it nor when it came.
+const isNewCase = (episode: EpisodeView, seen: Seen) => !isKnown(episode, seen) && episode.intent !== 'unknown' &&
+  seen.episodes.some(other => other.project === episode.project && loose(other.intent) === loose(episode.intent));
 
 // What repeats: the episodes of one intent and project that ended badly, from `min` cases with a proof on. It only says so, with
 // the cases in front.
@@ -196,4 +219,3 @@ export function look(tray: TidyStore | undefined, main: Store, owner: Scope, pat
   }
   return reply;
 }
-

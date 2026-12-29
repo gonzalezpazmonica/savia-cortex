@@ -86,11 +86,11 @@ cortex ordenar ver     <scope.json> <database> <proposal-store> lesson
 ```
 
 - `proposed_by` is `"person"` or the name of a model, as declared.
-- `statement`, `applies_when` and `not_when` are required, of one line and 200 bytes at most. A `when` that is not known is written `"unknown"`. A statement with two sentences is refused: propose two.
+- `statement`, `applies_when` and `not_when` are required, of one line and 200 bytes at most. A `when` that is not known is written `"unknown"`; `not known`, `no se conoce`, `no se sabe` and `desconocido`, alone, are taken as the same. A statement that says only that, or that has two sentences or two parts joined by a semicolon, is refused: propose two.
 - `episodes` are 1 to 10, all of one project, which is that of the lesson. `project` may be given and must be the same.
 - One that is malformed (`INVALID_INPUT`), names an episode that is not there (`NOT_FOUND`) or holds a withdrawn text (`WITHDRAWN_BEFORE`, naming the field) refuses all of them.
 
-Each `outcome` is `added`, `already_waiting`, `already_saved` (a note says it), `answered_before` or `left_out` (50 wait in the tray). A lesson already answered or undone is taken again only if it cites a new case: an episode that was not on its card, nor tells the same proof as one that was. The same lesson is the same three sentences and project, whatever their capitals, accents, spaces and final stop; **reworded, it is another one**.
+Each `outcome` is `added`, `already_waiting`, `already_saved` (a note says it), `answered_before` or `left_out` (50 wait in the tray). A lesson already answered or undone is taken again only if it cites a new case: an episode recorded after the answer, of the same intent and project as those its card had, however it ended, that does not tell the same proof as one of them. An older episode, one of something else or one without an intent does not bring it back. If the database was restored from a copy from before a yes, that yes does not count as an answer. The same lesson is the same three sentences and project, whatever their capitals, accents, spaces and final stop; **reworded, it is another one**.
 
 The text lives in the episode file, at most 100 lessons in it, also after the answer, so that it is recognised. A lesson goes when none of its episodes is left, when it holds a withdrawn text, and when it repeats a whole field of an episode that was forgotten or withdrawn and that none of the others has. It is not shown from the next read on, and its bytes go with `forget` or the next write. To delete the text of one, forget its episodes.
 

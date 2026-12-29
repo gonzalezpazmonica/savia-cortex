@@ -215,7 +215,8 @@ Its answers are `approve`, `reject` and `later`, without `record_id`. The hash c
 
 - `approve` goes through the entry of any accepted proposal, with its checks, and gives an ordinary note with the door of the yes. `reject` changes no note.
 - The codes it adds: `ALREADY_SAVED` and `SIMILAR_NOTE` (a note says the same, or almost) and `NOTE_SET_ASIDE` (one set aside does; recover it), with the notes in `changed`. The card goes on waiting. `CHANGED` here means that nothing holds the lesson any more, or that it held a withdrawn or forgotten text: it says neither which nor why, and it has no `changed`.
-- Undoing sets the note aside; `cortex recover` brings it back. If it was corrected since, `CHANGED_SINCE`; if withdrawn, `WITHDRAWN`. `returns` is empty.
+- Undoing sets the note aside; `cortex recover` brings it back. If it was corrected since, or undone and then recovered by hand, `CHANGED_SINCE`; if withdrawn, `WITHDRAWN`. `returns` is empty. With `undone` and `would_undo` come `also_affected`, the notes that derive from it, and `also_claims`, the conclusions that rest on any of them: they stop being used with it, and come back with it.
+- While lessons wait, every order of the tray that reads them looks for withdrawn texts in them and in their episodes, at the [cost of reading episodes](episodes-v0.md#cost): with many long ones, some seconds, and tens on a busy machine.
 
 ## The command
 

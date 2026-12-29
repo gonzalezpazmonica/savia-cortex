@@ -7,7 +7,7 @@
 - `cortex lessons look` says by rules what has ended badly again and again, with the cases in front. `cortex lessons propose` takes to the tidy tray lessons written by the person or their assistant: one statement, when it applies, when it does not, and the episodes that hold it.
 - The tray has one more kind, `lesson`. Its card shows the exact text that would be saved, its episodes, and those of the same intent that ended the other way or decide nothing. Approved, it is an ordinary note whose source names the episodes; undone, that note is set aside.
 - The text of a candidate is kept in the episode file and the tray holds a reference. The main database gets no table.
-- An answer is remembered until a new case is cited.
+- An answer is remembered until a new case is cited: an episode of the same intent recorded after it. Another one, older or of something else, does not reopen it.
 
 ## Why
 
@@ -25,6 +25,8 @@ Episodes are not knowledge and nothing answers with them. What they teach needs 
 - Rules compare the intent as it was written: the same thing told with other words does not group.
 - A proof is named, never opened. Whoever records episodes can invent them, and whoever can run commands as the person can answer for them.
 - A lesson that is reworded is not recognised as answered or withdrawn, as with any note. This includes changing only one of its whens.
+- A lesson answered with episodes that had no intent stays answered: nothing tells whether another one is a new case of it.
+- That a statement says one thing is a rule of punctuation. It does not see two ideas joined by a comma or by «and», nor a sentence that ends in a word of one or two letters, taken as an abbreviation.
 - The text of a rejected lesson stays in the episode file until its episodes are forgotten.
 - Without the episode file the lessons that wait cannot be shown. Those approved are notes and stay.
 - Forgetting an episode, or withdrawing a note that one of them names, does not touch a lesson already approved: it is a note, its source goes on naming the episodes, and it is withdrawn or set aside as any other.

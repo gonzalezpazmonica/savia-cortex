@@ -178,6 +178,13 @@ function appliedText({kind, batch_id, cards}: ApplyReply): string {
   return lines.join('\n') + '\n';
 }
 
+// What goes with a lesson that is undone, by its identifiers.
+function alsoText({also_affected = [], also_claims = []}: UndoneCard, applied: boolean): string[] {
+  const ids = [...also_affected, ...also_claims];
+  return ids.length === 0 ? [] : [`  Con ella ${applied ? 'dejan' : 'dejarían'} de usarse también ${count(also_affected.length, 'nota que deriva', 'notas que derivan')} de ella y ` +
+    `${count(also_claims.length, 'conclusión que se apoya', 'conclusiones que se apoyan')} en ellas:`, ...ids.map(id => `  - ${one(id)}`)];
+}
+
 function undoneText({applied, cards}: UndoReply): string {
   const says: Record<UndoneCard['outcome'], string> = {undone: 'deshecha: sus notas vuelven a estar como estaban', would_undo: 'se puede deshacer: sus notas volverían a estar como estaban',
     already_undone: 'ya estaba deshecha', not_undone: ''};
@@ -185,7 +192,8 @@ function undoneText({applied, cards}: UndoReply): string {
   const lines = cards.flatMap(card => [`Tarjeta ${card.proposal_id} (${TITLES[card.kind]}): ${card.code ? UNDONE[card.code] : (card.kind === 'lesson' ? lesson : says)[card.outcome]}.`,
     ...card.notes.map(note => noteText(note, `Nota ${STATES[note.state]}`)),
     ...(card.now ? [noteText(card.now, `Lo que hay ahora, nota ${STATES[card.now.state]}`)] : []),
-    ...(card.not_in_use.length === 0 ? [] : ['  Alguna sigue sin usarse: deriva de una nota apartada. Recupera aquella.'])]);
+    ...(card.not_in_use.length === 0 ? [] : ['  Alguna sigue sin usarse: deriva de una nota apartada. Recupera aquella.']),
+    ...alsoText(card, applied)]);
   if (!applied) lines.push('Nada ha cambiado.' + (cards.some(card => card.outcome === 'would_undo') ? ' Para hacerlo: «cortex ordenar deshacer» con --yes.' : ''));
   return lines.join('\n') + '\n';
 }

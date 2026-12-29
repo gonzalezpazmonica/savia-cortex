@@ -327,7 +327,8 @@ export class TidyStore {
     });
   }
 
-  // The lessons of this scope, whatever their state, and `use` to add others in the same write, while there is room.
+  // The lessons of this scope, whatever their state, and `use` to add others in the same write, while there is room. One applied
+  // without its receipt is not among them: the database is another copy, where it was not applied (as in `decided`).
   lessons<T>(main: Store, owner: Scope, use: (rows: TidyRow[], add: (lessonId: string, file: string, by: 'person' | {model: string}) => string,
       room: () => number) => T): T {
     const scope = scopeFrom(owner);
@@ -335,7 +336,9 @@ export class TidyStore {
     return this.transaction(() => {
       this.settle(main, scope);
       let room = MAX_WAITING - this.prune(main, scope, fallen).length;
-      return use(this.rows(scope, "kind='lesson'"), (lessonId, file, by) => {
+      const rows = this.rows(scope, "kind='lesson'");
+      const accepted = new Map(main.acceptances(rows.filter(row => row.state === 'applied').map(row => ({...scope, id: row.proposal_id}))));
+      return use(rows.filter(row => row.state !== 'applied' || accepted.has(row.proposal_id)), (lessonId, file, by) => {
         const [id, model] = [randomUUID(), by === 'person' ? null : modelFrom(by.model)];
         this.db.prepare(`INSERT INTO tidy_proposals VALUES(?,?,?,'lesson','from_episodes',?,?,'[]',?,?,'waiting',NULL,NULL,NULL,NULL,NULL)`)
           .run(id, scope.principal, scope.namespace, model === null ? 'person' : 'model', model, JSON.stringify([lessonId]), new Date().toISOString());

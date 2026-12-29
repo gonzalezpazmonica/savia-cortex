@@ -237,7 +237,9 @@ function answerLesson(tray: TidyStore, main: Store, scope: Scope, row: TidyRow, 
 export type Before = Pick<Version, 'record_id' | 'state' | 'text' | 'source_ref' | 'observed_at' | 'recorded_at' | 'kind' | 'project'> & {entered_via: string};
 export type UndoneCard = {proposal_id: string; kind: Kind; answer: string; outcome: TidyUndone['outcome']; code?: TidyUndone['code'];
   // What the card was about, and `now`, what is in the place of the note that stayed. Neither when a note was withdrawn.
-  notes: Before[]; now: Before | null; returns: string[]; not_in_use: string[]};
+  notes: Before[]; now: Before | null; returns: string[]; not_in_use: string[];
+  // Only of a lesson that is or would be undone: the notes that derive from it and the conclusions that rest on them, which stop being used too.
+  also_affected?: string[]; also_claims?: string[]};
 export type UndoReply = {schema_version: 1; batch_id: string; applied: boolean; cards: UndoneCard[]};
 
 // Undoes a card, or every applied card of a batch, from the last one to the first. Without `apply` it only says, card by card,
@@ -266,18 +268,22 @@ export function undo(tray: TidyStore, main: Store, owner: Scope, id: string, app
 }
 
 // Undoing a yes to a lesson sets its note aside: it stops being used and `cortex recover` brings it back.
-function undoLesson(tray: TidyStore, main: Store, scope: Scope, row: TidyRow, apply: boolean): TidyUndone {
+function undoLesson(tray: TidyStore, main: Store, scope: Scope, row: TidyRow, apply: boolean): TidyUndone & Pick<UndoneCard, 'also_affected' | 'also_claims'> {
   const id = row.subject!;
   const now = main.tidyStandings(scope.namespace, [[id]])[0].get(id)!;
   const said = (outcome: TidyUndone['outcome'], code?: TidyUndone['code']): TidyUndone => ({outcome, returns: [], not_in_use: [], ...(code && {code})});
-  if (row.state === 'undone') return said('already_undone');
+  // Recovered by hand since: it is in use, and that was the person's doing.
+  if (row.state === 'undone') return now === 'current' ? said('not_undone', 'CHANGED_SINCE') : said('already_undone');
   if (now === 'withdrawn') return said('not_undone', 'WITHDRAWN');
   if (now === 'not_found') return said('not_undone', 'NOT_IN_DATABASE');
   if (now === 'replaced') return said('not_undone', 'CHANGED_SINCE');
-  if (!apply) return said(now === 'set_aside' ? 'already_undone' : 'would_undo');
-  if (now === 'current') main.setAside(scope, 'set_aside', {record_id: id, expected_version: 1}, true);
-  tray.undone(row.proposal_id);
-  return said(now === 'current' ? 'undone' : 'already_undone');
+  if (now === 'set_aside') {
+    if (apply) tray.undone(row.proposal_id);
+    return said('already_undone');
+  }
+  const {also_affected, also_claims} = main.setAside(scope, 'set_aside', {record_id: id, expected_version: 1}, apply);
+  if (apply) tray.undone(row.proposal_id);
+  return {...said(apply ? 'undone' : 'would_undo'), also_affected, also_claims};
 }
 
 function describe(main: Store, scope: Scope, row: TidyRow): {notes: Before[]; now: Before | null} {
