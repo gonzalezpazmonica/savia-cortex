@@ -641,7 +641,7 @@ test('C7: a proposal of a note withdrawn is gone, and proposing a withdrawn text
 test('C8: without --tidy there is nothing new and every tool answers as before; with it only the state moves', {timeout: HANG_MS}, async t => {
   const f = tray(t);
   f.cards('contradiction', [BRIDGE]);
-  const NEW = ['cortex_tidy_ask', 'cortex_tidy_batch', 'cortex_tidy_undo'];
+  const NEW = ['cortex_tidy_ask', 'cortex_tidy_batch', 'cortex_tidy_search', 'cortex_tidy_undo'];
   // The status of a note is said in every launch since SC-003 annex A4.
   const before = await connect(t, f, {flags: ['--proposals', f.proposals, '--form']});
   const after = await connect(t, f);
@@ -665,7 +665,7 @@ test('C8: an expired identity gets nothing of the tray', {timeout: HANG_MS}, asy
   const f = tray(t);
   f.cards('contradiction', [BRIDGE]);
   const s = await connect(t, {...f, scopePath: f.scopeFile('late.json', {...scope, expires_at: '2026-01-01T00:00:00Z'})}, {person: answers(KEEP_1)});
-  for (const [name, args] of [['cortex_tidy_batch', {}], ['cortex_tidy_ask', {kind: 'contradiction', batch_hash: '0'.repeat(64)}], ['cortex_tidy_undo', {id: 'x'}]] as const) {
+  for (const [name, args] of [['cortex_tidy_search', {}], ['cortex_tidy_batch', {}], ['cortex_tidy_ask', {kind: 'contradiction', batch_hash: '0'.repeat(64)}], ['cortex_tidy_undo', {id: 'x'}]] as const) {
     assert.equal((await s.raw(name, args)).content[0].text, 'IDENTITY_EXPIRED');
   }
 });
@@ -673,7 +673,7 @@ test('C8: an expired identity gets nothing of the tray', {timeout: HANG_MS}, asy
 test('the documents say what the form does and what it does not', () => {
   const read = (file: string) => readFileSync(join(root, file), 'utf8');
   assert.match(read('docs/specs/SC-021-tidy-in-conversation.md'), /^\*\*Status:\*\* PROPOSED/m);
-  for (const name of ['cortex_tidy_batch', 'cortex_tidy_ask', 'cortex_tidy_undo']) assert.ok(read('docs/contracts/mcp-v0.md').includes(name), name);
+  for (const name of ['cortex_tidy_search', 'cortex_tidy_batch', 'cortex_tidy_ask', 'cortex_tidy_undo']) assert.ok(read('docs/contracts/mcp-v0.md').includes(name), name);
   assert.match(read('docs/contracts/mcp-v0-proposals.md'), /\[--form\] \[--tidy\]/);
   assert.match(read('docs/guides/tidy-in-conversation.md'), /--tidy/);
 });

@@ -83,13 +83,13 @@ test('reader(scope) gives what reads.ts publishes, under the rules of every comm
 });
 
 // SC-026: an episode is not knowledge. Only its own command and that of the lessons (SC-004 A1) reach the file, and only when
-// one of them, or the tidy tray from the terminal, is run.
+// one of them, or the tidy tray, from the terminal or from a server launched with --tidy, is run.
 test('no read of notes, no start-up and no MCP module reaches the episode store', () => {
   const sources = readdirSync(SRC, {recursive: true, encoding: 'utf8'}).filter(file => file.endsWith('.ts'));
   const naming = (module: string) => sources.filter(file => file !== `${module}.ts` &&
     new RegExp(`['"/]${module}\\.ts['"]`).test(readFileSync(join(SRC, file), 'utf8'))).sort();
   assert.deepEqual(naming('episode_store'), ['episodes_cli.ts', 'lessons.ts']);
-  assert.deepEqual(naming('lessons'), ['lessons_cli.ts', 'tidy_cli.ts']);
+  assert.deepEqual(naming('lessons'), ['lessons_cli.ts', 'mcp.ts', 'tidy_cli.ts']);
   assert.deepEqual(naming('lessons_cli'), ['cli.ts']);
   // Nothing that is loaded with a module reaches it either, however many steps away.
   const reached = (name: string, seen = new Set<string>()): Set<string> => {
@@ -102,7 +102,7 @@ test('no read of notes, no start-up and no MCP module reaches the episode store'
   assert.deepEqual(naming('episodes_cli'), ['cli.ts']);
   // Loaded only by `cortex episodes`: no static import of it.
   assert.ok(!imports('cli', true).includes('episodes_cli'));
-  assert.ok(!imports('cli', true).includes('lessons_cli') && !imports('tidy_cli', true).includes('lessons'));
+  assert.ok(!imports('cli', true).includes('lessons_cli') && !imports('tidy_cli', true).includes('lessons') && !imports('mcp', true).includes('lessons'));
   assert.match(readFileSync(join(SRC, 'cli.ts'), 'utf8'), /args\[0\] === 'episodes'\) return \(await import\('\.\/episodes_cli\.ts'\)\)/);
 });
 
