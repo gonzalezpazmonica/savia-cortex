@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { CallToolResult, Tool } from '@modelcontextprotocol/sdk/types.js';
-import { isExpired, type Clock, type Identity } from './identity.ts';
+import { isExpired, type Identity } from './identity.ts';
 import {
   MAX_LABEL_BYTES, MAX_LISTED_PENDING, TOOL_VERSIONS, advice, checkArguments, envelope, envelopeSchema, invalidInput, type Pending,
   type Warning,
@@ -190,7 +190,6 @@ export type ProposalDependencies = {
   proposals: Pick<ProposalStore, 'create' | 'status' | 'list' | 'keyed'>;
   clientInfo: () => ClientInfo;
   diagnostic: (code: string) => void;
-  now?: Clock;
   approve?: (id: string, request: {signal?: AbortSignal}) => Promise<Approval>;
   warnings?: () => Warning[];
   // Runs a creation with the clock of the store stopped, so that a time the server fills in is the one the
@@ -210,7 +209,7 @@ function declared(value: unknown): string | undefined {
 export function proposalHandler(deps: ProposalDependencies): (call: Call, signal?: AbortSignal) => CallToolResult | Promise<CallToolResult> {
   const {identity, records, proposals} = deps;
   const {scope} = identity;
-  const stamp = deps.stamp ?? (<T>(run: (time: string) => T) => run(new Date(deps.now?.() ?? Date.now()).toISOString()));
+  const stamp = deps.stamp ?? (<T>(run: (time: string) => T) => run(new Date().toISOString()));
   const answer = (tool: ToolName | typeof STATUS_TOOL, data: Record<string, unknown>): CallToolResult => {
     const version = TOOL_VERSIONS[tool];
     const structuredContent = envelope(data, version, version === '1' ? [] : deps.warnings?.());
@@ -224,7 +223,7 @@ export function proposalHandler(deps: ProposalDependencies): (call: Call, signal
   const status = (call: Call): CallToolResult => {
     if (call.task !== undefined) throw invalidInput('task', 'is not supported');
     const id = checkArguments(STATUS_TOOL, call.arguments).proposal_id as string;
-    if (isExpired(identity, deps.now)) return refusal('IDENTITY_EXPIRED');
+    if (isExpired(identity)) return refusal('IDENTITY_EXPIRED');
     try {
       return answer(STATUS_TOOL, proposals.status(id, scope) as unknown as Record<string, unknown>);
     } catch (error) {
@@ -342,7 +341,7 @@ export function proposalHandler(deps: ProposalDependencies): (call: Call, signal
     if (call.task !== undefined) throw invalidInput('task', 'is not supported');
     const input = checkArguments(name, call.arguments);
     // 2: identity, before any read or write; a replay is refused too.
-    if (isExpired(identity, deps.now)) return refusal('IDENTITY_EXPIRED');
+    if (isExpired(identity)) return refusal('IDENTITY_EXPIRED');
     try {
       const notes = notesLike(operation, input);
       const holder = notes?.identical[0];
@@ -378,12 +377,6 @@ export function openProposals(options: Omit<ProposalDependencies, 'proposals' | 
   // The read tools keep their longer wait on their own connection.
   const records = new Store(options.mainPath, true, undefined, BUSY_MS);
   let proposals: ProposalStore;
-  const clock = options.now ?? Date.now;
-  let held: number | undefined;
-  const stamp = <T>(run: (time: string) => T): T => {
-    held = clock();
-    try { return run(new Date(held).toISOString()); } finally { held = undefined; }
-  };
   try {
     refuseMainDatabase(options.path, options.mainPath);
     if (records.restoreMark() === undefined) {
@@ -391,7 +384,7 @@ export function openProposals(options: Omit<ProposalDependencies, 'proposals' | 
       options.diagnostic('PROPOSALS_UNAVAILABLE_NO_RESTORE_MARK');
       return undefined;
     }
-    proposals = new ProposalStore(options.path, {mainPath: options.mainPath, busyMs: BUSY_MS, now: () => held ?? clock()});
+    proposals = new ProposalStore(options.path, {mainPath: options.mainPath, busyMs: BUSY_MS});
   } catch (error) {
     records.close();
     throw error;
@@ -399,7 +392,7 @@ export function openProposals(options: Omit<ProposalDependencies, 'proposals' | 
   const approve = options.form && formApproval({...options.form, databasePath: options.mainPath,
     proposalsPath: options.path, diagnostic: options.diagnostic,
     status: id => proposals.status(id, options.identity.scope)});
-  const handle = proposalHandler({...options, records, proposals, approve, stamp});
+  const handle = proposalHandler({...options, records, proposals, approve, stamp: run => proposals.stamped(run)});
   // The proposals of this identity that wait for the person, without their text. Null if they cannot be listed.
   const pending = (): Pending | null => {
     try {

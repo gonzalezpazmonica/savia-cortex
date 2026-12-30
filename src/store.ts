@@ -164,6 +164,9 @@ export type BatchSteps = {
   sources(apply: (db: DatabaseSync, namespace: string) => void): void;
 };
 
+// Asked once, when the module is loaded, of an in-memory database: no option of a store answers for it.
+const ownRuntime = fts5Problem();
+
 export type StoreOptions = {
   // Take the exclusive restore lock before the database is opened and keep it until close().
   // The CLI sets it for `restore`, so even the schema statements of the open are covered.
@@ -188,13 +191,8 @@ export type StoreOptions = {
   afterWithdrawalRecorded?: () => void;
   // Test seam (SC-013): how far `export-set` or `restore-set` has got.
   onSetStep?: (step: SetStep) => void;
-  // Test seam: how long `export-set` may keep the others from saving before it gives way.
-  setLockMs?: number;
-  // Test seam: the clock of that limit, in milliseconds.
-  setClock?: () => number;
+  // May lower how many derived records a withdrawal walks, never raise it.
   traversalBound?: number;
-  // SC-027: the clock that the agenda is compared with, in milliseconds since the epoch. SC-031 takes the day from it.
-  clock?: () => number;
   // SC-031: order as if no note had been delivered (`--no-uses`).
   noUses?: boolean;
 };
@@ -240,10 +238,12 @@ export class Store {
   // (22.16.0) node:sqlite finalized a statement that only its iterator references
   // if the GC ran mid-export.
 
-  constructor(path: string, readOnly = false, runtimeProblem: () => string | undefined = fts5Problem,
+  constructor(path: string, readOnly = false, runtimeProblem?: () => string | undefined,
               busyTimeoutMs = readOnly ? READ_BUSY_TIMEOUT_MS : BUSY_TIMEOUT_MS,
               options: StoreOptions = {}) {
-    checkRuntime(runtimeProblem);
+    // What a caller says of the runtime can add a refusal, never take away the check of Cortex.
+    checkRuntime(() => ownRuntime);
+    if (runtimeProblem) checkRuntime(runtimeProblem);
     this.readOnly = readOnly;
     this.options = options;
     this.path = path;
@@ -326,7 +326,13 @@ export class Store {
     } catch { /* nor is a reply or a clock that counting cannot take */ }
   }
 
-  private clock = () => (this.options.clock ?? Date.now)();
+  // SC-027: the clock that the agenda is compared with, in milliseconds since the epoch. SC-031 takes the day from it.
+  private clock = () => Date.now();
+
+  private get traversalBound(): number {
+    const {traversalBound: asked} = this.options;
+    return Number.isInteger(asked) ? Math.min(asked!, claims.DEFAULT_TRAVERSAL_BOUND) : claims.DEFAULT_TRAVERSAL_BOUND;
+  }
 
   // SC-027: one write of the agenda (src/agenda.ts), in one transaction and with its receipt.
   inAgenda(scope: Scope, write: agenda.AgendaWrite): {agenda_id: string; receipt: string} {
@@ -764,7 +770,7 @@ export class Store {
   // How many other records a revocation of these would withdraw with them; undefined past the traversal bound.
   dependents(namespace: string, notes: string | string[]): number | undefined {
     if (!claims.hasClaims(this.db)) return 0;
-    const below = claims.descendants(this.db, namespace, [notes].flat(), this.options.traversalBound ?? claims.DEFAULT_TRAVERSAL_BOUND);
+    const below = claims.descendants(this.db, namespace, [notes].flat(), this.traversalBound);
     const version = this.db.prepare('SELECT version FROM records WHERE namespace=? AND id=?');
     return below?.filter(child => version.get(namespace, child)?.version === 1).length;
   }
@@ -2064,7 +2070,7 @@ export class Store {
         const ids = named === undefined ? [] : (Array.isArray(named) && named.length >= 1 && named.length <= claims.MAX_REFS ?
           named.map(value => bounded(value, 128)) : (() => { throw new CortexError('INVALID_INPUT'); })());
         if (new Set(ids).size !== ids.length) throw new CortexError('INVALID_INPUT');
-        const bound = this.options.traversalBound ?? claims.DEFAULT_TRAVERSAL_BOUND;
+        const bound = this.traversalBound;
         // Record first: the sources are disabled and every dependent claim is marked stale and
         // pending in one transaction, before any other result can be served (rule 4).
         let watermark = '';
@@ -2153,7 +2159,7 @@ export class Store {
         return exportBundle(this.db, this.ledger, namespace, this.readOnly, this.hidden(namespace), data.history === true);
       case 'export-set':
         return exportSet({db: this.db, ledger: this.ledger, path: this.path, namespace, hidden: this.hidden(namespace),
-          transaction: apply => this.transaction(apply), lockMs: this.options.setLockMs, clock: this.options.setClock, onStep: this.options.onSetStep}, data);
+          transaction: apply => this.transaction(apply), onStep: this.options.onSetStep}, data);
       case 'restore': {
         const bundle = readBundle(namespace, data);
         return this.locked(() => {

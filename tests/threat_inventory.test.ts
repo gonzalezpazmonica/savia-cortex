@@ -1,3 +1,4 @@
+import { proposalStore } from './support/clock.ts';
 import { HANG_MS, measured } from './support/hang.ts';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
@@ -401,7 +402,7 @@ test('clock: an identity seen as expired stays expired when the clock goes back'
 test('clock: a proposal already marked expired stays expired when the clock goes back', t => {
   const w = marked(t);
   let now = EPOCH;
-  const queue = new ProposalStore(w.proposals, {mainPath: w.db, now: () => now, ttlMs: HOUR});
+  const queue = proposalStore(w.proposals, {mainPath: w.db, now: () => now, ttlMs: HOUR});
   t.after(() => queue.close());
   const made = queue.create(scope, 'observe', proposal('a', 'stale'));
   now += 2 * HOUR;
@@ -416,7 +417,7 @@ test('clock: a proposal already marked expired stays expired when the clock goes
 test('clock: a proposal is not shown under a clock earlier than its own creation', t => {
   const w = marked(t);
   let now = EPOCH;
-  const queue = new ProposalStore(w.proposals, {mainPath: w.db, now: () => now, ttlMs: HOUR});
+  const queue = proposalStore(w.proposals, {mainPath: w.db, now: () => now, ttlMs: HOUR});
   t.after(() => queue.close());
   const made = queue.create(scope, 'observe', proposal('a', 'stale'));
   assert.equal(queue.show(made.proposal_id).payload?.text, 'stale');
@@ -432,7 +433,7 @@ test('clock: a proposal is not shown under a clock earlier than its own creation
 test('clock: a proposal from a later time can still be rejected', t => {
   const w = marked(t);
   let now = EPOCH;
-  const queue = new ProposalStore(w.proposals, {mainPath: w.db, now: () => now, ttlMs: HOUR});
+  const queue = proposalStore(w.proposals, {mainPath: w.db, now: () => now, ttlMs: HOUR});
   t.after(() => queue.close());
   const made = queue.create(scope, 'observe', proposal('a', 'stale'));
   now = EPOCH - 24 * HOUR;

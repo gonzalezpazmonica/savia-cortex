@@ -610,12 +610,11 @@ export type SetStep = 'taking' | 'snapshot' | 'part' | 'publish' | 'read';
 export type Exporting = {
   db: DatabaseSync; ledger: Ledger; path: string; namespace: string; hidden: Hidden;
   transaction: <T>(apply: () => T) => T;
-  // Longest time that the others are kept from saving; LOCK_MS unless a test says another.
-  lockMs?: number;
-  // What that time is measured with, in milliseconds; the monotonic clock of the process unless a test says another.
-  clock?: () => number;
   onStep?: (step: SetStep) => void;
 };
+
+// What LOCK_MS is measured with. Neither is an option: no program that opens a store can lengthen it.
+const lockClock = () => Number(process.hrtime.bigint()) / 1e6;
 
 // How long a copy waits to take its snapshot, and in turns of how much. A process that saves without rest lets go of the
 // write lock for an instant at a time: SQLite asks less and less often, so many short waits find that instant and a long
@@ -644,7 +643,7 @@ function inTurn<T>(db: DatabaseSync, take: () => T): T {
   } finally { db.exec(`PRAGMA busy_timeout=${usual}`); }
 }
 
-export function exportSet({db, ledger, path, namespace, hidden, transaction, lockMs = LOCK_MS, clock = () => performance.now(), onStep}: Exporting, input: unknown) {
+export function exportSet({db, ledger, path, namespace, hidden, transaction, onStep}: Exporting, input: unknown) {
   const {directory, withHistory} = setRequest(input, true);
   const set_id = randomUUID();
   const name = randomUUID();
@@ -662,13 +661,13 @@ export function exportSet({db, ledger, path, namespace, hidden, transaction, loc
   };
   try {
     const {kept, watermark} = inTurn(db, () => transaction(() => {
-      const until = clock() + lockMs;
+      const until = lockClock() + LOCK_MS;
       removeLeftovers(beside);
       checkDestination(directory);
       completeLedger(db, ledger);
       const kept = keptBack(db, ledger, namespace, hidden);
       snapshot = openSnapshot(file, partial);
-      try { takeSnapshot(snapshot, beside, namespace, kept, withHistory, () => clock() > until, onStep); } catch (error) { discard(); throw error; }
+      try { takeSnapshot(snapshot, beside, namespace, kept, withHistory, () => lockClock() > until, onStep); } catch (error) { discard(); throw error; }
       return {kept, watermark: currentWatermark(db, ledger, namespace)};
     }));
     const source = sourceOf(snapshot!, namespace, kept, withHistory);

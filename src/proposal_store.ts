@@ -30,7 +30,6 @@ const BUSY_MS = 3000;
 
 export type ProposalOptions = {
   mainPath: string;
-  now?: () => number;
   ttlMs?: number;
   maxPending?: number;
   maxBytes?: number;
@@ -272,7 +271,8 @@ function summary(row: Row): ProposalSummary {
 
 export class ProposalStore {
   private readonly db: DatabaseSync;
-  private readonly now: () => number;
+  // Set while `stamped` runs: the clock of the store is stopped then.
+  private held?: number;
   private readonly ttlMs: number;
   private readonly maxPending: number;
   private readonly maxBytes: number;
@@ -282,7 +282,6 @@ export class ProposalStore {
   private mainPath: string;
 
   constructor(path: string, options: ProposalOptions) {
-    this.now = options.now ?? Date.now;
     this.ttlMs = options.ttlMs === undefined ? proposalTtlFromEnv(options.env ?? process.env) : integer(options.ttlMs, 1, MAX_TTL_MS);
     this.maxPending = options.maxPending === undefined ? MAX_PENDING_PER_PRINCIPAL :
       integer(options.maxPending, 1, MAX_PENDING_PER_PRINCIPAL);
@@ -406,6 +405,16 @@ export class ProposalStore {
 
   close() {
     this.db.close();
+  }
+
+  private now(): number {
+    return this.held ?? Date.now();
+  }
+
+  // Runs a creation with the clock of the store stopped, and tells it the time it is dated with. No caller chooses it.
+  stamped<T>(run: (time: string) => T): T {
+    this.held = Date.now();
+    try { return run(new Date(this.held).toISOString()); } finally { this.held = undefined; }
   }
 
   private iso(): string {

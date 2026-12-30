@@ -229,8 +229,11 @@ function configured(configPath: string | undefined): ModelConfig & {path: string
   return {...config, path: config.path};
 }
 
+// The time of the computer, by which the receipts are dated and the monthly caps counted. No caller gives it.
+const now = () => new Date(Date.now());
+
 // The receipts of one handover. `look` makes every check and calls `go` last, once.
-async function handOver(path: string, now: () => Date, look: (go: (config: ModelConfig, at: Date, what: Leaving,
+async function handOver(path: string, look: (go: (config: ModelConfig, at: Date, what: Leaving,
     send: (route: Route) => Promise<Delivery>) => void) => void): Promise<Done> {
   const id = randomUUID();
   // Set by the handover. From then on nothing may hide what became of the delivery.
@@ -274,15 +277,14 @@ async function handOver(path: string, now: () => Date, look: (go: (config: Model
 // One call. `yes` is the fingerprint of the notice the person saw: the notice is made again from what there is
 // now, and if anything of it changed nothing leaves. `done`: how many calls of the plan were made before this one.
 // Each of them comes through here, so a note withdrawn in between is not sent again.
-export async function deliver(request: Where & {yes: string; done?: number; now?: () => Date}, send: Sender): Promise<Done> {
-  const now = request.now ?? (() => new Date());
+export async function deliver(request: Where & {yes: string; done?: number}, send: Sender): Promise<Done> {
   const {path} = configured(request.configPath);
   const plan = planOf(request);
   const done = request.done ?? 0;
   if (!count(plan.calls) || !count(plan.overhead_bytes) || !count(done) || done >= plan.calls) throw new CortexError('INVALID_INPUT');
   try {
     // The last look. `send` is called before the notes are let go, so no write can commit between the two.
-    return await handOver(path, now, go => withNotice(request, ({config: allowed, notice}) => {
+    return await handOver(path, go => withNotice(request, ({config: allowed, notice}) => {
       if (notice.fingerprint !== request.yes) throw changed();
       if (notice.notes.length === 0) throw new CortexError('EGRESS_NOTHING_TO_SEND', 'no note is left to send');
       // The calls said to be done are the last ones written, and one after another from the first: the yes of a pass is
@@ -320,19 +322,18 @@ const examNoticeOf = (config: ModelConfig, plan: ExamPlan): ExamNotice => {
 };
 
 // The caps are looked at here too, so that nobody says yes to what will not be done.
-export function prepareExam(configPath: string | undefined, plan: ExamPlan, now = () => new Date()): ExamNotice {
+export function prepareExam(configPath: string | undefined, plan: ExamPlan): ExamNotice {
   const config = configured(configPath);
   const amount = {calls: plan.calls, tokens: plan.estimated_tokens};
   checkCaps(config, config.path, amount, amount, now());
   return examNoticeOf(config, plan);
 }
 
-export async function deliverExam(request: {configPath: string | undefined; plan: ExamPlan; yes: string; now?: () => Date},
+export async function deliverExam(request: {configPath: string | undefined; plan: ExamPlan; yes: string},
     send: (route: Route) => Promise<Delivery>): Promise<Done> {
-  const now = request.now ?? (() => new Date());
   const {path} = configured(request.configPath);
   const {plan} = request;
-  return handOver(path, now, go => {
+  return handOver(path, go => {
     const config = configured(request.configPath);
     if (config.path !== path || examNoticeOf(config, plan).fingerprint !== request.yes) throw changed();
     const at = now();
@@ -366,7 +367,7 @@ function fileNoticeOf(where: FileWhere, done: number): {config: ModelConfig & {p
       written(config).length - done])}};
 }
 
-export function prepareFile(where: FileWhere, now = () => new Date()): FileNotice {
+export function prepareFile(where: FileWhere): FileNotice {
   const {config, notice} = fileNoticeOf(where, 0);
   const pass = {calls: notice.calls, tokens: notice.estimated_tokens};
   if (notice.calls > 0) checkCaps(config, config.path, pass, pass, now());
@@ -375,15 +376,13 @@ export function prepareFile(where: FileWhere, now = () => new Date()): FileNotic
 
 // One call, with the package number `done`. `holds` is asked with a read of the database open, which is kept until the
 // package is handed over: what was taken out as withdrawn is still all that there is to take out.
-export async function deliverFile(request: FileWhere & {yes: string; done: number; holds: (main: Store) => boolean;
-    now?: () => Date}, send: Sender): Promise<Done> {
-  const now = request.now ?? (() => new Date());
+export async function deliverFile(request: FileWhere & {yes: string; done: number; holds: (main: Store) => boolean}, send: Sender): Promise<Done> {
   const {path} = configured(request.configPath);
   const {done, packs} = request;
   if (!count(done) || done >= packs.length) throw new CortexError('INVALID_INPUT');
   const store = new Store(request.database, true);
   try {
-    return await handOver(path, now, go => {
+    return await handOver(path, go => {
       const {config, scope, notice} = fileNoticeOf(request, done);
       if (config.path !== path || notice.fingerprint !== request.yes) throw changed();
       const last = done === 0 ? [] : written(config).slice(-done);

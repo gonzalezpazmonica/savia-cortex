@@ -1,5 +1,6 @@
 // SC-012: pairing with a one-time code, confirmation and revocation on the computer, and what an
 // unpaired device, a used or expired code, a revoked phone and a foreign page cannot do.
+import { setClock } from './support/clock.ts';
 import { HANG_MS } from './support/hang.ts';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -18,11 +19,11 @@ const MINUTE = 60_000, HOUR = 60 * MINUTE, DAY = 24 * HOUR;
 async function setup(t: TestContext) {
   const made = phoneDir(t);
   const clock = {offset: 0};
-  const now = () => Date.now() + clock.offset;
-  const state = new PhoneState(made.dir, {now});
+  setClock(t, () => Date.now() + clock.offset);
+  const state = new PhoneState(made.dir);
   t.after(() => state.close());
   const code = state.createCode();
-  const server = await startPairedPhone(made.dir, {loopbackForTests: true, now});
+  const server = await startPairedPhone(made.dir, {loopbackForTests: true});
   t.after(() => server.close());
   const phone = () => newPhone(server.origin, made.pem);
   return {...made, state, code, server, clock, phone};

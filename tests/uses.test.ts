@@ -1,5 +1,6 @@
 // SC-031, docs/specs/SC-031-use-counts.md: how many times each note was delivered, counted on this machine only and
 // used to order. All data is invented. Each test has a state directory of its own.
+import { timed } from './support/clock.ts';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -34,7 +35,8 @@ function world(t: TestContext) {
   new Store(database).close();
   let n = 0;
   const main = <T>(run: (store: Store) => T, options: Json = {}, path = database): T => {
-    const store = new Store(path, false, undefined, undefined, {clock: () => DAY, ...options});
+    const {clock = () => DAY, ...rest} = options;
+    const store = timed(clock, () => new Store(path, false, undefined, undefined, rest));
     try { return run(store); } finally { store.close(); }
   };
   const run = (op: string, input: Json) => main(store => store.execute(scope, op as never, input) as Json);
@@ -384,7 +386,7 @@ test('C5: a withdrawal does not wait for the counts as long as it waits for the 
   used(w, gone, 3);
   const holder = new DatabaseSync(countsFile(w)!);
   // The database is given a long wait, so that the bound does not depend on how fast the machine is.
-  const store = new Store(w.database, false, undefined, 20_000, {clock: () => DAY});
+  const store = timed(() => DAY, () => new Store(w.database, false, undefined, 20_000));
   try {
     holder.exec('BEGIN EXCLUSIVE');
     // How long each connection to the counts is told to wait, which the machine does not stretch.
@@ -433,7 +435,7 @@ test('C8: a copy in parts carries no count, and the restored notes start at zero
   w.main(() => {}, {}, copy);
   process.env.CORTEX_WITHDRAWAL_WATERMARK = watermark;
   t.after(() => { delete process.env.CORTEX_WITHDRAWAL_WATERMARK; });
-  const restored = new Store(copy, false, undefined, undefined, {exclusive: true, clock: () => DAY});
+  const restored = timed(() => DAY, () => new Store(copy, false, undefined, undefined, {exclusive: true}));
   try { restored.execute(scope, 'restore-set' as never, {directory: set}); } finally { restored.close(); }
   const report = w.ok(['uses', w.scopePath, copy]);
   assert.match(report, /ninguna todavía/);

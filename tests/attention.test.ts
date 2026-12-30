@@ -1,4 +1,5 @@
 // SC-027 annex A1: what waits for attention, in `cortex agenda due` and at the start of a session. Invented data only.
+import { proposalStore } from './support/clock.ts';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
@@ -143,7 +144,7 @@ test('C3: the proposals that wait for a yes are counted only when the file can b
   assert.deepEqual(attention(store).proposals, {counted: false});
   assert.deepEqual(attention(store, {proposals: w.proposals}).proposals, {counted: false});
   assert.equal(existsSync(w.proposals), false);
-  const queue = new ProposalStore(w.proposals, {mainPath: w.db, now: () => time.now});
+  const queue = proposalStore(w.proposals, {mainPath: w.db, now: () => time.now});
   t.after(() => queue.close());
   assert.deepEqual(attention(store, {proposals: w.proposals}).proposals, {counted: true, waiting: 0});
   const first = queue.create(scope, 'observe', proposal('p1', 'invented proposal one'));
@@ -367,7 +368,7 @@ test('C3: the proposals of a store that goes with another database are not count
   saved(store, 'a', 'invented note');
   const other = w.open(join(w.dir, 'other.sqlite'), {clock: () => time.now});
   saved(other, 'b', 'invented other note');
-  const queue = new ProposalStore(w.proposals, {mainPath: join(w.dir, 'other.sqlite'), now: () => time.now});
+  const queue = proposalStore(w.proposals, {mainPath: join(w.dir, 'other.sqlite'), now: () => time.now});
   t.after(() => queue.close());
   queue.create(scope, 'observe', proposal('p1', 'invented proposal'));
   assert.deepEqual(attention(other, {proposals: w.proposals}).proposals, {counted: true, waiting: 1});

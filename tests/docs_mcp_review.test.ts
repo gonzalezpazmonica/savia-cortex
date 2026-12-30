@@ -54,12 +54,8 @@ function handler(t: TestContext) {
   seed.close();
   const records = new Store(database, true);
   // As openProposals does: a proposal is dated with the very time the server fills in.
-  let held: number | undefined;
-  const proposals = new ProposalStore(join(dir, 'proposals.sqlite'), {mainPath: database, now: () => held ?? Date.now()});
-  const stamp = <T>(run: (time: string) => T): T => {
-    held = Date.now();
-    try { return run(new Date(held).toISOString()); } finally { held = undefined; }
-  };
+  const proposals = new ProposalStore(join(dir, 'proposals.sqlite'), {mainPath: database});
+  const stamp = <T>(run: (time: string) => T): T => proposals.stamped(run);
   t.after(() => { records.close(); proposals.close(); rmSync(dir, {recursive: true, force: true}); });
   // Every use of the proposal store opens a transaction on it, and one on the main database.
   let uses = 0;

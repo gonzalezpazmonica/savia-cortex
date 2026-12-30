@@ -1,5 +1,6 @@
 // SC-012: where the page may listen and with which certificate, and what it refuses before opening a
 // socket or writing a file. Loopback addresses and throwaway certificates only.
+import { under } from './support/clock.ts';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -78,8 +79,8 @@ test('without a valid certificate and key it does not listen', async t => {
     return made.dir;
   };
   let dir = fresh();
-  await refuses(dir, /expired/, {...TEST, now: () => Date.now() + 31 * DAY});
-  await refuses(dir, /not yet valid/, {...TEST, now: () => Date.now() - DAY});
+  await under(() => Date.now() + 31 * DAY, () => refuses(dir, /expired/));
+  await under(() => Date.now() - DAY, () => refuses(dir, /not yet valid/));
   chmodSync(join(dir, 'server.key'), 0o640);
   await refuses(dir, /owner only/);
   dir = fresh();
@@ -127,7 +128,7 @@ test('without a pairing code or an authorized phone it does not listen outside 1
   const state = new PhoneState(dir);
   state.createCode();
   state.close();
-  await refuses(dir, /pair/, {...TEST, now: () => Date.now() + 6 * 60_000});
+  await under(() => Date.now() + 6 * 60_000, () => refuses(dir, /pair/));
   await (await start(t, dir)).close();
 });
 
