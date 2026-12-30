@@ -1,6 +1,6 @@
 # Cortex: una memoria capaz de rectificar
 
-**Tesis de investigación v0.1 · 5 de diciembre de 2026 · Propuesta para Savia Cortex y Savia Labs**
+**Tesis de investigación v0.1 · 5 de diciembre de 2026 · Propuesta para Savia Cortex**
 **Estado:** investigación formulada. Experimentos por prerregistrar; ningún resultado ni cambio de política. Ruta propuesta: `docs/research/cognitive-process-simulation.md` en Cortex.
 
 ## Resumen
@@ -66,7 +66,7 @@ Corte verificable en [`main` de Cortex](https://github.com/gonzalezpazmonica/sav
 | Intentar refutar y repetir | Labs conserva el canon de experimentos y datos según su alcance. Cortex puede recordar referencias, objeciones y estado autorizado. El evaluador no depende del candidato ni puede autorizar su propia promoción. |
 | Transferir una lección | Domains recibe una regla candidata con condiciones, contraejemplos y procedencia, solo si hay evidencia fuera del caso original. Conserva referentes, no privilegios. |
 | Recomendar y actuar | Savia orquesta; Yema ejecuta dentro de contrato vigente. Los resultados pueden volver como evidencia, no como una orden ni como un permiso ampliado. Space puede mostrar la distinción sin pedir a la operadora leer el historial entero. |
-| Autorizar o retirar | Hoy mandan los contratos y controles vigentes; AEK/AEOS son referencias de arquitectura, no una integración ya operativa. La promoción que altera procedimientos o política requiere el canal que disponga la política, separado del modelo. No se añade una intervención humana por cada lectura ni se reabre el circuito de fusiones. |
+| Autorizar o retirar | Hoy mandan los contratos y controles vigentes; otras arquitecturas propias son referencias, no una integración ya operativa. La promoción que altera procedimientos o política requiere el canal que disponga la política, separado del modelo. No se añade una intervención humana por cada lectura ni se reabre el circuito de fusiones. |
 
 Regla de soberanía: formatos portables, sin dependencia obligatoria de inferencia externa, datos sintéticos en los experimentos, sin usar el Mac de trabajo ni conectarlo al Linux de Savia. La primera prueba funciona sin modelo y sin servicios nuevos. Toda restauración que desconozca el estado vigente de retirada queda sin servicio hasta reconciliarlo; eso es un invariante a verificar en su fase, no una capacidad afirmada de esta propuesta.
 
