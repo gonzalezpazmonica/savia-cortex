@@ -33,7 +33,7 @@ A server launched with a proposal store also publishes `cortex_propose_observe`,
 
 ## Tidy tools
 
-A server launched with `--tidy` also publishes `cortex_tidy_batch`, `cortex_tidy_ask` and `cortex_tidy_undo` ([below](#the-tidy-tray)). One launched with `--criteria` also publishes `cortex_criteria`, `cortex_criterion_propose` and `cortex_criterion_ask` ([SC-029](../specs/SC-029-criteria.md)).
+A server launched with `--tidy` also publishes `cortex_tidy_search`, `cortex_tidy_batch`, `cortex_tidy_ask` and `cortex_tidy_undo` ([below](#the-tidy-tray)). One launched with `--criteria` also publishes `cortex_criteria`, `cortex_criterion_propose` and `cortex_criterion_ask` ([SC-029](../specs/SC-029-criteria.md)).
 
 ## Instructions
 
@@ -178,6 +178,8 @@ A withdrawn note, an absent one and one of another namespace get the same `NOT_F
 
 [SC-021](../specs/SC-021-tidy-in-conversation.md), proposed. The [tidy tray](tidy-v0.md) in the conversation, only with `--tidy`. Nothing of the tray comes in any other tool, but for the count of [cortex_status](#cortex_status). Refusals are those of the [error table](#error-table).
 
+**`cortex_tidy_search`** looks for proposals with `cortex ordenar buscar`. Input, optional: `with_model` and, only with it, `join` (how to join the pairs that wait as the same idea). With a model the person is asked first in the form. `data` has `state`, `message` and, unless it failed, `added`, `waiting` and `kinds`: counts, never a text. `state` is `SEARCHED`; `NOT_SENT`, when the rules searched and the model got nothing; or `FAILED`.
+
 **`cortex_tidy_batch`** reads. Input, optional: `kind` (as in the tray; the clearest that waits if missing) and `skip` (the `next` of the batch before). `data`:
 
 | Field | Content |
@@ -186,7 +188,7 @@ A withdrawn note, an absent one and one of another namespace get the same `NOT_F
 | `batch` | `null` if none waits, or `kind`, `skip`, `total`, `next`, `batch_hash` and `cards` |
 | `done` | The last 10 batches applied: `batch_id`, `kind`, `applied_at` and, of each card, `proposal_id`, `state`, `answer` and `record_ids` |
 
-A card has `number`, `proposal_id`, `reason`, `why` (the reason in words), `said_by`, `card_hash`, `notes` and `outcomes`. A note has `number`, `record_id`, `untrusted_text` (whole), `untrusted_only_here` (its sentences that the other note does not have: what would be lost), `untrusted_source`, `kind`, `project`, `observed_at`, `recorded_at`, `entered_via` and `dependents` (how many notes and conclusions rest on it). Hidden characters are written as `\u{…}`, and then a backslash of that text as two. An outcome is an `answer` of the form with the numbers of the notes that stay in use and of those that leave. There are at most 10 cards, 50 of exact repeats, and fewer when the texts add up to more than 32 KiB; one card always comes whole.
+A card has `number`, `proposal_id`, `reason`, `why` (the reason in words), `said_by`, `card_hash`, `notes`, `union`, `lesson` and `outcomes`. A note has `number`, `record_id`, `untrusted_text` (whole), `untrusted_only_here` (its sentences that the other note does not have: what would be lost), `untrusted_source`, `kind`, `project`, `observed_at`, `recorded_at`, `entered_via` and `dependents` (how many notes and conclusions rest on it). Hidden characters are written as `\u{…}`, and then a backslash of that text as two. `union` is `null` but in a union: `untrusted_text` and `untrusted_source` of the note it would leave, `same_source` and `lost`, the sentences left out, each with the number of its `note`. `lesson` is `null` but in a lesson, which has no notes: `untrusted_text` and `untrusted_source` of what would be saved, `project`, `cases` (with a proof) and `told` (without it), `knows_when`, `knows_when_not` and `episodes`, each with `held_as` (`cited`, `ended_otherwise`, `inconclusive`, `ended_alike`), `episode_id`, `verdict`, `basis`, `date`, `untrusted_observed` and `untrusted_uncertainty`. An outcome is an `answer` of the form with the numbers of the notes that stay in use and of those that leave. There are at most 10 cards, 50 of exact repeats, and fewer when the texts add up to more than 32 KiB; one card always comes whole.
 
 **`cortex_tidy_ask`** asks the person in the form. Input, closed: `kind` and `batch_hash`, required, and `skip`. `data` has `state`, `message` (to tell the person) and, if they answered, `cards` with `number`, `proposal_id`, `answer`, `outcome` and `code`, and `batch_id` when something was applied.
 
@@ -199,7 +201,8 @@ A card has `number`, `proposal_id`, `reason`, `why` (the reason in words), `said
 
 `outcome` is one of the [contract of the tray](tidy-v0.md#applying), or `not_read`: the card had a cut text and was not read to the end, so it was not applied and goes on waiting.
 
-**`cortex_tidy_undo`** asks whether to undo. Input, closed: `id`, a `batch_id` or a `proposal_id`. `state` is `UNDONE`, `NOTHING_CHANGED` or `FAILED`; an unknown one is `NOT_FOUND`. `outcome` and `code` are those of [undoing](tidy-v0.md#undoing), with `WITHDRAWN` in place of `TEXT_WITHDRAWN`.
+**`cortex_tidy_undo`** asks whether to undo. Input, closed: `id`, a `batch_id`, a `proposal_id` or a `criterion_id`. `state` is `UNDONE`, `NOTHING_CHANGED` or `FAILED`; an unknown one is `NOT_FOUND`. `outcome` and `code` are those of [undoing](tidy-v0.md#undoing), with `WITHDRAWN` in place of `TEXT_WITHDRAWN`.
+
 ## cortex_context
 
 The [work context](context-v0.md) in one call: the read behind `cortex context`, with nothing added. It is read-only. Input, closed: the fields of the [request](context-v0.md#request) (`intent`, `project`, `kinds`, `layer`, `max_bytes`, or `record_id` and `version` with `layer` `source`), with the same rules; no namespace and no identity. What breaks them is `INVALID_INPUT` before any store read, with `field` `arguments`.

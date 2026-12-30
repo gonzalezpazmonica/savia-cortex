@@ -19,7 +19,7 @@ export const TOOL_VERSIONS = {
   cortex_status: '2', cortex_search: '3', cortex_find: '3', cortex_get: '4', cortex_history: '2',
   cortex_context: '2', cortex_explain: '2',
   cortex_propose_observe: '3', cortex_propose_correct: '3', cortex_propose_revoke: '2', cortex_proposal_status: '1',
-  cortex_tidy_batch: '2', cortex_tidy_ask: '2', cortex_tidy_undo: '2',
+  cortex_tidy_search: '2', cortex_tidy_batch: '2', cortex_tidy_ask: '2', cortex_tidy_undo: '2',
   cortex_criteria: '2', cortex_criterion_propose: '2', cortex_criterion_ask: '2',
 } as const;
 /** The version of the read tool that changes in a launch with `--tidy`, and only there (docs/specs/SC-021-tidy-in-conversation.md). */
@@ -191,7 +191,7 @@ const FIELDS: Record<keyof typeof TOOL_VERSIONS, string[]> = {
   cortex_propose_correct: ['record_id', 'expected_version', 'text', 'kind', 'project', 'reason', 'provenance', 'idempotency_key'],
   cortex_propose_revoke: ['record_id', 'expected_version', 'reason', 'provenance', 'idempotency_key'],
   cortex_proposal_status: ['proposal_id'],
-  cortex_tidy_batch: ['kind', 'skip'], cortex_tidy_ask: ['kind', 'skip', 'batch_hash'], cortex_tidy_undo: ['id'],
+  cortex_tidy_search: ['with_model', 'join'], cortex_tidy_batch: ['kind', 'skip'], cortex_tidy_ask: ['kind', 'skip', 'batch_hash'], cortex_tidy_undo: ['id'],
   cortex_criteria: [], cortex_criterion_propose: ['kind', 'action', 'project', 'source_ref', 'older_than_days', 'replaces'],
   cortex_criterion_ask: ['id', 'action'],
 };
@@ -237,6 +237,10 @@ export function checkArguments(tool: keyof typeof TOOL_VERSIONS, value: unknown)
       break;
     case 'cortex_proposal_status':
       text('proposal_id', input.proposal_id, 128);
+      break;
+    case 'cortex_tidy_search':
+      for (const key of ['with_model', 'join']) if (has(key) && typeof input[key] !== 'boolean') throw invalidInput(key, 'must be true or false');
+      if (input.join === true && input.with_model !== true) throw invalidInput('join', 'goes with with_model');
       break;
     case 'cortex_tidy_batch':
     case 'cortex_tidy_ask':

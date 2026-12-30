@@ -31,6 +31,6 @@ Episodes are not knowledge and nothing answers with them. What they teach needs 
 - Without the episode file the lessons that wait cannot be shown. Those approved are notes and stay.
 - Forgetting an episode, or withdrawing a note that one of them names, does not touch a lesson already approved: it is a note, its source goes on naming the episodes, and it is withdrawn or set aside as any other.
 - An earlier Cortex does not know the kind `lesson` in a tray that has any.
-- No tool of the MCP server shows or proposes lessons yet.
+- No tool of the MCP server proposes lessons or records episodes. Those that wait are seen, answered and undone there with the [tidy tray](SC-021-tidy-in-conversation.md).
 
 Tests: `tests/lessons.test.ts`; `tests/module_boundaries.test.ts` for who may reach the episodes.

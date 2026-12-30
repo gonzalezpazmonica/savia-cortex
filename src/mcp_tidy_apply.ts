@@ -6,9 +6,16 @@ import { CortexError } from './errors.ts';
 import { Store } from './store.ts';
 import { tidyCommand } from './tidy_cli.ts';
 
-const applyTidy = Store.prototype.applyTidy;
+const {applyTidy, applyUnion, acceptProposal} = Store.prototype;
 Store.prototype.applyTidy = function (scope, id, change, check) {
   return applyTidy.call(this, scope, id, change, check, 'form');
+};
+Store.prototype.applyUnion = function (scope, id, change, make) {
+  return applyUnion.call(this, scope, id, change, make, 'form');
+};
+// A yes to a lesson.
+Store.prototype.acceptProposal = function (scope, id, payload, check, despite, keepBoth) {
+  return acceptProposal.call(this, scope, id, payload, check, despite, keepBoth, 'form');
 };
 
 process.umask(0o077);

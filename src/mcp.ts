@@ -174,7 +174,8 @@ async function main() {
     form: form ? {scopePath, client: formClient} : undefined,
   }) : undefined;
   // The tray lives in the proposal store: where that cannot be used, neither can the tray.
-  const tidy = tidying && proposals ? openTidy({scopePath, databasePath, proposalsPath: proposalsPath!, identity, diagnostic, warnings,
+  // What a lesson says is in the file of the episodes, which nothing else here opens: loaded only then too.
+  const tidy = tidying && proposals ? openTidy({lessons: (await import('./lessons.ts')).lessonReader(databasePath), scopePath, databasePath, proposalsPath: proposalsPath!, identity, diagnostic, warnings,
     client: form ? formClient : undefined}) : undefined;
   // Neither can the criteria, whose drafts live there too. Loaded only then, so that no other launch takes longer.
   const criteria = ruling && proposals ? (await import('./mcp_criteria.ts')).openCriteria({scopePath, databasePath, proposalsPath: proposalsPath!,

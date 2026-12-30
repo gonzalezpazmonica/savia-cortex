@@ -14,6 +14,7 @@ import { type Applied, type AnswerName, applyBatch, type ApplyReply, type BatchV
 import { cardRemarks } from './tidy_candidates.ts';
 // Only the types: what reaches a model is loaded when --con-modelo asks for it.
 import type { Prepared, PreparedUnions, Searched, SearchedUnions, SearchNotice, UnionNotice } from './tidy_model.ts';
+import * as said from './tidy_said.ts';
 import { type Remark, remarks, type Report, searchNotes } from './tidy_rules.ts';
 import { type Kind, KIND_NAMES, type LessonEpisode, type LessonReader, type LessonShown, MAX_WAITING, type Reason, type Summary, TidyStore } from './tidy_store.ts';
 
@@ -207,21 +208,8 @@ function searchText({notes, compared, possible, added, waiting, kinds, left_out,
 }
 
 const QUESTIONS = {same: 'misma idea', contradiction: 'contradicción'} as const;
-const NOTHING: Record<Exclude<Prepared['status'], 'NOTICE'>, string> = {
-  NOT_CONFIGURED: 'No hay ningún modelo configurado',
-  NOT_EXAMINED: 'El modelo no ha hecho el examen (cortex modelo examinar)',
-  OUTDATED: 'El examen del modelo ya no vale: ha cambiado el modelo, el destino o el examen (cortex modelo examinar)',
-  NO_KIND: 'El modelo no puede proponer nada ahora',
-  NO_PROJECT: 'No hay ningún proyecto permitido',
-  TRAY_FULL: `La bandeja está llena (caben ${MAX_WAITING}). Responde a alguna propuesta y vuelve a buscar`,
-  CAP: 'No queda sitio bajo los topes de la configuración para preguntar por una pareja',
-  ALL_COMPARED: 'No queda ninguna pareja por preguntar'};
-const STOPPED: Record<NonNullable<Searched['stopped']>, string> = {
-  AUTH_REQUIRED: 'el modelo pide iniciar sesión', ENTITLEMENT_DENIED: 'el modelo no lo permite o pide un pago', QUOTA_EXHAUSTED: 'se ha agotado la cuota',
-  BUDGET_EXCEEDED: 'el texto no cabe en context_tokens', PROVIDER_UNAVAILABLE: 'el modelo no responde', POLICY_DENIED: 'el modelo se niega',
-  INVALID_OUTPUT: 'la respuesta no sirve', CANCELLED: 'se ha cancelado o ha pasado el plazo', CAP: 'se ha llegado al tope de llamadas o de tokens',
-  TRAY_FULL: `la bandeja está llena (caben ${MAX_WAITING})`, NOTICE_CHANGED: 'ha cambiado la configuración a la que dijiste que sí',
-  OUTCOME_UNKNOWN: 'el envío se ha cortado y no se sabe si salió'};
+const NOTHING: Record<Exclude<Prepared['status'], 'NOTICE'>, string> = said.NOTHING;
+const STOPPED: Record<NonNullable<Searched['stopped']>, string> = said.STOPPED;
 
 function modelLines({counts, kinds}: Pick<Prepared, 'counts' | 'kinds'>): string[] {
   const lines: string[] = [];
