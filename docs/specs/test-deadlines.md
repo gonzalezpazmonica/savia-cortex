@@ -15,6 +15,12 @@ Status: PROPOSED
 
 **What each process costs.** `tests/support/state_dir.ts` makes every process of the suite load `tests/support/cheap_start.mjs` first, through `NODE_OPTIONS`: V8 no longer optimizes the WebAssembly module with which Node removes the types. What the module answers is the same. A test that gives a child its own `NODE_OPTIONS`, or an environment without it, only loses the saving.
 
+**The suite in CI.** For each of the two versions of Node, `scripts/test_shards.ts` deals the files of `tests/` in name order among four jobs that run side by side, each with the command of `npm test`: a new file enters a job by itself, and no list of files or of times is kept. Another job fails unless every test file ran in exactly one job, the files of each job add up to the tests its runner counts, and both versions ran the same tests in each file. `npm test` still runs the whole suite in one command. `npm run test:shards-check` looks at the files alone; with a folder of reports, at what ran.
+
+**The limit of a CI job is 30 minutes**, to cut a hang and nothing else. In the run of 2026-12-30 on the four-processor runners of GitHub, the files added up to 125 minutes with Node.js 22.16.0 and 61 with 22.23.3, three at a time, and no file took more than 10. Dealt in four parts, the slowest job comes to about 14 minutes with 22.16.0, and 22 in the worst of 3000 trials that added up to 30 files and so moved the turns. A test that hangs after 15 minutes of normal work is cut before its own guard names it.
+
+**Why the oldest version is slower.** Node removes the types of each source as it loads it, and the module that 22.16.0 ships for that (amaro 0.4.1) takes twice the CPU of the one in 22.23.3 (1.1.8): 455 ms against 233 for the 83 files of `src/`. Loading the command line from sources took 1.84 times the CPU; from the same sources turned into JavaScript beforehand, as much on both versions, and so did starting Node and working in SQLite. The suite starts thousands of processes.
+
 **Why.** A fixed deadline fails on a busy machine without any defect in the product, so a red run stops meaning something.
 
 **What is lost.** A real hang is reported after minutes instead of seconds. `npm test` no longer fails when the server takes longer than its declared 2 s to exit after a disconnect, or a bounded wait runs long: only the measurement run does. A pause kept to observe that something does *not* happen can, on a slow machine, miss it; it never fails a correct build.
