@@ -343,3 +343,32 @@ test('B2: a restore with an old ledger writes no text that the database to compa
   done('aceptar', [done('borrar', [id]).draft_id]);
   check(gone);
 });
+
+test('B3: a join names the questions of the source that do not enter, in the summary and in the report', t => {
+  const {main, other, script, apply} = joined(t);
+  // The same note in both: a question that expects it asks the same once its identifier is that of the destination.
+  main.note(OPENS);
+  other.note(OPENS);
+  main.note('La luz inventada se paga en enero.');
+  other.note('La luz inventada se paga en enero.');
+  main.keep(['--buscar', 'luz inventada']);
+  other.keep(['--buscar', 'luz inventada']);
+  // The same question, with other notes expected.
+  const mine = main.keep(['--encontrar', ASK]);
+  other.note('El horario del taller inventado: cierra los lunes.');
+  const theirs = other.keep(['--encontrar', ASK]);
+  // And one whose text the source withdrew.
+  const secret = other.note('la zarzaparrilla cobalto');
+  other.note('El sótano inventado guarda la zarzaparrilla cobalto, junto a la puerta.');
+  const withheld = other.keep(['--buscar', 'la zarzaparrilla cobalto']);
+  ok(other.w, 'revoke', revocation('gone', secret));
+  const left = [{id: theirs.id, why: 'asked_with_other_notes', kept: mine.id}, {id: withheld.id, why: 'says_withdrawn'}];
+  const summary = JSON.parse(script('summary', '--json').stdout);
+  assert.deepEqual(summary.control_questions_left_out, left);
+  const text = script('summary').stdout;
+  assert.ok(text.includes('Preguntas de control del origen que no entran: 2') && text.includes(theirs.id) && text.includes(mine.id), text);
+  const done = apply();
+  assert.equal(done.status, 0, done.stdout + done.stderr);
+  assert.deepEqual(reportIn(done.stderr)?.left_out, left);
+  assert.ok(!done.stderr.includes('zarzaparrilla') && !text.includes('zarzaparrilla'));
+});
