@@ -76,6 +76,10 @@ Notes saved after the copy are lost, and so is the joined content until you join
 
 The copy holds the texts of that day, also those you withdraw later. Once you are sure, delete it, and the old source with it.
 
+## Control questions
+
+Those of the source are joined too. After joining, a line says how all of them [answer](control-questions.md) compared with before.
+
 ## What does not come
 
 Claims, proposals, idempotency keys, notes of other namespaces of the source, and the free reasons of old corrections. A program that sends an old request again to the joined database saves the note again. If the total passes 4,096 notes, `export` no longer works; the summary warns.

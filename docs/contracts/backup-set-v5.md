@@ -12,7 +12,7 @@ echo '{"directory": "/backups/cortex-2027-01-01"}' | CORTEX_WITHDRAWAL_WATERMARK
 
 ## Commands
 
-**`export-set`** takes `directory`, a path where there is nothing, in a folder that exists, and optionally `history: true` to include the replaced texts. It answers `{"set_id", "parts", "records", "history_left_out", "watermark"}`. Retain the watermark and the ledger as with `export`.
+**`export-set`** takes `directory`, a path where there is nothing, in a folder that exists, and optionally `history: true` to include the replaced texts and `control_questions: false` to leave the control questions out. It answers `{"set_id", "parts", "records", "history_left_out", "watermark"}`. Retain the watermark and the ledger as with `export`.
 
 - What it copies is one namespace at one instant. Other processes go on saving; they wait only while a private snapshot is taken, and 5 seconds at most: a snapshot that takes longer is left and tried again, three times in all, and then it is `SET_TOO_SLOW`. The copy itself waits up to a minute for its turn, and past that it is `DATABASE_BUSY`.
 - The snapshot is `<database>.snapshot-<uuid>`, mode 0600, and holds only what the copy will carry, so nothing withdrawn before it. Parts are written into `.cortex-<uuid>.partial` beside the destination and take its name when the manifest is written. Both are removed at the end and on failure; if the process is killed, by the next `export-set` of the same database.
@@ -92,6 +92,7 @@ Each file is one JSON object in UTF-8, with its fields in the order given here a
 | `research` | `{research_id, question_id, version, recorded_at}`: the file of an inquiry, whose question is a note | When it was written |
 | `research_links` | `{research_id, position, role, ref_id, version, about, says, test_id, after_id, recorded_at}`: what the file points at | When it was written |
 | `research_reopenings` | `{research_id, position, claim_id, record_id, version, recorded_at}` | When it was written |
+| `control_questions` | `{id, question, read, expected, absent, principal, recorded_at}` (SC-035): `expected` and `absent` are JSON lists of identifiers. The one optional section: it is not in the manifest when it has no item. One that says a text that was withdrawn is not in the copy | `id` |
 
 Where it names a field, order is that of the UTF-8 bytes, strictly increasing across the parts of a section. Not carried: the free reason of old corrections, the `state` and `pending` of a claim, which are worked out from the rest, and how many applications of a criterion were undone (`forgiven`), which goes with the receipts.
 
