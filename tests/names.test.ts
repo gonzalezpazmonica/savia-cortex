@@ -6,10 +6,12 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { test, type TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { ProposalStore } from '../src/proposal_store.ts';
 import { Store } from '../src/store.ts';
 import { scope, saved, withdrawn, workspace } from './support/sc014.ts';
 import { setAside } from './support/tidied.ts';
@@ -235,4 +237,97 @@ test('a join of two bases stops, and a copy in parts carries the things, which t
   copyFileSync(`${s.w.db}.withdrawn`, `${target}.withdrawn`);
   s.ok(['restore-set', s.w.scope, target], JSON.stringify({directory}));
   assert.deepEqual(s.ok(['nombres', 'que', s.w.scope, target, id]), answer);
+});
+
+// The tray still waits for a proposal that the database already applied: what a cut between the two leaves.
+function appliedWithoutTheTray(s: Scene, proposed: Json) {
+  const tray = new DatabaseSync(s.w.proposals);
+  const payload = JSON.parse(String(tray.prepare('SELECT payload FROM proposals WHERE id=?').get(proposed.proposal_id)!.payload));
+  tray.close();
+  s.store.acceptProposal(scope, proposed.proposal_id, payload, () => {});
+}
+
+test('after a cut at the yes of a suggestion, a note that leaves does not stop the tray from opening', t => {
+  const s = scene(t);
+  const one = saved(s.store, 'a', 'Ayer vino Nicolás Ferrer con la escalera grande.');
+  saved(s.store, 'b', 'Pedir a Nicolás Ferrer las llaves del cobertizo.');
+  s.names('sugerir');
+  appliedWithoutTheTray(s, s.pending()[0]);
+  withdrawn(s.store, 'w', one);
+  assert.deepEqual(s.pending(), []);
+  assert.deepEqual(s.pending(), [], 'nor the next time');
+  const [ended] = s.ok(['proposals', 'list', s.w.scope, s.w.db, s.w.proposals, '--all', '--json']).proposals;
+  assert.equal(ended.state, 'ACCEPTED', 'the yes that the database holds');
+  s.thing('el taller');
+});
+
+// The bytes of the proposal store and of whatever SQLite leaves beside it.
+const atRest = (s: Scene) => readdirSync(s.w.dir).filter(file => file.startsWith('proposals.sqlite'))
+  .map(file => readFileSync(join(s.w.dir, file), 'utf8')).join('');
+
+test('the tray keeps no suggested name in clear, and still does not propose it twice', t => {
+  const s = scene(t);
+  const notes = [saved(s.store, 'a', 'Ayer vino Nicolás Zarzamora con la escalera.'), saved(s.store, 'b', 'Pedir a Nicolás Zarzamora las llaves.')];
+  saved(s.store, 'c', 'Llamar luego a Elvira Membrillo.');
+  saved(s.store, 'd', 'Hoy vino Elvira Membrillo.');
+  assert.equal(s.names('sugerir').candidates.length, 2);
+  const refused = s.pending().find(item => JSON.stringify(s.run(['proposals', 'show', s.w.scope, s.w.db, s.w.proposals, item.proposal_id]).stdout)
+    .includes('Membrillo'))!;
+  s.ok(['proposals', 'reject', s.w.scope, s.w.db, s.w.proposals, refused.proposal_id, '--json']);
+  assert.deepEqual(s.names('sugerir').candidates, [], 'neither the one that waits nor the one that got a no');
+  notes.forEach((note, i) => withdrawn(s.store, `w${i}`, note));
+  assert.deepEqual(s.pending(), []);
+  assert.doesNotMatch(atRest(s), /zarzamora|membrillo/i);
+});
+
+test('a candidate too long to be a name is left out, and the others are proposed', t => {
+  const s = scene(t);
+  const long = 'Archivo Comarcal Inventado Valle Ribera Monte Pradera Alameda Cerrado Molino Fuente Puente Camino Sendero ' +
+    'Huerto Granero Lagar Bodega Corral Establo Pajar';
+  assert.ok(Buffer.byteLength(long) > 128);
+  for (const key of ['a', 'b']) saved(s.store, key, `Ir al ${long}. Preguntar por Nicolás Ferrer.`);
+  assert.deepEqual(s.names('sugerir').candidates, [{name: 'Nicolás Ferrer', notes: 2}]);
+});
+
+test('«si-es» brings back a note that was corrected after the «no-es», and says when there was nothing to undo', t => {
+  const s = scene(t);
+  const first = saved(s.store, 'a', 'Ruiz abre los lunes.');
+  const id = s.thing('Ruiz');
+  s.names('no-es', id, first);
+  const next = s.store.acceptProposal(scope, 'correction', {operation: 'correct', record_id: first, expected_version: 1, text: 'Ruiz abre los martes.',
+    change_reason: 'synthetic', provenance: {source_ref: 'fixture:b', observed_at: '2026-01-02T00:00:00Z'}}, () => {}).record_id;
+  assert.deepEqual(s.about(id).notes, [], 'what was said of a note holds for the one that corrected it');
+  assert.equal(s.names('si-es', id, next).outcome, 'included');
+  assert.deepEqual(ids(s.about(id).notes), [next]);
+  for (const record of [next, 'a-note-that-never-was']) {
+    const again = s.run(['nombres', 'si-es', s.w.scope, s.w.db, id, record]);
+    assert.equal(again.status, 1, record);
+    assert.match(again.stderr, /NOT_FOUND/);
+  }
+});
+
+test('the status counts the proposals of names without listing them, and the contract says so', async t => {
+  const s = scene(t);
+  const {data} = await mcp(t, s);
+  await data('cortex_propose_name', {action: 'create', name: 'el taller', class: 'sitio', idempotency_key: 'one'});
+  const {pending} = await data('cortex_status', {});
+  assert.deepEqual(pending, {count: 1, proposals: []});
+  const contract = readFileSync(join(root, 'docs/contracts/mcp-v0.md'), 'utf8');
+  assert.match(contract, /proposals of a thing with a name[^.]*counted[^.]*not listed/i);
+});
+
+test('the tray reads the notes once for all the suggestions that wait', t => {
+  const s = scene(t);
+  for (const key of ['a', 'b']) saved(s.store, key, 'Vino Nicolás Ferrer con Elvira Membrillo, y luego Tomás Alameda.');
+  assert.equal(s.names('sugerir').candidates.length, 3);
+  const reader = Store.prototype.reader;
+  let reads = 0;
+  t.mock.method(Store.prototype, 'reader', function (this: Store, ...args: Parameters<Store['reader']>) {
+    const made = reader.apply(this, args);
+    return {...made, name_count: (data: object) => { reads++; return made.name_count(data); }};
+  });
+  const proposals = new ProposalStore(s.w.proposals, {mainPath: s.w.db});
+  t.after(() => proposals.close());
+  assert.equal(proposals.list({state: 'PENDING'}).length, 3);
+  assert.equal(reads, 1);
 });
