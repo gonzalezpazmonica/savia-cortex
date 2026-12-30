@@ -335,3 +335,97 @@ test('C10: MCP counts and orders the same way, with the same shapes, and leaves 
   assert.deepEqual(times(w), {[today[0]]: before[today[0]] + 3, [today[1]]: before[today[1]] + 3});
   assert.ok(bytes.equals(readFileSync(w.database)), 'the MCP server does not write the database');
 });
+
+// A withdrawal of a note whose count is in `file`: done, with nothing of the text left in the database.
+function withdrawn(w: World, id: string) {
+  const db = new DatabaseSync(w.database, {readOnly: true});
+  try {
+    assert.deepEqual({...db.prepare('SELECT version, text FROM records WHERE id=?').get(id)}, {version: 2, text: null});
+  } finally { db.close(); }
+}
+
+test('C5: a counts file damaged inside does not stop a withdrawal', t => {
+  const w = world(t);
+  const gone = w.note('The invented ferry leaves at seven.', {project: 'ruta'});
+  used(w, gone, 3);
+  const file = countsFile(w)!;
+  // The header and the schema stay; the pages of the table and of its index are broken.
+  const bytes = readFileSync(file);
+  assert.ok(bytes.length > 4096);
+  writeFileSync(file, bytes.fill(0xff, 4096));
+  w.revoke(gone);
+  withdrawn(w, gone);
+  assert.deepEqual(w.find('ferry'), []);
+  // The database is still written after it.
+  assert.ok(w.note('The invented bridge toll is waived.'));
+});
+
+test('C5: a counts file that another process is reading does not stop a withdrawal', t => {
+  const w = world(t);
+  const gone = w.note('The invented ferry leaves at seven.', {project: 'ruta'});
+  used(w, gone, 3);
+  const reader = new DatabaseSync(countsFile(w)!, {readOnly: true});
+  try {
+    reader.exec('BEGIN');
+    reader.prepare('SELECT * FROM note_uses').all();
+    w.revoke(gone);
+  } finally { reader.close(); }
+  withdrawn(w, gone);
+  w.main(() => {});
+  assert.deepEqual(times(w), {});
+});
+
+test('C5: a withdrawal does not wait for the counts as long as it waits for the database', t => {
+  const w = world(t);
+  const gone = w.note('The invented ferry leaves at seven.', {project: 'ruta'});
+  used(w, gone, 3);
+  const holder = new DatabaseSync(countsFile(w)!);
+  // The database is given a long wait, so that the bound does not depend on how fast the machine is.
+  const store = new Store(w.database, false, undefined, 20_000, {clock: () => DAY});
+  try {
+    holder.exec('BEGIN EXCLUSIVE');
+    const start = performance.now();
+    store.execute(scope, 'revoke', {record_id: gone, expected_version: 1, reason: 'invented', idempotency_key: 'r-held'});
+    assert.ok(performance.now() - start < 10_000);
+  } finally {
+    store.close();
+    holder.close();
+  }
+  withdrawn(w, gone);
+});
+
+test('C6: counting a delivery never fails, whatever the reply or the clock', t => {
+  const w = world(t);
+  w.main(store => store.delivered(scope, {steps: [{op: 'search'}]}));
+  w.main(store => store.delivered(scope, {hits: [{record_id: 'invented'}]}), {clock: () => Number.NaN});
+  assert.deepEqual(times(w), {});
+});
+
+test('C7: the report says in which time the day is told', t => {
+  const w = world(t);
+  used(w, w.note(MONDAY), 1);
+  assert.match(w.ok(['uses', w.scopePath, w.database]), /UTC/);
+});
+
+test('C8: a copy in parts carries no count, and the restored notes start at zero', t => {
+  const w = world(t);
+  const ids = [w.note(MONDAY), w.note(FRIDAY)];
+  used(w, ids[0], 7);
+  const set = join(w.dir, 'set');
+  const {watermark} = w.main(store => store.execute(scope, 'export-set' as never, {directory: set}) as Json);
+  const files = readdirSync(set);
+  assert.ok(files.length > 1, files.join());
+  for (const name of files) assert.doesNotMatch(readFileSync(join(set, name), 'utf8'), /note_uses|last_day|"times"/);
+  mkdirSync(join(w.dir, 'other'));
+  const copy = join(w.dir, 'other', 'store.sqlite');
+  w.main(() => {}, {}, copy);
+  process.env.CORTEX_WITHDRAWAL_WATERMARK = watermark;
+  t.after(() => { delete process.env.CORTEX_WITHDRAWAL_WATERMARK; });
+  const restored = new Store(copy, false, undefined, undefined, {exclusive: true, clock: () => DAY});
+  try { restored.execute(scope, 'restore-set' as never, {directory: set}); } finally { restored.close(); }
+  const report = w.ok(['uses', w.scopePath, copy]);
+  assert.match(report, /ninguna todavía/);
+  for (const id of ids) assert.ok(report.slice(report.indexOf('Sin ninguna entrega')).includes(id), report);
+  // The counts of the database it was copied from stay.
+  assert.deepEqual(times(w), {[ids[0]]: 7});
+});
