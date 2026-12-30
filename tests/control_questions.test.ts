@@ -1,0 +1,283 @@
+// SC-035: the control questions of a person. Invented data only; every step is a public command or a tool of the conversation.
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { test, type TestContext } from 'node:test';
+import { conversation } from './support/conversation.ts';
+import { HANG_MS } from './support/hang.ts';
+import type { Json } from './support/proposals.ts';
+import { cli, observation, ok, revocation, workspace, type Workspace } from './support/sc014.ts';
+
+const ASK = 'horario del taller';
+const OPENS = 'El horario del taller inventado: abre a las 8.';
+
+function world(t: TestContext, w: Workspace = workspace(t)) {
+  let keys = 0;
+  const note = (text: string, db = w.db): string => ok(w, 'observe', observation(`k${++keys}`, text), db).record_id;
+  const controls = (verb: string, args: string[] = [], db = w.db) =>
+    cli(w, ['controles', verb, w.scope, db, ...(verb === 'pasar' || verb === 'lista' ? [] : [w.proposals]), ...args], '');
+  const done = (verb: string, args: string[] = [], db = w.db): Json => {
+    const run = controls(verb, args, db);
+    assert.equal(run.status, 0, run.stdout + run.stderr);
+    return JSON.parse(run.stdout);
+  };
+  const keep = (args: string[], db = w.db): Json => {
+    const draft = done('guardar', args, db);
+    return done('aceptar', [draft.draft_id], db);
+  };
+  const run = (db = w.db): {status: number | null; report: Json; text: string} => {
+    const json = controls('pasar', ['--json'], db);
+    return {status: json.status, report: JSON.parse(json.stdout || 'null'), text: controls('pasar', [], db).stdout};
+  };
+  return {w, note, controls, done, keep, run};
+}
+
+// The line that restore and join write at their end.
+const reportIn = (stderr: string): Json | undefined =>
+  stderr.split('\n').filter(line => line.startsWith('{')).map(line => JSON.parse(line) as Json).find(line => line.warning === 'CONTROL_QUESTIONS');
+
+test('C1: a question is made from a real search, waits for a yes, and is not used before it', t => {
+  const {note, done, run} = world(t);
+  const opens = note(OPENS);
+  note('La luz inventada la paga el taller.');
+  const draft = done('guardar', ['--encontrar', ASK]);
+  assert.equal(draft.state, 'PENDING');
+  assert.deepEqual([draft.question, draft.read, draft.expected], [ASK, 'find', [opens]]);
+  assert.equal(run().report.total, 0, 'nothing that waits for a yes is asked');
+  assert.equal(done('pendientes').drafts.length, 1);
+  done('aceptar', [draft.draft_id]);
+  assert.equal(done('pendientes').drafts.length, 0);
+  const [held] = done('lista').questions;
+  assert.deepEqual([held.question, held.read, held.expected, held.absent], [ASK, 'find', [opens], []]);
+  const {status, report} = run();
+  assert.equal(status, 0);
+  assert.deepEqual([report.total, report.changed, report.results[0].outcome], [1, 0, 'same']);
+});
+
+test('C2: each question is the same or different, with the reference that is missing or too many, and no text of a note', t => {
+  const {note, keep, run} = world(t);
+  const oldest = note('turno de guardia inventado, nota cero');
+  const first = note('turno de guardia inventado, nota uno');
+  for (let i = 2; i <= 10; i++) note(`turno de guardia inventado, nota ${i}`);
+  // Ten come out, newest first: the oldest is left out, and must stay out.
+  keep(['--buscar', 'turno de guardia', '--espera', first, '--sin', oldest]);
+  assert.equal(run().status, 0);
+  note('turno de guardia inventado, nota once');
+  const missing = run();
+  assert.equal(missing.status, 1);
+  assert.deepEqual([missing.report.changed, missing.report.results[0].outcome], [1, 'changed']);
+  assert.deepEqual([missing.report.results[0].missing, missing.report.results[0].extra], [[first], []]);
+  assert.ok(missing.text.includes('turno de guardia') && missing.text.includes(first));
+  assert.ok(!missing.text.includes('nota uno') && !JSON.stringify(missing.report).includes('nota uno'));
+});
+
+test('C2: a note that must not come out and does is said', t => {
+  const {w, note, keep, run} = world(t);
+  const oldest = note('turno de guardia inventado, nota cero');
+  const newer: string[] = [];
+  for (let i = 1; i <= 10; i++) newer.push(note(`turno de guardia inventado, nota ${i}`));
+  keep(['--buscar', 'turno de guardia', '--espera', newer[9]!, '--sin', oldest]);
+  ok(w, 'revoke', revocation('out', newer[0]!));
+  const {status, report} = run();
+  assert.equal(status, 1);
+  assert.deepEqual([report.results[0].missing, report.results[0].extra], [[], [oldest]]);
+});
+
+test('C3: restoring an old copy says which question no longer answers, and what is missing', t => {
+  const {w, note, keep} = world(t);
+  note('La luz inventada la paga el taller.');
+  const old = join(w.dir, 'copia-vieja');
+  ok(w, 'export-set', {directory: old});
+  const opens = note(OPENS);
+  keep(['--encontrar', ASK]);
+  const back = join(w.dir, 'back.sqlite');
+  const restored = cli(w, ['restore-set', w.scope, back, '--compare-with', w.db], {directory: old});
+  assert.equal(restored.status, 0, restored.stderr);
+  const report = reportIn(restored.stderr)!;
+  assert.deepEqual([report.compared, report.changed], [true, 1]);
+  const [result] = report.results;
+  assert.deepEqual([result.question, result.before, result.outcome, result.missing], [ASK, 'same', 'changed', [opens]]);
+  assert.ok(!restored.stderr.includes('abre a las 8'));
+});
+
+test('C3: a restore compares the questions of the copy, and says that it could not when it fails', t => {
+  const {w, note, keep} = world(t);
+  note(OPENS);
+  keep(['--encontrar', ASK]);
+  const set = join(w.dir, 'copia');
+  ok(w, 'export-set', {directory: set});
+  const good = cli(w, ['restore-set', w.scope, join(w.dir, 'good.sqlite')], {directory: set});
+  assert.deepEqual([good.status, reportIn(good.stderr)?.compared, reportIn(good.stderr)?.changed], [0, true, 0]);
+  const part = join(set, readdirSync(set).find(name => name.startsWith('part-'))!);
+  writeFileSync(part, readFileSync(part, 'utf8').replace('abre', 'cierra'));
+  const bad = cli(w, ['restore-set', w.scope, join(w.dir, 'bad.sqlite')], {directory: set});
+  assert.equal(bad.status, 1);
+  assert.equal(reportIn(bad.stderr)?.compared, false);
+});
+
+test('C3: a migration of the schema asks them before and after, and says when it could not', t => {
+  const {w, note, keep} = world(t);
+  const opens = note(OPENS);
+  keep(['--buscar', 'horario del taller']);
+  const old = (sql: string) => {
+    const db = new DatabaseSync(w.db);
+    try { db.exec(`PRAGMA user_version = 9; DELETE FROM cortex_meta WHERE key='restore_mark'; ${sql}`); } finally { db.close(); }
+  };
+  // A migration that stops half way.
+  old("CREATE TRIGGER broken BEFORE INSERT ON cortex_meta BEGIN SELECT RAISE(ABORT, 'invented fault'); END");
+  const failed = cli(w, ['observe', w.scope, w.db], observation('after', 'otra nota inventada'));
+  assert.equal(failed.status, 1);
+  assert.equal(reportIn(failed.stderr)?.compared, false);
+  // One that spoils a note.
+  old(`DROP TRIGGER broken; CREATE TRIGGER spoils AFTER INSERT ON cortex_meta BEGIN UPDATE records SET text='otra cosa' WHERE id='${opens}'; END`);
+  const migrated = cli(w, ['observe', w.scope, w.db], observation('after', 'otra nota inventada'));
+  assert.equal(migrated.status, 0, migrated.stderr);
+  const report = reportIn(migrated.stderr)!;
+  assert.deepEqual([report.operation, report.compared, report.changed, report.results[0].missing], ['migrate', true, 1, [opens]]);
+});
+
+// Two memories of a person, each with its state directory.
+function joined(t: TestContext) {
+  const main = world(t);
+  const other = world(t);
+  const script = (verb: string, ...more: string[]) => spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', '--experimental-strip-types',
+    join(import.meta.dirname, '..', 'scripts/join_stores.ts'), verb, '--to', main.w.scope, main.w.db, main.w.state, '--from', other.w.scope, other.w.db,
+    other.w.state, ...more], {encoding: 'utf8', timeout: HANG_MS, env: {...process.env, CORTEX_STATE_DIR: main.w.state}});
+  const apply = () => {
+    const summary = JSON.parse(script('summary', '--json').stdout);
+    const backup = join(main.w.dir, 'copies');
+    mkdirSync(backup, {mode: 0o700});
+    return script('apply', '--confirm', summary.fingerprint, '--backup', backup, '--json');
+  };
+  return {main, other, script, apply};
+}
+
+test('C3, C6: joining carries the questions of the source and says how every one answers after it', t => {
+  const {main, other, apply} = joined(t);
+  main.note('La luz inventada la paga el taller.');
+  main.keep(['--buscar', 'paga el taller']);
+  const opens = other.note(OPENS);
+  other.keep(['--encontrar', ASK]);
+  const done = apply();
+  assert.equal(done.status, 0, done.stdout + done.stderr);
+  const report = reportIn(done.stderr)!;
+  assert.deepEqual([report.operation, report.compared, report.total, report.changed], ['join', true, 2, 0]);
+  const {report: after} = main.run();
+  assert.deepEqual(after.results.map((row: Json) => [row.question, row.outcome]).sort(), [['horario del taller', 'same'], ['paga el taller', 'same']]);
+  assert.deepEqual(main.done('lista').questions.find((row: Json) => row.question === ASK).expected, [opens]);
+});
+
+test('C3: a join that fails half way says that it could not compare', t => {
+  const {main, other, apply} = joined(t);
+  main.note('La luz inventada la paga el taller.');
+  main.keep(['--buscar', 'paga el taller']);
+  other.note(OPENS);
+  const db = new DatabaseSync(main.w.db);
+  db.exec("CREATE TRIGGER broken BEFORE INSERT ON records BEGIN SELECT RAISE(ABORT, 'invented fault'); END");
+  db.close();
+  const failed = apply();
+  assert.equal(failed.status, 1);
+  assert.equal(reportIn(failed.stderr)?.compared, false);
+});
+
+test('C4: a note that was withdrawn or set aside on purpose does not break the question, which offers to update what it expects', t => {
+  const {w, note, keep, run, done} = world(t);
+  const opens = note(OPENS);
+  const closes = note('El horario del taller inventado: cierra los lunes.');
+  const kept = keep(['--encontrar', ASK]);
+  ok(w, 'revoke', revocation('gone', opens));
+  assert.equal(cli(w, ['set-aside', w.scope, w.db, closes, '--version', '1'], '').status, 0);
+  const {status, report, text} = run();
+  assert.equal(status, 0);
+  assert.equal(report.changed, 0);
+  assert.equal(report.results[0].outcome, 'expected_left');
+  assert.deepEqual(report.results[0].left.map((row: Json) => row.how).sort(), ['set_aside', 'withdrawn']);
+  assert.ok(text.includes('la nota esperada se retiró') && text.includes(`controles actualizar`) && text.includes(kept.id), text);
+  for (const word of ['abre a las 8', 'cierra los lunes']) assert.ok(!text.includes(word) && !JSON.stringify(report).includes(word));
+  // The update is a proposal too.
+  const opensAgain = note('El horario del taller inventado: abre a las 9.');
+  const draft = done('actualizar', [kept.id]);
+  assert.deepEqual([draft.state, draft.expected], ['PENDING', [opensAgain]]);
+  assert.equal(run().report.results[0].outcome, 'expected_left');
+  done('aceptar', [draft.draft_id]);
+  assert.equal(run().report.results[0].outcome, 'same');
+});
+
+test('C6: the questions travel in the copy in parts, not in the one file, and not when asked to leave them out', t => {
+  const {w, note, keep, done, run} = world(t);
+  note(OPENS);
+  keep(['--encontrar', ASK]);
+  assert.ok(!JSON.stringify(ok(w, 'export', {history: true})).includes(ASK));
+  const without = join(w.dir, 'sin');
+  ok(w, 'export-set', {directory: without, control_questions: false});
+  const bytes = (dir: string) => readdirSync(dir).map(name => readFileSync(join(dir, name), 'utf8')).join('');
+  assert.ok(!bytes(without).includes(ASK) && !bytes(without).includes('control_questions'));
+  const set = join(w.dir, 'copia');
+  ok(w, 'export-set', {directory: set});
+  assert.equal(JSON.parse(cli(w, ['check-set', w.scope], {directory: set}).stdout).sections.control_questions, 1);
+  const back = join(w.dir, 'back.sqlite');
+  ok(w, 'restore-set', {directory: set}, back);
+  assert.deepEqual(done('lista', [], back).questions, done('lista').questions);
+  assert.equal(run(back).status, 0);
+});
+
+test('C6: a question that says what was withdrawn keeps its references and loses its text, also in the copy', t => {
+  const {w, note, keep, run, done} = world(t);
+  const secret = note('la zarzaparrilla cobalto');
+  note('El sótano inventado guarda la zarzaparrilla cobalto, junto a la puerta.');
+  keep(['--buscar', 'la zarzaparrilla cobalto']);
+  ok(w, 'revoke', revocation('gone', secret));
+  const {report, text} = run();
+  assert.ok(!text.includes('zarzaparrilla') && !JSON.stringify(report).includes('zarzaparrilla'));
+  assert.ok(!JSON.stringify(done('lista')).includes('zarzaparrilla'));
+  const set = join(w.dir, 'copia');
+  ok(w, 'export-set', {directory: set});
+  assert.equal(JSON.parse(cli(w, ['check-set', w.scope], {directory: set}).stdout).sections.control_questions, undefined);
+});
+
+test('the health check names a question that is not well formed', t => {
+  const {w, note, keep} = world(t);
+  note(OPENS);
+  const {id} = keep(['--encontrar', ASK]);
+  assert.equal(cli(w, ['check', w.scope, w.db], '').status, 0);
+  const db = new DatabaseSync(w.db);
+  db.exec("UPDATE control_questions SET expected='not a list'");
+  db.close();
+  const bad = cli(w, ['check', w.scope, w.db], '');
+  assert.equal(bad.status, 1);
+  assert.deepEqual(JSON.parse(bad.stdout).problems.map((row: Json) => [row.code, row.record_id]), [['CONTROL_QUESTION_INVALID', id]]);
+});
+
+test('C7: by MCP the questions are run, and making one only leaves it in the tray', async t => {
+  const {w, note, done, run} = world(t);
+  const opens = note(OPENS);
+  const s = await conversation(t, {scopePath: w.scope, database: w.db, proposals: w.proposals}, {flags: ['--controls']});
+  const draft = await s.call('cortex_control_propose', {question: ASK, read: 'find'});
+  assert.deepEqual([draft.state, draft.expected], ['PENDING', [opens]]);
+  assert.equal((await s.call('cortex_control_check')).total, 0);
+  assert.equal(run().report.total, 0);
+  done('aceptar', [draft.draft_id]);
+  const checked = await s.call('cortex_control_check');
+  assert.deepEqual([checked.total, checked.changed, checked.results[0].outcome], [1, 0, 'same']);
+  assert.ok(!JSON.stringify(checked).includes('abre a las 8'));
+  const remove = await s.call('cortex_control_propose', {replaces: checked.results[0].id, remove: true});
+  assert.equal(remove.state, 'PENDING');
+  assert.equal((await s.call('cortex_control_check')).total, 1);
+});
+
+test('the daily copy brings the questions back and says how they answer', t => {
+  const {w, note, keep} = world(t);
+  note(OPENS);
+  keep(['--encontrar', ASK]);
+  const daily = join(w.dir, 'copias');
+  mkdirSync(daily, {mode: 0o700});
+  const script = (...args: string[]) => spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', '--experimental-strip-types',
+    join(import.meta.dirname, '..', 'scripts/copia_diaria.ts'), ...args, '--destino', daily], {encoding: 'utf8', timeout: HANG_MS,
+    env: {...process.env, CORTEX_STATE_DIR: w.state}});
+  assert.equal(script('copiar', w.scope, w.db).status, 0);
+  const back = script('recuperar', w.scope, join(w.dir, 'back.sqlite'), '--compare-with', w.db);
+  assert.equal(back.status, 0, back.stdout + back.stderr);
+  assert.deepEqual([reportIn(back.stderr)?.compared, reportIn(back.stderr)?.changed], [true, 0]);
+});
