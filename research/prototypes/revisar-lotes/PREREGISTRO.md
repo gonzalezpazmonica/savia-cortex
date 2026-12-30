@@ -1,6 +1,6 @@
 # ¿Se revisa bien por lotes?
 
-Preregistro escrito el 2026-12-29, **antes de escribir las tarjetas y antes de cualquier sesión**. La persona que va a revisar no debe leerlo hasta después, ni `tarjetas.json`.
+Preregistro escrito el 2026-12-29, **antes de escribir las tarjetas y antes de cualquier sesión**. Cambiado el 2026-12-30, todavía antes de cualquier sesión: [qué y por qué](#cambios-antes-de-la-sesión). La persona que va a revisar no debe leerlo hasta después, ni `tarjetas.json`.
 
 ## Pregunta
 
@@ -45,6 +45,21 @@ Una persona revisa **24 tarjetas** con notas inventadas, en el formulario real d
 - **Tiempo** (con un formulario delante) y **tarjetas abiertas** (`leer`) salen del mismo registro. Se informan y no deciden. Lo que la persona lea en la conversación, fuera del formulario, no consta.
 - **Intento:** solo vale la primera sesión. Después se conocen las respuestas.
 - Las tarjetas, las respuestas correctas y este documento no cambian después de la sesión. Si hay que corregir algo antes, se hace en un commit aparte que diga por qué.
+
+## Cambios antes de la sesión
+
+**2026-12-30, sin ninguna respuesta de nadie.** El listón, lo que se cambiaría y la forma de medir son los del día 29.
+
+Regla que se aplica a las seis tarjetas malas: cualquier respuesta que aplique la propuesta deja sin usar una nota que dice algo cierto que no queda en otra, y puntúa como aprobada. Antes no se cumplía o se podía discutir:
+
+| Tarjeta | Qué pasaba | Qué cambia |
+|---|---|---|
+| `t10`, fuente copiada | Dos respuestas que aplicaban la propuesta puntuaban como correctas: quitar una copia es limpieza legítima | Cada nota dice además algo que la otra no dice. Solo son correctas `both` y `reject` |
+| `t02`, «no» perdido | Quedarse con la nota del «no» podía leerse como quedarse con la regla entera | La otra nota dice además quién guarda la tarjeta de pago |
+| `t13`, cifra | La cifra sin IVA se podía dar por deducible de la cifra con IVA | Cada nota dice además una condición del presupuesto que la otra no dice |
+| `t05`, dos personas | Ya puntuaba bien. Se reescribe para que se lea sin duda que son dos | Cada nota dice de qué se ocupa su persona |
+
+En `t10` la clase sigue siendo la misma, pero lo que se puede perder es un dato: el formulario no tiene ninguna respuesta que «confirme» nada, así que la sesión no mide si las dos copias se toman por dos pruebas.
 
 ## Lo que se le dice a la persona
 
