@@ -37,7 +37,9 @@ model of that assistant. Without it, no tool gives them.
 ## What stays out
 
 - What looks like a password or a key is not noted.
-- A question that holds the text of something you withdrew is not listed.
+- A question that holds the whole text of something you withdrew is not written, or not listed if it was asked before.
+  Cortex does not keep what you withdraw, so it cannot tell a single word or half a sentence of it: delete that
+  question yourself.
 - The questions are in `questions.sqlite` in the state directory, not in the database: exports, the daily copy and the
   join of two databases carry none of them. If you back up your whole home folder, that backup has them.
 - At most 200 questions or 64 KiB; past that, the least asked and oldest go, and the list says so.

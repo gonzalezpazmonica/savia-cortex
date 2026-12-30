@@ -268,7 +268,15 @@ test('the whole cycle, with every line of work, and nothing withdrawn comes out 
   record({});
   const files = (path: string) => readdirSync(dirname(path)).filter(name => name.startsWith(basename(path))).map(name => join(dirname(path), name));
   const state = readdirSync(w.state, {recursive: true, withFileTypes: true}).filter(entry => entry.isFile()).map(entry => join(entry.parentPath, entry.name));
-  for (const file of [db, queue, episodes, older, oldest].flatMap(files).concat(state)) {
+  // SC-033: the list of unanswered questions holds the words that were asked for above, also one by one after the
+  // withdrawal. What it may not hold is a sentence of what was withdrawn.
+  const asked = state.filter(file => basename(file) === 'questions.sqlite');
+  assert.equal(asked.length, 1);
+  // Not what the test typed itself: the words one after another are already a piece of a withdrawn sentence.
+  for (const hidden of [...HIDDEN, 'se guarda en el sótano', JOINED[1]!].filter(hidden => !words.join(' ').includes(hidden))) {
+    assert.ok(!readFileSync(asked[0]!).includes(hidden), `questions: ${hidden}`);
+  }
+  for (const file of [db, queue, episodes, older, oldest].flatMap(files).concat(state.filter(file => !asked.includes(file)))) {
     for (const hidden of ['zarzaparrilla', 'carbonera']) assert.ok(!readFileSync(file).includes(hidden), `${basename(file)}: ${hidden}`);
   }
   [...s.asked, ...talking.asked].filter(asked => !('decision' in asked.requestedSchema.properties)).forEach(fits);
