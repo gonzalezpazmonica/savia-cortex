@@ -57,7 +57,7 @@ test('cortex_find is published with closed, versioned schemas', async t => {
   assert.deepEqual(tools.map(tool => tool.name).sort(), ['cortex_context', 'cortex_explain', 'cortex_find', 'cortex_get', 'cortex_history', 'cortex_search', 'cortex_status']);
   const tool = tools.find(value => value.name === 'cortex_find') as Json;
   assert.equal(tool.annotations.readOnlyHint, true);
-  assert.equal(tool._meta.schema_version, '3');
+  assert.equal(tool._meta.schema_version, '4');
   assert.equal(tool.inputSchema.additionalProperties, false);
   assert.deepEqual(tool.inputSchema.required, ['query']);
   const data = tool.outputSchema.properties.data;
@@ -71,7 +71,7 @@ test('cortex_find answers in the envelope; the SDK client validates it against t
   await client.listTools(); // the SDK validates structuredContent once it knows the output schema
   const reply = await call(client, {query: 'Where is the harbor lantern?', limit: 2});
   const body = reply.structuredContent;
-  assert.deepEqual([body.schema_version, body.status, body.warnings], ['3', 'ok', []]);
+  assert.deepEqual([body.schema_version, body.status, body.warnings], ['4', 'ok', []]);
   assert.deepEqual(body.data.terms, ['harbor', 'lantern']);
   assert.deepEqual(body.data.ignored_terms, ['where', 'is', 'the']);
   assert.equal(body.data.outcome, 'matches');

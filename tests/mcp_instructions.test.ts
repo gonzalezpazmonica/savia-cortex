@@ -19,7 +19,7 @@ import { Store } from '../src/store.ts';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const READ = ['cortex_context', 'cortex_explain', 'cortex_find', 'cortex_get', 'cortex_history', 'cortex_search', 'cortex_status'];
-const PROPOSE = ['cortex_proposal_status', 'cortex_propose_correct', 'cortex_propose_observe', 'cortex_propose_revoke'];
+const PROPOSE = ['cortex_propose_review', 'cortex_proposal_status', 'cortex_propose_correct', 'cortex_propose_observe', 'cortex_propose_revoke'];
 type Mode = 'read' | 'proposals' | 'form';
 const MODES: Mode[] = ['read', 'proposals', 'form'];
 
@@ -136,7 +136,9 @@ test('C4: no description carries exam figures, and the total is at most 15 % ove
     // The merge had no tool to correct and none for the history: the limit holds for the tools it measured. The first has its
     // own here, what the second adds is counted in tests/mcp_fields.test.ts and what cortex_context and cortex_explain add in
     // tests/mcp_brain.test.ts.
-    const older = tools.filter(tool => !['cortex_history', 'cortex_context', 'cortex_explain'].includes(tool.name));
+    const older = tools.filter(tool => !['cortex_history', 'cortex_context', 'cortex_explain', 'cortex_propose_review'].includes(tool.name));
+    // SC-034: the tool of the dates came later; its own words are bounded here, apart from the common ending of a proposal tool.
+    if (mode !== 'read') assert.ok(description('cortex_propose_review').length <= description('cortex_propose_revoke').length, mode);
     const measured = older.filter(tool => tool.name !== 'cortex_propose_correct');
     // The sentence of SC-003-A3 about the door is counted there too: the limit here is for the rest.
     const door = /entered_via and principal[^.]*\. /.exec(description('cortex_get'))![0].length;
@@ -155,10 +157,11 @@ test('C4: no description carries exam figures, and the total is at most 15 % ove
 // SHA-256 of tools/list without its descriptions, recorded with SC-003-A2 (warnings, optional inputs, state) and SC-008-A4
 // (the correction, texts already kept), and again with SC-003-A3 (kind, project, door, history) and SC-003-A4 (context, explain, status of a note),
 // and with SC-013-A2 (`intention` and `due` in what cortex_context has pending) and SC-017 (`set_aside`, one more status of a note).
+// And with SC-034 (the dates of a note).
 const SCHEMAS: Record<Mode, string> = {
-  read: '78046e11c2f6940020c4d2483ac98b3de72cdec38b2a28f5aabbcbbdd78890a1',
-  proposals: '82c5beeec004b94430869337062307513f6fde46e4122efbd274df8d6737bb46',
-  form: '309187af3af949acec982c22c853536a7f5173940946c35e7d24c14fb0ca84c0',
+  read: '5587cefcde965831d99f3f929a859ea9070633fc2c139a138f9c012d6663fa28',
+  proposals: '9690021de00a2eea648888288cda5e5c5a256f1399f46a2675c361d7f3d2d1aa',
+  form: '3c0a3f134391a93699bb45e530bdfbddbd831016dbe1c84a42ae5209b2c1a3eb',
 };
 const ERRORS = 'e95ee8a3fb33d1e347f6259001cc349ce62ae1be4abd8fc1627bed4743262440';
 

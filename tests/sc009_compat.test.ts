@@ -9,10 +9,11 @@ import { TOOLS } from '../src/mcp_schema.ts';
 // SC-003-A2, which moves the three to schema version "2" (warnings, optional limit, the state in cortex_status),
 // and cortex_search and cortex_get with SC-003-A3, which moves them to "3" (kind, project, first line, door).
 // cortex_get again as "4", which adds `status`: its list has the values of SC-003-A4 and those of SC-021.
+// Recorded again with SC-034, which adds `date_warning` to the outputs and `review` to the pending operations.
 const BEFORE: Record<string, string> = {
-  cortex_status: 'ea9bd5e9c199089669b9cba12e82119c486f1114338f6a6aeb73994790aa4877',
-  cortex_search: '6484e414218076a738d8000864727c1d52407478f33a8e7bdb449783ef687ac8',
-  cortex_get: '4a31439c7a20336c73f97cac44b52ccbe22baae7c29fa3d10285b4fe8809acbb',
+  cortex_status: '63a27cfdebce902bb642c7744dc0481ee6824874f23744a2b78b9f31b7ebda2f',
+  cortex_search: '8cce9524876c345d278f161326da8fd6573c97acfac69e07daeee8571513db02',
+  cortex_get: '8a13beaef224c868b09ac6209b8b60a8a4e82c53becb5b059fda1e48e21b5723',
 };
 
 // The descriptions of cortex_search (2026-12-24) and of cortex_get (2026-12-25, SC-009-A1) changed. Their

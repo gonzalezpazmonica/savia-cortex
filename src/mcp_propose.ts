@@ -62,11 +62,10 @@ const PROVENANCE = {
 const KEY = text(256, 'Optional.');
 // SC-006 annex A4: fields of the note, never labels inside its text.
 const label = (what: string) => ({type: 'string', minLength: 1, maxLength: MAX_LABEL_BYTES, description: what});
-const day = (what: string) => ({type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}$', description: `Optional. ${what} A whole date, YYYY-MM-DD.`});
-const DATES = {
-  valid_until: day('The last day it holds (a price, a timetable). Never both dates.'),
-  review_on: day('The day to check it again. Never both dates.'),
-};
+// Only cortex_propose_observe describes them: the descriptions have a budget (tests/mcp_instructions.test.ts).
+const day = (description?: string) => ({type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}$', ...(description && {description})});
+const DATES = {valid_until: day('YYYY-MM-DD'), review_on: day('YYYY-MM-DD')};
+const SAID_DATES = {valid_until: day('YYYY-MM-DD it holds until.'), review_on: day('YYYY-MM-DD to check it. Not both.')};
 const ONLY_TRUE = (what: string) => ({type: 'boolean', const: true, description: what});
 const KIND = label('Optional, such as decision or rule. Not in the text.');
 const PROJECT = label('Optional, the project it is about.');
@@ -130,15 +129,15 @@ export const PROPOSAL_TOOLS: Tool[] = [
     text: text(65536, 'Observation text.'),
     kind: KIND,
     project: PROJECT,
-    ...DATES,
+    ...SAID_DATES,
     provenance: PROVENANCE,
     idempotency_key: KEY,
     expected_version: {type: 'integer', const: 0, description: 'Not needed.'},
   }),
   tool('cortex_propose_correct', 'Use when a fact in a note changed (read the note first). A yes replaces the text; the ' +
-    'old one is kept as history and no longer found. To leave no trace of a text: cortex_propose_revoke.',
+    'old one is kept as history and no longer found. To leave no trace: cortex_propose_revoke.',
   ['record_id', 'expected_version', 'text', 'reason'], {
-    record_id: text(128, 'Record to correct.'),
+    record_id: text(128, 'Record.'),
     expected_version: {type: 'integer', minimum: 1, maximum: Number.MAX_SAFE_INTEGER},
     text: text(65536, 'The whole new text.'),
     kind: kept('Kept if missing; null removes it.'),
@@ -156,16 +155,13 @@ export const PROPOSAL_TOOLS: Tool[] = [
     provenance: PROVENANCE,
     idempotency_key: KEY,
   }),
-  tool('cortex_propose_review', 'Use for the date of a note: to give it one, or to answer one whose date came. Send one of: a date ' +
-    '(with still_valid if the person checked that it still holds), set_aside (stop using it) or no_date. If its text changed: ' +
-    'cortex_propose_correct.', ['record_id', 'expected_version'], {
-    record_id: text(128, 'Record the date is of.'),
+  tool('cortex_propose_review', 'Date a note or answer its date: a date, set_aside or no_date.', ['record_id', 'expected_version'], {
+    record_id: {type: 'string', minLength: 1, maxLength: 128},
     expected_version: {type: 'integer', minimum: 1, maximum: Number.MAX_SAFE_INTEGER},
     ...DATES,
-    still_valid: ONLY_TRUE('Optional. The person checked it: it holds until the new date.'),
-    set_aside: ONLY_TRUE('Optional. Stop using the note. Not a withdrawal: it can be recovered.'),
-    no_date: ONLY_TRUE('Optional. The note has no date.'),
-    provenance: PROVENANCE,
+    still_valid: ONLY_TRUE('Checked.'),
+    set_aside: ONLY_TRUE('Stop using it; recoverable.'),
+    no_date: ONLY_TRUE('No date.'),
     idempotency_key: KEY,
   }),
 ];

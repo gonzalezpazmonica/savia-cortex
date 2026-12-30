@@ -648,14 +648,14 @@ test('C8: without --tidy there is nothing new and every tool answers as before; 
   assert.deepEqual(after.tools.map(tool => tool.name).filter(name => !before.tools.some(tool => tool.name === name)).sort(), NEW);
   for (const tool of before.tools) {
     const now = after.tools.find(entry => entry.name === tool.name)!;
-    if (tool.name === 'cortex_status') assert.deepEqual([tool._meta, now._meta], [{schema_version: '2'}, {schema_version: '3'}]);
+    if (tool.name === 'cortex_status') assert.deepEqual([tool._meta, now._meta], [{schema_version: '3'}, {schema_version: '4'}]);
     else assert.deepEqual(now, tool);
   }
   assert.deepEqual(NEW.map(name => after.tools.find(tool => tool.name === name)!._meta), NEW.map(() => ({schema_version: '2'})));
   const old = await before.raw('cortex_status');
-  assert.equal(old.structuredContent.schema_version, '2');
+  assert.equal(old.structuredContent.schema_version, '3');
   assert.ok(!('tidy' in old.structuredContent.data));
-  assert.equal((await after.raw('cortex_status')).structuredContent.schema_version, '3');
+  assert.equal((await after.raw('cortex_status')).structuredContent.schema_version, '4');
   assert.doesNotMatch(before.instructions, /tidy/);
   for (const name of NEW) await assert.rejects(before.raw(name), /Unknown Cortex tool/);
   assert.ok(!NEW.some(name => /accept|approve|confirm|decide/.test(name)));

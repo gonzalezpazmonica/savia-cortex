@@ -474,7 +474,7 @@ test('C5: without --form nothing changes, also for a client that could show one'
   const propose = (await s.client.listTools()).tools.filter(tool => tool.name.startsWith('cortex_propos'));
   assert.equal(createHash('sha256').update(JSON.stringify(bare(propose))).digest('hex'), MAIN_TOOLS_SHA);
 });
-const MAIN_TOOLS_SHA = '092f8c92257f3559eca7d245e6e969992ad5451d35b75fef589a3bb626e9d8a5';
+const MAIN_TOOLS_SHA = 'acb3ab641690a96d8c69173bc16baa413c5d925f61eafad51f2b342ebade6725';
 
 test('C5: --form without --proposals does not start', () => {
   const run = spawnSync(process.execPath, [...FLAGS, 'src/mcp.ts', 'a', 'b', '--form'], {cwd: root, encoding: 'utf8'});
