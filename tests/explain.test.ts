@@ -6,6 +6,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { test, type TestContext } from 'node:test';
 import * as claims from '../src/claims.ts';
 import { Store } from '../src/store.ts';
+import { measured } from './support/hang.ts';
 
 // SC-007 annex A6: the two reads of claims that reader(scope) publishes, `claims` (a page of them) and `explain`.
 const scope = {principal: 'synthetic', namespace: 'one'};
@@ -291,8 +292,7 @@ test('with 4096 claims a page and an explain take less than a second each', t =>
     const started = performance.now();
     const answer = apply();
     const ms = performance.now() - started;
-    t.diagnostic(`${name}: ${ms.toFixed(0)} ms`);
-    assert.ok(ms < 1000, `${name} took ${ms} ms`);
+    measured(t, ms, 1000, name);
     return answer;
   };
   assert.equal(timed('claims', () => reads.claims({limit: 50})).total, 4096);

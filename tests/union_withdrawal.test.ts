@@ -1,4 +1,4 @@
-import { HANG_MS } from './support/hang.ts';
+import { HANG_MS, measured } from './support/hang.ts';
 // SC-008 annex A6: withdrawing a note that others were joined with undoes the union, so that no text of it stays inside the
 // note that replaced them; and a note that replaces others does not bring a withdrawn text in. Invented data only.
 import assert from 'node:assert/strict';
@@ -385,7 +385,7 @@ test('C3: the longest note is compared in seconds, and a withdrawn text is found
   const started = performance.now();
   f.main(store => assert.throws(() => runBatch(store, scope, batchOf([note('l', `${long} ${PHONE.join(' ')}`, {replaces: targets([a])})])),
     {code: 'WITHDRAWN_BEFORE'}));
-  assert.ok(performance.now() - started < 60_000);
+  measured(t, performance.now() - started, 60_000, 'the longest note compared');
 });
 
 // ── C4: cuts ───────────────────────────────────────────────────────────────

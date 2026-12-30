@@ -12,6 +12,7 @@ import { readRequest } from '../src/start.ts';
 import type { CortexError, Store } from '../src/store.ts';
 import { assertNoNetworkAttempts, denyNetwork } from './fixtures/sc007_a1_scene.ts';
 import { cli, observation, proposal, revocation, saved, scope, workspace, type Workspace } from './support/sc014.ts';
+import { measured } from './support/hang.ts';
 
 denyNetwork();
 after(assertNoNetworkAttempts);
@@ -180,9 +181,8 @@ test('C4: a thousand notes and a few hundred intentions are read in under a seco
   const started = performance.now();
   const step = start(store, {attention: {max_bytes: 4096}});
   const took = performance.now() - started;
-  t.diagnostic(`start with attention: ${took.toFixed(0)} ms`);
   assert.equal(step.attention.total, 100);
-  assert.ok(took < 1000, `${took} ms`);
+  measured(t, took, 1000, 'start with attention');
 });
 
 test('C5: defer postpones until a date, is written down, and a new change asks again', t => {

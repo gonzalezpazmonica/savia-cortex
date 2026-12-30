@@ -4,14 +4,14 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import {basename, join} from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test, type TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { Store } from '../src/store.ts';
-import { HANG_MS } from './support/hang.ts';
+import { HANG_MS, measured } from './support/hang.ts';
 
 type Json = Record<string, any>;
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -387,9 +387,18 @@ test('C5: a withdrawal does not wait for the counts as long as it waits for the 
   const store = new Store(w.database, false, undefined, 20_000, {clock: () => DAY});
   try {
     holder.exec('BEGIN EXCLUSIVE');
+    // How long each connection to the counts is told to wait, which the machine does not stretch.
+    const waits: number[] = [];
+    const exec = DatabaseSync.prototype.exec;
+    t.mock.method(DatabaseSync.prototype, 'exec', function (this: DatabaseSync, sql: string) {
+      const wait = /busy_timeout\s*=\s*(\d+)/.exec(sql);
+      if (wait && this.location()?.endsWith(basename(countsFile(w)!))) waits.push(Number(wait[1]));
+      return exec.call(this, sql);
+    });
     const start = performance.now();
     store.execute(scope, 'revoke', {record_id: gone, expected_version: 1, reason: 'invented', idempotency_key: 'r-held'});
-    assert.ok(performance.now() - start < 10_000);
+    measured(t, performance.now() - start, 10_000, 'withdrawal with the counts held');
+    assert.ok(waits.length > 0 && waits.every(wait => wait < 20_000), `${waits}`);
   } finally {
     store.close();
     holder.close();
