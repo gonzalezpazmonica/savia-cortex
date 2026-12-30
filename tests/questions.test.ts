@@ -83,7 +83,7 @@ test('C1: find, search and the context packet note a question they cannot answer
   assert.equal(w.find(HOURS).outcome, 'nothing_relevant');
   assert.deepEqual(w.search('precio del parche').hits, []);
   assert.ok(w.context('color de la furgoneta').reasons.includes('nothing_relevant'));
-  w.command('read', {steps: [{op: 'find', query: 'turno de la limpieza', limit: 5}]});
+  w.command('read', {schema_version: 1, steps: [{op: 'find', query: 'turno de la limpieza', limit: 5}]});
   assert.deepEqual(w.asked().map(([question]: string[]) => question).sort(),
     ['color de la furgoneta', HOURS, 'precio del parche', 'turno de la limpieza']);
 });
@@ -183,18 +183,18 @@ test('C4: a question is in no copy that leaves, and the database gains no table 
 
 test('C4: deleting one or all of them is definitive', {timeout: HANG_MS}, t => {
   const w = world(t);
-  w.find('contraventanas del refugio');
-  w.find('veleta del granero');
-  w.find('veleta del granero');
-  w.find('buzon de la entrada');
+  w.find('portillo del palomar');
+  w.find('campana de la ermita');
+  w.find('campana de la ermita');
+  w.find('aljibe del huerto');
   const [first] = w.list().questions;
-  assert.equal(first.question, 'veleta del granero');
+  assert.equal(first.question, 'campana de la ermita');
   w.preguntas('borrar', first.id);
   assert.equal(w.list().questions.length, 2);
-  assert.doesNotMatch(bytesUnder(stateDir), /veleta/);
+  assert.doesNotMatch(bytesUnder(stateDir), /campana|ermita/);
   w.preguntas('borrar', '--todas');
   assert.deepEqual(w.list().questions, []);
-  assert.doesNotMatch(bytesUnder(stateDir), /contraventanas|buzon/);
+  assert.doesNotMatch(bytesUnder(stateDir), /portillo|palomar|aljibe/);
   assert.notEqual(w.run(['preguntas', w.scopePath, w.database, 'borrar', 'absent']).status, 0);
 });
 
@@ -263,7 +263,7 @@ test('C6: a read costs one write more when it notes, and none when it does not',
   const first = writes();
   w.find('precio del parche');
   assert.equal(writes(), first + 1);
-  w.command('read', {steps: [{op: 'find', query: 'turno de la limpieza', limit: 5}, {op: 'search', query: 'buzon', limit: 5}]});
+  w.command('read', {schema_version: 1, steps: [{op: 'find', query: 'turno de la limpieza', limit: 5}, {op: 'search', query: 'buzon', limit: 5}]});
   assert.equal(writes(), first + 2);
   w.find('invernadero riego');
   assert.equal(writes(), first + 2);
