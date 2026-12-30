@@ -156,9 +156,9 @@ test('C4: no description carries exam figures, and the total is at most 15 % ove
 // (the correction, texts already kept), and again with SC-003-A3 (kind, project, door, history) and SC-003-A4 (context, explain, status of a note),
 // and with SC-013-A2 (`intention` and `due` in what cortex_context has pending) and SC-017 (`set_aside`, one more status of a note).
 const SCHEMAS: Record<Mode, string> = {
-  read: '78046e11c2f6940020c4d2483ac98b3de72cdec38b2a28f5aabbcbbdd78890a1',
-  proposals: '82c5beeec004b94430869337062307513f6fde46e4122efbd274df8d6737bb46',
-  form: '309187af3af949acec982c22c853536a7f5173940946c35e7d24c14fb0ca84c0',
+  read: '61c83dfabc7c33263886b81c1c931ae762ce79884832e89b30a2d48b846d63ae',
+  proposals: '03065baf11543015100a4d0ddb185a345de6b4026a34b03ec6dd249158db9c2d',
+  form: '2638a681fae1af93a54c3dff7144ee8c7f239bc2f1fd9fd51a56d839f4bb30eb',
 };
 const ERRORS = 'e95ee8a3fb33d1e347f6259001cc349ce62ae1be4abd8fc1627bed4743262440';
 
