@@ -146,6 +146,10 @@ async function main() {
       throw new CortexError('UNAVAILABLE', 'DATABASE_MISSING: there is no database at that path, so there is nothing to copy. Nothing was created');
     }
   }
+  // SC-035: whatever refuses a restore from here on, its line says that there was no comparison.
+  if (isRestore(command) && answers.compareWith !== undefined) {
+    notComparable = {warning: 'CONTROL_QUESTIONS', operation: command, compared: false};
+  }
   // Before the database is opened: a mistyped path of the copy leaves no empty database behind.
   if (command === 'restore-set') openSet(scope, input);
   // A runtime without FTS5 is left for the store to report.
@@ -191,6 +195,8 @@ async function main() {
     // SC-035: once the store is closed, which lets go of the lock of the restore.
     const unsaid = compared?.(true);
     if (unsaid) process.stderr.write(JSON.stringify(unsaid) + '\n');
+    // Said already: what fails from here on does not repeat it.
+    notComparable = {};
     // Only once the restore has validated and applied: a rejected restore changes nothing, so
     // it must not end any proposal. If this step fails the restore stands, and the command
     // still exits with an error.

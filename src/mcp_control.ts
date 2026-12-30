@@ -2,7 +2,7 @@
 // each one answers; the other, with a proposal store, leaves a proposal to make, change or delete one, which waits for the
 // yes of the person in their terminal. This process only reads the main database.
 import type { CallToolResult, Tool } from '@modelcontextprotocol/sdk/types.js';
-import { ask, summary, withdrawn } from './control.ts';
+import { ask, LIMIT, summary, withdrawn } from './control.ts';
 import { openTray, propose } from './control_tray.ts';
 import { isExpired, type Identity } from './identity.ts';
 import { envelope, envelopeSchema, invalidInput, toolError } from './mcp_schema.ts';
@@ -24,8 +24,8 @@ const CHECK = tool('cortex_control_check', 'Asks the control questions of the pe
 const PROPOSE = tool('cortex_control_propose', 'Proposes a control question from what comes out now, or a change (replaces) or deletion ' +
   '(replaces and remove) of one. Nothing is kept until the person says yes in their terminal: tell them the command in the reply.', {
   question: {type: 'string', minLength: 1, maxLength: 1024}, read: {type: 'string', enum: ['search', 'find']},
-  expect: {type: 'array', items: {type: 'string'}, description: 'A part of what comes out; all of it if missing.'},
-  absent: {type: 'array', items: {type: 'string'}, description: 'Notes that must not come out.'},
+  expect: {type: 'array', items: {type: 'string'}, maxItems: LIMIT, description: 'A part of what comes out; all of it if missing.'},
+  absent: {type: 'array', items: {type: 'string'}, maxItems: 2 * LIMIT, description: 'Notes that must not come out.'},
   replaces: {type: 'string', description: 'The id of the question to change or delete.'}, remove: {type: 'boolean'},
 }, false);
 

@@ -37,6 +37,13 @@ export function drafts(tray: DatabaseSync, {principal, namespace}: Scope): Draft
 
 const INPUT = ['question', 'read', 'expect', 'absent', 'replaces', 'remove'];
 
+// The notes a person names, checked as arguments.
+function named(value: unknown, max: number): string[] {
+  try { return references(value, max); } catch {
+    throw new CortexError('INVALID_INPUT', `name at most ${max} notes, each once`);
+  }
+}
+
 // A question as it would be kept. It is asked now, so it always comes from a real answer: what is expected is what came
 // out, or a part of it the person names. Nothing here says whether its text was withdrawn before (SC-014 rule 5).
 export function propose(main: Store, tray: DatabaseSync, scope: Scope, input: unknown): Draft {
@@ -59,11 +66,11 @@ export function propose(main: Store, tray: DatabaseSync, scope: Scope, input: un
     // An update expects what is left of what it expected, or what corrected it; with nothing left, what comes out now.
     const still = before && before.question === question && before.read === read ?
       [...new Set(before.expected.map(id => standing(main, scope, id).current ?? id))].filter(id => hits.includes(id)) : [];
-    const expected = data.expect === undefined ? (still.length > 0 ? still : hits) : references(data.expect, LIMIT);
+    const expected = data.expect === undefined ? (still.length > 0 ? still : hits) : named(data.expect, LIMIT);
     if (expected.some(id => !hits.includes(id))) {
       throw new CortexError('INVALID_INPUT', `a note to expect has to come out of that question now; these come out: ${hits.join(', ') || 'none'}`);
     }
-    const absent = data.absent === undefined ? before?.absent ?? [] : references(data.absent, 2 * LIMIT);
+    const absent = data.absent === undefined ? before?.absent ?? [] : named(data.absent, 2 * LIMIT);
     if (absent.some(id => expected.includes(id))) throw new CortexError('INVALID_INPUT', 'a note cannot be expected and not expected');
     if (expected.length + absent.length === 0) {
       throw new CortexError('INVALID_INPUT', 'nothing comes out of that question, so there is nothing to check. Nothing was proposed');

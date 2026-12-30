@@ -40,9 +40,9 @@ npm run --silent cortex -- restore-set scope.json new.sqlite --compare-with old.
 
 ## Copies
 
-- `export-set` carries them; `"control_questions": false` in its request leaves them out. They are your own words: leave them out of a copy meant for somebody else.
+- `export-set` carries them and its answer says how many (`control_questions`); `"control_questions": false` in its request leaves them out. They are your own words: leave them out of a copy meant for somebody else.
 - The single file of `export` does not carry them.
-- `scripts/join_stores.ts` brings those of the source.
+- `scripts/join_stores.ts` brings those of the source. Its summary and its report name the ones that do not enter: those that ask what the destination already asks while expecting other notes (the destination's stays), and those whose text says something withdrawn.
 
 ## By MCP
 

@@ -709,7 +709,10 @@ export function exportSet({db, ledger, path, namespace, hidden, transaction, loc
     publish(partial, directory);
     // The copy is there already: a folder that cannot be flushed does not undo it.
     try { flushFolder(dirname(directory)); } catch { /* see above */ }
-    return {set_id, parts: manifest.parts.length, records: manifest.sections.notes, history_left_out: manifest.history_left_out, watermark};
+    const questions = manifest.sections.control_questions;
+    // SC-035: they are the person's own words, so the answer says when the copy carries them.
+    return {set_id, parts: manifest.parts.length, records: manifest.sections.notes, history_left_out: manifest.history_left_out, watermark,
+      ...(questions && {control_questions: questions})};
   } catch (error) {
     rmSync(partial, {recursive: true, force: true});
     const {syscall, code, errcode} = error as {syscall?: string; code?: string; errcode?: number};
