@@ -390,9 +390,11 @@ test('a copy is not restored over a database that already has things', t => {
   const directory = join(s.w.dir, 'copy');
   s.env.CORTEX_WITHDRAWAL_WATERMARK = s.ok(['export-set', s.w.scope, s.w.db], JSON.stringify({directory})).watermark;
   const target = join(s.w.dir, 'target.sqlite');
-  const store = s.w.open(target);
-  store.acceptProposal(scope, 'one', {operation: 'entity', action: 'create', name: 'el molino', class: 'sitio'}, () => {});
-  store.close();
+  s.w.open(target).close();
+  // A thing and nothing else: no note and no receipt, which would stop the restore on their own.
+  const db = new DatabaseSync(target);
+  db.prepare("INSERT INTO entities VALUES('ns','e-held','sitio',NULL,'2026-01-01T00:00:00Z')").run();
+  db.close();
   const done = s.run(['restore-set', s.w.scope, target], JSON.stringify({directory}));
   assert.equal(done.status, 1);
   assert.match(done.stderr, /TARGET_NOT_EMPTY/);
