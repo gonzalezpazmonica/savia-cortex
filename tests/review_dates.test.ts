@@ -1,6 +1,7 @@
 import { HANG_MS } from './support/hang.ts';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { after, test, type TestContext } from 'node:test';
@@ -139,7 +140,8 @@ test('C2: a note past its date is served as before, in the same order, with a fi
     assert.deepEqual(items.map(({date_warning: _, ...item}) => item), old, surface);
   }
   // On its last day it has not passed; a date to check again is reached that same day.
-  f.time.now = Date.parse(`${LAST_DAY}T12:00:00.000Z`);
+  // Noon of that day where the test runs: the day of the product is the local one.
+  f.time.now = new Date(`${LAST_DAY}T12:00:00`).getTime();
   assert.equal((await f.get(ids[1])).date_warning, undefined);
   f.answer(ids[2], {review_on: LAST_DAY});
   assert.equal((await f.get(ids[2])).date_warning.code, 'REVIEW_DATE_REACHED');
@@ -235,6 +237,63 @@ test('C5: a date accepted after its note was withdrawn is not applied, and a wit
   assert.equal((await f.due({all: true})).total, 0);
 });
 
+test('C5: after several corrections the date asked is that of the last answer, and a no_date ends the question', async t => {
+  const f = fixture(t);
+  const correct = (record_id: string, text: string, extra: Json = {}) =>
+    f.yes('correct', {record_id, expected_version: 1, text, reason: 'subió', ...extra});
+  // Several chains, so that no order of identifiers gives the right date by chance.
+  const last: string[] = [];
+  for (let i = 0; i < 12; i++) {
+    const first = f.note(`${TEXT} ${i}`, {valid_until: '2030-01-01'});
+    last.push(correct(correct(first, `cobra 45 ${i}`, {valid_until: '2040-01-01'}), `cobra 50 ${i}`));
+  }
+  assert.deepEqual((await f.due()).items.map((item: Json) => [item.record_id, item.date]), last.map(id => [id, '2040-01-01']));
+  const g = fixture(t);
+  const again = (record_id: string, text: string) => g.yes('correct', {record_id, expected_version: 1, text, reason: 'subió'});
+  const second = again(g.note(TEXT, {valid_until: '2030-01-01'}), 'cobra 45');
+  g.answer(second, {no_date: true});
+  again(second, 'cobra 50');
+  assert.deepEqual((await g.due({all: true})).items, []);
+});
+
+test('C5: a version that was only set aside and recovered still asks for the date it did not get', async t => {
+  const f = fixture(t);
+  const first = f.note(TEXT, {valid_until: LAST_DAY});
+  const now = f.yes('correct', {record_id: first, expected_version: 1, text: 'cobra 45', reason: 'subió'});
+  f.answer(now, {set_aside: true});
+  f.main(main => main.setAside(scope, 'recover', {record_id: now, expected_version: 1}, true));
+  assert.deepEqual((await f.due()).items, [{record_id: now, version: 1, reason: 'corrected_ask_date', date: LAST_DAY}]);
+});
+
+test('C5: a note that joins two asks for the earliest of their dates', async t => {
+  const f = fixture(t);
+  const expected: string[][] = [];
+  // Several unions, so that no order of identifiers gives the right date by chance.
+  for (let i = 0; i < 12; i++) {
+    const ids = [f.note(`${TEXT} a${i}`, {valid_until: LAST_DAY}), f.note(`${TEXT} b${i}`, {valid_until: '2040-01-01'})];
+    expected.push([f.yes('correct', {replaces: ids.map(record_id => ({record_id, expected_version: 1})), text: `cobra 45 ${i}`, reason: 'una sola'}),
+      '2040-01-01']);
+  }
+  assert.deepEqual((await f.due()).items.map((item: Json) => [item.record_id, item.date]), expected);
+});
+
+test('C4: a date that nobody checked has no day of checking', async t => {
+  const f = fixture(t);
+  f.note(TEXT, {valid_until: LAST_DAY});
+  assert.equal((await f.due({all: true})).items[0].checked_at, null);
+});
+
+test('C5: before the yes to a correction the person is told that the date does not pass on, also of one that still waits', async t => {
+  const f = fixture(t);
+  const id = f.note(TEXT, {valid_until: LAST_DAY});
+  const warned = (record_id: string, text: string) => {
+    const proposal = f.propose('correct', {record_id, expected_version: 1, text, reason: 'subió'});
+    assert.match(f.cli('show', [proposal.proposal_id]).stdout, /la nota nueva no la hereda/);
+    return f.accept(proposal).applied!.record_id;
+  };
+  warned(warned(id, 'cobra 45'), 'cobra 50');
+});
+
 // ── C6 ─────────────────────────────────────────────────────────────────────
 
 test('C6: a date written in a note is proposed as valid until, once, and never applied by itself', async t => {
@@ -259,6 +318,62 @@ test('C6: a date written in a note is proposed as valid until, once, and never a
   const searched = run(['ordenar', 'buscar', g.scopePath, g.database, g.proposals]);
   assert.equal(searched.status, 0, searched.stderr);
   assert.deepEqual(g.queue(queue => queue.list({state: 'PENDING'}, scope)).map(one => one.operation), ['review']);
+});
+
+const cortex = (args: string[], input?: string) => spawnSync(process.execPath, [...NODE_FLAGS, 'src/cli.ts', ...args],
+  {cwd: root, encoding: 'utf8', timeout: HANG_MS, ...(input !== undefined && {input})});
+const OFFER = 'La oferta del ejemplo es válida hasta el 30 de junio de 2041';
+
+test('C6: no date is proposed for a note that was answered no_date', async t => {
+  const f = fixture(t);
+  f.answer(f.note(OFFER), {no_date: true});
+  const run = cortex(['review', 'suggest', f.scopePath, f.database, f.proposals]);
+  assert.equal(run.status, 0, run.stderr);
+  assert.equal(JSON.parse(run.stdout).proposed, 0);
+});
+
+test('C6: no date is proposed for a note that holds a withdrawn text', t => {
+  const f = fixture(t);
+  const gone = f.note('el código de la puerta es 4321');
+  f.seed('a', `${OFFER}, y el código de la puerta es 4321`);
+  f.yes('revoke', {record_id: gone, expected_version: 1, reason: 'sintética'});
+  const run = cortex(['review', 'suggest', f.scopePath, f.database, f.proposals]);
+  assert.equal(run.status, 0, run.stderr);
+  assert.equal(JSON.parse(run.stdout).proposed, 0);
+});
+
+test('C6: the search of the tray says how many dates it proposed, on the screen, in its data and in the conversation', async t => {
+  const fresh = () => { const f = fixture(t); f.seed('a', OFFER); return f; };
+  const search = (f: ReturnType<typeof fixture>, ...more: string[]) => {
+    const run = cortex(['ordenar', 'buscar', f.scopePath, f.database, f.proposals, ...more]);
+    assert.equal(run.status, 0, run.stderr);
+    return run.stdout;
+  };
+  assert.equal(JSON.parse(search(fresh(), '--json')).dates_proposed, 1);
+  assert.match(search(fresh()), /1 fecha/);
+  const s = await conversation(t, fresh(), {flags: []});
+  assert.match((await s.call('cortex_tidy_search', {})).message, /1 fecha/);
+});
+
+test('the commands of the guide work as they are written', t => {
+  const guide = readFileSync(join(root, 'docs/guides/review-dates.md'), 'utf8');
+  const f = fixture(t);
+  const propose = (input: Json) => {
+    const run = cortex(['review', 'propose', f.scopePath, f.database, f.proposals], JSON.stringify(input));
+    assert.equal(run.status, 0, `${JSON.stringify(input)} ${run.stderr}`);
+    const {proposal_id, payload_hash} = JSON.parse(run.stdout);
+    assert.equal(f.accept({proposal_id, payload_hash}).state, 'ACCEPTED', JSON.stringify(input));
+  };
+  const given = [...guide.matchAll(/^echo '(\{.*\})' \| cortex review propose --default$/gm)].map(found => found[1]);
+  assert.equal(given.length, 2);
+  for (const written of given) propose(JSON.parse(written.replace('<id>', f.note(`una nota ${written.length}`))));
+  const answers = [...guide.split('## When the day comes')[1].matchAll(/`(\{[^`]*\})`/g)].map(found => JSON.parse(found[1]));
+  assert.equal(answers.length, 3);
+  for (const [index, answer] of answers.entries()) propose({record_id: f.note(`otra nota ${index}`), expected_version: 1, ...answer});
+  // A correction, with what the guide says to add.
+  const added = /propose the correction \(add `(\w+)` and `(\w+)`\)/.exec(guide);
+  assert.ok(added);
+  propose({record_id: f.note(TEXT, {valid_until: LAST_DAY}), expected_version: 1, [added[1]]: 'cobra 45', [added[2]]: 'subió'});
 });
 
 // ── C7 ─────────────────────────────────────────────────────────────────────
