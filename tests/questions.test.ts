@@ -351,3 +351,76 @@ test('the list does not advise a flag that it does not take', {timeout: HANG_MS}
   assert.match(failed.stderr, /withdrawal\.key/);
   assert.doesNotMatch(failed.stderr, /--skip-withdrawal-check/);
 });
+
+// Every text of a question that the person typed, and the words of an invented note that is then withdrawn.
+type World = ReturnType<typeof world>;
+const PUT: Record<string, {words: string; ask: (w: World, words: string) => unknown}> = {
+  question: {words: 'El canario inventado del portero se llama Limon', ask: (w, words) => w.find(words)},
+  kind: {words: 'tortuga parda inventada', ask: (w, words) => w.find('farol del granero', {kind: words})},
+  project: {words: 'perro canelo inventado', ask: (w, words) => w.find('farol del granero', {project: words})},
+};
+// The columns of the file that hold nothing the person typed: hashes, counts and dates.
+const DERIVED = ['memory', 'id', 'times', 'first_asked', 'last_asked', 'n'];
+
+// What each surface that shows a noted question says, given the id it had before the withdrawal.
+const OUTPUTS: Record<string, (t: TestContext, w: World, id: string | undefined) => Promise<string> | string> = {
+  'the list as text': (_t, w) => w.preguntas(),
+  'the list as JSON': (_t, w) => w.preguntas('--json'),
+  'the list over MCP': async (t, w) => JSON.stringify(await (await connect(t, w, '--questions')).call('cortex_questions', {})),
+  'the opening of a proposal': (_t, w, id) => {
+    if (id === undefined) return '';
+    const done = w.run(['preguntas', w.scopePath, w.database, 'proponer', id, w.proposals], {text: 'Una respuesta inventada.'});
+    assert.notEqual(done.status, 0, done.stdout);
+    assert.match(done.stderr, /NOT_FOUND/);
+    return done.stdout + done.stderr;
+  },
+};
+
+for (const [field, {words, ask}] of Object.entries(PUT)) {
+  for (const [output, show] of Object.entries(OUTPUTS)) {
+    test(`a withdrawn text as ${field}, withdrawn before it is asked: not written, and not in ${output}`, {timeout: HANG_MS}, async t => {
+      const w = world(t);
+      w.revoke(w.note(words));
+      ask(w, words);
+      assert.equal(bytesUnder(stateDir).includes(words), false);
+      const shown = await show(t, w, undefined);
+      assert.doesNotMatch(shown, new RegExp(`${words}|farol del granero`));
+      assert.deepEqual(w.asked(), []);
+    });
+
+    test(`a withdrawn text as ${field}, withdrawn after it is asked: not in ${output}`, {timeout: HANG_MS}, async t => {
+      const w = world(t);
+      ask(w, words);
+      const [{id}] = w.list().questions;
+      w.revoke(w.note(words));
+      const shown = await show(t, w, id);
+      assert.doesNotMatch(shown, new RegExp(`${words}|farol del granero`));
+      // The command of the list erases it.
+      w.preguntas();
+      assert.equal(bytesUnder(stateDir).includes(words), false);
+    });
+  }
+}
+
+test('every column of the file is derived, or passes the check of what was withdrawn', {timeout: HANG_MS}, t => {
+  const w = world(t);
+  const words = 'gallina pinta inventada';
+  w.revoke(w.note(words));
+  w.find('portillo del palomar');
+  const db = new DatabaseSync(LOG);
+  const columns = ['asked', 'dropped'].flatMap(table => db.prepare(`PRAGMA table_info(${table})`).all().map(row => String(row.name)));
+  db.close();
+  // A new column is named here: derived, or with the way a read puts the words of the person in it.
+  assert.deepEqual(columns.filter(name => !DERIVED.includes(name)).sort(), Object.keys(PUT).sort());
+  // Written straight into the file, so that only the check made on reading stands between it and the person.
+  for (const column of columns.filter(name => !DERIVED.includes(name))) {
+    w.preguntas('borrar', '--todas');
+    w.find('portillo del palomar');
+    const file = new DatabaseSync(LOG);
+    file.prepare(`UPDATE asked SET ${column}=?`).run(words);
+    file.close();
+    const shown = w.preguntas('--json') + w.preguntas();
+    assert.equal(shown.includes(words), false, column);
+    assert.equal(bytesUnder(stateDir).includes(words), false, column);
+  }
+});
