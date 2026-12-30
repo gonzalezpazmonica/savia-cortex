@@ -1,7 +1,7 @@
 // SC-024: two notes that say nearly the same are joined with their own sentences, copied by the program. The model, the made-up
 // one of tests/support, only says numbers. Invented data only.
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -18,6 +18,7 @@ import { type Candidate, type Kind, TidyStore } from '../src/tidy_store.ts';
 import { joinable, split, unionOf } from '../src/tidy_union.ts';
 import { modelServer } from './support/model_server.ts';
 import { NODE_FLAGS, proposalsFixture, root, scope, type Json } from './support/proposals.ts';
+import { measured, HANG_MS } from './support/hang.ts';
 
 const PROJECT = 'Taller';
 const MODEL = 'modelo-inventado-1';
@@ -238,14 +239,21 @@ test('C1: after an ordinary word a note goes on being cut', () => {
     split('Lo abre Ana (la de Tudela). Mayor cierra.').safe], [true, true, true, true]);
 });
 
-test('C1: a word without end does not hold the splitter, and is doubtful', () => {
+test('C1: a word without end does not hold the splitter, and is doubtful', t => {
   for (const part of ['arr', 'all', 'abl', 'abr']) {
     const from = performance.now();
     assert.equal(split(`Está en ${part.repeat(26)}k. Mayor lo abre Ana.`).safe, false, part);
     // It takes well under a millisecond; reading each group of letters in two ways took seconds, and twice as long with each one more.
     const took = performance.now() - from;
-    assert.ok(took < 1000, `${part}: ${took} ms`);
+    measured(t, took, 1000, `split of a long ${part}`);
   }
+  // With words this long, reading each group in two ways never ends. In a process of its own, which the cap against hangs
+  // can stop, so that the battery sees it without timing anything.
+  const run = spawnSync(process.execPath, [...NODE_FLAGS, '--input-type=module', '-e',
+    `import {split} from './src/tidy_union.ts';
+    console.log(['arr', 'all', 'abl', 'abr'].map(part => split('Está en ' + part.repeat(200) + 'k. Mayor lo abre Ana.').safe).join());`],
+  {cwd: root, encoding: 'utf8', timeout: HANG_MS, killSignal: 'SIGKILL'});
+  assert.deepEqual([run.signal, run.status, run.stdout], [null, 0, 'false,false,false,false\n'], run.stderr);
 });
 
 test('C1: notes cut at a shortened word with the shape of any other reach neither the model nor the tray', async t => {

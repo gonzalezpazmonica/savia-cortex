@@ -1,4 +1,4 @@
-import { HANG_MS } from './support/hang.ts';
+import { HANG_MS, measured } from './support/hang.ts';
 // SC-020: what the rules find to tidy, with no model and no network. Invented data only.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -386,7 +386,7 @@ test('C7: a thousand notes in under ten seconds', t => {
   t.diagnostic(`${seconds.toFixed(2)} s of CPU, ${report.compared} of ${report.possible} pairs, ${report.left_out} left out`);
   assert.equal(report.notes, 1000);
   assert.equal(report.waiting, 50);
-  assert.ok(seconds < 10, `${seconds} s`);
+  measured(t, seconds * 1000, 10_000, 'processor time of buscar, short notes');
 });
 
 test('C7: a thousand notes of some 300 words in under ten seconds', t => {
@@ -403,7 +403,7 @@ test('C7: a thousand notes of some 300 words in under ten seconds', t => {
   const {report, seconds} = f.timed();
   t.diagnostic(`${seconds.toFixed(2)} s of CPU, ${report.compared} of ${report.possible} pairs`);
   assert.deepEqual([report.notes, report.waiting], [1000, 0]);
-  assert.ok(seconds < 10, `${seconds} s`);
+  measured(t, seconds * 1000, 10_000, 'processor time of buscar, notes of 300 words');
 });
 
 // Long notes are compared as short ones: two words far apart are still found, and three are still too many.

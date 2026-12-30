@@ -1,4 +1,4 @@
-import { HANG_MS } from './support/hang.ts';
+import { HANG_MS, measured } from './support/hang.ts';
 // SC-013 annex A1: a copy without a limit of notes, as a directory of parts with one manifest. Invented data only; the
 // format is docs/contracts/backup-set-v5.md.
 import assert from 'node:assert/strict';
@@ -290,6 +290,14 @@ test('C3: a snapshot that takes too long gives way to who wants to save, and is 
   saved(store, 'b', 'otra nota inventada');
 });
 
+test('C3: unless a test gives a clock, the limit is by one that runs', t => {
+  const w = workspace(t);
+  saved(w.open(), 'a', 'una nota inventada');
+  // No time at all: any clock that moves is past it, whatever the machine.
+  const store = w.open(w.db, {setClock: undefined, setLockMs: 0});
+  refused(() => exported(store, join(w.dir, 'set')), 'UNAVAILABLE', /^SET_TOO_SLOW: /);
+});
+
 test('C3: a process that saves pairs without rest never fails, and no copy holds half of a pair', async t => {
   const w = workspace(t);
   const store = w.open();
@@ -352,9 +360,11 @@ test('C3: the copy waits for its turn longer than a save does', async t => {
   const db = new DatabaseSync(w.db);
   t.after(() => db.close());
   db.exec('BEGIN IMMEDIATE');
+  const {db: own} = store as unknown as {db: InstanceType<typeof DatabaseSync>};
+  assert.equal(own.prepare('PRAGMA busy_timeout').get()!.timeout, 20);
   const from = performance.now();
   refused(() => saved(store, 'c', 'otra nota inventada más'), 'UNAVAILABLE', /^DATABASE_BUSY: /);
-  assert.ok(performance.now() - from < 5000);
+  measured(t, performance.now() - from, 5000, 'a save after the copy, with the database held');
 });
 
 test('C3: the snapshot is of its owner only, holds nothing withdrawn, and is gone at the end and on failure', t => {

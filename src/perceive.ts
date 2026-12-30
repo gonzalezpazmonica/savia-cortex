@@ -9,7 +9,7 @@ import { loadModelConfig } from './egress_config.ts';
 import { CortexError } from './errors.ts';
 import { isExpired, loadIdentity } from './identity.ts';
 import { fileNotice, judgeFile, standing } from './model_exam.ts';
-import { rememberStore } from './perceived.ts';
+import { rememberProposed, rememberStore } from './perceived.ts';
 import { ProposalStore } from './proposal_store.ts';
 import { secretIn, secretLines } from './secrets.ts';
 import { loose, Store } from './store.ts';
@@ -295,6 +295,7 @@ export async function perceive(where: Where, yes: string, signal?: AbortSignal):
     const room = where.max - before.filter(proposal => proposal.state === 'PENDING' && proposal.key.startsWith(`perceive:${short(name)}:`)).length;
     const seen = new Set<string>();
     const ids: string[] = [];
+    let latest = '';
     // Some note withdrawn since the texts were read, and not among them: what it said cannot be compared.
     let blind = false;
     const main = new Store(where.database, true);
@@ -320,16 +321,20 @@ export async function perceive(where: Where, yes: string, signal?: AbortSignal):
         else if (ids.length >= room) out.over_max++;
         else {
           try {
-            ids.push(queue.create(scope, 'observe', {text: unit.text, project: where.project, expected_version: 0,
+            const proposal = queue.create(scope, 'observe', {text: unit.text, project: where.project, expected_version: 0,
               provenance: {source_ref: `perceive:${name}#sha256:${made.hash};line=${unit.lines[0] + 1};at=${unit.at}`, observed_at: made.observed_at},
               // One that ran out unanswered may be proposed again.
-              idempotency_key: mine.length === 0 ? key : `${key}:${mine.length}`}).proposal_id);
+              idempotency_key: mine.length === 0 ? key : `${key}:${mine.length}`});
+            ids.push(proposal.proposal_id);
+            if (proposal.proposed_at > latest) latest = proposal.proposed_at;
           } catch (error) {
             if (!(error instanceof CortexError) || error.code !== 'LIMIT_EXCEEDED') throw error;
             out.no_room++;
           }
         }
       }
+      // If it cannot be written the proposals stay: only a clock set back would need it.
+      if (latest !== '') try { rememberProposed(where.database, latest); } catch { /* as above */ }
     }); } finally {
       main.close();
     }

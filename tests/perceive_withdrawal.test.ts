@@ -163,3 +163,24 @@ test('two writers of the record of the stores take turns: it is written with the
   assert.ok(!written());
   assert.equal(server.seen.length, 0);
 });
+
+test('C6: a clock set back between the proposals and the withdrawal does not leave them waiting', {timeout: HANG_MS}, async t => {
+  const f = fixture(t);
+  const id = f.add(NOTE);
+  await f.pass();
+  const busy = new DatabaseSync(f.proposals);
+  busy.exec('BEGIN EXCLUSIVE');
+  try {
+    // Only while the note is withdrawn: five minutes before the proposals were made.
+    t.mock.timers.enable({apis: ['Date'], now: Date.now() - 5 * 60_000});
+    f.revoke(id);
+  } finally { t.mock.timers.reset(); busy.exec('ROLLBACK'); busy.close(); }
+  assert.deepEqual(f.pending(), []);
+});
+
+test('SC-030 and the guide say that a sentence of a note withdrawn before the pass is proposed', () => {
+  for (const file of ['specs/SC-030-perceive.md', 'guides/perceive.md']) {
+    assert.match(readFileSync(new URL(`../docs/${file}`, import.meta.url), 'utf8'),
+      /note of several sentences (was )?withdrawn before the pass/, file);
+  }
+});
