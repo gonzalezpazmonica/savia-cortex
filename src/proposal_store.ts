@@ -545,6 +545,34 @@ export class ProposalStore {
         proposed_at: String(row.proposed_at)}])));
   }
 
+  // SC-030: every proposal of this owner that brings a text, new or corrected, with the key it was proposed with and, while
+  // it waits, that text.
+  proposed(owner: Scope): Array<{operation: Tool; key: string; state: ProposalState; text: string | null}> {
+    return this.transaction(() => this.db.prepare(`SELECT operation, idempotency_key, state, payload FROM proposals
+      WHERE principal=? AND namespace=? AND operation IN ('observe','correct')`).all(owner.principal, owner.namespace).map(row => ({
+      operation: row.operation as Tool, key: String(row.idempotency_key), state: row.state as ProposalState,
+      text: row.payload === null ? null : String((JSON.parse(String(row.payload)) as {text: unknown}).text)})));
+  }
+
+  // SC-030: a file that had its pass is not read again, unless all that it gave ran out without an answer.
+  hadPass(owner: Scope, fileHash: string): boolean {
+    return this.transaction(() => {
+      const row = this.db.prepare('SELECT proposals FROM perceived WHERE principal=? AND namespace=? AND file_hash=?')
+        .get(owner.principal, owner.namespace, fileHash);
+      if (!row) return false;
+      const ids = JSON.parse(String(row.proposals)) as string[];
+      return ids.length === 0 || ids.some(id => !['EXPIRED', 'FAILED'].includes(String(this.find(id)?.state)));
+    });
+  }
+
+  recordPass(owner: Scope, fileHash: string, ids: string[]): void {
+    this.transaction(() => {
+      this.db.prepare(`INSERT INTO perceived(principal, namespace, file_hash, proposals) VALUES(?,?,?,?)
+        ON CONFLICT(principal, namespace, file_hash) DO UPDATE SET proposals=excluded.proposals`)
+        .run(owner.principal, owner.namespace, fileHash, JSON.stringify(ids));
+    });
+  }
+
   // With an owner, a proposal of another principal or namespace is the same as an absent one: the filter
   // is in the query (G10).
   private find(id: string, owner?: Scope): Row | undefined {
@@ -702,6 +730,10 @@ const SCHEMA = `
   ${INDEX}
   CREATE TABLE IF NOT EXISTS binding (
     one INTEGER PRIMARY KEY CHECK (one = 1), main_path TEXT NOT NULL, restore_mark TEXT NOT NULL
+  ) STRICT;
+  CREATE TABLE IF NOT EXISTS perceived (
+    principal TEXT NOT NULL, namespace TEXT NOT NULL, file_hash TEXT NOT NULL, proposals TEXT NOT NULL,
+    PRIMARY KEY(principal, namespace, file_hash)
   ) STRICT;
 `;
 

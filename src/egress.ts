@@ -49,7 +49,7 @@ const estimate = (pack: Package, {overhead_bytes}: Plan) =>
   pack.notes.length === 0 ? 0 : tokensOf(Buffer.byteLength(JSON.stringify(pack), 'utf8') + overhead_bytes);
 const planOf = (where: Where): Plan => where.plan ?? {calls: 1, overhead_bytes: 0};
 
-function allowance(where: Where): {config: ModelConfig; scope: Scope} {
+function allowance(where: Pick<Where, 'configPath' | 'scopePath'>): {config: ModelConfig; scope: Scope} {
   const identity = loadIdentity(where.scopePath);
   if (isExpired(identity)) throw new CortexError('IDENTITY_EXPIRED');
   return {config: loadModelConfig(where.configPath), scope: identity.scope};
@@ -107,7 +107,7 @@ const changed = () => new CortexError('EGRESS_NOTICE_CHANGED', 'the yes was not 
 // ---- Receipts: one line before anything leaves and one when it ends, beside the configuration, for its owner only.
 // No line holds a text, a hash of one or an argument of the program.
 
-type Going = {event: 'going'; id: string; at: string; purpose: 'notes' | 'exam'; provider: string; destination: string;
+type Going = {event: 'going'; id: string; at: string; purpose: 'notes' | 'exam' | 'file'; provider: string; destination: string;
   model: string; record_ids: string[]; calls: number; estimated_tokens: number;
   // Which call of its plan this is, from 0. Only of notes.
   call?: number};
@@ -340,4 +340,65 @@ export async function deliverExam(request: {configPath: string | undefined; plan
     checkCaps(config, path, amount, amount, at);
     go(config, at, {purpose: 'exam', record_ids: [], calls: plan.calls, estimated_tokens: plan.estimated_tokens}, send);
   });
+}
+
+// ---- The text of a file of the person (SC-030). No note goes: the sentences that the caller cut and kept, in one or more
+// packages, under the permission of one project, with a notice, a yes to it and a receipt for each call.
+
+export type FileWhere = {configPath: string | undefined; scopePath: string; database: string; project: string;
+  packs: Package[]; overhead_bytes: number};
+export type FileNotice = {provider: Provider; destination: string; args: string[]; model: string; project: string;
+  calls: number; estimated_tokens: number; fingerprint: string};
+
+const fileTokens = (pack: Package, where: FileWhere) => estimate(pack, {calls: 1, overhead_bytes: where.overhead_bytes});
+
+function fileNoticeOf(where: FileWhere, done: number): {config: ModelConfig & {path: string}; scope: Scope; notice: FileNotice} {
+  const config = configured(where.configPath);
+  const {scope} = allowance(where);
+  if (!config.allowed_projects.includes(where.project)) {
+    throw new CortexError('EGRESS_PROJECT_NOT_ALLOWED', 'the project is not allowed to leave. Nothing left');
+  }
+  const {path: _, ...allowed} = config;
+  return {config, scope, notice: {provider: config.provider, destination: destinationOf(config)!, args: config.args,
+    model: config.model!, project: where.project, calls: where.packs.length,
+    estimated_tokens: where.packs.reduce((total, pack) => total + fileTokens(pack, where), 0),
+    fingerprint: sha(['file', allowed, scope.principal, scope.namespace, where.project, where.packs, where.overhead_bytes,
+      written(config).length - done])}};
+}
+
+export function prepareFile(where: FileWhere, now = () => new Date()): FileNotice {
+  const {config, notice} = fileNoticeOf(where, 0);
+  const pass = {calls: notice.calls, tokens: notice.estimated_tokens};
+  if (notice.calls > 0) checkCaps(config, config.path, pass, pass, now());
+  return notice;
+}
+
+// One call, with the package number `done`. `holds` is asked with a read of the database open, which is kept until the
+// package is handed over: what was taken out as withdrawn is still all that there is to take out.
+export async function deliverFile(request: FileWhere & {yes: string; done: number; holds: (main: Store) => boolean;
+    now?: () => Date}, send: Sender): Promise<Done> {
+  const now = request.now ?? (() => new Date());
+  const {path} = configured(request.configPath);
+  const {done, packs} = request;
+  if (!count(done) || done >= packs.length) throw new CortexError('INVALID_INPUT');
+  const store = new Store(request.database, true);
+  try {
+    return await handOver(path, now, go => {
+      const {config, scope, notice} = fileNoticeOf(request, done);
+      if (config.path !== path || notice.fingerprint !== request.yes) throw changed();
+      const last = done === 0 ? [] : written(config).slice(-done);
+      if (last.length !== done || last.some((receipt, index) => receipt.call !== index || receipt.purpose !== 'file')) throw changed();
+      const at = now();
+      const left = packs.slice(done);
+      checkCaps(config, path, {calls: notice.calls, tokens: notice.estimated_tokens},
+        {calls: left.length, tokens: left.reduce((total, pack) => total + fileTokens(pack, request), 0)}, at);
+      store.outgoing(scope.namespace, [], () => {
+        if (!request.holds(store)) throw changed();
+        go(config, at, {purpose: 'file', record_ids: [], calls: 1, estimated_tokens: fileTokens(packs[done], request), call: done},
+          route => send(packs[done], route));
+      });
+    });
+  } finally {
+    store.close();
+  }
 }

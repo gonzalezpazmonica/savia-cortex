@@ -120,6 +120,8 @@ async function main() {
   if (args[0] === 'uses') return (await import('./uses_cli.ts')).usesCommand(args.slice(1));
   if (args[0] === 'agenda') return (await import('./agenda_cli.ts')).agendaCommand(args.slice(1));
   if (args[0] === 'research') return (await import('./research_cli.ts')).researchCommand(args.slice(1));
+  // SC-030: from a text of work to proposals. Only this command and `modelo` load what reaches a model at once.
+  if (args[0] === 'perceive') return (await import('./perceive_cli.ts')).perceiveCommand(args.slice(1));
   const [operation, configPath, databasePath, ...flags] = args;
   // SC-010 annex A2: `read`, the pair of `batch`, with a usage line of its own.
   const command = operation === 'read' ? 'read' : operations.find(value => value === operation);
