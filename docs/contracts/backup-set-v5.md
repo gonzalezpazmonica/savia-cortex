@@ -92,6 +92,9 @@ Each file is one JSON object in UTF-8, with its fields in the order given here a
 | `research` | `{research_id, question_id, version, recorded_at}`: the file of an inquiry, whose question is a note | When it was written |
 | `research_links` | `{research_id, position, role, ref_id, version, about, says, test_id, after_id, recorded_at}`: what the file points at | When it was written |
 | `research_reopenings` | `{research_id, position, claim_id, record_id, version, recorded_at}` | When it was written |
+| `entities` | `{entity_id, class, merged_into, recorded_at}`: a thing with a name ([SC-032](../specs/SC-032-named-things.md)). This section and the two below are in the manifest only when they have something | When it was written |
+| `entity_names` | `{entity_id, name, recorded_at}`. One that holds a withdrawn text is left out | When it was written |
+| `entity_exclusions` | `{entity_id, record_id, recorded_at}`: the notes that are not about a thing | When it was written |
 
 Where it names a field, order is that of the UTF-8 bytes, strictly increasing across the parts of a section. Not carried: the free reason of old corrections, the `state` and `pending` of a claim, which are worked out from the rest, and how many applications of a criterion were undone (`forgiven`), which goes with the receipts.
 

@@ -129,7 +129,7 @@ const QUESTIONS = {
 } as const;
 
 const NAMES: Record<keyof typeof NOT_JOINED, string> = {set_aside: 'notas apartadas', unions: 'uniones hechas con frases', criteria: 'criterios',
-  conditions: 'condiciones entre notas', sources: 'fuentes registradas', agenda: 'intenciones de la agenda', inquiries: 'expedientes de investigación'};
+  conditions: 'condiciones entre notas', sources: 'fuentes registradas', agenda: 'intenciones de la agenda', inquiries: 'expedientes de investigación', names: 'cosas con nombre'};
 
 function view(summary: JoinPlan['summary'], texts?: Record<string, unknown>): string {
   const {left_out: out, not_joined: not} = summary;

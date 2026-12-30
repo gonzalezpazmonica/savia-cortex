@@ -13,6 +13,7 @@ import * as history from './history.ts';
 import * as ledgers from './ledger.ts';
 import { gateError, keyError, type Ledger, reaches, WATERMARK } from './ledger.ts';
 import { addKeys, keyedHash, loose, normalise, readKeyring } from './marks.ts';
+import * as names from './names.ts';
 import type { Budget } from './mcp_budget.ts';
 import { afterOpen, beforeOpen, checkRuntime, type Opening } from './open.ts';
 import { waitingContradictions } from './pending.ts';
@@ -313,7 +314,7 @@ export class Store {
   reader(scope: Scope): Reader {
     const namespace = scope.namespace;
     return saying(reader({db: this.db, namespace, readOnly: this.readOnly, compared: this.compared,
-      ...this.hidden(namespace), repeats: this.repeats(namespace), warnWithheld: ids => ledgers.warnWithheld(this.ledger, ids), transaction: apply => this.transaction(apply),
+      ...this.hidden(namespace), repeats: this.repeats(namespace), holdsWithdrawn: this.holdsWithdrawn(namespace), warnWithheld: ids => ledgers.warnWithheld(this.ledger, ids), transaction: apply => this.transaction(apply),
       clock: this.clock, ...(!this.options.noUses && {uses: () => uses.read(this.path, namespace)}),
       contradictions: () => this.options.tray ? waitingContradictions(this.options.tray, scope) : []}));
   }
@@ -327,6 +328,20 @@ export class Store {
   }
 
   private clock = () => (this.options.clock ?? Date.now)();
+
+  // SC-032: the things of a namespace, without any name that was withdrawn.
+  things(namespace: string): names.Thing[] {
+    return names.things(this.db, namespace, this.holdsWithdrawn(namespace));
+  }
+
+  private holdsWithdrawn(namespace: string): (text: string) => boolean {
+    return text => this.withdrawnBefore(namespace, text, true).length > 0;
+  }
+
+  // SC-032: what a person does to a thing with a name without a proposal (src/names.ts).
+  editName(scope: Scope, asked: names.Edit): void {
+    this.transaction(() => names.edit(this.db, scope.namespace, asked));
+  }
 
   // SC-027: one write of the agenda (src/agenda.ts), in one transaction and with its receipt.
   inAgenda(scope: Scope, write: agenda.AgendaWrite): {agenda_id: string; receipt: string} {
@@ -545,7 +560,7 @@ export class Store {
   // person was asked, as the caller says it.
   acceptProposal(scope: Scope, proposalId: string, payload: Record<string, unknown>, check: (mark: string | undefined) => void,
                  despite: string[] = [], keepBoth = false, door: Door = 'unknown') {
-    const provenance = object(payload.provenance);
+    const provenance = payload.operation === 'entity' ? {} : object(payload.provenance);
     // A note that already holds this very text, kind and project is pointed to, and no other one is created.
     // `replaced` are the notes that a correction is about to replace.
     const save = (labels: Labels, replaced: string[] = []): Receipt => {
@@ -561,7 +576,8 @@ export class Store {
       }
       return this.observeItem(scope, item, 'accept', door, replaced.length > 0)[4]();
     };
-    const change = payload.operation === 'observe' ? () => save(bothLabels(labelsFrom(payload))) :
+    const change = payload.operation === 'entity' ? () => ({record_id: names.apply(this.db, scope.namespace, payload), version: 1, receipt: randomUUID()}) :
+      payload.operation === 'observe' ? () => save(bothLabels(labelsFrom(payload))) :
       payload.operation === 'correct' ? () => this.telling(scope.namespace,
         targetsFrom(payload.replaces ?? [{record_id: payload.record_id, expected_version: payload.expected_version}]).map(old => old.record_id),
         () => this.correct(scope, proposalId, payload, door, save)) :
@@ -2195,6 +2211,8 @@ export class Store {
     if (['records', 'receipts', 'claims', 'sources', 'criteria'].some(table => this.db.prepare(`SELECT 1 FROM ${table} LIMIT 1`).get())) {
       throw new CortexError('TARGET_NOT_EMPTY');
     }
+    // SC-032
+    if (this.db.prepare('SELECT 1 FROM entities LIMIT 1').get()) throw new CortexError('TARGET_NOT_EMPTY');
     return this.gate(namespace, carried);
   }
 

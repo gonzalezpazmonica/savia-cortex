@@ -35,7 +35,7 @@ A server launched with a proposal store also publishes `cortex_propose_observe`,
 
 ## Tidy tools
 
-A server launched with `--tidy` also publishes `cortex_tidy_search`, `cortex_tidy_batch`, `cortex_tidy_ask` and `cortex_tidy_undo` ([below](#the-tidy-tray)). One launched with `--criteria` also publishes `cortex_criteria`, `cortex_criterion_propose` and `cortex_criterion_ask` ([SC-029](../specs/SC-029-criteria.md)).
+A server launched with `--tidy` also publishes `cortex_tidy_search`, `cortex_tidy_batch`, `cortex_tidy_ask` and `cortex_tidy_undo` ([below](#the-tidy-tray)). One launched with `--criteria` also publishes `cortex_criteria`, `cortex_criterion_propose` and `cortex_criterion_ask` ([SC-029](../specs/SC-029-criteria.md)). One launched with `--names`, the very last flag, also publishes `cortex_about` and `cortex_propose_name` ([SC-032](../specs/SC-032-named-things.md)).
 
 ## Instructions
 
@@ -103,7 +103,7 @@ A frame over the transport buffer is a transport limit, not a tool error: the SD
 
 ## cortex_status
 
-No input. `data`: `status` (`ready`), `mode` (`reference-read-only`, or `reference-read-propose` with `--proposals`), `can_propose`, `records` (notes of the namespace in force, the total `cortex read` gives for a list: not withdrawn or replaced, not derived from a withdrawn one, not hidden by the ledger and not waiting for a condition), `pending` and `version` (of Cortex). `pending` is `null` when the server cannot propose; else `{count, proposals}`, with the oldest 20 pending proposals of the launch principal and namespace as `{proposal_id, operation, expires_at}`, never their text. If the database cannot be read the answer is `UNAVAILABLE`.
+No input. `data`: `status` (`ready`), `mode` (`reference-read-only`, or `reference-read-propose` with `--proposals`), `can_propose`, `records` (notes of the namespace in force, the total `cortex read` gives for a list: not withdrawn or replaced, not derived from a withdrawn one, not hidden by the ledger and not waiting for a condition), `pending` and `version` (of Cortex). `pending` is `null` when the server cannot propose; else `{count, proposals}`, with the oldest 20 pending proposals of the launch principal and namespace as `{proposal_id, operation, expires_at}`, never their text. The proposals of a thing with a name are counted in `count` and not listed ([SC-032](../specs/SC-032-named-things.md)). If the database cannot be read the answer is `UNAVAILABLE`.
 
 With `--tidy` there is also `tidy`: `{waiting, message}`, how many tidy proposals wait and the sentence that says so, or `null` if it cannot be read. Never what they are about.
 

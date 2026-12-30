@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { warnBackup } from './backup_warning.ts';
 import { CortexError, SimilarExists, WithdrawnBefore } from './errors.ts';
 import { isExpired, loadIdentity } from './identity.ts';
+import { describeName } from './names_view.ts';
 import { ProposalStore, type ProposalView } from './proposal_store.ts';
 import { commandLine, describe, describeHistory, describeList, describeOutcome, describeRejection, describeRested, describeVersions, explain,
   type Same } from './proposal_view.ts';
@@ -148,6 +149,7 @@ function run(args: Args): number {
         const ids = view.state === 'PENDING' ? several(view) : undefined;
         return {withdrawn, problem, same, together: ids && main.replacing(scope.namespace, ids)};
       };
+      const named = (view: ProposalView) => describeName(view, main.things(scope.namespace));
       if (args.verb === 'list') {
         const listed = proposals.list(args.all ? {} : {state: 'PENDING'}, scope);
         // One proposal the clock cannot judge does not hide the others: it is named without its text.
@@ -163,6 +165,7 @@ function run(args: Args): number {
         const data = !args.json ? [] : views.map(item => {
           // Withheld by the clock: nothing of it can be checked.
           if ('withheld' in item) return {...item, effect: {code: 'unknown'}};
+          if (item.operation === 'entity') return named(item).data;
           const {withdrawn, problem, same, together} = check(item);
           return describe(item, target, withdrawn, problem, same, together).data;
         });
@@ -172,6 +175,14 @@ function run(args: Args): number {
       }
       if (args.verb === 'show') {
         const view = proposals.show(args.id, scope);
+        if (view.operation === 'entity') {
+          const described = named(view);
+          print({proposal: described.data}, () => described.text({
+            accept: commandFor(args, 'accept', [view.proposal_id, '--hash', view.payload_hash]),
+            reject: commandFor(args, 'reject', [view.proposal_id]),
+          }));
+          return 0;
+        }
         const {withdrawn, problem, same, together} = check(view);
         const described = describe(view, target, withdrawn, problem, same, together);
         const answer = [...withdrawn.flatMap(entry => ['--despite-withdrawal', entry.record_id]),
@@ -211,7 +222,7 @@ function run(args: Args): number {
       let watermark: string | undefined;
       let watermarkProblem: string | undefined;
       // A correction names the replaced note in the ledger too, so the code changes with it.
-      if (outcome.applied && outcome.proposal.operation !== 'observe') {
+      if (outcome.applied && !['observe', 'entity'].includes(outcome.proposal.operation)) {
         // The change stands either way; what may fail is only the code the operator has to keep.
         try { watermark = main.watermark(scope.namespace); } catch (error) {
           watermarkProblem = error instanceof CortexError ? error.detail ?? error.code : 'UNAVAILABLE';
@@ -219,7 +230,7 @@ function run(args: Args): number {
       }
       const accepted = outcome.state === 'ACCEPTED';
       // SC-007 annex A7: kept with the receipt, so that a repeated yes says the same.
-      const rested = !accepted || outcome.proposal.operation === 'observe' ? undefined :
+      const rested = !accepted || ['observe', 'entity'].includes(outcome.proposal.operation) ? undefined :
         main.acceptances([{...scope, id: args.id}])[0]?.[1].rested_on_it;
       const corrected = outcome.proposal.operation !== 'correct' ? [] :
         several(outcome.proposal) ?? [outcome.proposal.payload?.record_id].filter(id => typeof id === 'string');
@@ -238,7 +249,7 @@ function run(args: Args): number {
           returned && main.setAsideAmong(scope.namespace, returned).length) + describeRested(rested, outcome.proposal.operation);
       });
       // Only an accepted note takes room in a backup, as with observe; a withdrawal saves no record.
-      if (accepted && outcome.proposal.operation !== 'revoke' && !outcome.alreadySaved) warnBackup(main, scope);
+      if (accepted && !['revoke', 'entity'].includes(outcome.proposal.operation) && !outcome.alreadySaved) warnBackup(main, scope);
       return accepted ? 0 : 1;
     } finally {
       for (const warning of main.warnings) process.stderr.write(JSON.stringify(warning) + '\n');

@@ -13,6 +13,7 @@ import * as fts from './fts.ts';
 import * as history from './history.ts';
 import { type Budget, spend, type Tally } from './mcp_budget.ts';
 import { MAX_NAMED, NOTICE, type Waiting } from './pending.ts';
+import * as names from './names.ts';
 import { atStep, meter, parseRead, readCursor, type ReadStep, writeCursor } from './read_batch.ts';
 import * as relevance from './relevance.ts';
 import { readResearch } from './research.ts';
@@ -34,6 +35,8 @@ export type ReadContext = {
   gone: () => Set<string>;
   // Whether a text is one that was withdrawn, for a text that is not that of a note (SC-014 rule 5).
   repeats: (text: string) => boolean;
+  // Whether a text is, or holds within it, one that was withdrawn (SC-032: a name).
+  holdsWithdrawn: (text: string) => boolean;
   // Tells the operator of replaced texts that were not given because they were withdrawn.
   warnWithheld: (ids: string[]) => void;
   // The contradictions that wait in the tidy tray. Asked for at most once for each reply.
@@ -600,6 +603,21 @@ function usage(context: ReadContext, data: Dict) {
         ...counts.get(String(row.record_id)) ?? {times: 0, last_day: null}}));
   });
 }
+// SC-032: «what do I know of X», and the names Cortex would propose (src/names.ts). Only from notes in use.
+const inUse = ({db, namespace, hiddenByLedger}: ReadContext) => {
+  const current = currentNotes(db, namespace, hiddenByLedger());
+  return db.prepare(`SELECT id AS record_id, version, source_ref, observed_at, text FROM records WHERE namespace=? AND ${current.sql}
+    ORDER BY recorded_at DESC, id`).all(namespace, ...current.bind) as names.Note[];
+};
+const about = (context: ReadContext, data: Dict) => inSnapshot(context.db, () =>
+  names.about(context.db, context.namespace, inUse(context), bounded(data.name, names.MAX_NAME_BYTES), context.holdsWithdrawn));
+const nameCandidates = (context: ReadContext) => inSnapshot(context.db, () =>
+  ({candidates: names.candidates(context.db, context.namespace, inUse(context), context.holdsWithdrawn)}));
+// Of one name, or of several in one reading of the notes.
+const nameCount = (context: ReadContext, data: Dict) => inSnapshot(context.db, () => {
+  const counts = names.countsOf(inUse(context), ((data.names ?? [data.name]) as unknown[]).map(names.nameFrom));
+  return data.names === undefined ? {notes: counts[0]} : {counts};
+});
 
 // Each one gets the input as an object of this namespace, and the budget if the caller has one.
 export const READS = {
@@ -619,6 +637,9 @@ export const READS = {
   agenda,
   research,
   usage,
+  about,
+  name_candidates: nameCandidates,
+  name_count: nameCount,
 };
 
 type Reads = typeof READS;

@@ -13,7 +13,7 @@ Join one source at a time. The first join decides nothing about the next one.
 
 ## What stops a join
 
-Some things cannot be joined yet. If the source has notes set aside, unions made with sentences, criteria, conditions between notes, registered sources, intentions of the agenda or research inquiries, the summary counts them under `cannot_join_yet` and gives no fingerprint; `apply` answers `JOIN_NOT_YET`. It is the same if a note of the source is already in the destination but is not in use there, because it is set aside, belongs to its agenda or has a condition that is not met, or if it would stop being in use because your answers withdraw or replace its condition. In that last case another answer may let the join go on. Nothing is copied or written: go on using the two memories apart.
+Some things cannot be joined yet. If the source has notes set aside, unions made with sentences, criteria, conditions between notes, registered sources, intentions of the agenda, research inquiries or things with a name, the summary counts them under `cannot_join_yet` and gives no fingerprint; `apply` answers `JOIN_NOT_YET`. It is the same if a note of the source is already in the destination but is not in use there, because it is set aside, belongs to its agenda or has a condition that is not met, or if it would stop being in use because your answers withdraw or replace its condition. In that last case another answer may let the join go on. Nothing is copied or written: go on using the two memories apart.
 
 ## 1. Read the summary
 

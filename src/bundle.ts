@@ -620,7 +620,7 @@ export type JoinSide = {
 // The tables of the namespace that a join does not take yet, each by the one that has a row for each thing. A source with any is
 // not joined: without them it would lose what the person tidied, wrote down or was waiting for, and nothing would say so.
 export const NOT_JOINED = {set_aside: 'set_aside', unions: 'union_sentences', criteria: 'criteria', conditions: 'dependencies', sources: 'sources',
-  agenda: 'agenda', inquiries: 'research'} as const;
+  agenda: 'agenda', inquiries: 'research', names: 'entities'} as const;
 const EACH: Partial<Record<keyof typeof NOT_JOINED, string>> = {set_aside: 'DISTINCT root', unions: 'DISTINCT union_id'};
 
 export function readSide(db: DatabaseSync, ledger: Ledger, namespace: string, hidden: Hidden): JoinSide {

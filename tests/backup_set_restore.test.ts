@@ -16,6 +16,7 @@ import { ProposalStore } from '../src/proposal_store.ts';
 import { runResearch } from '../src/research.ts';
 import { recordImport } from '../src/sources.ts';
 import { observeFields, type Store, type StoreOptions, WithdrawnBefore } from '../src/store.ts';
+import { named } from './support/named.ts';
 import { cli, lines, observation, proposal, refused, revocation, saved, scope, type Workspace, workspace } from './support/sc014.ts';
 import { tidied } from './support/tidied.ts';
 
@@ -126,6 +127,7 @@ function scene(store: Store, w: Workspace): Ids {
   asked(store, w.db, ids.reason);
   inquired(store, w.db, ids);
   Object.assign(ids, tidied(store));
+  named(store, ids.kept);
   return ids;
 }
 
