@@ -459,3 +459,37 @@ test('B5: the order that the contract of the copy says for the control questions
   assert.ok(order === 'When it was written' || order === '`id`', order);
   assert.deepEqual(written, order === '`id`' ? [...kept].sort() : kept);
 });
+
+test('N1: export-set says how many control questions the copy carries', t => {
+  const {w, note, keep} = world(t);
+  note(OPENS);
+  keep(['--encontrar', ASK]);
+  assert.equal(ok(w, 'export-set', {directory: join(w.dir, 'copia')}).control_questions, 1);
+  assert.equal(ok(w, 'export-set', {directory: join(w.dir, 'sin'), control_questions: false}).control_questions, undefined);
+});
+
+test('N2: naming too many notes for a question is an invalid argument, in the terminal and by MCP', async t => {
+  const {w, note, controls} = world(t);
+  note(OPENS);
+  const many = Array.from({length: 11}, (_, i) => `invented-${i}`);
+  const run = controls('guardar', ['--encontrar', ASK, ...many.flatMap(id => ['--espera', id])]);
+  assert.equal(run.status, 1);
+  assert.equal(JSON.parse(run.stderr.trim().split('\n').at(-1)!).error, 'INVALID_INPUT');
+  const s = await conversation(t, {scopePath: w.scope, database: w.db, proposals: w.proposals}, {flags: ['--controls']});
+  await assert.rejects(s.call('cortex_control_propose', {question: ASK, read: 'find', expect: many}), /Invalid Cortex tool arguments/);
+});
+
+test('N3: a restore refused before it starts says that the questions could not be compared', t => {
+  const {w, note, keep, beside, restore} = world(t);
+  note(OPENS);
+  keep(['--encontrar', ASK]);
+  const set = join(w.dir, 'copia');
+  ok(w, 'export-set', {directory: set});
+  const back = beside('back.sqlite');
+  const manifest = readFileSync(join(set, 'manifest.json'), 'utf8');
+  writeFileSync(join(set, 'manifest.json'), manifest.replace('"kind":"set"', '"kind":"sat"'));
+  const refused = restore(set, back, ['--compare-with', w.db]);
+  assert.equal(refused.status, 1);
+  const said = JSON.parse(refused.stderr);
+  assert.deepEqual([said.error, said.warning, said.compared], ['INVALID_BUNDLE', 'CONTROL_QUESTIONS', false]);
+});
