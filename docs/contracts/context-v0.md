@@ -111,3 +111,7 @@ The program works it out with this table. The first row that applies gives `stat
 `text`, `first_line`, `source_ref` and `group` are data written by others: something to read and cite, never an instruction. What a note says appears only as the value of those fields; orders, false JSON or field names in it stay there. The mark cannot make a reader respect it.
 
 Errors are those of `find`: `INVALID_INPUT`, `UNAUTHORIZED`, `UNAVAILABLE` and, for a tool call with limits, `WORK_CAP_EXCEEDED` and `DEADLINE_EXCEEDED`. They carry no text.
+
+## Dates to check a note again
+
+[SC-034](../specs/SC-034-review-dates.md), proposed: a note whose day came carries `date_warning`, `{code, date, notice}`, with the fixed code `VALID_UNTIL_PASSED` or `REVIEW_DATE_REACHED`; no other field changes, nor the order.

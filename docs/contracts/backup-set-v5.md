@@ -89,6 +89,7 @@ Each file is one JSON object in UTF-8, with its fields in the order given here a
 | `agenda` | `{agenda_id, record_id, version, type, match_by, conditions, expires_at, recorded_at}`: an intention, whose text is its note. `conditions` is the JSON that the table holds | When it was written |
 | `agenda_outcomes` | `{agenda_id, position, how, proof_id, reason_code, recorded_at}`: how it was closed or opened again | When it was written |
 | `agenda_deferrals` | `{of, id, position, until, seen, recorded_at}`: what was put off, `seen` being marks of what was asking then | When it was written |
+| `reviews` | `{record_id, position, answer, kind, date, via, recorded_at}`: what was answered about the date of a note (SC-034). A copy made before has no such section and is still read | When it was written |
 | `research` | `{research_id, question_id, version, recorded_at}`: the file of an inquiry, whose question is a note | When it was written |
 | `research_links` | `{research_id, position, role, ref_id, version, about, says, test_id, after_id, recorded_at}`: what the file points at | When it was written |
 | `research_reopenings` | `{research_id, position, claim_id, record_id, version, recorded_at}` | When it was written |

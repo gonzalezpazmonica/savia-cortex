@@ -95,8 +95,7 @@ function search(context: ReadContext, data: Dict, budget?: Budget) {
   return inSnapshot(context.db, () => searchInSnapshot(context, data, budget));
 }
 
-function searchInSnapshot(context: ReadContext, data: Dict, budget?: Budget) {
-  const {db, namespace, hiddenByLedger} = context;
+function searchInSnapshot({db, namespace, hiddenByLedger, clock}: ReadContext, data: Dict, budget?: Budget) {
   const query = bounded(data.query, 1024);
   const limit = integer(data.limit, 1, 50);
   const filter = labelFilter(db, labelsFrom(data));
@@ -117,6 +116,7 @@ function searchInSnapshot(context: ReadContext, data: Dict, budget?: Budget) {
     if (Number(examined?.n) > budget.workCap) throw new CortexError('WORK_CAP_EXCEEDED');
   }
   const current = currentNotes(db, namespace, hiddenByLedger());
+  const mark = review.marker({db, namespace, clock});
   // With candidates the rows are reached by rowid: `+` keeps SQLite from walking the whole
   // namespace through the primary key and testing each row against the candidates.
   const rows = db.prepare(`
@@ -126,7 +126,6 @@ function searchInSnapshot(context: ReadContext, data: Dict, budget?: Budget) {
   `).all(...params, namespace, query, ...filter.bind, ...current.bind, limit + 1);
   // A running statement cannot be interrupted, so a late answer is dropped whole, never returned.
   if (budget && performance.now() - started > budget.deadlineMs) throw new CortexError('DEADLINE_EXCEEDED');
-  const mark = review.marker(context);
   return {hits: rows.slice(0, limit).map(row => ({...row, ...mark(row.record_id)})), truncated: rows.length > limit};
 }
 

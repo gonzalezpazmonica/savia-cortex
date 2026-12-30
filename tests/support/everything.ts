@@ -1,4 +1,5 @@
 // A memory with something in every table that a copy carries: one scene for the tests that go over all of them. Invented data only.
+import { record } from '../../src/review.ts';
 import { createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { runAgenda } from '../../src/agenda.ts';
@@ -49,6 +50,7 @@ export function everything(store: Store, path: string) {
   const joined = tidied(store);
   const db = new DatabaseSync(path);
   try {
+    record(db, scope.namespace, support, {review_on: '2041-06-30'}, 'terminal');
     recordImport(db, scope.namespace, 'import:notas', [{resource: 'a.md', hash: sha('y'), state: 'partial', reason: 'secret', notes: [support],
       content: 'y', told: {secrets: [{line: 3, kind: 'contraseña en una dirección'}], flags: ['secret'], recognised: []}}]);
   } finally { db.close(); }
