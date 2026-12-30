@@ -71,9 +71,9 @@ export function forget(database: string, namespace: string, ids?: string[]): num
   if (file === undefined || !existsSync(file)) return 0;
   return open(file, false, db => {
     db.exec('PRAGMA secure_delete = ON');
-    return Number(db.prepare(`DELETE FROM note_uses WHERE namespace=?1
-      AND (?2 IS NULL OR record_id IN (SELECT value FROM json_each(?2)))`)
-      .run(namespace, ids === undefined ? null : JSON.stringify(ids)).changes);
+    return Number(db.prepare(`DELETE FROM note_uses WHERE namespace=:ns
+      AND (:ids IS NULL OR record_id IN (SELECT value FROM json_each(:ids)))`)
+      .run({ns: namespace, ids: ids === undefined ? null : JSON.stringify(ids)}).changes);
   });
 }
 

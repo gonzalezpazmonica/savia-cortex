@@ -71,8 +71,8 @@ const exists = (db: DatabaseSync, name: string) =>
 
 // SC-030: every text that a withdrawal of this namespace can erase, by identifier, and what was withdrawn so far.
 export function withdrawable(db: DatabaseSync, namespace: string): {texts: Map<string, string>; withdrawn: Set<string>} {
-  const replaced = exists(db, 'superseded_texts') ? ' UNION ALL SELECT id, text FROM superseded_texts WHERE namespace=?1' : '';
-  const texts = db.prepare(`SELECT id, text FROM records WHERE namespace=?1 AND text IS NOT NULL${replaced}`).all(namespace);
+  const replaced = exists(db, 'superseded_texts') ? ' UNION ALL SELECT id, text FROM superseded_texts WHERE namespace=:ns' : '';
+  const texts = db.prepare(`SELECT id, text FROM records WHERE namespace=:ns AND text IS NOT NULL${replaced}`).all({ns: namespace});
   const gone = exists(db, 'departures') ?
     db.prepare("SELECT id FROM departures WHERE namespace=? AND how='withdrawn'").all(namespace) : [];
   return {texts: new Map(texts.map(row => [String(row.id), String(row.text)])), withdrawn: new Set(gone.map(row => String(row.id)))};
