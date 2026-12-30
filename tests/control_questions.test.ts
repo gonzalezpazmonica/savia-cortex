@@ -442,3 +442,20 @@ test('B4: a question that joins expects its notes under the identifiers they hav
   assert.deepEqual(main.done('lista').questions.map((row: Json) => row.expected), [[here]]);
   assert.equal(main.run().report.results[0].outcome, 'same');
 });
+
+test('B5: the order that the contract of the copy says for the control questions is the one they are written in', t => {
+  const {w, note, keep} = world(t);
+  note(OPENS);
+  // Enough of them that their random identifiers do not come out sorted by chance.
+  const kept = ['taller', 'horario', 'inventado', 'abre', 'taller, horario', 'horario inventado'].map(asked => keep(['--encontrar', asked]).id);
+  const set = join(w.dir, 'copia');
+  ok(w, 'export-set', {directory: set});
+  const written = readdirSync(set).filter(name => name.startsWith('part-')).sort()
+    .map(name => JSON.parse(readFileSync(join(set, name), 'utf8'))).filter(part => part.section === 'control_questions')
+    .flatMap(part => part.items.map((item: Json) => item.id));
+  const row = readFileSync(join(import.meta.dirname, '../docs/contracts/backup-set-v5.md'), 'utf8')
+    .split('\n').find(line => line.startsWith('| `control_questions` |'))!;
+  const order = row.split('|').at(-2)!.trim();
+  assert.ok(order === 'When it was written' || order === '`id`', order);
+  assert.deepEqual(written, order === '`id`' ? [...kept].sort() : kept);
+});
