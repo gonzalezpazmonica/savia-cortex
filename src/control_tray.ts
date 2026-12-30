@@ -45,7 +45,10 @@ function named(value: unknown, max: number): string[] {
 }
 
 // A question as it would be kept. It is asked now, so it always comes from a real answer: what is expected is what came
-// out, or a part of it the person names. Nothing here says whether its text was withdrawn before (SC-014 rule 5).
+// out, or a part of it the person names.
+//
+// SC-014 rule 5: a text that came in the call is never held against a stored one, or whoever proposes could test a guess
+// at a text that is held back. So it inherits nothing from the question it replaces, and each call leaves its own draft.
 export function propose(main: Store, tray: DatabaseSync, scope: Scope, input: unknown): Draft {
   const data = object(input);
   if (Object.keys(data).some(key => !INPUT.includes(key) && data[key] !== undefined) ||
@@ -62,13 +65,17 @@ export function propose(main: Store, tray: DatabaseSync, scope: Scope, input: un
     const question = data.question === undefined && before ? before.question : bounded(data.question, 1024);
     const read = data.read === undefined && before ? before.read : READS.find(name => name === data.read);
     if (!read) throw new CortexError('INVALID_INPUT', 'read has to be search or find');
-    const hits = answersTo(main, scope, {question, read});
+    const stored = data.question === undefined && before !== undefined;
+    // A stored text that says something withdrawn is not asked: what it brings out would be something to hold guesses against.
+    const barred = stored && withdrawn(main, scope.namespace, [], [question]).texts.size > 0;
+    const hits = barred ? before!.expected : answersTo(main, scope, {question, read});
     // An update expects what is left of what it expected, or what corrected it; with nothing left, what comes out now.
-    const still = before && before.question === question && before.read === read ?
-      [...new Set(before.expected.map(id => standing(main, scope, id).current ?? id))].filter(id => hits.includes(id)) : [];
+    const still = barred ? hits : stored && before!.read === read ?
+      [...new Set(before!.expected.map(id => standing(main, scope, id).current ?? id))].filter(id => hits.includes(id)) : [];
     const expected = data.expect === undefined ? (still.length > 0 ? still : hits) : named(data.expect, LIMIT);
     if (expected.some(id => !hits.includes(id))) {
-      throw new CortexError('INVALID_INPUT', `a note to expect has to come out of that question now; these come out: ${hits.join(', ') || 'none'}`);
+      throw new CortexError('INVALID_INPUT', barred ? 'that question can only expect notes that it expects already' :
+        `a note to expect has to come out of that question now; these come out: ${hits.join(', ') || 'none'}`);
     }
     const absent = data.absent === undefined ? before?.absent ?? [] : named(data.absent, 2 * LIMIT);
     if (absent.some(id => expected.includes(id))) throw new CortexError('INVALID_INPUT', 'a note cannot be expected and not expected');
@@ -77,13 +84,7 @@ export function propose(main: Store, tray: DatabaseSync, scope: Scope, input: un
     }
     body = {action: 'save', id: before?.id ?? randomUUID(), question, read, expected, absent};
   }
-  const waiting = drafts(tray, scope);
-  const same = waiting.find(({draft_id, expires_at, id, ...other}) => {
-    const {id: _, ...mine} = body;
-    return JSON.stringify(other) === JSON.stringify(mine) && (before === undefined || id === before.id);
-  });
-  if (same) return same;
-  if (waiting.length >= MAX_PENDING) throw new CortexError('LIMIT_EXCEEDED');
+  if (drafts(tray, scope).length >= MAX_PENDING) throw new CortexError('LIMIT_EXCEEDED');
   const now = Date.now();
   const draft = {draft_id: randomUUID(), ...body, expires_at: new Date(now + proposalTtlFromEnv()).toISOString()};
   tray.prepare('INSERT INTO control_drafts VALUES(?,?,?,?,?,?)').run(draft.draft_id, scope.principal, scope.namespace,

@@ -46,4 +46,4 @@ npm run --silent cortex -- restore-set scope.json new.sqlite --compare-with old.
 
 ## By MCP
 
-With `--controls`, the server publishes `cortex_control_check` and, with `--proposals`, `cortex_control_propose`, which only leaves a draft for you to accept in the terminal.
+With `--controls`, the server publishes `cortex_control_check` and, with `--proposals`, `cortex_control_propose`, which only leaves a draft for you to accept in the terminal. Each call leaves its own draft, also when it repeats an earlier one, so that nothing it answers says whether a text was withdrawn. A change that gives the question again expects what comes out now, unless it names what to expect.
