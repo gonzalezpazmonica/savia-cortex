@@ -28,7 +28,9 @@ export function workspace(t: TestContext) {
   writeFileSync(scopePath, JSON.stringify(scope), {mode: 0o600});
   const db = join(dir, 'store.sqlite');
   const open = (path = db, options: StoreOptions = {}, readOnly = false) => {
-    const store = new Store(path, readOnly, undefined, undefined, options);
+    // The limit on how long a copy keeps others from saving is by a clock that stands still, so that no test depends on
+    // how fast the machine is; a test of the limit gives its own.
+    const store = new Store(path, readOnly, undefined, undefined, {setClock: () => 0, ...options});
     stores.push(store);
     return store;
   };

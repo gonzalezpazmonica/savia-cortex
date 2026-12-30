@@ -273,11 +273,12 @@ test('C3: nothing can be written between one section and the next, and nothing h
 test('C3: a snapshot that takes too long gives way to who wants to save, and is tried again', t => {
   const w = workspace(t);
   saved(w.open(), 'a', 'una nota inventada');
-  let slow = 1;
+  let slow = 1, now = 0;
   const seen: string[] = [];
-  const store = w.open(w.db, {setLockMs: 300, onSetStep: step => {
+  // The clock of the limit is of the test: the machine has no say in which attempt is too slow.
+  const store = w.open(w.db, {setClock: () => now, setLockMs: 300, onSetStep: step => {
     seen.push(step);
-    if (step === 'taking' && slow-- > 0) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 400);
+    if (step === 'taking' && slow-- > 0) now += 400;
   }});
   exported(store, join(w.dir, 'set'));
   assert.deepEqual(seen, ['taking', 'taking', 'snapshot', 'part', 'publish']);
