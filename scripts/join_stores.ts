@@ -169,7 +169,7 @@ function view(summary: JoinPlan['summary'], texts?: Record<string, unknown>): st
     ...(canJoin(summary) ? [summary.changes === 0 && summary.needs_choice === 0 ? 'No hay nada que juntar.' : `Huella de este resumen: ${summary.fingerprint}`] :
       ['No se puede juntar todavía. Hay cosas que esta orden no sabe llevar y que se perderían:',
         ...Object.entries(summary.cannot_join_yet.source).map(([name, n]) => `  en el origen, ${NAMES[name as keyof typeof NOT_JOINED]}: ${n}`),
-        ...(summary.cannot_join_yet.destination.length ? ['  en el destino, notas que ya están y no se usan, por apartadas o por ser de la agenda:',
+        ...(summary.cannot_join_yet.destination.length ? ['  en el destino, notas que ya están y no se usan, o que dejarían de usarse al juntar (apartadas, de la agenda o con una condición que no se cumple):',
           ...summary.cannot_join_yet.destination.map(id => `    ${quoted(id)}`)] : []),
         'No se ha escrito nada. Sigue usando las dos memorias por separado.']),
   ];

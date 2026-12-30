@@ -29,6 +29,6 @@ Every consumer uses one database, so that what is withdrawn once is withdrawn fo
 - A note of the source with a text that the destination has already replaced enters as current. The summary names it.
 - The joined database can pass the limits of `export`; the summary warns about the number of notes, not about the 8 MiB.
 - The confirmation proves that somebody passed that fingerprint, not that a person read the summary.
-- What came after this annex (notes set aside, unions by sentences, criteria, conditions, sources, agenda, inquiries) is not joined yet. A source with any of it is refused with `JOIN_NOT_YET` before the copy and before any write.
+- What came after this annex (notes set aside, unions by sentences, criteria, conditions, sources, agenda, inquiries) is not joined yet. A source with any of it is refused with `JOIN_NOT_YET` before the copy and before any write. So is a join that would count a note of the destination as there when it is not in use (set aside, of the agenda, or with a condition that is not met), or would not be after the join. The summary names those notes.
 
 Tests: `tests/join_stores.test.ts`. Guide: [join databases](../guides/join-stores.md).

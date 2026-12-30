@@ -610,8 +610,11 @@ export type JoinSide = {
   derived: Array<{id: string; from: string}>; answers: Map<string, string>;
   // What a join leaves where it is: claims, and the notes of other namespaces.
   claims: number; elsewhere: number;
-  // What a join cannot take yet, by its name in `NOT_JOINED`, and the notes that this database has and no read gives as in use.
-  notYet: Partial<Record<keyof typeof NOT_JOINED, number>>; idle: Set<string>;
+  // What a join cannot take yet, by its name in `NOT_JOINED`.
+  notYet: Partial<Record<keyof typeof NOT_JOINED, number>>;
+  // The notes that this database keeps and no read would give as in use once those of `leaving` have left: set aside, of the agenda,
+  // or resting on a condition that is not met (`currentNotes` in src/reads.ts).
+  idle: (leaving: Iterable<string>) => Set<string>;
 };
 
 // The tables of the namespace that a join does not take yet, each by the one that has a row for each thing. A source with any is
@@ -643,6 +646,8 @@ export function readSide(db: DatabaseSync, ledger: Ledger, namespace: string, hi
   const held = new Set(notes.map(note => note.id));
   const has = (table: string) => db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?").get(table) !== undefined;
   const count = (sql: string) => Number(db.prepare(sql).get(namespace)!.n);
+  const away = [...claims.setAsideIds(db, namespace), ...has('agenda') ? db.prepare('SELECT record_id AS id FROM agenda WHERE namespace=?').all(namespace)
+    .map(row => String(row.id)) : []];
   return {
     namespace, path: ledger.path, notes, links: history.supersessions(db, namespace).map(row => row.old_id),
     withdrawn: [...new Set([...notes.filter(note => note.state === 'withdrawn').map(note => note.id), ...gone])].sort(),
@@ -656,8 +661,7 @@ export function readSide(db: DatabaseSync, ledger: Ledger, namespace: string, hi
     elsewhere: count('SELECT COUNT(*) AS n FROM records WHERE namespace<>?'),
     notYet: Object.fromEntries((Object.keys(NOT_JOINED) as Array<keyof typeof NOT_JOINED>).filter(name => has(NOT_JOINED[name]))
       .map(name => [name, count(`SELECT COUNT(${EACH[name] ?? '*'}) AS n FROM ${NOT_JOINED[name]} WHERE namespace=?`)]).filter(([, n]) => n !== 0)),
-    idle: new Set([...claims.setAsideIds(db, namespace), ...has('agenda') ? db.prepare('SELECT record_id AS id FROM agenda WHERE namespace=?').all(namespace)
-      .map(row => String(row.id)) : []]),
+    idle: leaving => new Set([...away, ...claims.conditions(db, namespace, new Set([...named, ...leaving])).lapsed.keys()]),
   };
 }
 
@@ -907,8 +911,10 @@ function decide(from: JoinSide, to: JoinSide, given: JoinAnswers, replacing: Rea
   const update: Array<{id: string; note: JoinNote}> = [];
   const already: string[] = [];
   const replacedThere: string[] = [];
-  // Those of the destination that this would take for a note in use, and are not: a person set it aside, or it is of the agenda.
+  // Those of the destination that this would take for a note in use, and are not, or would not be after it.
   const idle = new Set<string>();
+  const out = [...leaving, ...replacing];
+  const unused = to.idle(out);
   const leftOut: string[] = [];
   const leftOutVersions: string[] = [];
   const setAside: string[] = [];
@@ -955,7 +961,7 @@ function decide(from: JoinSide, to: JoinSide, given: JoinAnswers, replacing: Rea
     if (held) {
       place.set(note.id, held.id);
       already.push(note.id);
-      if (to.idle.has(held.id)) idle.add(held.id);
+      if (unused.has(held.id)) idle.add(held.id);
       if (held.state === 'current') compare(note, held);
       else replacedThere.push(note.id);
       continue;
@@ -1053,7 +1059,8 @@ function decide(from: JoinSide, to: JoinSide, given: JoinAnswers, replacing: Rea
   const old_in_destination = enter.flatMap(({id, text}) => replacedTexts.has(nfc(text!)) ? [{record_id: id, replaced: replacedTexts.get(nfc(text!))!}] : []);
 
   const versions = from.links.filter(id => old.has(id)).map(id => old.get(id)!);
-  for (const {id, there} of versions) if (there && to.idle.has(id)) idle.add(id);
+  // What replaces a note inherits its conditions, so that note is looked at as if it stayed.
+  for (const {id, there} of versions) if (there && to.idle(out.filter(other => other !== id)).has(id)) idle.add(id);
   const marked = new Set(from.marks.map(({id}) => id));
   return {
     enter, versions, update, withdraw, finish, kept, answered, goneThere, marksThere, leaving,
@@ -1075,5 +1082,5 @@ function decide(from: JoinSide, to: JoinSide, given: JoinAnswers, replacing: Rea
 }
 export type JoinPlan = ReturnType<typeof planJoin>;
 export const canJoin = ({cannot_join_yet: {source, destination}}: JoinPlan['summary']) => Object.keys(source).length + destination.length === 0;
-export const JOIN_NOT_YET = 'one of the two memories has something that a join does not take yet, or a note that is there and not in use. Nothing was ' +
+export const JOIN_NOT_YET = 'one of the two memories has something that a join does not take yet, or a note that is there and is not in use, or would not be after it. Nothing was ' +
   'joined and no copy was made. The summary names it in `cannot_join_yet`';

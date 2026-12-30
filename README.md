@@ -14,7 +14,7 @@ TypeScript on Node.js with its own SQLite store ([ADR-003](docs/adr/ADR-003-sqli
 | Save a note | `observe`, or `batch` for many | `cortex_propose_observe` |
 | Find by words or a question | `find` | `cortex_find` |
 | Find an exact piece of text | `search` | `cortex_search` |
-| Read one note | — | `cortex_get` |
+| Read one note | `read` | `cortex_get` |
 | Bring in a folder of Markdown notes | `import` ([guide](docs/guides/import-notes.md)) | — |
 | Get what a task needs, in one reply | `context` | `cortex_context` |
 | See what a claim rests on | `claims` (`explain`) | `cortex_explain` |
