@@ -1074,11 +1074,22 @@ function decide(from: JoinSide, to: JoinSide, given: JoinAnswers, replacing: Rea
     const [mine, held] = [here.get(id)?.text, there.get(id)?.text];
     return place.get(id) ?? (mine && held && nfc(mine) !== nfc(held) ? apart(from, here.get(id)!) : id);
   };
-  const asks = new Set(to.questions.map(control.keyOf));
+  const asks = new Map(to.questions.map(held => [control.keyOf(held), held]));
   const taken = new Set(to.questions.map(held => held.id));
-  const questions = from.questions.filter(held => !asks.has(control.keyOf(held)) && !from.quoting.has(held.id) && !withdrawnThere(held.question))
-    .map(held => ({...held, id: taken.has(held.id) ? asideOf(from, held.id) : held.id,
-      expected: [...new Set(held.expected.map(referred))], absent: [...new Set(held.absent.map(referred))]}));
+  const questions: control.Question[] = [];
+  // Each one that does not enter is named, unless the destination asks the same and expects the same: nothing is lost.
+  const questionsLeft: Array<{id: string; why: 'asked_with_other_notes' | 'says_withdrawn'; kept?: string}> = [];
+  const listed = (ids: string[]) => JSON.stringify([...ids].sort());
+  for (const held of from.questions) {
+    const expected = [...new Set(held.expected.map(referred))], absent = [...new Set(held.absent.map(referred))];
+    const mine = asks.get(control.keyOf(held));
+    if (mine) {
+      if (listed(mine.expected) !== listed(expected) || listed(mine.absent) !== listed(absent)) {
+        questionsLeft.push({id: held.id, why: 'asked_with_other_notes', kept: mine.id});
+      }
+    } else if (from.quoting.has(held.id) || withdrawnThere(held.question)) questionsLeft.push({id: held.id, why: 'says_withdrawn'});
+    else questions.push({...held, id: taken.has(held.id) ? asideOf(from, held.id) : held.id, expected, absent});
+  }
   return {
     enter, versions, update, withdraw, finish, questions, kept, answered, goneThere, marksThere, leaving,
     stays: (id: string) => there.has(id) && there.get(id)!.state !== 'withdrawn' && !leaving.has(id),
@@ -1090,6 +1101,7 @@ function decide(from: JoinSide, to: JoinSide, given: JoinAnswers, replacing: Rea
       left_out: {withdrawn_in_source: from.withdrawn, withdrawn_text_or_id: leftOut, old_versions: leftOutVersions, by_choice: setAside, corrected_since: correctedSince},
       choices, similar, old_in_destination, finish_withdrawals: finish,
       ...(questions.length > 0 && {control_questions: questions.length}),
+      ...(questionsLeft.length > 0 && {control_questions_left_out: questionsLeft}),
       cannot_join_yet: {source: from.notYet, destination: [...idle].sort()},
       not_joined: {claims: from.claims, notes_of_other_namespaces: from.elsewhere, old_versions_without_replacement: loose_ends,
         old_texts_missing_in_destination: notFilled, withdrawn_without_mark: from.withdrawn.filter(id => !marked.has(id)).length},

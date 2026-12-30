@@ -148,6 +148,10 @@ function view(summary: JoinPlan['summary'], texts?: Record<string, unknown>): st
     ...summary.similar.map(({record_id, like, like_withdrawn}) => `  ${quoted(record_id)}${like.length ? ` se parece a ${like.map(quoted).join(', ')}` : ''}` +
       (like_withdrawn ? ' — sin sus etiquetas, su texto es el de una retirada' : '')),
     ...(summary.control_questions ? [`Preguntas de control que entran: ${summary.control_questions}`] : []),
+    ...(summary.control_questions_left_out ? [`Preguntas de control del origen que no entran: ${summary.control_questions_left_out.length}`,
+      ...summary.control_questions_left_out.map(({id, why, kept}) => why === 'says_withdrawn' ?
+        `  ${quoted(id)}: su texto dice algo que se retiró` :
+        `  ${quoted(id)}: el destino pregunta lo mismo (${quoted(kept)}) esperando otras notas, y se queda la suya`)] : []),
     ...(summary.old_in_destination.length ? [`Entran con un texto que el destino ya sustituyó: ${summary.old_in_destination.length}`,
       ...summary.old_in_destination.map(({record_id, replaced}) => `  ${quoted(record_id)} dice lo que decía ${replaced.map(quoted).join(', ')}`)] : []),
     ...(summary.not_replaced.length ? [`No se sustituyen, porque su sustituta se iría con ellas: ${summary.not_replaced.length}`,
@@ -242,10 +246,11 @@ async function main() {
   show({joined: true, backup: copy, ...done}, `Juntadas: entran ${done.enter.length} notas y ${done.enter_old_versions.length} versiones antiguas; ` +
     `${done.already.length} ya estaban.\nCopia del destino de antes de juntar: ${copy}\n`);
   if (!carried) return;
+  const left = done.control_questions_left_out && {left_out: done.control_questions_left_out};
   try {
-    if (before) return report(difference('join', before, asked(to)));
+    if (before) return report({...difference('join', before, asked(to)), ...left});
   } catch { /* said below */ }
-  report(notCompared('join'));
+  report({...notCompared('join'), ...left});
 }
 
 main().catch(error => {
