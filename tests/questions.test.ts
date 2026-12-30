@@ -157,7 +157,14 @@ test('C3: a question that is itself a withdrawn text is not listed, and is erase
   w.revoke(w.note(secretive));
   w.find(secretive);
   w.find(`dime si ${secretive.toLowerCase()}`);
+  // Not even written: before anybody reads the list.
+  assert.doesNotMatch(bytesUnder(stateDir), /canelo/i);
+  // One that was noted before the note that says it was withdrawn goes when the list is read.
+  const later = 'La gata inventada del portero se llama Nieve';
+  w.find(later);
+  w.revoke(w.note(later));
   assert.deepEqual(w.asked(), []);
+  assert.doesNotMatch(bytesUnder(stateDir), /Nieve/);
   assert.doesNotMatch(w.preguntas(), /canelo/i);
   assert.doesNotMatch(bytesUnder(stateDir), /canelo/i);
 });
