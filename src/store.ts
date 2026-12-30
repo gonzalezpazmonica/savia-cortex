@@ -21,6 +21,7 @@ import * as relevance from './relevance.ts';
 import * as research from './research.ts';
 import { acquireRestoreLock, READ_RESTORE_WAIT_MS, RESTORE_WAIT_MS, type RestoreLock, waitForRestore } from './restore_lock.ts';
 import { fts5Problem } from './runtime.ts';
+import { forgetProposed } from './perceived.ts';
 import * as uses from './uses.ts';
 import { bounded, clearUnchecked, correctedLabels, createTables, type Dict, type Door, ensureRestoreMark, fieldColumns, integer, type LabelFilter, labelFilter, type Labels, labelsFrom, markUnchecked, NO_FIELDS, type NoteFields, object, OBSERVE_KEYS, reasonCode, type RecordRow, restoreMark, type Scope, sha, sharedLabels, type Target, targetsFrom, timestamp, uncheckedUnions, updateIndexes } from './schema.ts';
 import { forgetWithdrawnSources, type SourceWrite } from './sources.ts';
@@ -893,6 +894,11 @@ export class Store {
       ledgers.checkSuperseded(this.ledger);
       // SC-031: their counts leave in the same cut.
       uses.forgetGone(this.path, erased);
+      // SC-030: and the proposals made from a text that say what goes, while the text is still in hand.
+      forgetProposed(this.path, erased.flatMap(({namespace, id}) => {
+        const text = this.goneTexts.get(id)?.text;
+        return text === undefined ? [] : [{namespace, held: (other: string) => repeats(text, other) || repeats(other, text)}];
+      }));
       this.db.exec('COMMIT');
       ledgers.recordSuperseded(this.ledger);
       return value;

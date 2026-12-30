@@ -98,13 +98,20 @@ export function forgetWithdrawn(db: DatabaseSync, database: string): void {
   } catch { /* the next one tries again; no read names a withdrawn note meanwhile */ }
 }
 
-// The notes that a reply gives to who asked: the hits of search and find, also inside a read of several steps, and the
-// notes of a work context. A claim is not a note, and a reference to one (support, same origin) is not a delivery.
+// The notes that a reply gives to who asked, once each: the hits of search and find, the records of get and list, the notes
+// of a start and the note in force of a history, also inside a read of several steps and over MCP, and the notes of a work
+// context. A claim is not a note, and a reference to one (support, same origin) is not a delivery. Nor is what is not in
+// force: a withdrawn or replaced note named by `get`, or an old version of a history.
 export function delivered(reply: unknown): Note[] {
-  type Named = {record_id?: string; id?: string; version: number; kind?: string};
-  const {hits = [], steps = [], notes = [], objections = [], pending = [], record} = reply as Record<string, any>;
-  const found: Named[] = [...hits, ...steps.flatMap((step: any) => step.op === 'search' || step.op === 'find' ? step.hits : []),
-    ...notes, ...objections, ...pending.filter((item: Named) => item.kind !== 'claim'), ...(record ? [record] : [])];
+  type Named = {record_id?: string; id?: string; version?: number; kind?: string; status?: string; state?: string; validity?: string};
+  const inForce = (note: Named) => ['current', 'condition_not_met'].includes(String(note.status ?? note.state)) || note.validity === 'vigente';
+  const ofStep = (step: any): Named[] => step.op === 'search' || step.op === 'find' ? step.hits :
+    step.op === 'get' ? step.records.filter(inForce) : step.op === 'list' ? step.records :
+    step.op === 'start' ? step.notes : step.op === 'history' ? step.versions.filter(inForce) : [];
+  const {hits = [], steps = [], notes = [], objections = [], pending = [], versions = [], record, ...one} = reply as Record<string, any>;
+  const found: Named[] = [...hits, ...steps.flatMap(ofStep), ...notes, ...objections,
+    ...(Array.isArray(pending) ? pending.filter((item: Named) => item.kind !== 'claim') : []), ...versions.filter(inForce),
+    ...(record ? [record] : []), ...(one.record_id && inForce(one) ? [one as Named] : [])];
   return [...new Map(found.map(note => {
     const record_id = String(note.record_id ?? note.id);
     return [record_id, {record_id, version: note.version ?? 1}];

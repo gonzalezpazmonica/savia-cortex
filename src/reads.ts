@@ -105,20 +105,28 @@ export function shown(row: Omit<RecordRow, 'kind' | 'project' | 'entered_via' | 
     recorded_at: record.recorded_at, text: record.text, withdrawn_at: record.withdrawn_at};
 }
 
-// Says of each hit that is in a pending contradiction that it is. Both notes have to be current: with one retired, replaced or
-// set aside there is nothing to say, although its card is still in the tray. It adds no hit and moves none.
-function withContradictions({db, namespace, hiddenByLedger, contradictions}: ReadContext, hits: Array<Record<string, unknown>>) {
-  if (hits.length === 0) return hits;
-  const given = new Set(hits.map(hit => String(hit.record_id)));
-  const touching = contradictions().filter(card => card.record_ids.some(id => given.has(id)));
-  if (touching.length === 0) return hits;
+// SC-019 annex A1: the mark of each note that is in a pending contradiction, or of each of those of `given`. Both notes of
+// a card have to be in force: with one retired, replaced or set aside there is nothing to say, although the card is still
+// in the tray. Every read that marks takes it from here, so that all say the same.
+export type Conflict = typeof NOTICE & {proposal_ids: string[]};
+export function conflictsOf({db, namespace, hiddenByLedger, contradictions}: ReadContext, given?: ReadonlySet<string>): Map<string, Conflict> {
+  const touching = contradictions().filter(card => !given || card.record_ids.some(id => given.has(id)));
+  if (touching.length === 0) return new Map();
   const current = currentNotes(db, namespace, hiddenByLedger());
   const inForce = new Set(db.prepare(`SELECT id FROM records WHERE namespace=? AND id IN (SELECT value FROM json_each(?)) AND ${current.sql}`)
     .all(namespace, JSON.stringify(touching.flatMap(card => card.record_ids)), ...current.bind).map(row => String(row.id)));
   const standing = touching.filter(card => card.record_ids.every(id => inForce.has(id)));
-  return hits.map(hit => {
-    const proposal_ids = standing.filter(card => card.record_ids.includes(String(hit.record_id))).slice(0, MAX_NAMED).map(card => card.proposal_id);
-    return proposal_ids.length === 0 ? hit : {...hit, conflict: {...NOTICE, proposal_ids}};
+  return new Map([...Map.groupBy(standing.flatMap(card => card.record_ids.map(id => ({id, card: card.proposal_id}))), found => found.id)]
+    .map(([id, cards]) => [id, {...NOTICE, proposal_ids: cards.slice(0, MAX_NAMED).map(found => found.card)}]));
+}
+
+// It adds no hit and moves none.
+function withContradictions(context: ReadContext, hits: Array<Record<string, unknown>>) {
+  if (hits.length === 0) return hits;
+  const marks = conflictsOf(context, new Set(hits.map(hit => String(hit.record_id))));
+  return marks.size === 0 ? hits : hits.map(hit => {
+    const conflict = marks.get(String(hit.record_id));
+    return conflict ? {...hit, conflict} : hit;
   });
 }
 
@@ -603,7 +611,7 @@ export const READS = {
   claims: explanation.list,
   explain: explanation.explain,
   depends,
-  context: (context: ReadContext, data: Dict, budget?: Budget) => work(context, data, findInSnapshot, dueNotes, budget),
+  context: (context: ReadContext, data: Dict, budget?: Budget) => work(context, data, findInSnapshot, dueNotes, conflictsOf, budget),
   // SC-025: `list` and `show` of the registry of sources.
   sources: ({db, namespace, hiddenByLedger, gone}: ReadContext, data: Dict) => readSources(db, data,
     {namespace, current: () => sourceRule(data.op)(db, namespace, hiddenByLedger()), gone: () => new Set([...gone(), ...hiddenByLedger()])}),

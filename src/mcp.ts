@@ -260,9 +260,17 @@ async function main() {
         }, warnings);
       case 'cortex_get':
         // Closed input: record_id alone. A namespace or principal argument is refused before any lookup.
-        return read(name, () => getData(store.note(scope, args.record_id as string)), warnings);
+        return read(name, () => {
+          const note = getData(store.note(scope, args.record_id as string));
+          store.delivered(scope, note);
+          return note;
+        }, warnings);
       case 'cortex_history':
-        return read(name, () => historyData(store.history(scope.namespace, args.record_id as string), args.record_id as string), warnings);
+        return read(name, () => {
+          const history = historyData(store.history(scope.namespace, args.record_id as string), args.record_id as string);
+          store.delivered(scope, history);
+          return history;
+        }, warnings);
       case 'cortex_context':
         return read(name, () => {
           const reply = store.reader(scope).context(args, budget) as unknown as Record<string, unknown>;

@@ -3,6 +3,7 @@
 // `context` and `explain` of src/reads.ts, the same as `cortex context` and `cortex claims explain`; nothing is decided here.
 import { DEFAULT_BYTES, MAX_BYTES, MAX_KINDS, MAX_SOURCE_BYTES, MIN_BYTES } from './context.ts';
 import type { Explanation } from './explain.ts';
+import { MAX_NAMED } from './pending.ts';
 import type { Budget } from './mcp_budget.ts';
 import type { Reader } from './reads.ts';
 import { CortexError } from './store.ts';
@@ -22,6 +23,17 @@ const either = (...shapes: Array<{properties: Record<string, unknown>}>) => ({
 const list = (items: unknown) => ({type: 'array', items});
 const nullable = (shape: {type: string}) => ({...shape, type: [shape.type, 'null']});
 
+// SC-019 annex A1: only on a note that is in a contradiction nobody has answered, here and on a hit of a search.
+export const CONFLICT = {
+  type: 'object',
+  description: 'Present when another note says otherwise and the person has not answered yet. It does not say which holds.',
+  properties: {
+    code: {const: 'PENDING_CONTRADICTION'}, message: {type: 'string'},
+    proposal_ids: {type: 'array', minItems: 1, maxItems: MAX_NAMED, items: {type: 'string'}},
+  },
+  required: ['code', 'message', 'proposal_ids'],
+  additionalProperties: false,
+};
 const SOURCE = {id: TEXT, version: COUNT, source_ref: TEXT, observed_at: TEXT};
 const HEAD = {...SOURCE, recorded_at: TEXT};
 // What an element has depends on its layer and its list (docs/contracts/context-v0.md); only the head is in all.
@@ -32,6 +44,7 @@ const PARTS = {
   threshold: COUNT, support: list(closed({group: MAYBE_TEXT, sources: list(closed(SOURCE))})),
   rests_on: list(closed({id: TEXT, kind: {type: 'string', enum: ['note', 'claim']}, version: COUNT, group: MAYBE_TEXT,
     met: {type: 'boolean'}})),
+  conflict: CONFLICT,
 };
 const ITEMS = list(closed({...HEAD, state: {type: 'string', enum: ['current', 'stale', 'abstain', 'condition_not_met', 'due']}, ...PARTS},
   Object.keys(PARTS)));
@@ -47,7 +60,7 @@ export const CONTEXT_DATA = either(
       left_out: COUNT})}),
   closed({...COMMON, layer: {const: 'source'},
     outcome: {type: 'string', enum: ['given', 'not_current', 'condition_not_met', 'too_large', 'not_found']},
-    record: nullable(closed({...HEAD, text: TEXT})), current: nullable(closed({id: TEXT, version: COUNT})),
+    record: nullable(closed({...HEAD, text: TEXT, conflict: CONFLICT}, ['conflict'])), current: nullable(closed({id: TEXT, version: COUNT})),
     needed_bytes: {type: ['integer', 'null']}}));
 
 export const CONTEXT_INPUT = {

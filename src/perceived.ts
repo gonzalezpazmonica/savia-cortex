@@ -1,0 +1,87 @@
+// SC-030: what a sentence proposed from a text does when a note that holds it is withdrawn (SC-031 and SC-019 keep no
+// text; a proposal does, while it waits). A withdrawal has the text in its hands and does not know where the proposals
+// are, so `cortex perceive` writes that down in the state directory, one file per database. The withdrawal looks there
+// and ends the proposals that say what goes. Only their identifiers are written, never a text.
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { ledgerPaths } from './ledger.ts';
+import { stateDir } from './marks.ts';
+
+const BUSY_MS = 200;
+// The keys of `cortex perceive` (src/perceive.ts).
+const PERCEIVED = "state='PENDING' AND substr(idempotency_key, 1, 9)='perceive:'";
+
+type Registry = {stores: string[]; gone: string[]};
+
+function registryPath(database: string): string | undefined {
+  const mirror = ledgerPaths(database)[1];
+  return mirror === undefined ? undefined : join(stateDir(), 'perceived', basename(mirror, '.jsonl') + '.json');
+}
+
+function registry(file: string): Registry {
+  if (!existsSync(file)) return {stores: [], gone: []};
+  return JSON.parse(readFileSync(file, 'utf8')) as Registry;
+}
+
+function write(file: string, held: Registry): void {
+  mkdirSync(dirname(file), {recursive: true, mode: 0o700});
+  writeFileSync(`${file}.${process.pid}`, JSON.stringify(held), {mode: 0o600});
+  renameSync(`${file}.${process.pid}`, file);
+  chmodSync(file, 0o600);
+}
+
+// Before anything is proposed. It fails, and nothing leaves, if it cannot be written down.
+export function rememberStore(database: string, proposals: string): void {
+  const file = registryPath(database);
+  if (file === undefined) return;
+  const held = registry(file);
+  if (!held.stores.includes(proposals)) write(file, {...held, stores: [...held.stores, proposals]});
+}
+
+// Ends the proposals of these identifiers that still wait, without their text.
+export function endProposals(db: DatabaseSync, ids: string[], at: string): void {
+  if (ids.length === 0) return;
+  db.prepare(`UPDATE proposals SET state='FAILED', failure_code='SOURCE_WITHDRAWN', payload=NULL, decided_at=?
+    WHERE ${PERCEIVED} AND id IN (SELECT value FROM json_each(?))`).run(at, JSON.stringify(ids));
+}
+
+export function goneProposals(database: string): string[] {
+  try {
+    const file = registryPath(database);
+    return file === undefined ? [] : registry(file).gone;
+  } catch {
+    return [];
+  }
+}
+
+// `lost` says of a text of a namespace whether it says what is being withdrawn. It never fails: the withdrawal stands
+// whatever happens here. The identifiers are written down first, so that a store that is busy now, as the one of a yes
+// that is being applied is, drops them the next time it is opened.
+export function forgetProposed(database: string, lost: Array<{namespace: string; held: (text: string) => boolean}>): void {
+  try {
+    const file = registryPath(database);
+    if (file === undefined || lost.length === 0 || !existsSync(file)) return;
+    const known = registry(file);
+    for (const store of known.stores.filter(path => existsSync(path))) {
+      try {
+        const reader = new DatabaseSync(store, {readOnly: true});
+        let ids: string[];
+        try {
+          reader.exec(`PRAGMA busy_timeout = ${BUSY_MS}`);
+          ids = lost.flatMap(({namespace, held}) => reader.prepare(`SELECT id, payload FROM proposals WHERE namespace=? AND ${PERCEIVED}`)
+            .all(namespace).filter(row => held(String((JSON.parse(String(row.payload)) as {text: unknown}).text))).map(row => String(row.id)));
+        } finally { reader.close(); }
+        if (ids.length === 0) continue;
+        known.gone = [...new Set([...known.gone, ...ids])];
+        write(file, known);
+        const db = new DatabaseSync(store);
+        try {
+          db.exec(`PRAGMA busy_timeout = ${BUSY_MS}`);
+          db.exec('PRAGMA secure_delete = ON');
+          endProposals(db, ids, new Date().toISOString());
+        } finally { db.close(); }
+      } catch { /* what was written down is dropped the next time the store is opened */ }
+    }
+  } catch { /* nothing here may stop or delay a withdrawal */ }
+}

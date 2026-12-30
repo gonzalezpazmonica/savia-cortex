@@ -7,12 +7,12 @@ import * as attention from './attention.ts';
 import { CortexError } from './errors.ts';
 import { atStep, type Attention, meter, parseReadWithStart, ReadError, readCursor, type StartStep,
   writeCursor } from './read_batch.ts';
-import { currentNotes, keptNotes, READS, type ReadContext } from './reads.ts';
+import { type Conflict, conflictsOf, currentNotes, keptNotes, READS, type ReadContext } from './reads.ts';
 import { type Dict, fieldColumns, restoreMark, type Scope } from './schema.ts';
 import type { Store } from './store.ts';
 
 type Note = {number: number; record_id: string; recorded_at: string; observed_at: string;
-  kind: string | null; project: string | null; text: string; cut?: true; text_bytes?: number};
+  kind: string | null; project: string | null; text: string; cut?: true; text_bytes?: number; conflict?: Conflict};
 // What is known of a note before its text is wanted again: `size` is what it takes of the budget, whole.
 type Entry = {number: number; id: string; kind: string | null; size: number};
 type Chosen = {entry: Entry; note: Note; size: number};
@@ -105,14 +105,21 @@ function startStep(context: ReadContext, asked: Extract<StartStep, {op: 'start'}
   const current = currentNotes(db, namespace, named);
   const columns = `rowid AS number, id AS record_id, recorded_at, observed_at, ${fieldColumns(db).labels}, text`;
   const one = db.prepare(`SELECT ${columns} FROM records WHERE rowid=?`);
-  const read = (entry: Entry) => ({...one.get(entry.number)}) as Note;
+  // SC-019 annex A1: part of the note, so that it counts in `max_bytes` as all of it does.
+  const conflicts = conflictsOf(context);
+  const marked = (row: object): Note => {
+    const note = {...row} as Note;
+    const conflict = conflicts.get(note.record_id);
+    return conflict ? {...note, conflict} : note;
+  };
+  const read = (entry: Entry) => marked(one.get(entry.number)!);
 
   // Sizes only: the texts are read again for the notes that are given.
   const entries: Entry[] = [];
   let other_projects = 0;
   for (const row of db.prepare(`SELECT ${columns} FROM records WHERE +namespace=? AND ${current.sql} ORDER BY rowid`)
     .iterate(namespace, ...current.bind)) {
-    const note = {...row} as Note;
+    const note = marked(row);
     if (note.project !== null && note.project !== project) other_projects++;
     else entries.push({number: note.number, id: note.record_id, kind: note.kind, size: sizeOf(note)});
   }

@@ -3,12 +3,13 @@
 // the file letter by letter. They wait in the proposals for a yes: nothing here writes in the memory.
 import { createHash } from 'node:crypto';
 import { closeSync, constants, existsSync, fstatSync, openSync, readFileSync } from 'node:fs';
-import { basename } from 'node:path';
+import { basename, resolve } from 'node:path';
 import type { FileNotice, Package } from './egress.ts';
 import { loadModelConfig } from './egress_config.ts';
 import { CortexError } from './errors.ts';
 import { isExpired, loadIdentity } from './identity.ts';
 import { fileNotice, judgeFile, standing } from './model_exam.ts';
+import { rememberStore } from './perceived.ts';
 import { ProposalStore } from './proposal_store.ts';
 import { secretIn, secretLines } from './secrets.ts';
 import { loose, Store } from './store.ts';
@@ -245,6 +246,8 @@ export async function perceive(where: Where, yes: string, signal?: AbortSignal):
   // Before anything leaves: a proposal store that cannot be used stops it here.
   const queue = new ProposalStore(where.proposals, {mainPath: where.database});
   try {
+    // A withdrawal finds there what is proposed from this text.
+    rememberStore(where.database, resolve(where.proposals));
     const chosen = new Set<Unit>();
     const strangers = new Set<string>();
     const parts = new Set<string>();

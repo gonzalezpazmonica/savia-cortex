@@ -1,3 +1,4 @@
+import { endProposals, goneProposals } from './perceived.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import { closeSync, constants, existsSync, fchmodSync, fstatSync, lstatSync, openSync, readlinkSync, realpathSync, statSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
@@ -278,12 +279,15 @@ export class ProposalStore {
   private readonly busyMs: number;
   private pageLimit = 1;
 
+  private mainPath: string;
+
   constructor(path: string, options: ProposalOptions) {
     this.now = options.now ?? Date.now;
     this.ttlMs = options.ttlMs === undefined ? proposalTtlFromEnv(options.env ?? process.env) : integer(options.ttlMs, 1, MAX_TTL_MS);
     this.maxPending = options.maxPending === undefined ? MAX_PENDING_PER_PRINCIPAL :
       integer(options.maxPending, 1, MAX_PENDING_PER_PRINCIPAL);
     this.maxBytes = options.maxBytes === undefined ? MAX_STORE_BYTES : integer(options.maxBytes, 1, MAX_STORE_BYTES);
+    this.mainPath = options.mainPath;
     if (typeof path !== 'string' || !path || typeof options.mainPath !== 'string' || !options.mainPath) {
       throw new CortexError('INVALID_INPUT');
     }
@@ -453,6 +457,8 @@ export class ProposalStore {
       });
     }
     this.expire();
+    // SC-030: those that say what was withdrawn since.
+    endProposals(this.db, goneProposals(this.mainPath), this.iso());
   }
 
   private accepted(id: string, receipt: ApplyReceipt) {
@@ -697,6 +703,8 @@ export class ProposalStore {
     });
     if (typeof outcome === 'string') throw new CortexError(outcome);
     if (outcome instanceof CortexError) throw outcome;
+    // SC-030: a withdrawal applied here could not write in this store while it held it: what says what left goes now.
+    if (outcome.applied) this.transaction(() => {});
     return outcome;
   }
 

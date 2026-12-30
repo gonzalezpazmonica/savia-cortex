@@ -1,7 +1,6 @@
 import { ErrorCode, McpError, type CallToolResult, type Tool } from '@modelcontextprotocol/sdk/types.js';
 import { parseRequest } from './context.ts';
-import { CONTEXT_DATA, CONTEXT_INPUT, EXPLAIN_DATA } from './mcp_brain.ts';
-import { MAX_NAMED } from './pending.ts';
+import { CONFLICT, CONTEXT_DATA, CONTEXT_INPUT, EXPLAIN_DATA } from './mcp_brain.ts';
 import * as relevance from './relevance.ts';
 import { DOORS } from './schema.ts';
 import { CortexError, timestamp } from './store.ts';
@@ -316,18 +315,6 @@ const TIDY = {
   type: ['object', 'null'],
   properties: {waiting: {type: 'integer', minimum: 0}, message: {type: 'string'}},
   required: ['waiting', 'message'],
-  additionalProperties: false,
-};
-
-// SC-019 annex A1: only on a hit that is in a contradiction nobody has answered. Optional, so the version stays.
-const CONFLICT = {
-  type: 'object',
-  description: 'Present when another note says otherwise and the person has not answered yet. It does not say which holds.',
-  properties: {
-    code: {const: 'PENDING_CONTRADICTION'}, message: {type: 'string'},
-    proposal_ids: {type: 'array', minItems: 1, maxItems: MAX_NAMED, items: {type: 'string'}},
-  },
-  required: ['code', 'message', 'proposal_ids'],
   additionalProperties: false,
 };
 
