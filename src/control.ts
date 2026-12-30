@@ -147,11 +147,13 @@ export type Operation = 'restore' | 'restore-set' | 'join' | 'migrate';
 export const notCompared = (operation: Operation) => ({warning: 'CONTROL_QUESTIONS', operation, compared: false,
   detail: 'no se pudo comparar las preguntas de control: la operación no terminó o no se pudieron hacer antes o después'});
 
-// Every question that does not answer as expected now, or did not before, with how it answered before.
-export function difference(operation: Operation, before: Asked[], after: Asked[]) {
+// Every question that does not answer as expected now, or did not before, with how it answered before. `withheld` are the
+// texts that another database taking part knows as withdrawn: the one being reported may not know it.
+export function difference(operation: Operation, before: Asked[], after: Asked[], withheld = new Set<string>()) {
   const was = new Map(before.map(({question, result}) => [keyOf(question), result.outcome]));
   const {total, changed} = summary(after);
-  const results = after.map(({question, result}) => ({...result, before: was.get(keyOf(question)) ?? null}))
+  const results = after.map(({question, result}) => ({...result, question: withheld.has(question.question) ? null : result.question,
+    before: was.get(keyOf(question)) ?? null}))
     .filter(row => row.outcome !== 'same' || (row.before !== null && row.before !== 'same'));
   return {warning: 'CONTROL_QUESTIONS', operation, compared: true, total, changed, results};
 }
@@ -208,7 +210,13 @@ export function aroundRestore(operation: 'restore' | 'restore-set', scope: Scope
           const asked = new Set(before.map(({question}) => keyOf(question)));
           const own = store.controlQuestions(scope.namespace);
           const all = [...before.map(({question}) => question), ...own.filter(held => !asked.has(keyOf(held)))];
-          if (all.length > 0) report(difference(operation, before, ask(store, scope, all)));
+          // Asked of the database to compare with too for those it does not have: its ledger may know their texts.
+          let withheld = new Set<string>();
+          if (previous !== undefined) {
+            const other = open(previous);
+            try { withheld = withdrawn(other, scope.namespace, [], all.map(held => held.question)).texts; } finally { other.close(); }
+          }
+          if (all.length > 0) report(difference(operation, before, ask(store, scope, all), withheld));
         } finally { store.close(); }
         return undefined;
       }
