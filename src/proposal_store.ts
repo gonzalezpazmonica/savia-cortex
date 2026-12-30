@@ -443,7 +443,6 @@ export class ProposalStore {
       readMain(String(binding.main_path), this.busyMs, main => {
         const pending = this.db.prepare("SELECT id, principal, namespace FROM proposals WHERE state='PENDING'").all();
         const asked = pending.map(row => ({id: String(row.id), principal: String(row.principal), namespace: String(row.namespace)}));
-        this.dropSuggestions(main);
         for (const [id, receipt] of main.acceptances(asked)) this.accepted(id, receipt);
         // SC-014 rule 9: a proposal the database knows as ended takes that end, whatever an older store says.
         for (const {id, state, failure_code} of main.outcomes(asked)) {
@@ -452,10 +451,13 @@ export class ProposalStore {
         }
         // A missing mark is as much a replaced database as a different one.
         const mark = main.restoreMark() ?? '';
-        if (mark === binding.restore_mark) return;
-        this.db.prepare(`UPDATE proposals SET state='FAILED', failure_code='NAMESPACE_RESTORED', payload=NULL,
-          decided_at=? WHERE state='PENDING'`).run(this.iso());
-        this.db.prepare('UPDATE binding SET restore_mark=?').run(mark);
+        if (mark !== binding.restore_mark) {
+          this.db.prepare(`UPDATE proposals SET state='FAILED', failure_code='NAMESPACE_RESTORED', payload=NULL,
+            decided_at=? WHERE state='PENDING'`).run(this.iso());
+          this.db.prepare('UPDATE binding SET restore_mark=?').run(mark);
+        }
+        // Last: it looks only at what still waits.
+        this.dropSuggestions(main);
       });
     }
     this.expire();
@@ -466,10 +468,12 @@ export class ProposalStore {
   private dropSuggestions(main: Store) {
     const rows = this.db.prepare(`SELECT id, principal, namespace, payload FROM proposals WHERE state='PENDING' AND operation='entity'
       AND json_extract(payload,'$.suggested_from') IS NOT NULL`).all();
-    for (const row of rows) {
-      const {name, suggested_from} = JSON.parse(String(row.payload));
-      const {notes} = main.reader({principal: String(row.principal), namespace: String(row.namespace)}).name_count({name});
-      if (notes < suggested_from) this.failed(String(row.id), 'NOTES_CHANGED');
+    const owners = Map.groupBy(rows, row => JSON.stringify([row.principal, row.namespace]));
+    for (const own of owners.values()) {
+      const asked = own.map(row => JSON.parse(String(row.payload)));
+      const {counts} = main.reader({principal: String(own[0].principal), namespace: String(own[0].namespace)})
+        .name_count({names: asked.map(one => one.name)}) as {counts: number[]};
+      own.forEach((row, i) => { if (counts[i] < asked[i].suggested_from) this.failed(String(row.id), 'NOTES_CHANGED'); });
     }
   }
 

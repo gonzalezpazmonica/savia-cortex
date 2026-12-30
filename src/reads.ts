@@ -554,8 +554,11 @@ const about = (context: ReadContext, data: Dict) => inSnapshot(context.db, () =>
   names.about(context.db, context.namespace, inUse(context), bounded(data.name, names.MAX_NAME_BYTES), context.holdsWithdrawn));
 const nameCandidates = (context: ReadContext) => inSnapshot(context.db, () =>
   ({candidates: names.candidates(context.db, context.namespace, inUse(context), context.holdsWithdrawn)}));
-const nameCount = (context: ReadContext, data: Dict) => inSnapshot(context.db, () =>
-  ({notes: names.countOf(inUse(context), names.nameFrom(data.name))}));
+// Of one name, or of several in one reading of the notes.
+const nameCount = (context: ReadContext, data: Dict) => inSnapshot(context.db, () => {
+  const counts = names.countsOf(inUse(context), ((data.names ?? [data.name]) as unknown[]).map(names.nameFrom));
+  return data.names === undefined ? {notes: counts[0]} : {counts};
+});
 
 // Each one gets the input as an object of this namespace, and the budget if the caller has one.
 export const READS = {

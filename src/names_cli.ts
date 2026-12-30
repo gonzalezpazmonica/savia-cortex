@@ -4,9 +4,12 @@ import { existsSync } from 'node:fs';
 import { CortexError } from './errors.ts';
 import { isExpired, loadIdentity } from './identity.ts';
 import { requireDefault } from './location.ts';
+import { createKeyring, keyedHash, readKeyring } from './marks.ts';
 import { folded } from './names.ts';
 import { ProposalStore } from './proposal_store.ts';
 import { Store } from './store.ts';
+
+const SUGGESTION_KEY = 'suggestions.key';
 
 export const NAMES_USAGE = `Usage: cortex nombres que <scope.json> <database> <name | id>
        cortex nombres crear <scope.json> <database> <proposal-store> --nombre <name> --clase <class>
@@ -82,13 +85,21 @@ function run({verb, scopePath, database, proposalStore, rest, flags}: NonNullabl
       };
       if (verb === 'otro') return propose({action: 'alias', entity_id: known(rest[0]), name: flags.get('--nombre')}, key);
       if (verb === 'unir') return propose({action: 'merge', entity_id: known(rest[0]), retired_id: known(rest[1])}, key);
-      // Asked for by the person, and only then. A name that waits, or got a no, is not proposed again.
+      // Asked for by the person, and only then. A name that waits, or got a no, is not proposed again. A proposal keeps its
+      // key after it has ended and lost its text, so the key holds a mark of the name made with a key of this computer.
+      let ring = readKeyring(SUGGESTION_KEY);
+      if (ring.status === 'absent') ring = createKeyring(SUGGESTION_KEY);
+      if (ring.status !== 'ok') throw new CortexError('UNAVAILABLE', 'the key of the suggested names cannot be read');
+      const {keys, current} = ring;
       const prefix = 'suggest:';
       const before = proposals.keyed(scope, 'entity', prefix);
       const candidates = main.reader(scope).name_candidates({}).candidates.flatMap(found => {
-        const held = [...before].filter(([name]) => name.startsWith(`${prefix}${folded(found.name)}:`));
+        const mark = (id: string) => `${prefix}${keyedHash(id, keys.get(id)!, folded(found.name))}:`;
+        // Any key of the file: one that was added after the proposal still knows it.
+        const marks = [...keys.keys()].map(mark);
+        const held = [...before].filter(([key]) => marks.some(one => key.startsWith(one)));
         if (held.some(([, one]) => one.state === 'PENDING' || one.state === 'REJECTED')) return [];
-        propose({action: 'create', name: found.name, class: 'cosa', suggested_from: found.notes}, `${prefix}${folded(found.name)}:${held.length}`);
+        propose({action: 'create', name: found.name, class: 'cosa', suggested_from: found.notes}, `${mark(current)}${held.length}`);
         return [found];
       });
       return {candidates};

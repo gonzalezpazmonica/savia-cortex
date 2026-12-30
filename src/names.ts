@@ -165,8 +165,11 @@ export function edit(db: DatabaseSync, namespace: string, asked: Edit) {
     if (!db.prepare('SELECT 1 FROM records WHERE namespace=? AND id=?').get(namespace, asked.record_id)) throw new CortexError('NOT_FOUND');
     db.prepare('INSERT OR IGNORE INTO entity_exclusions VALUES(?,?,?,?)').run(namespace, thing.id, asked.record_id, new Date().toISOString());
   } else {
-    db.prepare('DELETE FROM entity_exclusions WHERE namespace=? AND record_id=? AND entity_id IN (SELECT value FROM json_each(?))')
-      .run(namespace, asked.record_id, members);
+    // The note and the ones it corrected, as `about` reads what was said of them.
+    const versions = JSON.stringify([asked.record_id, ...history.replacedBy(db, namespace, [asked.record_id])]);
+    const {changes} = db.prepare(`DELETE FROM entity_exclusions WHERE namespace=? AND record_id IN (SELECT value FROM json_each(?))
+      AND entity_id IN (SELECT value FROM json_each(?))`).run(namespace, versions, members);
+    if (changes === 0) throw new CortexError('NOT_FOUND');
   }
 }
 
@@ -237,10 +240,13 @@ export function about(db: DatabaseSync, namespace: string, notes: Note[], asked:
     notes: own, ...(shared.length > 0 && {shared_name_notes: shared}), truncated};
 }
 
-// In how many of these notes a name is, as whole words.
-export function countOf(notes: Note[], name: string): number {
-  const names = new Map([[folded(name), relevance.terms(name)]]);
-  return notes.filter(note => occurrences(relevance.terms(note.text), names).length > 0).length;
+// In how many of these notes each name is, as whole words.
+export function countsOf(notes: Note[], asked: string[]): number[] {
+  const words = notes.map(note => relevance.terms(note.text));
+  return asked.map(name => {
+    const names = new Map([[folded(name), relevance.terms(name)]]);
+    return words.filter(text => occurrences(text, names).length > 0).length;
+  });
 }
 
 // Proper names by rule: words in capitals, one after another or joined by «de» or «del», that are in two notes or more
@@ -278,8 +284,11 @@ export function candidates(db: DatabaseSync, namespace: string, notes: Note[], g
     }
     close();
   }
-  const found = [...seen].filter(([key, {name, inside}]) => inside && !known.has(key) && !gone(name))
-    .map(([key, {name}]) => ({key, name, notes: countOf(notes, name)})).filter(one => one.notes > 1);
+  // Longer than a name may be, it would be refused as a proposal and stop the others.
+  const kept = [...seen].filter(([key, {name, inside}]) => inside && !known.has(key) &&
+    Buffer.byteLength(name, 'utf8') <= MAX_NAME_BYTES && !gone(name));
+  const counts = countsOf(notes, kept.map(([, {name}]) => name));
+  const found = kept.map(([key, {name}], i) => ({key, name, notes: counts[i]})).filter(one => one.notes > 1);
   return found.filter(one => !found.some(other => other !== one && other.notes >= one.notes && ` ${other.key} `.includes(` ${one.key} `)))
     .sort((a, b) => b.notes - a.notes || (a.key < b.key ? -1 : 1)).slice(0, MAX_CANDIDATES).map(({name, notes}) => ({name, notes}));
 }

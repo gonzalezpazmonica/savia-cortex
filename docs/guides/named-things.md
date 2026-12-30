@@ -16,7 +16,7 @@ npm run cortex -- nombres otro ~/cortex-demo/scope.json ~/cortex-demo/cortex.sql
 
 `nombres unir … <id> <id to retire>` says that two things are one; it is a proposal too. The retired identifier stays as history.
 
-`nombres sugerir …` looks, only when you ask, for names in capitals that are in several notes, and leaves them in the tray with the number of notes. Refuse the ones you do not want; they are not proposed again.
+`nombres sugerir …` looks, only when you ask, for names in capitals that are in several notes, and leaves them in the tray with the number of notes. Refuse the ones you do not want; they are not proposed again. A name longer than 128 bytes is not proposed.
 
 ## Ask
 
@@ -41,6 +41,8 @@ npm run cortex -- nombres no-es  ~/cortex-demo/scope.json ~/cortex-demo/cortex.s
 npm run cortex -- nombres si-es  ~/cortex-demo/scope.json ~/cortex-demo/cortex.sqlite <id> <record_id>   # it is, after all
 npm run cortex -- nombres olvidar ~/cortex-demo/scope.json ~/cortex-demo/cortex.sqlite <id> --nombre Ruiz  # not one of its names
 ```
+
+`si-es` also undoes a `no-es` said of an earlier version of the note, and answers `NOT_FOUND` when there is nothing to undo.
 
 `--default` stands for the paths of your default memory.
 
