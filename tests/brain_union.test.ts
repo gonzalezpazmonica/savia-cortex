@@ -9,6 +9,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { after, before, test, type TestContext } from 'node:test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { runAgenda } from '../src/agenda.ts';
 import { examNotice, takeExam } from '../src/model_exam.ts';
 import { Store } from '../src/store.ts';
 import { TidyStore } from '../src/tidy_store.ts';
@@ -141,6 +142,27 @@ test('every read that gives a note counts it once, at the command line and over 
     await use();
     assert.equal(f.counts()[id] ?? 0, before + 1, name);
   }
+});
+
+test('the note of an intention that asks for attention counts, from the due step and from the section of a start', {timeout: HANG_MS}, t => {
+  const f = world(t);
+  f.main(store => runAgenda(store, scope, 'add', {type: 'intention', source_ref: 'synthetic:agenda', observed_at: OBSERVED,
+    text: 'Encargar la pieza inventada del telar.', project: 'taller', conditions: [{on: 'date', at: '2020-01-01T00:00:00Z'}],
+    expires_at: '2099-01-01T00:00:00Z', idempotency_key: 'intent'}));
+  const [due] = f.read({op: 'due', project: 'taller'});
+  const id = due!.items[0].record_id as string;
+  assert.deepEqual(f.counts(), {[id]: 1}, 'due');
+  // With no room for any note, the text comes only in the section.
+  const [start] = f.read({...START, max_bytes: 1, attention: {max_bytes: 4096}});
+  assert.deepEqual(start!.notes, []);
+  assert.equal(start!.attention.items[0].record_id, id);
+  assert.deepEqual(f.counts(), {[id]: 2}, 'start with attention');
+  // Both in one reply, and the note among the notes too: once.
+  f.read({...START, attention: {max_bytes: 4096}}, {op: 'due', project: 'taller'});
+  assert.deepEqual(f.counts(), {[id]: 3}, 'once per reply');
+  // An item without the text of a note gives no note.
+  f.main(store => store.delivered(scope, {steps: [{op: 'due', items: [{claim_id: 'invented'}, {record_id: id, untrusted_text: ''}]}]}));
+  assert.deepEqual(f.counts(), {[id]: 3});
 });
 
 test('what the tray shows is not a delivery, nor is a status or a copy', {timeout: HANG_MS}, async t => {
