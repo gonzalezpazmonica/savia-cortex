@@ -262,13 +262,14 @@ function program(folder: string, lines: string[]) {
   const path = join(folder, 'claude');
   const launched = join(folder, 'launched');
   writeFileSync(join(folder, 'stream'), lines.join('\n'));
-  writeFileSync(path, `#!/bin/sh\n{ printf '%s\\n' "$@"; echo "MDS=$CLAUDE_CODE_DISABLE_CLAUDE_MDS"; ` +
+  writeFileSync(path, `#!/bin/sh\ncase " $* " in *" auth status "*) echo '{"loggedIn":true,"apiProvider":"firstParty"}'; ` +
+    `exit 0;; esac\n{ printf '%s\\n' "$@"; echo "MDS=$CLAUDE_CODE_DISABLE_CLAUDE_MDS"; ` +
     `echo "MEMORY=$CLAUDE_CODE_DISABLE_AUTO_MEMORY"; echo END; } >> '${launched}'\ncat > /dev/null\ncat '${join(folder, 'stream')}'\n`);
   chmodSync(path, 0o755);
   return {path, launched: () => readFileSync(launched, 'utf8').split('\nEND\n')[0].split('\n')};
 }
 
-const permit = {provider: 'fake-provider', model: 'fake-model', purpose: 'prueba', expires: '2999-01-01T00:00:00Z',
+const permit = {provider: 'anthropic', model: 'fake-model', purpose: 'prueba', expires: '2999-01-01T00:00:00Z',
   max_sessions: SAMPLE.pilotSessions, max_tokens: 5_000_000, max_requests: 5000, currency: 'USD', max_cost: 100,
   max_session_cost: 1, usd_per_million_tokens: 10, worlds_sha256: worldsSha(), pilot: true};
 

@@ -6,7 +6,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
-import { run, SAMPLE } from '../research/prototypes/limpieza-fase3/arnes.ts';
+import { realAssistant, run, SAMPLE, SETUPS } from '../research/prototypes/limpieza-fase3/arnes.ts';
 import { chanceLimit, examine } from '../research/prototypes/limpieza-fase3/lectores.ts';
 import { cases, PILOT, worlds, WORLDS, worldsSha, type World } from '../research/prototypes/limpieza-fase3/mundos.ts';
 import { questions } from '../research/prototypes/limpieza-fase3/preguntas.ts';
@@ -163,6 +163,9 @@ test('C3: a whole simulated run: the right approver loses nothing, the one that 
  * A program in place of `claude` for what the product asks: it writes down each call and passes the question on to the
  * made-up model, which this very process serves. A program of Node for each of the calls takes minutes.
  */
+/** What the made-up program says of its own transport when the harness asks, before anything else. No model is asked. */
+const AUTH_STATUS = `case " $* " in *" auth status "*) echo '{"loggedIn":true,"apiProvider":"firstParty"}'; exit 0;; esac`;
+
 async function fakeClaude(t: TestContext, folder: string) {
   const path = join(folder, 'claude');
   const log = join(folder, 'calls.log');
@@ -179,12 +182,12 @@ async function fakeClaude(t: TestContext, folder: string) {
   await new Promise<void>(done => server.listen(0, '127.0.0.1', done));
   t.after(() => { server.closeAllConnections(); server.close(); });
   const {port} = server.address() as {port: number};
-  writeFileSync(path, `#!/bin/sh\necho called >> '${log}'\nexec curl --silent --noproxy '*' --data-binary @- http://127.0.0.1:${port}/\n`);
+  writeFileSync(path, `#!/bin/sh\n${AUTH_STATUS}\necho called >> '${log}'\nexec curl --silent --noproxy '*' --data-binary @- http://127.0.0.1:${port}/\n`);
   chmodSync(path, 0o755);
   return {path, prompts, calls: () => existsSync(log) ? readFileSync(log, 'utf8').split('\n').filter(Boolean).length : 0};
 }
 
-const grant = (patch: Record<string, unknown> = {}) => ({provider: 'fake-provider', model: 'fake-model', purpose: 'prueba',
+const grant = (patch: Record<string, unknown> = {}) => ({provider: 'anthropic', model: 'fake-model', purpose: 'prueba',
   expires: '2999-01-01T00:00:00Z', max_sessions: SAMPLE.pilotSessions, max_tokens: 5_000_000, max_requests: 5000, currency: 'USD',
   max_cost: 100, max_session_cost: 1, usd_per_million_tokens: 10, worlds_sha256: worldsSha(), pilot: true, ...patch});
 
@@ -245,4 +248,207 @@ test('C5: it stops at the cap of tokens, and goes on from there with room', asyn
   const sent = readFileSync(join(out, 'sent.log'), 'utf8');
   assert.equal(claude.prompts.length, claude.calls());
   assert.deepEqual(claude.prompts.filter(prompt => !sent.includes(prompt)), []);
+});
+
+// ── The permit limits the call ─────────────────────────────────────────────
+
+/**
+ * A made-up program that says of its transport what it is told to, writes down each launch that is not that question
+ * (arguments and environment) and then does `then`: by default, to say that a limit was reached.
+ */
+function launcher(folder: string, options: {status?: string; then?: string} = {}) {
+  const path = join(folder, 'claude');
+  const log = join(folder, 'launches.log');
+  writeFileSync(join(folder, 'status'), options.status ?? '{"loggedIn":true,"apiProvider":"firstParty"}');
+  writeFileSync(join(folder, 'reply'), JSON.stringify({type: 'result', is_error: true, result: 'usage limit reached'}));
+  writeFileSync(path, `#!/bin/sh\ncase " $* " in *" auth status "*) { printf '%s\\n' "$@"; echo ENV; env; } >> '${log}.status'; ` +
+    `cat '${join(folder, 'status')}'; exit 0;; esac\n{ printf '%s\\n' "$@"; echo ENV; env; echo END; } >> '${log}'\n` +
+    `${options.then ?? `cat > /dev/null\ncat '${join(folder, 'reply')}'`}\n`);
+  chmodSync(path, 0o755);
+  const read = (file: string) => existsSync(file) ? readFileSync(file, 'utf8') : '';
+  const split = (text: string) => {
+    const [args, env = ''] = text.split('\nENV\n');
+    return {args: args.split('\n'), env: env.split('\n').filter(line => /^\w+=/.test(line))
+      .map(line => line.slice(0, line.indexOf('=')))};
+  };
+  return {path, launches: () => read(log).split('\nEND\n').filter(Boolean).map(split), asked: () => split(read(`${log}.status`))};
+}
+
+/** A run with a permit and the made-up program, that launches no session of its own. */
+function permitted(folder: string, claude: {path: string}, patch: Record<string, unknown> = {}) {
+  const path = join(folder, 'permit.json');
+  writeFileSync(path, JSON.stringify(grant(patch)));
+  return ['--out', join(folder, 'out'), '--claude', claude.path, '--permit', path];
+}
+
+const noSession = async () => { throw new Error('a session was launched'); };
+
+const refusal = async (running: Promise<unknown>, what: RegExp) => assert.rejects(running, (error: Error) => {
+  assert.match(error.message, /^BLOCKED: /);
+  assert.match(error.message, what);
+  assert.ok(!error.message.includes('\n'), 'in one line');
+  return true;
+});
+
+test('N1: a provider other than the one whose transport can be checked launches nothing', async t => {
+  for (const provider of ['fake-provider', 'bedrock', 'vertex', 'Anthropic ']) {
+    const folder = dir(t);
+    const claude = launcher(folder);
+    await refusal(run(permitted(folder, claude, {provider}), {assistant: noSession}), /provider/);
+    assert.deepEqual(claude.launches(), [], provider);
+  }
+});
+
+test('N1: when the effective transport is another, or cannot be known, nothing is called', async t => {
+  for (const [status, what] of [
+    ['{"loggedIn":true,"apiProvider":"vertex"}', /vertex/],
+    ['{"loggedIn":true,"apiProvider":"bedrock"}', /bedrock/],
+    ['{"loggedIn":true}', /cannot be known/],
+    ['{"loggedIn":false,"apiProvider":"firstParty"}', /cannot be known/],
+    ['not an object', /cannot be known/],
+  ] as const) {
+    const folder = dir(t);
+    const claude = launcher(folder, {status});
+    await refusal(run(permitted(folder, claude), {assistant: noSession}), what);
+    assert.deepEqual(claude.launches(), [], status);
+  }
+  // Settings of an administrator win over whatever the harness pins.
+  const folder = dir(t);
+  const claude = launcher(folder);
+  const managed = join(folder, 'managed-settings.json');
+  writeFileSync(managed, '{}');
+  await refusal(run(permitted(folder, claude), {assistant: noSession, managed: [managed]} as object), /cannot be known/);
+  assert.deepEqual(claude.launches(), []);
+});
+
+const settingsOf = (args: string[]) => JSON.parse(args[args.indexOf('--settings') + 1] || '{}').env ?? {};
+
+function isPinned(args: string[], what: string) {
+  const env = settingsOf(args);
+  assert.equal(env.ANTHROPIC_BASE_URL, 'https://api.anthropic.com', what);
+  for (const name of ['CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX', 'CLAUDE_CODE_USE_FOUNDRY', 'HTTPS_PROXY',
+    'HTTP_PROXY', 'ANTHROPIC_UNIX_SOCKET', 'ANTHROPIC_CUSTOM_HEADERS']) assert.equal(env[name], '', `${what} ${name}`);
+}
+
+const anAnswer = (claude: string, folder: string, patch: Record<string, unknown> = {}) =>
+  realAssistant(claude, grant(patch), folder)({arm: 'raw', phase: 'answer', world: ALL[0], message: 'hola',
+    scope: join(folder, 'scope'), database: join(folder, 'db'), state: join(folder, 'state'), hear: () => {}});
+
+test('N1: every launch, also the question of its transport, pins the provider, the address and the model', async t => {
+  const folder = dir(t);
+  const claude = launcher(folder);
+  assert.equal((await run(permitted(folder, claude))).stopped, 'provider');
+  await assert.rejects(anAnswer(claude.path, folder));
+  const [product, session] = claude.launches();
+  for (const [what, {args}] of [['status', claude.asked()], ['product', product], ['session', session]] as const) {
+    isPinned(args, what);
+    for (const name of ['SMALL_FAST_MODEL', 'DEFAULT_HAIKU_MODEL', 'DEFAULT_SONNET_MODEL', 'DEFAULT_OPUS_MODEL']) {
+      assert.equal(settingsOf(args)[`ANTHROPIC_${name}`], 'fake-model', `${what} ${name}`);
+    }
+  }
+});
+
+/** Invented values of variables that send a call elsewhere, or that have no business in it. */
+const ASTRAY = {ANTHROPIC_BASE_URL: 'https://otro.invalid', ANTHROPIC_BEDROCK_BASE_URL: 'https://otro.invalid',
+  CLAUDE_CODE_USE_BEDROCK: '1', CLAUDE_CODE_USE_VERTEX: '1', CLAUDE_CODE_USE_FOUNDRY: '1', HTTPS_PROXY: 'http://otro.invalid',
+  https_proxy: 'http://otro.invalid', ALL_PROXY: 'http://otro.invalid', ANTHROPIC_API_KEY: 'inventada',
+  ANTHROPIC_AUTH_TOKEN: 'inventada', ANTHROPIC_MODEL: 'otro-modelo', ANTHROPIC_UNIX_SOCKET: '/nada',
+  CLAUDE_CONFIG_DIR: '/nada', NODE_OPTIONS: '--no-warnings', UNA_VARIABLE_CUALQUIERA: 'x'};
+/** All that a launch may carry. The last four are the shell's own. */
+const NEEDED = ['PATH', 'HOME', 'USER', 'LOGNAME', 'LANG', 'LC_ALL', 'TZ', 'TMPDIR', 'CORTEX_STATE_DIR', 'CORTEX_MODEL_CALL',
+  'CLAUDE_CODE_DISABLE_AUTO_MEMORY', 'CLAUDE_CODE_DISABLE_CLAUDE_MDS', 'PWD', 'OLDPWD', 'SHLVL', '_'];
+
+test('N2: what is launched gets a closed list of variables, not the environment of who runs the harness', async t => {
+  const before = Object.fromEntries(Object.keys(ASTRAY).map(name => [name, process.env[name]]));
+  Object.assign(process.env, ASTRAY);
+  t.after(() => {
+    for (const [name, value] of Object.entries(before)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  });
+  const folder = dir(t);
+  const claude = launcher(folder);
+  await run(permitted(folder, claude));
+  await assert.rejects(anAnswer(claude.path, folder));
+  const [product, session] = claude.launches();
+  for (const [what, {env}] of [['status', claude.asked()], ['product', product], ['session', session]] as const) {
+    assert.ok(env.includes('PATH') && env.includes('HOME'), what);
+    assert.deepEqual(env.filter(name => !NEEDED.includes(name)), [], what);
+  }
+});
+
+test('N3: each field of the permit is refused when it does not say what it has to', async t => {
+  const folder = dir(t);
+  const claude = launcher(folder);
+  for (const [field, ...values] of [
+    ['provider', '', undefined, 7],
+    ['model', '', undefined, 'sonnet', 'haiku', 'opus', 'default', 'opusplan', 'sonnet[1m]'],
+    ['purpose', '', undefined],
+    ['expires', undefined, '2000-01-01T00:00:00Z', 'mañana', 3000],
+    ['pilot', undefined, 'true', 1],
+    ['max_sessions', 0, 1.5, '5', SAMPLE.pilotSessions + 1],
+    ['max_requests', 0, 1.5, '5000'],
+    ['max_tokens', 0, 1.5, '5000000'],
+    ['currency', 'EUR', undefined],
+    ['max_cost', 0, 0.5, '100'],
+    ['max_session_cost', 0, '1'],
+    ['usd_per_million_tokens', 0, '10'],
+    ['worlds_sha256', 'other', undefined],
+  ] as const) {
+    for (const value of values) {
+      // `max_session_cost` is named beside `max_cost` in the refusal of either.
+      await refusal(run(permitted(folder, claude, {[field]: value}), {assistant: noSession}),
+        new RegExp(field === 'worlds_sha256' ? 'other worlds' : field === 'expires' ? 'expire' : `\\b${field}\\b`));
+    }
+  }
+  assert.deepEqual(claude.launches(), []);
+});
+
+test('N3: with no room for the exam in calls, tokens or money, not one call is made', async t => {
+  // The exam is 360 calls and about 81 000 tokens, which at 10 USD a million are 0.81 USD.
+  for (const patch of [{max_requests: 359}, {max_tokens: 80_000}, {max_cost: 0.8, max_session_cost: 0.8}]) {
+    const folder = dir(t);
+    const claude = launcher(folder);
+    assert.equal((await run(permitted(folder, claude, patch), {assistant: noSession})).stopped, 'cap', JSON.stringify(patch));
+    assert.deepEqual(claude.launches(), [], JSON.stringify(patch));
+  }
+});
+
+test('N3: after the sessions of the permit nothing more is launched, and each carries its cap of money', async t => {
+  const folder = dir(t);
+  const claude = launcher(folder);
+  const args = permitted(folder, claude, {max_sessions: 1, max_session_cost: 0.9});
+  assert.equal((await run(args)).stopped, 'provider');
+  assert.equal((await run(args)).stopped, 'cap');
+  await assert.rejects(anAnswer(claude.path, folder, {max_session_cost: 0.9}));
+  const launches = claude.launches();
+  assert.equal(launches.length, 2, 'one call of the product and the session of the test');
+  for (const {args: given} of launches) assert.equal(given[given.indexOf('--max-budget-usd') + 1], '0.9');
+});
+
+test('N3: the date of the permit ends a call of the product and a session that are still going', async t => {
+  const folder = dir(t);
+  const claude = launcher(folder, {then: 'exec sleep 30'});
+  const soon = () => new Date(Date.now() + 4000).toISOString();
+  const started = Date.now();
+  assert.equal((await run(permitted(folder, claude, {expires: soon()}), {assistant: noSession})).stopped, 'cap');
+  await assert.rejects(anAnswer(claude.path, folder, {expires: soon()}));
+  assert.ok(Date.now() - started < 25_000, `${Date.now() - started} ms`);
+});
+
+test('N3: an answer from a model that is not that of the permit stops the run', async t => {
+  const init = (model: string) => ({type: 'system', subtype: 'init', tools: SETUPS.cortex.allowed, model});
+  const result = (model: string) => ({type: 'result', subtype: 'success', is_error: false, result: 'fin',
+    usage: {input_tokens: 1, output_tokens: 1}, modelUsage: {[model]: {inputTokens: 1, outputTokens: 1}}});
+  for (const lines of [[init('otro-modelo'), result('fake-model')], [init('fake-model'), result('otro-modelo')]]) {
+    const folder = dir(t);
+    writeFileSync(join(folder, 'stream'), lines.map(line => JSON.stringify(line)).join('\n'));
+    const claude = launcher(folder, {then: `cat > /dev/null\ncat '${join(folder, 'stream')}'`});
+    await refusal(anAnswer(claude.path, folder), /model/);
+  }
+  const folder = dir(t);
+  writeFileSync(join(folder, 'other'), JSON.stringify({...result('otro-modelo'), is_error: true, result: 'usage limit reached'}));
+  const claude = launcher(folder, {then: `cat > /dev/null\ncat '${join(folder, 'other')}'`});
+  await refusal(run(permitted(folder, claude), {assistant: noSession}), /model/);
 });
