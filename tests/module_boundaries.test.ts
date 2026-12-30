@@ -159,7 +159,8 @@ test('SC-022: only model_client.ts starts a program or opens a connection; the p
 test('SC-022: nothing that opens, finds, saves, withdraws or serves by MCP loads what reaches a model', () => {
   assert.deepEqual(sources().filter(name => /['"`]\.\/model_client\.ts['"`]/.test(readFileSync(join(SRC, name), 'utf8'))), ['model_exam.ts']);
   // SC-023: tidy_model.ts asks the model about notes, and only `cortex ordenar buscar --con-modelo` loads it.
-  const apart = ['model_client.ts', 'model_exam.ts', 'model_cli.ts', 'tidy_model.ts'];
+  // SC-030: perceive.ts asks the model about the sentences of a file, and only `cortex perceive` loads it.
+  const apart = ['model_client.ts', 'model_exam.ts', 'model_cli.ts', 'tidy_model.ts', 'perceive.ts', 'perceive_cli.ts'];
   const whenAsked = ['cli.ts', 'tidy_cli.ts'];
   for (const name of sources().filter(name => name.endsWith('.ts') && !apart.includes(name))) {
     // cli.ts loads the command only when it is asked for, and tidy_cli.ts the model only with its option.

@@ -535,6 +535,14 @@ export class ProposalStore {
     });
   }
 
+  // SC-030: every observation proposed under this owner, with the key it was proposed with and, while it waits, its text.
+  observations(owner: Scope): Array<{key: string; state: ProposalState; text: string | null}> {
+    return this.transaction(() => this.db.prepare(`SELECT idempotency_key, state, payload FROM proposals
+      WHERE principal=? AND namespace=? AND operation='observe'`).all(owner.principal, owner.namespace).map(row => ({
+      key: String(row.idempotency_key), state: row.state as ProposalState,
+      text: row.payload === null ? null : String((JSON.parse(String(row.payload)) as {text: unknown}).text)})));
+  }
+
   // With an owner, a proposal of another principal or namespace is the same as an absent one: the filter
   // is in the query (G10).
   private find(id: string, owner?: Scope): Row | undefined {

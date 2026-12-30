@@ -60,6 +60,8 @@ async function main() {
   if (args[0] === 'salida') return (await import('./egress_cli.ts')).salidaCommand(args.slice(1));
   // SC-022: the exam of that model. Only this command loads what reaches it.
   if (args[0] === 'modelo') return (await import('./model_cli.ts')).modeloCommand(args.slice(1));
+  // SC-030: from a text of work to proposals. Only this command and `modelo` load what reaches a model at once.
+  if (args[0] === 'perceive') return (await import('./perceive_cli.ts')).perceiveCommand(args.slice(1));
   const [operation, configPath, databasePath, ...flags] = args;
   // SC-010 annex A2: `read`, the pair of `batch`, with a usage line of its own.
   const command = operation === 'read' ? 'read' : operations.find(value => value === operation);

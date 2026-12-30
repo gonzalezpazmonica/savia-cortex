@@ -1,11 +1,11 @@
 // SC-022: a model proposes nothing until it passes the exam that comes with Cortex, and only of the kind it passed.
 // The exam sends invented pairs and no note. Contract: docs/contracts/cir-v0.md, "Reaching a model".
 import { closeSync, constants, fstatSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { deliver, deliverExam, type ExamPlan, type Notice, type Package, type Plan, prepareExam, prepareNotice, tokensOf,
+import { deliver, deliverExam, deliverFile, type FileNotice, type FileWhere, prepareFile, type ExamPlan, type Notice, type Package, type Plan, prepareExam, prepareNotice, tokensOf,
   type Usage, type Where } from './egress.ts';
 import { loadModelConfig, type ModelConfig } from './egress_config.ts';
 import { CortexError } from './errors.ts';
-import { askModel, askUnion, type Kind, promptBytes, questionBytes, QUESTIONS_TEXT, type Reply, type State, unionBytes, type UnionReply } from './model_client.ts';
+import { askModel, askSentences, askUnion, sentencesBytes, type SentencesReply, type Kind, promptBytes, questionBytes, QUESTIONS_TEXT, type Reply, type State, unionBytes, type UnionReply } from './model_client.ts';
 import { sha } from './schema.ts';
 
 export type { Kind };
@@ -177,4 +177,20 @@ export async function judgeUnion(request: Omit<Where, 'plan'> & {yes: string; si
   }
   const answer = await deliver({...where, plan: unionPlan(texts, cut)}, (pack, route) => askUnion(route, pack, cut, signal));
   return answer.reply as UnionReply;
+}
+
+// ---- The sentences of a file (SC-030). Like joining, it has no exam of its own: it is asked only of a model that passed the
+// one of "same idea", and nothing it says is kept unless it is in the file.
+
+type FileRequest = Omit<FileWhere, 'overhead_bytes'>;
+export const fileNotice = (where: FileRequest): FileNotice => prepareFile({...where, overhead_bytes: sentencesBytes()});
+
+export async function judgeFile(request: FileRequest & {yes: string; done: number; holds: Parameters<typeof deliverFile>[0]['holds'];
+    signal?: AbortSignal}): Promise<SentencesReply> {
+  const {signal, ...where} = request;
+  if (!standing(where.configPath).may_propose.same) {
+    throw new CortexError('MODEL_NOT_EXAMINED', 'the model of the configuration has not passed the exam for this. Nothing left');
+  }
+  const answer = await deliverFile({...where, overhead_bytes: sentencesBytes()}, (pack, route) => askSentences(route, pack, signal));
+  return answer.reply as SentencesReply;
 }
