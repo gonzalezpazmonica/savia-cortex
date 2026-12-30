@@ -66,7 +66,7 @@ Every tool output is an envelope with four closed fields: `schema_version` (the 
 
 Each tool has its own version ([SC-003-A2](../specs/SC-003-A2-warnings-and-errors.md), proposed). At schema_version `"4"`: `cortex_get` ([SC-003-A4](../specs/SC-003-A4-explain-and-context.md), proposed: `status`). At `"3"`: `cortex_search`, `cortex_find`, `cortex_propose_observe` and `cortex_propose_correct` ([SC-003-A3](../specs/SC-003-A3-record-fields.md), proposed: kind, project and door). At `"2"`: `cortex_status`, `cortex_history`, `cortex_context`, `cortex_explain` and `cortex_propose_revoke`. `cortex_proposal_status` stays at `"1"`, where `warnings` is always empty. The three [tidy tools](#the-tidy-tray) and the three of the [criteria](../specs/SC-031-criteria.md) are born at `"2"`; in a launch with `--tidy`, and only there, `cortex_status` is at `"3"`.
 
-Version `"1"` is the first version. The unversioned preview returned `data` bare (`{status, mode}` and `{hits, truncated}`); moving to the envelope is a **schema version change**, recorded here and in the CHANGELOG, not a silent edit. Adding a field, removing one or changing a bound is a new version.
+Version `"1"` is the first version. The unversioned preview returned `data` bare (`{status, mode}` and `{hits, truncated}`); moving to the envelope is a **schema version change**, recorded here and in the CHANGELOG, not a silent edit. Adding a field, removing one or changing a bound is a new version; the one exception is `conflict` on a hit ([SC-019 annex A1](../specs/SC-019-A1-pending-contradiction.md), proposed).
 
 `request_id`, `provenance` and `receipt_ref` of the common response are **not shipped**: a read has no receipt or provenance chain to report, and the JSON-RPC `id` already correlates a call. The proposal tools do not ship them either (see [MCP proposal tools](mcp-v0-proposals.md#tools)).
 
@@ -112,6 +112,10 @@ With `--tidy` there is also `tidy`: `{waiting, message}`, how many tidy proposal
 `cortex_search` and `cortex_find` take `kind` and `project`, both optional (1 to 128 UTF-8 bytes). They filter before ordering and cutting, and the value has to be the very same one. Without them the notes, their order and every other field are those of version `"2"`.
 
 Each hit also carries `kind` and `project` (`null` when the note has none) and `untrusted_first_line`: the first line of the text that is not blank, at most 160 characters, with `…` at the end if it was cut. Control, direction and invisible characters are written as `\u{…}`, and then a backslash of the text as two. It is data, as the whole text is: read the note before answering from it. A note replaced or withdrawn while the search was being answered is left out, so a reply can have fewer hits than `limit`.
+
+## Disputed hits
+
+With `--proposals`, a hit of `cortex_search` or `cortex_find` that is in a contradiction waiting in the tidy tray has `conflict`: `{code: "PENDING_CONTRADICTION", message, proposal_ids}`. It is the one optional field of these schemas, and it does not change the schema version ([SC-019 annex A1](../specs/SC-019-A1-pending-contradiction.md), proposed). A client that does not know it can leave it aside.
 
 ## cortex_find
 

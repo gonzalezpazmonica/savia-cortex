@@ -160,7 +160,7 @@ async function main() {
     return send(message, options);
   };
 
-  const store = new Store(databasePath, true);
+  const store = new Store(databasePath, true, undefined, undefined, {tray: proposing ? proposalsPath : undefined});
   const warnings = () => databaseWarnings(databasePath, scope);
   const formClient: FormClient = {
     supported: () => !!server.getClientCapabilities()?.elicitation?.form,

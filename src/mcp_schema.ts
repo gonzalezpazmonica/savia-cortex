@@ -1,6 +1,7 @@
 import { ErrorCode, McpError, type CallToolResult, type Tool } from '@modelcontextprotocol/sdk/types.js';
 import { parseRequest } from './context.ts';
 import { CONTEXT_DATA, CONTEXT_INPUT, EXPLAIN_DATA } from './mcp_brain.ts';
+import { MAX_NAMED } from './pending.ts';
 import * as relevance from './relevance.ts';
 import { DOORS } from './schema.ts';
 import { CortexError, timestamp } from './store.ts';
@@ -318,6 +319,18 @@ const TIDY = {
   additionalProperties: false,
 };
 
+// SC-019 annex A1: only on a hit that is in a contradiction nobody has answered. Optional, so the version stays.
+const CONFLICT = {
+  type: 'object',
+  description: 'Present when another note says otherwise and the person has not answered yet. It does not say which holds.',
+  properties: {
+    code: {const: 'PENDING_CONTRADICTION'}, message: {type: 'string'},
+    proposal_ids: {type: 'array', minItems: 1, maxItems: MAX_NAMED, items: {type: 'string'}},
+  },
+  required: ['code', 'message', 'proposal_ids'],
+  additionalProperties: false,
+};
+
 function statusTool(data: typeof STATUS, proposing: boolean, tidy = false): Tool {
   const version = tidy ? TIDY_VERSIONS.cortex_status : TOOL_VERSIONS.cortex_status;
   return {
@@ -376,7 +389,7 @@ export const TOOLS: Tool[] = [
             type: 'object',
             properties: {
               record_id: {type: 'string'}, version: {type: 'integer'},
-              source_ref: {type: 'string'}, observed_at: {type: 'string'}, ...HIT_FIELDS,
+              source_ref: {type: 'string'}, observed_at: {type: 'string'}, ...HIT_FIELDS, conflict: CONFLICT,
             },
             required: ['record_id', 'version', 'source_ref', 'observed_at', ...Object.keys(HIT_FIELDS)],
             additionalProperties: false,
@@ -424,7 +437,7 @@ export const TOOLS: Tool[] = [
             type: 'object',
             properties: {
               record_id: {type: 'string'}, version: {type: 'integer'},
-              source_ref: {type: 'string'}, observed_at: {type: 'string'},
+              source_ref: {type: 'string'}, observed_at: {type: 'string'}, conflict: CONFLICT,
               matched_terms: {
                 type: 'array', minItems: 1, maxItems: 16,
                 items: {

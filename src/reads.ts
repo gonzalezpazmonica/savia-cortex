@@ -12,6 +12,7 @@ import * as explanation from './explain.ts';
 import * as fts from './fts.ts';
 import * as history from './history.ts';
 import { type Budget, spend, type Tally } from './mcp_budget.ts';
+import { MAX_NAMED, NOTICE, type Waiting } from './pending.ts';
 import { atStep, meter, parseRead, readCursor, type ReadStep, writeCursor } from './read_batch.ts';
 import * as relevance from './relevance.ts';
 import { readResearch } from './research.ts';
@@ -35,6 +36,8 @@ export type ReadContext = {
   repeats: (text: string) => boolean;
   // Tells the operator of replaced texts that were not given because they were withdrawn.
   warnWithheld: (ids: string[]) => void;
+  // The contradictions that wait in the tidy tray. Asked for at most once for each reply.
+  contradictions: () => Waiting[];
   // For a read that has to bring its index into step first.
   transaction: <T>(apply: () => T) => T;
   // The instant of a read, in milliseconds since the epoch.
@@ -102,6 +105,23 @@ export function shown(row: Omit<RecordRow, 'kind' | 'project' | 'entered_via' | 
     recorded_at: record.recorded_at, text: record.text, withdrawn_at: record.withdrawn_at};
 }
 
+// Says of each hit that is in a pending contradiction that it is. Both notes have to be current: with one retired, replaced or
+// set aside there is nothing to say, although its card is still in the tray. It adds no hit and moves none.
+function withContradictions({db, namespace, hiddenByLedger, contradictions}: ReadContext, hits: Array<Record<string, unknown>>) {
+  if (hits.length === 0) return hits;
+  const given = new Set(hits.map(hit => String(hit.record_id)));
+  const touching = contradictions().filter(card => card.record_ids.some(id => given.has(id)));
+  if (touching.length === 0) return hits;
+  const current = currentNotes(db, namespace, hiddenByLedger());
+  const inForce = new Set(db.prepare(`SELECT id FROM records WHERE namespace=? AND id IN (SELECT value FROM json_each(?)) AND ${current.sql}`)
+    .all(namespace, JSON.stringify(touching.flatMap(card => card.record_ids)), ...current.bind).map(row => String(row.id)));
+  const standing = touching.filter(card => card.record_ids.every(id => inForce.has(id)));
+  return hits.map(hit => {
+    const proposal_ids = standing.filter(card => card.record_ids.includes(String(hit.record_id))).slice(0, MAX_NAMED).map(card => card.proposal_id);
+    return proposal_ids.length === 0 ? hit : {...hit, conflict: {...NOTICE, proposal_ids}};
+  });
+}
+
 function search(context: ReadContext, data: Dict, budget?: Budget) {
   return inSnapshot(context.db, () => searchInSnapshot(context, data, budget));
 }
@@ -135,10 +155,12 @@ function searchInSnapshot(context: ReadContext, data: Dict, budget?: Budget) {
     WHERE ${candidates} ${candidates ? '+' : ''}namespace=? AND instr(lower(text),lower(?))>0${filter.sql} AND ${current.sql}
     ORDER BY recorded_at DESC, id ASC LIMIT ?
   `).all(...params, namespace, query, ...filter.bind, ...current.bind, limit + 1);
-  // A running statement cannot be interrupted, so a late answer is dropped whole, never returned.
+  // Uses order first: a mark is of a copy of its hit, and it moves none.
+  const hits = withContradictions(context, mostUsed(context, rows.slice(0, limit), () => 0));
+  // A running statement cannot be interrupted, nor a wait for the tray, so a late answer is dropped whole, never returned.
   if (budget && performance.now() - started > budget.deadlineMs) throw new CortexError('DEADLINE_EXCEEDED');
   // Literal text ranks no hit above another.
-  return {hits: mostUsed(context, rows.slice(0, limit), () => 0), truncated: rows.length > limit};
+  return {hits, truncated: rows.length > limit};
 }
 
 // SC-009: relevance search. It answers only from an index in step with the canonical tables,
@@ -214,7 +236,7 @@ function findInSnapshot(context: ReadContext, words: {searched: string[]; ignore
   const answer = (hits: Array<Record<string, unknown>>) => ({
     outcome: words.searched.length === 0 ? 'no_searchable_terms' : hits.length > 0 ? 'matches' : 'nothing_relevant',
     terms: words.searched, ignored_terms: words.ignored, required_matches: required,
-    hits: mostUsed(context, hits.slice(0, limit), hit => scores.get(hit)!), truncated: hits.length > limit,
+    hits: withContradictions(context, mostUsed(context, hits.slice(0, limit), hit => scores.get(hit)!)), truncated: hits.length > limit,
   });
   if (!table || words.searched.length === 0) return answer([]);
   const anyTerm = words.searched.map(relevance.expression).join(' OR ');
@@ -600,6 +622,7 @@ export function reader(context: ReadContext): Reader {
     if (data.namespace !== undefined && data.namespace !== context.namespace) throw new CortexError('UNAUTHORIZED');
     // A read of a database older than its ledger says so, whatever it answers.
     context.hiddenByLedger();
-    return read(context, data, budget);
+    let waiting: Waiting[] | undefined;
+    return read({...context, contradictions: () => waiting ??= context.contradictions()}, data, budget);
   }])) as Reader;
 }

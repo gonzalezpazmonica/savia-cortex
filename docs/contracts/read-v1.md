@@ -37,6 +37,8 @@ Objects are closed: an unknown key is `INVALID_INPUT`. Identity and namespace co
 | `find` | `outcome`, `terms`, `ignored_terms`, `required_matches`, `hits`, `truncated`, as `cortex find`; each hit also has `kind` and `project`, and `text` when asked |
 | `list` | `records`, oldest saved first; `total`, the current notes under the filter; `next_cursor`, or `null` on the last page |
 
+With `CORTEX_PROPOSALS_DB` set, a hit of `search` or `find` in a contradiction that waits also has `conflict`, as `cortex search` ([SC-019 annex A1](../specs/SC-019-A1-pending-contradiction.md), proposed).
+
 A record of `get` is one of:
 
 - `{"record_id", "status": "current", "version", "source_ref", "observed_at", "recorded_at", "kind", "project", "entered_via", "principal", "text", "replaces", "earlier_versions"}`

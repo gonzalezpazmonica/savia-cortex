@@ -327,7 +327,7 @@ test('C4: after a cut between the database and the tray, only looking puts the t
   cutting('undoTidy', (tidy, main) => undo(tidy, main, scope, order.cards[0].proposal_id, true));
   assert.deepEqual([states(), f.status(a, b)], [[['undone']], ['current', 'current']]);
   assert.equal(f.open((tidy, main) => tidy.propose(main, scope, 'rule', [{kind: 'contradiction', reason: 'conflict',
-    notes: [a, b].map(record_id => ({record_id, version: 1}))}])).answered_before, 1);
+    notes: [a, b].map(record_id => ({record_id, version: 1}))}])).already_waiting, 1);
 });
 
 test('C5: undoing, killed at any step, ends with the same order, and nothing is lost in between', async t => {

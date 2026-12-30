@@ -601,10 +601,19 @@ test('C7: the state says how many wait and no text, and no read brings anything 
     return JSON.stringify(out);
   };
   const full = await reads();
+  // SC-019 annex A1: search and find mark a hit that is in a waiting contradiction, with the fixed words and the cards. It is
+  // the one thing of the tray that a read brings.
+  const marks = [...full.matchAll(/"conflict":\{"code":"PENDING_CONTRADICTION","message":"([^"]*)","proposal_ids":\[[^\]]*\]\}/g)];
+  assert.ok(marks.length > 0 && marks.every(mark => mark[1] === 'Hay otra nota que dice otra cosa; está en la bandeja.'), String(marks.length));
   const db = new DatabaseSync(f.proposals);
   db.exec('DELETE FROM tidy_proposals');
   db.close();
-  assert.equal(await reads(), full);
+  // Without the cards the replies are the same but for that mark: same notes, same order, same fields.
+  const unmarked = (reply: string) => JSON.stringify(JSON.parse(reply, function (key, value) {
+    if (key === 'conflict') return undefined;
+    return key === 'text' && this.type === 'text' ? JSON.stringify(JSON.parse(value, (k, v) => k === 'conflict' ? undefined : v)) : value;
+  }));
+  assert.equal(unmarked(await reads()), unmarked(full));
   assert.deepEqual((await s.call('cortex_status')).tidy, {waiting: 0, message: 'No espera ninguna propuesta de limpieza.'});
 });
 

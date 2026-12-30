@@ -289,16 +289,31 @@ export class TidyStore {
     return {gone: new Set(waiting.map(row => row.proposal_id).filter(id => !there.has(id) && !away.has(id))), away};
   }
 
-  // A proposal goes by itself when any of its notes is no longer the one it was about.
-  // Gives those left that can be shown.
-  private prune(main: Store, scope: Scope, {gone, away}: Fallen): TidyRow[] {
-    const waiting = this.rows(scope, "state='waiting'");
-    const now = main.tidyInForce(scope.namespace, waiting.map(idsOf));
-    return waiting.filter((row, i) => {
+  // A proposal goes by itself when any of its notes is no longer the one it was about. A contradiction is the exception (SC-019
+  // annex A1): a note set aside or replaced by a card, or that now waits for a condition, may come back, and the two still
+  // disagree, so its card is kept, and it is not offered meanwhile. Only a withdrawal ends it, which nothing gives back.
+  // Returns those of `rows` that can be shown.
+  private sweep(main: Store, scope: Scope, rows: TidyRow[], {gone, away}: Fallen): TidyRow[] {
+    const now = main.tidyInForce(scope.namespace, rows.map(idsOf));
+    return rows.filter((row, i) => {
       if (current(row.notes, now[i]) && !gone.has(row.proposal_id)) return !away.has(row.proposal_id);
-      this.drop(row.proposal_id);
+      if (row.kind !== 'contradiction' || [...now[i].values()].some(standing => standing === 'withdrawn' || standing === 'not_found')) {
+        this.drop(row.proposal_id);
+      }
       return false;
     });
+  }
+
+  // The proposals that wait and can be shown.
+  private prune(main: Store, scope: Scope, fallen: Fallen): TidyRow[] {
+    return this.sweep(main, scope, this.rows(scope, "state='waiting'"), fallen);
+  }
+
+  // For one card that was found to be outdated while it was being answered.
+  outdated(main: Store, owner: Scope, id: string) {
+    const [row] = this.rows(scopeFrom(owner), "id=? AND state='waiting'", id);
+    if (row?.kind === 'contradiction') this.sweep(main, scopeFrom(owner), [row], {gone: new Set(), away: new Map()});
+    else this.drop(id);
   }
 
   drop(id: string) {
@@ -323,8 +338,15 @@ export class TidyStore {
       .run(state, answer, subject, batchId, position, at, id);
   }
 
+  // A contradiction whose answer is undone is unanswered again, so it waits again, as a new card: the old one keeps what was done
+  // under its identifier.
   undone(id: string) {
-    this.db.prepare("UPDATE tidy_proposals SET state='undone' WHERE id=? AND state='applied'").run(id);
+    const {changes} = this.db.prepare("UPDATE tidy_proposals SET state='undone' WHERE id=? AND state='applied'").run(id);
+    if (!changes) return;
+    this.db.prepare(`INSERT INTO tidy_proposals(${COLUMNS}) SELECT ?, principal, namespace, kind, reason, source, model, notes, pair, proposed_at,
+      'waiting', NULL, NULL, NULL, NULL, NULL FROM tidy_proposals AS old WHERE id=? AND kind='contradiction' AND NOT EXISTS
+      (SELECT 1 FROM tidy_proposals AS other WHERE other.principal=old.principal AND other.namespace=old.namespace
+        AND other.kind=old.kind AND other.pair=old.pair AND other.state='waiting')`).run(randomUUID(), id);
   }
 
   // Adds proposals from one source. The whole call is refused if any is malformed. What the person already answered of the same
