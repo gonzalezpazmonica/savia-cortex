@@ -10,6 +10,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { test, type TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { checkSet, EXCLUDED, SECTIONS, uncovered } from '../src/bundle_set.ts';
+import { save } from '../src/control.ts';
 import { MAX_BUNDLE_BYTES, observeFields, type Store } from '../src/store.ts';
 import { cli, ok, observation, refused, revocation, saved, scope, type Workspace, workspace } from './support/sc014.ts';
 
@@ -184,6 +185,9 @@ test('C2: every section carries what the database holds of it', t => {
   const w = workspace(t);
   const store = w.open();
   const ids = scene(store);
+  // SC-035.
+  store.inControls(db => save(db, scope.namespace, {id: 'control-1', question: 'una pregunta de control inventada', read: 'find',
+    expected: [ids.kept], absent: [], principal: scope.principal, recorded_at: new Date().toISOString()}));
   saved(store, 'elsewhere', 'texto inventado de más');
   store.execute({...scope, namespace: 'other'}, 'observe', observation('foreign', 'texto inventado ajeno'));
   const set = join(w.dir, 'set');

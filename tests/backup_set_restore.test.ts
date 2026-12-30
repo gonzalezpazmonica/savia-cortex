@@ -11,6 +11,7 @@ import { test, type TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { insert, runAgenda } from '../src/agenda.ts';
 import { SECTIONS } from '../src/bundle_set.ts';
+import { save } from '../src/control.ts';
 import { depends } from '../src/dependencies_cli.ts';
 import { ProposalStore } from '../src/proposal_store.ts';
 import { runResearch } from '../src/research.ts';
@@ -125,6 +126,9 @@ function scene(store: Store, w: Workspace): Ids {
   linked(w.db, ids);
   asked(store, w.db, ids.reason);
   inquired(store, w.db, ids);
+  // SC-035.
+  store.inControls(db => save(db, scope.namespace, {id: 'control-1', question: 'una pregunta de control inventada', read: 'find',
+    expected: [ids.kept], absent: [], principal: scope.principal, recorded_at: new Date().toISOString()}));
   Object.assign(ids, tidied(store));
   return ids;
 }

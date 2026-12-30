@@ -124,6 +124,8 @@ test('C3: a restore compares the questions of the copy, and says that it could n
   const bad = restore(set, beside('bad.sqlite'));
   assert.equal(bad.status, 1);
   assert.equal(reportIn(bad.stderr)?.compared, false);
+  // A refusal goes on being one line.
+  assert.equal(JSON.parse(bad.stderr).error, 'INVALID_BUNDLE');
 });
 
 test('C3: a migration of the schema asks them before and after, and says when it could not', t => {

@@ -1,4 +1,5 @@
 // A memory with something in every table that a copy carries: one scene for the tests that go over all of them. Invented data only.
+import { save } from '../../src/control.ts';
 import { createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { runAgenda } from '../../src/agenda.ts';
@@ -30,6 +31,9 @@ export function everything(store: Store, path: string) {
   const {research_id} = runResearch(store, scope, 'open', {question_record_id: question, idempotency_key: 'open'}) as {research_id: string};
   const link = (key: string, fields: object) => runResearch(store, scope, 'link', {research_id, idempotency_key: key, ...fields}) as {claim_id: string};
   const support = note('support', 'la junta inventada está seca');
+  // SC-035.
+  store.inControls(db => save(db, scope.namespace, {id: 'control-1', question: 'una pregunta de control inventada', read: 'find',
+    expected: [support], absent: [], principal: scope.principal, recorded_at: new Date().toISOString()}));
   const {claim_id} = link('h', {role: 'hypothesis', statement: 'la junta está rota', support: [{record_id: support, group: 'g'}]});
   link('f', {role: 'refutation', record_id: note('against', 'la junta aguanta la presión'), about: claim_id});
   runResearch(store, scope, 'reopen', {research_id, claim_id, record_id: note('proof', 'con frío la junta sí deja pasar agua'), idempotency_key: 'reopen'});

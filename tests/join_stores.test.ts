@@ -1222,7 +1222,7 @@ test('a note that the join replaces together with its condition is said, because
 test('every table of the database is known to the join, by the copy it makes first too', () => {
   const declared = [...TABLES.join('\n').matchAll(/CREATE TABLE IF NOT EXISTS (\w+)/g)].map(found => found[1]);
   const taken = ['cortex_meta', 'records', 'receipts', 'proposal_outcomes', 'supersessions', 'superseded_texts', 'departures', 'withdrawal_overrides', 'claims', 'claim_refs',
-    'statement_sources', 'withdrawals', 'withdrawal_sources'];
+    'statement_sources', 'withdrawals', 'withdrawal_sources', 'control_questions'];
   const parts = ['agenda_outcomes', 'agenda_deferrals', 'source_revisions', 'source_notes', 'source_reasons', 'source_seals', 'research_links', 'research_reopenings'];
   assert.deepEqual(declared.filter(name => !taken.includes(name) && !parts.includes(name)).sort(), Object.values((bundle as Json).NOT_JOINED).sort());
   // One that is not in this list has to be put in one of the two: joined, or said by name.
