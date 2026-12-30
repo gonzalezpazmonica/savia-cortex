@@ -50,7 +50,9 @@ export function openControls({scopePath, databasePath, proposalsPath, identity, 
         const tray = openTray(proposalsPath!, databasePath);
         try {
           const draft = propose(main, tray, scope, input);
-          const hidden = withdrawn(main, scope.namespace, [], [draft.question]).texts.size > 0;
+          // SC-014 rule 5: a text that came in the call goes back as for any other. One that is only stored is held back.
+          const {question, remove} = input as {question?: unknown; remove?: unknown};
+          const hidden = (remove === true || question === undefined) && withdrawn(main, scope.namespace, [], [draft.question]).texts.size > 0;
           return reply({state: 'PENDING', ...draft, ...(hidden && {question: null}), message: 'Pendiente de un sí. La persona lo aprueba con: ' +
             commandLine(['cortex', 'controles', 'aceptar', scopePath, databasePath, proposalsPath!, draft.draft_id])});
         } finally { tray.close(); }
