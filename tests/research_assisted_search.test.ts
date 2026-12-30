@@ -339,7 +339,7 @@ test('a session running when the permit expires is cut, and no other one starts'
   process.env.FAKE_HANG = '1';
   t.after(() => { delete process.env.FAKE_HANG; });
   // A machine that does not launch the session before the permit expires gets a later expiry.
-  for (let margin = 8000; ; margin *= 4) {
+  for (let margin = 3000; ; margin *= 4) {
     const f = fixture(t);
     const expires = Date.now() + margin;
     const permit = f.permit({expires: new Date(expires).toISOString()});
