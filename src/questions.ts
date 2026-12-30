@@ -66,9 +66,12 @@ export function asksOf(operation: string, input: unknown, reply: unknown): Ask[]
 }
 
 // What a surface calls after a read. It never changes the reply nor makes it fail.
-export function noteRead(database: string, namespace: string, operation: string, input: unknown, reply: unknown) {
+export function noteRead(store: Store, database: string, namespace: string, operation: string, input: unknown, reply: unknown) {
   try {
-    note(database, namespace, asksOf(operation, input, reply));
+    const asks = asksOf(operation, input, reply);
+    if (asks.length === 0 || !recording()) return;
+    // One that holds a withdrawn text is not written. Without the key to tell, this fails and nothing is noted.
+    note(database, namespace, asks.filter(ask => store.withdrawnBefore(namespace, ask.question, true).length === 0));
   } catch {
     // Not noted. The read has been answered.
   }

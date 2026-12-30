@@ -95,7 +95,7 @@ export async function runContext(argv: string[]) {
     try {
       const reply = store.reader(identity.scope).context(input);
       process.stdout.write(flag ? serialize(reply) + '\n' : describe(reply));
-      noteRead(database, identity.scope.namespace, 'context', input, reply);
+      noteRead(store, database, identity.scope.namespace, 'context', input, reply);
     } finally {
       for (const warning of store.warnings) process.stderr.write(JSON.stringify(warning) + '\n');
       store.close();

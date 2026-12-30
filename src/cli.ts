@@ -177,7 +177,7 @@ async function main() {
         }
       }
       process.stdout.write(JSON.stringify(reply) + '\n');
-      noteRead(databasePath, scope.namespace, command, input, reply);
+      noteRead(store, databasePath, scope.namespace, command, input, reply);
       if (store.mirrorLinked) process.stderr.write(JSON.stringify({warning: 'WITHDRAWAL_MIRROR_NOT_WRITTEN'}) + '\n');
       if (command === 'observe') warnBackup(store, scope);
       // A batch that only retires saves no record.

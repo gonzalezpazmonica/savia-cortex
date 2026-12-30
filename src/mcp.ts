@@ -262,7 +262,7 @@ async function main() {
           const {query, kind, project} = args;
           const found = store.execute(scope, name === 'cortex_find' ? 'find' : 'search',
             {query, limit: args.limit ?? DEFAULT_LIMIT, kind, project}, budget) as Record<string, unknown>;
-          noteRead(databasePath, scope.namespace, name === 'cortex_find' ? 'find' : 'search', args, found);
+          noteRead(store, databasePath, scope.namespace, name === 'cortex_find' ? 'find' : 'search', args, found);
           return withNotes(found, store.reader(scope));
         }, warnings);
       case 'cortex_get':
@@ -273,7 +273,7 @@ async function main() {
       case 'cortex_context':
         return read(name, () => {
           const packet = store.reader(scope).context(args, budget) as unknown as Record<string, unknown>;
-          noteRead(databasePath, scope.namespace, 'context', args, packet);
+          noteRead(store, databasePath, scope.namespace, 'context', args, packet);
           return packet;
         }, warnings);
       case 'cortex_explain':
