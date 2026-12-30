@@ -1139,6 +1139,86 @@ test('a note that the destination has and does not use is said, and the join doe
   assert.deepEqual(third.search('pozo inventado').length, 1);
 });
 
+const rests = (b: Base, dependent_id: string, condition_id: string) =>
+  void withStateDir(b.state, () => depends(b.database, b.scope, 'add', {dependent_id, condition_id}));
+
+test('a note of the destination whose condition is not met is not in use there either: it is said, and the join does not pass over it', t => {
+  const w = workspace(t);
+  const TEXT = 'el pozo inventado se limpia en abril';
+  const [to, from] = [w.base('to'), w.base('from')];
+  const [kept, needed] = [to.save(TEXT), to.save('la bomba inventada sigue en el pozo')];
+  rests(to, kept, needed);
+  from.save(TEXT);
+  assert.deepEqual(w.summary(to, from).cannot_join_yet, {source: {}, destination: []});
+  to.revoke(needed);
+  assert.deepEqual(to.search('pozo'), []);
+  const before = [to.bytes(), from.bytes()];
+  const said = w.summary(to, from);
+  assert.deepEqual([said.already.length, said.cannot_join_yet], [1, {source: {}, destination: [kept]}]);
+  assert.match(w.run(w.argv('summary', to, from).filter(flag => flag !== '--json')).stdout, /condición que no se cumple[^]*No se ha escrito nada/);
+  w.fails(w.apply(to, from, said.fingerprint), 'JOIN_NOT_YET', /not in use/);
+  assert.deepEqual([[to.bytes(), from.bytes()], readdirSync(w.backups)], [before, []]);
+});
+
+// Both have a note and what it rests on, and only the destination knows that it does.
+function resting(w: ReturnType<typeof workspace>) {
+  const from = w.base('two');
+  const [note, needed] = [from.save('el pozo inventado se limpia en abril'), from.save('la bomba inventada es nueva')];
+  const to = w.base('main', 'two');
+  copyFileSync(from.database, to.database);
+  rests(to, note, needed);
+  return {to, from, note, needed};
+}
+
+test('a note that an answer would leave without its condition is said before it is written, and the other answer joins', t => {
+  for (const [leave, takes] of [[(from: Base, id: string) => void from.revoke(id), 'withdraw'],
+    [(from: Base, id: string) => void from.correct(id, 'la bomba inventada es vieja'), 'replace']] as const) {
+    const w = workspace(t);
+    const {to, from, note, needed} = resting(w);
+    leave(from, needed);
+    const [choice] = w.summary(to, from).choices;
+    const answers = {[choice.choice]: takes};
+    const before = to.bytes();
+    const said = w.summary(to, from, answers);
+    assert.deepEqual([takes, said.cannot_join_yet], [takes, {source: {}, destination: [note]}]);
+    w.fails(w.apply(to, from, said.fingerprint, answers), 'JOIN_NOT_YET', /not in use/);
+    assert.deepEqual([to.bytes(), to.search('pozo')], [before, [note]]);
+    w.joined(to, from, () => 'keep');
+    assert.deepEqual(to.search('pozo'), [note]);
+  }
+});
+
+test('a note of the destination that is not in use is not replaced by one of the source without saying so', t => {
+  // The one that replaces it would be in use though a person set the old one aside, or would wait for the condition that it inherits.
+  for (const [name, leave] of [['set aside', (to: Base, id: string) => setAside(to, id)], ['condition', (to: Base, id: string) => {
+    const needed = to.save('la cuadrilla inventada sigue contratada');
+    rests(to, id, needed);
+    to.revoke(needed);
+  }]] as const) {
+    const w = workspace(t);
+    const from = w.base('two');
+    const old = from.save('el pozo inventado se limpia en abril');
+    const to = w.base('main', 'two');
+    copyFileSync(from.database, to.database);
+    leave(to, old);
+    from.correct(old, 'el pozo inventado se limpia en mayo');
+    const [choice] = w.summary(to, from).choices;
+    assert.deepEqual([name, choice.kind], [name, 'replaced_in_source']);
+    assert.deepEqual([name, w.summary(to, from, {[choice.choice]: 'replace'}).cannot_join_yet], [name, {source: {}, destination: [old]}]);
+    assert.deepEqual([name, w.summary(to, from, {[choice.choice]: 'keep'}).cannot_join_yet], [name, {source: {}, destination: []}]);
+  }
+});
+
+test('a note that the join replaces together with its condition is said, because the new one would wait for the old condition', t => {
+  const w = workspace(t);
+  const {to, from, note, needed} = resting(w);
+  from.correct(note, 'el pozo inventado se limpia en mayo');
+  from.correct(needed, 'la bomba inventada es vieja');
+  const answers = Object.fromEntries(w.summary(to, from).choices.map((choice: Json) => [choice.choice, 'replace']));
+  assert.equal(Object.keys(answers).length, 2);
+  assert.deepEqual(w.summary(to, from, answers).cannot_join_yet, {source: {}, destination: [note]});
+});
+
 test('every table of the database is known to the join, by the copy it makes first too', () => {
   const declared = [...TABLES.join('\n').matchAll(/CREATE TABLE IF NOT EXISTS (\w+)/g)].map(found => found[1]);
   const taken = ['cortex_meta', 'records', 'receipts', 'proposal_outcomes', 'supersessions', 'superseded_texts', 'departures', 'withdrawal_overrides', 'claims', 'claim_refs',
