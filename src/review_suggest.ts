@@ -9,7 +9,9 @@ import { currentNotes, writtenLimit } from './tidy_rules.ts';
 const key = (id: string, day: string) => `written-date:${id}:${day}`;
 
 export function suggestDates(main: Store, scope: Scope, proposalStore: string): number {
-  const dated = new Set((main.reader(scope).review({all: true}) as {items: Array<{record_id: string}>}).items.map(item => item.record_id));
+  // Left alone: a note that has a date or waits for one, and one that was answered it needs none.
+  const dated = new Set([...(main.reader(scope).review({all: true}) as {items: Array<{record_id: string}>}).items.map(item => item.record_id),
+    ...main.saidOfDates(scope.namespace)]);
   const found = currentNotes(main, scope).flatMap(note => {
     const day = dated.has(note.record_id) ? undefined : writtenLimit(note.text);
     // A note that holds a withdrawn text is left as it is: its proposal would show it again.

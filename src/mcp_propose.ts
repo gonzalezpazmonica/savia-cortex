@@ -59,6 +59,9 @@ const PROVENANCE = {
   },
   additionalProperties: false,
 };
+// The same fields without their words, for cortex_propose_review: the descriptions have a budget.
+const BARE_PROVENANCE = {type: 'object', additionalProperties: false,
+  properties: {source_ref: {type: 'string', minLength: 1, maxLength: 1024}, observed_at: {type: 'string'}}};
 const KEY = text(256, 'Optional.');
 // SC-006 annex A4: fields of the note, never labels inside its text.
 const label = (what: string) => ({type: 'string', minLength: 1, maxLength: MAX_LABEL_BYTES, description: what});
@@ -162,6 +165,7 @@ export const PROPOSAL_TOOLS: Tool[] = [
     still_valid: ONLY_TRUE('Checked.'),
     set_aside: ONLY_TRUE('Stop using it; recoverable.'),
     no_date: ONLY_TRUE('No date.'),
+    provenance: BARE_PROVENANCE,
     idempotency_key: KEY,
   }),
 ];

@@ -6,7 +6,7 @@ When the day comes, nothing is hidden, erased or set aside. The note is given as
 
 ## Give a date
 
-Every step leaves a proposal; only your yes applies it (`cortex proposals accept`). The data below is made up.
+Every step leaves a proposal; only your yes applies it (`cortex proposals accept`). `review propose` fills in where it comes from and its key, so you only write what follows. The data below is made up.
 
 ```sh
 # a new note with its date
@@ -24,7 +24,7 @@ Over MCP, `cortex_propose_observe` and `cortex_propose_correct` take `valid_unti
 `cortex review list --default` says which notes wait (`--all`: every note with a date). Answer with one of these, as above with `record_id` and `expected_version`:
 
 - it still holds: `{"still_valid": true, "valid_until": "2028-06-30"}`, which also records when it was checked;
-- it changed: propose the correction (add `text` and `reason_code`). The date does not pass to the new text: it is asked again, and `{"no_date": true}` says it needs none;
+- it changed: propose the correction (add `text` and `reason`). The date does not pass to the new text: it is asked again, showing the last date you gave (the earliest, if it joins several notes), and `{"no_date": true}` says it needs none;
 - stop using it: `{"set_aside": true}`. It can be recovered.
 
 The form in the conversation does not decide these answers: say yes in the terminal.

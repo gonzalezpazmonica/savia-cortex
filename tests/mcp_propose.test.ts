@@ -190,7 +190,8 @@ test('discovery: closed and versioned schemas, no identity or decision argument,
     assert.equal(tool.inputSchema.properties.provenance.additionalProperties, false, tool.name);
     assert.deepEqual(tool.inputSchema.required,
       {cortex_propose_observe: ['text'], cortex_propose_correct: ['record_id', 'expected_version', 'text', 'reason'],
-        cortex_propose_revoke: ['record_id', 'expected_version', 'reason']}[tool.name as string], tool.name);
+        cortex_propose_revoke: ['record_id', 'expected_version', 'reason'],
+        cortex_propose_review: ['record_id', 'expected_version']}[tool.name as string], tool.name);
     assert.doesNotMatch(Object.keys(tool.inputSchema.properties).join(' '),
       /namespace|principal|state|accept|reject|approv|decid|ttl|expires|proposal_id|path/i, tool.name);
     // Two closed forms: the envelope with the receipt, and the SC-008 refusal.

@@ -160,8 +160,8 @@ test('C4: no description carries exam figures, and the total is at most 15 % ove
 // And with SC-034 (the dates of a note).
 const SCHEMAS: Record<Mode, string> = {
   read: '5587cefcde965831d99f3f929a859ea9070633fc2c139a138f9c012d6663fa28',
-  proposals: '9690021de00a2eea648888288cda5e5c5a256f1399f46a2675c361d7f3d2d1aa',
-  form: '3c0a3f134391a93699bb45e530bdfbddbd831016dbe1c84a42ae5209b2c1a3eb',
+  proposals: '92fe189d0a30ed7d12321c08a1c0a9740439031c7e6ba06ea2b21f0d3d2acd7a',
+  form: 'db3605fb8b63514980c5dfdaf9c71db74429e7796e0efbdfbc95fdb40a4f7b16',
 };
 const ERRORS = 'e95ee8a3fb33d1e347f6259001cc349ce62ae1be4abd8fc1627bed4743262440';
 

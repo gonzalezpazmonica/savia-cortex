@@ -1,5 +1,6 @@
 // SC-034: `cortex review`. `list` reads which notes wait to be checked; `propose` and `suggest` leave proposals in the
 // queue of SC-008, which only `cortex proposals accept` applies. Nothing here changes a note.
+import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { CortexError } from './errors.ts';
 import { isExpired, loadIdentity } from './identity.ts';
@@ -26,6 +27,12 @@ async function readInput(): Promise<Record<string, unknown>> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new CortexError('INVALID_INPUT');
   return value;
 }
+
+// What the person does not have to write by hand: where it comes from, a key of its own for each command and, of a new
+// note, the version. What the input says is kept.
+const completed = (tool: string, input: Record<string, unknown>) => ({
+  provenance: {source_ref: 'cortex:terminal', observed_at: new Date().toISOString()}, idempotency_key: `terminal:${randomUUID()}`,
+  ...(tool === 'observe' && {expected_version: 0}), ...input});
 
 // A text with no note named is a new note with its date, one with a note named is its correction, and no text is the
 // answer to a review.
@@ -67,7 +74,8 @@ export async function reviewCommand(args: string[]) {
     }
     const proposals = new ProposalStore(proposalStore, {mainPath: database});
     try {
-      print(proposals.create(scope, toolOf(input!), input));
+      const tool = toolOf(input!);
+      print(proposals.create(scope, tool, completed(tool, input!)));
     } finally {
       proposals.close();
     }

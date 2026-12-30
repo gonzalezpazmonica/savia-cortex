@@ -503,10 +503,10 @@ test('C6: cut at each step, the database is the one of before or the complete on
       db.close();
       const found = shape(path);
       if (found.number === 3) assert.deepEqual([found.tables, ++unchanged > 0], [0, true]);
-      else assert.deepEqual(found, {number: 9, tables: 3});
+      else assert.deepEqual(found, {number: 10, tables: 3});
       // And the next command finishes it.
       f.run('register', {domain: 'actas', resource: 'acta-1', state: 'no_access', idempotency_key: 'x'}, scope, path);
-      assert.deepEqual(shape(path), {number: 9, tables: 3});
+      assert.deepEqual(shape(path), {number: 10, tables: 3});
     }
   }
   assert.equal(unchanged, commit);

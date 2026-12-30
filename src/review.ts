@@ -75,21 +75,24 @@ export function record(db: DatabaseSync, namespace: string, id: string, said: {a
 export type Standing = {kind: Kind; date: string; checked_at: string | null};
 type Row = {record_id: string; answer: Answer; kind: Kind | null; date: string | null; recorded_at: string};
 
-// The date each note has now, and `answered`, those a person has said anything of.
-function standing(db: DatabaseSync, namespace: string): {dates: Map<string, Standing>; answered: Set<string>} {
-  const dates = new Map<string, Standing>(), answered = new Set<string>();
-  if (!present(db)) return {dates, answered};
+// The date each note has now, and `settled`, those whose date a person has said: a day, or none. To set a note aside
+// says nothing of its date.
+function standing(db: DatabaseSync, namespace: string): {dates: Map<string, Standing>; settled: Set<string>} {
+  const dates = new Map<string, Standing>(), settled = new Set<string>();
+  if (!present(db)) return {dates, settled};
   for (const row of db.prepare('SELECT record_id, answer, kind, date, recorded_at FROM note_reviews WHERE namespace=? ORDER BY record_id, position')
     .iterate(namespace) as Iterable<Row>) {
-    answered.add(row.record_id);
+    if (row.answer === 'no_date' || row.kind !== null) settled.add(row.record_id);
     if (row.answer === 'no_date') dates.delete(row.record_id);
     else if (row.kind !== null) {
       dates.set(row.record_id, {kind: row.kind, date: row.date!,
         checked_at: row.answer === 'still_valid' ? row.recorded_at : dates.get(row.record_id)?.checked_at ?? null});
     }
   }
-  return {dates, answered};
+  return {dates, settled};
 }
+
+export const settled = (db: DatabaseSync, namespace: string) => standing(db, namespace).settled;
 
 // The day of the person, by the clock it is given; undefined with a clock that gives none.
 function today(now: number): string | undefined {
@@ -128,8 +131,8 @@ export type ReviewItem = {record_id: string; version: number; reason: 'valid_unt
 // and nobody has said what theirs is. With `all`, also those whose day has not come.
 export function waiting(context: ReadContext, served: {sql: string; bind: string[]}, {project, all}: {project?: string; all?: boolean} = {}): ReviewItem[] {
   const {db, namespace} = context;
-  const {dates, answered} = standing(db, namespace);
-  if (answered.size === 0) return [];
+  const {dates, settled} = standing(db, namespace);
+  if (settled.size === 0) return [];
   const day = today(context.clock());
   if (!day) return [];
   const read = db.prepare(`SELECT rowid AS place, id, version, project FROM records WHERE namespace=? AND id=? AND ${served.sql}`);
@@ -151,13 +154,19 @@ export function waiting(context: ReadContext, served: {sql: string; bind: string
   const named = context.hiddenByLedger();
   const left = history.departures(db, namespace, context.gone(), named);
   const held = db.prepare('SELECT id, version, withdrawn_at FROM records WHERE namespace=? AND id=?');
-  for (const [id, date] of dates) {
-    const before = held.get(namespace, id) as Parameters<typeof left>[0] | undefined;
-    // Only what a correction replaced: of a withdrawn note nothing is said, its date either.
-    if (!before || left(before).at(-1)?.how !== 'replaced') continue;
-    const last = history.lastOf(db, namespace, id);
-    const row = last === id || answered.has(last) ? undefined : current(last);
-    if (row) found.set(last, {record_id: last, ...row, reason: 'corrected_ask_date', date: date.date});
+  // What the corrections above a note left behind: in each line of versions, the date of the nearest one whose date was
+  // said; of several lines, the earliest day. Only through what a correction replaced: of a withdrawn note nothing is
+  // said, its date either.
+  const carried = (id: string): string | undefined => history.replacedDirectly(db, namespace, id).flatMap(old => {
+    const before = held.get(namespace, old) as Parameters<typeof left>[0] | undefined;
+    if (!before || left(before).at(-1)?.how !== 'replaced') return [];
+    const date = settled.has(old) ? dates.get(old)?.date : carried(old);
+    return date === undefined ? [] : [date];
+  }).sort()[0];
+  for (const last of new Set([...dates.keys()].map(id => history.lastOf(db, namespace, id)))) {
+    const row = settled.has(last) ? undefined : current(last);
+    const date = row && carried(last);
+    if (row && date !== undefined) found.set(last, {record_id: last, ...row, reason: 'corrected_ask_date', date});
   }
   return [...found.values()].sort((a, b) => a.place - b.place).map(({place: _, record_id, version, ...rest}) => ({record_id, version, ...rest}));
 }

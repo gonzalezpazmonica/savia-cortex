@@ -110,8 +110,8 @@ function run(args: Args): number {
           // Hidden by the ledger alone (SC-014 rule 8): still live here, so accepting would erase it.
           // SC-017: the person decides seeing the text, also of a note set aside.
           const aside = record.status === 'set_aside' ? {aside: true, text: main.asideText(scope.namespace, String(id)) ?? null} : {};
-          const [dated] = (main.reader(scope).review({all: true}) as {items: Array<{record_id: string; kind?: string; date: string}>}).items
-            .filter(item => item.record_id === String(id) && item.kind !== undefined);
+          const [dated] = (main.reader(scope).review({all: true}) as {items: Array<{record_id: string; date: string}>}).items
+            .filter(item => item.record_id === String(id));
           return {...record, ...aside, ...(dated && {date: dated.date}), ...(byLedger.has(String(id)) ? {version: 1} : {}), dependents: main.dependents(scope.namespace, String(id)),
             replaced: main.isReplaced(scope.namespace, String(id)), textHere: main.isHistory(scope.namespace, String(id)), keepsText: main.keepsText(scope.namespace, String(id)),
             earlier: main.earlierVersions(scope.namespace, String(id)), union: joined(String(id))};

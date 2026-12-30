@@ -311,7 +311,7 @@ test('S3: the third-party client reads the versioned envelope and the published 
   assert.deepEqual(status.structuredContent, {schema_version: '3', status: 'ok', warnings: [], data: {status: 'ready', mode: 'reference-read-only',
     can_propose: false, records: 1, pending: null, version: '0.1.0-preview'}});
   const search = json(await client(scopePath, database, ...call('cortex_search', {query: PHRASE, limit: 5}))) as {structuredContent: Json};
-  assert.equal(search.structuredContent.schema_version, '3');
+  assert.equal(search.structuredContent.schema_version, '4');
   assert.deepEqual((search.structuredContent.data as {hits: Array<{record_id: string}>}).hits.map(hit => hit.record_id), [own]);
 });
 

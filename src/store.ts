@@ -533,6 +533,11 @@ export class Store {
     });
   }
 
+  // SC-034: the notes whose date a person has said, a day or none.
+  saidOfDates(namespace: string): Set<string> {
+    return review.settled(this.db, namespace);
+  }
+
   // SC-034: the yes to what a person answered about the date of a note that is still in force, at the version they saw.
   // Setting it aside is that of SC-017.
   private answerReview(namespace: string, payload: Record<string, unknown>, door: Door): Receipt {

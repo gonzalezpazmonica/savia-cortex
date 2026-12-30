@@ -270,7 +270,8 @@ test('the sentence of every code is the one chosen by it', t => {
     observe: f.shown(f.propose('observe', observeInput('k1', NEW)).proposal_id),
     revoke: f.shown(f.propose('revoke', revokeInput(id)).proposal_id),
     correct: f.shown(f.propose('correct', correction(id)).proposal_id),
-    review: f.shown(f.propose('review', {record_id: id, expected_version: 1, valid_until: '2041-06-30', idempotency_key: 'k-review'}).proposal_id),
+    review: f.shown(f.propose('review', {record_id: id, expected_version: 1, valid_until: '2041-06-30',
+      provenance: {source_ref: 'fixture:review', observed_at: '2026-01-01T00:00:00Z'}, idempotency_key: 'k-review'}).proposal_id),
   };
   const at = (version: number, text = OLD) => () => ({version, text, source_ref: 'fixture:old', dependents: 0});
   const none = {identical: [], similar: []};

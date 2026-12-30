@@ -190,7 +190,7 @@ const FIELDS: Record<keyof typeof TOOL_VERSIONS, string[]> = {
   cortex_context: ['intent', 'project', 'kinds', 'layer', 'max_bytes', 'record_id', 'version'], cortex_explain: ['claim_id'],
   cortex_propose_observe: ['text', 'kind', 'project', 'provenance', 'idempotency_key', 'expected_version', 'valid_until', 'review_on'],
   cortex_propose_review: ['record_id', 'expected_version', 'valid_until', 'review_on', 'still_valid', 'set_aside', 'no_date',
-    'idempotency_key'],
+    'provenance', 'idempotency_key'],
   cortex_propose_correct: ['record_id', 'expected_version', 'text', 'kind', 'project', 'reason', 'provenance', 'idempotency_key',
     'valid_until', 'review_on'],
   cortex_propose_revoke: ['record_id', 'expected_version', 'reason', 'provenance', 'idempotency_key'],
