@@ -295,3 +295,23 @@ test('the daily copy brings the questions back and says how they answer', t => {
   assert.equal(back.status, 0, back.stdout + back.stderr);
   assert.deepEqual([reportIn(back.stderr)?.compared, reportIn(back.stderr)?.changed], [true, 0]);
 });
+
+// SC-014 rule 5: the tools that propose answer for a withdrawn text as for any other.
+test('B1: by MCP a proposal answers the same for a withdrawn text as for one never saved', async t => {
+  const {w, note, keep} = world(t);
+  const secret = note('la zarzaparrilla cobalto');
+  const cellar = note('El sótano inventado guarda la zarzaparrilla cobalto, junto a la puerta.');
+  const {id} = keep(['--buscar', 'la zarzaparrilla cobalto']);
+  ok(w, 'revoke', revocation('gone', secret));
+  const s = await conversation(t, {scopePath: w.scope, database: w.db, proposals: w.proposals}, {flags: ['--controls']});
+  const said = async (question: string) => {
+    const draft = await s.call('cortex_control_propose', {question, read: 'search', expect: [], absent: [cellar]});
+    return [draft.state, draft.question === question, Object.keys(draft).sort()];
+  };
+  assert.deepEqual(await said('la zarzaparrilla cobalto'), await said('la zarzaparrilla verde'));
+  // The text of a stored question is another matter: whoever asks did not give it.
+  const remove = await s.call('cortex_control_propose', {replaces: id, remove: true});
+  assert.deepEqual([remove.state, remove.question], ['PENDING', null]);
+  const change = await s.call('cortex_control_propose', {replaces: id});
+  assert.deepEqual([change.state, change.question], ['PENDING', null]);
+});
