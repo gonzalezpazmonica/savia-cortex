@@ -12,7 +12,7 @@ Notes call one person or place by several names, and Cortex did not know that th
 - **«What do I know of X»** gives the notes in use that hold one of its names as whole words, without capitals or accents. Where two things have the name asked, both are shown and no note is. A note that names one only by a name that another also has is given apart. A longer registered name takes the words of a shorter one inside it.
 - **Candidates**, only when asked: names in capitals in two or more notes in use. A waiting one is dropped, with its name and count, once fewer notes hold it. To know it was proposed already, the tray keeps a mark of the name made with `suggestions.key` in the state directory, never the name; without that file a refused name may be proposed again.
 - `search`, `find` and their order do not change.
-- **The database gets number 10** (an earlier Cortex does not open it: it would copy it without the things), and the proposal store number 3. A copy in parts has three more sections, only when there is something in them; an earlier Cortex refuses such a copy whole. A join stops if the source has things. MCP tools only with `--names`.
+- **The database gets number 11** (an earlier Cortex does not open it: it would copy it without the things), and the proposal store number 4; both numbers are shared with SC-034 and SC-035. A copy in parts has three more sections, only when there is something in them; an earlier Cortex refuses such a copy whole. A join stops if the source has things. MCP tools only with `--names`.
 
 ## What is lost, and limits
 

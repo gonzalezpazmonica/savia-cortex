@@ -23,6 +23,8 @@ TypeScript on Node.js with its own SQLite store ([ADR-003](docs/adr/ADR-003-sqli
 | Correct a note, keeping the old text as history | `batch` (`replaces`) | `cortex_propose_correct` |
 | Withdraw a note, erasing its text and its history | `revoke`, or `batch` | `cortex_propose_revoke` |
 | Say until when a note holds, or when to check it again, and answer when the day comes ([guide](docs/guides/review-dates.md)) | `review` (`list`, `propose`, `suggest`) | `cortex_propose_review`, and the optional dates of `cortex_propose_observe` and `cortex_propose_correct` |
+| Ask what you know of a person, place or thing by any of its names ([guide](docs/guides/named-things.md)) | `nombres` | With `--names`, `cortex_about` and `cortex_propose_name` |
+| Keep a few questions of your own to see that nothing was lost ([guide](docs/guides/control-questions.md)) | `controles` | With `--controls`, `cortex_control_check` and `cortex_control_propose` |
 | Say yes or no to a proposal | `proposals` (`list`, `show`, `accept`, `reject`) | No tool: with `--form` Cortex asks you in the conversation ([guide](docs/guides/form-approval.md)). `cortex_proposal_status` only reports the outcome |
 | Tidy: notes that repeat, contradict each other, can be joined or are out of date | `ordenar`, and `criterio` for a rule that you approve once | With `--tidy`, `cortex_tidy_search`, `cortex_tidy_batch`, `cortex_tidy_ask` and `cortex_tidy_undo` ([guide](docs/guides/tidy-in-conversation.md)); with `--criteria`, `cortex_criteria` and two more ([guide](docs/guides/criteria.md)) |
 | Learn from what happened | `episodes`, `lessons` | With `--tidy`, the lessons that wait for your yes |

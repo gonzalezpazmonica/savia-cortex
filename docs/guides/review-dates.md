@@ -28,3 +28,7 @@ Over MCP, `cortex_propose_observe` and `cortex_propose_correct` take `valid_unti
 - stop using it: `{"set_aside": true}`. It can be recovered.
 
 The form in the conversation does not decide these answers: say yes in the terminal.
+
+## Copies and joins
+
+`export-set` and `restore-set` carry the dates. The single file of `export` does not. Joining two databases stops if the one that comes in has dates.

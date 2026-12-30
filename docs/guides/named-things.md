@@ -52,4 +52,4 @@ Add `--names` at the very end of the arguments of the server, after `--proposals
 
 ## Copies
 
-`export-set` and `restore-set` carry the things. `export` does not. Joining two databases stops if the one that comes in has things.
+`export-set` and `restore-set` carry the things. `export` does not. A proposal whose name or class says something withdrawn is shown in `proposals` without it: refuse it. Joining two databases stops if the one that comes in has things.
