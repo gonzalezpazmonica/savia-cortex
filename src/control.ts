@@ -185,8 +185,9 @@ export function aroundMigration(db: DatabaseSync, needed: boolean, open: () => S
 // A restore is over an empty database, so what there was to compare with is the database the person names: the one they
 // put aside, or lost and found. Its questions are asked of it first and of the restored one after, with those of the
 // copy. Without it the questions of the copy are asked of what came back. `carried` says how many the copy has.
+// A comparison that was made is written here; that it could not be is given back, for whoever reports the failure.
 export function aroundRestore(operation: 'restore' | 'restore-set', scope: Scope, previous: string | undefined, restored: () => Store,
-  open: (path: string) => Store, carried = 0): (done: boolean) => void {
+  open: (path: string) => Store, carried = 0): (done: boolean) => ReturnType<typeof notCompared> | undefined {
   let before: Asked[] | undefined = [];
   if (previous !== undefined) {
     if (!existsSync(previous)) throw new CortexError('INVALID_INPUT', 'there is no database at the path to compare with. Nothing was restored');
@@ -198,7 +199,7 @@ export function aroundRestore(operation: 'restore' | 'restore-set', scope: Scope
   let said = false;
   return done => {
     // The command may still fail after the report: it is said once.
-    if (said) return;
+    if (said) return undefined;
     said = true;
     try {
       if (done && before) {
@@ -209,9 +210,9 @@ export function aroundRestore(operation: 'restore' | 'restore-set', scope: Scope
           const all = [...before.map(({question}) => question), ...own.filter(held => !asked.has(keyOf(held)))];
           if (all.length > 0) report(difference(operation, before, ask(store, scope, all)));
         } finally { store.close(); }
-        return;
+        return undefined;
       }
     } catch { /* said below */ }
-    if (previous !== undefined || carried > 0) report(notCompared(operation));
+    return previous !== undefined || carried > 0 ? notCompared(operation) : undefined;
   };
 }

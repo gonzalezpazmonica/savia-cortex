@@ -290,7 +290,9 @@ test('C1: the command asks for what restore asks, ends the pending proposals and
   const made = queue.create(scope, 'observe', proposal('p', 'una propuesta inventada'));
   queue.close();
   const done = run(set, {...env, CORTEX_PROPOSALS_DB: w.proposals});
-  assert.deepEqual([done.status, done.stderr], [0, '']);
+  // SC-035: the copy has a control question, and the restore says how it answers.
+  const {warning, compared, changed} = JSON.parse(done.stderr);
+  assert.deepEqual([done.status, warning, compared, changed], [0, 'CONTROL_QUESTIONS', true, 0], done.stderr);
   assert.deepEqual(contents(path), before);
   const after = new ProposalStore(w.proposals, {mainPath: path});
   t.after(() => after.close());

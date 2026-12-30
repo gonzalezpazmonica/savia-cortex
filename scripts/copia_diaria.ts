@@ -17,7 +17,7 @@ import { basename, dirname, join, relative, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { readBundle, validateNote } from '../src/bundle.ts';
 import { readManifest, readPart, SECTIONS } from '../src/bundle_set.ts';
-import { aroundRestore } from '../src/control.ts';
+import { aroundRestore, report } from '../src/control.ts';
 import { WithdrawnBefore } from '../src/errors.ts';
 import { isExpired, loadIdentity } from '../src/identity.ts';
 import { readKeyring, stateDir } from '../src/marks.ts';
@@ -527,7 +527,8 @@ function comeBack(scopePath: string, database: string, destination: string, keep
     count = found.restored.notes.size;
     unchecked = found.unchecked;
   } catch (error) {
-    compared(false);
+    const unsaid = compared(false);
+    if (unsaid) report(unsaid);
     if (!(error instanceof WithdrawnBefore)) throw error;
     throw new Error(`${error.recordIds.length} recuerdos tienen un texto que se retiró con otro identificador. No se ha ` +
       `recuperado nada todavía. Para conservarlos, repite la orden añadiendo ${keepFlags([...new Set([...keep, ...error.recordIds])])}`);
@@ -540,7 +541,8 @@ function comeBack(scopePath: string, database: string, destination: string, keep
     (later.tied > 0 ? `${later.tied} datos ligados a esos recuerdos (conclusiones, uniones, criterios y demás) no vuelven o vuelven sin ellos\n` : '') +
     `la copia es del ${localTime(name)} (${name}): lo guardado después de esa hora se ha perdido\n`);
   if (unchecked.length > 0) warn(notChecked(unchecked));
-  compared(true);
+  const unsaid = compared(true);
+  if (unsaid) report(unsaid);
 }
 
 function main() {

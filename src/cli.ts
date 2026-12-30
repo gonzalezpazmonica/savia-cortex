@@ -189,7 +189,8 @@ async function main() {
       store.close();
     }
     // SC-035: once the store is closed, which lets go of the lock of the restore.
-    compared?.(true);
+    const unsaid = compared?.(true);
+    if (unsaid) process.stderr.write(JSON.stringify(unsaid) + '\n');
     // Only once the restore has validated and applied: a rejected restore changes nothing, so
     // it must not end any proposal. If this step fails the restore stands, and the command
     // still exits with an error.
@@ -202,12 +203,17 @@ async function main() {
         'for good, discard the proposal store.', error);
     }
   } catch (error) {
-    compared?.(false);
+    // SC-035: said in the line of the refusal, which goes on being one.
+    const unsaid = compared?.(false);
+    if (unsaid) notComparable = {warning: unsaid.warning, operation: unsaid.operation, compared: unsaid.compared};
     throw error;
   } finally {
     proposals?.close();
   }
 }
+
+// SC-035: what the line of a refused restore also says.
+let notComparable: object = {};
 
 main().catch(error => {
   const code = error instanceof CortexError ? error.code :
@@ -218,7 +224,7 @@ main().catch(error => {
   // SC-010 annex A2: which step of a read failed, and which limit.
   const context = error instanceof BatchError || error instanceof ReadError ? error.context :
     error instanceof WithdrawnBefore ? {record_ids: error.recordIds} : {};
-  process.stderr.write(JSON.stringify({error: code, ...(detail === undefined ? {} : {detail}), ...context}) + '\n');
+  process.stderr.write(JSON.stringify({error: code, ...(detail === undefined ? {} : {detail}), ...context, ...notComparable}) + '\n');
   // Opt-in: the original cause is otherwise lost behind the generic code, which made an
   // intermittent CI failure undiagnosable. Never on by default.
   if (process.env.CORTEX_DIAGNOSE === '1' && code === 'UNAVAILABLE') {
