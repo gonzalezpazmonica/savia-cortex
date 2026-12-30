@@ -28,6 +28,7 @@ TypeScript on Node.js with its own SQLite store ([ADR-003](docs/adr/ADR-003-sqli
 | Say what a note or a claim depends on, where it comes from, or what an inquiry has found | `depends`, `sources`, `research` | — |
 | Back up and bring back | `export`, `restore`; in parts and with everything, `export-set`, `check-set`, `restore-set` ([guide](docs/guides/backup-sets.md)) | — |
 | Know whether the memory is sound | `check` | — |
+| See what was asked and it did not know ([guide](docs/guides/unanswered-questions.md)) | `preguntas` | With `--questions`, `cortex_questions` |
 
 The four proposal tools exist only when the server is started with `--proposals`. No tool saves, tidies or sends anything without your yes.
 

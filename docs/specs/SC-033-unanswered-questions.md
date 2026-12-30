@@ -12,7 +12,9 @@ relevant. `cortex preguntas` and the tool `cortex_questions` list them, most rep
   schema does not change, and no export, copy or join carries them.
 - Nothing says "answered": the list searches again each time it is read. A note that answers takes the question out;
   its withdrawal or correction brings it back. A question that holds a withdrawn text is not written; one noted before
-  the withdrawal is never listed and `cortex preguntas` deletes it.
+  the withdrawal is never listed, and `cortex preguntas` deletes it, also with the switch off; until that
+  command is run it stays in the file.
+- A damaged file is named by the error, and `borrar --todas` removes it.
 - Not noted: what looks like a password or a key, and anything while the switch is off.
 - Caps: 200 questions and 64 KiB per memory; the least asked and oldest go first, and the list says how many went.
 - A read makes at most one write more, and answers the same when that write fails.

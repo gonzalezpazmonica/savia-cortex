@@ -36,7 +36,8 @@ model of that assistant. Without it, no tool gives them.
 
 ## What stays out
 
-- What looks like a password or a key is not noted.
+- What looks like a password or a key is not noted, also when it is split over lines.
+- If `questions.sqlite` is damaged, the command says so and `borrar --todas` removes the file.
 - A question that holds the whole text of something you withdrew is not written, or not listed if it was asked before.
   Cortex does not keep what you withdraw, so it cannot tell a single word or half a sentence of it: delete that
   question yourself.

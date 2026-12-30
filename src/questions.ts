@@ -5,6 +5,7 @@
 import { closeSync, existsSync, mkdirSync, openSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { CortexError } from './errors.ts';
 import { loose, stateDir } from './marks.ts';
 import * as relevance from './relevance.ts';
 import { type Dict, type Scope, sha } from './schema.ts';
@@ -97,10 +98,13 @@ function inFile<T>(use: (db: DatabaseSync) => T): T {
   }
 }
 
+// What `secretIn` looks for may be split over lines: the whole text is asked, also as one line, and each line.
+const holdsSecret = (text: string) => [text, text.replace(/\s+/g, ' '), ...text.split('\n')].some(part => secretIn(part) !== undefined);
+
 // Notes these questions, all in one write. One that holds what looks like a password or a key is not noted.
 export function note(database: string, namespace: string, asks: Ask[], now = new Date()) {
   const memory = memoryOf(database, namespace);
-  const kept = new Map(asks.filter(ask => !ask.question.split('\n').some(line => secretIn(line)) &&
+  const kept = new Map(asks.filter(ask => ![ask.question, ask.kind, ask.project].some(text => text !== undefined && holdsSecret(text)) &&
     relevance.queryTerms(ask.question).searched.length > 0).map(ask => [sha([memory, wordsOf(ask.question)]).slice(0, 12), ask]));
   if (kept.size === 0 || !recording()) return;
   mkdirSync(stateDir(), {recursive: true, mode: 0o700});
@@ -141,31 +145,49 @@ function evict(db: DatabaseSync, memory: string, noted: Set<string>) {
   if (gone > 0) db.prepare('INSERT INTO dropped VALUES(?,?) ON CONFLICT(memory) DO UPDATE SET n=n+excluded.n').run(memory, gone);
 }
 
+const WHERE = 'questions.sqlite in the state directory (CORTEX_STATE_DIR, else ~/.local/state/savia-cortex)';
+// SQLITE_CORRUPT and SQLITE_NOTADB, in the low byte of the extended code.
+const isDamaged = (error: unknown) => [11, 26].includes(Number((error as {errcode?: unknown}).errcode) & 0xff);
+// Said with the name of the file, so that the person knows which one and what to do. Never its path or its text.
+const unusable = (error: unknown) => new CortexError('UNAVAILABLE', `the file of unanswered questions, ${WHERE}, ` +
+  (isDamaged(error) ? 'is damaged. To remove it, with all it holds: cortex preguntas <scope.json> <database> borrar --todas' :
+    'cannot be used now'), error);
+
 // Every question noted for one memory, answered or not, from the most asked, and how many the caps have taken out.
 export function stored(database: string, namespace: string): {entries: Entry[]; dropped: number} {
   if (!existsSync(log())) return {entries: [], dropped: 0};
-  const db = open();
+  let db: DatabaseSync | undefined;
   try {
+    db = open();
     if (!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='asked'").get()) return {entries: [], dropped: 0};
     const memory = memoryOf(database, namespace);
     const entries = db.prepare(`SELECT id, question, kind, project, times, first_asked, last_asked FROM asked WHERE memory=?
       ORDER BY times DESC, last_asked DESC, id`).all(memory) as Entry[];
     return {entries, dropped: Number(db.prepare('SELECT n FROM dropped WHERE memory=?').get(memory)?.n ?? 0)};
+  } catch (error) {
+    throw unusable(error);
   } finally {
-    db.close();
+    db?.close();
   }
 }
 
-// Deletes one question, or all of this memory without `id`, and answers how many went.
-export function forget(database: string, namespace: string, id?: string): number {
+// Deletes one question, or all of this memory without `id`, and answers how many went. A damaged file cannot be told
+// apart by memory: deleting all removes it, and answers null.
+export function forget(database: string, namespace: string, id?: string): number | null {
   if (!existsSync(log())) return 0;
   const memory = memoryOf(database, namespace);
-  return inFile(db => {
-    if (!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='asked'").get()) return 0;
-    if (id !== undefined) return Number(db.prepare('DELETE FROM asked WHERE memory=? AND id=?').run(memory, id).changes);
-    db.prepare('DELETE FROM dropped WHERE memory=?').run(memory);
-    return Number(db.prepare('DELETE FROM asked WHERE memory=?').run(memory).changes);
-  });
+  try {
+    return inFile(db => {
+      if (!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='asked'").get()) return 0;
+      if (id !== undefined) return Number(db.prepare('DELETE FROM asked WHERE memory=? AND id=?').run(memory, id).changes);
+      db.prepare('DELETE FROM dropped WHERE memory=?').run(memory);
+      return Number(db.prepare('DELETE FROM asked WHERE memory=?').run(memory).changes);
+    });
+  } catch (error) {
+    if (id !== undefined || !isDamaged(error)) throw unusable(error);
+    for (const file of [log(), `${log()}-journal`]) rmSync(file, {force: true});
+    return null;
+  }
 }
 
 // Whether the memory answers these words now: by relevance, or with the very text.
@@ -187,7 +209,7 @@ export function unanswered(store: Store, scope: Scope, database: string, {limit 
   for (const entry of entries) {
     if (questions.length >= limit) break;
     if (store.withdrawnBefore(namespace, entry.question, true).length > 0) {
-      if (erase && recording()) forget(database, namespace, entry.id);
+      if (erase) forget(database, namespace, entry.id);
       continue;
     }
     if (!answered(reader, entry)) questions.push(entry);

@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { CortexError } from './errors.ts';
 import { isExpired, loadIdentity } from './identity.ts';
+import { SKIP_ADVICE } from './ledger.ts';
 import { defaultLocation } from './location.ts';
 import { ProposalStore } from './proposal_store.ts';
 import { visible } from './proposal_view.ts';
@@ -85,7 +86,7 @@ export async function preguntasCommand(argv: string[]) {
   if (verb === 'borrar') {
     const deleted = forget(database, scope.namespace, id === '--todas' ? undefined : id);
     if (deleted === 0 && id !== '--todas') throw new CortexError('NOT_FOUND');
-    process.stdout.write(JSON.stringify({schema_version: 1, deleted}) + '\n');
+    process.stdout.write(JSON.stringify({schema_version: 1, deleted, ...(deleted === null && {damaged_file_removed: true})}) + '\n');
     return;
   }
   if (!existsSync(database)) throw new CortexError('UNAVAILABLE', 'there is no database at that path');
@@ -94,6 +95,10 @@ export async function preguntasCommand(argv: string[]) {
     if (verb === 'proponer') return await propose(scope, database, id!, store, queue);
     const listed = unanswered(store, scope, database, {erase: true});
     process.stdout.write(verb === '--json' ? JSON.stringify({schema_version: 1, recording: recording(), ...listed}) + '\n' : describe(listed));
+  } catch (error) {
+    // The advice about the withdrawal key names a flag of the commands that write, which this one does not take.
+    if (!(error instanceof CortexError) || !error.detail?.includes(SKIP_ADVICE)) throw error;
+    throw new CortexError(error.code, error.detail.replace(SKIP_ADVICE, ''), error.cause);
   } finally {
     for (const warning of store.warnings) process.stderr.write(JSON.stringify(warning) + '\n');
     store.close();
