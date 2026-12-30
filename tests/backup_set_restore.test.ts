@@ -1,3 +1,4 @@
+import { record } from '../src/review.ts';
 import { HANG_MS } from './support/hang.ts';
 // SC-013 annex A1: coming back from a copy in parts, whole or not at all. Invented data only; the format and what the
 // restore has to keep to are in docs/contracts/backup-set-v5.md.
@@ -135,6 +136,7 @@ function scene(store: Store, w: Workspace): Ids {
 function linked(database: string, ids: Ids) {
   const db = new DatabaseSync(database);
   try {
+    record(db, scope.namespace, ids.kept, {valid_until: '2041-06-30'}, 'terminal');
     recordImport(db, scope.namespace, 'import:notas', [{resource: 'a.md', hash: sha('contenido inventado'), state: 'partial', reason: 'secret',
       notes: [ids.kept], content: 'contenido inventado', told: {secrets: [{line: 1, kind: 'contraseña en una dirección'}], flags: ['secret'], recognised: []}}]);
   } finally { db.close(); }

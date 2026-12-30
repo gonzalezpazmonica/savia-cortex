@@ -97,7 +97,7 @@ export function runCommand(args: string[], input?: string, {timeout = COMMAND_TI
   });
 }
 
-type Operation = 'observe' | 'revoke' | 'correct';
+type Operation = 'observe' | 'revoke' | 'correct' | 'review';
 type Label = {shown: string} | null | undefined;
 type Labelled = {kind?: Label; project?: Label};
 // What this server reads of `cortex proposals show --json`.
@@ -105,6 +105,7 @@ type Shown = Labelled & {
   operation: Operation; state: ProposalState; payload_hash: string; effect: {code?: unknown} | null;
   text: {shown: string} | null; previous_text?: {shown: string} | null;
   previous_kind?: Label; previous_project?: Label;
+  date?: string;
   already_saved?: {identical: string[]; similar: Array<Labelled & {record_id: string; text: string}>};
   dependents: number | null; previous_versions?: number; hidden_characters: number;
 };
@@ -114,7 +115,8 @@ type Shown = Labelled & {
 // a missing form would give it away, `accept` refuses that yes, and `proposals show` tells the person why.
 // `unknown` too: it is the same check when it cannot be made, and it ends the same way.
 const NEW_TEXT = ['similar_exists', 'withdrawn_before', 'unknown'];
-const ASKED: Record<Operation, string[]> = {
+// The answer to a review (SC-034) is decided in the terminal.
+const ASKED: Record<Exclude<Operation, 'review'>, string[]> = {
   observe: ['saves', ...NEW_TEXT], correct: ['replaces', ...NEW_TEXT], revoke: ['erases'],
 };
 const NOT_ASKED: Record<string, string> = {
@@ -131,6 +133,7 @@ const NAMES = [['kind', 'tipo'], ['project', 'proyecto']] as const;
 // too, where no line of the text can pass for them; of several, before each one.
 function form(shown: Shown): Form | string {
   const code = shown.effect?.code;
+  if (shown.operation === 'review') return 'La respuesta a un repaso se decide en la terminal.';
   if (typeof code !== 'string' || !ASKED[shown.operation]?.includes(code)) {
     return typeof code === 'string' && Object.hasOwn(NOT_ASKED, code) ? NOT_ASKED[code]! : 'No se sabe qué haría un sí.';
   }
@@ -175,7 +178,9 @@ function form(shown: Shown): Form | string {
       ['Se borra su texto. No se puede deshacer.', ...derived]],
   }[shown.operation] as [string, string, string, string[]];
   const own = texts.length > 1 ? [] : used.map(([key, name]) => `${name[0]!.toUpperCase()}${name.slice(1)}: «${shown[key]!.shown}».`);
-  const said = [...(shown.hidden_characters > 0 ? ['Ojo: signos ocultos \\u{…}.'] : []), ...own, ...effect].join(' ');
+  // SC-034: the date that a yes would give the note is part of what is said yes to.
+  const dated = shown.date === undefined ? [] : [`Fecha: ${shown.date}.`];
+  const said = [...(shown.hidden_characters > 0 ? ['Ojo: signos ocultos \\u{…}.'] : []), ...own, ...dated, ...effect].join(' ');
   if (title.length > FIELD_ROW || width(said) > FIELD_ROW) {
     return own.length > 0 ? 'El tipo y el proyecto no caben enteros en el formulario.' : 'Lo que haría un sí no cabe entero en el formulario.';
   }

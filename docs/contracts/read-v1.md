@@ -156,3 +156,7 @@ There is no limit on the number of records of a namespace: pages of `list` read 
 ## Errors
 
 Other errors are those of the single commands, with `step` when one step caused them. None repeats a query or a text. `read` changes nothing, so a `find` step answers `UNAVAILABLE` if the relevance index is missing or out of step; running `cortex find` once builds it.
+
+## Dates to check a note again
+
+[SC-034](../specs/SC-034-review-dates.md), proposed: a note whose day came carries `date_warning`, `{code, date, notice}`, with the fixed code `VALID_UNTIL_PASSED` or `REVIEW_DATE_REACHED`; no other field changes, nor the order. `start` and `due` add `review`, `{total, items, omitted}`, only when some note waits.

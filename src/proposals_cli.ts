@@ -111,7 +111,9 @@ function run(args: Args): number {
           // Hidden by the ledger alone (SC-014 rule 8): still live here, so accepting would erase it.
           // SC-017: the person decides seeing the text, also of a note set aside.
           const aside = record.status === 'set_aside' ? {aside: true, text: main.asideText(scope.namespace, String(id)) ?? null} : {};
-          return {...record, ...aside, ...(byLedger.has(String(id)) ? {version: 1} : {}), dependents: main.dependents(scope.namespace, String(id)),
+          const [dated] = (main.reader(scope).review({all: true}) as {items: Array<{record_id: string; date: string}>}).items
+            .filter(item => item.record_id === String(id));
+          return {...record, ...aside, ...(dated && {date: dated.date}), ...(byLedger.has(String(id)) ? {version: 1} : {}), dependents: main.dependents(scope.namespace, String(id)),
             replaced: main.isReplaced(scope.namespace, String(id)), textHere: main.isHistory(scope.namespace, String(id)), keepsText: main.keepsText(scope.namespace, String(id)),
             earlier: main.earlierVersions(scope.namespace, String(id)), union: joined(String(id))};
         } catch (error) {
@@ -125,7 +127,7 @@ function run(args: Args): number {
         // SC-014 rule 5: the person is told before deciding. A key problem does not hide the proposal.
         let withdrawn: ReturnType<Store['withdrawnBefore']> = [];
         let problem: string | undefined;
-        const text = view.state !== 'PENDING' || view.operation === 'revoke' ? undefined : view.payload?.text;
+        const text = view.state !== 'PENDING' || view.operation === 'revoke' || view.operation === 'review' ? undefined : view.payload?.text;
         // The note being corrected is not a duplicate of its own replacement.
         const same: Same = {identical: [], similar: []};
         if (typeof text === 'string') {
@@ -222,7 +224,7 @@ function run(args: Args): number {
       let watermark: string | undefined;
       let watermarkProblem: string | undefined;
       // A correction names the replaced note in the ledger too, so the code changes with it.
-      if (outcome.applied && !['observe', 'entity'].includes(outcome.proposal.operation)) {
+      if (outcome.applied && (outcome.proposal.operation === 'revoke' || outcome.proposal.operation === 'correct')) {
         // The change stands either way; what may fail is only the code the operator has to keep.
         try { watermark = main.watermark(scope.namespace); } catch (error) {
           watermarkProblem = error instanceof CortexError ? error.detail ?? error.code : 'UNAVAILABLE';
@@ -230,7 +232,7 @@ function run(args: Args): number {
       }
       const accepted = outcome.state === 'ACCEPTED';
       // SC-007 annex A7: kept with the receipt, so that a repeated yes says the same.
-      const rested = !accepted || ['observe', 'entity'].includes(outcome.proposal.operation) ? undefined :
+      const rested = !accepted || !['revoke', 'correct'].includes(outcome.proposal.operation) ? undefined :
         main.acceptances([{...scope, id: args.id}])[0]?.[1].rested_on_it;
       const corrected = outcome.proposal.operation !== 'correct' ? [] :
         several(outcome.proposal) ?? [outcome.proposal.payload?.record_id].filter(id => typeof id === 'string');
@@ -249,7 +251,7 @@ function run(args: Args): number {
           returned && main.setAsideAmong(scope.namespace, returned).length) + describeRested(rested, outcome.proposal.operation);
       });
       // Only an accepted note takes room in a backup, as with observe; a withdrawal saves no record.
-      if (accepted && !['revoke', 'entity'].includes(outcome.proposal.operation) && !outcome.alreadySaved) warnBackup(main, scope);
+      if (accepted && (outcome.proposal.operation === 'observe' || outcome.proposal.operation === 'correct') && !outcome.alreadySaved) warnBackup(main, scope);
       return accepted ? 0 : 1;
     } finally {
       for (const warning of main.warnings) process.stderr.write(JSON.stringify(warning) + '\n');

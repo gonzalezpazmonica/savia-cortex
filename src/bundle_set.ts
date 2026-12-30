@@ -8,6 +8,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { type Answers, completeLedger, criteriaIn, type Hidden, leaving, MAX_BUNDLE_BYTES, MAX_BUNDLE_RECORDS, readAside, readLeft, readText, readUnion, restoredCheck, sayUnchecked, unionsOwed, unionsRight, validateNote } from './bundle.ts';
 import { condition, MATCHES, MAX_CONDITIONS } from './agenda.ts';
+import { ANSWERS, FIELDS, isDay } from './review.ts';
 import { SEEN } from './attention.ts';
 import * as claims from './claims.ts';
 import * as criteria from './criteria.ts';
@@ -21,7 +22,7 @@ import { redact } from './reads.ts';
 import * as relevance from './relevance.ts';
 import { folded, MAX_CLASS_BYTES, nameFrom } from './names.ts';
 import { ROLES, SAYS } from './research.ts';
-import { ABANDON_CODES, AGENDA_TYPES, bounded, type Dict, integer, object, type RecordRow, type Scope, markUnchecked, sha, SOURCE_STATES, timestamp } from './schema.ts';
+import { DOORS, ABANDON_CODES, AGENDA_TYPES, bounded, type Dict, integer, object, type RecordRow, type Scope, markUnchecked, sha, SOURCE_STATES, timestamp } from './schema.ts';
 import { IMPORT_REASONS, withdrawnForm } from './sources.ts';
 
 const FORMAT = 5;
@@ -277,6 +278,18 @@ export const SECTIONS: Section[] = [
       return {of: oneOf(data.of, ['intention', 'claim']), id: id(data.id), position: count(data.position, 1), until: timestamp(data.until),
         seen: JSON.stringify(listOf(JSON.parse(String(data.seen)), mark => matches(mark, SEEN))), recorded_at: timestamp(data.recorded_at)};
     }},
+  // SC-034: what was answered about the date of each note.
+  // Optional: a copy made before SC-034 has no section of dates, and one without dates is the very one it was.
+  {name: 'reviews', optional: true, table: 'note_reviews', columns: ['record_id', 'position', 'answer', 'kind', 'date', 'via', 'recorded_at'],
+    items: source => rows(source, 'record_id, position, answer, kind, date, via, recorded_at', 'note_reviews', 'rowid'),
+    read(value) {
+      const data = object(value);
+      const answer = oneOf(data.answer, ANSWERS);
+      const dated = answer === 'dated' || answer === 'still_valid';
+      if (dated && !isDay(data.date)) throw new CortexError('INVALID_BUNDLE');
+      return {record_id: id(data.record_id), position: count(data.position, 1), answer, kind: dated ? oneOf(data.kind, FIELDS) : null,
+        date: dated ? String(data.date) : null, via: oneOf(data.via, DOORS), recorded_at: timestamp(data.recorded_at)};
+    }},
   {name: 'research', table: 'research', columns: ['id', 'question_id', 'version', 'recorded_at'],
     items: source => rows(source, 'id AS research_id, question_id, version, recorded_at', 'research', 'rowid'),
     read(value) {
@@ -360,6 +373,7 @@ const LINKS: Link[] = [
   {table: 'agenda_outcomes', column: 'proof_id', to: ['note']},
   {table: 'agenda_deferrals', column: 'id', to: ['intention'], where: "of='intention'"},
   {table: 'agenda_deferrals', column: 'id', to: ['claim'], where: "of='claim'"},
+  {table: 'note_reviews', column: 'record_id', to: ['note']},
   {table: 'research', column: 'question_id', to: ['note']},
   ...['research_links', 'research_reopenings'].map((table): Link => ({table, column: 'research_id', to: ['inquiry']})),
   {table: 'research_links', column: 'ref_id', to: ['claim'], where: "role IN ('hypothesis','conclusion')"},
@@ -1118,6 +1132,7 @@ export function restoreSet({db, ledger, namespace, named, insert, answers, onSte
   });
   write('agenda_outcomes', 'agenda_outcomes', row => [namespace, row.agenda_id, row.position, row.how, row.proof_id, row.reason_code, row.recorded_at]);
   write('agenda_deferrals', 'agenda_deferrals', row => [namespace, row.of, row.id, row.position, row.until, row.seen, row.recorded_at]);
+  write('reviews', 'note_reviews', row => [namespace, row.record_id, row.position, row.answer, row.kind, row.date, row.via, row.recorded_at]);
   write('research', 'research', row => [namespace, row.research_id, row.question_id, row.version, row.recorded_at]);
   write('research_links', 'research_links', row => [namespace, row.research_id, row.position, row.role, row.ref_id, row.version, row.about, row.says,
     row.test_id, row.after_id, row.recorded_at]);

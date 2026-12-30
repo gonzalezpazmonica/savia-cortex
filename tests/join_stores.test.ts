@@ -1,5 +1,6 @@
 // SC-006 annex A6: joining databases that already exist into one. Invented data only; every base has its own state
 // directory, and the one of the environment must stay empty.
+import { record } from '../src/review.ts';
 import { HANG_MS } from './support/hang.ts';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
@@ -1087,6 +1088,9 @@ const NOT_YET: Array<[string, (b: Base) => void]> = [
     b.use(store => runResearch(store, b.scope, 'open', {question_record_id: question, idempotency_key: 'o'})); }],
   ['names', b => void b.use(store => store.acceptProposal(b.scope, 'thing-1', {operation: 'entity', action: 'create', name: 'el molino inventado', class: 'sitio'},
     () => {}))],
+  ['reviews', b => { const id = b.save('un precio inventado con fecha');
+    const db = new DatabaseSync(b.database);
+    try { record(db, b.scope.namespace, id, {valid_until: '2041-06-30'}, 'terminal'); } finally { db.close(); } }],
 ];
 const inDays = (days: number) => new Date(Date.now() + days * 86_400_000).toISOString();
 const intend = (b: Base, store: Store, text: string) => (runAgenda(store, b.scope, 'add', {source_ref: 'invented:agenda', observed_at: '2026-12-20T09:00:00Z', text,

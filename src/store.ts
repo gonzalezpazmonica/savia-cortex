@@ -20,6 +20,7 @@ import { waitingContradictions } from './pending.ts';
 import { type Compared, currentNotes, keptNotes, reader, type Reader, shown, type ShownVersion } from './reads.ts';
 import * as relevance from './relevance.ts';
 import * as research from './research.ts';
+import * as review from './review.ts';
 import { acquireRestoreLock, READ_RESTORE_WAIT_MS, RESTORE_WAIT_MS, type RestoreLock, waitForRestore } from './restore_lock.ts';
 import { fts5Problem } from './runtime.ts';
 import { forgetProposed } from './perceived.ts';
@@ -301,6 +302,9 @@ export class Store {
     }
   }
 
+  // The database this store was opened on.
+  get file(): string { return this.path; }
+
   // Set when a write to the mirror was refused because the mirror is a link.
   get mirrorLinked(): boolean { return this.ledger.mirrorLinked; }
 
@@ -578,13 +582,48 @@ export class Store {
     };
     const change = payload.operation === 'entity' ? () => ({record_id: names.apply(this.db, scope.namespace, payload), version: 1, receipt: randomUUID()}) :
       payload.operation === 'observe' ? () => save(bothLabels(labelsFrom(payload))) :
+      payload.operation === 'review' ? () => this.answerReview(scope.namespace, payload, door) :
       payload.operation === 'correct' ? () => this.telling(scope.namespace,
         targetsFrom(payload.replaces ?? [{record_id: payload.record_id, expected_version: payload.expected_version}]).map(old => old.record_id),
         () => this.correct(scope, proposalId, payload, door, save)) :
       () => this.telling(scope.namespace, [String(payload.record_id)],
         this.revokeItem(scope, revokeFields({...payload, idempotency_key: proposalId}),
           why => this.settleDerived(scope.namespace, why), door)[4]);
-    return this.write(scope, 'accept', proposalId, payload, () => { check(this.restoreMark()); return change(); });
+    return this.write(scope, 'accept', proposalId, payload, () => {
+      check(this.restoreMark());
+      const receipt = change();
+      // SC-034: the date of a new or corrected note is written with it. Without the field nothing is, so it never passes on by itself.
+      if (payload.operation === 'observe' || payload.operation === 'correct') {
+        review.record(this.db, scope.namespace, receipt.record_id, review.datesFrom(payload), door);
+      }
+      return receipt;
+    });
+  }
+
+  // SC-034: the notes whose date a person has said, a day or none.
+  saidOfDates(namespace: string): Set<string> {
+    return review.settled(this.db, namespace);
+  }
+
+  // SC-034: the yes to what a person answered about the date of a note that is still in force, at the version they saw.
+  // Setting it aside is that of SC-017.
+  private answerReview(namespace: string, payload: Record<string, unknown>, door: Door): Receipt {
+    const id = bounded(payload.record_id, 128);
+    const version = integer(payload.expected_version, 1, Number.MAX_SAFE_INTEGER);
+    const answer = review.ANSWERS.find(name => name === payload.answer);
+    if (answer === undefined) throw new CortexError('INVALID_INPUT');
+    const current = currentNotes(this.db, namespace, this.hiddenByLedger(namespace));
+    const held = this.db.prepare('SELECT version FROM records WHERE namespace=? AND id=?').get(namespace, id);
+    if (held && held.version !== version) throw new CortexError('STALE_VERSION');
+    if (!this.db.prepare(`SELECT 1 FROM records WHERE namespace=? AND id=? AND ${current.sql}`).get(namespace, id, ...current.bind)) {
+      throw new CortexError('NOT_FOUND');
+    }
+    if (answer === 'set_aside') {
+      this.aside(namespace, 'set_aside', id, version);
+      this.db.prepare('INSERT INTO set_aside VALUES(?,?,?,?,?)').run(namespace, id, id, door, new Date().toISOString());
+    }
+    review.record(this.db, namespace, id, {answer, ...review.datesFrom(payload)}, door);
+    return {record_id: id, version, receipt: randomUUID()};
   }
 
   // SC-008 annex A3: replaces notes by a new one, inside the caller's transaction, so that all of it happens or nothing.

@@ -614,6 +614,9 @@ export function openTidy({identity: {scope}, client, ...options}: TidyDependenci
       const waiting = tray.summary(main, scope);
       return {state, added, waiting: waiting.waiting, kinds: Object.fromEntries(KIND_NAMES.map(kind => [kind, waiting.kinds[kind] ?? 0])) as Record<Kind, number>, message: [
         `He mirado ${count(done.notes, ['nota vigente', 'notas vigentes'])}. Propuestas nuevas: ${added}. Esperan respuesta: ${waiting.waiting}.`,
+        // SC-034: they are not cards of the tray.
+        ...(done.dates_proposed > 0 ? [`Además he propuesto como «vale hasta» ${count(done.dates_proposed, ['fecha', 'fechas'])} escritas en notas: `
+          + 'se deciden en la terminal, con «cortex proposals list».'] : []),
         ...(done.left_out > 0 ? [`${done.left_out} no caben en la bandeja: vuelve a buscar cuando respondas a las que esperan.`] : []), ...lines].join('\n')};
     };
     const first = await run();

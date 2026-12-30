@@ -8,6 +8,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { record } from '../src/review.ts';
 import { runAgenda } from '../src/agenda.ts';
 import { depends } from '../src/dependencies_cli.ts';
 import { READS } from '../src/reads.ts';
@@ -428,6 +429,7 @@ test('C3: no published read that looks for notes gives, names or counts one whos
     history: () => [], depends: () => [], agenda: () => [], retired: () => [],
     set_aside: () => reader.set_aside({}),
     about: () => reader.about({name: 'zumaque'}), name_candidates: () => reader.name_candidates({}), name_count: () => reader.name_count({name: 'zumaque'}),
+    review: () => reader.review({all: true}),
   };
   assert.deepEqual(Object.keys(reads).sort(), Object.keys(READS).sort(), 'a read that nobody said here how it treats them');
   for (const [name, answer] of Object.entries(reads)) {
@@ -724,6 +726,7 @@ test('C6: a phrase withdrawn after the copy comes out of nothing, nor is in the 
     retired: () => reader.retired({source_prefix: 'fixture:', key_prefix: 'import'}),
     set_aside: () => reader.set_aside({}),
     about: () => reader.about({name: PHRASE}), name_candidates: () => reader.name_candidates({}), name_count: () => reader.name_count({name: PHRASE}),
+    review: () => reader.review({all: true}),
   };
   assert.deepEqual(Object.keys(reads).sort(), Object.keys(READS).sort());
   // Only the history of a withdrawn note may be refused: any other read has to answer, and to answer without it.
@@ -792,7 +795,8 @@ const LINKED = ['dependencies'], REGISTRY = ['sources', 'source_revisions', 'sou
 const AGENDA = ['agenda', 'agenda_outcomes'], DEFERRED = ['agenda_deferrals'];
 const TIDY = ['set_aside', 'union_sentences', 'criteria'];
 const NAMED = ['entities', 'entity_names', 'entity_exclusions'];
-const NEW_TABLES = [...TIDY, ...LINKED, ...REGISTRY, ...IMPORTED, ...AGENDA, ...DEFERRED, ...RESEARCH, ...NAMED];
+const REVIEWS = ['note_reviews'];
+const NEW_TABLES = [...TIDY, ...LINKED, ...REGISTRY, ...IMPORTED, ...AGENDA, ...DEFERRED, ...RESEARCH, ...NAMED, ...REVIEWS];
 
 test('C7: a database of main, and one of each line of work with its own number and tables, comes up to date and loses nothing', async t => {
   const {SCHEMA_VERSION, TABLES} = await import('../src/schema.ts');
@@ -812,6 +816,7 @@ test('C7: a database of main, and one of each line of work with its own number a
   named(store, support);
   store.close();
   const db = new DatabaseSync(w.db);
+  record(db, scope.namespace, support, {review_on: '2041-06-30'}, 'terminal');
   recordImport(db, scope.namespace, 'import:notas', [{resource: 'a.md', hash: sha('y'), state: 'partial', reason: 'secret', notes: [support],
     content: 'y', told: {secrets: [{line: 3, kind: 'contraseña en una dirección'}], flags: ['secret'], recognised: []}}]);
   db.close();

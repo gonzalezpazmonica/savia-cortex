@@ -9,6 +9,7 @@ import { readBundle, wrongUnions } from './bundle.ts';
 import { lostLinks } from './bundle_set.ts';
 import * as claims from './claims.ts';
 import { criterionFrom } from './criteria.ts';
+import { isDay } from './review.ts';
 import { CortexError, databaseError, RECOVER } from './errors.ts';
 import * as fts from './fts.ts';
 import { isExpired, loadIdentity } from './identity.ts';
@@ -227,6 +228,11 @@ function receiptProblems(db: DatabaseSync, namespace: string): Problem[] {
 function tableProblems(db: DatabaseSync, namespace: string): Problem[] {
   const problems = [...new Set(lostLinks(db, namespace).map(({id}) => id))].map(id => problem('LINK_MISSING', identifier(id)));
   if (fts.tableExists(db, 'union_sentences')) problems.push(...wrongUnions(db, namespace).map(id => problem('UNION_SENTENCES_WRONG', identifier(id))));
+  if (fts.tableExists(db, 'note_reviews')) {
+    const wrong = db.prepare('SELECT record_id, date FROM note_reviews WHERE namespace=? AND date IS NOT NULL ORDER BY rowid').all(namespace)
+      .filter(row => !isDay(row.date));
+    problems.push(...new Set(wrong.map(row => String(row.record_id))).values().map(id => problem('REVIEW_DATE_INVALID', identifier(id))));
+  }
   if (!fts.tableExists(db, 'criteria')) return problems;
   const rows = db.prepare(`SELECT id AS criterion_id, principal, text, rule, hash, state, via, approved_at, changed_at FROM criteria WHERE namespace=? ORDER BY rowid`);
   for (const row of rows.all(namespace)) {

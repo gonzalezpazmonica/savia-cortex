@@ -8,6 +8,7 @@ import { CortexError } from './errors.ts';
 import { atStep, type Attention, meter, parseReadWithStart, ReadError, readCursor, type StartStep,
   writeCursor } from './read_batch.ts';
 import { type Conflict, conflictsOf, currentNotes, keptNotes, READS, type ReadContext } from './reads.ts';
+import * as review from './review.ts';
 import { type Dict, fieldColumns, restoreMark, type Scope } from './schema.ts';
 import type { Store } from './store.ts';
 
@@ -105,10 +106,11 @@ function startStep(context: ReadContext, asked: Extract<StartStep, {op: 'start'}
   const current = currentNotes(db, namespace, named);
   const columns = `rowid AS number, id AS record_id, recorded_at, observed_at, ${fieldColumns(db).labels}, text`;
   const one = db.prepare(`SELECT ${columns} FROM records WHERE rowid=?`);
-  // SC-019 annex A1: part of the note, so that it counts in `max_bytes` as all of it does.
+  // SC-019 annex A1: part of the note, so that it counts in `max_bytes` as all of it does. So does the mark of its date (SC-034).
   const conflicts = conflictsOf(context);
+  const mark = review.marker(context);
   const marked = (row: object): Note => {
-    const note = {...row} as Note;
+    const note = {...row, ...mark((row as Note).record_id)} as Note;
     const conflict = conflicts.get(note.record_id);
     return conflict ? {...note, conflict} : note;
   };
@@ -172,7 +174,8 @@ function startStep(context: ReadContext, asked: Extract<StartStep, {op: 'start'}
   return {op: 'start', project, total: entries.length, omitted: entries.length - chosen.length,
     cut: chosen.filter(held => held.note.cut).length, totals, other_projects,
     with_earlier_versions: withEarlier(context, given.map(entry => entry.id), withheld()),
-    bytes: chosen.reduce((sum, held) => sum + held.size, 0), max_bytes, rest, notes: chosen.map(held => held.note)};
+    bytes: chosen.reduce((sum, held) => sum + held.size, 0), max_bytes, rest, notes: chosen.map(held => held.note),
+    ...review.report(context, current, project)};
 }
 
 // How much of a text and how many changes the section of `start` shows of one petition.
@@ -266,7 +269,8 @@ function withStart(context: ReadContext, data: Dict) {
       }
       if (step.op === 'due') {
         return take(index, {op: step.op, project: step.project, authorizes_action: false, notice: attention.NOTICE,
-          ...due(inside, named, step.project)});
+          ...due(inside, named, step.project),
+          ...review.report(inside, currentNotes(db, context.namespace, named), step.project)});
       }
       if (step.op === 'history') return take(index, historyStep(step.record_id, allVersions(inside, step.record_id)));
       try {

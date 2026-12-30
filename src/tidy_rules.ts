@@ -104,29 +104,41 @@ const FULL_DATE = new RegExp(BEFORE_DATE + String.raw`(?:(\d{1,2})${ORDINAL}\s+d
 const SOME_DATE = new RegExp(BEFORE_DATE + String.raw`(?:\d{1,2}${ORDINAL}(?:\s+de\s+(?:${MONTH})|[/.-]\d)|\d{4}[/.-]\d|(?:${MONTH})(?!\p{L}))`, 'u');
 const NEGATED = /(?<!\p{L})(?:no|nunca|ni|tampoco|jam[aá]s)(?!\p{L})/u;
 
-// Whether the text gives limits with a full date and all of them are before today. Doubt is a no: a limit without a year,
-// or one that a negation turns around («no abre hasta el…»).
-export function limitPassed(text: string, now: Date): boolean {
+// The full dates of the limits that the text gives. Doubt is a no: a limit without a year, a day that does not exist or one
+// that a negation turns around («no abre hasta el…») leaves the whole text without any.
+function limits(text: string): Date[] {
   const lower = text.normalize('NFC').toLowerCase();
-  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-  let passed = false;
-  for (const found of lower.matchAll(LIMIT)) {
-    const rest = lower.slice(found.index + found[0].length);
+  const found: Date[] = [];
+  for (const limit of lower.matchAll(LIMIT)) {
+    const rest = lower.slice(limit.index + limit[0].length);
     const date = FULL_DATE.exec(rest);
     if (!date) {
-      if (SOME_DATE.test(rest)) return false;
+      if (SOME_DATE.test(rest)) return [];
       continue;
     }
-    if (NEGATED.test(lower.slice(0, found.index).split(/[.!?;…](?=\s)|\n/u).at(-1)!)) return false;
+    if (NEGATED.test(lower.slice(0, limit.index).split(/[.!?;…](?=\s)|\n/u).at(-1)!)) return [];
     const [, d1, name, y1, d2, , m2, y2, y3, m3, d3] = date;
     const [year, month, day] = [Number(y1 ?? y2 ?? y3), name ? MONTHS[name] : Number(m2 ?? m3), Number(d1 ?? d2 ?? d3)];
-    const limit = new Date(year, month - 1, day);
+    const read = new Date(year, month - 1, day);
     // A day that does not exist is not a date.
-    if (limit.getMonth() !== month - 1 || limit.getDate() !== day) return false;
-    if (limit.getTime() >= today) return false;
-    passed = true;
+    if (read.getMonth() !== month - 1 || read.getDate() !== day) return [];
+    found.push(read);
   }
-  return passed;
+  return found;
+}
+
+// Whether the text gives limits with a full date and all of them are before today.
+export function limitPassed(text: string, now: Date): boolean {
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const found = limits(text);
+  return found.length > 0 && found.every(date => date.getTime() < today);
+}
+
+// SC-034: the day that the text writes as its limit, when it writes one and only one.
+export function writtenLimit(text: string): string | undefined {
+  const two = (value: number) => String(value).padStart(2, '0');
+  const days = [...new Set(limits(text).map(date => `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())}`))];
+  return days.length === 1 ? days[0] : undefined;
 }
 
 // ── What a card says besides its notes ─────────────────────────────────────
