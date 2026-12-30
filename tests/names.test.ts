@@ -331,3 +331,69 @@ test('the tray reads the notes once for all the suggestions that wait', t => {
   assert.equal(proposals.list({state: 'PENDING'}).length, 3);
   assert.equal(reads, 1);
 });
+
+test('what was said of a note holds for the one that corrected it', t => {
+  const s = scene(t);
+  const first = saved(s.store, 'a', 'Ruiz abre los lunes.');
+  const id = s.thing('Ruiz');
+  s.names('no-es', id, first);
+  s.store.acceptProposal(scope, 'correction', {operation: 'correct', record_id: first, expected_version: 1, text: 'Ruiz abre los martes.',
+    change_reason: 'synthetic', provenance: {source_ref: 'fixture:b', observed_at: '2026-01-02T00:00:00Z'}}, () => {});
+  assert.deepEqual(s.about(id).notes, []);
+});
+
+test('after a join the preferred name is that of the thing that stays, although the other one is older', t => {
+  const s = scene(t);
+  const older = s.thing('Talleres Ruiz'), stays = s.thing('el taller');
+  s.yes(s.names('unir', stays, older));
+  assert.equal(s.about(stays).thing.name, 'el taller');
+  assert.deepEqual(s.about(stays).thing.names, ['el taller', 'Talleres Ruiz']);
+});
+
+test('the database refuses to delete a thing, to give its row another identifier and to change a joined one', t => {
+  const s = scene(t);
+  const id = s.thing('el taller'), other = s.thing('Talleres Ruiz');
+  s.yes(s.names('unir', id, other));
+  const db = new DatabaseSync(s.w.db);
+  t.after(() => db.close());
+  for (const [sql, value] of [['DELETE FROM entities WHERE id=?', id], ["UPDATE entities SET id='e-again' WHERE id=?", id],
+    ["UPDATE entities SET namespace='elsewhere' WHERE id=?", id], ['UPDATE entities SET merged_into=NULL WHERE id=?', other]]) {
+    assert.throws(() => db.prepare(sql).run(value), /impossible change of a thing/, sql);
+  }
+});
+
+test('a name that holds a text withdrawn after the notes were written is not suggested', t => {
+  const s = scene(t);
+  for (const key of ['a', 'b']) saved(s.store, key, 'Pedir a Nicolás Zarzamora las llaves.');
+  withdrawn(s.store, 'w', saved(s.store, 'x', 'Zarzamora'));
+  assert.deepEqual(s.names('sugerir').candidates, []);
+});
+
+test('a copy made before a withdrawal does not bring back a name that holds the withdrawn text', t => {
+  const s = scene(t);
+  const word = saved(s.store, 'x', 'Zarzamora');
+  s.alias(s.thing('la huerta'), 'huerta Zarzamora');
+  const directory = join(s.w.dir, 'copy');
+  s.ok(['export-set', s.w.scope, s.w.db], JSON.stringify({directory}));
+  s.env.CORTEX_WITHDRAWAL_WATERMARK = withdrawn(s.store, 'w', word).watermark;
+  const target = join(s.w.dir, 'restored.sqlite');
+  copyFileSync(`${s.w.db}.withdrawn`, `${target}.withdrawn`);
+  s.ok(['restore-set', s.w.scope, target], JSON.stringify({directory}));
+  const db = new DatabaseSync(target);
+  t.after(() => db.close());
+  assert.deepEqual(db.prepare('SELECT name FROM entity_names').all().map(row => row.name), ['la huerta']);
+});
+
+test('a copy is not restored over a database that already has things', t => {
+  const s = scene(t);
+  workshop(s);
+  const directory = join(s.w.dir, 'copy');
+  s.env.CORTEX_WITHDRAWAL_WATERMARK = s.ok(['export-set', s.w.scope, s.w.db], JSON.stringify({directory})).watermark;
+  const target = join(s.w.dir, 'target.sqlite');
+  const store = s.w.open(target);
+  store.acceptProposal(scope, 'one', {operation: 'entity', action: 'create', name: 'el molino', class: 'sitio'}, () => {});
+  store.close();
+  const done = s.run(['restore-set', s.w.scope, target], JSON.stringify({directory}));
+  assert.equal(done.status, 1);
+  assert.match(done.stderr, /TARGET_NOT_EMPTY/);
+});
