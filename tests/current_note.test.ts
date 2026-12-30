@@ -7,6 +7,8 @@ import { depends } from '../src/dependencies_cli.ts';
 import { ProposalStore } from '../src/proposal_store.ts';
 import { readRequest } from '../src/start.ts';
 import { CortexError, observeFields, type Store } from '../src/store.ts';
+import { ruleFrom } from '../src/criteria.ts';
+import { resolution } from '../src/criteria_tray.ts';
 import { applyBatch, batchHash, showBatch } from '../src/tidy_apply.ts';
 import { searchNotes } from '../src/tidy_rules.ts';
 import { type Candidate, TidyStore } from '../src/tidy_store.ts';
@@ -120,4 +122,35 @@ test('an answer to a card with a note whose condition fell meanwhile changes not
   const {cards} = applyBatch(s.tray, s.store, scope, {schema_version: 1, kind: 'same_idea', batch_hash: batchHash('same_idea', [card.card_hash]),
     cards: [{proposal_id: card.proposal_id, card_hash: card.card_hash, answer: 'keep', record_id: s.note}]});
   assert.deepEqual([cards[0].outcome, step(s).status, s.store.note(scope, s.twin).version], ['not_applied', 'condition_not_met', 1]);
+});
+
+test('a card about a note that is no longer in force is counted out when it is proposed, whatever took it out', t => {
+  for (const way of OUT) {
+    const s = scene(t, way === 'agenda');
+    if (way !== 'agenda') LEAVE[way](s);
+    const said = s.tray.propose(s.store, scope, {model: 'invented:1'}, [pair(s)]);
+    assert.deepEqual([way, said.added, said.not_in_force], [way, [], 1]);
+  }
+});
+
+test('a criterion answers nothing about a note that is no longer in force, whatever took it out', t => {
+  const answers = ({store, note, twin}: Scene, action = 'keep_oldest') => resolution(store, scope,
+    [{criterion_id: 'criterion-1', rule: ruleFrom({kind: 'similar', action}), via: 'terminal'}] as unknown as Parameters<typeof resolution>[2],
+    {kind: 'similar', reason: 'spacing_or_accents', notes: [note, twin].map(record_id => ({record_id, version: 1})),
+      said_by: {source: 'rule', model: null}} as unknown as Parameters<typeof resolution>[3]);
+  // The clock may give both the same time, and then none is the oldest.
+  const apart = (s: Scene) => {
+    const at = (id: string) => String((s.store.note(scope, id) as Json).recorded_at);
+    return at(s.note) !== at(s.twin);
+  };
+  let s = scene(t, false);
+  while (!apart(s)) s = scene(t, false);
+  assert.deepEqual([answers(s).criteria, answers(s).change?.left], [['criterion-1'], [s.twin]]);
+  for (const way of OUT) {
+    let out = scene(t, way === 'agenda');
+    while (!apart(out)) out = scene(t, way === 'agenda');
+    if (way !== 'agenda') LEAVE[way](out);
+    // The one that would leave is never the one that a conclusion rests on, which is another reason to answer nothing.
+    assert.deepEqual([way, answers(out, way === 'agenda' ? 'keep_newest' : 'keep_oldest')], [way, {criteria: []}]);
+  }
 });

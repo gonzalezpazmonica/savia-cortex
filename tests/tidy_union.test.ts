@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { after, before, test, type TestContext } from 'node:test';
 import { parseBatch, runBatch } from '../src/batch.ts';
+import { depends } from '../src/dependencies_cli.ts';
 import { examNotice, takeExam } from '../src/model_exam.ts';
 import { sha } from '../src/schema.ts';
 import { Store } from '../src/store.ts';
@@ -684,6 +685,19 @@ test('C7: a note withdrawn, or found to hold a withdrawn text, while the model a
     const done = await f.search();
     assert.deepEqual([done.added, done.changed, server.seen.length, f.cards()], [[], 1, 1, []]);
   }
+});
+
+test('C7: when the condition of a note falls while the model answers, the answer is not held against the pair', async t => {
+  const f = fixture(t);
+  const ids = [f.add(A), f.add(B)];
+  const needed = f.add('El taller sigue alquilado.', {source: 'x'});
+  depends(f.database, scope, 'add', {dependent_id: ids[0], condition_id: needed});
+  f.same(ids);
+  // One sentence of one note alone makes no union.
+  server.become('join:{"sentences":[3]}');
+  server.server.prependOnceListener('request', () => { f.revoke(needed); });
+  const done = await f.search();
+  assert.deepEqual([done.added, done.changed, done.unusable, server.seen.length], [[], 1, 0, 1]);
 });
 
 test('C7: undoing gives back the exact originals, and the union is not proposed again; a refused one neither', async t => {

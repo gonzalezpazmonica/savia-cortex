@@ -11,6 +11,9 @@ import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test, type TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { ruleFrom } from '../src/criteria.ts';
+import { withStateDir } from '../src/marks.ts';
+import { Store } from '../src/store.ts';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const NODE = ['--disable-warning=ExperimentalWarning', '--experimental-strip-types'];
@@ -372,6 +375,30 @@ test('C1: a restored copy with the same count but another content is not kept', 
   assert.notEqual(out.status, 0);
   assert.match(out.stderr, /AVISO.*no cuadra.*recuento 2 de 2, 1 huellas/);
   assert.deepEqual(w.copies(), [first]);
+});
+
+test('C1: a restored copy with the same notes that loses, or gains, something else of the memory is not kept', t => {
+  const w = world(t);
+  w.note('El invernadero se riega los martes.');
+  const criterion = (path: string, id: string, kind: 'repeated' | 'similar') => withStateDir(join(w.dir, 'state'), () => {
+    const store = new Store(path);
+    try { store.addCriterion({principal: 'fixture', namespace: 'synthetic'}, id, ruleFrom({kind, action: 'keep_newest'}), 'terminal', null); } finally { store.close(); }
+  });
+  // The same database, before it had a criterion and with one more.
+  const [less, more] = ['menos', 'mas'].map(name => join(w.dir, `${name}.sqlite`));
+  copyFileSync(w.db, less);
+  criterion(w.db, 'criterion-1', 'repeated');
+  copyFileSync(w.db, more);
+  criterion(more, 'criterion-2', 'similar');
+  const first = w.good();
+  for (const [path, said] of [[less, /AVISO.*no cuadra.*1 de 1 entradas de «criteria»/], [more, /AVISO.*no cuadra.*0 de 1 entradas de «criteria»/]] as const) {
+    const set = path + '.partes';
+    w.cli('export-set', {directory: set, history: true}, path);
+    const out = w.copy(swapped(set, 'cortex-prueba-'));
+    assert.notEqual(out.status, 0, path);
+    assert.match(out.stderr, said);
+    assert.deepEqual(w.copies(), [first]);
+  }
 });
 
 // The block of the guide that removes earlier copies, run as written with HOME as the person's folder.
