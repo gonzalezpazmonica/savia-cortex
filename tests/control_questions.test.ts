@@ -1,7 +1,7 @@
 // SC-035: the control questions of a person. Invented data only; every step is a public command or a tool of the conversation.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test, type TestContext } from 'node:test';
@@ -31,7 +31,16 @@ function world(t: TestContext, w: Workspace = workspace(t)) {
     const json = controls('pasar', ['--json'], db);
     return {status: json.status, report: JSON.parse(json.stdout || 'null'), text: controls('pasar', [], db).stdout};
   };
-  return {w, note, controls, done, keep, run};
+  // A restore into a new path needs the withdrawal ledger of the source beside it.
+  const beside = (name: string) => {
+    const path = join(w.dir, name);
+    copyFileSync(`${w.db}.withdrawn`, `${path}.withdrawn`);
+    return path;
+  };
+  // And the watermark of the copy, as for any restore.
+  const restore = (set: string, path: string, args: string[] = []) => cli(w, ['restore-set', w.scope, path, ...args], {directory: set},
+    {CORTEX_WITHDRAWAL_WATERMARK: JSON.parse(readFileSync(join(set, 'manifest.json'), 'utf8')).watermark});
+  return {w, note, controls, done, keep, run, beside, restore};
 }
 
 // The line that restore and join write at their end.
@@ -41,7 +50,7 @@ const reportIn = (stderr: string): Json | undefined =>
 test('C1: a question is made from a real search, waits for a yes, and is not used before it', t => {
   const {note, done, run} = world(t);
   const opens = note(OPENS);
-  note('La luz inventada la paga el taller.');
+  note('La luz inventada se paga en enero.');
   const draft = done('guardar', ['--encontrar', ASK]);
   assert.equal(draft.state, 'PENDING');
   assert.deepEqual([draft.question, draft.read, draft.expected], [ASK, 'find', [opens]]);
@@ -86,14 +95,14 @@ test('C2: a note that must not come out and does is said', t => {
 });
 
 test('C3: restoring an old copy says which question no longer answers, and what is missing', t => {
-  const {w, note, keep} = world(t);
-  note('La luz inventada la paga el taller.');
+  const {w, note, keep, beside, restore} = world(t);
+  note('La luz inventada se paga en enero.');
   const old = join(w.dir, 'copia-vieja');
   ok(w, 'export-set', {directory: old});
   const opens = note(OPENS);
   keep(['--encontrar', ASK]);
-  const back = join(w.dir, 'back.sqlite');
-  const restored = cli(w, ['restore-set', w.scope, back, '--compare-with', w.db], {directory: old});
+  const back = beside('back.sqlite');
+  const restored = restore(old, back, ['--compare-with', w.db]);
   assert.equal(restored.status, 0, restored.stderr);
   const report = reportIn(restored.stderr)!;
   assert.deepEqual([report.compared, report.changed], [true, 1]);
@@ -103,16 +112,16 @@ test('C3: restoring an old copy says which question no longer answers, and what 
 });
 
 test('C3: a restore compares the questions of the copy, and says that it could not when it fails', t => {
-  const {w, note, keep} = world(t);
+  const {w, note, keep, beside, restore} = world(t);
   note(OPENS);
   keep(['--encontrar', ASK]);
   const set = join(w.dir, 'copia');
   ok(w, 'export-set', {directory: set});
-  const good = cli(w, ['restore-set', w.scope, join(w.dir, 'good.sqlite')], {directory: set});
+  const good = restore(set, beside('good.sqlite'));
   assert.deepEqual([good.status, reportIn(good.stderr)?.compared, reportIn(good.stderr)?.changed], [0, true, 0]);
   const part = join(set, readdirSync(set).find(name => name.startsWith('part-'))!);
   writeFileSync(part, readFileSync(part, 'utf8').replace('abre', 'cierra'));
-  const bad = cli(w, ['restore-set', w.scope, join(w.dir, 'bad.sqlite')], {directory: set});
+  const bad = restore(set, beside('bad.sqlite'));
   assert.equal(bad.status, 1);
   assert.equal(reportIn(bad.stderr)?.compared, false);
 });
@@ -188,7 +197,7 @@ test('C4: a note that was withdrawn or set aside on purpose does not break the q
   const closes = note('El horario del taller inventado: cierra los lunes.');
   const kept = keep(['--encontrar', ASK]);
   ok(w, 'revoke', revocation('gone', opens));
-  assert.equal(cli(w, ['set-aside', w.scope, w.db, closes, '--version', '1'], '').status, 0);
+  assert.equal(cli(w, ['set-aside', w.scope, w.db, closes, '--version', '1', '--yes'], '').status, 0);
   const {status, report, text} = run();
   assert.equal(status, 0);
   assert.equal(report.changed, 0);
@@ -206,19 +215,22 @@ test('C4: a note that was withdrawn or set aside on purpose does not break the q
 });
 
 test('C6: the questions travel in the copy in parts, not in the one file, and not when asked to leave them out', t => {
-  const {w, note, keep, done, run} = world(t);
+  const {w, note, keep, done, run, beside, restore} = world(t);
   note(OPENS);
-  keep(['--encontrar', ASK]);
-  assert.ok(!JSON.stringify(ok(w, 'export', {history: true})).includes(ASK));
+  // A question that no note says word for word, so that finding it in a file means the question is there.
+  const asked = 'taller, horario';
+  keep(['--encontrar', asked]);
+  assert.ok(!JSON.stringify(ok(w, 'export', {history: true})).includes(asked));
   const without = join(w.dir, 'sin');
   ok(w, 'export-set', {directory: without, control_questions: false});
   const bytes = (dir: string) => readdirSync(dir).map(name => readFileSync(join(dir, name), 'utf8')).join('');
-  assert.ok(!bytes(without).includes(ASK) && !bytes(without).includes('control_questions'));
+  assert.ok(!bytes(without).includes(asked) && !bytes(without).includes('control_questions'));
   const set = join(w.dir, 'copia');
   ok(w, 'export-set', {directory: set});
   assert.equal(JSON.parse(cli(w, ['check-set', w.scope], {directory: set}).stdout).sections.control_questions, 1);
-  const back = join(w.dir, 'back.sqlite');
-  ok(w, 'restore-set', {directory: set}, back);
+  const back = beside('back.sqlite');
+  const restored = restore(set, back);
+  assert.equal(restored.status, 0, restored.stderr);
   assert.deepEqual(done('lista', [], back).questions, done('lista').questions);
   assert.equal(run(back).status, 0);
 });
