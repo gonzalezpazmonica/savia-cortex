@@ -77,25 +77,13 @@ export function forget(database: string, namespace: string, ids?: string[]): num
   });
 }
 
-// Inside the open transaction of `db`, the one that withdraws: the counts of these notes leave in the same cut. A file
-// that cannot be written does not stop a withdrawal; `forgetWithdrawn` takes them out at the next open for writing.
-// The function it returns is called once the transaction has ended.
-export function forgetWithin(db: DatabaseSync, database: string, gone: Array<{namespace: string; id: string}>): () => void {
-  const nothing = () => {};
-  try {
-    const file = usesPath(database);
-    if (gone.length === 0 || file === undefined || !existsSync(file)) return nothing;
-    db.prepare('ATTACH DATABASE ? AS uses').run(file);
-  } catch {
-    return nothing;
+// The counts of withdrawn notes. It never fails and waits only as long as a count does: what cannot be done is left for
+// `forgetWithdrawn`. The transaction that withdraws calls it just before its commit, on a connection of its own, so that
+// nothing that happens to this file (damaged, held by another process) can undo or delay the withdrawal.
+export function forgetGone(database: string, gone: Array<{namespace: string; id: string}>): void {
+  for (const [namespace, notes] of Map.groupBy(gone, note => note.namespace)) {
+    try { forget(database, namespace, notes.map(note => note.id)); } catch { /* the next open for writing tries again */ }
   }
-  try {
-    const remove = db.prepare('DELETE FROM uses.note_uses WHERE namespace=? AND record_id=?');
-    for (const {namespace, id} of gone) remove.run(namespace, id);
-  } catch { /* left for the next open for writing */ }
-  return () => {
-    try { db.exec('DETACH DATABASE uses'); } catch { /* it closes with the connection */ }
-  };
 }
 
 // The counts left of notes that the database says were withdrawn.
@@ -106,9 +94,7 @@ export function forgetWithdrawn(db: DatabaseSync, database: string): void {
     const left = open(file, true, uses => uses.prepare('SELECT namespace, record_id AS id FROM note_uses').all()) as
       Array<{namespace: string; id: string}>;
     const withdrawn = db.prepare("SELECT 1 FROM departures WHERE namespace=? AND id=? AND how='withdrawn'");
-    for (const [namespace, notes] of Map.groupBy(left.filter(note => withdrawn.get(note.namespace, note.id)), note => note.namespace)) {
-      forget(database, namespace, notes.map(note => note.id));
-    }
+    forgetGone(database, left.filter(note => withdrawn.get(note.namespace, note.id)));
   } catch { /* the next one tries again; no read names a withdrawn note meanwhile */ }
 }
 

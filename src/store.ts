@@ -244,7 +244,9 @@ export class Store {
   // SC-029: what was just given to who asked counts once per note. Called where a reply leaves Cortex, never by a read
   // that another command makes for itself. It never fails.
   delivered(scope: Scope, reply: unknown): void {
-    uses.count(this.path, scope.namespace, uses.delivered(reply), new Date(this.clock()).toISOString().slice(0, 10));
+    try {
+      uses.count(this.path, scope.namespace, uses.delivered(reply), new Date(this.clock()).toISOString().slice(0, 10));
+    } catch { /* nor is a reply or a clock that counting cannot take */ }
   }
 
   private clock = () => (this.options.clock ?? Date.now)();
@@ -625,17 +627,17 @@ export class Store {
     this.ledger.marks = undefined;
     this.erased = [];
     this.unsaid = [];
-    let detach = () => {};
     try {
       const value = apply();
       // SC-025: before `keyReceipts`, which empties the list of what was erased.
       forgetWithdrawnSources(this.db, this.erased);
-      // SC-029: as the sources, before the list is emptied.
-      detach = uses.forgetWithin(this.db, this.path, this.erased);
+      const erased = this.erased;
       this.keyReceipts();
       this.recordWithdrawn();
       this.ledger.pending = [];
       ledgers.checkSuperseded(this.ledger);
+      // SC-029: their counts leave in the same cut.
+      uses.forgetGone(this.path, erased);
       this.db.exec('COMMIT');
       ledgers.recordSuperseded(this.ledger);
       return value;
@@ -645,7 +647,6 @@ export class Store {
     } finally {
       this.ledger.pending = [];
       ledgers.settleAnnounced(this.ledger);
-      detach();
     }
   }
 

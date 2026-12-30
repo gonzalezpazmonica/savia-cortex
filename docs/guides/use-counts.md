@@ -10,7 +10,7 @@ Counts: a note given by `search`, `find`, the `search` and `find` steps of `cort
 
 Does not count: `list`, `get`, the start of a session, history, copies, restores, imports.
 
-Kept per note: its identifier and version, the number of times and the day of the last one. Not what was asked, who asked, the text or the time. The counts stay on this machine, in the state directory (`uses/`); no backup or export carries them, so a restore somewhere else starts at zero.
+Kept per note: its identifier and version, the number of times and the day of the last one, which is the day in UTC: just after midnight where you are, it may still be the day before. Not what was asked, who asked, the text or the time. The counts stay on this machine, in the state directory (`uses/`); no backup or export carries them, so a restore somewhere else starts at zero.
 
 ## See and set to zero
 
@@ -23,4 +23,4 @@ The first one shows, by source and identifier, the notes given most and those ne
 
 To get the order without counts for one command, add `--no-uses` to `search`, `find`, `read` or `context`.
 
-Withdrawing a note also deletes its count. If the counts cannot be written (a full disk, a file that is read-only), reading works the same and nothing is counted.
+Withdrawing a note also deletes its count. If the counts cannot be written (a full disk, a file that is read-only), reading works the same and nothing is counted. Nothing that happens to the counts stops a withdrawal; if their file is damaged, delete it from `uses/` and counting starts again from zero.

@@ -8,7 +8,7 @@ Cortex counts, per note (identifier and version), how many times it gave it to w
 
 The count only breaks ties: among hits ranked the same (for literal `search`, all of them) the most delivered goes first, and with the same count the order is the one of before. Which notes are given is settled first. In the work context only notes worth the same change places, and `snapshot` does not move with a count. `--no-uses` gives the order without counts.
 
-The table `note_uses` (space, identifier, version, times, last day) is a file per database in the state directory. No query, identity, text or time of day is kept. A withdrawal deletes the row in the same transaction; a file that cannot be written does not stop the withdrawal, and the next open for writing deletes it. The database number goes to 7 so that a Cortex that would leave counts behind no longer opens it.
+The table `note_uses` (space, identifier, version, times, last day) is a file per database in the state directory. No query, identity, text or time of day is kept. A withdrawal deletes the row just before it commits, on a connection of its own: nothing that happens to this file stops or delays the withdrawal, and what could not be deleted goes at the next open for writing that can write it. The day is that of UTC. The database number goes to 7 so that a Cortex that would leave counts behind no longer opens it.
 
 ## Why
 

@@ -62,7 +62,7 @@ export async function usesCommand(args: string[], io: Io = terminal()) {
       const reference = (note: typeof notes[number]) => `${shown(note.source_ref)} (${shown(note.record_id)})`;
       const used = notes.filter(note => note.times > 0).sort((a, b) => b.times - a.times);
       const never = notes.filter(note => note.times === 0);
-      io.out(`Entregas en esta máquina de las notas ${where}. Solo sirven para ordenar: no se borra ni se oculta nada.\n`);
+      io.out(`Entregas en esta máquina de las notas ${where}. Solo sirven para ordenar: no se borra ni se oculta nada. Los días son los de UTC.\n`);
       io.out(used.length === 0 ? 'Más entregadas: ninguna todavía.\n' : `Más entregadas (${Math.min(used.length, SHOWN)} de ${used.length}):\n`);
       for (const note of used.slice(0, SHOWN)) {
         io.out(`  - ${note.times} ${note.times === 1 ? 'vez' : 'veces'}, la última el ${note.last_day}: ${reference(note)}\n`);
