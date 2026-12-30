@@ -2,7 +2,7 @@
 import { HANG_MS } from './support/hang.ts';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -293,4 +293,61 @@ test('C7: a question opens a proposal with the words of the person, which waits 
   w.cli(['proposals', 'accept', w.scopePath, w.database, w.proposals, receipt.proposal_id, '--hash', receipt.payload_hash]);
   assert.deepEqual(w.asked(), []);
   assert.equal(existsSync(LOG), true);
+});
+
+test('C5: a secret split over lines is not noted, in the words or in the labels', {timeout: HANG_MS}, t => {
+  const w = world(t);
+  w.find('mi contraseña:\nGirasoles-99');
+  w.find('mi contraseña\n: Girasoles-99 del cobertizo');
+  w.find('la contraseña\ndel cobertizo es Girasoles-99');
+  w.find('clave:\nGirasoles\npara entrar al cobertizo');
+  // Only the line says it: the first «clave» of the whole text is ordinary writing.
+  w.find('idea clave: regar mucho\nclave: 4471x');
+  w.find('veleta del cobertizo', {project: 'contraseña: Girasoles-99'});
+  w.find('farol del cobertizo', {kind: 'contraseña:\nGirasoles-99'});
+  assert.deepEqual(w.asked(), []);
+  assert.doesNotMatch(bytesUnder(stateDir), /Girasoles|4471x/);
+  // A question in two lines with nothing secret is noted.
+  w.find('donde esta la llave\ndel cobertizo');
+  assert.equal(w.asked().length, 1);
+});
+
+test('C3: switched off, the list still erases a question that is a withdrawn text', {timeout: HANG_MS}, t => {
+  const w = world(t);
+  const later = 'El loro inventado del portero se llama Pimienta';
+  w.find(later);
+  w.revoke(w.note(later));
+  w.cli(['preguntas', 'apagar']);
+  t.after(() => { w.run(['preguntas', 'encender']); });
+  assert.deepEqual(w.asked(), []);
+  assert.doesNotMatch(bytesUnder(stateDir), /Pimienta/);
+});
+
+test('C4: a damaged file is named, and deleting all removes it', {timeout: HANG_MS}, t => {
+  const w = world(t);
+  w.find('portillo del palomar');
+  writeFileSync(LOG, 'portillo del palomar, not a database. '.repeat(200));
+  t.after(() => rmSync(LOG, {force: true}));
+  for (const args of [['--json'], ['borrar', 'abc']]) {
+    const failed = w.run(['preguntas', w.scopePath, w.database, ...args]);
+    assert.equal(failed.status, 1);
+    assert.match(failed.stderr, /UNAVAILABLE[\s\S]*questions\.sqlite[\s\S]*borrar --todas/);
+  }
+  assert.equal(existsSync(LOG), true);
+  assert.deepEqual(JSON.parse(w.preguntas('borrar', '--todas')), {schema_version: 1, deleted: null, damaged_file_removed: true});
+  assert.equal(existsSync(LOG), false);
+  assert.deepEqual(w.list().questions, []);
+});
+
+test('the list does not advise a flag that it does not take', {timeout: HANG_MS}, t => {
+  const w = world(t);
+  w.revoke(w.note('El gallo inventado del portero se llama Azafran'));
+  w.find('portillo del palomar');
+  const key = join(stateDir, 'withdrawal.key');
+  renameSync(key, `${key}.aside`);
+  t.after(() => renameSync(`${key}.aside`, key));
+  const failed = w.run(['preguntas', w.scopePath, w.database]);
+  assert.equal(failed.status, 1);
+  assert.match(failed.stderr, /withdrawal\.key/);
+  assert.doesNotMatch(failed.stderr, /--skip-withdrawal-check/);
 });
