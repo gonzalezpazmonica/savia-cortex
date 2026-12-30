@@ -254,7 +254,9 @@ async function main() {
           const {query, kind, project} = args;
           const found = store.execute(scope, name === 'cortex_find' ? 'find' : 'search',
             {query, limit: args.limit ?? DEFAULT_LIMIT, kind, project}, budget) as Record<string, unknown>;
-          return withNotes(found, store.reader(scope));
+          const hits = withNotes(found, store.reader(scope));
+          store.delivered(scope, hits);
+          return hits;
         }, warnings);
       case 'cortex_get':
         // Closed input: record_id alone. A namespace or principal argument is refused before any lookup.
@@ -262,7 +264,11 @@ async function main() {
       case 'cortex_history':
         return read(name, () => historyData(store.history(scope.namespace, args.record_id as string), args.record_id as string), warnings);
       case 'cortex_context':
-        return read(name, () => store.reader(scope).context(args, budget) as unknown as Record<string, unknown>, warnings);
+        return read(name, () => {
+          const reply = store.reader(scope).context(args, budget) as unknown as Record<string, unknown>;
+          store.delivered(scope, reply);
+          return reply;
+        }, warnings);
       case 'cortex_explain':
         return read(name, () => explainData(store.reader(scope), args.claim_id, budget), warnings);
     }

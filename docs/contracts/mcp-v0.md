@@ -6,6 +6,8 @@
 
 The first transport is stdio, launched explicitly by the local owner. Standard output is reserved for protocol messages. Remote HTTP, multi-user identity and public exposure are out of scope until a separate authentication, TLS, authorization and threat contract is approved. The phone page demos ([plain](../guides/phone-demo.md), [HTTPS with pairing](../guides/phone-vpn.md)) are not an MCP transport and give no access to memory.
 
+**Counts of use** ([SC-031](../specs/SC-031-use-counts.md), PROPOSED). `cortex_search`, `cortex_find` and `cortex_context` count the notes they give, and among results ranked the same the most delivered goes first. No tool, input or output field changes. The server still opens the database only to read: the counts are a file of their own in the state directory.
+
 ## Disconnect
 
 A disconnect is end of input on stdin or a failed write to stdout, for example when the client exits. The server then stops accepting requests, drops responses still in flight and the calls still queued (they are not run; a store read already running finishes first), closes the store and exits with status 0 within **2000 ms**. It records `{"event":"SHUTDOWN","store":"closed"}` on stderr. If shutdown stalls, the server forces exit with status 1 and `SHUTDOWN_DEADLINE` at 1500 ms. The read-only preview has no work to checkpoint. Future write tools must checkpoint or roll back within the same deadline.
@@ -33,7 +35,7 @@ A server launched with a proposal store also publishes `cortex_propose_observe`,
 
 ## Tidy tools
 
-A server launched with `--tidy` also publishes `cortex_tidy_search`, `cortex_tidy_batch`, `cortex_tidy_ask` and `cortex_tidy_undo` ([below](#the-tidy-tray)). One launched with `--criteria` also publishes `cortex_criteria`, `cortex_criterion_propose` and `cortex_criterion_ask` ([SC-029](../specs/SC-029-criteria.md)).
+A server launched with `--tidy` also publishes `cortex_tidy_search`, `cortex_tidy_batch`, `cortex_tidy_ask` and `cortex_tidy_undo` ([below](#the-tidy-tray)). One launched with `--criteria` also publishes `cortex_criteria`, `cortex_criterion_propose` and `cortex_criterion_ask` ([SC-031](../specs/SC-031-criteria.md)).
 
 ## Instructions
 
@@ -62,7 +64,7 @@ Promotion, policy mutation, shell, arbitrary SQL, arbitrary file access and arbi
 
 Every tool output is an envelope with four closed fields: `schema_version` (the string of that tool's version, see below), `status` (`"ok"`), `data` (the tool's own closed object) and `warnings` (see [Warnings](#warnings)). `structuredContent` is the envelope and the text content is its JSON. Each tool's `outputSchema` pins `schema_version` and `status` with `const` and sets `additionalProperties: false`; each tool declares `_meta.schema_version`. A client that sees another value must not parse `data`.
 
-Each tool has its own version ([SC-003-A2](../specs/SC-003-A2-warnings-and-errors.md), proposed). At schema_version `"4"`: `cortex_get` ([SC-003-A4](../specs/SC-003-A4-explain-and-context.md), proposed: `status`). At `"3"`: `cortex_search`, `cortex_find`, `cortex_propose_observe` and `cortex_propose_correct` ([SC-003-A3](../specs/SC-003-A3-record-fields.md), proposed: kind, project and door). At `"2"`: `cortex_status`, `cortex_history`, `cortex_context`, `cortex_explain` and `cortex_propose_revoke`. `cortex_proposal_status` stays at `"1"`, where `warnings` is always empty. The three [tidy tools](#the-tidy-tray) and the three of the [criteria](../specs/SC-029-criteria.md) are born at `"2"`; in a launch with `--tidy`, and only there, `cortex_status` is at `"3"`.
+Each tool has its own version ([SC-003-A2](../specs/SC-003-A2-warnings-and-errors.md), proposed). At schema_version `"4"`: `cortex_get` ([SC-003-A4](../specs/SC-003-A4-explain-and-context.md), proposed: `status`). At `"3"`: `cortex_search`, `cortex_find`, `cortex_propose_observe` and `cortex_propose_correct` ([SC-003-A3](../specs/SC-003-A3-record-fields.md), proposed: kind, project and door). At `"2"`: `cortex_status`, `cortex_history`, `cortex_context`, `cortex_explain` and `cortex_propose_revoke`. `cortex_proposal_status` stays at `"1"`, where `warnings` is always empty. The three [tidy tools](#the-tidy-tray) and the three of the [criteria](../specs/SC-031-criteria.md) are born at `"2"`; in a launch with `--tidy`, and only there, `cortex_status` is at `"3"`.
 
 Version `"1"` is the first version. The unversioned preview returned `data` bare (`{status, mode}` and `{hits, truncated}`); moving to the envelope is a **schema version change**, recorded here and in the CHANGELOG, not a silent edit. Adding a field, removing one or changing a bound is a new version.
 

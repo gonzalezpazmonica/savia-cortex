@@ -420,6 +420,7 @@ test('C3: no published read that looks for notes gives, names or counts one whos
     context: () => ['card', 'summary'].map(layer => ({...reader.context({intent: 'zumaque inventado', project: 'faro', layer}), pending: []})),
     claims: () => [lapsed, task].map(record_id => reader.claims({record_id})),
     explain: () => reader.explain({claim_id}),
+    usage: () => [reader.usage({}), reader.usage({project: 'faro'})],
     sources: () => [reader.sources({op: 'list'}), reader.sources({op: 'show', source_id})],
     research: () => [reader.research({op: 'list'}), reader.research({op: 'show', research_id}), reader.research({op: 'similar', research_id})],
     // Those that ask for one by its identifier, or for the agenda.
@@ -430,7 +431,7 @@ test('C3: no published read that looks for notes gives, names or counts one whos
   for (const [name, answer] of Object.entries(reads)) {
     const said = JSON.stringify(answer());
     for (const hidden of [lapsed, task, LAPSED, TASK]) assert.ok(!said.includes(hidden), `${name} gives ${hidden}: ${said}`);
-    if (['search', 'find', 'batch', 'withStart', 'context', 'explain', 'sources', 'research'].includes(name)) assert.ok(said.includes(plain), name);
+    if (['search', 'find', 'batch', 'withStart', 'context', 'explain', 'sources', 'research', 'usage'].includes(name)) assert.ok(said.includes(plain), name);
   }
   // The counts.
   const [all, mine] = step([{op: 'list', limit: 10}, {op: 'list', limit: 10, project: 'faro', kind: 'dato'}]);
@@ -712,6 +713,7 @@ test('C6: a phrase withdrawn after the copy comes out of nothing, nor is in the 
     context: () => ['card', 'summary'].flatMap(layer => ['faro', undefined].map(project => reader.context({intent: PHRASE, project, layer}))),
     claims: () => [reader.claims({}), ...all.map(record_id => reader.claims({record_id}))],
     explain: () => reader.explain({claim_id}),
+    usage: () => [reader.usage({}), reader.usage({project: 'faro'})],
     sources: () => [reader.sources({op: 'list'}), ...[source_id, second].map(id => reader.sources({op: 'show', source_id: id}))],
     research: () => [reader.research({op: 'list'}), reader.research({op: 'show', research_id: other}), reader.research({op: 'similar', research_id: other})],
     history: () => reader.history({record_id: note}),
