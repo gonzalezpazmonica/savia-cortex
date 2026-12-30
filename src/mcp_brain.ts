@@ -26,7 +26,6 @@ const nullable = (shape: {type: string}) => ({...shape, type: [shape.type, 'null
 // SC-019 annex A1: only on a note that is in a contradiction nobody has answered, here and on a hit of a search.
 export const CONFLICT = {
   type: 'object',
-  description: 'Present when another note says otherwise and the person has not answered yet. It does not say which holds.',
   properties: {
     code: {const: 'PENDING_CONTRADICTION'}, message: {type: 'string'},
     proposal_ids: {type: 'array', minItems: 1, maxItems: MAX_NAMED, items: {type: 'string'}},

@@ -66,7 +66,7 @@ const MUTATIONS: Mutation[] = [
   ['P16', 'search gives the oldest first', 'reads.ts',
     'ORDER BY recorded_at DESC, id ASC LIMIT ?', 'ORDER BY recorded_at ASC, id ASC LIMIT ?'],
   ['P17', 'search drops the brackets of the query', 'reads.ts',
-    'budget?: Budget) {\n  const query = bounded(data.query, 1024);', 'budget?: Budget) {\n  const query = bounded(data.query, 1024).replace(/[[\\]]/g, \'\');'],
+    'hiddenByLedger} = context;\n  const query = bounded(data.query, 1024);', 'hiddenByLedger} = context;\n  const query = bounded(data.query, 1024).replace(/[[\\]]/g, \'\');'],
   ['P18', 'find takes a shorter query', 'reads.ts',
     'transaction} = context;\n  const query = bounded(data.query, 1024);', 'transaction} = context;\n  const query = bounded(data.query, 64);'],
   ['P19', 'get answers a withdrawn record with an empty text, not null', 'reads.ts',
@@ -97,7 +97,7 @@ const MUTATIONS: Mutation[] = [
     'setting(env.CORTEX_MCP_WORK_CAP,', 'setting(undefined,'],
   ['P29', 'execute ignores the deadline', 'reads.ts',
     `if (budget && performance.now() - started > budget.deadlineMs) throw new CortexError('DEADLINE_EXCEEDED');
-  return {hits: rows`, 'return {hits: rows'],
+  // Literal text`, '// Literal text'],
   ['P30', 'an older database is not said', 'ledger.ts',
     'ledger.warnings.push({warning: \'WITHDRAWN_BY_LEDGER\', record_ids: [...hidden]',
     'void ({warning: \'WITHDRAWN_BY_LEDGER\', record_ids: [...hidden]'],

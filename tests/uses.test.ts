@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { Store } from '../src/store.ts';
+import { HANG_MS } from './support/hang.ts';
 
 type Json = Record<string, any>;
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -98,7 +99,7 @@ test('C1: the table holds a count and a day, and nothing of what was asked or of
   assert.doesNotMatch(JSON.stringify(rows(w)), /zarzamora|kiln|fixture|17:42|taller/i);
 });
 
-test('C2: search, find, read and context count what they give, once per reply; nothing else does', t => {
+test('C2: every read counts what it gives, once per reply; copies, status and reads for itself do not', t => {
   const w = world(t);
   // Two passages of one note that hold the words, so that the context gives it in parts.
   const id = w.note('The invented loom is threaded in march.\n\n## Loom\n\nThe loom needs blue thread.');
@@ -113,13 +114,15 @@ test('C2: search, find, read and context count what they give, once per reply; n
   assert.deepEqual(times(w), {[id]: 4});
   w.ok(['context', w.scopePath, w.database], {layer: 'source', record_id: id, version: 1});
   assert.deepEqual(times(w), {[id]: 5});
-  // None of these gives a note to who searched for it.
+  // A batch that lists a note and gets it delivers it once.
   w.json(['read', w.scopePath, w.database], {schema_version: 1, steps: [{op: 'list', limit: 5}, {op: 'get', record_ids: [id]}]});
+  assert.deepEqual(times(w), {[id]: 6});
+  // None of these gives a note to who asked.
   w.json(['export', w.scopePath, w.database], {});
   w.json(['status', w.scopePath, w.database], {});
   w.search('nothing of this');
   w.main(store => { store.execute(scope, 'find', {query: 'loom', limit: 5}); store.execute(scope, 'search', {query: 'loom', limit: 5}); });
-  assert.deepEqual(times(w), {[id]: 5});
+  assert.deepEqual(times(w), {[id]: 6});
 });
 
 test('C3: use only breaks ties, and never changes which notes are given', t => {
@@ -308,7 +311,7 @@ test('C9: the number goes up, and a database of any earlier number is brought up
   }
 });
 
-test('C10: MCP counts and orders the same way, with the same shapes, and leaves the database as it was', {timeout: 60_000}, async t => {
+test('C10: MCP counts and orders the same way, with the same shapes, and leaves the database as it was', {timeout: HANG_MS}, async t => {
   const w = world(t);
   w.note(MONDAY);
   w.note(FRIDAY);
@@ -331,8 +334,8 @@ test('C10: MCP counts and orders the same way, with the same shapes, and leaves 
   await call('cortex_context', {intent: 'workshop opens'});
   await call('cortex_get', {record_id: today[0]});
   await call('cortex_status', {});
-  // find, search and context count; get and status do not.
-  assert.deepEqual(times(w), {[today[0]]: before[today[0]] + 3, [today[1]]: before[today[1]] + 3});
+  // find, search, context and get count; status does not.
+  assert.deepEqual(times(w), {[today[0]]: before[today[0]] + 4, [today[1]]: before[today[1]] + 3});
   assert.ok(bytes.equals(readFileSync(w.database)), 'the MCP server does not write the database');
 });
 

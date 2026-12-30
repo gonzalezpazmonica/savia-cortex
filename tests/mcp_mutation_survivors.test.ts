@@ -106,7 +106,7 @@ function assertClosed(node: Schema, path: string, optional: string[] = [], anywh
     assert.equal(node.additionalProperties, false, `${path} must not admit undeclared properties`);
     // And one more: a hit has `conflict` only while a contradiction about it waits (SC-019 annex A1).
     const declared = Object.keys(node.properties ?? {}).filter(key => !optional.includes(key) && !anywhere.includes(key) &&
-      !(key === 'conflict' && path.endsWith('.data.hits[]')));
+      !(key === 'conflict' && (path.endsWith('.data.hits[]') || path.startsWith('cortex_context.output'))));
     assert.deepEqual([...node.required ?? []].filter(key => !anywhere.includes(key)).sort(), declared.sort(), `${path} must require every declared property`);
   }
   for (const [key, child] of Object.entries(node.properties ?? {})) assertClosed(child, `${path}.${key}`, [], anywhere);
