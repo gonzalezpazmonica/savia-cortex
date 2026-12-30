@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs';
 import { warnBackup } from './backup_warning.ts';
 import { BatchError, parseBatch, runBatch } from './batch.ts';
 import { checkSet, openSet, setRequest } from './bundle_set.ts';
+import { aroundRestore } from './control.ts';
 import { WithdrawnBefore } from './errors.ts';
 import { isExpired, loadIdentity } from './identity.ts';
 import { defaultLocation, requireDefault } from './location.ts';
@@ -40,24 +41,24 @@ function restoreWaitFromEnv(): number | undefined {
 // answers a `restore` that stopped. Undefined for anything else.
 function answerFlags(command: string | undefined, flags: string[]) {
   const keep: string[] = [];
-  let skip = false;
-  let noUses = false;
+  let skip = false, noUses = false, compareWith: string | undefined;
   for (let i = 0; i < flags.length; i++) {
     if (flags[i] === '--skip-withdrawal-check' && !skip && (isRestore(command) || command === 'observe' || command === 'batch')) skip = true;
     else if (flags[i] === '--keep' && isRestore(command) && flags[i + 1]) keep.push(flags[++i]);
+    else if (flags[i] === '--compare-with' && isRestore(command) && compareWith === undefined && flags[i + 1]) compareWith = flags[++i];
     else if (flags[i] === '--no-uses' && !noUses && (command === 'search' || command === 'find' || command === 'read')) noUses = true;
     else return undefined;
   }
-  return {skipWithdrawalCheck: skip, keep, noUses};
+  return {skipWithdrawalCheck: skip, keep, noUses, compareWith};
 }
 
 // SC-006 annex A7: `--default`, where the two paths go, names the default memory of the person; the commands of
-// `proposals` also take its queue. Anywhere else it is an argument like any other, and refused as such.
+// `proposals` and `controles` also take its queue. Anywhere else it is an argument like any other, and refused as such.
 function withDefault(args: string[]): string[] {
-  const at = args[0] === 'proposals' || args[0] === 'review' ? 2 : 1;
+  const at = ['proposals', 'review', 'controles'].includes(args[0]) ? 2 : 1;
   if (args[at] !== '--default') return args;
   const found = requireDefault();
-  const queued = args[0] === 'proposals' || args[0] === 'review' && args[1] !== 'list';
+  const queued = args[0] === 'proposals' || args[0] === 'controles' || args[0] === 'review' && args[1] !== 'list';
   const paths = [found.identity.path, found.database.path, ...queued ? [found.proposals.path] : []];
   return [...args.slice(0, at), ...paths, ...args.slice(at + 1)];
 }
@@ -92,6 +93,8 @@ async function main() {
   if (args[0] === 'proposals') return runProposals(args.slice(1));
   // SC-034: the notes with a date to check them again.
   if (args[0] === 'review') return (await import('./review_cli.ts')).reviewCommand(args.slice(1));
+  // SC-035: the control questions of the person, with arguments of their own.
+  if (args[0] === 'controles') return (await import('./control_cli.ts')).controlCommand(args.slice(1));
   if (args[0] === 'claims') return (await import('./claims_cli.ts')).runClaims(args.slice(1));
   if (args[0] === 'depends') return (await import('./dependencies_cli.ts')).runDepends(args.slice(1));
   if (args[0] === 'context') return (await import('./context_cli.ts')).runContext(args.slice(1));
@@ -153,10 +156,17 @@ async function main() {
       throw new CortexError('UNAVAILABLE', 'DATABASE_MISSING: there is no database at that path, so there is nothing to copy. Nothing was created');
     }
   }
+  // SC-035: whatever refuses a restore from here on, its line says that there was no comparison.
+  if (isRestore(command) && answers.compareWith !== undefined) {
+    notComparable = {warning: 'CONTROL_QUESTIONS', operation: command, compared: false};
+  }
   // Before the database is opened: a mistyped path of the copy leaves no empty database behind.
   if (command === 'restore-set') openSet(scope, input);
   // A runtime without FTS5 is left for the store to report.
   if (fts5Problem() === undefined && command !== 'read') checkInput(scope, command, input);
+  // SC-035: the control questions of the database given to compare with are asked before anything is restored.
+  const compared = isRestore(command) ? aroundRestore(command as 'restore', scope, answers.compareWith,
+    () => new Store(databasePath, true), path => new Store(path, true), command === 'restore-set' ? openSet(scope, input).manifest.sections.control_questions : 0) : undefined;
   // SC-008: a restore invalidates the pending proposals of the namespace. The proposal store is
   // only touched when the operator names it, and it is opened before the main database so that
   // a path that is the main database is refused before anything is created.
@@ -195,6 +205,11 @@ async function main() {
     } finally {
       store.close();
     }
+    // SC-035: once the store is closed, which lets go of the lock of the restore.
+    const unsaid = compared?.(true);
+    if (unsaid) process.stderr.write(JSON.stringify(unsaid) + '\n');
+    // Said already: what fails from here on does not repeat it.
+    notComparable = {};
     // Only once the restore has validated and applied: a rejected restore changes nothing, so
     // it must not end any proposal. If this step fails the restore stands, and the command
     // still exits with an error.
@@ -206,10 +221,18 @@ async function main() {
         `proposals could not be ended (${error.detail ?? error.code}). If the database of that proposal store is lost ` +
         'for good, discard the proposal store.', error);
     }
+  } catch (error) {
+    // SC-035: said in the line of the refusal, which goes on being one.
+    const unsaid = compared?.(false);
+    if (unsaid) notComparable = {warning: unsaid.warning, operation: unsaid.operation, compared: unsaid.compared};
+    throw error;
   } finally {
     proposals?.close();
   }
 }
+
+// SC-035: what the line of a refused restore also says.
+let notComparable: object = {};
 
 main().catch(error => {
   const code = error instanceof CortexError ? error.code :
@@ -220,7 +243,7 @@ main().catch(error => {
   // SC-010 annex A2: which step of a read failed, and which limit.
   const context = error instanceof BatchError || error instanceof ReadError ? error.context :
     error instanceof WithdrawnBefore ? {record_ids: error.recordIds} : {};
-  process.stderr.write(JSON.stringify({error: code, ...(detail === undefined ? {} : {detail}), ...context}) + '\n');
+  process.stderr.write(JSON.stringify({error: code, ...(detail === undefined ? {} : {detail}), ...context, ...notComparable}) + '\n');
   // Opt-in: the original cause is otherwise lost behind the generic code, which made an
   // intermittent CI failure undiagnosable. Never on by default.
   if (process.env.CORTEX_DIAGNOSE === '1' && code === 'UNAVAILABLE') {

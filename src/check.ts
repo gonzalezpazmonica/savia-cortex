@@ -8,6 +8,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { readBundle, wrongUnions } from './bundle.ts';
 import { lostLinks } from './bundle_set.ts';
 import * as claims from './claims.ts';
+import * as control from './control.ts';
 import { criterionFrom } from './criteria.ts';
 import { isDay } from './review.ts';
 import { CortexError, databaseError, RECOVER } from './errors.ts';
@@ -47,6 +48,8 @@ const ACTIONS = {
     'and a copy in parts (export-set) of it cannot be brought back. Cortex does not repair it and has deleted nothing. ' + RECOVERY,
   UNION_SENTENCES_WRONG: 'this note joined others and does not say rightly which sentence came from which one, so withdrawing one of them may ' +
     'leave its words here. Read it, and withdraw it if it holds what you withdrew. ' + RECOVERY,
+  CONTROL_QUESTION_INVALID: 'a control question is not well formed, so it is not asked and a copy in parts (export-set) stops at it. ' +
+    'Cortex does not repair it and has deleted nothing. ' + RECOVERY,
   CRITERION_INVALID: 'a criterion is not as it was approved, so it does not act. Cortex does not repair it: approve it again',
   LITERAL_INDEX_ENTRY_MISSING: `search can leave this note out: ${REPAIR}`,
   LITERAL_INDEX_ENTRY_EXTRA: `the literal index lists something that is not a note with text: ${REPAIR}`,
@@ -233,6 +236,7 @@ function tableProblems(db: DatabaseSync, namespace: string): Problem[] {
       .filter(row => !isDay(row.date));
     problems.push(...new Set(wrong.map(row => String(row.record_id))).values().map(id => problem('REVIEW_DATE_INVALID', identifier(id))));
   }
+  problems.push(...control.rows(db, namespace).filter(row => !row.question).map(({id}) => problem('CONTROL_QUESTION_INVALID', identifier(id))));
   if (!fts.tableExists(db, 'criteria')) return problems;
   const rows = db.prepare(`SELECT id AS criterion_id, principal, text, rule, hash, state, via, approved_at, changed_at FROM criteria WHERE namespace=? ORDER BY rowid`);
   for (const row of rows.all(namespace)) {

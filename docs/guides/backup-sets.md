@@ -101,6 +101,7 @@ If the computer goes off half way, run the same command again. The new database 
 ## What is not in a copy
 
 - Other namespaces: make one copy for each.
+- Your [control questions](control-questions.md), only if you ask with `"control_questions":false`: otherwise they are in it.
 - What was already withdrawn: only that it was, and why.
 - The old texts of corrected notes, unless you ask with `"history":true`, and the free reasons of old corrections.
 - Proposals that wait for your yes. A restore ends those of the store in `CORTEX_PROPOSALS_DB`.

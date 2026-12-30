@@ -118,6 +118,9 @@ async function main() {
   // --criteria, last, publishes those of the criteria (SC-029); --tidy, before it, those of the tidy tray (SC-021); --form,
   // before both, asks the person in the client (SC-008 A2). All off unless given.
   const argv = process.argv.slice(2);
+  // SC-035: --controls, anywhere after the two paths, publishes the tools of the control questions.
+  const controlling = argv.indexOf('--controls');
+  if (controlling > 0) argv.splice(controlling, 1);
   // SC-006 annex A7: --default stands for the two paths, and --proposals after it for the queue of that memory.
   if (argv[0] === '--default') {
     const found = requireDefault();
@@ -185,10 +188,13 @@ async function main() {
     identity, diagnostic, warnings, client: formClient}) : undefined;
   const named = naming && proposals ? (await import('./mcp_names.ts')).openNames({databasePath, proposalsPath: proposalsPath!, identity, diagnostic,
     warnings, clientInfo: () => server.getClientVersion()}) : undefined;
+  const controls = controlling > 0 ? (await import('./mcp_control.ts')).openControls({scopePath, databasePath,
+    proposalsPath: proposals ? proposalsPath : undefined, identity, diagnostic}) : undefined;
   const server = new CortexServer({name: 'savia-cortex', version: VERSION}, {
     capabilities: {tools: {}}, instructions: instructions(!!proposals, !!tidy),
   }, () => isExpired(identity));
-  const tools = [...readTools(!!proposals, !!tidy), ...proposals?.tools ?? [], ...tidy?.tools ?? [], ...criteria?.tools ?? [], ...named?.tools ?? []];
+  const tools = [...readTools(!!proposals, !!tidy), ...proposals?.tools ?? [], ...tidy?.tools ?? [], ...criteria?.tools ?? [], ...named?.tools ?? [],
+    ...controls?.tools ?? []];
   let storeOpen = true;
   const closeStore = () => {
     if (!storeOpen) return;
@@ -237,6 +243,7 @@ async function main() {
     if (tidy?.serves(call.name)) return tidy.handle(call.name as string, call.arguments, extra.signal);
     if (criteria?.serves(call.name)) return criteria.handle(call.name as string, call.arguments, extra.signal);
     if (named?.serves(call.name)) return named.handle(call.name as string, call.arguments);
+    if (controls?.serves(call.name)) return controls.handle(call.name as string, call.arguments);
     if (!TOOLS.some(tool => tool.name === call.name)) {
       throw new McpError(ErrorCode.InvalidParams, 'Unknown Cortex tool. Change the request.', {code: 'UNKNOWN_TOOL', action: 'change'});
     }

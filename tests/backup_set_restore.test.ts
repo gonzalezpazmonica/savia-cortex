@@ -12,6 +12,7 @@ import { test, type TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { insert, runAgenda } from '../src/agenda.ts';
 import { SECTIONS } from '../src/bundle_set.ts';
+import { save } from '../src/control.ts';
 import { depends } from '../src/dependencies_cli.ts';
 import { ProposalStore } from '../src/proposal_store.ts';
 import { runResearch } from '../src/research.ts';
@@ -127,6 +128,9 @@ function scene(store: Store, w: Workspace): Ids {
   linked(w.db, ids);
   asked(store, w.db, ids.reason);
   inquired(store, w.db, ids);
+  // SC-035.
+  store.inControls(db => save(db, scope.namespace, {id: 'control-1', question: 'una pregunta de control inventada', read: 'find',
+    expected: [ids.kept], absent: [], principal: scope.principal, recorded_at: new Date().toISOString()}));
   Object.assign(ids, tidied(store));
   named(store, ids.kept);
   return ids;
@@ -290,7 +294,9 @@ test('C1: the command asks for what restore asks, ends the pending proposals and
   const made = queue.create(scope, 'observe', proposal('p', 'una propuesta inventada'));
   queue.close();
   const done = run(set, {...env, CORTEX_PROPOSALS_DB: w.proposals});
-  assert.deepEqual([done.status, done.stderr], [0, '']);
+  // SC-035: the copy has a control question, and the restore says how it answers.
+  const {warning, compared, changed} = JSON.parse(done.stderr);
+  assert.deepEqual([done.status, warning, compared, changed], [0, 'CONTROL_QUESTIONS', true, 0], done.stderr);
   assert.deepEqual(contents(path), before);
   const after = new ProposalStore(w.proposals, {mainPath: path});
   t.after(() => after.close());

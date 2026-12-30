@@ -3,6 +3,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import * as claims from './claims.ts';
+import { SCHEMA as CONTROL_QUESTIONS } from './control.ts';
 import * as dependencies from './dependencies.ts';
 import { CortexError, databaseError } from './errors.ts';
 import * as fts from './fts.ts';
@@ -211,6 +212,7 @@ export const TABLES = [
       ) STRICT;
   `,
   review.SCHEMA,
+  CONTROL_QUESTIONS,
 ];
 
 const VALID_STATE = `((NEW.version=1 AND NEW.text IS NOT NULL AND NEW.withdrawn_at IS NULL) OR
@@ -304,7 +306,8 @@ export const GUARDS = [
 // deliveries, which is in a file of its own (src/uses.ts). No table is created only when the number is
 // lower: every open for writing runs TABLES, so a database with any of those numbers gets the tables it lacks.
 // 11 joins to it those that add tables to the database, which an older program would not copy: SC-032, the things with a name,
-// and SC-034, the dates, without which it would also serve a note past its date without saying so.
+// SC-034, the dates, without which it would also serve a note past its date without saying so; and SC-035, the control
+// questions, which it would not join either.
 export const SCHEMA_VERSION = 11;
 // Their condition changed with number 4, and that of the first one with 6: an older database has them as they were.
 const CHANGED_GUARDS = ['guard_records_update', 'guard_replacement_delete', 'guard_departure_delete'];

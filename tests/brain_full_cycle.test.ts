@@ -796,7 +796,8 @@ const AGENDA = ['agenda', 'agenda_outcomes'], DEFERRED = ['agenda_deferrals'];
 const TIDY = ['set_aside', 'union_sentences', 'criteria'];
 const NAMED = ['entities', 'entity_names', 'entity_exclusions'];
 const REVIEWS = ['note_reviews'];
-const NEW_TABLES = [...TIDY, ...LINKED, ...REGISTRY, ...IMPORTED, ...AGENDA, ...DEFERRED, ...RESEARCH, ...NAMED, ...REVIEWS];
+// SC-035: empty here; tests/control_questions.test.ts fills it.
+const NEW_TABLES = [...TIDY, ...LINKED, ...REGISTRY, ...IMPORTED, ...AGENDA, ...DEFERRED, ...RESEARCH, ...NAMED, ...REVIEWS, 'control_questions'];
 
 test('C7: a database of main, and one of each line of work with its own number and tables, comes up to date and loses nothing', async t => {
   const {SCHEMA_VERSION, TABLES} = await import('../src/schema.ts');
@@ -853,7 +854,7 @@ test('C7: a database of main, and one of each line of work with its own number a
     damage(path, `${guards.map(({name}) => `DROP TRIGGER IF EXISTS ${name};`).join('')} ${missing.map(name => `DROP TABLE ${name};`).join('')} PRAGMA user_version = ${version}`);
     const held = declared.filter(name => !missing.includes(name));
     const before = held.map(name => [name, rows(path, name)] as const);
-    for (const [name, list] of before) if (!['proposal_outcomes', 'withdrawal_overrides', 'withdrawals', 'withdrawal_sources'].includes(name)) assert.ok(list.length > 0, `${line}: ${name}`);
+    for (const [name, list] of before) if (!['control_questions', 'proposal_outcomes', 'withdrawal_overrides', 'withdrawals', 'withdrawal_sources'].includes(name)) assert.ok(list.length > 0, `${line}: ${name}`);
     const opened = w.open(path, DAY);
     assert.equal(number(path), SCHEMA_VERSION, line);
     assert.deepEqual(declared.filter(name => !tables(path).includes(name)), [], line);

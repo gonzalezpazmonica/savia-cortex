@@ -5,6 +5,7 @@ import { backupStatus, type BackupStatus, checkRestored, exportBundle, canJoin, 
 import { exportSet, openSet, restoreSet, type SetStep } from './bundle_set.ts';
 import type { BatchNote, Replacing } from './batch.ts';
 import * as claims from './claims.ts';
+import * as control from './control.ts';
 import * as criteria from './criteria.ts';
 import { rested, type Rested } from './dependencies.ts';
 import { CortexError, saying, SimilarExists, WithdrawnBefore } from './errors.ts';
@@ -25,7 +26,7 @@ import { acquireRestoreLock, READ_RESTORE_WAIT_MS, RESTORE_WAIT_MS, type Restore
 import { fts5Problem } from './runtime.ts';
 import { forgetProposed } from './perceived.ts';
 import * as uses from './uses.ts';
-import { bounded, clearUnchecked, correctedLabels, createTables, type Dict, type Door, ensureRestoreMark, fieldColumns, integer, type LabelFilter, labelFilter, type Labels, labelsFrom, markUnchecked, NO_FIELDS, type NoteFields, object, OBSERVE_KEYS, reasonCode, type RecordRow, restoreMark, type Scope, sha, sharedLabels, type Target, targetsFrom, timestamp, uncheckedUnions, updateIndexes } from './schema.ts';
+import { bounded, checkVersion, clearUnchecked, correctedLabels, createTables, type Dict, type Door, ensureRestoreMark, fieldColumns, integer, type LabelFilter, labelFilter, type Labels, labelsFrom, markUnchecked, NO_FIELDS, type NoteFields, object, OBSERVE_KEYS, reasonCode, type RecordRow, restoreMark, type Scope, sha, sharedLabels, type Target, targetsFrom, timestamp, uncheckedUnions, updateIndexes } from './schema.ts';
 import { forgetWithdrawnSources, type SourceWrite } from './sources.ts';
 
 // What the other files of the store give is imported from here.
@@ -281,7 +282,10 @@ export class Store {
     // before COMMIT, so that readers wait for the whole write: a large batch (SC-010) and any write that
     // builds the relevance index again (SC-009). The price is memory: every changed page until COMMIT.
     this.db.exec('PRAGMA cache_spill=OFF');
+    // SC-035: a database that is about to be brought up to date is asked its control questions before and after.
+    let migrated: ((done: boolean) => void) | undefined;
     try {
+      migrated = options.exclusive ? undefined : control.aroundMigration(this.db, checkVersion(this.db), () => new Store(path, true));
       createTables(this.db);
       ensureRestoreMark(this.db);
       // Every withdrawal the base, its ledger or the state-dir mirror knows is written to all of
@@ -295,7 +299,9 @@ export class Store {
         uses.forgetWithdrawn(this.db, path);
       }
       updateIndexes(this.db, apply => this.transaction(apply));
+      migrated?.(true);
     } catch (error) {
+      migrated?.(false);
       this.db.close();
       this.lock?.release();
       throw error instanceof CortexError ? error : new CortexError('UNAVAILABLE', undefined, error);
@@ -905,6 +911,7 @@ export class Store {
       for (const {id, note} of work.update) {
         update.run(note.source_ref, note.observed_at, note.recorded_at, note.kind, note.project, note.entered_via, note.principal, namespace, id);
       }
+      for (const held of work.questions) control.save(this.db, namespace, held);
       for (const {id, withdrawn} of work.kept) ledgers.recordAnswer(this.db, namespace, id, 'join', withdrawn.map(name => [name, 'kept']));
       const remember = this.db.prepare('INSERT OR REPLACE INTO cortex_meta VALUES(?,?)');
       for (const [choice, answer] of work.answered) remember.run(`join:${choice}`, answer);
@@ -919,6 +926,10 @@ export class Store {
       return summary;
     });
   }
+
+  // SC-035: the control questions (src/control.ts) and one write of them, in one transaction.
+  controlQuestions(namespace: string): control.Question[] { return control.stored(this.db, namespace); }
+  inControls(write: (db: DatabaseSync) => void): void { this.transaction(() => write(this.db)); }
 
   // SC-025: one idempotent write of the registry of sources. What it is and what it writes is in src/sources.ts.
   inSources(scope: Scope, write: SourceWrite): object {
@@ -2247,7 +2258,7 @@ export class Store {
 
   // How every restore begins: over an empty target and past the gate. Gives what the ledgers say of each note.
   private beginRestore(namespace: string, carried: string | undefined): ledgers.Named {
-    if (['records', 'receipts', 'claims', 'sources', 'criteria'].some(table => this.db.prepare(`SELECT 1 FROM ${table} LIMIT 1`).get())) {
+    if (['records', 'receipts', 'claims', 'sources', 'criteria', 'control_questions'].some(table => this.db.prepare(`SELECT 1 FROM ${table} LIMIT 1`).get())) {
       throw new CortexError('TARGET_NOT_EMPTY');
     }
     // SC-032
