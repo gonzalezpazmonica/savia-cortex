@@ -67,13 +67,19 @@ El arnés va de un mundo en uno y el producto pregunta de una llamada en una. Su
 Son 3 mundos que no cuentan en la medida (`w60` a `w62`), con este permiso:
 
 ```json
-{"provider": "<proveedor>", "model": "<id exacto del modelo>", "purpose": "ensayo de la medida de limpieza con datos inventados",
+{"provider": "anthropic", "model": "<id exacto del modelo>", "purpose": "ensayo de la medida de limpieza con datos inventados",
  "expires": "<fecha y hora ISO>", "pilot": true, "max_sessions": 40, "max_tokens": 10000000, "max_requests": 2000,
  "currency": "USD", "max_cost": 30, "max_session_cost": 2, "usd_per_million_tokens": 4,
  "worlds_sha256": "6dffeee77fc374ea5878e51adc65515bcdf935ceb5ad5f00c62a965349d021ba"}
 ```
 
 El completo lleva `"pilot": false`, `"max_sessions": 581` y topes que **se fijan con lo que dé el ensayo**. Como referencia, para el caso central: `max_tokens` 110 M, `max_requests` 30 000 y `max_cost` 300.
+
+Qué comprueba el arnés antes de llamar:
+
+- `provider` solo puede ser `anthropic` (la API propia, en su dirección). Se pregunta al programa con `claude auth status`: si no hay sesión iniciada, si iría por otro proveedor o si hay ajustes de administrador, no se llama.
+- El programa se lanza con una lista cerrada de variables. No pasan claves de API ni variables de proxy: hace falta una sesión iniciada en el propio programa y salida directa.
+- `model` es el id exacto, no un alias. `pilot` es `true` o `false`, `expires` un texto y las cifras, números y no texto.
 
 `usd_per_million_tokens` es con lo que el arnés pone precio a las llamadas del producto, que no informan de dinero. Las sesiones sí informan del suyo.
 

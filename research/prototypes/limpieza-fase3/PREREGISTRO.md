@@ -94,6 +94,11 @@ Escrito el 2026-12-29 tras una segunda revisión, sin haber llamado a ningún mo
 - **Bandeja llena.** Si la bandeja llega a su tope de tarjetas en espera, la limpieza con modelo de ese mundo acaba ahí, se contestan las que hay, el mundo cuenta y el informe lo nombra.
 - **Sin instrucciones de la máquina.** El programa del modelo se lanza sin ajustes ni instrucciones de la persona o del proyecto, en las sesiones y en las llamadas del producto. Se comprueba con lo que se le pasa al lanzarlo; que el programa real lo respete solo se sabrá en el ensayo.
 
+Escrito el 2026-12-30, sin haber llamado a ningún modelo. Ningún listón cambia.
+
+- **El permiso limita la llamada.** El proveedor era un dato de la cabecera. Ahora solo se admite `anthropic`; antes de lanzar nada se pregunta al programa por qué proveedor iría (`auth status`) y, si es otro o no se puede saber, no se llama. Las llamadas y las sesiones reciben una lista cerrada de variables y fijan dirección, proveedor y modelo por encima de la configuración del programa.
+- **Otro modelo.** Si el programa dice haber usado un modelo distinto del permiso, la medida se para y, si era una llamada del producto, esa carpeta no se reutiliza. Que el programa real nombre sus modelos como el permiso solo se sabrá en el ensayo.
+
 ## Potencia
 
 Cálculo del diseño, no medido: con 60 mundos, si limpiar arregla el 20 % y estropea el 3 %, se vería 86 veces de cada 100; si arregla el 15 % y estropea el 2 %, 74.

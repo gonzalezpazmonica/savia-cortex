@@ -3,9 +3,10 @@
 //   node --experimental-strip-types research/prototypes/limpieza-fase3/arnes.ts --out <directory> \
 //     ( --simulated [--worlds <n>]  |  --permit <permit.json> --claude <claude executable> )
 //
-// No model is called without a permit, tied to the worlds by their SHA-256. The tidying is the product's own: its
+// No model is called without a permit, tied to the worlds by their SHA-256, and only through the provider it names.
+// The tidying is the product's own: its
 // rules, its exam, its tray and its only way to a model, set up in <out>/model.json from the permit.
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -41,6 +42,7 @@ const UNDECLARED_CALL_TOKENS = 20_000;
 const ORDER: Kind[] = ['repeated', 'similar', 'contradiction', 'union', 'same_idea', 'past_date'];
 
 type Permit = Grant & {worlds_sha256: string; usd_per_million_tokens: number};
+const ALIAS = /^(default|best|opusplan|fable|opus|sonnet|haiku)(\[.*\])?$/i;
 /** `hear`: the assistant gives it every event of its session as it comes, whether or not the session ends well. */
 export type Task = {arm: Arm; phase: 'answer' | 'tidy'; world: World; message: string; notes?: string; scope: string;
   database: string; state: string; hear: (events: any[]) => void};
@@ -198,7 +200,7 @@ export const PATHS: Record<string, (event: any) => unknown> = {
 
 export const heard = (events: any[]): string[] => events.flatMap(event => Object.values(PATHS).flatMap(look => strings(look(event))));
 
-// ---- the real assistant ----
+// ---- what a session says ----
 
 export function readEvents(events: any[], allowed: string[]): Session {
   const init = events.find(event => event.type === 'system' && event.subtype === 'init');
@@ -215,6 +217,57 @@ export function readEvents(events: any[], allowed: string[]): Session {
   return {final: result.result, calls, consumption};
 }
 
+// ---- what a launch may reach ----
+
+/** The only provider whose transport can be pinned and asked for: the first-party service at its own address. */
+const PROVIDER = 'anthropic';
+const ADDRESS = 'https://api.anthropic.com';
+/** All that a launch gets of the environment of who runs the harness: what the product passes, and the temporary folder. */
+const PASSED_ENV = ['PATH', 'HOME', 'USER', 'LOGNAME', 'LANG', 'LC_ALL', 'TZ', 'TMPDIR'];
+const launchEnv = (more: Record<string, string> = {}): NodeJS.ProcessEnv => ({
+  ...Object.fromEntries(PASSED_ENV.flatMap(name => process.env[name] === undefined ? [] : [[name, process.env[name]!]])),
+  ...NO_INSTRUCTIONS, ...more});
+
+/**
+ * What the program's own configuration could say to go elsewhere, said over it: an `env` block given with `--settings`
+ * wins over the one of its global configuration, which `--setting-sources ''` does not leave out. Also the models that
+ * it picks by itself for side tasks.
+ */
+const pinned = (model?: string) => JSON.stringify({env: {ANTHROPIC_BASE_URL: ADDRESS,
+  ...Object.fromEntries(['CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX', 'CLAUDE_CODE_USE_FOUNDRY', 'HTTPS_PROXY',
+    'HTTP_PROXY', 'https_proxy', 'http_proxy', 'ANTHROPIC_UNIX_SOCKET', 'ANTHROPIC_CUSTOM_HEADERS'].map(name => [name, ''])),
+  ...Object.fromEntries(['SMALL_FAST', 'DEFAULT_HAIKU', 'DEFAULT_SONNET', 'DEFAULT_OPUS', 'DEFAULT_FABLE']
+    .map(name => [`ANTHROPIC_${name}_MODEL`, model]))}});
+
+/** Settings of an administrator win over the pinned ones, and what they say is not read here: with them, nothing is known. */
+const managedSettings = () => [...['/etc/claude-code', '/Library/Application Support/ClaudeCode']
+  .flatMap(folder => [join(folder, 'managed-settings.json'), join(folder, 'managed-settings.d')]),
+  join(process.env.HOME ?? '', '.claude', 'remote-settings.json')];
+
+/** Asks the program, as it is going to be launched, through which provider it would go. No model is called. */
+function checkTransport(binary: string, model: string, managed: string[]) {
+  const stop = (why: string) => new Error(`BLOCKED: the provider of the permit is "${PROVIDER}" and ${why}. Nothing is called`);
+  if (managed.some(path => existsSync(path))) throw stop('the effective one cannot be known: there are managed settings');
+  const folder = mkdtempSync(join(tmpdir(), 'cortex-limpieza-'));
+  let said: any;
+  try {
+    said = JSON.parse(spawnSync(binary, ['--setting-sources', '', '--settings', pinned(model), 'auth', 'status', '--json'],
+      {cwd: folder, env: launchEnv(), encoding: 'utf8', timeout: 60_000}).stdout);
+  } catch { said = undefined; } finally { rmSync(folder, {recursive: true, force: true}); }
+  if (said?.loggedIn !== true || typeof said.apiProvider !== 'string') {
+    throw stop('the effective one cannot be known: the program gives no signed-in provider');
+  }
+  if (said.apiProvider !== 'firstParty') throw stop(`the program would go through ${JSON.stringify(said.apiProvider)}`);
+}
+
+/** The models that a program says it used and that are not the permit's. */
+const otherModels = (model: string, said: unknown[]) => said.filter((name): name is string => typeof name === 'string')
+  .filter(name => name.replace(/\[1m\]$/, '') !== model);
+const wrongModel = (names: string[]) =>
+  new Error(`BLOCKED: another model than the permit's answered: ${JSON.stringify([...new Set(names)])}`);
+
+// ---- the real assistant ----
+
 const node = (script: string, ...args: string[]) => ['--disable-warning=ExperimentalWarning', '--experimental-strip-types',
   fileURLToPath(new URL(script, import.meta.url)), ...args];
 
@@ -230,9 +283,10 @@ export function realAssistant(binary: string, permit: Omit<Permit, 'worlds_sha25
     const child = spawn(binary, ['-p', '--model', permit.model, '--max-budget-usd', String(permit.max_session_cost),
       '--system-prompt', `${COMMON} ${setup.where}`, '--restricted', '--strict-mcp-config', '--mcp-config', config,
       '--tools', setup.builtin, '--allowedTools', setup.allowed.join(','), '--permission-mode', 'dontAsk',
-      '--setting-sources', '', '--disable-slash-commands', '--no-session-persistence', '--output-format', 'stream-json', '--verbose'],
+      '--setting-sources', '', '--settings', pinned(permit.model), '--disable-slash-commands', '--no-session-persistence',
+      '--output-format', 'stream-json', '--verbose'],
     {cwd: task.notes ?? mkdtempSync(join(temp, 'empty-')), stdio: ['pipe', 'pipe', 'inherit'],
-      env: {...process.env, ...NO_INSTRUCTIONS},
+      env: launchEnv({CORTEX_STATE_DIR: task.state}),
       timeout: Math.max(1, Math.min(SESSION_TIMEOUT_MS, Date.parse(permit.expires) - Date.now()))});
     const events: any[] = [];
     let pending = '', cut = false;
@@ -254,6 +308,9 @@ export function realAssistant(binary: string, permit: Omit<Permit, 'worlds_sha25
       rmSync(temp, {recursive: true, force: true});
       try {
         take(pending);
+        const others = otherModels(permit.model, events.flatMap(event =>
+          [event.type === 'system' ? event.model : undefined, ...Object.keys(event.modelUsage ?? {})]));
+        if (others.length) throw wrongModel(others);
         if (cut) throw new SessionFailed();
         done(readEvents(events, setup.allowed));
       } catch (error) { fail(error); }
@@ -263,21 +320,22 @@ export function realAssistant(binary: string, permit: Omit<Permit, 'worlds_sha25
   });
 }
 
-// In front of the program: what it is given on its standard input is added to `$0` on its way, and it is told to read no
-// instructions, which the environment that the product passes to it does not say.
+// In front of the program: what it is given on its standard input is added to `$0` on its way and what it answers to
+// `$0.replies`, and it is told to read no instructions, which the environment that the product passes to it does not say.
 const NO_INSTRUCTIONS = {CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1', CLAUDE_CODE_DISABLE_CLAUDE_MDS: '1'};
-const TAP = `tee -a "$0" | ${Object.entries(NO_INSTRUCTIONS).map(([name, value]) => `${name}=${value}`).join(' ')} "$@"`;
+const TAP = `tee -a "$0" | ${Object.entries(NO_INSTRUCTIONS).map(([name, value]) => `${name}=${value}`).join(' ')} "$@" > reply; ` +
+  'status=$?; { cat reply; echo; } >> "$0.replies"; cat reply; exit $status';
 
 /** What the product runs to reach the model: no tools, no memory, no settings and no instructions of the machine. */
-export const productArgs = (permit: {max_session_cost: number}) => ['-p', '--model', '{model}', '--output-format', 'json',
+export const productArgs = (permit: {max_session_cost: number; model?: string}) => ['-p', '--model', '{model}', '--output-format', 'json',
   '--system-prompt', 'Contestas solo con el objeto JSON que se pide.', '--restricted', '--tools', '', '--strict-mcp-config',
-  '--safe-mode', '--setting-sources', '', '--disable-slash-commands', '--no-session-persistence', '--max-budget-usd',
+  '--safe-mode', '--setting-sources', '', '--settings', pinned(permit.model), '--disable-slash-commands', '--no-session-persistence', '--max-budget-usd',
   String(permit.max_session_cost)];
 
 // ---- the run ----
 
 export async function run(args: string[],
-    substitutes: {assistant?: Assistant; worlds?: World[]; model?: (prompt: string) => string} = {}) {
+    substitutes: {assistant?: Assistant; worlds?: World[]; model?: (prompt: string) => string; managed?: string[]} = {}) {
   const value = (name: string) => args.includes(name) ? args[args.indexOf(name) + 1] : undefined;
   const need = (name: string) => {
     const found = value(name);
@@ -295,9 +353,18 @@ export async function run(args: string[],
   const sha = worldsSha(all);
   const permit = permitPath ? readGrant<Permit>(permitPath, {full: SAMPLE.maxSessions, pilot: SAMPLE.pilotSessions}, found => {
     if (found.worlds_sha256 !== sha) throw new Error('BLOCKED: the permit is for other worlds');
-    if (!(found.usd_per_million_tokens > 0)) throw new Error('BLOCKED: permit needs usd_per_million_tokens');
-    if (!(found.max_cost > 0)) throw new Error('BLOCKED: permit needs max_cost');
+    if (found.provider !== PROVIDER) {
+      throw new Error(`BLOCKED: the provider of the permit cannot be checked: only "${PROVIDER}" can. Nothing is called`);
+    }
+    if (ALIAS.test(found.model)) throw new Error('BLOCKED: permit needs model as its exact id, not a name that may change');
+    if (typeof found.pilot !== 'boolean') throw new Error('BLOCKED: permit needs pilot, true or false');
+    if (typeof found.expires !== 'string') throw new Error('BLOCKED: permit needs expires, a date as text');
+    // As text they would be joined and not added, and a cap would no longer be one.
+    for (const name of ['max_cost', 'max_session_cost', 'usd_per_million_tokens'] as const) {
+      if (!(Number.isFinite(found[name]) && found[name] > 0)) throw new Error(`BLOCKED: permit needs ${name}, a number above 0`);
+    }
   }) : undefined;
+  if (permit) checkTransport(binary!, permit.model, substitutes.managed ?? managedSettings());
   const pilot = permit?.pilot === true;
   // Fewer worlds only without a model, for the tests of the harness.
   const plan = pilot ? all.slice(WORLDS) : all.slice(0, simulated ? Number(value('--worlds') ?? WORLDS) : WORLDS);
@@ -310,6 +377,9 @@ export async function run(args: string[],
   const rowsPath = join(out, 'runs.jsonl');
   const rows: any[] = existsSync(rowsPath) ? readFileSync(rowsPath, 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line)) : [];
   const write = (row: object) => { rows.push(row); appendFileSync(rowsPath, JSON.stringify(row) + '\n'); };
+  // What another model proposed stays in the folder: nothing is measured on it.
+  const spoiled = rows.find(row => row.wrong_model);
+  if (spoiled) throw new Error(`${wrongModel(spoiled.wrong_model).message}. Use another --out`);
   const count = ledger(permitPath, out, permit);
   const work = mkdtempSync(join(tmpdir(), 'cortex-limpieza-'));
   const previous = process.env.CORTEX_STATE_DIR;
@@ -359,6 +429,20 @@ export async function run(args: string[],
       looked = all_sent.length;
       for (const world of all) for (const arm of ['model_ok', 'model_yes'] as const) see(world, arm, sent);
     };
+    let replied = 0;
+    /** The product does not say which model answered it: that is read from what the program printed. */
+    const lookAtReplies = () => {
+      const path = `${sentPath}.replies`;
+      if (!permit || !existsSync(path)) return;
+      const lines = readFileSync(path, 'utf8').split('\n');
+      const others = otherModels(permit.model, lines.slice(replied).flatMap(line => {
+        try { return Object.keys(JSON.parse(line).modelUsage ?? {}); } catch { return []; }
+      }));
+      replied = lines.length - 1;
+      if (!others.length) return;
+      write({wrong_model: [...new Set(others)]});
+      throw wrongModel(others);
+    };
     /** Runs a part of the product that calls the model, and charges what its receipts say. */
     const charged = async (label: string, use: () => Promise<'done' | 'cap' | 'failed'>) => {
       if (count.exhausted()) return {result: 'cap' as const, tokens: 0};
@@ -380,6 +464,7 @@ export async function run(args: string[],
         lookAtSent();
         // Never 0: the ledger would take it as money not reported.
         count.charge({tokens, requests: calls, cost: Math.max(1e-9, tokens * (permit?.usd_per_million_tokens ?? 0) / 1_000_000)});
+        lookAtReplies();
       }
       return {result, tokens};
     };
