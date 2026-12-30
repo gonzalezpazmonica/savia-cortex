@@ -10,6 +10,7 @@ import {
   DEFAULT_TTL_MS, MAX_PENDING_PER_PRINCIPAL, MAX_STORE_BYTES, ProposalStore, proposalTtlFromEnv,
 } from '../src/proposal_store.ts';
 import { CortexError, Store } from '../src/store.ts';
+import { proposalStore } from './support/clock.ts';
 import { carryLedger } from './support/restore_gate.ts';
 
 const alice = {principal: 'alice', namespace: 'one'};
@@ -34,7 +35,7 @@ function open(box: ReturnType<typeof sandbox>, extra: Record<string, unknown> = 
   const now = clock();
   // SC-008 A1 (G6): a store is only created for a database that exists and has a restore mark.
   if (!existsSync(box.main)) new Store(box.main).close();
-  const store = new ProposalStore(box.proposals, {mainPath: box.main, now, ...extra});
+  const store = proposalStore(box.proposals, {mainPath: box.main, now, ...extra});
   return {store, now};
 }
 

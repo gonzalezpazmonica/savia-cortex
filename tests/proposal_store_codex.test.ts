@@ -7,6 +7,7 @@ import { Worker } from 'node:worker_threads';
 import { test } from 'node:test';
 import { ProposalStore } from '../src/proposal_store.ts';
 import { Store } from '../src/store.ts';
+import { proposalStore } from './support/clock.ts';
 
 const scope = { principal: 'codex-test', namespace: 'test-space' };
 const input = (key = 'key-1') => ({
@@ -30,7 +31,7 @@ function codeIs(code: string) {
 }
 
 function open(path: string, mainPath: string, options: Record<string, unknown> = {}) {
-  return new ProposalStore(path, { mainPath, ...options });
+  return proposalStore(path, { mainPath, ...options });
 }
 
 test('refuses the proposal path when it is the main database path', () => {
