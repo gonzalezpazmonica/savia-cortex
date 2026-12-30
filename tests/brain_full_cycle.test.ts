@@ -15,6 +15,7 @@ import { runResearch } from '../src/research.ts';
 import { recordImport, runSources } from '../src/sources.ts';
 import { readRequest } from '../src/start.ts';
 import { observeFields, type Store, type StoreOptions } from '../src/store.ts';
+import { named } from './support/named.ts';
 import { cli, observation, refused, revocation, saved, scope, type Workspace, workspace } from './support/sc014.ts';
 import { tidied } from './support/tidied.ts';
 
@@ -425,6 +426,7 @@ test('C3: no published read that looks for notes gives, names or counts one whos
     // Those that ask for one by its identifier, or for the agenda.
     history: () => [], depends: () => [], agenda: () => [], retired: () => [],
     set_aside: () => reader.set_aside({}),
+    about: () => reader.about({name: 'zumaque'}), name_candidates: () => reader.name_candidates({}), name_count: () => reader.name_count({name: 'zumaque'}),
   };
   assert.deepEqual(Object.keys(reads).sort(), Object.keys(READS).sort(), 'a read that nobody said here how it treats them');
   for (const [name, answer] of Object.entries(reads)) {
@@ -719,6 +721,7 @@ test('C6: a phrase withdrawn after the copy comes out of nothing, nor is in the 
     agenda: () => ['list', 'due'].map(op => runAgenda(back, scope, op as 'list', {})),
     retired: () => reader.retired({source_prefix: 'fixture:', key_prefix: 'import'}),
     set_aside: () => reader.set_aside({}),
+    about: () => reader.about({name: PHRASE}), name_candidates: () => reader.name_candidates({}), name_count: () => reader.name_count({name: PHRASE}),
   };
   assert.deepEqual(Object.keys(reads).sort(), Object.keys(READS).sort());
   // Only the history of a withdrawn note may be refused: any other read has to answer, and to answer without it.
@@ -786,7 +789,8 @@ test('C6: a phrase withdrawn after the copy comes out of nothing, nor is in the 
 const LINKED = ['dependencies'], REGISTRY = ['sources', 'source_revisions', 'source_notes'], IMPORTED = ['source_reasons', 'source_seals'];
 const AGENDA = ['agenda', 'agenda_outcomes'], DEFERRED = ['agenda_deferrals'];
 const TIDY = ['set_aside', 'union_sentences', 'criteria'];
-const NEW_TABLES = [...TIDY, ...LINKED, ...REGISTRY, ...IMPORTED, ...AGENDA, ...DEFERRED, ...RESEARCH];
+const NAMED = ['entities', 'entity_names', 'entity_exclusions'];
+const NEW_TABLES = [...TIDY, ...LINKED, ...REGISTRY, ...IMPORTED, ...AGENDA, ...DEFERRED, ...RESEARCH, ...NAMED];
 
 test('C7: a database of main, and one of each line of work with its own number and tables, comes up to date and loses nothing', async t => {
   const {SCHEMA_VERSION, TABLES} = await import('../src/schema.ts');
@@ -803,6 +807,7 @@ test('C7: a database of main, and one of each line of work with its own number a
   runAgenda(store, scope, 'defer', {agenda_id, until: day(50), idempotency_key: 'd'});
   runAgenda(store, scope, 'abandon', {agenda_id, reason_code: 'mistaken', idempotency_key: 'x'});
   tidied(store);
+  named(store, support);
   store.close();
   const db = new DatabaseSync(w.db);
   recordImport(db, scope.namespace, 'import:notas', [{resource: 'a.md', hash: sha('y'), state: 'partial', reason: 'secret', notes: [support],

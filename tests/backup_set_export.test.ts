@@ -11,6 +11,7 @@ import { test, type TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { checkSet, EXCLUDED, SECTIONS, uncovered } from '../src/bundle_set.ts';
 import { MAX_BUNDLE_BYTES, observeFields, type Store } from '../src/store.ts';
+import { named } from './support/named.ts';
 import { cli, ok, observation, refused, revocation, saved, scope, type Workspace, workspace } from './support/sc014.ts';
 
 const MAX_ITEMS = 4096;
@@ -177,6 +178,7 @@ function scene(store: Store): Ids {
     contradiction: [{record_id: ids.new}], statement_from: [ids.kept]}) as {claim_id: string}).claim_id;
   ids.withdrawal = (store.execute(scope, 'withdraw', {record_ids: [ids.gone], reason_record_id: ids.reason, reason_code: 'private',
     idempotency_key: 'withdraw'}) as {withdrawal_id: string}).withdrawal_id;
+  named(store, ids.kept);
   return ids;
 }
 

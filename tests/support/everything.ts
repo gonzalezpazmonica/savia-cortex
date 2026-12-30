@@ -6,6 +6,7 @@ import { depends } from '../../src/dependencies_cli.ts';
 import { runResearch } from '../../src/research.ts';
 import { recordImport, runSources } from '../../src/sources.ts';
 import { observeFields, type Store } from '../../src/store.ts';
+import { named } from './named.ts';
 import { observation, revocation, saved, scope } from './sc014.ts';
 import { tidied } from './tidied.ts';
 
@@ -47,6 +48,7 @@ export function everything(store: Store, path: string) {
   runSources(store, scope, 'link', {source_id, revision: 1, notes: [{record_id: support, expected_version: 1}], idempotency_key: 'l'});
   depends(path, scope, 'add', {dependent_id: question, condition_id: support});
   const joined = tidied(store);
+  named(store, question);
   const db = new DatabaseSync(path);
   try {
     recordImport(db, scope.namespace, 'import:notas', [{resource: 'a.md', hash: sha('y'), state: 'partial', reason: 'secret', notes: [support],
