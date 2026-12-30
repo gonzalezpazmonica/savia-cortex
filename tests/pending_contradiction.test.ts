@@ -446,3 +446,21 @@ test('the statements that annex A1 changes point to it', () => {
   linked('docs/specs/SC-019-tidy-tray.md', '**No expiry.**');
   linked('docs/contracts/tidy-v0.md', 'A proposal does not expire.');
 });
+
+test('a withdrawal ends the card for good; setting aside ends the card of another kind, not that of a contradiction', t => {
+  const f = workshop(t);
+  const [a, b] = [f.seed('a', AT_8), f.seed('b', AT_9)];
+  const [same] = f.detect([a, b], 'same_idea').added;
+  const [proposal] = f.detect([a, b]).added;
+  const kept = () => {
+    const db = new DatabaseSync(f.proposals, {readOnly: true});
+    try { return db.prepare('SELECT id FROM tidy_proposals ORDER BY rowid').all().map(row => String(row.id)); } finally { db.close(); }
+  };
+  assert.deepEqual(kept(), [same, proposal]);
+  aside(f, b, 'set_aside');
+  f.waiting();
+  assert.deepEqual(kept(), [proposal]);
+  leave.retired(f, a);
+  f.waiting();
+  assert.deepEqual(kept(), []);
+});
