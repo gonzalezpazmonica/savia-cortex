@@ -1,4 +1,5 @@
 import type { Tool } from '@modelcontextprotocol/sdk/types.js';
+import { MAX_NAMED } from './pending.ts';
 
 // Published schemas, envelope and error set of the MCP server (G2 slice S3,
 // docs/contracts/mcp-v0.md "Schema version" and "Error table"). One place, so the contract, the tests
@@ -63,7 +64,7 @@ const CONFLICT = {
   description: 'Present when another note says otherwise and the person has not answered yet. It does not say which holds.',
   properties: {
     code: {const: 'PENDING_CONTRADICTION'}, message: {type: 'string'},
-    proposal_ids: {type: 'array', minItems: 1, maxItems: 50, items: {type: 'string'}},
+    proposal_ids: {type: 'array', minItems: 1, maxItems: MAX_NAMED, items: {type: 'string'}},
   },
   required: ['code', 'message', 'proposal_ids'],
   additionalProperties: false,

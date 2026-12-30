@@ -187,11 +187,28 @@ export class TidyStore {
     }
   }
 
-  // A proposal goes by itself when any of its notes is no longer the one it was about.
-  private prune(main: Store, scope: Scope) {
-    const waiting = this.rows(scope, "state='waiting'");
-    const now = main.tidyStandings(scope.namespace, waiting.map(idsOf));
-    waiting.forEach((row, i) => { if (!current(row.notes, now[i])) this.drop(row.proposal_id); });
+  // A proposal goes by itself when any of its notes is no longer the one it was about. A contradiction is the exception (annex
+  // A1): a note set aside or replaced by a card may come back, and the two still disagree, so its card is kept, and it is not
+  // offered meanwhile. Only a withdrawal ends it, which nothing gives back. Returns those of `rows` that are offered.
+  private sweep(main: Store, scope: Scope, rows: TidyRow[]): TidyRow[] {
+    const now = main.tidyStandings(scope.namespace, rows.map(idsOf));
+    return rows.filter((row, i) => {
+      if (current(row.notes, now[i])) return true;
+      if (row.kind !== 'contradiction' || [...now[i].values()].some(standing => standing === 'withdrawn' || standing === 'not_found')) {
+        this.drop(row.proposal_id);
+      }
+      return false;
+    });
+  }
+
+  // The proposals that wait and can be shown.
+  private prune(main: Store, scope: Scope): TidyRow[] {
+    return this.sweep(main, scope, this.rows(scope, "state='waiting'"));
+  }
+
+  // What `sweep` does, for one card that was found to be outdated while it was being answered.
+  outdated(main: Store, owner: Scope, id: string) {
+    this.sweep(main, scopeFrom(owner), this.rows(scopeFrom(owner), "id=? AND state='waiting'", id));
   }
 
   drop(id: string) {
@@ -231,11 +248,10 @@ export class TidyStore {
     const candidates = items.map(candidateFrom);
     return this.transaction(() => {
       this.settle(main, scope);
-      this.prune(main, scope);
-      for (const row of this.rows(scope, "state='waiting'")) if (!stands(row)) this.drop(row.proposal_id);
+      let room = MAX_WAITING;
+      for (const row of this.prune(main, scope)) if (stands(row)) room--; else this.drop(row.proposal_id);
       const said: Proposed = {added: [], already_waiting: 0, answered_before: 0, not_in_force: 0, not_repeated: 0, left_out: 0};
       const now = main.tidyStandings(scope.namespace, candidates.map(idsOf));
-      let room = MAX_WAITING - this.rows(scope, "state='waiting'").length;
       const at = new Date().toISOString();
       candidates.forEach((candidate, i) => {
         const {kind, reason, notes} = candidate;
@@ -290,9 +306,8 @@ export class TidyStore {
     const scope = scopeFrom(owner);
     return this.transaction(() => {
       this.settle(main, scope);
-      this.prune(main, scope);
-      const rows = this.rows(scope, "state IN ('waiting','applied','undone')");
-      const waiting = rows.filter(row => row.state === 'waiting');
+      const waiting = this.prune(main, scope);
+      const rows = this.rows(scope, "state IN ('applied','undone')");
       const kinds = Object.fromEntries(KIND_NAMES.map((kind): [Kind, number] => [kind, waiting.filter(row => row.kind === kind).length])
         .filter(([kind, n]) => kind !== 'union' || n > 0)) as Summary['kinds'];
       const batches = new Map<string, Batch>();
@@ -314,8 +329,7 @@ export class TidyStore {
     const scope = scopeFrom(owner);
     return this.transaction(() => {
       this.settle(main, scope);
-      this.prune(main, scope);
-      return this.rows(scope, "state='waiting' AND kind=?", kind);
+      return this.prune(main, scope).filter(row => row.kind === kind);
     });
   }
 

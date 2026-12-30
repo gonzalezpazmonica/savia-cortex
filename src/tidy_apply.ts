@@ -145,7 +145,8 @@ export function applyBatch(tray: TidyStore, main: Store, owner: Scope, input: un
       // It is about the card. Anything else is about the files.
       if (error instanceof NotApplied) {
         // The notes it was about are not those any more, so neither is the proposal.
-        if (error.code === 'CHANGED' || error.code === 'NOT_JOINABLE') tray.transaction(() => tray.drop(card.proposal_id));
+        if (error.code === 'CHANGED') tray.transaction(() => tray.outdated(main, scope, card.proposal_id));
+        if (error.code === 'NOT_JOINABLE') tray.transaction(() => tray.drop(card.proposal_id));
         return {...said, outcome: 'not_applied', code: error.code as CardCode, ...(error.changed && {changed: error.changed})};
       }
       throw error;

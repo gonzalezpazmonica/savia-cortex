@@ -42,7 +42,7 @@ The reply counts what happened to each candidate:
 | `not_repeated` | It was proposed as `repeated` and it is not |
 | `left_out` | There was no room: at most 50 wait at once |
 
-A proposal does not expire. It goes by itself when any of its notes is corrected, set aside or withdrawn. `summary` gives `waiting`, `max`, `kinds` (how many of each), `left_out` (of the last call of each source) and `batches`, those applied, the last one first, with the `record_ids` of each card. It never gives a text.
+A proposal does not expire. It goes by itself when any of its notes is corrected, set aside or withdrawn; a contradiction goes only with a withdrawal, and otherwise is not offered until its notes are back ([annex A1](../specs/SC-019-A1-pending-contradiction.md)). `summary` gives `waiting`, `max`, `kinds` (how many of each), `left_out` (of the last call of each source) and `batches`, those applied, the last one first, with the `record_ids` of each card. It never gives a text.
 
 ## Showing (`src/tidy_apply.ts`)
 

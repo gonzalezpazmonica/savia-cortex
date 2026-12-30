@@ -7,7 +7,7 @@ import * as claims from './claims.ts';
 import { CortexError } from './errors.ts';
 import * as fts from './fts.ts';
 import * as history from './history.ts';
-import { NOTICE, type Waiting } from './pending.ts';
+import { MAX_NAMED, NOTICE, type Waiting } from './pending.ts';
 import type { Budget } from './mcp_budget.ts';
 import { atStep, meter, parseRead, readCursor, type ReadStep, writeCursor } from './read_batch.ts';
 import * as relevance from './relevance.ts';
@@ -74,7 +74,7 @@ function withContradictions({db, namespace, hiddenByLedger, contradictions}: Rea
     .all(namespace, JSON.stringify(touching.flatMap(card => card.record_ids)), ...current.bind).map(row => String(row.id)));
   const standing = touching.filter(card => card.record_ids.every(id => inForce.has(id)));
   return hits.map(hit => {
-    const proposal_ids = standing.filter(card => card.record_ids.includes(String(hit.record_id))).map(card => card.proposal_id);
+    const proposal_ids = standing.filter(card => card.record_ids.includes(String(hit.record_id))).slice(0, MAX_NAMED).map(card => card.proposal_id);
     return proposal_ids.length === 0 ? hit : {...hit, conflict: {...NOTICE, proposal_ids}};
   });
 }
@@ -108,9 +108,10 @@ function search(context: ReadContext, data: Dict, budget?: Budget) {
     WHERE ${candidates} ${candidates ? '+' : ''}namespace=? AND instr(lower(text),lower(?))>0${filter.sql} AND ${current.sql}
     ORDER BY recorded_at DESC, id ASC LIMIT ?
   `).all(...params, namespace, query, ...filter.bind, ...current.bind, limit + 1);
-  // A running statement cannot be interrupted, so a late answer is dropped whole, never returned.
+  const hits = withContradictions(context, rows.slice(0, limit));
+  // A running statement cannot be interrupted, nor a wait for the tray, so a late answer is dropped whole, never returned.
   if (budget && performance.now() - started > budget.deadlineMs) throw new CortexError('DEADLINE_EXCEEDED');
-  return {hits: withContradictions(context, rows.slice(0, limit)), truncated: rows.length > limit};
+  return {hits, truncated: rows.length > limit};
 }
 
 // SC-009: relevance search. It answers only from an index in step with the canonical tables,

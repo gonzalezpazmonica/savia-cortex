@@ -7,6 +7,8 @@ import type { Scope } from './schema.ts';
 // The words of the person, not of a note: they are the same whatever the notes say.
 export const NOTICE = {code: 'PENDING_CONTRADICTION', message: 'Hay otra nota que dice otra cosa; está en la bandeja.'} as const;
 const BUSY_MS = 500;
+// The most cards that one hit names, the oldest first. The published schema admits no more (src/mcp_schema.ts).
+export const MAX_NAMED = 50;
 
 export type Waiting = {proposal_id: string; record_ids: string[]};
 

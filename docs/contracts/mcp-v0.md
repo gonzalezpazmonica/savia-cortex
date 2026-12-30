@@ -53,7 +53,7 @@ Promotion, policy mutation, shell, arbitrary SQL, arbitrary file access and arbi
 
 Every tool output is an envelope with four closed fields: `schema_version` (the string `"1"`), `status` (`"ok"`), `data` (the tool's own closed object) and `warnings` (an empty array in version `"1"`). `structuredContent` is the envelope and the text content is its JSON. Each tool's `outputSchema` pins `schema_version` and `status` with `const` and sets `additionalProperties: false`; each tool declares `_meta.schema_version`. A client that sees another value must not parse `data`.
 
-Version `"1"` is the first version. The unversioned preview returned `data` bare (`{status, mode}` and `{hits, truncated}`); moving to the envelope is a **schema version change**, recorded here and in the CHANGELOG, not a silent edit. Adding a field, removing one or changing a bound is a new version.
+Version `"1"` is the first version. The unversioned preview returned `data` bare (`{status, mode}` and `{hits, truncated}`); moving to the envelope is a **schema version change**, recorded here and in the CHANGELOG, not a silent edit. Adding a field, removing one or changing a bound is a new version; the one exception is `conflict` on a hit ([SC-019 annex A1](../specs/SC-019-A1-pending-contradiction.md), proposed).
 
 `request_id`, `provenance` and `receipt_ref` of the common response are **not shipped** in `"1"`: a read has no receipt or provenance chain to report, and the JSON-RPC `id` already correlates a call. The proposal tools of slice S6 do not ship them either and use `"1"` too (see [MCP proposal tools](mcp-v0-proposals.md#tools)).
 
