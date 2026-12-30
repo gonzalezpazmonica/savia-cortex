@@ -24,6 +24,9 @@ export function answerFor(mode, prompt) {
     if (joins(prompt)) return {text: JSON.stringify({code: asked.code, ...JSON.parse(mode.slice(5))})};
     return answerFor('knows', prompt);
   }
+  // SC-030: `say:{...}` answers that, with the code, to anything that asks for sentences; `copy` gives back all it was given.
+  if (mode === 'copy') return {text: JSON.stringify({code: asked.code, sentences: asked.notes})};
+  if (mode.startsWith('say:')) return {text: JSON.stringify({code: asked.code, ...JSON.parse(mode.slice(4))})};
   const say = (answer, more = {}) => ({text: JSON.stringify({code: asked.code, answer, ...more})});
   switch (mode) {
     case 'yes': case 'no': return say(mode);
