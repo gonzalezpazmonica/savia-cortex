@@ -493,3 +493,89 @@ test('N3: a restore refused before it starts says that the questions could not b
   const said = JSON.parse(refused.stderr);
   assert.deepEqual([said.error, said.warning, said.compared], ['INVALID_BUNDLE', 'CONTROL_QUESTIONS', false]);
 });
+
+// B6. A question kept for a text that is then withdrawn, and two more notes that the same words find. By MCP, what is
+// said of a guess must be the same whether the guess is that text or another that the same notes answer.
+const OTHER = 'zarzaparrilla cobalto';
+async function guessing(t: TestContext, expect: 'all' | 'one' = 'all') {
+  const {w, note, keep, done} = world(t);
+  const secret = note(SECRET);
+  const cellar = note(MENTIONS);
+  const shelf = note('Estante inventado de la zarzaparrilla cobalto, vacío.');
+  const {id} = keep(['--buscar', SECRET, ...(expect === 'one' ? ['--espera', cellar] : [])]);
+  const withdraw = () => ok(w, 'revoke', revocation('gone', secret));
+  const server = () => conversation(t, {scopePath: w.scope, database: w.db, proposals: w.proposals}, {flags: ['--controls']});
+  const waiting = (): Json[] => done('pendientes').drafts;
+  // What a reply to a guess says and what it leaves waiting, without what is drawn at random in each memory.
+  const said = async (s: Awaited<ReturnType<typeof server>>, args: Json) => {
+    const before = waiting();
+    const result = await s.raw('cortex_control_propose', args);
+    const added = waiting().length - before.length;
+    if (result.isError) return {error: result.content, added};
+    const {draft_id, id: question_id, expires_at, question, message, ...rest} = result.structuredContent.data;
+    const named = JSON.parse(JSON.stringify(rest).replaceAll(cellar, 'cellar').replaceAll(shelf, 'shelf'));
+    return {...named, message: message.split(':')[0], echoed: question === args.question,
+      reused: before.some(draft => draft.draft_id === draft_id), kept: question_id === id, added};
+  };
+  return {w, note, done, id, cellar, shelf, withdraw, server, waiting, said};
+}
+
+test('B6: a draft made from a stored question is not handed to whoever guesses its text', async t => {
+  const replies = [];
+  for (const question of [SECRET, OTHER]) {
+    const {id, withdraw, server, said} = await guessing(t);
+    withdraw();
+    const s = await server();
+    assert.equal((await s.call('cortex_control_propose', {replaces: id})).question, null);
+    replies.push(await said(s, {question, read: 'search'}));
+  }
+  assert.deepEqual(replies[0], replies[1]);
+});
+
+test('B6: what a stored question expects is not handed on to whoever guesses its text with replaces', async t => {
+  const replies = [];
+  for (const question of [SECRET, OTHER]) {
+    const {id, withdraw, server, said} = await guessing(t, 'one');
+    withdraw();
+    replies.push(await said(await server(), {replaces: id, question, read: 'search'}));
+  }
+  assert.deepEqual(replies[0], replies[1]);
+});
+
+test('B6: a draft that the person left in the terminal is not handed to whoever guesses its text', async t => {
+  const replies = [];
+  for (const question of [SECRET, OTHER]) {
+    const {done, cellar, withdraw, server, said} = await guessing(t);
+    done('guardar', ['--buscar', SECRET, '--espera', cellar]);
+    withdraw();
+    replies.push(await said(await server(), {question, read: 'search', expect: [cellar]}));
+  }
+  assert.deepEqual(replies[0], replies[1]);
+});
+
+test('B6: with no room for another draft, a guess is refused whether or not it is the stored text', async t => {
+  const replies = [];
+  for (const question of [SECRET, OTHER]) {
+    const {done, cellar, withdraw, server, said} = await guessing(t);
+    done('guardar', ['--buscar', SECRET, '--espera', cellar]);
+    withdraw();
+    const s = await server();
+    // Fifty wait, which is all that fit: the one of the terminal and others, told apart by a note not to come out.
+    for (let i = 1; i < 50; i++) await s.call('cortex_control_propose', {question: OTHER, read: 'search', absent: [`invented-${i}`]});
+    replies.push(await said(s, {question, read: 'search', expect: [cellar]}));
+  }
+  assert.deepEqual(replies[0], replies[1]);
+});
+
+// With the list of what a withheld text brings out today, a client would have something to hold its guesses against.
+test('B6: a change that brings no text does not say what comes out of a withheld question', async t => {
+  const {id, cellar, shelf, withdraw, server} = await guessing(t, 'one');
+  withdraw();
+  const s = await server();
+  for (const read of [undefined, 'find']) {
+    const change = await s.call('cortex_control_propose', {replaces: id, ...(read && {read})});
+    assert.deepEqual([change.state, change.question, change.expected], ['PENDING', null, [cellar]], read);
+  }
+  await assert.rejects(s.call('cortex_control_propose', {replaces: id, expect: [shelf]}), (error: Error) =>
+    /Invalid Cortex tool arguments/.test(error.message) && !error.message.includes(cellar));
+});
