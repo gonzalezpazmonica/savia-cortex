@@ -5,6 +5,7 @@ import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { warnBackup } from './backup_warning.ts';
 import { CortexError, SimilarExists, WithdrawnBefore } from './errors.ts';
+import { withdrawn } from './control.ts';
 import { isExpired, loadIdentity } from './identity.ts';
 import { describeName } from './names_view.ts';
 import { ProposalStore, type ProposalView } from './proposal_store.ts';
@@ -26,6 +27,8 @@ const VERBS = ['list', 'show', 'accept', 'reject', 'history'] as const;
 type Verb = typeof VERBS[number];
 type Args = {verb: Verb; scopePath: string; database: string; proposalStore: string; id: string; hash: string; json: boolean; all: boolean;
   despite: string[]; skip: boolean; keepBoth: boolean; withText: boolean};
+
+const WITHHELD_NAME = '(retenido: dice algo que se retiró; rechaza la propuesta)';
 
 function parse(argv: string[]): Args | undefined {
   const positional: string[] = [];
@@ -151,7 +154,16 @@ function run(args: Args): number {
         const ids = view.state === 'PENDING' ? several(view) : undefined;
         return {withdrawn, problem, same, together: ids && main.replacing(scope.namespace, ids)};
       };
-      const named = (view: ProposalView) => describeName(view, main.things(scope.namespace));
+      // SC-032: a name or a class that says something withdrawn is not shown, also while its proposal waits.
+      const unsaid = (view: ProposalView): ProposalView => {
+        const payload = view.payload;
+        if (view.operation !== 'entity' || payload === null) return view;
+        const fields = (['name', 'class'] as const).filter(field => typeof payload[field] === 'string');
+        const barred = withdrawn(main, scope.namespace, [], fields.map(field => payload[field] as string)).texts;
+        return {...view, payload: {...payload,
+          ...Object.fromEntries(fields.filter(field => barred.has(payload[field] as string)).map(field => [field, WITHHELD_NAME]))}};
+      };
+      const named = (view: ProposalView) => describeName(unsaid(view), main.things(scope.namespace));
       if (args.verb === 'list') {
         const listed = proposals.list(args.all ? {} : {state: 'PENDING'}, scope);
         // One proposal the clock cannot judge does not hide the others: it is named without its text.
@@ -172,7 +184,7 @@ function run(args: Args): number {
           return describe(item, target, withdrawn, problem, same, together).data;
         });
         print({proposals: data},
-          () => describeList(views, (verb, id) => commandFor(args, verb, [id]), process.stdout.columns));
+          () => describeList(views.map(unsaid), (verb, id) => commandFor(args, verb, [id]), process.stdout.columns));
         return 0;
       }
       if (args.verb === 'show') {
