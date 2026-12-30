@@ -8,7 +8,7 @@ cortex context <scope.json> <database> [--json] < request.json
 
 Somebody about to start a task says what they want to do and gets, in one reply, what is relevant: claims in force with their support, notes, objections, what waits for a condition, what is due in the project and which claims lack support. Code puts it together, with no model and no network. It copies and cites; it writes no sentence of its own.
 
-The reply comes from one snapshot. It writes nothing in the database and creates none; the notes it gives are counted apart, and among notes worth the same the most delivered goes first ([SC-031](../specs/SC-031-use-counts.md), PROPOSED; `--no-uses` for the order without it). Nothing that waits for a yes is in it. Without `--json` the reply is written for a person, in Spanish.
+The reply comes from one snapshot. It writes nothing in the database and creates none; with `CORTEX_PROPOSALS_DB` set (`--proposals` over MCP), a note that is in a contradiction nobody has answered has `conflict`, the same as a hit of `search`, within `max_bytes` ([SC-019 annex A1](../specs/SC-019-A1-pending-contradiction.md), proposed). The notes it gives are counted apart, and among notes worth the same the most delivered goes first ([SC-031](../specs/SC-031-use-counts.md), PROPOSED; `--no-uses` for the order without it). Nothing that waits for a yes is in it. Without `--json` the reply is written for a person, in Spanish.
 
 **The packet grants no permission.** Its field `grants` is always `none`. Nothing written in a note, a claim, an intention, an origin or a group allows an action, whatever it says.
 

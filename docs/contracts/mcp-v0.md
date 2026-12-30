@@ -6,7 +6,7 @@
 
 The first transport is stdio, launched explicitly by the local owner. Standard output is reserved for protocol messages. Remote HTTP, multi-user identity and public exposure are out of scope until a separate authentication, TLS, authorization and threat contract is approved. The phone page demos ([plain](../guides/phone-demo.md), [HTTPS with pairing](../guides/phone-vpn.md)) are not an MCP transport and give no access to memory.
 
-**Counts of use** ([SC-031](../specs/SC-031-use-counts.md), PROPOSED). `cortex_search`, `cortex_find` and `cortex_context` count the notes they give, and among results ranked the same the most delivered goes first. No tool, input or output field changes. The server still opens the database only to read: the counts are a file of their own in the state directory.
+**Counts of use** ([SC-031](../specs/SC-031-use-counts.md), PROPOSED). `cortex_search`, `cortex_find`, `cortex_get`, `cortex_history` and `cortex_context` count the notes they give, and among results ranked the same the most delivered goes first. No tool, input or output field changes. The server still opens the database only to read: the counts are a file of their own in the state directory.
 
 ## Disconnect
 
@@ -35,7 +35,7 @@ A server launched with a proposal store also publishes `cortex_propose_observe`,
 
 ## Tidy tools
 
-A server launched with `--tidy` also publishes `cortex_tidy_search`, `cortex_tidy_batch`, `cortex_tidy_ask` and `cortex_tidy_undo` ([below](#the-tidy-tray)). One launched with `--criteria` also publishes `cortex_criteria`, `cortex_criterion_propose` and `cortex_criterion_ask` ([SC-031](../specs/SC-031-criteria.md)).
+A server launched with `--tidy` also publishes `cortex_tidy_search`, `cortex_tidy_batch`, `cortex_tidy_ask` and `cortex_tidy_undo` ([below](#the-tidy-tray)). One launched with `--criteria` also publishes `cortex_criteria`, `cortex_criterion_propose` and `cortex_criterion_ask` ([SC-029](../specs/SC-029-criteria.md)).
 
 ## Instructions
 
@@ -64,7 +64,7 @@ Promotion, policy mutation, shell, arbitrary SQL, arbitrary file access and arbi
 
 Every tool output is an envelope with four closed fields: `schema_version` (the string of that tool's version, see below), `status` (`"ok"`), `data` (the tool's own closed object) and `warnings` (see [Warnings](#warnings)). `structuredContent` is the envelope and the text content is its JSON. Each tool's `outputSchema` pins `schema_version` and `status` with `const` and sets `additionalProperties: false`; each tool declares `_meta.schema_version`. A client that sees another value must not parse `data`.
 
-Each tool has its own version ([SC-003-A2](../specs/SC-003-A2-warnings-and-errors.md), proposed). At schema_version `"4"`: `cortex_get` ([SC-003-A4](../specs/SC-003-A4-explain-and-context.md), proposed: `status`). At `"3"`: `cortex_search`, `cortex_find`, `cortex_propose_observe` and `cortex_propose_correct` ([SC-003-A3](../specs/SC-003-A3-record-fields.md), proposed: kind, project and door). At `"2"`: `cortex_status`, `cortex_history`, `cortex_context`, `cortex_explain` and `cortex_propose_revoke`. `cortex_proposal_status` stays at `"1"`, where `warnings` is always empty. The three [tidy tools](#the-tidy-tray) and the three of the [criteria](../specs/SC-031-criteria.md) are born at `"2"`; in a launch with `--tidy`, and only there, `cortex_status` is at `"3"`.
+Each tool has its own version ([SC-003-A2](../specs/SC-003-A2-warnings-and-errors.md), proposed). At schema_version `"4"`: `cortex_get` ([SC-003-A4](../specs/SC-003-A4-explain-and-context.md), proposed: `status`). At `"3"`: `cortex_search`, `cortex_find`, `cortex_propose_observe` and `cortex_propose_correct` ([SC-003-A3](../specs/SC-003-A3-record-fields.md), proposed: kind, project and door). At `"2"`: `cortex_status`, `cortex_history`, `cortex_context`, `cortex_explain` and `cortex_propose_revoke`. `cortex_proposal_status` stays at `"1"`, where `warnings` is always empty. The three [tidy tools](#the-tidy-tray) and the three of the [criteria](../specs/SC-029-criteria.md) are born at `"2"`; in a launch with `--tidy`, and only there, `cortex_status` is at `"3"`.
 
 Version `"1"` is the first version. The unversioned preview returned `data` bare (`{status, mode}` and `{hits, truncated}`); moving to the envelope is a **schema version change**, recorded here and in the CHANGELOG, not a silent edit. Adding a field, removing one or changing a bound is a new version; the one exception is `conflict` on a hit ([SC-019 annex A1](../specs/SC-019-A1-pending-contradiction.md), proposed).
 
@@ -115,7 +115,7 @@ Each hit also carries `kind` and `project` (`null` when the note has none) and `
 
 ## Disputed hits
 
-With `--proposals`, a hit of `cortex_search` or `cortex_find` that is in a contradiction waiting in the tidy tray has `conflict`: `{code: "PENDING_CONTRADICTION", message, proposal_ids}`. It is the one optional field of these schemas, and it does not change the schema version ([SC-019 annex A1](../specs/SC-019-A1-pending-contradiction.md), proposed). A client that does not know it can leave it aside.
+With `--proposals`, a hit of `cortex_search` or `cortex_find` that is in a contradiction waiting in the tidy tray has `conflict`: `{code: "PENDING_CONTRADICTION", message, proposal_ids}`. So does a note of `cortex_context`, and its `record` in the layer `source`. The field is optional and does not change the schema version ([SC-019 annex A1](../specs/SC-019-A1-pending-contradiction.md), proposed). A client that does not know it can leave it aside.
 
 ## cortex_find
 

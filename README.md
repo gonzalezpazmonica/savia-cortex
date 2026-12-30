@@ -1,6 +1,6 @@
 # Savia Cortex
 
-Cortex is a local memory of short notes that you and your assistant share, with your approval in between. You save notes from the terminal; an assistant connected through the Model Context Protocol (MCP) finds and reads them and, if you allow it, proposes new ones that enter only when you accept them. Cortex makes no network calls and uses no AI model unless you [set one up](docs/guides/language-model.md) to look for what to tidy: then it sends only the notes you say yes to. It is a preview: use made-up data.
+Cortex is a local memory of short notes that you and your assistant share, with your approval in between. You save notes from the terminal; an assistant connected through the Model Context Protocol (MCP) finds and reads them and, if you allow it, proposes new ones that enter only when you accept them. Cortex makes no network calls and uses no AI model unless you [set one up](docs/guides/language-model.md) to look for what to tidy or to propose notes from a text: then it sends only what you say yes to. It is a preview: use made-up data.
 
 [What it does today](#what-cortex-does-today) · [Try it](#try-it-in-five-minutes) · [Not built yet](#not-built-yet) · [Roadmap](ROADMAP.md) · [Contribute](CONTRIBUTING.md) · [MIT license](LICENSE)
 
@@ -12,6 +12,7 @@ TypeScript on Node.js with its own SQLite store ([ADR-003](docs/adr/ADR-003-sqli
 |---|---|---|
 | Check that it is there, or how full the backup is | `status` | `cortex_status`: whether it can propose, live notes, pending proposals and warnings |
 | Save a note | `observe`, or `batch` for many | `cortex_propose_observe` |
+| Propose notes from a text of work | `perceive`, with a model ([guide](docs/guides/perceive.md)) | — (they wait with the other proposals) |
 | Find by words or a question | `find` | `cortex_find` |
 | Find an exact piece of text | `search` | `cortex_search` |
 | Read one note | `read` | `cortex_get` |
@@ -27,6 +28,8 @@ TypeScript on Node.js with its own SQLite store ([ADR-003](docs/adr/ADR-003-sqli
 | Keep what you promised, or want to do, until it is time | `agenda` | — |
 | Say what a note or a claim depends on, where it comes from, or what an inquiry has found | `depends`, `sources`, `research` | — |
 | Back up and bring back | `export`, `restore`; in parts and with everything, `export-set`, `check-set`, `restore-set` ([guide](docs/guides/backup-sets.md)) | — |
+| Know which notes are used | `uses` ([guide](docs/guides/use-counts.md)): counted on this machine only, used to order, never to hide | counted too |
+| Know when two notes disagree | `search`, `find`, `context` and `read` say it, with `CORTEX_PROPOSALS_DB` ([guide](docs/guides/pending-contradiction.md)) | With `--proposals`, the same mark |
 | Know whether the memory is sound | `check` | — |
 
 The four proposal tools exist only when the server is started with `--proposals`. No tool saves, tidies or sends anything without your yes.

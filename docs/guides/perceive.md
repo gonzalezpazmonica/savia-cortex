@@ -32,5 +32,6 @@ Every proposal is a sentence of your file, letter by letter. A sentence that the
 ## Limits
 
 - The file is UTF-8 and 65536 bytes at most.
+- When you withdraw a note, the proposals that wait and say a sentence of it, or the whole of it, end without their text: you cannot accept them.
 - When the file holds something that you withdrew, looking for it takes a while (it can be many seconds), both for the notice and after the yes.
 - Where the end of a sentence is doubtful (for instance after a short name followed by more text in the same line), the line stays whole. Text written one statement per line gives the best proposals.

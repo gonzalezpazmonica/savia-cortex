@@ -1,6 +1,6 @@
 # When what Cortex knows disagrees
 
-If a note that `search` or `find` returns contradicts another one, and you have not said yet what to do about it, the hit says so:
+If a note that `search` or `find` returns contradicts another one, and you have not said yet what to do about it, the hit says so. The context of a task and the start of a session say it the same way, on the note.
 
 ```json
 "conflict": {"code": "PENDING_CONTRADICTION",
