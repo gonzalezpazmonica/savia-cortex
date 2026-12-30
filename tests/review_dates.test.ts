@@ -1,7 +1,6 @@
 import { HANG_MS } from './support/hang.ts';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { after, test, type TestContext } from 'node:test';
@@ -156,7 +155,7 @@ test('C3: the start and the attention reads say how many notes wait to be checke
   const item = {record_id: id, version: 1, reason: 'valid_until_passed', date: LAST_DAY};
   const {readRequest} = await import('../src/start.ts');
   const steps = (request: Json[]) => f.read(store => (readRequest(store, scope, {schema_version: 1, steps: request}) as Json).steps as Json[]);
-  const start = {op: 'start', project: 'taller', kinds: [], max_bytes: 4096};
+  const start = {op: 'start', project: 'taller', kinds: ['rule'], max_bytes: 4096};
   for (const request of [start, {...start, attention: {max_bytes: 4096}}]) {
     const [step] = await steps([request]);
     assert.deepEqual(step.review, {total: 1, items: [item], omitted: 0});
@@ -217,8 +216,8 @@ test('C5: a note withdrawn or set aside is never in the review, and a correction
   const now = f.yes('correct', {record_id: corrected, expected_version: 1, text: 'cobra 45', reason: 'subió'});
   assert.deepEqual((await f.due()).items, [{record_id: now, version: 1, reason: 'corrected_ask_date', date: LAST_DAY}]);
   assert.equal((await f.get(now)).date_warning, undefined);
-  // A yes to a date of a note that left does not bring it into the review.
-  assert.throws(() => f.propose('review', {record_id: aside, expected_version: 1, set_aside: true}) && assert.fail('unused'), Error);
+  // A yes to a date of a note that is set aside does not bring it into the review.
+  assert.equal(f.accept(f.propose('review', {record_id: aside, expected_version: 1, review_on: LAST_DAY})).state, 'FAILED');
   f.answer(now, {no_date: true});
   assert.deepEqual((await f.due({all: true})).items, []);
 });
@@ -282,7 +281,7 @@ test('C7: over MCP the fields are optional and documented, and a client that doe
   const got = await s.call('cortex_get', {record_id: id});
   assert.deepEqual(got.date_warning, {code: 'VALID_UNTIL_PASSED', date: '2000-06-30', notice: 'La fecha de esta nota ya pasó.'});
   for (const name of ['cortex_find', 'cortex_search']) {
-    const {hits} = await s.call(name, {query: 'taller bicicletas'});
+    const {hits} = await s.call(name, {query: name === 'cortex_search' ? 'taller de bicicletas' : 'taller bicicletas'});
     assert.equal(hits[0].date_warning.date, '2000-06-30', name);
   }
   const {notes} = await s.call('cortex_context', {intent: 'taller bicicletas'});
@@ -305,14 +304,15 @@ test('join stops, the health check looks at it and the copy by parts carries it'
   const into = new Store(g.database);
   t.after(() => { source.close(); into.close(); });
   const plan = source.joining(scope, side => into.joinPlan(scope, side, {}));
-  assert.equal((plan.summary as Json).not_yet.reviews, 1);
+  assert.equal((plan.summary as Json).cannot_join_yet.source.reviews, 1);
   const {uncovered} = await import('../src/bundle_set.ts');
   const db = new DatabaseSync(f.database);
   t.after(() => db.close());
   assert.deepEqual(uncovered(db), []);
   const directory = join(f.database, '..', 'copy');
-  mkdirSync(directory, {mode: 0o700});
-  source.execute(scope, 'export-set', {directory});
+  const {watermark} = source.execute(scope, 'export-set', {directory}) as {watermark: string};
+  process.env.CORTEX_WITHDRAWAL_WATERMARK = watermark;
+  t.after(() => { delete process.env.CORTEX_WITHDRAWAL_WATERMARK; });
   const h = fixture(t);
   const restored = new Store(h.database, false, undefined, undefined, {exclusive: true});
   restored.execute(scope, 'restore-set', {directory});

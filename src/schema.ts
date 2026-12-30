@@ -8,6 +8,7 @@ import { CortexError, databaseError } from './errors.ts';
 import * as fts from './fts.ts';
 import * as history from './history.ts';
 import * as relevance from './relevance.ts';
+import * as review from './review.ts';
 
 export type Dict = Record<string, unknown>;
 export type Scope = { principal: string; namespace: string };
@@ -207,6 +208,7 @@ export const TABLES = [
         PRIMARY KEY(namespace, research_id, position)
       ) STRICT;
   `,
+  review.SCHEMA,
 ];
 
 const VALID_STATE = `((NEW.version=1 AND NEW.text IS NOT NULL AND NEW.withdrawn_at IS NULL) OR
@@ -277,6 +279,7 @@ export const GUARDS = [
       BEGIN SELECT RAISE(ABORT, 'impossible change of a criterion'); END;
   `,
   ...dependencies.GUARDS,
+  ...review.GUARDS,
   // SC-027: how an intention was closed is not rewritten.
   ...['UPDATE', 'DELETE'].map(event => `CREATE TRIGGER IF NOT EXISTS guard_agenda_outcomes_${event.toLowerCase()} BEFORE ${event} ON agenda_outcomes
       BEGIN SELECT RAISE(ABORT, 'impossible change of a closed intention'); END;`),
@@ -295,8 +298,9 @@ export const GUARDS = [
 // what is known and what is pending (SC-007 annex A7, SC-025, SC-027 and SC-028). An older program would serve the notes set aside
 // or whose condition is not met, would withdraw a note and leave its text inside a union or the plain hash of the document it
 // came from, and would copy the database without saying what it leaves out. No table is created only when the number is
-// lower: every open for writing runs TABLES, so a database with any of those numbers gets the tables it lacks.
-export const SCHEMA_VERSION = 9;
+// lower: every open for writing runs TABLES, so a database with any of those numbers gets the tables it lacks. 10 is
+// SC-034: an older program would serve a note past its date without saying so and copy the database without the dates.
+export const SCHEMA_VERSION = 10;
 // Their condition changed with number 4, and that of the first one with 6: an older database has them as they were.
 const CHANGED_GUARDS = ['guard_records_update', 'guard_replacement_delete', 'guard_departure_delete'];
 const SQLITE_READONLY = 8;

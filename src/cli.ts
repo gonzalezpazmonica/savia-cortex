@@ -52,10 +52,11 @@ function answerFlags(command: string | undefined, flags: string[]) {
 // SC-006 annex A7: `--default`, where the two paths go, names the default memory of the person; the commands of
 // `proposals` also take its queue. Anywhere else it is an argument like any other, and refused as such.
 function withDefault(args: string[]): string[] {
-  const at = args[0] === 'proposals' ? 2 : 1;
+  const at = args[0] === 'proposals' || args[0] === 'review' ? 2 : 1;
   if (args[at] !== '--default') return args;
   const found = requireDefault();
-  const paths = [found.identity.path, found.database.path, ...at === 2 ? [found.proposals.path] : []];
+  const queued = args[0] === 'proposals' || args[0] === 'review' && args[1] !== 'list';
+  const paths = [found.identity.path, found.database.path, ...queued ? [found.proposals.path] : []];
   return [...args.slice(0, at), ...paths, ...args.slice(at + 1)];
 }
 
@@ -87,6 +88,8 @@ async function main() {
   const args = withDefault(given);
   // SC-008 acceptance has its own arguments and reads no standard input.
   if (args[0] === 'proposals') return runProposals(args.slice(1));
+  // SC-034: the notes with a date to check them again.
+  if (args[0] === 'review') return (await import('./review_cli.ts')).reviewCommand(args.slice(1));
   if (args[0] === 'claims') return (await import('./claims_cli.ts')).runClaims(args.slice(1));
   if (args[0] === 'depends') return (await import('./dependencies_cli.ts')).runDepends(args.slice(1));
   if (args[0] === 'context') return (await import('./context_cli.ts')).runContext(args.slice(1));

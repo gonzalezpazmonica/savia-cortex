@@ -15,6 +15,7 @@ import { type Budget, spend, type Tally } from './mcp_budget.ts';
 import { atStep, meter, parseRead, readCursor, type ReadStep, writeCursor } from './read_batch.ts';
 import * as relevance from './relevance.ts';
 import { readResearch } from './research.ts';
+import * as review from './review.ts';
 import { bounded, type Dict, fieldColumns, integer, type LabelFilter, labelFilter, labelsFrom, object, type RecordRow, restoreMark } from './schema.ts';
 import { readSources } from './sources.ts';
 
@@ -94,7 +95,8 @@ function search(context: ReadContext, data: Dict, budget?: Budget) {
   return inSnapshot(context.db, () => searchInSnapshot(context, data, budget));
 }
 
-function searchInSnapshot({db, namespace, hiddenByLedger}: ReadContext, data: Dict, budget?: Budget) {
+function searchInSnapshot(context: ReadContext, data: Dict, budget?: Budget) {
+  const {db, namespace, hiddenByLedger} = context;
   const query = bounded(data.query, 1024);
   const limit = integer(data.limit, 1, 50);
   const filter = labelFilter(db, labelsFrom(data));
@@ -124,7 +126,8 @@ function searchInSnapshot({db, namespace, hiddenByLedger}: ReadContext, data: Di
   `).all(...params, namespace, query, ...filter.bind, ...current.bind, limit + 1);
   // A running statement cannot be interrupted, so a late answer is dropped whole, never returned.
   if (budget && performance.now() - started > budget.deadlineMs) throw new CortexError('DEADLINE_EXCEEDED');
-  return {hits: rows.slice(0, limit), truncated: rows.length > limit};
+  const mark = review.marker(context);
+  return {hits: rows.slice(0, limit).map(row => ({...row, ...mark(row.record_id)})), truncated: rows.length > limit};
 }
 
 // SC-009: relevance search. It answers only from an index in step with the canonical tables,
@@ -255,13 +258,14 @@ function findInSnapshot(context: ReadContext, words: {searched: string[]; ignore
     ORDER BY m.score, recorded_at DESC, id ASC
   `).iterate(anyTerm, ...current.bind, namespace);
   const hits: Array<Record<string, unknown>> = [];
+  const mark = review.marker(context);
   for (const {key, indexed_id, served, ...hit} of ranked) {
     inTime();
     const terms = relevant.get(Number(key));
     if (!terms) continue;
     // Every hit is the canonical row of what was indexed, and current: otherwise the index diverged.
     if (hit.record_id !== indexed_id || !served) throw new CortexError('UNAVAILABLE');
-    hits.push({...hit, matched_terms: terms});
+    hits.push({...hit, ...mark(hit.record_id), matched_terms: terms});
     if (hits.length > limit) break;
   }
   return answer(hits);
@@ -287,13 +291,14 @@ function getStep(context: ReadContext, {lapsed}: Conditions, asked: string[], ta
   const left = history.departures(db, namespace, context.gone(), named);
   const aside = new Map(claims.setAside(db, namespace).map(row => [row.id, row]));
   const derived = claims.hasClaims(db) ? claims.derivedFromWithdrawn(db, namespace) : new Set<string>();
+  const mark = review.marker(context);
   return asked.map(id => {
     const row = note.get(namespace, id, ...kept.bind);
     if (row) {
       const fallen = lapsed.get(id);
       const {record_id, ...fields} = row;
       const before = history.replacedBy(db, namespace, [id]);
-      return take(step, {record_id, status: fallen ? 'condition_not_met' : 'current', ...fields, replaces: history.replacedDirectly(db, namespace, id),
+      return take(step, {record_id, status: fallen ? 'condition_not_met' : 'current', ...fields, ...mark(id), replaces: history.replacedDirectly(db, namespace, id),
         earlier_versions: before.filter(old => left(held.get(namespace, old) as Held).at(-1)?.how === 'replaced').length,
         ...(fallen && {conditions_not_met: explanation.missing(context, named, fallen)})});
     }
@@ -313,8 +318,9 @@ function getStep(context: ReadContext, {lapsed}: Conditions, asked: string[], ta
   });
 }
 
-function listStep({db, namespace}: ReadContext, current: Current, asked: Extract<ReadStep, {op: 'list'}>,
+function listStep(context: ReadContext, current: Current, asked: Extract<ReadStep, {op: 'list'}>,
   take: Take, step: number) {
+  const {db, namespace} = context;
   const listing = {namespace, source_ref: asked.source_ref, kind: asked.kind, project: asked.project, mark: restoreMark(db) ?? ''};
   let after = 0;
   if (asked.cursor !== undefined) {
@@ -341,7 +347,8 @@ function listStep({db, namespace}: ReadContext, current: Current, asked: Extract
   const next_cursor = rows.length > asked.limit ?
     writeCursor(listing, {position: Number(last!.position), id: String(last!.record_id)}) : null;
   take(step, {op: 'list', total, next_cursor, records: []});
-  return {op: 'list', total, next_cursor, records: page.map(({position, ...note}) => take(step, note))};
+  const mark = review.marker(context);
+  return {op: 'list', total, next_cursor, records: page.map(({position, ...note}) => take(step, {...note, ...mark(note.record_id)}))};
 }
 
 // The hits of `search` and `find` with their kind and project, and their text when asked.
@@ -526,8 +533,14 @@ function retired({db, namespace, hiddenByLedger}: ReadContext, data: Dict) {
 }
 
 // SC-027: the intentions, and whether each one asks for attention now (src/agenda.ts).
-const agenda = (context: ReadContext, data: Dict) =>
-  readAgenda(context, () => keptNotes(context.db, context.namespace, context.hiddenByLedger()), data);
+const agenda = (context: ReadContext, data: Dict) => {
+  const read = readAgenda(context, () => keptNotes(context.db, context.namespace, context.hiddenByLedger()), data);
+  if (data.due === undefined) return read;
+  // SC-034: what waits for attention says too which notes wait to be checked.
+  const project = (data.due as Dict).project as string | undefined;
+  return {...read, ...inSnapshot(context.db, () =>
+    review.report(context, currentNotes(context.db, context.namespace, context.hiddenByLedger()), project))};
+};
 
 // The notes of the intentions that are due now, for the context of a project (SC-013 annex A2): those that `due` says, so
 // neither one that was put off nor one whose own condition is not met.
@@ -540,6 +553,14 @@ const research = (context: ReadContext, data: Dict) => readResearch(context, () 
   const named = context.hiddenByLedger();
   return {facts: currentNotes(context.db, context.namespace, named), asked: keptNotes(context.db, context.namespace, named)};
 }, data);
+
+// SC-034: the notes that wait to be checked (src/review.ts); with `all`, every one in force that has a date.
+const reviews = (context: ReadContext, data: Dict) => inSnapshot(context.db, () => {
+  if (Object.keys(data).some(key => !['namespace', 'all', 'project'].includes(key))) throw new CortexError('INVALID_INPUT');
+  const items = review.waiting(context, currentNotes(context.db, context.namespace, context.hiddenByLedger()),
+    {all: data.all === true, project: data.project === undefined ? undefined : bounded(data.project, 128)});
+  return {schema_version: 1, total: items.length, items};
+});
 
 // Each one gets the input as an object of this namespace, and the budget if the caller has one.
 export const READS = {
@@ -558,6 +579,7 @@ export const READS = {
   retired,
   agenda,
   research,
+  review: reviews,
 };
 
 type Reads = typeof READS;

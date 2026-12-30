@@ -28,6 +28,7 @@ export const PROPOSAL_ERRORS: readonly string[] = ['INVALID_INPUT', 'UNKNOWN_TOO
 
 const OPERATIONS = {
   cortex_propose_observe: 'observe', cortex_propose_correct: 'correct', cortex_propose_revoke: 'revoke',
+  cortex_propose_review: 'review',
 } as const;
 type ToolName = keyof typeof OPERATIONS;
 type Operation = typeof OPERATIONS[ToolName];
@@ -61,6 +62,12 @@ const PROVENANCE = {
 const KEY = text(256, 'Optional.');
 // SC-006 annex A4: fields of the note, never labels inside its text.
 const label = (what: string) => ({type: 'string', minLength: 1, maxLength: MAX_LABEL_BYTES, description: what});
+const day = (what: string) => ({type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}$', description: `Optional. ${what} A whole date, YYYY-MM-DD.`});
+const DATES = {
+  valid_until: day('The last day it holds (a price, a timetable). Never both dates.'),
+  review_on: day('The day to check it again. Never both dates.'),
+};
+const ONLY_TRUE = (what: string) => ({type: 'boolean', const: true, description: what});
 const KIND = label('Optional, such as decision or rule. Not in the text.');
 const PROJECT = label('Optional, the project it is about.');
 const kept = (what: string) => ({...label(what), type: ['string', 'null']});
@@ -105,13 +112,13 @@ function tool(name: ToolName, description: string, required: string[], propertie
       properties: {
         schema_version: {const: 1}, proposal_id: {type: 'string'}, operation: {const: operation}, state: {const: 'PENDING'},
         payload_hash: {type: 'string'}, proposed_at: {type: 'string'}, expires_at: {type: 'string'}, receipt: {type: 'string'},
-        ...(operation === 'revoke' ? {} : {similar: {type: 'array', minItems: 1, maxItems: MAX_SIMILAR, items: {type: 'string'}}}),
+        ...(operation === 'revoke' || operation === 'review' ? {} : {similar: {type: 'array', minItems: 1, maxItems: MAX_SIMILAR, items: {type: 'string'}}}),
         ...(operation === 'correct' ? {already_saved: {type: 'string'}} : {}),
-        ...(operation === 'revoke' ? {} : {message: {type: 'string'}}),
+        ...(operation === 'revoke' || operation === 'review' ? {} : {message: {type: 'string'}}),
       },
       required: ['schema_version', 'proposal_id', 'operation', 'state', 'payload_hash', 'proposed_at', 'expires_at', 'receipt'],
       additionalProperties: false,
-    }, ...(operation === 'revoke' ? [] : [alreadySaved(operation)])),
+    }, ...(operation === 'revoke' || operation === 'review' ? [] : [alreadySaved(operation)])),
     annotations: {readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false},
     _meta: {schema_version: TOOL_VERSIONS[name]},
   };
@@ -123,6 +130,7 @@ export const PROPOSAL_TOOLS: Tool[] = [
     text: text(65536, 'Observation text.'),
     kind: KIND,
     project: PROJECT,
+    ...DATES,
     provenance: PROVENANCE,
     idempotency_key: KEY,
     expected_version: {type: 'integer', const: 0, description: 'Not needed.'},
@@ -136,6 +144,7 @@ export const PROPOSAL_TOOLS: Tool[] = [
     kind: kept('Kept if missing; null removes it.'),
     project: kept('As kind.'),
     reason: text(1024, 'Why it changes.'),
+    ...DATES,
     provenance: PROVENANCE,
     idempotency_key: KEY,
   }),
@@ -144,6 +153,18 @@ export const PROPOSAL_TOOLS: Tool[] = [
     record_id: text(128, 'Record to revoke.'),
     expected_version: {type: 'integer', minimum: 1, maximum: Number.MAX_SAFE_INTEGER},
     reason: text(1024, 'Why it should be revoked.'),
+    provenance: PROVENANCE,
+    idempotency_key: KEY,
+  }),
+  tool('cortex_propose_review', 'Use for the date of a note: to give it one, or to answer one whose date came. Send one of: a date ' +
+    '(with still_valid if the person checked that it still holds), set_aside (stop using it) or no_date. If its text changed: ' +
+    'cortex_propose_correct.', ['record_id', 'expected_version'], {
+    record_id: text(128, 'Record the date is of.'),
+    expected_version: {type: 'integer', minimum: 1, maximum: Number.MAX_SAFE_INTEGER},
+    ...DATES,
+    still_valid: ONLY_TRUE('Optional. The person checked it: it holds until the new date.'),
+    set_aside: ONLY_TRUE('Optional. Stop using the note. Not a withdrawal: it can be recovered.'),
+    no_date: ONLY_TRUE('Optional. The note has no date.'),
     provenance: PROVENANCE,
     idempotency_key: KEY,
   }),
@@ -248,7 +269,7 @@ export function proposalHandler(deps: ProposalDependencies): (call: Call, signal
   // The notes a reader is served that already hold the text of this call, or almost. A text withdrawn before is
   // not among them, and nothing here says so (SC-014 rule 5).
   const notesLike = (operation: Operation, input: Record<string, unknown>) => {
-    if (operation === 'revoke') return undefined;
+    if (operation === 'revoke' || operation === 'review') return undefined;
     const replaced = operation === 'correct' ? input.record_id as string : undefined;
     let before: Labels = NO_FIELDS;
     // A note that is not there is refused later, in the order of SC-008.
@@ -265,8 +286,10 @@ export function proposalHandler(deps: ProposalDependencies): (call: Call, signal
     const origin = (input.provenance ?? {}) as {source_ref?: string; observed_at?: string};
     const source_ref = origin.source_ref ?? UNDECLARED;
     // Only what was given, so that a call without kind and project is the one it always was.
-    const labels = Object.fromEntries(['kind', 'project'].filter(key => input[key] !== undefined).map(key => [key, input[key]]));
-    const change = operation === 'observe' ? {text: input.text, expected_version: 0, ...labels} :
+    const labels = Object.fromEntries(['kind', 'project', 'valid_until', 'review_on'].filter(key => input[key] !== undefined)
+      .map(key => [key, input[key]]));
+    const change = operation === 'review' ? Object.fromEntries(['record_id', 'expected_version', 'valid_until', 'review_on', 'still_valid',
+      'set_aside', 'no_date'].filter(key => input[key] !== undefined).map(key => [key, input[key]])) : operation === 'observe' ? {text: input.text, expected_version: 0, ...labels} :
       {record_id: input.record_id, expected_version: input.expected_version,
         ...(operation === 'correct' ? {text: input.text, ...labels} : {}), reason: input.reason};
     // 5: advisory, read-only, in the launch namespace. Acceptance rechecks it.
@@ -277,6 +300,10 @@ export function proposalHandler(deps: ProposalDependencies): (call: Call, signal
       }
       const record = records.note(scope, input.record_id as string);
       if (record.version !== input.expected_version) throw new CortexError('STALE_VERSION');
+      if (operation === 'review') {
+        if (record.status !== 'current') throw new CortexError('NOT_FOUND');
+        return;
+      }
       const after = correctedLabels(input, record);
       if (operation === 'correct' && record.text?.normalize('NFC') === (input.text as string).normalize('NFC') &&
           after.kind === record.kind && after.project === record.project) {
@@ -362,8 +389,10 @@ export function proposalHandler(deps: ProposalDependencies): (call: Call, signal
       });
     } catch (error) {
       if (!(error instanceof AlreadySaved)) return failure(error);
+      const dated = input.valid_until !== undefined || input.review_on !== undefined ?
+        ' La fecha tampoco: propónla con cortex_propose_review.' : '';
       return answer(name, {schema_version: 1, operation, state: 'ALREADY_SAVED', record_id: error.recordId,
-        message: `Ese texto ya está guardado en el recuerdo ${error.recordId}: no se ha propuesto nada.`});
+        message: `Ese texto ya está guardado en el recuerdo ${error.recordId}: no se ha propuesto nada.${dated}`});
     }
   };
 }

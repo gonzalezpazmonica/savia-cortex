@@ -1,5 +1,6 @@
 // SC-019: `cortex ordenar`, the tidy tray from the terminal: buscar (SC-020, and SC-023 with a model), lista, ver, aplicar and deshacer. The order of `aplicar` comes on
 // standard input, with the hashes that `ver` gave. docs/contracts/tidy-v0.md describes it.
+import { suggestDates } from './review_suggest.ts';
 import { existsSync } from 'node:fs';
 import { configPathFromEnv } from './egress_config.ts';
 import { calls, describeDestination } from './egress_cli.ts';
@@ -398,6 +399,9 @@ export async function tidyCommand(argv: string[]) {
     try {
       if (args.verb === 'buscar') {
         found = searchNotes(tray, main, scope);
+        // SC-034: a date written in a note is proposed as the day it holds until. It waits for its own yes.
+        const dates = suggestDates(main, scope, args.proposals);
+        if (dates > 0) process.stderr.write(JSON.stringify({notice: 'VALIDITY_DATES_PROPOSED', count: dates}) + '\n');
         if (args.model === undefined) print({schema_version: 1, ...found}, searchText(found));
       } else if (args.verb === 'lista') {
         const summary = tray.summary(main, scope);
