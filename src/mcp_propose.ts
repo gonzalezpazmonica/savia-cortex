@@ -404,7 +404,8 @@ export function openProposals(options: Omit<ProposalDependencies, 'proposals' | 
   const pending = (): Pending | null => {
     try {
       const all = proposals.list({state: 'PENDING'}, options.identity.scope);
-      return {count: all.length, proposals: all.slice(0, MAX_LISTED_PENDING)
+      // SC-032: those of a thing with a name are counted and not listed, so that the published shape of the status stays.
+      return {count: all.length, proposals: all.filter(item => item.operation !== 'entity').slice(0, MAX_LISTED_PENDING)
         .map(({proposal_id, operation, expires_at}) => ({proposal_id, operation, expires_at}))};
     } catch {
       options.diagnostic('UNAVAILABLE');

@@ -1085,6 +1085,8 @@ const NOT_YET: Array<[string, (b: Base) => void]> = [
   ['agenda', b => void b.use(store => intend(b, store, 'una tarea inventada'))],
   ['inquiries', b => { const question = b.save('¿por qué gotea el depósito inventado?');
     b.use(store => runResearch(store, b.scope, 'open', {question_record_id: question, idempotency_key: 'o'})); }],
+  ['names', b => void b.use(store => store.acceptProposal(b.scope, 'thing-1', {operation: 'entity', action: 'create', name: 'el molino inventado', class: 'sitio'},
+    () => {}))],
 ];
 const inDays = (days: number) => new Date(Date.now() + days * 86_400_000).toISOString();
 const intend = (b: Base, store: Store, text: string) => (runAgenda(store, b.scope, 'add', {source_ref: 'invented:agenda', observed_at: '2026-12-20T09:00:00Z', text,
@@ -1223,7 +1225,8 @@ test('every table of the database is known to the join, by the copy it makes fir
   const declared = [...TABLES.join('\n').matchAll(/CREATE TABLE IF NOT EXISTS (\w+)/g)].map(found => found[1]);
   const taken = ['cortex_meta', 'records', 'receipts', 'proposal_outcomes', 'supersessions', 'superseded_texts', 'departures', 'withdrawal_overrides', 'claims', 'claim_refs',
     'statement_sources', 'withdrawals', 'withdrawal_sources'];
-  const parts = ['agenda_outcomes', 'agenda_deferrals', 'source_revisions', 'source_notes', 'source_reasons', 'source_seals', 'research_links', 'research_reopenings'];
+  const parts = ['agenda_outcomes', 'agenda_deferrals', 'source_revisions', 'source_notes', 'source_reasons', 'source_seals', 'research_links', 'research_reopenings',
+    'entity_names', 'entity_exclusions'];
   assert.deepEqual(declared.filter(name => !taken.includes(name) && !parts.includes(name)).sort(), Object.values((bundle as Json).NOT_JOINED).sort());
   // One that is not in this list has to be put in one of the two: joined, or said by name.
   assert.deepEqual(Object.keys((bundle as Json).NOT_JOINED).sort(), NOT_YET.map(([name]) => name).sort());
