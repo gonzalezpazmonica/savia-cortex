@@ -372,3 +372,73 @@ test('B3: a join names the questions of the source that do not enter, in the sum
   assert.deepEqual(reportIn(done.stderr)?.left_out, left);
   assert.ok(!done.stderr.includes('zarzaparrilla') && !text.includes('zarzaparrilla'));
 });
+
+const SECRET = 'la zarzaparrilla cobalto';
+const MENTIONS = 'El sótano inventado guarda la zarzaparrilla cobalto, junto a la puerta.';
+// What the table holds, as `lista` hides the text of a question that says something withdrawn.
+const questionsIn = (path: string) => {
+  const db = new DatabaseSync(path, {readOnly: true});
+  try { return db.prepare('SELECT question FROM control_questions').all().map(row => String(row.question)); } finally { db.close(); }
+};
+
+test('B4: restoring a copy made before a withdrawal does not bring back a question that says it', t => {
+  const {w, note, keep, beside, restore} = world(t);
+  const secret = note(SECRET);
+  note(MENTIONS);
+  note(OPENS);
+  keep(['--buscar', SECRET]);
+  keep(['--encontrar', ASK]);
+  const set = join(w.dir, 'copia');
+  ok(w, 'export-set', {directory: set});
+  ok(w, 'revoke', revocation('gone', secret));
+  const back = beside('back.sqlite');
+  const restored = restore(set, back);
+  assert.equal(restored.status, 0, restored.stderr);
+  assert.deepEqual(questionsIn(back), [ASK]);
+});
+
+test('B4: a join takes no question that says what the source or the destination withdrew', t => {
+  for (const who of ['source', 'destination'] as const) {
+    const {main, other, apply} = joined(t);
+    main.note('La luz inventada se paga en enero.');
+    other.note(MENTIONS);
+    other.note(OPENS);
+    const withdrawing = who === 'source' ? other : main;
+    const secret = withdrawing.note(SECRET);
+    other.keep(['--buscar', SECRET]);
+    other.keep(['--encontrar', ASK]);
+    ok(withdrawing.w, 'revoke', revocation('gone', secret));
+    const done = apply();
+    assert.equal(done.status, 0, done.stdout + done.stderr);
+    assert.deepEqual(questionsIn(main.w.db), [ASK], who);
+  }
+});
+
+test('B4: a proposal is not accepted once its text was withdrawn, or a note it expects is not in use', t => {
+  const {w, note, controls, done} = world(t);
+  const secret = note(SECRET);
+  note(MENTIONS);
+  const quoting = done('guardar', ['--buscar', SECRET]);
+  const opens = note(OPENS);
+  const stale = done('guardar', ['--encontrar', ASK]);
+  ok(w, 'revoke', revocation('gone', secret));
+  ok(w, 'revoke', revocation('away', opens));
+  for (const [draft, code] of [[quoting, 'WITHDRAWN_BEFORE'], [stale, 'STALE_VERSION']] as const) {
+    const run = controls('aceptar', [draft.draft_id]);
+    assert.equal(run.status, 1, run.stdout);
+    assert.equal(JSON.parse(run.stderr.trim().split('\n').at(-1)!).error, code);
+  }
+  assert.deepEqual(questionsIn(w.db), []);
+});
+
+test('B4: a question that joins expects its notes under the identifiers they have in the destination', t => {
+  const {main, other, apply} = joined(t);
+  const here = main.note(OPENS);
+  const there = other.note(OPENS);
+  assert.notEqual(here, there);
+  other.keep(['--encontrar', ASK]);
+  const done = apply();
+  assert.equal(done.status, 0, done.stdout + done.stderr);
+  assert.deepEqual(main.done('lista').questions.map((row: Json) => row.expected), [[here]]);
+  assert.equal(main.run().report.results[0].outcome, 'same');
+});
