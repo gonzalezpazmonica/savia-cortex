@@ -414,7 +414,8 @@ test('every column of the file is derived, or passes the check of what was withd
   assert.deepEqual(columns.filter(name => !DERIVED.includes(name)).sort(), Object.keys(PUT).sort());
   // Written straight into the file, so that only the check made on reading stands between it and the person.
   for (const column of columns.filter(name => !DERIVED.includes(name))) {
-    w.preguntas('borrar', '--todas');
+    // A file with this row alone: the tests of this file share the state directory.
+    rmSync(LOG);
     w.find('portillo del palomar');
     const file = new DatabaseSync(LOG);
     file.prepare(`UPDATE asked SET ${column}=?`).run(words);
