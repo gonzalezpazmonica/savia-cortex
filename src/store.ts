@@ -368,7 +368,7 @@ export class Store {
     }).receipt) as unknown as {research_id: string; receipt: string};
   }
 
-  // SC-029: every note saved under a project, in force or not: identifiers only.
+  // SC-031: every note saved under a project, in force or not: identifiers only.
   projectNotes(namespace: string, project: string): string[] {
     return this.db.prepare('SELECT id FROM records WHERE namespace=? AND project=?').all(namespace, project).map(row => String(row.id));
   }
@@ -403,6 +403,33 @@ export class Store {
   withdrawalState(namespace: string): string {
     this.ledger.marks = undefined;
     return ledgers.marksState(this.ledger, namespace);
+  }
+
+  // SC-030: whether one of two texts says the other whole.
+  static saysEither(text: string, other: string): boolean {
+    return repeats(text, other) || repeats(other, text);
+  }
+
+  // SC-030: runs `apply` while no other process can write the database, so that nothing is withdrawn during it. It writes
+  // nothing in it.
+  static holdingWrites<T>(path: string, apply: () => T): T {
+    waitForRestore(path, RESTORE_WAIT_MS);
+    const db = new DatabaseSync(path);
+    try {
+      try {
+        db.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}`);
+        db.exec('BEGIN IMMEDIATE');
+      } catch (error) { throw new CortexError('UNAVAILABLE', undefined, error); }
+      return apply();
+    } finally {
+      // Closing undoes the transaction, which changed nothing.
+      db.close();
+    }
+  }
+
+  // SC-030: what a withdrawal can take from this namespace and what it has taken (src/history.ts).
+  withdrawable(namespace: string) {
+    return history.withdrawable(this.db, namespace);
   }
 
   private withdrawnWhen(namespace: string, ids: string[]) {
@@ -897,7 +924,7 @@ export class Store {
       // SC-030: and the proposals made from a text that say what goes, while the text is still in hand.
       forgetProposed(this.path, erased.flatMap(({namespace, id}) => {
         const text = this.goneTexts.get(id)?.text;
-        return text === undefined ? [] : [{namespace, held: (other: string) => repeats(text, other) || repeats(other, text)}];
+        return text === undefined ? [] : [{namespace, held: (other: string) => Store.saysEither(text, other)}];
       }));
       this.db.exec('COMMIT');
       ledgers.recordSuperseded(this.ledger);

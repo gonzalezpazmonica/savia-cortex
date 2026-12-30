@@ -6,11 +6,11 @@ Cortex counts how many times it has given each note, and uses it only to order: 
 
 ## What counts
 
-Counts: a note given by `search`, `find`, any step of `cortex read` (`get`, `list`, `search`, `find`, the start of a session and `history`) or the work context (`cortex context`), and by the MCP tools that give the same: `cortex_search`, `cortex_find`, `cortex_get`, `cortex_history` and `cortex_context`. Once per reply.
+Counts: a note given by `search`, `find`, any step of `cortex read` (`get`, `list`, `search`, `find`, the start of a session, `history` and `due`) or the work context (`cortex context`), and by the MCP tools that give the same: `cortex_search`, `cortex_find`, `cortex_get`, `cortex_history` and `cortex_context`. Once per reply.
 
 Does not count: what the tidy tray shows you, what a tidy with a model reads, `status`, copies, restores, imports.
 
-Kept per note: its identifier and version, the number of times and the day of the last one, which is the day in UTC: just after midnight where you are, it may still be the day before. Not what was asked, who asked, the text or the time. The counts stay on this machine, in the state directory (`uses/`); no backup or export carries them, so a restore somewhere else starts at zero.
+Kept per note: its identifier and version, the number of times and the day of the last one, which is the day in UTC: just after midnight where you are, it may still be the day before. Not what was asked, who asked, the text or the time. The counts stay on this machine, in the state directory (`uses/`); no backup or export carries them, so a restore somewhere else starts at zero. A join of databases does not bring the counts of the source either.
 
 ## See and set to zero
 

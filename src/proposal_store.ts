@@ -1,4 +1,4 @@
-import { endProposals, goneProposals } from './perceived.ts';
+import { endWithdrawn } from './perceived.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import { closeSync, constants, existsSync, fchmodSync, fstatSync, lstatSync, openSync, readlinkSync, realpathSync, statSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
@@ -458,7 +458,7 @@ export class ProposalStore {
     }
     this.expire();
     // SC-030: those that say what was withdrawn since.
-    endProposals(this.db, goneProposals(this.mainPath), this.iso());
+    endWithdrawn(this.db, this.mainPath, this.iso());
   }
 
   private accepted(id: string, receipt: ApplyReceipt) {
@@ -690,10 +690,15 @@ export class ProposalStore {
           const late = this.clockBehind(before);
           if (late) throw late;
           if (String(before.expires_at) <= this.iso()) throw new CortexError('PROPOSAL_EXPIRED');
+          // SC-030: a withdrawal made while this yes waited for the database could not write in this store.
+          endWithdrawn(this.db, this.mainPath, this.iso());
+          if (this.find(wanted)!.state !== 'PENDING') throw new CortexError('SOURCE_WITHDRAWN');
         }, options.despite, options.keepBoth, options.door);
       } catch (error) {
         if (!(error instanceof CortexError)) throw error;
         if (error.code === 'PROPOSAL_EXPIRED') this.expire();
+        // It has ended already; the database takes note, as of any refusal that ends one.
+        else if (error.code === 'SOURCE_WITHDRAWN') options.main.recordOutcome(scope, wanted, 'FAILED', error.code);
         else if (FINAL_REFUSALS.includes(error.code)) end(error.code);
         else throw error;
         return done(false);

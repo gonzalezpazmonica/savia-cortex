@@ -130,7 +130,7 @@ function readText(path: string): {source: string; hash: string; observed_at: str
 
 export type Out = {secret: number; withdrawn: number; too_long: number};
 type Plan = {hash: string; observed_at: string; namespace: string; principal: string; packs: Unit[][]; removed: Unit[]; out: Out;
-  state: string; repeated: boolean};
+  state: string; repeated: boolean; before?: ReturnType<Store['withdrawable']>};
 // `repeated`: this file, as it is, had its pass already; nothing of it is looked at or sent again.
 export type Prepared = {notice: FileNotice; packs: string[][]; out: Out; repeated: boolean};
 
@@ -163,8 +163,9 @@ function plan(where: Where): Plan {
     Array.from({length: unit.lines[1] - unit.lines[0] + 1}, (_, i) => unit.lines[0] + i).some(line => secret.has(line)));
   const clear = units.filter(unit => !hidden.includes(unit));
   const main = new Store(where.database, true);
-  let gone: Set<Unit>, state: string;
+  let gone: Set<Unit>, state: string, before: Plan['before'];
   try {
+    before = main.withdrawable(namespace);
     state = main.withdrawalState(namespace);
     gone = withdrawnUnits(main, namespace, source, clear);
   } finally {
@@ -180,7 +181,7 @@ function plan(where: Where): Plan {
     packs.at(-1)!.push(unit);
     room -= size(unit);
   }
-  return {hash, observed_at, namespace, principal, packs, state, repeated: false, removed: [...hidden, ...gone, ...long],
+  return {hash, observed_at, namespace, principal, packs, state, before, repeated: false, removed: [...hidden, ...gone, ...long],
     out: {secret: hidden.length, withdrawn: gone.size, too_long: long.length}};
 }
 
@@ -246,8 +247,8 @@ export async function perceive(where: Where, yes: string, signal?: AbortSignal):
   // Before anything leaves: a proposal store that cannot be used stops it here.
   const queue = new ProposalStore(where.proposals, {mainPath: where.database});
   try {
-    // A withdrawal finds there what is proposed from this text.
-    rememberStore(where.database, resolve(where.proposals));
+    // A withdrawal finds there what is proposed from this text. Written with the database held, as a withdrawal writes it.
+    Store.holdingWrites(where.database, () => rememberStore(where.database, resolve(where.proposals)));
     const chosen = new Set<Unit>();
     const strangers = new Set<string>();
     const parts = new Set<string>();
@@ -294,8 +295,16 @@ export async function perceive(where: Where, yes: string, signal?: AbortSignal):
     const room = where.max - before.filter(proposal => proposal.state === 'PENDING' && proposal.key.startsWith(`perceive:${short(name)}:`)).length;
     const seen = new Set<string>();
     const ids: string[] = [];
+    // Some note withdrawn since the texts were read, and not among them: what it said cannot be compared.
+    let blind = false;
     const main = new Store(where.database, true);
-    try {
+    // With the database held: what is withdrawn from here on finds the proposals, and what was before is seen here.
+    try { Store.holdingWrites(where.database, () => {
+      // What went while the model was answering: a sentence of a note is not told by the marks, only a whole text.
+      const lost = [...main.withdrawable(made.namespace).withdrawn].filter(id => !made.before?.withdrawn.has(id))
+        .map(id => made.before?.texts.get(id));
+      blind = lost.includes(undefined);
+      const went = (text: string) => blind || lost.some(gone => Store.saysEither(gone!, text));
       for (const unit of [...chosen].sort((a, b) => a.at - b.at)) {
         const near = loose(unit.text);
         if (seen.has(near)) continue;
@@ -304,7 +313,7 @@ export async function perceive(where: Where, yes: string, signal?: AbortSignal):
         const key = `perceive:${short(name)}:${short(near)}`;
         const mine = before.filter(proposal => proposal.key === key || proposal.key.startsWith(`${key}:`));
         const same = main.sameText(made.namespace, unit.text);
-        if (main.withdrawnBefore(made.namespace, unit.text, true).length > 0) out.withdrawn++;
+        if (went(unit.text) || main.withdrawnBefore(made.namespace, unit.text, true).length > 0) out.withdrawn++;
         else if (same.identical.length + same.similar.length > 0) out.kept++;
         else if (waiting.has(near)) out.waiting++;
         else if (mine.some(proposal => proposal.state === 'REJECTED' || proposal.state === 'ACCEPTED')) out.answered++;
@@ -321,11 +330,11 @@ export async function perceive(where: Where, yes: string, signal?: AbortSignal):
           }
         }
       }
-    } finally {
+    }); } finally {
       main.close();
     }
     // A pass cut short, or with something that could not be looked at or queued, may be made again.
-    if (stopped === null && unusable === 0 && out.no_room === 0 && !made.repeated) queue.recordPass(scope, made.hash, ids);
+    if (stopped === null && unusable === 0 && out.no_room === 0 && !blind && !made.repeated) queue.recordPass(scope, made.hash, ids);
     return {added: ids.length, out, notice, sent, unusable, stopped};
   } finally {
     queue.close();

@@ -1,7 +1,8 @@
 // SC-030: what a sentence proposed from a text does when a note that holds it is withdrawn (SC-031 and SC-019 keep no
 // text; a proposal does, while it waits). A withdrawal has the text in its hands and does not know where the proposals
 // are, so `cortex perceive` writes that down in the state directory, one file per database. The withdrawal looks there
-// and ends the proposals that say what goes. Only their identifiers are written, never a text.
+// and ends the proposals that say what goes. Only identifiers, namespaces and times are written, never a text. Whoever
+// writes this record holds the database for writing (a withdrawal is a write of it), so two never write it at once.
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -12,7 +13,8 @@ const BUSY_MS = 200;
 // The keys of `cortex perceive` (src/perceive.ts).
 const PERCEIVED = "state='PENDING' AND substr(idempotency_key, 1, 9)='perceive:'";
 
-type Registry = {stores: string[]; gone: string[]};
+// `unsure`: by namespace, when a note was withdrawn and a store could not be read to tell which proposals said it.
+type Registry = {stores: string[]; gone: string[]; unsure?: Record<string, string>};
 
 function registryPath(database: string): string | undefined {
   const mirror = ledgerPaths(database)[1];
@@ -21,7 +23,9 @@ function registryPath(database: string): string | undefined {
 
 function registry(file: string): Registry {
   if (!existsSync(file)) return {stores: [], gone: []};
-  return JSON.parse(readFileSync(file, 'utf8')) as Registry;
+  const held = JSON.parse(readFileSync(file, 'utf8')) as Registry;
+  if (!Array.isArray(held?.stores) || !Array.isArray(held.gone)) throw new Error('not the record of the stores');
+  return held;
 }
 
 function write(file: string, held: Registry): void {
@@ -46,35 +50,55 @@ export function endProposals(db: DatabaseSync, ids: string[], at: string): void 
     WHERE ${PERCEIVED} AND id IN (SELECT value FROM json_each(?))`).run(at, JSON.stringify(ids));
 }
 
-export function goneProposals(database: string): string[] {
+// Ends the proposals of a store that say, or may say, what was withdrawn from the database. When what was withdrawn
+// cannot be told, all that was proposed from a text ends: proposing the file again brings it back.
+export function endWithdrawn(db: DatabaseSync, database: string, at: string): void {
+  let held: Registry;
   try {
     const file = registryPath(database);
-    return file === undefined ? [] : registry(file).gone;
+    if (file === undefined) return;
+    held = registry(file);
   } catch {
-    return [];
+    db.prepare(`UPDATE proposals SET state='FAILED', failure_code='SOURCE_WITHDRAWN', payload=NULL, decided_at=?
+      WHERE ${PERCEIVED}`).run(at);
+    return;
+  }
+  endProposals(db, held.gone, at);
+  for (const [namespace, since] of Object.entries(held.unsure ?? {})) {
+    db.prepare(`UPDATE proposals SET state='FAILED', failure_code='SOURCE_WITHDRAWN', payload=NULL, decided_at=?
+      WHERE ${PERCEIVED} AND namespace=? AND proposed_at<=?`).run(at, namespace, since);
   }
 }
 
 // `lost` says of a text of a namespace whether it says what is being withdrawn. It never fails: the withdrawal stands
 // whatever happens here. The identifiers are written down first, so that a store that is busy now, as the one of a yes
-// that is being applied is, drops them the next time it is opened.
+// that is being applied is, drops them the next time it is opened; of one that cannot even be read, the namespace is.
 export function forgetProposed(database: string, lost: Array<{namespace: string; held: (text: string) => boolean}>): void {
   try {
     const file = registryPath(database);
     if (file === undefined || lost.length === 0 || !existsSync(file)) return;
     const known = registry(file);
+    // Each step on its own: what fails in one does not keep the next from being done.
+    const keep = () => { try { write(file, known); } catch { /* the stores are still written in */ } };
     for (const store of known.stores.filter(path => existsSync(path))) {
+      let ids: string[];
       try {
         const reader = new DatabaseSync(store, {readOnly: true});
-        let ids: string[];
         try {
           reader.exec(`PRAGMA busy_timeout = ${BUSY_MS}`);
           ids = lost.flatMap(({namespace, held}) => reader.prepare(`SELECT id, payload FROM proposals WHERE namespace=? AND ${PERCEIVED}`)
             .all(namespace).filter(row => held(String((JSON.parse(String(row.payload)) as {text: unknown}).text))).map(row => String(row.id)));
         } finally { reader.close(); }
-        if (ids.length === 0) continue;
-        known.gone = [...new Set([...known.gone, ...ids])];
-        write(file, known);
+      } catch {
+        const at = new Date().toISOString();
+        known.unsure = {...known.unsure, ...Object.fromEntries(lost.map(({namespace}) => [namespace, at]))};
+        keep();
+        continue;
+      }
+      if (ids.length === 0) continue;
+      known.gone = [...new Set([...known.gone, ...ids])];
+      keep();
+      try {
         const db = new DatabaseSync(store);
         try {
           db.exec(`PRAGMA busy_timeout = ${BUSY_MS}`);

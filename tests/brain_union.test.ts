@@ -152,17 +152,18 @@ test('the note of an intention that asks for attention counts, from the due step
   const [due] = f.read({op: 'due', project: 'taller'});
   const id = due!.items[0].record_id as string;
   assert.deepEqual(f.counts(), {[id]: 1}, 'due');
-  // With no room for any note, the text comes only in the section.
-  const [start] = f.read({...START, max_bytes: 1, attention: {max_bytes: 4096}});
-  assert.deepEqual(start!.notes, []);
+  // A long fact takes all the room of the notes: the text of the intention comes only in the section.
+  const long = f.note('Un dato inventado muy largo del telar. '.repeat(100), {project: 'taller', kind: 'fact'});
+  const [start] = f.read({...START, max_bytes: 2048, attention: {max_bytes: 4096}});
+  assert.deepEqual(start!.notes.map((note: Json) => note.record_id), [long]);
   assert.equal(start!.attention.items[0].record_id, id);
-  assert.deepEqual(f.counts(), {[id]: 2}, 'start with attention');
+  assert.deepEqual(f.counts(), {[id]: 2, [long]: 1}, 'start with attention');
   // Both in one reply, and the note among the notes too: once.
-  f.read({...START, attention: {max_bytes: 4096}}, {op: 'due', project: 'taller'});
-  assert.deepEqual(f.counts(), {[id]: 3}, 'once per reply');
+  f.read({...START, max_bytes: 32_000, attention: {max_bytes: 4096}}, {op: 'due', project: 'taller'});
+  assert.deepEqual(f.counts(), {[id]: 3, [long]: 2}, 'once per reply');
   // An item without the text of a note gives no note.
   f.main(store => store.delivered(scope, {steps: [{op: 'due', items: [{claim_id: 'invented'}, {record_id: id, untrusted_text: ''}]}]}));
-  assert.deepEqual(f.counts(), {[id]: 3});
+  assert.deepEqual(f.counts(), {[id]: 3, [long]: 2});
 });
 
 test('what the tray shows is not a delivery, nor is a status or a copy', {timeout: HANG_MS}, async t => {

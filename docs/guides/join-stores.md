@@ -78,6 +78,6 @@ The copy holds the texts of that day, also those you withdraw later. Once you ar
 
 ## What does not come
 
-Claims, proposals, idempotency keys, notes of other namespaces of the source, and the free reasons of old corrections. A program that sends an old request again to the joined database saves the note again. If the total passes 4,096 notes, `export` no longer works; the summary warns.
+Claims, proposals, idempotency keys, use counts, notes of other namespaces of the source, and the free reasons of old corrections. A program that sends an old request again to the joined database saves the note again. If the total passes 4,096 notes, `export` no longer works; the summary warns.
 
 The same sentence with a label inside (`[decision] …`) and without it are two notes. The summary counts them as similar and you decide later which one to correct or withdraw.
