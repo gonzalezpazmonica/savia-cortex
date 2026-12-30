@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs';
 import { warnBackup } from './backup_warning.ts';
 import { BatchError, parseBatch, runBatch } from './batch.ts';
 import { checkSet, openSet, setRequest } from './bundle_set.ts';
+import { aroundRestore } from './control.ts';
 import { WithdrawnBefore } from './errors.ts';
 import { isExpired, loadIdentity } from './identity.ts';
 import { defaultLocation, requireDefault } from './location.ts';
@@ -40,19 +41,20 @@ function restoreWaitFromEnv(): number | undefined {
 // answers a `restore` that stopped. Undefined for anything else.
 function answerFlags(command: string | undefined, flags: string[]) {
   const keep: string[] = [];
-  let skip = false;
+  let skip = false, compareWith: string | undefined;
   for (let i = 0; i < flags.length; i++) {
     if (flags[i] === '--skip-withdrawal-check' && !skip && (isRestore(command) || command === 'observe' || command === 'batch')) skip = true;
     else if (flags[i] === '--keep' && isRestore(command) && flags[i + 1]) keep.push(flags[++i]);
+    else if (flags[i] === '--compare-with' && isRestore(command) && compareWith === undefined && flags[i + 1]) compareWith = flags[++i];
     else return undefined;
   }
-  return {skipWithdrawalCheck: skip, keep};
+  return {skipWithdrawalCheck: skip, keep, compareWith};
 }
 
 // SC-006 annex A7: `--default`, where the two paths go, names the default memory of the person; the commands of
-// `proposals` also take its queue. Anywhere else it is an argument like any other, and refused as such.
+// `proposals` and `controles` also take its queue. Anywhere else it is an argument like any other, and refused as such.
 function withDefault(args: string[]): string[] {
-  const at = args[0] === 'proposals' ? 2 : 1;
+  const at = args[0] === 'proposals' || args[0] === 'controles' ? 2 : 1;
   if (args[at] !== '--default') return args;
   const found = requireDefault();
   const paths = [found.identity.path, found.database.path, ...at === 2 ? [found.proposals.path] : []];
@@ -87,6 +89,8 @@ async function main() {
   const args = withDefault(given);
   // SC-008 acceptance has its own arguments and reads no standard input.
   if (args[0] === 'proposals') return runProposals(args.slice(1));
+  // SC-035: the control questions of the person, with arguments of their own.
+  if (args[0] === 'controles') return (await import('./control_cli.ts')).controlCommand(args.slice(1));
   if (args[0] === 'claims') return (await import('./claims_cli.ts')).runClaims(args.slice(1));
   if (args[0] === 'depends') return (await import('./dependencies_cli.ts')).runDepends(args.slice(1));
   if (args[0] === 'context') return (await import('./context_cli.ts')).runContext(args.slice(1));
@@ -146,6 +150,9 @@ async function main() {
   if (command === 'restore-set') openSet(scope, input);
   // A runtime without FTS5 is left for the store to report.
   if (fts5Problem() === undefined && command !== 'read') checkInput(scope, command, input);
+  // SC-035: the control questions of the database given to compare with are asked before anything is restored.
+  const compared = isRestore(command) ? aroundRestore(command as 'restore', scope, answers.compareWith,
+    () => new Store(databasePath, true), path => new Store(path, true), command === 'restore-set' ? openSet(scope, input).manifest.sections.control_questions : 0) : undefined;
   // SC-008: a restore invalidates the pending proposals of the namespace. The proposal store is
   // only touched when the operator names it, and it is opened before the main database so that
   // a path that is the main database is refused before anything is created.
@@ -181,6 +188,8 @@ async function main() {
     } finally {
       store.close();
     }
+    // SC-035: once the store is closed, which lets go of the lock of the restore.
+    compared?.(true);
     // Only once the restore has validated and applied: a rejected restore changes nothing, so
     // it must not end any proposal. If this step fails the restore stands, and the command
     // still exits with an error.
@@ -192,6 +201,9 @@ async function main() {
         `proposals could not be ended (${error.detail ?? error.code}). If the database of that proposal store is lost ` +
         'for good, discard the proposal store.', error);
     }
+  } catch (error) {
+    compared?.(false);
+    throw error;
   } finally {
     proposals?.close();
   }

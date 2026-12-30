@@ -10,6 +10,7 @@ import { type Answers, completeLedger, criteriaIn, type Hidden, leaving, MAX_BUN
 import { condition, MATCHES, MAX_CONDITIONS } from './agenda.ts';
 import { SEEN } from './attention.ts';
 import * as claims from './claims.ts';
+import * as control from './control.ts';
 import * as criteria from './criteria.ts';
 import { GROUP } from './dependencies.ts';
 import { CortexError } from './errors.ts';
@@ -58,6 +59,9 @@ type Section = {
   read: (value: unknown) => object;
   // What the items are ordered by, each greater than the one before. Without it they go in the order they were written.
   key?: (item: any) => string[];
+  // Named in the manifest only when the copy has any: a copy without it is read as it always was, and a version of Cortex
+  // that does not know the section refuses one that has it.
+  optional?: true;
 };
 
 const id = (value: unknown) => bounded(value, 128);
@@ -296,6 +300,14 @@ export const SECTIONS: Section[] = [
       return {research_id: id(data.research_id), position: count(data.position, 1), claim_id: id(data.claim_id), record_id: id(data.record_id),
         version: count(data.version, 1), recorded_at: timestamp(data.recorded_at)};
     }},
+  // SC-035. One whose text holds a withdrawn one is not in the snapshot: see `keptBack`.
+  {name: 'control_questions', table: 'control_questions', columns: control.COLUMNS, optional: true,
+    items: source => rows(source, 'id, question, read, expected, absent, principal, recorded_at', 'control_questions', 'rowid'),
+    read(value) {
+      const data = object(value);
+      const {expected, absent, ...held} = control.questionFrom({...data, expected: JSON.parse(String(data.expected)), absent: JSON.parse(String(data.absent))});
+      return {...held, expected: JSON.stringify(expected), absent: JSON.stringify(absent), recorded_at: timestamp(held.recorded_at)};
+    }},
 ];
 
 // What is known of the notes before the first one is written, in tables that go away with the transaction or at its end: how
@@ -394,13 +406,15 @@ export function uncovered(db: DatabaseSync): string[] {
 }
 
 // The request of both commands. `history` is only of the export.
-export function setRequest(input: unknown, exporting: boolean): {directory: string; withHistory: boolean} {
+export function setRequest(input: unknown, exporting: boolean): {directory: string; withHistory: boolean; withQuestions: boolean} {
   const data = object(input);
-  const keys = ['directory', 'namespace', ...(exporting ? ['history'] : [])];
-  if (Object.keys(data).some(key => !keys.includes(key)) || (data.history !== undefined && typeof data.history !== 'boolean')) {
+  // SC-035: the control questions are text of the person, and can be left out of a copy that is for somebody else.
+  const keys = ['directory', 'namespace', ...(exporting ? ['history', 'control_questions'] : [])];
+  if (Object.keys(data).some(key => !keys.includes(key)) || (data.history !== undefined && typeof data.history !== 'boolean') ||
+      (data.control_questions !== undefined && typeof data.control_questions !== 'boolean')) {
     throw new CortexError('INVALID_INPUT');
   }
-  return {directory: resolve(bounded(data.directory, 4096)), withHistory: data.history === true};
+  return {directory: resolve(bounded(data.directory, 4096)), withHistory: data.history === true, withQuestions: data.control_questions !== false};
 }
 
 // The snapshot: a private database file with what the copy is going to carry, taken in one go under the write lock, so
@@ -450,7 +464,7 @@ function openSnapshot(file: string, partial: string): DatabaseSync {
 // What is not to be given, as the database and its ledger say it now: with the write lock no withdrawal is half way.
 type Kept = {hidden: Set<string>; away: Set<string>; withheld: Set<string>; named: Set<string>; owed: Set<string>; barred: Set<string>};
 
-function keptBack(db: DatabaseSync, ledger: Ledger, namespace: string, {hiddenByLedger, gone}: Hidden): Kept {
+function keptBack(db: DatabaseSync, ledger: Ledger, namespace: string, {hiddenByLedger, gone}: Hidden, withQuestions: boolean): Kept {
   // What derives from a note that only the ledger knows as withdrawn is as hidden as if the database knew.
   const named = hiddenByLedger();
   const below = claims.descendants(db, namespace, [...named], Infinity)!;
@@ -463,6 +477,7 @@ function keptBack(db: DatabaseSync, ledger: Ledger, namespace: string, {hiddenBy
     .filter(row => hidden.has(String(row.record_id)) || held.get(namespace, String(row.record_id)) === undefined).map(row => String(row.claim_id)));
   const given = new Set(criteriaIn(db, ledger, namespace).map(row => row.criterion_id));
   const barred = new Set(criteria.stored(db, namespace).map(row => row.criterion_id).filter(name => !given.has(name)));
+  for (const held of control.stored(db, namespace)) if (!withQuestions || within(ledger, namespace, held.question).length > 0) barred.add(held.id);
   return {named, away, hidden, withheld, owed: unionsOwed(db, namespace), barred};
 }
 
@@ -508,7 +523,7 @@ function takeSnapshot(to: DatabaseSync, path: string, namespace: string, {hidden
       erased: `CASE WHEN ${known} AND form IS NULL) THEN 1 ELSE erased END`},
   };
   // A rule that names a withdrawn text would be its text again.
-  const only: Record<string, string> = {criteria: ` AND NOT ${among('barred')}`};
+  const only: Record<string, string> = {criteria: ` AND NOT ${among('barred')}`, control_questions: ` AND NOT ${among('barred')}`};
   for (const {table, columns, omitted} of TABLES) {
     const all = ['namespace', ...columns, ...Object.keys(omitted ?? {})];
     to.exec(`CREATE TABLE ${table} AS SELECT ${all.join()} FROM src.${table} WHERE 0`);
@@ -643,7 +658,7 @@ function inTurn<T>(db: DatabaseSync, take: () => T): T {
 }
 
 export function exportSet({db, ledger, path, namespace, hidden, transaction, lockMs = LOCK_MS, onStep}: Exporting, input: unknown) {
-  const {directory, withHistory} = setRequest(input, true);
+  const {directory, withHistory, withQuestions} = setRequest(input, true);
   const set_id = randomUUID();
   const name = randomUUID();
   const partial = join(dirname(directory), partialName(name));
@@ -664,7 +679,7 @@ export function exportSet({db, ledger, path, namespace, hidden, transaction, loc
       removeLeftovers(beside);
       checkDestination(directory);
       completeLedger(db, ledger);
-      const kept = keptBack(db, ledger, namespace, hidden);
+      const kept = keptBack(db, ledger, namespace, hidden, withQuestions);
       snapshot = openSnapshot(file, partial);
       try { takeSnapshot(snapshot, beside, namespace, kept, withHistory, until, onStep); } catch (error) { discard(); throw error; }
       return {kept, watermark: currentWatermark(db, ledger, namespace)};
@@ -687,6 +702,7 @@ export function exportSet({db, ledger, path, namespace, hidden, transaction, loc
     }
     for (const found of ways(source)) if (isHistory(found)) manifest.history_left_out++;
     manifest.history_left_out -= manifest.sections.history;
+    for (const {name, optional} of SECTIONS) if (optional && manifest.sections[name] === 0) delete manifest.sections[name];
     writeNew(join(partial, MANIFEST), Buffer.from(manifestText(manifest), 'utf8'));
     flushFolder(partial);
     onStep?.('publish');
@@ -751,7 +767,8 @@ export function readManifest(directory: string): Manifest {
     const sections = object(data.sections);
     if (!Array.isArray(data.parts) || data.parts.length > MAX_PARTS) throw altered;
     manifest = {schema_version: FORMAT, kind: 'set', set_id: matches(data.set_id, UUID), namespace: id(data.namespace),
-      exported_at: timestamp(data.exported_at), sections: Object.fromEntries(SECTIONS.map(({name}) => [name, count(sections[name])])),
+      exported_at: timestamp(data.exported_at), sections: Object.fromEntries(SECTIONS.filter(({name, optional}) => !optional || sections[name] !== undefined)
+        .map(({name, optional}) => [name, count(sections[name], optional ? 1 : 0)])),
       history_left_out: count(data.history_left_out),
       parts: data.parts.map((value, at) => {
         const part = object(value);
@@ -762,7 +779,7 @@ export function readManifest(directory: string): Manifest {
   // Written again from what was understood of it: any other byte is a change.
   if (manifestText(manifest) !== read.text) throw altered;
   const order = manifest.parts.map(part => SECTIONS.findIndex(({name}) => name === part.section));
-  if (order.some((place, at) => at > 0 && place < order[at - 1]) || SECTIONS.some(({name}) => manifest.sections[name] !==
+  if (order.some((place, at) => at > 0 && place < order[at - 1]) || SECTIONS.some(({name}) => (manifest.sections[name] ?? 0) !==
       manifest.parts.reduce((sum, part) => sum + (part.section === name ? part.items : 0), 0))) {
     throw invalid('SET_MANIFEST_ALTERED', 'what the manifest says of its parts does not add up');
   }
@@ -1034,6 +1051,8 @@ export function restoreSet({db, ledger, namespace, named, insert, answers, onSte
   // SC-029: as with `restore`, one that names a text withdrawn since is left out.
   write('criteria', 'criteria', row => [namespace, row.criterion_id, row.principal, row.text, JSON.stringify(row.rule), row.hash, row.state, row.via,
     row.approved_at, row.changed_at, 0], [...items('criteria')].filter(row => criteria.wordsOf(row.rule).every(name => within(ledger, namespace, name).length === 0)));
+  write('control_questions', 'control_questions', row => [namespace, row.id, row.question, row.read, row.expected, row.absent, row.principal, row.recorded_at],
+    [...items('control_questions')].filter(row => within(ledger, namespace, row.question).length === 0));
 
   const claim = claims.restorer(db, namespace, check.look);
   // There are never more than claims.MAX_CLAIMS, so they are put in their order here.
