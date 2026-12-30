@@ -6,7 +6,7 @@
 cortex read <scope.json> <database> < request.json
 ```
 
-The pair of `cortex batch`: one JSON object on stdin, one on stdout. Every step is answered from one snapshot of the database. It writes nothing in the database and does not create one that is not there; a `find` or `search` step that finds nothing notes its question in the state directory ([SC-033](../specs/SC-033-unanswered-questions.md), proposed; off with `cortex preguntas apagar`). The notes that its steps give are counted apart ([SC-031](../specs/SC-031-use-counts.md), PROPOSED); `--no-uses` gives the order without the counts.
+The pair of `cortex batch`: one JSON object on stdin, one on stdout. Every step is answered from one snapshot of the database. It does not write to the database and does not create one that is not there; a `find` or `search` step that finds nothing notes its question in the state directory ([SC-033](../specs/SC-033-unanswered-questions.md), proposed; off with `cortex preguntas apagar`). The notes that its steps give are counted apart ([SC-031](../specs/SC-031-use-counts.md), PROPOSED); `--no-uses` gives the order without the counts.
 
 ## Request
 
