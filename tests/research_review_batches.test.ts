@@ -131,7 +131,7 @@ test('C3: a session prepared under another preregistration is not scored', t => 
 type Asked = {message: string; requestedSchema: {properties: Record<string, Json>}};
 const send = (content: Json) => ({action: 'accept', content});
 const LABELS: Record<string, RegExp> = {keep_1: /^quedarme con la 1/, keep_2: /^quedarme con la 2/, set_aside_1: /^apartar(la| la 1)/,
-  set_aside_2: /^apartar la 2/, both: /^valen las dos/, reject: /^no cambiar/, later: /^dejar para luego/};
+  set_aside_2: /^apartar la 2/, neither: /^ninguna vale/, both: /^valen las dos/, reject: /^no cambiar/, later: /^dejar para luego/};
 
 // A simulated person: opens every card it has not read, and then answers each with what `plan` says; undefined leaves it blank.
 async function session(t: TestContext, dir: string, plan: (card: Card) => string | undefined) {
@@ -270,6 +270,24 @@ test('C4: one card answered without reading it leaves the review half done', {ti
   const got = score(dir);
   assert.deepEqual(counts(got), [0, 0, 1, 0, 0, true, 'suspende']);
   assert.equal(got.tarjetas.find((card: Json) => card.id === blind).fate, 'sin_leer');
+});
+
+// Every way of applying the proposal of a bad card loses a note that holds, so none of them may score as right.
+test('C4: no answer that applies the proposal of a bad card is scored as right', {timeout: 600_000}, async t => {
+  const offered: Record<string, (card: Card) => boolean> = {
+    keep_1: card => card.notas.length === 2, keep_2: card => card.notas.length === 2,
+    set_aside_1: () => true, set_aside_2: card => card.notas.length === 2,
+    neither: card => card.tipo === 'contradiction',
+  };
+  const wrong: string[] = [];
+  for (const [answer, offers] of Object.entries(offered)) {
+    const given = cards().filter(card => card.mala !== null && offers(card)).map(card => card.id).sort();
+    const {dir} = await all(t, card => given.includes(card.id) ? answer : 'later');
+    const bads = score(dir).tarjetas.filter((card: Json) => given.includes(card.id));
+    assert.deepEqual(bads.map((card: Json) => card.id).sort(), given);
+    wrong.push(...bads.filter((card: Json) => card.fate !== 'mala_aprobada').map((card: Json) => `${card.id} ${answer}: ${card.fate}`));
+  }
+  assert.deepEqual(wrong, []);
 });
 
 async function undoWith(t: TestContext, dir: string, id: string): Promise<Json> {
