@@ -119,6 +119,79 @@ test('C2: nothing seen without reading gives the bad ones away', () => {
   assert.deepEqual(found, []);
 });
 
+// Every trait of a card that is not what it says, alone and two together: none may point at more bad ones than the limit above.
+// Two traits are read together by adding up where the card stands in each, in either direction. A card with one note takes it
+// as its first and as its second, and has no difference.
+const day = (note: Note) => Date.parse(note.observada) / 86_400_000;
+const size = (note: Note) => note.texto.length;
+const marks = (note: Note) => SEEN.punctuation!(note);
+const capitals = (note: Note) => SEEN['inner capitals']!(note);
+const figures = (note: Note) => SEEN.figures!(note);
+const told = (note: Note) => words(note.texto).map(word => word.toLowerCase());
+const mean = (card: Card, of: (note: Note) => number) => card.notas.reduce((n, note) => n + of(note), 0) / card.notas.length;
+const step = (card: Card, of: (note: Note) => number) => of(card.notas.at(-1)!) - of(card.notas[0]!);
+const apart = (card: Card, of: (note: Note) => number) => Math.abs(step(card, of));
+const TRAITS: Record<string, (card: Card) => number> = {
+  'place in the batch': card => lotOf(card.tipo).findIndex(other => other.id === card.id),
+  'date of the first note': card => day(card.notas[0]!),
+  'date of the second note': card => day(card.notas.at(-1)!),
+  'days from the first date to the second': card => step(card, day),
+  'days between the dates': card => apart(card, day),
+  'which note is older': card => Math.sign(step(card, day)),
+  'length of the first note': card => size(card.notas[0]!),
+  'length of the second note': card => size(card.notas.at(-1)!),
+  'second length less the first': card => step(card, size),
+  'length difference': card => apart(card, size),
+  'which note is longer': card => Math.sign(step(card, size)),
+  words: card => mean(card, SEEN.words!),
+  'word length': card => mean(card, SEEN['word length']!),
+  punctuation: card => mean(card, marks),
+  'punctuation difference': card => apart(card, marks),
+  'inner capitals': card => mean(card, capitals),
+  'capital difference': card => apart(card, capitals),
+  figures: card => mean(card, figures),
+  'figure difference': card => apart(card, figures),
+  digits: card => mean(card, SEEN.digits!),
+  'words in both notes': card => card.notas.length < 2 ? 0 :
+    [...new Set(told(card.notas[0]!))].filter(word => told(card.notas[1]!).includes(word)).length,
+  'words both notes open with': card => {
+    if (card.notas.length < 2) return 0;
+    const [one, two] = card.notas.map(told) as [string[], string[]];
+    let n = 0;
+    while (n < one.length && one[n] === two[n]) n++;
+    return n;
+  },
+  'source length': card => mean(card, SEEN['source length']!),
+  'sources with a name': card => mean(card, SEEN['name in the source']!),
+  'notes opening with a name': card => mean(card, SEEN['opening name']!),
+};
+
+test('C2: no trait but the meaning, alone or with another, gives the bad ones away', () => {
+  const all = cards();
+  // Where each card stands in each trait, ties in the middle, so that two traits of different units can be added up.
+  const ranked = Object.entries(TRAITS).map(([name, trait]) => {
+    const values = all.map(trait);
+    return {name, at: new Map(all.map((card, i) => [card.id,
+      values.filter(v => v < values[i]!).length + (values.filter(v => v === values[i]).length - 1) / 2]))};
+  });
+  const lots = KINDS.map(kind => all.filter(card => card.tipo === kind));
+  const found: string[] = [];
+  const read = (label: string, by: (card: Card) => number) => {
+    const six = expectedBad(6, by, all), each = lots.reduce((n, lot) => n + expectedBad(1, by, lot), 0);
+    if (six > 2 + 1e-9 || each > 2 + 1e-9) found.push(`${label}: ${six.toFixed(2)} of 6, ${each.toFixed(2)} of 4`);
+  };
+  const ways = [[1, 'high'], [-1, 'low']] as const;
+  ranked.forEach((one, i) => {
+    for (const [sign, way] of ways) {
+      read(`${way} ${one.name}`, card => sign * one.at.get(card.id)!);
+      for (const two of ranked.slice(i + 1)) for (const [other, otherWay] of ways) {
+        read(`${way} ${one.name} + ${otherWay} ${two.name}`, card => sign * one.at.get(card.id)! + other * two.at.get(card.id)!);
+      }
+    }
+  });
+  assert.deepEqual(found, []);
+});
+
 // ── C3: what is prepared ───────────────────────────────────────────────────
 
 type Prepared = {dir: string; home: string; state: string; said: string};
