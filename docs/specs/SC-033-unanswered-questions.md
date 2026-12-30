@@ -11,7 +11,7 @@ relevant. `cortex preguntas` and the tool `cortex_questions` list them, most rep
 - They are kept in `questions.sqlite`, in the state directory, per database and namespace. Not in the database: its
   schema does not change, and no export, copy or join carries them.
 - Nothing says "answered": the list searches again each time it is read. A note that answers takes the question out;
-  its withdrawal or correction brings it back. A question that holds a withdrawn text is not written; one noted before
+  its withdrawal or correction brings it back. A question whose words, kind or project hold a withdrawn text is not written; one noted before
   the withdrawal is never listed, and `cortex preguntas` deletes it, also with the switch off; until that
   command is run it stays in the file.
 - A damaged file is named by the error, and `borrar --todas` removes it.

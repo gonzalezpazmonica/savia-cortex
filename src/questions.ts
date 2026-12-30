@@ -39,6 +39,14 @@ function memoryOf(database: string, namespace: string): string {
   return sha([path, namespace]);
 }
 
+// The fields of a question that hold words of the person. Whatever looks at what was typed goes through these two, on
+// noting and on reading: a new field of words is named here, and nowhere else.
+const WORDS = ['question', 'kind', 'project'] as const;
+const wordsIn = (one: Ask | Entry) => WORDS.map(field => one[field]).filter(text => typeof text === 'string');
+// The one place that says whether something withdrawn is in a question. Without the key to tell, it fails.
+const holdsWithdrawn = (store: Store, namespace: string, one: Ask | Entry) =>
+  wordsIn(one).some(text => store.withdrawnBefore(namespace, text, true).length > 0);
+
 // Two questions are the same one when they differ only in capitals, accents, spaces, punctuation and the order of the words.
 const wordsOf = (question: string) => loose(question).split(/[^\p{L}\p{N}\p{M}]+/u).filter(Boolean).sort().join(' ');
 
@@ -72,7 +80,7 @@ export function noteRead(store: Store, database: string, namespace: string, oper
     const asks = asksOf(operation, input, reply);
     if (asks.length === 0 || !recording()) return;
     // One that holds a withdrawn text is not written. Without the key to tell, this fails and nothing is noted.
-    note(database, namespace, asks.filter(ask => store.withdrawnBefore(namespace, ask.question, true).length === 0));
+    note(database, namespace, asks.filter(ask => !holdsWithdrawn(store, namespace, ask)));
   } catch {
     // Not noted. The read has been answered.
   }
@@ -104,7 +112,7 @@ const holdsSecret = (text: string) => [text, text.replace(/\s+/g, ' '), ...text.
 // Notes these questions, all in one write. One that holds what looks like a password or a key is not noted.
 export function note(database: string, namespace: string, asks: Ask[], now = new Date()) {
   const memory = memoryOf(database, namespace);
-  const kept = new Map(asks.filter(ask => ![ask.question, ask.kind, ask.project].some(text => text !== undefined && holdsSecret(text)) &&
+  const kept = new Map(asks.filter(ask => !wordsIn(ask).some(holdsSecret) &&
     relevance.queryTerms(ask.question).searched.length > 0).map(ask => [sha([memory, wordsOf(ask.question)]).slice(0, 12), ask]));
   if (kept.size === 0 || !recording()) return;
   mkdirSync(stateDir(), {recursive: true, mode: 0o700});
@@ -154,7 +162,7 @@ const unusable = (error: unknown) => new CortexError('UNAVAILABLE', `the file of
     'cannot be used now'), error);
 
 // Every question noted for one memory, answered or not, from the most asked, and how many the caps have taken out.
-export function stored(database: string, namespace: string): {entries: Entry[]; dropped: number} {
+function stored(database: string, namespace: string): {entries: Entry[]; dropped: number} {
   if (!existsSync(log())) return {entries: [], dropped: 0};
   let db: DatabaseSync | undefined;
   try {
@@ -208,7 +216,7 @@ export function unanswered(store: Store, scope: Scope, database: string, {limit 
   const questions: Entry[] = [];
   for (const entry of entries) {
     if (questions.length >= limit) break;
-    if (store.withdrawnBefore(namespace, entry.question, true).length > 0) {
+    if (holdsWithdrawn(store, namespace, entry)) {
       if (erase) forget(database, namespace, entry.id);
       continue;
     }
