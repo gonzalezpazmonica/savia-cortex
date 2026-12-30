@@ -46,13 +46,16 @@ test('each capability row records source, license, consumer, command, result and
   for (const row of capabilityRows()) {
     const label = `${row.Capability} / ${row.Candidate}`;
     for (const column of COLUMNS) assert.notEqual(row[column], '', `${label}: ${column} is empty`);
-    assert.match(row['Pinned source'], /\/blob\/[0-9a-f]{40}\//, `${label}: source pinned to a commit`);
     assert.match(row.License, /\]\(https:\/\/[^)]+\)/, `${label}: license location is linked`);
     assert.match(row.Command, /`[^`]+`/, `${label}: command is literal`);
     assert.ok(DISPOSITIONS.has(row.Disposition), `${label}: disposition ${row.Disposition}`);
     if (row.Candidate === 'Savia Vaults') {
-      assert.ok(row['Pinned source'].includes(VAULTS_PIN), `${label}: Vaults pinned as in ADR-002`);
+      // Savia is not public since 2026-12-29: path and commit in text, never a link nobody can open.
+      assert.match(row['Pinned source'], /`projects\/savia-vaults\/[^`]+`/, `${label}: source path named`);
+      assert.ok(row['Pinned source'].endsWith(`at \`${VAULTS_PIN}\``), `${label}: Vaults pinned as in ADR-002`);
+      assert.doesNotMatch(row['Pinned source'], /https?:/, `${label}: no link to a private repository`);
     } else {
+      assert.match(row['Pinned source'], /\/blob\/[0-9a-f]{40}\//, `${label}: source pinned to a commit`);
       assert.match(row['Pinned source'], /Node\.js 22\.23\.3.*SQLite 3\.51\.3/, `${label}: runtime pinned`);
     }
     if (row.Disposition === 'UNKNOWN') {
