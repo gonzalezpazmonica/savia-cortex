@@ -315,3 +315,31 @@ test('B1: by MCP a proposal answers the same for a withdrawn text as for one nev
   const change = await s.call('cortex_control_propose', {replaces: id});
   assert.deepEqual([change.state, change.question], ['PENDING', null]);
 });
+
+// A report written after an operation says no text that any database that took part knows as withdrawn.
+test('B2: a restore with an old ledger writes no text that the database to compare with knows as withdrawn', t => {
+  const {w, note, keep, done, beside, restore} = world(t);
+  const secret = note('la zarzaparrilla cobalto');
+  const cellar = note('El sótano inventado guarda la zarzaparrilla cobalto, junto a la puerta.');
+  const {id} = keep(['--buscar', 'la zarzaparrilla cobalto', '--espera', cellar]);
+  // Ten newer notes: the expected one is past what is looked at, so the question is in the report.
+  for (let i = 1; i <= 10; i++) note(`Estante ${i} inventado de la zarzaparrilla cobalto, vacío.`);
+  const set = join(w.dir, 'copia');
+  ok(w, 'export-set', {directory: set});
+  // The ledger of the day of the copy, before anything was withdrawn.
+  const kept = beside('kept.sqlite');
+  const gone = beside('gone.sqlite');
+  ok(w, 'revoke', revocation('gone', secret));
+  const check = (path: string) => {
+    const restored = restore(set, path, ['--compare-with', w.db]);
+    assert.equal(restored.status, 0, restored.stderr);
+    const report = reportIn(restored.stderr)!;
+    assert.deepEqual(report.results.map((row: Json) => [row.question, row.outcome]), [[null, 'changed']]);
+    assert.ok(!restored.stderr.includes('zarzaparrilla'), restored.stderr);
+  };
+  // The database to compare with asks the question.
+  check(kept);
+  // And it does not have it any more: it is only in the copy.
+  done('aceptar', [done('borrar', [id]).draft_id]);
+  check(gone);
+});
