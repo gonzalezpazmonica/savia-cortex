@@ -1,7 +1,7 @@
 // SC-022: a model proposes nothing until it passes the exam that comes with Cortex, and only of the kind it passed.
 // The exam sends invented pairs and no note. Contract: docs/contracts/cir-v0.md, "Reaching a model".
 import { closeSync, constants, fstatSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { deliver, deliverExam, deliverFile, type FileNotice, type FileWhere, prepareFile, type ExamPlan, type Notice, type Package, type Plan, prepareExam, prepareNotice, tokensOf,
+import { deliver, deliverExam, deliverFile, type Done, type FileNotice, type FileWhere, prepareFile, type ExamPlan, type Notice, type Package, type Plan, prepareExam, prepareNotice, tokensOf,
   type Usage, type Where } from './egress.ts';
 import { loadModelConfig, type ModelConfig } from './egress_config.ts';
 import { CortexError } from './errors.ts';
@@ -186,11 +186,11 @@ type FileRequest = Omit<FileWhere, 'overhead_bytes'>;
 export const fileNotice = (where: FileRequest): FileNotice => prepareFile({...where, overhead_bytes: sentencesBytes()});
 
 export async function judgeFile(request: FileRequest & {yes: string; done: number; holds: Parameters<typeof deliverFile>[0]['holds'];
-    signal?: AbortSignal}): Promise<SentencesReply> {
+    signal?: AbortSignal}): Promise<SentencesReply & {outcome: Done['outcome']}> {
   const {signal, ...where} = request;
   if (!standing(where.configPath).may_propose.same) {
     throw new CortexError('MODEL_NOT_EXAMINED', 'the model of the configuration has not passed the exam for this. Nothing left');
   }
   const answer = await deliverFile({...where, overhead_bytes: sentencesBytes()}, (pack, route) => askSentences(route, pack, signal));
-  return answer.reply as SentencesReply;
+  return {...answer.reply as SentencesReply, outcome: answer.outcome};
 }

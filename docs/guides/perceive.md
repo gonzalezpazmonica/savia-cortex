@@ -19,9 +19,11 @@ The text of the file, cut into sentences, to the model of your configuration. Ea
 
 ## Nothing is saved without a yes
 
-Proposals wait with the others: `cortex proposals list`, `show`, `accept` and `reject`, with their usual expiry. Until you accept one, `search`, `find` and `list` do not see it. A no is remembered for that file name. A sentence that you already keep, or that already waits, is not proposed again.
+Proposals wait with the others: `cortex proposals list`, `show`, `accept` and `reject`, with their usual expiry. Until you accept one, `search`, `find` and `list` do not see it. A no is remembered for that file name. A sentence that you already keep, or that already waits (also as the new text of a correction), is not proposed again.
 
-Five at most for each file; `--max` raises that to 20. They are the first ones in the order of the text.
+Five at most for each file; `--max` raises that to 20. They are the first ones in the order of the text. What still waits from a file of the same name counts towards that number.
+
+A file that had its pass is not sent or read again while it stays as it is, even with a larger `--max`: ask for the number you want the first time. A pass that stopped, or had an answer of no use, may be made again, and so may one whose proposals all ran out unanswered.
 
 ## Why it copies and does not write
 
@@ -30,4 +32,5 @@ Every proposal is a sentence of your file, letter by letter. A sentence that the
 ## Limits
 
 - The file is UTF-8 and 65536 bytes at most.
+- When the file holds something that you withdrew, looking for it takes a while (it can be many seconds), both for the notice and after the yes.
 - Where the end of a sentence is doubtful (for instance after a short name followed by more text in the same line), the line stays whole. Text written one statement per line gives the best proposals.

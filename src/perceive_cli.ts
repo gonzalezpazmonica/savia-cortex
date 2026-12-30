@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs';
 import { calls, describeDestination, oneLine } from './egress_cli.ts';
 import { configPathFromEnv } from './egress_config.ts';
 import { CortexError } from './errors.ts';
-import { DEFAULT_MAX, MAX_MAX, perceive, type Perceived, preparePerceive, type Prepared, unavailable, type Where } from './perceive.ts';
+import { alreadyProposed, DEFAULT_MAX, MAX_MAX, perceive, type Perceived, preparePerceive, type Prepared, unavailable, type Where } from './perceive.ts';
 import { shellQuote, visible } from './proposal_view.ts';
 
 const USAGE = `Usage: cortex perceive <file> <scope.json> <database> <proposal-store> --project <project> [--max <1-${MAX_MAX}>] [--huella <fingerprint>]
@@ -30,6 +30,10 @@ const left = ({secret, withdrawn, too_long}: Prepared['out']) => [
   ...(withdrawn > 0 ? [`No salen ni se proponen, por retiradas antes: ${withdrawn}.`] : []),
   ...(too_long > 0 ? [`No salen, por demasiado largas: ${too_long}.`] : [])];
 
+const REPEATED = 'De este fichero, tal como está, ya se propuso: no se vuelve a enviar ni se añade nada.';
+const listing = (where: Where) =>
+  `Para ver las propuestas: cortex proposals list ${[where.scopePath, where.database, where.proposals].map(shellQuote).join(' ')}`;
+
 function noticeText({notice, packs, out}: Prepared): string {
   const all = packs.flat();
   if (all.length === 0) return ['No hay ninguna frase que enviar. No ha salido nada.', ...left(out), ''].join('\n');
@@ -43,7 +47,8 @@ function noticeText({notice, packs, out}: Prepared): string {
 
 // No text of what was dropped: only how many, and of which class.
 function doneText({added, out, notice, sent, unusable, stopped}: Perceived, where: Where): string {
-  const classes: Array<[number, string]> = [[out.not_in_text, 'descartadas por no estar en el texto'], [out.withdrawn, 'retiradas antes'],
+  const classes: Array<[number, string]> = [[out.not_in_text, 'descartadas por no estar en el texto'],
+    [out.part, 'por ir en la misma línea que otra frase, sin un final claro'], [out.withdrawn, 'retiradas antes'],
     [out.secret, 'por parecer una contraseña o clave'], [out.too_long, 'demasiado largas'], [out.kept, 'ya guardadas'],
     [out.waiting, 'ya esperando respuesta'], [out.answered, 'ya contestadas'], [out.over_max, `fuera por el tope de ${where.max}`],
     [out.no_room, 'sin sitio en la cola de propuestas']];
@@ -52,7 +57,8 @@ function doneText({added, out, notice, sent, unusable, stopped}: Perceived, wher
     ...(unusable > 0 ? [`Respuestas del modelo que no servían: ${unusable}.`] : []),
     ...(stopped !== null ? [`Se ha parado antes de acabar (${stopped}). Lo propuesto se queda.`] : []),
     `Salieron ${sent.bytes} bytes de texto, en ${calls(sent.calls)}, hacia ${describeDestination(notice)}, modelo ${oneLine(notice.model)}. Recibos: cortex salida recibos`,
-    `Para verlas: cortex proposals list ${[where.scopePath, where.database, where.proposals].map(shellQuote).join(' ')}`, ''].join('\n');
+    ...(sent.unsure > 0 ? [`Además no se sabe si salieron ${sent.unsure} bytes de una llamada que se cortó.`] : []),
+    listing(where), ''].join('\n');
 }
 
 const ENDING = ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGQUIT'] as const;
@@ -72,6 +78,11 @@ export async function perceiveCommand(argv: string[]) {
     return;
   }
   if (!existsSync(where.database)) throw new CortexError('UNAVAILABLE', 'there is no database at that path');
+  // With or without a yes: there is nothing to say yes to.
+  if (alreadyProposed(where)) {
+    process.stdout.write(`${REPEATED}\n${listing(where)}\n`);
+    return;
+  }
   if (yes === undefined) {
     process.stdout.write(noticeText(preparePerceive(where)));
     return;
