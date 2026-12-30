@@ -14,7 +14,8 @@ const BUSY_MS = 200;
 const PERCEIVED = "state='PENDING' AND substr(idempotency_key, 1, 9)='perceive:'";
 
 // `unsure`: by namespace, when a note was withdrawn and a store could not be read to tell which proposals said it.
-type Registry = {stores: string[]; gone: string[]; unsure?: Record<string, string>};
+// `latest`: when the last proposal from a text was made.
+type Registry = {stores: string[]; gone: string[]; unsure?: Record<string, string>; latest?: string};
 
 function registryPath(database: string): string | undefined {
   const mirror = ledgerPaths(database)[1];
@@ -41,6 +42,14 @@ export function rememberStore(database: string, proposals: string): void {
   if (file === undefined) return;
   const held = registry(file);
   if (!held.stores.includes(proposals)) write(file, {...held, stores: [...held.stores, proposals]});
+}
+
+// So that a clock set back does not leave a proposal after the withdrawal that came later.
+export function rememberProposed(database: string, at: string): void {
+  const file = registryPath(database);
+  if (file === undefined) return;
+  const held = registry(file);
+  if (held.latest === undefined || at > held.latest) write(file, {...held, latest: at});
 }
 
 // Ends the proposals of these identifiers that still wait, without their text.
@@ -90,7 +99,8 @@ export function forgetProposed(database: string, lost: Array<{namespace: string;
             .all(namespace).filter(row => held(String((JSON.parse(String(row.payload)) as {text: unknown}).text))).map(row => String(row.id)));
         } finally { reader.close(); }
       } catch {
-        const at = new Date().toISOString();
+        const now = new Date().toISOString();
+        const at = known.latest !== undefined && known.latest > now ? known.latest : now;
         known.unsure = {...known.unsure, ...Object.fromEntries(lost.map(({namespace}) => [namespace, at]))};
         keep();
         continue;

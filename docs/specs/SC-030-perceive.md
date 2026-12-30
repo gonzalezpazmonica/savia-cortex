@@ -21,6 +21,7 @@ What is learned in a conversation reaches Cortex only if somebody writes it down
 - The text of the file leaves, including what is in no note: the notice shows it, and the filter of secrets knows shapes and labels, not every secret. A value on the line after its label is not recognised.
 - There is no exam of its own for this question: passing `same` is required, which does not measure how well a model chooses.
 - A doubtful end of sentence keeps the whole line together.
+- A sentence of a note of several sentences withdrawn before the pass is proposed, with no warning: only the whole text of what was withdrawn is recognised.
 - A refusal is remembered by file name: two files with one name share it, and they share the cap of what waits.
 - An unchanged file is not read again, also when the cap left sentences out.
 - A withdrawal that can neither read a proposal store nor write in the state directory leaves no trace of it.
