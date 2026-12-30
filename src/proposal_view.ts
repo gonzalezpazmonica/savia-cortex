@@ -174,10 +174,11 @@ export function changes(before: string, after: string): Change[] {
 }
 
 const MAX_CHANGES = 10;
-const KINDS = {observe: 'guardar un recuerdo nuevo', revoke: 'retirar un recuerdo', correct: 'corregir un recuerdo'} as const;
-const SHORT_KINDS = {observe: 'guardar un recuerdo', revoke: 'retirar un recuerdo', correct: 'corregir un recuerdo'} as const;
+const KINDS = {observe: 'guardar un recuerdo nuevo', revoke: 'retirar un recuerdo', correct: 'corregir un recuerdo', entity: 'una cosa con nombre'} as const;
+const SHORT_KINDS = {observe: 'guardar un recuerdo', revoke: 'retirar un recuerdo', correct: 'corregir un recuerdo', entity: 'una cosa con nombre'} as const;
 
 type Payload = {
+  name?: string;
   kind?: string | null; project?: string | null; text?: string; record_id?: string; reason?: string; change_reason?: string; expected_version?: number;
   replaces?: Asked[]; reason_code?: ReasonCode;
   provenance?: {source_ref: string; observed_at: string};
@@ -519,7 +520,7 @@ export function describeList(views: Listed[], command: (verb: 'show' | 'reject',
     const payload = view.payload as Payload | null;
     const count = payload?.replaces?.length;
     const asks = count === undefined ? SHORT_KINDS[view.operation] : `sustituir ${count} recuerdos por uno`;
-    const content = payload === null ? '(texto ya borrado)' : visible(payload.text ?? payload.reason ?? '', true).shown;
+    const content = payload === null ? '(texto ya borrado)' : visible(payload.text ?? payload.reason ?? payload.name ?? '', true).shown;
     const start = [...content];
     return [
       `${view.proposal_id}: ${asks}, ` +
@@ -624,6 +625,10 @@ export function describeOutcome(outcome: AcceptOutcome, watermark?: string, wate
     return `No se ha aceptado: la propuesta ${OUTCOMES[outcome.state]}${why}. No se ha cambiado ningún recuerdo por esta orden.\n`;
   }
   const operation = outcome.proposal.operation;
+  // SC-032
+  if (operation === 'entity') {
+    return `${outcome.repeated ? 'Esta propuesta ya estaba aceptada; no se ha vuelto a aplicar.' : 'Aceptada.'}\nCosa: ${outcome.applied!.record_id}\n`;
+  }
   const count = (outcome.proposal.payload as Payload | null)?.replaces?.length ?? 1;
   const previous = kept === undefined ? '' : count > 1 ? (kept === count ? ` Los ${count} textos anteriores se conservan como historia.` :
     ` De los ${count} textos anteriores se conservan ${kept} como historia.`) : kept ? ' El texto anterior se conserva como historia.' : ' El texto anterior no se conserva.';

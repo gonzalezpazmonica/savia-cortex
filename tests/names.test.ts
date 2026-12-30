@@ -4,8 +4,7 @@
 import { HANG_MS } from './support/hang.ts';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { copyFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -196,7 +195,7 @@ test('C7: Cortex proposes names only when asked, with how many notes and never t
   const one = saved(s.store, 'a', 'Ayer vino Nicolás Ferrer con la escalera grande.');
   saved(s.store, 'b', 'Pedir a Nicolás Ferrer las llaves del cobertizo.');
   saved(s.store, 'c', 'Hoy no hubo nada que contar.');
-  assert.deepEqual(s.pending(), []);
+  assert.ok(!existsSync(s.w.proposals), 'nothing is proposed on its own');
   const asked = s.names('sugerir');
   assert.deepEqual(asked.candidates, [{name: 'Nicolás Ferrer', notes: 2}]);
   const [waiting] = s.pending();
@@ -218,8 +217,9 @@ test('a join of two bases stops, and a copy in parts carries the things, which t
   const checked = s.ok(['check', s.w.scope, s.w.db]);
   assert.deepEqual(checked.problems, []);
   const directory = join(s.w.dir, 'copy');
-  s.ok(['export-set', s.w.scope, s.w.db], JSON.stringify({directory}));
+  s.env.CORTEX_WITHDRAWAL_WATERMARK = s.ok(['export-set', s.w.scope, s.w.db], JSON.stringify({directory})).watermark;
   const target = join(s.w.dir, 'restored.sqlite');
+  copyFileSync(`${s.w.db}.withdrawn`, `${target}.withdrawn`);
   s.ok(['restore-set', s.w.scope, target], JSON.stringify({directory}));
   assert.deepEqual(s.ok(['nombres', 'que', s.w.scope, target, id]), answer);
 });

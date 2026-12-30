@@ -300,7 +300,7 @@ const PENDING = {
       type: 'array', maxItems: MAX_LISTED_PENDING,
       items: {
         type: 'object',
-        properties: {proposal_id: {type: 'string'}, operation: {type: 'string', enum: ['observe', 'correct', 'revoke']},
+        properties: {proposal_id: {type: 'string'}, operation: {type: 'string', enum: ['observe', 'correct', 'revoke', 'entity']},
           expires_at: {type: 'string'}},
         required: ['proposal_id', 'operation', 'expires_at'],
         additionalProperties: false,

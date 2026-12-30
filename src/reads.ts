@@ -12,6 +12,7 @@ import * as explanation from './explain.ts';
 import * as fts from './fts.ts';
 import * as history from './history.ts';
 import { type Budget, spend, type Tally } from './mcp_budget.ts';
+import * as names from './names.ts';
 import { atStep, meter, parseRead, readCursor, type ReadStep, writeCursor } from './read_batch.ts';
 import * as relevance from './relevance.ts';
 import { readResearch } from './research.ts';
@@ -541,6 +542,19 @@ const research = (context: ReadContext, data: Dict) => readResearch(context, () 
   return {facts: currentNotes(context.db, context.namespace, named), asked: keptNotes(context.db, context.namespace, named)};
 }, data);
 
+// SC-032: «what do I know of X», and the names Cortex would propose (src/names.ts). Only from notes in use.
+const inUse = ({db, namespace, hiddenByLedger}: ReadContext) => {
+  const current = currentNotes(db, namespace, hiddenByLedger());
+  return db.prepare(`SELECT id AS record_id, version, source_ref, observed_at, text FROM records WHERE namespace=? AND ${current.sql}
+    ORDER BY recorded_at DESC, id`).all(namespace, ...current.bind) as names.Note[];
+};
+const about = (context: ReadContext, data: Dict) => inSnapshot(context.db, () =>
+  names.about(context.db, context.namespace, inUse(context), bounded(data.name, names.MAX_NAME_BYTES), context.repeats));
+const nameCandidates = (context: ReadContext) => inSnapshot(context.db, () =>
+  ({candidates: names.candidates(context.db, context.namespace, inUse(context), context.repeats)}));
+const nameCount = (context: ReadContext, data: Dict) => inSnapshot(context.db, () =>
+  ({notes: names.countOf(inUse(context), names.nameFrom(data.name))}));
+
 // Each one gets the input as an object of this namespace, and the budget if the caller has one.
 export const READS = {
   search,
@@ -558,6 +572,9 @@ export const READS = {
   retired,
   agenda,
   research,
+  about,
+  name_candidates: nameCandidates,
+  name_count: nameCount,
 };
 
 type Reads = typeof READS;
