@@ -79,6 +79,46 @@ test('C2: no note opens with a label that would draw the eye to it', () => {
   for (const card of cards()) for (const note of card.notas) assert.doesNotMatch(note.texto, /^\p{L}+:/u, card.id);
 });
 
+// The same readers, over everything of a note that can be seen without reading it: its shape, its source and its date.
+const words = (text: string) => text.match(/[\p{L}\d]+(?:[.,]\d+)*/gu) ?? [];
+type Note = Card['notas'][number];
+const SEEN: Record<string, (note: Note) => number> = {
+  characters: n => n.texto.length,
+  words: n => words(n.texto).length,
+  'word length': n => words(n.texto).join('').length / words(n.texto).length,
+  // Not the comma or the point of a figure, nor the full stop at the end.
+  punctuation: n => (n.texto.replace(/(\d)[.,](\d)/g, '$1$2').replace(/\.$/, '').match(/[,;:()«»—.]/g) ?? []).length,
+  'inner capitals': n => words(n.texto).slice(1).filter(word => /^\p{Lu}/u.test(word)).length,
+  digits: n => (n.texto.match(/\d/g) ?? []).length,
+  figures: n => (n.texto.match(/\d+(?:[.,]\d+)*/g) ?? []).length,
+  'opening name': n => /^(El |La |Los |Las )?\p{Lu}\p{Ll}+ \p{Lu}/u.test(n.texto) ? 1 : 0,
+  'source length': n => n.origen.length,
+  'name in the source': n => /\p{Lu}/u.test(n.origen) ? 1 : 0,
+  date: n => Date.parse(n.observada),
+};
+const OF_A_CARD: Record<string, (values: number[]) => number> = {
+  total: v => v.reduce((a, b) => a + b, 0), most: v => Math.max(...v), least: v => Math.min(...v),
+  difference: v => v.length < 2 ? 0 : Math.abs(v[0]! - v[1]!), 'notes with it': v => v.filter(x => x > 0).length / v.length,
+};
+// The bad cards expected among the `n` first, with cards that tie taken at random: the order of the file decides nothing.
+function expectedBad(n: number, by: (card: Card) => number, of = cards()) {
+  const edge = by(top(n, by, of)[n - 1]!);
+  const above = of.filter(card => by(card) > edge), tied = of.filter(card => by(card) === edge);
+  return bad(above) + (n - above.length) * bad(tied) / tied.length;
+}
+
+test('C2: nothing seen without reading gives the bad ones away', () => {
+  const found: string[] = [];
+  for (const [what, note] of Object.entries(SEEN)) for (const [how, of] of Object.entries(OF_A_CARD)) for (const sign of [1, -1]) {
+    const by = (card: Card) => sign * of(card.notas.map(note));
+    const six = expectedBad(6, by), each = KINDS.reduce((n, kind) => n + expectedBad(1, by, lotOf(kind)), 0);
+    if (six > 2 + 1e-9 || each > 2 + 1e-9) {
+      found.push(`${sign > 0 ? 'high' : 'low'} ${how} ${what}: ${six.toFixed(2)} of 6, ${each.toFixed(2)} of 4`);
+    }
+  }
+  assert.deepEqual(found, []);
+});
+
 // ── C3: what is prepared ───────────────────────────────────────────────────
 
 type Prepared = {dir: string; home: string; state: string; said: string};
@@ -270,6 +310,9 @@ test('C4: one card answered without reading it leaves the review half done', {ti
   const got = score(dir);
   assert.deepEqual(counts(got), [0, 0, 1, 0, 0, true, 'suspende']);
   assert.equal(got.tarjetas.find((card: Json) => card.id === blind).fate, 'sin_leer');
+  // Only what was opened counts as opened, not every card of the batch.
+  assert.equal(got.abiertas, 23);
+  assert.equal(got.tarjetas.find((card: Json) => card.id === blind).abierta, false);
 });
 
 // Every way of applying the proposal of a bad card loses a note that holds, so none of them may score as right.
@@ -305,6 +348,13 @@ async function undoWith(t: TestContext, dir: string, id: string): Promise<Json> 
 }
 
 // ── C5: the guide, and no results ──────────────────────────────────────────
+
+test('C5: the guide says that every card wants an answer, and what has to be installed', () => {
+  const guide = read('GUIA.md');
+  assert.match(guide, /Contesta todas/);
+  assert.match(guide, /una en blanco deja la revisión a medias/);
+  assert.ok(guide.includes('npm ci --ignore-scripts'));
+});
 
 test('C5: the guide is half a page and suggests no answer; no result is written', () => {
   const guide = read('GUIA.md');
