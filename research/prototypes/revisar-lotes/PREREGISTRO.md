@@ -61,6 +61,8 @@ Regla que se aplica a las seis tarjetas malas: cualquier respuesta que aplique l
 
 En `t10` la clase sigue siendo la misma, pero lo que se puede perder es un dato: el formulario no tiene ninguna respuesta que «confirme» nada, así que la sesión no mide si las dos copias se toman por dos pruebas.
 
+**2026-12-30, después, también sin ninguna respuesta de nadie.** Las malas se podían señalar sin leerlas: por la puntuación, las mayúsculas, el largo de las palabras, el origen o la fecha. Se reescriben notas, orígenes y fechas de tarjetas malas y buenas hasta que ningún rasgo de esos, medido sobre las dos notas, apunte a más de 2 malas entre las 6 primeras ni al elegir una por lote (con los empates al azar); una prueba lo comprueba. Las seis clases, las respuestas correctas, el listón, lo que se cambiaría y la forma de medir son los mismos. La prueba no mide el vocabulario, el tono ni el orden de las palabras.
+
 ## Lo que se le dice a la persona
 
 Solo lo que pone [GUIA.md](GUIA.md). No se le dice cuántas están mal ni el listón, y nadie la ayuda a decidir. Al asistente se le pide que enseñe las notas y no opine.
