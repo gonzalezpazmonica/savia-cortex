@@ -786,7 +786,14 @@ test('C6: a phrase withdrawn after the copy comes out of nothing, nor is in the 
   // Nor in the state that the program keeps.
   const state = readdirSync(w.state, {recursive: true, withFileTypes: true}).filter(entry => entry.isFile());
   assert.ok(state.length > 0);
-  for (const entry of state) assert.ok(!readFileSync(join(entry.parentPath, entry.name)).includes('zarzaparrilla'), entry.name);
+  // SC-033: the list of unanswered questions holds the words asked for above, after the withdrawal. What it may not hold
+  // is a text that was withdrawn, or its hash.
+  for (const entry of state) {
+    const held = readFileSync(join(entry.parentPath, entry.name));
+    for (const hidden of entry.name === 'questions.sqlite' ? [NOTE, sha(PHRASE), sha(NOTE)] : ['zarzaparrilla']) {
+      assert.ok(!held.includes(hidden), `${entry.name}: ${hidden}`);
+    }
+  }
 });
 
 // C7

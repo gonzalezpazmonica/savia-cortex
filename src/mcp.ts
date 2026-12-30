@@ -17,6 +17,7 @@ import {
   toolError, type Warning,
 } from './mcp_schema.ts';
 import { openTidy } from './mcp_tidy.ts';
+import { noteRead } from './questions.ts';
 import { refuseInsideModelCall } from './runtime.ts';
 import { CortexError, Store } from './store.ts';
 
@@ -121,6 +122,10 @@ async function main() {
   // SC-035: --controls, anywhere after the two paths, publishes the tools of the control questions.
   const controlling = argv.indexOf('--controls');
   if (controlling > 0) argv.splice(controlling, 1);
+  // SC-033: --questions, anywhere after the first, publishes the list of what was asked and not known. Off unless given:
+  // it is what hands those questions to an assistant.
+  const flagAt = argv.indexOf('--questions', 1);
+  const listing = flagAt > 0 && argv.splice(flagAt, 1).length === 1;
   // SC-006 annex A7: --default stands for the two paths, and --proposals after it for the queue of that memory.
   if (argv[0] === '--default') {
     const found = requireDefault();
@@ -193,8 +198,9 @@ async function main() {
   const server = new CortexServer({name: 'savia-cortex', version: VERSION}, {
     capabilities: {tools: {}}, instructions: instructions(!!proposals, !!tidy),
   }, () => isExpired(identity));
+  const questions = listing ? (await import('./mcp_questions.ts')).openQuestions({store, scope, database: databasePath, warnings, diagnostic}) : undefined;
   const tools = [...readTools(!!proposals, !!tidy), ...proposals?.tools ?? [], ...tidy?.tools ?? [], ...criteria?.tools ?? [], ...named?.tools ?? [],
-    ...controls?.tools ?? []];
+    ...controls?.tools ?? [], ...questions ? [questions.tool] : []];
   let storeOpen = true;
   const closeStore = () => {
     if (!storeOpen) return;
@@ -244,6 +250,7 @@ async function main() {
     if (criteria?.serves(call.name)) return criteria.handle(call.name as string, call.arguments, extra.signal);
     if (named?.serves(call.name)) return named.handle(call.name as string, call.arguments);
     if (controls?.serves(call.name)) return controls.handle(call.name as string, call.arguments);
+    if (questions && call.name === questions.tool.name) return questions.handle(call.arguments);
     if (!TOOLS.some(tool => tool.name === call.name)) {
       throw new McpError(ErrorCode.InvalidParams, 'Unknown Cortex tool. Change the request.', {code: 'UNKNOWN_TOOL', action: 'change'});
     }
@@ -267,6 +274,7 @@ async function main() {
           const {query, kind, project} = args;
           const found = store.execute(scope, name === 'cortex_find' ? 'find' : 'search',
             {query, limit: args.limit ?? DEFAULT_LIMIT, kind, project}, budget) as Record<string, unknown>;
+          noteRead(store, databasePath, scope.namespace, name === 'cortex_find' ? 'find' : 'search', args, found);
           const hits = withNotes(found, store.reader(scope));
           store.delivered(scope, hits);
           return hits;
@@ -286,9 +294,10 @@ async function main() {
         }, warnings);
       case 'cortex_context':
         return read(name, () => {
-          const reply = store.reader(scope).context(args, budget) as unknown as Record<string, unknown>;
-          store.delivered(scope, reply);
-          return reply;
+          const packet = store.reader(scope).context(args, budget) as unknown as Record<string, unknown>;
+          store.delivered(scope, packet);
+          noteRead(store, databasePath, scope.namespace, 'context', args, packet);
+          return packet;
         }, warnings);
       case 'cortex_explain':
         return read(name, () => explainData(store.reader(scope), args.claim_id, budget), warnings);

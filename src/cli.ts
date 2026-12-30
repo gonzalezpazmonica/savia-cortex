@@ -9,6 +9,7 @@ import { defaultLocation, requireDefault } from './location.ts';
 import { parseReadWithStart, ReadError } from './read_batch.ts';
 import { ProposalStore, refuseMainDatabase } from './proposal_store.ts';
 import { runProposals } from './proposals_cli.ts';
+import { noteRead } from './questions.ts';
 import { fts5Problem, refuseInsideModelCall } from './runtime.ts';
 import { readRequest } from './start.ts';
 import { checkInput, CortexError, MAX_BUNDLE_BYTES, Store } from './store.ts';
@@ -98,6 +99,8 @@ async function main() {
   if (args[0] === 'claims') return (await import('./claims_cli.ts')).runClaims(args.slice(1));
   if (args[0] === 'depends') return (await import('./dependencies_cli.ts')).runDepends(args.slice(1));
   if (args[0] === 'context') return (await import('./context_cli.ts')).runContext(args.slice(1));
+  // SC-033: what was asked and not known.
+  if (args[0] === 'preguntas') return (await import('./questions_cli.ts')).preguntasCommand(args.slice(1));
   // SC-026: episodes have their own file and arguments; nothing else loads them.
   if (args[0] === 'episodes') return (await import('./episodes_cli.ts')).runEpisodes(args.slice(1));
   // SC-004 A1: candidate lessons, from those episodes to the tidy tray.
@@ -198,6 +201,7 @@ async function main() {
       }
       process.stdout.write(JSON.stringify(reply) + '\n');
       if (command === 'search' || command === 'find' || command === 'read') store.delivered(scope, reply);
+      noteRead(store, databasePath, scope.namespace, command, input, reply);
       if (store.mirrorLinked) process.stderr.write(JSON.stringify({warning: 'WITHDRAWAL_MIRROR_NOT_WRITTEN'}) + '\n');
       if (command === 'observe') warnBackup(store, scope);
       // A batch that only retires saves no record.

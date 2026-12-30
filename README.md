@@ -32,6 +32,7 @@ TypeScript on Node.js with its own SQLite store ([ADR-003](docs/adr/ADR-003-sqli
 | Know which notes are used | `uses` ([guide](docs/guides/use-counts.md)): counted on this machine only, used to order, never to hide | counted too |
 | Know when two notes disagree | `search`, `find`, `context` and `read` say it, with `CORTEX_PROPOSALS_DB` ([guide](docs/guides/pending-contradiction.md)) | With `--proposals`, the same mark |
 | Know whether the memory is sound | `check` | — |
+| See what was asked and it did not know ([guide](docs/guides/unanswered-questions.md)) | `preguntas` | With `--questions`, `cortex_questions` |
 
 The five proposal tools exist only when the server is started with `--proposals`. No tool saves, tidies or sends anything without your yes.
 
