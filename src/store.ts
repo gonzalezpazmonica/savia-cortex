@@ -304,7 +304,7 @@ export class Store {
   reader(scope: Scope): Reader {
     const namespace = scope.namespace;
     return saying(reader({db: this.db, namespace, readOnly: this.readOnly, compared: this.compared,
-      ...this.hidden(namespace), repeats: this.repeats(namespace), warnWithheld: ids => ledgers.warnWithheld(this.ledger, ids), transaction: apply => this.transaction(apply),
+      ...this.hidden(namespace), repeats: this.repeats(namespace), holdsWithdrawn: this.holdsWithdrawn(namespace), warnWithheld: ids => ledgers.warnWithheld(this.ledger, ids), transaction: apply => this.transaction(apply),
       clock: this.clock}));
   }
 
@@ -312,7 +312,11 @@ export class Store {
 
   // SC-032: the things of a namespace, without any name that was withdrawn.
   things(namespace: string): names.Thing[] {
-    return names.things(this.db, namespace, this.repeats(namespace));
+    return names.things(this.db, namespace, this.holdsWithdrawn(namespace));
+  }
+
+  private holdsWithdrawn(namespace: string): (text: string) => boolean {
+    return text => this.withdrawnBefore(namespace, text, true).length > 0;
   }
 
   // SC-032: what a person does to a thing with a name without a proposal (src/names.ts).

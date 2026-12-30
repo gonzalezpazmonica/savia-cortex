@@ -33,7 +33,7 @@ A server launched with a proposal store also publishes `cortex_propose_observe`,
 
 ## Tidy tools
 
-A server launched with `--tidy` also publishes `cortex_tidy_search`, `cortex_tidy_batch`, `cortex_tidy_ask` and `cortex_tidy_undo` ([below](#the-tidy-tray)). One launched with `--criteria` also publishes `cortex_criteria`, `cortex_criterion_propose` and `cortex_criterion_ask` ([SC-029](../specs/SC-029-criteria.md)).
+A server launched with `--tidy` also publishes `cortex_tidy_search`, `cortex_tidy_batch`, `cortex_tidy_ask` and `cortex_tidy_undo` ([below](#the-tidy-tray)). One launched with `--criteria` also publishes `cortex_criteria`, `cortex_criterion_propose` and `cortex_criterion_ask` ([SC-029](../specs/SC-029-criteria.md)). One launched with `--names`, the very last flag, also publishes `cortex_about` and `cortex_propose_name` ([SC-032](../specs/SC-032-named-things.md)).
 
 ## Instructions
 

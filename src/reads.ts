@@ -33,6 +33,8 @@ export type ReadContext = {
   gone: () => Set<string>;
   // Whether a text is one that was withdrawn, for a text that is not that of a note (SC-014 rule 5).
   repeats: (text: string) => boolean;
+  // Whether a text is, or holds within it, one that was withdrawn (SC-032: a name).
+  holdsWithdrawn: (text: string) => boolean;
   // Tells the operator of replaced texts that were not given because they were withdrawn.
   warnWithheld: (ids: string[]) => void;
   // For a read that has to bring its index into step first.
@@ -549,9 +551,9 @@ const inUse = ({db, namespace, hiddenByLedger}: ReadContext) => {
     ORDER BY recorded_at DESC, id`).all(namespace, ...current.bind) as names.Note[];
 };
 const about = (context: ReadContext, data: Dict) => inSnapshot(context.db, () =>
-  names.about(context.db, context.namespace, inUse(context), bounded(data.name, names.MAX_NAME_BYTES), context.repeats));
+  names.about(context.db, context.namespace, inUse(context), bounded(data.name, names.MAX_NAME_BYTES), context.holdsWithdrawn));
 const nameCandidates = (context: ReadContext) => inSnapshot(context.db, () =>
-  ({candidates: names.candidates(context.db, context.namespace, inUse(context), context.repeats)}));
+  ({candidates: names.candidates(context.db, context.namespace, inUse(context), context.holdsWithdrawn)}));
 const nameCount = (context: ReadContext, data: Dict) => inSnapshot(context.db, () =>
   ({notes: names.countOf(inUse(context), names.nameFrom(data.name))}));
 

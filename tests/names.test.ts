@@ -4,7 +4,7 @@
 import { HANG_MS } from './support/hang.ts';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync } from 'node:fs';
+import { copyFileSync, existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -151,6 +151,19 @@ test('C4: a note that was withdrawn or set aside does not come out, and nothing 
   assert.deepEqual(plain(left), plain(empty), 'as a thing that no note ever named');
   assert.deepEqual(left.notes, []);
   assert.ok(never !== id && !JSON.stringify(left).includes(gone) && !JSON.stringify(left).includes(aside));
+});
+
+test('C4: a name that holds a withdrawn text is not given', t => {
+  const s = scene(t);
+  const word = saved(s.store, 'x', 'Zarzamora');
+  const id = s.thing('la huerta', 'sitio');
+  s.alias(id, 'huerta Zarzamora');
+  withdrawn(s.store, 'w', word);
+  assert.deepEqual(s.about(id).thing.names, ['la huerta']);
+  assert.equal(s.about('huerta Zarzamora').outcome, 'unknown');
+  const directory = join(s.w.dir, 'copy');
+  s.ok(['export-set', s.w.scope, s.w.db], JSON.stringify({directory}));
+  for (const file of readdirSync(directory)) assert.doesNotMatch(readFileSync(join(directory, file), 'utf8'), /Zarzamora/);
 });
 
 test('C5: a note can be told not to be of a thing, a name undone and two things joined', t => {
