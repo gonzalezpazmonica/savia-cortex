@@ -1,4 +1,5 @@
 // Shared fixture of the S7 tests: synthetic data in a temporary directory.
+import { proposalStore } from './clock.ts';
 import { HANG_MS } from './hang.ts';
 import { spawn, spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -42,7 +43,7 @@ export function proposalsFixture(t: TestContext) {
     try { return use(store); } finally { store.close(); }
   };
   const queue = <T>(use: (store: ProposalStore) => T, options: Json = {}): T => {
-    const store = new ProposalStore(proposals, {mainPath: database, ...options});
+    const store = proposalStore(proposals, {mainPath: database, ...options});
     try { return use(store); } finally { store.close(); }
   };
   main(() => {});

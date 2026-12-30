@@ -12,7 +12,7 @@ import { test, type TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { checkSet, EXCLUDED, SECTIONS, uncovered } from '../src/bundle_set.ts';
 import { save } from '../src/control.ts';
-import { MAX_BUNDLE_BYTES, observeFields, type Store } from '../src/store.ts';
+import { MAX_BUNDLE_BYTES, observeFields, Store, type StoreOptions } from '../src/store.ts';
 import { named } from './support/named.ts';
 import { cli, ok, observation, refused, revocation, saved, scope, type Workspace, workspace } from './support/sc014.ts';
 
@@ -264,6 +264,13 @@ test('C3: all parts are of one instant, and another process writes while they ar
   assert.equal((store.execute(scope, 'get', {record_id: id}) as {version: number}).version, 2);
 });
 
+// A store whose copies are measured by the clock of the process as it is.
+function opened(t: TestContext, w: Workspace, options: StoreOptions = {}) {
+  const store = new Store(w.db, false, undefined, undefined, options);
+  t.after(() => store.close());
+  return store;
+}
+
 test('C3: nothing can be written between one section and the next, and nothing has to wait once all are taken', t => {
   const w = workspace(t);
   saved(w.open(), 'a', 'una nota inventada');
@@ -284,12 +291,14 @@ test('C3: nothing can be written between one section and the next, and nothing h
 test('C3: a snapshot that takes too long gives way to who wants to save, and is tried again', t => {
   const w = workspace(t);
   saved(w.open(), 'a', 'una nota inventada');
-  let slow = 1, now = 0;
+  let slow = 1, now = 0n;
   const seen: string[] = [];
   // The clock of the limit is of the test: the machine has no say in which attempt is too slow.
-  const store = w.open(w.db, {setClock: () => now, setLockMs: 300, onSetStep: step => {
+  t.mock.method(process.hrtime, 'bigint', () => now);
+  const store = opened(t, w, {onSetStep: step => {
     seen.push(step);
-    if (step === 'taking' && slow-- > 0) now += 400;
+    // Longer than any save waits, so longer than the limit of a copy.
+    if (step === 'taking' && slow-- > 0) now += 3_600_000_000_000n;
   }});
   exported(store, join(w.dir, 'set'));
   assert.deepEqual(seen, ['taking', 'taking', 'snapshot', 'part', 'publish']);
@@ -304,8 +313,10 @@ test('C3: a snapshot that takes too long gives way to who wants to save, and is 
 test('C3: unless a test gives a clock, the limit is by one that runs', t => {
   const w = workspace(t);
   saved(w.open(), 'a', 'una nota inventada');
-  // No time at all: any clock that moves is past it, whatever the machine.
-  const store = w.open(w.db, {setClock: undefined, setLockMs: 0});
+  // The clock of the process, run a thousand million times faster: any instant that passes is past the limit.
+  const bigint = process.hrtime.bigint.bind(process.hrtime);
+  t.mock.method(process.hrtime, 'bigint', () => bigint() * 1_000_000_000n);
+  const store = opened(t, w);
   refused(() => exported(store, join(w.dir, 'set')), 'UNAVAILABLE', /^SET_TOO_SLOW: /);
 });
 

@@ -7,6 +7,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { after, test, type TestContext } from 'node:test';
 import type { CortexError, Store } from '../src/store.ts';
 import { assertNoNetworkAttempts, denyNetwork } from './fixtures/sc007_a1_scene.ts';
+import { timed } from './support/clock.ts';
 import { conversation } from './support/conversation.ts';
 import { NODE_FLAGS, proposalsFixture, root } from './support/proposals.ts';
 
@@ -28,7 +29,7 @@ function fixture(t: TestContext) {
   const time = {now: NOW};
   const read = async <T>(use: (store: Store) => T): Promise<T> => {
     const {Store} = await import('../src/store.ts');
-    const store = new Store(f.database, true, undefined, undefined, {clock: () => time.now});
+    const store = timed(() => time.now, () => new Store(f.database, true));
     try { return use(store); } finally { store.close(); }
   };
   let keys = 0;

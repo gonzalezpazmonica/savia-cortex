@@ -36,7 +36,7 @@ export function checkListenAddress(address: string): string {
 
 type Settings = {address: string; interface: string; port: number; origin?: string; clients: string[]; cert: string; key: string};
 type Interfaces = Record<string, Array<{address: string; internal: boolean}> | undefined>;
-export type PairedOptions = {now?: () => number; loopbackForTests?: boolean; interfaces?: () => Interfaces};
+export type PairedOptions = {loopbackForTests?: boolean; interfaces?: () => Interfaces};
 
 type Block = [string, number, 'ipv4' | 'ipv6'];
 const PRIVATE: Block[] = [['10.0.0.0', 8, 'ipv4'], ['172.16.0.0', 12, 'ipv4'], ['192.168.0.0', 16, 'ipv4'],
@@ -350,7 +350,7 @@ function signedBy(publicKey: string, parts: string[], signature: string) {
 }
 
 export async function startPairedPhone(dir: string, options: PairedOptions = {}): Promise<PhoneServer & {interface: string}> {
-  const now = options.now ?? Date.now;
+  const now = () => Date.now();
   // Everything is checked before a socket is opened or a file is written.
   const settings = readSettings(dir);
   checkAddress(settings, options);
@@ -359,7 +359,7 @@ export async function startPairedPhone(dir: string, options: PairedOptions = {})
   checkCovered(x509, originFor(settings, settings.port || 1), settings.address);
   const nobody = 'nobody can use it yet: run `cortex phone pair` first to pair a phone';
   if (!PhoneState.exists(dir)) throw invalid(nobody);
-  const state = new PhoneState(dir, {now});
+  const state = new PhoneState(dir);
   try {
     if (!state.usable()) throw invalid(nobody);
     const proposals = inventedProposals();
