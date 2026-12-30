@@ -476,7 +476,7 @@ class TooSlow extends Error {}
 // The rows of the namespace go to the snapshot, without what is not to be given. SQLite copies them from one file to the
 // other, which takes a fraction of what bringing each row here would; nothing is indexed until the others can go on.
 function takeSnapshot(to: DatabaseSync, path: string, namespace: string, {hidden, away, withheld, barred}: Kept, withHistory: boolean,
-    until: number, onStep: Exporting['onStep']) {
+    late: () => boolean, onStep: Exporting['onStep']) {
   to.prepare('ATTACH ? AS src').run(path);
   // Withdrawn, and its text is still there: the copy stops, as `export` does.
   if (to.prepare(`SELECT 1 FROM src.records WHERE namespace=? AND (${claims.WITHDRAWN_ROW}) AND version<>1 AND text IS NOT NULL`).get(namespace)) {
@@ -518,11 +518,11 @@ function takeSnapshot(to: DatabaseSync, path: string, namespace: string, {hidden
       WHERE rowid>? AND rowid<=? AND +namespace=?${only[table] ?? ''} ORDER BY rowid`);
     for (let from = 0, last; (last = end.get(from)!.place) !== null; from = Number(last)) {
       copy.run(from, last as number, namespace);
-      if (performance.now() > until) throw new TooSlow();
+      if (late()) throw new TooSlow();
     }
     if (table === SECTIONS[0].table) onStep?.('taking');
   }
-  if (performance.now() > until) throw new TooSlow();
+  if (late()) throw new TooSlow();
   to.exec('DETACH src');
 }
 
@@ -612,6 +612,8 @@ export type Exporting = {
   transaction: <T>(apply: () => T) => T;
   // Longest time that the others are kept from saving; LOCK_MS unless a test says another.
   lockMs?: number;
+  // What that time is measured with, in milliseconds; the monotonic clock of the process unless a test says another.
+  clock?: () => number;
   onStep?: (step: SetStep) => void;
 };
 
@@ -642,7 +644,7 @@ function inTurn<T>(db: DatabaseSync, take: () => T): T {
   } finally { db.exec(`PRAGMA busy_timeout=${usual}`); }
 }
 
-export function exportSet({db, ledger, path, namespace, hidden, transaction, lockMs = LOCK_MS, onStep}: Exporting, input: unknown) {
+export function exportSet({db, ledger, path, namespace, hidden, transaction, lockMs = LOCK_MS, clock = () => performance.now(), onStep}: Exporting, input: unknown) {
   const {directory, withHistory} = setRequest(input, true);
   const set_id = randomUUID();
   const name = randomUUID();
@@ -660,13 +662,13 @@ export function exportSet({db, ledger, path, namespace, hidden, transaction, loc
   };
   try {
     const {kept, watermark} = inTurn(db, () => transaction(() => {
-      const until = performance.now() + lockMs;
+      const until = clock() + lockMs;
       removeLeftovers(beside);
       checkDestination(directory);
       completeLedger(db, ledger);
       const kept = keptBack(db, ledger, namespace, hidden);
       snapshot = openSnapshot(file, partial);
-      try { takeSnapshot(snapshot, beside, namespace, kept, withHistory, until, onStep); } catch (error) { discard(); throw error; }
+      try { takeSnapshot(snapshot, beside, namespace, kept, withHistory, () => clock() > until, onStep); } catch (error) { discard(); throw error; }
       return {kept, watermark: currentWatermark(db, ledger, namespace)};
     }));
     const source = sourceOf(snapshot!, namespace, kept, withHistory);

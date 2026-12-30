@@ -190,6 +190,8 @@ export type StoreOptions = {
   onSetStep?: (step: SetStep) => void;
   // Test seam: how long `export-set` may keep the others from saving before it gives way.
   setLockMs?: number;
+  // Test seam: the clock of that limit, in milliseconds.
+  setClock?: () => number;
   traversalBound?: number;
   // SC-027: the clock that the agenda is compared with, in milliseconds since the epoch. SC-031 takes the day from it.
   clock?: () => number;
@@ -2151,7 +2153,7 @@ export class Store {
         return exportBundle(this.db, this.ledger, namespace, this.readOnly, this.hidden(namespace), data.history === true);
       case 'export-set':
         return exportSet({db: this.db, ledger: this.ledger, path: this.path, namespace, hidden: this.hidden(namespace),
-          transaction: apply => this.transaction(apply), lockMs: this.options.setLockMs, onStep: this.options.onSetStep}, data);
+          transaction: apply => this.transaction(apply), lockMs: this.options.setLockMs, clock: this.options.setClock, onStep: this.options.onSetStep}, data);
       case 'restore': {
         const bundle = readBundle(namespace, data);
         return this.locked(() => {
