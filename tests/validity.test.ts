@@ -458,13 +458,13 @@ const alike = (a: string, b: string): Candidate => ({kind: 'similar', reason: 's
 test('the tidy rules propose no card of two notes that do not say the same of where they hold or what for', t => {
   const w = world(t);
   const a = w.note(RULE_A, {scope: A1});
-  w.note(RULE_A, {scope: B1});
-  const copy = w.note(RULE_A, {scope: A1});
+  const b = w.note(RULE_A, {scope: B1});
+  const copy = w.note(RULE_A, {scope: A1}), copyB = w.note(RULE_A, {scope: B1});
   w.note('El taller inventado abre los lunes por la tarde', {use: 'person'});
   w.note('el taller inventado abre los lunes por la tarde.');
   w.ok(['ordenar', 'buscar', w.scopePath, w.database, w.proposals, '--json']);
   const cards = (kind: string) => w.ok(['ordenar', 'ver', w.scopePath, w.database, w.proposals, kind, '--json']).cards as Json[];
-  assert.deepEqual(cards('repeated').map(card => card.notes.map((note: Json) => note.record_id)), [[a, copy]]);
+  assert.deepEqual(cards('repeated').map(card => card.notes.map((note: Json) => note.record_id)), [[a, copy], [b, copyB]]);
   assert.deepEqual(cards('similar'), []);
 });
 
