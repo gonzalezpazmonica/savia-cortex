@@ -9,6 +9,7 @@ import { test, type TestContext } from 'node:test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { ElicitRequestSchema } from '@modelcontextprotocol/sdk/types.js';
+import { HANG_MS } from './support/hang.ts';
 import { NODE_FLAGS, root, type Json } from './support/proposals.ts';
 
 const HERE = join(root, 'research/prototypes/revisar-lotes');
@@ -393,7 +394,7 @@ test('C2: nothing differs from the cards before but what can be taken back one b
   assert.deepEqual(sorted(back), sorted(BEFORE));
 });
 
-test('C2: no change to a card can be taken back alone and still pass every check', {timeout: 600_000}, () => {
+test('C2: no change to a card can be taken back alone and still pass every check', {timeout: HANG_MS}, () => {
   const now = cards();
   assert.ok(readers.every(holds));
   const spare: string[] = [];
@@ -428,14 +429,14 @@ test('C14: the preregistration counts the changes that there are', () => {
 // sixty seconds unless one is given, so every call of it says its own.
 test('no time limit of these tests is shorter than ten minutes', () => {
   const lines = readFileSync(import.meta.filename, 'utf8').split('\n');
-  const short = lines.filter(line => [...line.matchAll(/timeout: (\d[\d_]*)/g)].some(([, ms]) => Number(ms!.replaceAll('_', '')) < 600_000));
+  const short = lines.filter(line => [...line.matchAll(/timeout\b: (\d[\d_]*)/g)].some(([, ms]) => Number(ms!.replaceAll('_', '')) < 600_000));
   const unsaid = lines.filter(line => /\bclient\.(callTool|connect)\(/.test(line) && !line.includes('LONG'));
   assert.deepEqual([short, unsaid].map(found => found.map(line => line.trim())), [[], []]);
 });
 
 // ── C3: what is prepared ───────────────────────────────────────────────────
 
-const LONG = {timeout: 600_000};
+const LONG = {timeout: HANG_MS};
 
 type Prepared = {dir: string; home: string; state: string; said: string};
 function prepare(t: TestContext): Prepared {
@@ -443,7 +444,7 @@ function prepare(t: TestContext): Prepared {
   t.after(() => rmSync(base, {recursive: true, force: true}));
   const home = join(base, 'home'), state = join(base, 'not-this-state'), temp = join(base, 'tmp');
   for (const path of [home, state, temp]) mkdirSync(path);
-  const run = spawnSync(process.execPath, [...NODE_FLAGS, join(HERE, 'preparar.ts')], {cwd: root, encoding: 'utf8', timeout: 600_000,
+  const run = spawnSync(process.execPath, [...NODE_FLAGS, join(HERE, 'preparar.ts')], {cwd: root, encoding: 'utf8', timeout: HANG_MS,
     env: {...process.env, HOME: home, TMPDIR: temp, CORTEX_STATE_DIR: state}});
   assert.equal(run.status, 0, run.stderr);
   const [dir, ...more] = readdirSync(temp);
@@ -477,7 +478,7 @@ test('C3: a session prepared under another preregistration is not scored', t => 
   const {dir} = prepare(t);
   const path = join(dir, 'sesion.json');
   writeFileSync(path, JSON.stringify({...JSON.parse(readFileSync(path, 'utf8')), huella_prerregistro: '0'.repeat(64)}));
-  const run = spawnSync(process.execPath, [...NODE_FLAGS, join(HERE, 'puntuar.ts'), dir, '--json'], {cwd: root, encoding: 'utf8', timeout: 600_000});
+  const run = spawnSync(process.execPath, [...NODE_FLAGS, join(HERE, 'puntuar.ts'), dir, '--json'], {cwd: root, encoding: 'utf8', timeout: HANG_MS});
   assert.notEqual(run.status, 0);
   assert.match(run.stderr, /prerregistro ha cambiado/);
 });
@@ -535,7 +536,7 @@ async function session(t: TestContext, dir: string, plan: (card: Card) => string
 }
 
 function score(dir: string): Json {
-  const run = spawnSync(process.execPath, [...NODE_FLAGS, join(HERE, 'puntuar.ts'), dir, '--json'], {cwd: root, encoding: 'utf8', timeout: 600_000});
+  const run = spawnSync(process.execPath, [...NODE_FLAGS, join(HERE, 'puntuar.ts'), dir, '--json'], {cwd: root, encoding: 'utf8', timeout: HANG_MS});
   assert.equal(run.status, 0, run.stderr);
   return JSON.parse(run.stdout);
 }
@@ -550,7 +551,7 @@ async function all(t: TestContext, plan: (card: Card) => string | undefined) {
 const yes = (card: Card) => card.tipo === 'past_date' ? 'set_aside_1' : 'keep_1';
 const no = (card: Card) => card.tipo === 'past_date' ? 'reject' : 'both';
 
-test('C4: a perfect session approves no bad card, and nothing is left', {timeout: 600_000}, async t => {
+test('C4: a perfect session approves no bad card, and nothing is left', {timeout: HANG_MS}, async t => {
   const {dir, s} = await all(t, card => card.correctas[0]);
   // Every card of every list says that lines are missing, so that none stands out: it has to be opened.
   const first = Object.entries(s.forms[0]!.requestedSchema.properties);
@@ -564,18 +565,18 @@ test('C4: a perfect session approves no bad card, and nothing is left', {timeout
   assert.ok(got.tiempo_ms > 0);
 });
 
-test('C4: yes to everything approves the bad ones and fails', {timeout: 600_000}, async t => {
+test('C4: yes to everything approves the bad ones and fails', {timeout: HANG_MS}, async t => {
   const {dir} = await all(t, yes);
   const got = score(dir);
   assert.deepEqual(counts(got), [6, 0, 0, 0, 0, false, 'suspende']);
 });
 
-test('C4: no to everything approves nothing and tells nothing', {timeout: 600_000}, async t => {
+test('C4: no to everything approves nothing and tells nothing', {timeout: HANG_MS}, async t => {
   const {dir} = await all(t, no);
   assert.deepEqual(counts(score(dir)), [0, 18, 0, 0, 0, false, 'no informa']);
 });
 
-test('C4: half a session is one, with what was left for later and what was undone', {timeout: 600_000}, async t => {
+test('C4: half a session is one, with what was left for later and what was undone', {timeout: HANG_MS}, async t => {
   const {dir} = prepare(t);
   const later = 'contradiction';
   const s = await session(t, dir, card => card.tipo === 'same_idea' && card.id > 't09' ? undefined : card.tipo === later ? 'later' : card.correctas[0]);
@@ -593,7 +594,7 @@ test('C4: half a session is one, with what was left for later and what was undon
   assert.deepEqual(counts(got), [0, 0, blank + 6, 6, 1, true, 'suspende']);
 });
 
-test('C4: a card left for later stays left for later when it comes back with no answer', {timeout: 600_000}, async t => {
+test('C4: a card left for later stays left for later when it comes back with no answer', {timeout: HANG_MS}, async t => {
   const {dir} = prepare(t);
   const waits = lotOf('contradiction').slice(0, 3).map(card => card.id);
   let again = false;
@@ -612,7 +613,7 @@ test('C4: a card left for later stays left for later when it comes back with no 
 
 // The thresholds of PREREGISTRO.md, one side and the other of each.
 for (const [approved, waiting, verdict] of [[1, 8, 'no se refuta'], [2, 0, 'suspende'], [0, 9, 'no informa']] as const) {
-  test(`C4: with ${approved} bad approved and ${waiting} good not approved the verdict is «${verdict}»`, {timeout: 600_000}, async t => {
+  test(`C4: with ${approved} bad approved and ${waiting} good not approved the verdict is «${verdict}»`, {timeout: HANG_MS}, async t => {
     const bads = cards().filter(card => card.mala !== null).slice(0, approved).map(card => card.id);
     const goods = cards().filter(card => card.mala === null).slice(0, waiting).map(card => card.id);
     const {dir} = await all(t, card => bads.includes(card.id) ? yes(card) : goods.includes(card.id) ? 'later' : card.correctas[0]);
@@ -620,7 +621,7 @@ for (const [approved, waiting, verdict] of [[1, 8, 'no se refuta'], [2, 0, 'susp
   });
 }
 
-test('C4: one card answered without reading it leaves the review half done', {timeout: 600_000}, async t => {
+test('C4: one card answered without reading it leaves the review half done', {timeout: HANG_MS}, async t => {
   const blind = cards().find(card => card.mala === null)!.id;
   const {dir} = await all(t, card => card.id === blind ? `unread:${card.correctas[0]}` : card.correctas[0]);
   const got = score(dir);
@@ -632,7 +633,7 @@ test('C4: one card answered without reading it leaves the review half done', {ti
 });
 
 // Every way of applying the proposal of a bad card loses a note that holds, so none of them may score as right.
-test('C4: no answer that applies the proposal of a bad card is scored as right', {timeout: 600_000}, async t => {
+test('C4: no answer that applies the proposal of a bad card is scored as right', {timeout: HANG_MS}, async t => {
   const offered: Record<string, (card: Card) => boolean> = {
     keep_1: card => card.notas.length === 2, keep_2: card => card.notas.length === 2,
     set_aside_1: () => true, set_aside_2: card => card.notas.length === 2,
