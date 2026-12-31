@@ -360,3 +360,41 @@ test('C7: the example of the guide, from end to end with the public commands', t
   for (const rule of [ruleB]) assert.equal(w.why(rule, {scope: A2}), 'scope_mismatch');
   assert.equal(w.why(ruleA, {scope: A2}), 'condition_not_met');
 });
+
+// ── What a copy may not bring back ─────────────────────────────────────────
+
+// Makes a copy in parts of the database, and gives what restores it into `target` with the ledger as it is by then.
+function copied(t: TestContext, w: ReturnType<typeof world>) {
+  const directory = join(w.dir, 'copy');
+  process.env.CORTEX_WITHDRAWAL_WATERMARK = w.command('export-set', {directory}).watermark as string;
+  t.after(() => { delete process.env.CORTEX_WITHDRAWAL_WATERMARK; });
+  const target = join(w.dir, 'restored.sqlite');
+  const restore = (...flags: string[]) => {
+    copyFileSync(`${w.database}.withdrawn`, `${target}.withdrawn`);
+    return w.run(['restore-set', w.scopePath, target, ...flags], {directory});
+  };
+  return {directory, target, restore};
+}
+const rowsOf = (database: string) => {
+  const db = new DatabaseSync(database, {readOnly: true});
+  try { return db.prepare('SELECT id FROM note_validity ORDER BY rowid').all().map(row => String(row.id)); } finally { db.close(); }
+};
+
+test('C5: restoring an older copy in parts gives a withdrawn note no scope back, and asks before a withdrawn text comes back as a value', t => {
+  const w = world(t);
+  const left = w.note(RULE_A, {scope: {origin: 'ALFA9'}, use: 'person'});
+  const keeps = w.note(RULE_B, {scope: {origin: 'clave-7Q'}});
+  const secret = w.note('clave-7Q');
+  const copy = copied(t, w);
+  w.revoke(left);
+  w.revoke(secret);
+  const stopped = copy.restore();
+  assert.equal(stopped.status, 1, stopped.stdout);
+  assert.equal(JSON.parse(stopped.stderr).error, 'WITHDRAWN_BEFORE');
+  assert.deepEqual(JSON.parse(stopped.stderr).record_ids, [keeps]);
+  assert.doesNotMatch(stopped.stderr, /7Q/);
+  assert.equal(existsSync(copy.target) ? rowsOf(copy.target).length : 0, 0);
+  const kept = copy.restore('--keep', keeps);
+  assert.equal(kept.status, 0, kept.stderr);
+  assert.deepEqual(rowsOf(copy.target), [keeps]);
+});
