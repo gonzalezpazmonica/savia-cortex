@@ -381,6 +381,15 @@ test('C14: the preregistration counts the changes that there are', () => {
   assert.match(read('PREREGISTRO.md'), /el sitio se cuenta por el número de puesto en el lote/);
 });
 
+// A time limit here only cuts a hang: a loaded machine must not turn a check red. The limits of the client of the protocol are
+// sixty seconds unless one is given, so every call of it says its own.
+test('no time limit of these tests is shorter than ten minutes', () => {
+  const lines = readFileSync(import.meta.filename, 'utf8').split('\n');
+  const short = lines.filter(line => [...line.matchAll(/timeout: (\d[\d_]*)/g)].some(([, ms]) => Number(ms!.replaceAll('_', '')) < 600_000));
+  const unsaid = lines.filter(line => /\bclient\.(callTool|connect)\(/.test(line) && !line.includes('LONG'));
+  assert.deepEqual([short, unsaid].map(found => found.map(line => line.trim())), [[], []]);
+});
+
 // ── C3: what is prepared ───────────────────────────────────────────────────
 
 type Prepared = {dir: string; home: string; state: string; said: string};
