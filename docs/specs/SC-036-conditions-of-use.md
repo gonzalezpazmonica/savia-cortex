@@ -1,0 +1,26 @@
+# SC-036 — A note keeps the conditions under which it holds
+
+**Status:** PROPOSED. The code is on the same branch; merging it is the decision. It marks no criterion as met. How to use it: [the guide](../guides/conditions-of-use.md).
+
+## Why
+
+A program that wants to apply a saved rule had to search for its text and could not tell whether the rule was for the case in hand. It now asks about one identifier and gets yes or no.
+
+## What changes
+
+- **Scope.** A note may carry 1 to 8 pairs `key=value` (`origin=A`, `format=v1`). A key is `a-z 0-9 _` starting with a letter, up to 32; a value is `A-Z a-z 0-9 . _ : -`, up to 64, so no sentence fits. The keys themselves are not listed: they belong to whoever writes the rules. Two scopes match only if their pairs are the same ones; there is no partial or similar match.
+- **Use.** `project` (only in the project of the note), `person` (in any project) or `shareable`. None means `project`. Cortex stores it and says it; nothing is sent because of it.
+- Both are proposed and approved with the note, by terminal and MCP, shown when it is read by identifier, and kept by a correction unless it says otherwise (`null` removes one). Notes that say different things are not merged into one without saying which holds (`SCOPES_DIFFER`); the tidy tray is bound by the same rule.
+- **The question.** `cortex usable` and `cortex_usable` take an identifier, the expected version, a scope, a project and the use wanted, and answer `usable` and a reason from a closed list: `not_found`, `pending`, `withdrawn`, `corrected`, `set_aside`, `not_a_fact` (the text of an intention), `condition_not_met`, `scope_mismatch`, `use_not_allowed`. No text. A note of another namespace and an absent one are both `not_found`. Worked out at each call; nothing is written.
+- **A link proposed by a program.** `cortex_propose_link` proposes `rests_on` ([SC-007 annex A7](SC-007-A7-logical-dependencies.md)) between two notes. The terminal shows both whole; there is no form for it. Without a yes there is no link.
+- **Withdrawal.** A withdrawn note keeps no scope and no use. A withdrawn text is refused as a scope value; over MCP nothing says so before the yes.
+- **Copies.** `export-set` carries them in the section `validity`. `export`, the single file, stops with `VALIDITY_NOT_CARRIED` if any note has one. A join stops if the source has one, or if it would replace a note of the destination that has one. `check` reports `VALIDITY_INVALID`.
+- **The database number is 10**: an earlier Cortex would give a note as usable anywhere.
+
+## What is lost, and limits
+
+- Without a use, a note of a project is not usable from another, and a note of no project only where no project is given.
+- A memory with any scope or use cannot be copied into a single file.
+- Links still do not travel in that single file (annex A7).
+- There is no review date: the base has none, so no reason speaks of it.
+- A yes of `true` says that the conditions Cortex knows are met, not that the rule is right.

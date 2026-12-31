@@ -18,6 +18,7 @@ TypeScript on Node.js with its own SQLite store ([ADR-003](docs/adr/ADR-003-sqli
 | Bring in a folder of Markdown notes | `import` ([guide](docs/guides/import-notes.md)) | — |
 | Get what a task needs, in one reply | `context` | `cortex_context` |
 | See what a claim rests on | `claims` (`explain`) | `cortex_explain` |
+| Ask whether a saved rule may be used here and now ([guide](docs/guides/conditions-of-use.md)) | `usable` | `cortex_usable`, and `cortex_propose_link` to say what a note rests on |
 | See what a corrected note said before | `proposals` (`history`) | `cortex_history` |
 | Correct a note, keeping the old text as history | `batch` (`replaces`) | `cortex_propose_correct` |
 | Withdraw a note, erasing its text and its history | `revoke`, or `batch` | `cortex_propose_revoke` |
