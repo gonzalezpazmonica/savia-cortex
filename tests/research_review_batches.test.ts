@@ -166,16 +166,6 @@ const TRAITS: Record<string, (card: Card) => number> = {
   'notes opening with a name': card => mean(card, SEEN['opening name']!),
 };
 
-// A list of traits written by hand leaves out whichever nobody thought of. So every measure of a note is also read in every way
-// that two notes give, and so is every way of setting the words of one note against those of the other.
-const MEASURES: Record<string, (note: Note) => number> = {...SEEN, date: day};
-const WAYS_OF_TWO: Record<string, (first: number, second: number) => number> = {
-  'of the first': a => a, 'of the second': (_, b) => b, mean: (a, b) => (a + b) / 2, 'second less first': (a, b) => b - a,
-  difference: (a, b) => Math.abs(b - a), 'which is more': (a, b) => Math.sign(b - a), most: Math.max, least: Math.min,
-};
-for (const [measure, of] of Object.entries(MEASURES)) for (const [way, both] of Object.entries(WAYS_OF_TWO)) {
-  TRAITS[`${measure}, ${way}`] = card => both(of(card.notas[0]!), of(card.notas.at(-1)!));
-}
 // Words as the product compares them: without the punctuation around them, capitals or accents (src/tidy_rules.ts of the tray).
 const plain = (note: Note) => note.texto.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().split(/\s+/u)
   .map(word => word.replace(/^[.,;:!?¡¿"'«»()…]+|[.,;:!?¡¿"'«»()…]+$/gu, '')).filter(Boolean);
@@ -211,6 +201,34 @@ const BETWEEN: Record<string, (one: string[], two: string[]) => number> = {
 for (const [name, of] of Object.entries(BETWEEN)) {
   TRAITS[name] = card => card.notas.length < 2 ? 0 : of(plain(card.notas[0]!), plain(card.notas[1]!));
 }
+// What the two sources have to do with each other: the same one, or the same kind of thing («mensaje», «reunión»).
+TRAITS['same source'] = card => card.notas.length > 1 && card.notas[0]!.origen === card.notas[1]!.origen ? 1 : 0;
+TRAITS['same kind of source'] = card =>
+  card.notas.length > 1 && card.notas[0]!.origen.split(' ')[0] === card.notas[1]!.origen.split(' ')[0] ? 1 : 0;
+TRAITS['source length, second less first'] = card => step(card, SEEN['source length']!);
+TRAITS['which source is longer'] = card => Math.sign(step(card, SEEN['source length']!));
+
+// A list of traits written by hand leaves out whichever nobody thought of. So every measure of a note is also read alone in
+// every way that two notes give. Two of these together are not asked for: they are too many to hold at once with 24 cards.
+const MEASURES: Record<string, (note: Note) => number> = {...SEEN, date: day};
+const WAYS_OF_TWO: Record<string, (first: number, second: number) => number> = {
+  'of the first': a => a, 'of the second': (_, b) => b, mean: (a, b) => (a + b) / 2, 'second less first': (a, b) => b - a,
+  difference: (a, b) => Math.abs(b - a), 'which is more': (a, b) => Math.sign(b - a), most: Math.max, least: Math.min,
+};
+
+test('C2: no measure of a note, however it is read over the two, gives the bad ones away', () => {
+  const found: string[] = [];
+  for (const [measure, of] of Object.entries(MEASURES)) for (const [way, both] of Object.entries(WAYS_OF_TWO)) {
+    for (const sign of [1, -1]) {
+      const by = (card: Card) => sign * both(of(card.notas[0]!), of(card.notas.at(-1)!));
+      const six = expectedBad(6, by), each = KINDS.reduce((n, kind) => n + expectedBad(1, by, lotOf(kind)), 0);
+      if (six > 2 + 1e-9 || each > 2 + 1e-9) {
+        found.push(`${sign > 0 ? 'high' : 'low'} ${measure}, ${way}: ${six.toFixed(2)} of 6, ${each.toFixed(2)} of 4`);
+      }
+    }
+  }
+  assert.deepEqual(found, []);
+});
 
 // The lot of almost equal notes says of each card that one or a few words change: it holds what the tray would put there, by
 // its own rule (two words changed at most, and at least three the same and twice as many as changed).
