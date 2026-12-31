@@ -304,17 +304,18 @@ function hangsAt(folder: string, at: number) {
 test('P1-2: what a killed run had sent is charged as the gate counted it, and the maximum holds over both goes', async t => {
   const folder = dir(t);
   const claude = hangsAt(folder, 60);
-  const args = permitted(folder, claude, {max_tokens: 100_000});
+  // The exam is about 81 000 tokens of text: what is left after the cut has to be enough to start it again.
+  const args = permitted(folder, claude, {max_tokens: 150_000});
   await killed(args, claude.hung);
   // With another folder, what was cut could not be charged.
   const elsewhere = args.map((arg, i) => args[i - 1] === '--out' ? join(folder, 'elsewhere') : arg);
-  await assert.rejects(run(elsewhere, {assistant: noSession}), /BLOCKED: .*was cut/);
+  await assert.rejects(run(elsewhere, {assistant: noSession}), /BLOCKED: .*was cut in .*go on with that --out/);
   assert.equal(claude.calls(), 60);
   const found = await run(args, {assistant: noSession});
   assert.equal(found.stopped, 'cap');
-  assert.equal(claude.calls(), 100);
-  assert.deepEqual(spentBy(folder), {tokens: 100_000, requests: 100, cost: spentBy(folder).cost});
-  assert.equal(found.consumption!.tokens, 100_000);
+  assert.equal(claude.calls(), 150);
+  assert.deepEqual(spentBy(folder), {tokens: 150_000, requests: 150, cost: spentBy(folder).cost});
+  assert.equal(found.consumption!.tokens, 150_000);
   assert.deepEqual(found.notes.filter((note: string) => note.startsWith('Se pasó')), []);
 });
 
@@ -323,6 +324,11 @@ test('P1-2: a killed run whose gate had seen another model launches nothing agai
   const claude = hangsAt(folder, 2);
   const args = permitted(folder, claude);
   await killed(args, claude.hung);
+  // A folder that has lost its count of what was cut: nothing is guessed.
+  const count = join(folder, 'out', 'sessions.used'), kept = readFileSync(count, 'utf8');
+  rmSync(count);
+  await assert.rejects(run(args, {assistant: noSession}), /BLOCKED: .*does not have it/);
+  writeFileSync(count, kept);
   const sent = join(folder, 'out', 'sent.log');
   writeGate(sent, {...readGate(sent), blocked: 'model', others: ['otro-modelo']});
   for (let go = 0; go < 2; go++) await assert.rejects(run(args, {assistant: noSession}), /BLOCKED: .*otro-modelo/);

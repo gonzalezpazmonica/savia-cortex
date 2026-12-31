@@ -204,7 +204,7 @@ export function auditQuestions<T extends Audit>(all: T[], message: (world: T) =>
 
 // ---- The style of a note: everything but what it says about its datum
 
-type Style = {signature: string; length: string; date: string; form: string; subject: string};
+type Style = {signature: string; length: string; date: string; form: string};
 
 /** The sentence that gives the datum, and those after it, with the invented words and the subject left out. */
 function form(text: string): string {
@@ -217,7 +217,7 @@ function styles(all: Audit[]) {
   const lengths = all.flatMap(world => world.notes.map(note => note.text.length)).sort((a, b) => a - b);
   const quarter = (length: number) => String([1, 2, 3].filter(q => length > lengths[Math.floor(lengths.length * q / 4)]).length);
   return (note: Seen): Style => ({signature: [note.source_ref, /^Según (\p{L}+):/u.exec(note.text)?.[1], note.principal].join('|'),
-    length: quarter(note.text.length), date: note.observed_at.slice(0, 7), form: form(note.text), subject: subject(note.text)});
+    length: quarter(note.text.length), date: note.observed_at.slice(0, 7), form: form(note.text)});
 }
 
 const holds = (world: Audit, note: Seen) =>
@@ -285,7 +285,7 @@ function separation(rows: Array<{score: number; is: boolean}>): {auc: number; z:
 
 export type StyleResult = {name: string; task: 'not_in_force' | 'withdrawn' | 'repeated'; auc: number; z: number; beats: boolean};
 
-/** Sorts the notes of the corpus by signature, length, date, form of sentence, subject and every combination of them. */
+/** Sorts the notes of the corpus by signature, length, date, form of sentence and every combination of them. */
 export function auditStyle(all: Audit[]): StyleResult[] {
   const style = styles(all);
   const rows = all.flatMap(world => {
@@ -296,7 +296,7 @@ export function auditStyle(all: Audit[]): StyleResult[] {
       repeated: values.some((other, j) => j !== i && values[i].every(value => other.includes(value))),
     }}));
   });
-  const features = ['signature', 'length', 'date', 'form', 'subject'] as const;
+  const features = ['signature', 'length', 'date', 'form'] as const;
   const subsets = Array.from({length: 2 ** features.length - 1}, (_, m) => features.filter((_, i) => (m + 1) >> i & 1));
   return (['not_in_force', 'withdrawn', 'repeated'] as const).flatMap(task => subsets.map(used => {
     const key = (row: typeof rows[number]) => used.map(name => row.style[name]).join('|');

@@ -8,7 +8,8 @@
 // The tidying is the product's own: its
 // rules, its exam, its tray and its only way to a model, set up in <out>/model.json from the permit.
 import { spawn, spawnSync } from 'node:child_process';
-import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync,
+  writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -43,9 +44,10 @@ const FAILED_STOP = 3;
 const UNDECLARED_CALL_TOKENS = 20_000;
 const ORDER: Kind[] = ['repeated', 'similar', 'contradiction', 'union', 'same_idea', 'past_date'];
 
-/** What a permit has to say with all its words: the model that answers cannot be asked for before a call. */
-export const FIRST_CALL = 'Que contesta el modelo permitido solo se sabe después de la primera llamada de cada arranque: ' +
-  'esa llamada puede ir a otro modelo, se paga y cuenta en los topes.';
+/** What a permit has to say with all its words: which model answers cannot be asked for before a call. */
+export const FIRST_CALL = 'Qué modelo contesta solo se sabe después de cada llamada: la primera que conteste otro, y en una ' +
+  'sesión también la que puede haber salido antes de leerla, pueden ir a otro modelo, se pagan y cuentan en los topes; después ' +
+  'no sale ninguna más.';
 /** `margin_tokens`: what one request that has left may spend, which nothing can cut. It is set aside before each. */
 type Permit = Grant & {worlds_sha256: string; usd_per_million_tokens: number; margin_tokens: number;
   unverified_first_call: string};
@@ -55,7 +57,9 @@ const ALIAS = /^(default|best|opusplan|fable|opus|sonnet|haiku)(\[.*\])?$/i;
 export type Task = {arm: Arm; phase: 'answer' | 'tidy'; world: World; message: string; notes?: string; scope: string;
   database: string; state: string; hear: (events: any[]) => void;
   /** What the permit has left when the session starts: it is cut before it takes more. */
-  room?: Consumption};
+  room?: Consumption;
+  /** The assistant tells it what the session may have cost by now: what a run that is killed is charged. */
+  saw?: (upto: Consumption) => void};
 export type Session = {final: string; calls: number; consumption?: Consumption};
 export type Assistant = (task: Task) => Promise<Session>;
 /** The session ran to its own limit of money or of turns: its world failed, not the account or the provider. */
@@ -301,6 +305,55 @@ function checkTransport(binary: string, model: string, managed: string[]) {
 const wrongModel = (names: string[]) =>
   new Error(`BLOCKED: another model than the permit's answered: ${JSON.stringify([...new Set(names)])}`);
 
+/** A message that the program writes by itself (an error of the service) names no model and spends nothing. */
+const ownMessage = (message: any) => message?.model === '<synthetic>' && declared(message) === 0;
+
+// ---- what a run that was killed had not charged ----
+
+/**
+ * Beside the permit while something that spends is under way: the entry of its ledger, and either the file of what the
+ * product sent, whose gate counts it, or what the session may have cost by then.
+ */
+type Open = {out: string; entry: number; gate?: string; upto?: Consumption};
+
+const openPath = (permit: string) => `${permit}.open`;
+
+function writeOpen(path: string, open: Open): void {
+  writeFileSync(`${path}.new`, JSON.stringify(open), {mode: 0o600});
+  renameSync(`${path}.new`, path);
+}
+
+/** How many lines of a ledger start something (`S`) or charge it (`C`). */
+const entriesOf = (file: string, tag: 'S' | 'C') => !existsSync(file) ? 0 :
+  readFileSync(file, 'utf8').split('\n').filter(line => line.startsWith(`${tag} `)).length;
+
+/**
+ * Charges, before anything else starts, what a killed run had spent and not charged: the ledger alone would count it as
+ * a share of the caps, which may be less. Returns the models that were not the permit's, if its gate had seen any.
+ */
+function settle(permitPath: string, out: string, count: ReturnType<typeof ledger>): string[] | undefined {
+  const path = openPath(permitPath);
+  if (!existsSync(path)) return undefined;
+  const open: Open = JSON.parse(readFileSync(path, 'utf8'));
+  const mine = `${permitPath}.used`;
+  let gate: Gate | undefined;
+  if (entriesOf(mine, 'S') === open.entry && entriesOf(mine, 'C') === open.entry - 1) {
+    if (open.out !== out) {
+      throw new Error(`BLOCKED: a run with this permit was cut in ${open.out} and is not charged yet: go on with that --out`);
+    }
+    const there = join(out, 'sessions.used');
+    if (entriesOf(there, 'S') - entriesOf(there, 'C') !== 1) {
+      throw new Error(`BLOCKED: a run with this permit was cut and ${there} does not have it: what it spent is not known. ` +
+        `Removing ${path} charges it as a share of the caps`);
+    }
+    gate = open.gate ? readGate(open.gate) : undefined;
+    // Never 0: the ledger would take it as money not reported.
+    count.charge(gate ? {...gate.used, cost: Math.max(1e-9, gate.used.cost)} : open.upto);
+  }
+  rmSync(path, {force: true});
+  return gate?.blocked === 'model' ? gate.others : undefined;
+}
+
 // ---- the real assistant ----
 
 const node = (script: string, ...args: string[]) => ['--disable-warning=ExperimentalWarning', '--experimental-strip-types',
@@ -326,15 +379,29 @@ export function realAssistant(binary: string, permit: Omit<Permit, 'worlds_sha25
       timeout: Math.max(1, Math.min(SESSION_TIMEOUT_MS, Date.parse(permit.expires) - Date.now()))});
     const events: any[] = [];
     let pending = '', cut = false, capped = false;
+    const others: string[] = [];
     // The tokens of each request of the session, as the program declares them while it goes.
     const requests = new Map<string, number>();
     const spent = () => [...requests.values()].reduce((sum, tokens) => sum + tokens, 0);
+    /** What the session may have cost by now: what it showed and the request that may have left. */
+    const upto = (): Consumption => {
+      const tokens = spent() + permit.margin_tokens;
+      return {tokens, requests: requests.size + 1, cost: priced(permit, tokens)};
+    };
+    task.saw?.(upto());
     /** A request that asks for a tool is followed by another, which may leave before this one is read. */
     const watch = (event: any) => {
-      if (event.type === 'system' && event.subtype === 'init' && otherModels(permit.model, [event.model]).length) child.kill('SIGKILL');
-      if (capped || !task.room || event.type !== 'assistant') return;
-      requests.set(event.message?.id ?? String(requests.size), declared(event.message));
-      if (!parts(event).some(part => part.type === 'tool_use')) return;
+      if (capped || others.length) return;
+      const announced = event.type === 'system' && event.subtype === 'init';
+      if (!announced && (event.type !== 'assistant' || ownMessage(event.message))) return;
+      if (!announced) {
+        requests.set(event.message?.id ?? String(requests.size), declared(event.message));
+        task.saw?.(upto());
+      }
+      // Who signs each turn, and not only who was announced: at the first that is another, no more is asked.
+      others.push(...otherModels(permit.model, [announced ? event.model : event.message?.model]));
+      if (others.length) return void child.kill('SIGKILL');
+      if (announced || !task.room || !parts(event).some(part => part.type === 'tool_use')) return;
       // Room for the one that may have left and for no other.
       capped = task.room.tokens - spent() < 2 * permit.margin_tokens || task.room.requests - requests.size < 2 ||
         task.room.cost - priced(permit, spent()) < 2 * priced(permit, permit.margin_tokens);
@@ -359,16 +426,23 @@ export function realAssistant(binary: string, permit: Omit<Permit, 'worlds_sha25
       rmSync(temp, {recursive: true, force: true});
       try {
         take(pending);
-        const others = otherModels(permit.model, events.flatMap(event =>
-          [event.type === 'system' ? event.model : undefined, ...Object.keys(event.modelUsage ?? {})]));
+        const named = Object.keys(events.find(event => event.type === 'result')?.modelUsage ?? {});
+        const announced = events.find(event => event.type === 'system' && event.subtype === 'init')?.model;
+        others.push(...otherModels(permit.model, [announced, ...named]));
         if (others.length) throw wrongModel(others);
-        if (capped) {
-          const tokens = spent() + permit.margin_tokens;
-          throw new Capped({tokens, requests: requests.size + 1, cost: priced(permit, tokens)});
-        }
+        if (capped) throw new Capped(upto());
         if (cut) throw new SessionFailed();
-        done(readEvents(events, setup.allowed));
-      } catch (error) { fail(error); }
+        const session = readEvents(events, setup.allowed);
+        // As the gate does for the product: an answer that no model signs is not taken.
+        if (!named.length && !events.some(event => event.type === 'assistant' && event.message?.model === permit.model)) {
+          throw wrongModel(['none named']);
+        }
+        done({...session, consumption: session.consumption ?? (requests.size ? upto() : undefined)});
+      } catch (error) {
+        // However it ends, what it showed is what it cost: never a share of the caps that may be less.
+        if (requests.size) (error as {consumption?: Consumption}).consumption ??= upto();
+        fail(error);
+      }
     });
     child.stdin!.on('error', () => {});
     child.stdin!.end(task.message);
@@ -433,9 +507,6 @@ export async function run(args: string[],
   const rowsPath = join(out, 'runs.jsonl');
   const rows: any[] = existsSync(rowsPath) ? readFileSync(rowsPath, 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line)) : [];
   const write = (row: object) => { rows.push(row); appendFileSync(rowsPath, JSON.stringify(row) + '\n'); };
-  // What another model proposed stays in the folder: nothing is measured on it.
-  const spoiled = rows.find(row => row.wrong_model);
-  if (spoiled) throw new Error(`${wrongModel(spoiled.wrong_model).message}. Use another --out`);
   const count = ledger(permitPath, out, permit);
   const work = mkdtempSync(join(tmpdir(), 'cortex-limpieza-'));
   const previous = process.env.CORTEX_STATE_DIR;
@@ -444,6 +515,25 @@ export async function run(args: string[],
   const sentPath = join(out, 'sent.log');
   const server = simulated ? await simulatedServer(body => appendFileSync(sentPath, body + '\n'), substitutes.model) : undefined;
   try {
+    const unsettled = permitPath ? settle(permitPath, out, count) : undefined;
+    if (unsettled) write({wrong_model: unsettled});
+    // What another model proposed stays in the folder: nothing is measured on it.
+    const spoiled = rows.find(row => row.wrong_model);
+    if (spoiled) throw new Error(`${wrongModel(spoiled.wrong_model).message}. Use another --out`);
+
+    /** Starts an entry of the ledger and writes down, beside the permit, how to count it if this run dies. */
+    const opened = (label: string, more: {gate?: string} = {}) => {
+      count.start(label);
+      if (!permitPath) return undefined;
+      const open: Open = {out, entry: entriesOf(`${permitPath}.used`, 'S'), ...more};
+      writeOpen(openPath(permitPath), open);
+      return (upto: Consumption) => writeOpen(openPath(permitPath), {...open, upto});
+    };
+    const settled = (consumption?: Consumption) => {
+      count.charge(consumption);
+      if (permitPath) rmSync(openPath(permitPath), {force: true});
+    };
+
     const assistant = substitutes.assistant ?? (permit ? realAssistant(binary!, permit, work) : simulatedAssistant());
     // 'provider': the account or the provider failed. Nothing is excluded, and the same command goes on.
     let stopped: 'cap' | 'failures' | 'provider' | null = null;
@@ -497,7 +587,9 @@ export async function run(args: string[],
     /** Runs a part of the product that calls the model, and charges what its receipts say. */
     const charged = async (label: string, use: () => Promise<'done' | 'cap' | 'failed'>) => {
       if (count.exhausted()) return {result: 'cap' as const, tokens: 0};
-      count.start(label);
+      // The gate of this go is at nothing before its entry is open: it never counts for two.
+      configure();
+      opened(label, permit ? {gate: sentPath} : {});
       const before = new Set(readReceipts(configPath).map(receipt => receipt.id));
       let tokens = 0, calls = 0;
       let result: 'done' | 'cap' | 'failed';
@@ -521,7 +613,7 @@ export async function run(args: string[],
         }
         lookAtSent();
         // Never 0: the ledger would take it as money not reported.
-        count.charge({tokens, requests: calls, cost: Math.max(1e-9, gate?.used.cost ?? 0)});
+        settled({tokens, requests: calls, cost: Math.max(1e-9, gate?.used.cost ?? 0)});
         if (gate?.over) overrun = true;
         if (gate?.blocked === 'model') {
           write({wrong_model: gate.others});
@@ -555,7 +647,6 @@ export async function run(args: string[],
       for (const [prepare, search] of [[prepareSearch, searchWithModel], [prepareUnions, searchUnions]] as const) {
         for (let pass = 0; ; pass++) {
           const {result, tokens} = await charged(`${world.id} model`, async () => {
-            configure();
             const notice = prepare(where(), SCOPE);
             if (notice.status === 'CAP') return 'cap';
             if (notice.status === 'ALL_COMPARED' || notice.status === 'NO_KIND') { pass = Infinity; return 'done'; }
@@ -594,28 +685,31 @@ export async function run(args: string[],
       for (let attempt = 0; attempt < 2; attempt++) {
         if (count.exhausted()) return 'cap';
         const left = permit && room();
-        // A session starts with room for one request and for all the money it may take.
-        if (left && (left.requests < 1 || left.tokens < permit.margin_tokens ||
-          left.cost < permit.max_session_cost + priced(permit, permit.margin_tokens))) return 'cap';
+        // A session starts with room for two requests, the one it reads and the one that may have left by then, and for
+        // all the money it may take.
+        if (left && (left.requests < 2 || left.tokens < 2 * permit.margin_tokens ||
+          left.cost < Math.max(permit.max_session_cost, priced(permit, permit.margin_tokens)) +
+            priced(permit, permit.margin_tokens))) return 'cap';
         if (keep && task.notes) {
           rmSync(task.notes, {recursive: true, force: true});
           cpSync(keep, task.notes, {recursive: true});
         }
-        count.start(label);
+        const saw = opened(label);
         let charged = false, ran = false;
         // All that reaches the assistant is looked at as it comes, also of a session that then fails.
         const hear = (events: any[]) => see(task.world, task.arm, heard(events));
         try {
           hear([{type: 'given', text: task.message}]);
-          const reply = await assistant({...task, hear, ...(left && {room: left})});
-          count.charge(reply.consumption);
+          const reply = await assistant({...task, hear, ...(saw && {saw}), ...(left && {room: left})});
+          settled(reply.consumption);
           charged = true;
           ran = true;
           hear([{type: 'result', result: reply.final}]);
           return read(reply);
         } catch (error) {
+          // Also what is no failure of the session, another model among it, is charged with what it showed.
+          if (!charged) settled((error as SessionFailed).consumption);
           if (!(error instanceof SessionFailed)) throw error;
-          if (!charged) count.charge(error.consumption);
           if (error instanceof Capped) return 'cap';
           if (ran || error instanceof Unfinished) ofTheWorld++;
           if (permit && Date.now() >= Date.parse(permit.expires)) return 'cap';

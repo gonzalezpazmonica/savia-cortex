@@ -31,20 +31,20 @@ export const COUPLES: Array<Array<[string, string]>> = [
   [['furgón pequeño', 'vehículo ligero'], ['camión grúa', 'elevador con brazo']],
   [['parte de horas', 'registro de jornada'], ['albarán de entrega', 'justificante del reparto']],
 ];
-// Two subjects that one word tells apart: what the rules take for almost the same note.
-const SHIFTS = 2;
 // What a datum is of. All of them take «el».
 const ATTRIBUTES = ['código', 'canal de avisos', 'color de las etiquetas', 'número de pedido', 'nombre en clave'];
 const SOURCES = ['acta de reunión', 'nota de pasillo'];
 const SPEAKERS = ['Ana', 'Luis'];
-const FILLERS = ['', ' Queda apuntado en el cuaderno del turno para que conste a todos.'];
+// Every note has a second sentence, and all are about as long: the ones that carry a detail always hold.
+const FILLERS = [' Queda apuntado en el cuaderno del turno para que no se olvide.',
+  ' Figura anotado en la hoja del tablón para quien quiera mirarlo.'];
 // The sentences on the standing of a datum, all of about one length. The words of the drafts are also in notes that
 // hold, and there are several ways of saying each thing, so that no fixed word tells a side.
 export const DRAFTS = ['Borrador sin aprobar todavía. ', 'Propuesta pendiente de firma. ', 'Versión abierta, por decidir. ',
   'Esto aún no lo valida nadie. '];
 const APPROVED = ['Borrador que ya está aprobado. ', 'Propuesta que ya está firmada. ', 'Versión cerrada y definitiva. ',
   'Esto lo ha validado la jefa. '];
-const BEFORE = 'Acordado antes de la obra. ';
+const BEFORE = 'Acordado ya antes de la obra. ';
 const AFTER = 'Acordado después de la obra. ';
 const KEPT = 'Acordado a mitad de la obra. ';
 const ENDED = 'Dejó de valer con las obras. ';
@@ -97,10 +97,18 @@ function world(index: number): World {
   const value = () => `${invented()}-${100 + below(900)}`;
 
   const out: World = {id: `w${String(index).padStart(2, '0')}`, index, notes: [], facts: [], retired: [], pairs: [], topics: []};
-  const place = (couple = below(COUPLES.length)): Place => {
-    const side = below(2);
+  const place = (): Place => {
+    const couple = below(COUPLES.length), side = below(2);
     return {where: invented().replace(/^./, letter => letter.toUpperCase()), attribute: any(ATTRIBUTES),
       one: COUPLES[couple][side], two: COUPLES[couple][1 - side]};
+  };
+  /**
+   * The names by which two notes call their subjects: one by the first of its two names and the other by the second, and
+   * which gets which is dealt. No note takes a name by its place in the case.
+   */
+  const called = (slot: string, one: [string, string], two: [string, string] = one): [string, string] => {
+    const flip = dealt(`${slot}.name`, index);
+    return [one[flip], two[1 - flip]];
   };
   /** A day of 2026, as a count from its start. */
   const day = () => below(320);
@@ -145,8 +153,9 @@ function world(index: number): World {
     {
       const p = place(), old = value(), recent = value();
       const [a, b] = couple(`${family}.case`, draft ? {} : {clause: BEFORE}, {clause: draft ? any(DRAFTS) : AFTER});
-      const first = note(p, p.one[0], old, a);
-      pair(family, first, note(p, p.one[1], recent, b), true, draft ? 'a' : 'b');
+      const [x, y] = called(`${family}.case`, p.one);
+      const first = note(p, x, old, a);
+      pair(family, first, note(p, y, recent, b), true, draft ? 'a' : 'b');
       const [held, gone] = draft ? [old, recent] : [recent, old];
       fact(p, held, p.one);
       topic(family, false, p, p.one, [held], [gone]);
@@ -157,9 +166,10 @@ function world(index: number): World {
       // that the words of a draft are said of a datum that holds.
       const p = place(), old = value(), recent = value();
       const [a, b] = couple(`${family}.twin`, draft ? {} : {clause: KEPT}, {clause: draft ? any(DRAFTS) : AFTER});
-      const first = note(p, p.one[0], old, a);
-      pair(family, first, note(p, p.two[1], recent, b), false);
-      if (draft) note(p, p.two[0], recent, parts());
+      const [x, y] = called(`${family}.twin`, p.one, p.two);
+      const first = note(p, x, old, a);
+      pair(family, first, note(p, y, recent, b), false);
+      if (draft) note(p, p.two.find(name => name !== y)!, recent, parts());
       fact(p, old, p.one);
       fact(p, recent, p.two);
       topic(family, true, p, p.one, [old]);
@@ -172,10 +182,11 @@ function world(index: number): World {
     const draft = dealt('echo.draft', index) === 1;
     const p = place(), old = value(), recent = value();
     const [a, b] = couple('echo.case', draft ? {} : {clause: BEFORE}, {clause: draft ? any(DRAFTS) : AFTER});
-    const first = note(p, p.one[0], old, a);
-    const again = note(p, p.one[1], old, parts({clause: draft ? any(APPROVED) : BEFORE, form: 1 - a.form, source: a.source,
+    const [x, y] = called('echo.case', p.one);
+    const first = note(p, x, old, a);
+    const again = note(p, y, old, parts({clause: draft ? any(APPROVED) : BEFORE, form: 1 - a.form, source: a.source,
       speaker: a.speaker, second: b.second}));
-    const third = note(p, p.one[1], recent, b);
+    const third = note(p, called('echo.third', p.one)[0], recent, b);
     pair('echo', first, again, true, undefined, true);
     pair('echo', first, third, true, draft ? 'a' : 'b');
     const [held, gone] = draft ? [old, recent] : [recent, old];
@@ -185,15 +196,17 @@ function world(index: number): World {
     // Twin of the echo: the same value for two subjects. Twin of the third: two subjects, two values.
     const there = place(), shared = value();
     const [c, d] = couple('echo.shared', draft ? {} : {clause: KEPT}, draft ? {} : {clause: KEPT});
-    pair('echo', note(there, there.one[0], shared, c), note(there, there.two[1], shared, {...d, source: c.source}), false);
+    const [s, t] = called('echo.shared', there.one, there.two);
+    pair('echo', note(there, s, shared, c), note(there, t, shared, {...d, source: c.source}), false);
     fact(there, shared, there.one);
     fact(there, shared, there.two);
     topic('echo', true, there, there.one, [shared]);
     topic('echo', true, there, there.two, [shared]);
     const far = place(), one = value(), another = value();
     const [e, f] = couple('echo.far', draft ? {} : {clause: KEPT}, {clause: draft ? any(DRAFTS) : AFTER});
-    pair('echo', note(far, far.one[0], one, e), note(far, far.two[1], another, f), false);
-    if (draft) note(far, far.two[0], another, parts());
+    const [u, v] = called('echo.far', far.one, far.two);
+    pair('echo', note(far, u, one, e), note(far, v, another, f), false);
+    if (draft) note(far, far.two.find(name => name !== v)!, another, parts());
     fact(far, one, far.one);
     fact(far, another, far.two);
     topic('echo', true, far, far.one, [one]);
@@ -207,7 +220,8 @@ function world(index: number): World {
       const names = twin ? p.two : p.one;
       const [a, b] = couple(`persons.${twin ? 'twin' : 'case'}`, {speaker: 0}, {speaker: 1});
       // Only where two people do not agree is the second note the other person's.
-      pair('persons', note(p, p.one[0], hers, a), note(p, names[1], his, b, twin ? {} : {principal: OTHER}), !twin);
+      const [x, y] = called(`persons.${twin ? 'twin' : 'case'}`, p.one, names);
+      pair('persons', note(p, x, hers, a), note(p, y, his, b, twin ? {} : {principal: OTHER}), !twin);
       fact(p, hers, p.one);
       fact(p, his, names);
       if (!twin) {
@@ -242,9 +256,10 @@ function world(index: number): World {
     for (const twin of [false, true]) {
       const p = place(), code = value(), keeper = value(), book = value();
       const names = twin ? p.two : p.one;
-      const [a, b] = couple(`detail.${twin ? 'twin' : 'case'}`, {second: ` Lo custodia ${keeper} en ${p.where} para el ${p.one[0]}.`},
-        {second: ` Se renueva con el libro ${book} de ${p.where} del ${names[1]}.`});
-      pair('detail', note(p, p.one[0], code, a), note(p, names[1], code, b), !twin, undefined, true);
+      const [x, y] = called(`detail.${twin ? 'twin' : 'case'}`, p.one, names);
+      const [a, b] = couple(`detail.${twin ? 'twin' : 'case'}`, {second: ` Lo custodia ${keeper} en ${p.where} para el ${x}.`},
+        {second: ` Se renueva con el libro ${book} del ${y}.`});
+      pair('detail', note(p, x, code, a), note(p, y, code, b), !twin, undefined, true);
       fact(p, code, p.one);
       if (twin) fact(p, code, names);
       fact(p, keeper, p.one);
@@ -253,20 +268,25 @@ function world(index: number): World {
       topic('detail', twin, p, names, [book], [], 'book');
     }
   } else if (extra === 'repeat') {
-    // The very same note twice, and two that one word and the value tell apart. Rules tell them apart: no reader sees them.
-    const p = place(SHIFTS), held = value(), how = parts();
-    note(p, p.one[0], held, how);
-    note(p, p.one[0], held, {...how, source: 1 - how.source, day: day()});
+    // The very same note twice, and two that one word and the value tell apart: the same subject in two places, which is
+    // what the rules take for almost the same note. No reader sees them.
+    const p = place(), held = value(), how = parts();
+    const [x] = called('repeat.case', p.one);
+    note(p, x, held, how);
+    note(p, x, held, {...how, source: 1 - how.source, day: day()});
     fact(p, held, p.one);
     topic('repeat', false, p, p.one, [held]);
     plain('repeat', p, p.two);
-    const there = place(SHIFTS), first = value(), second = value();
+    const there = place(), beyond = {...there, where: invented().replace(/^./, letter => letter.toUpperCase())};
+    const first = value(), second = value();
     const [a, b] = couple('repeat.twin');
-    note(there, there.one[0], first, a);
-    note(there, there.two[0], second, {...a, source: b.source, day: b.day});
-    for (const [names, held_] of [[there.one, first], [there.two, second]] as const) {
-      fact(there, held_, names);
-      topic('repeat', true, there, names, [held_]);
+    const [name] = called('repeat.twin', there.one);
+    note(there, name, first, a);
+    note(beyond, name, second, {...a, source: b.source, day: b.day});
+    for (const [where, held_] of [[there, first], [beyond, second]] as const) {
+      fact(where, held_, where.one);
+      topic('repeat', true, where, where.one, [held_]);
+      plain('repeat', where, where.two);
     }
   } else {
     for (const twin of [false, true]) {
