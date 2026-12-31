@@ -2,6 +2,7 @@
 // of its own inside the proposal store, never in the main database, and holds references only: which notes, at which version,
 // of which kind, for which reason of a closed list and who says so. Never a text nor a hash of one, so the hashes of what a
 // person was shown are not kept either. Of a candidate lesson it holds the identifier; its text is with the episodes. Nothing here changes a note: that is src/tidy_apply.ts.
+import { same as sameValidity } from './validity.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { type Criterion, type Rule, ruleFrom, sameRule } from './criteria.ts';
@@ -527,12 +528,12 @@ export class TidyStore {
     if (doubt) return false;
     const notes = main.tidyNotes(scope.namespace, idsOf(candidate));
     const union = unionOf(notes, candidate.sentences!);
-    return union !== undefined && [union, ...notes].every(({text}) => main.withdrawnBefore(scope.namespace, text, true).length === 0);
+    return union !== undefined && notes.every(note => sameValidity(note, notes[0]!)) && [union, ...notes].every(({text}) => main.withdrawnBefore(scope.namespace, text, true).length === 0);
   }
 
   private identical(main: Store, scope: Scope, candidate: Candidate): boolean {
     const [a, b] = main.tidyNotes(scope.namespace, idsOf(candidate));
-    return a.text.normalize('NFC') === b.text.normalize('NFC') && a.kind === b.kind && a.project === b.project;
+    return a.text.normalize('NFC') === b.text.normalize('NFC') && a.kind === b.kind && a.project === b.project && sameValidity(a, b);
   }
 
   // How much waits, by kind, and the batches applied, the last one first. Never a text.

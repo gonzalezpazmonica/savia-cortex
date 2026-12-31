@@ -126,7 +126,7 @@ export type Standing = 'current' | 'replaced' | 'withdrawn' | 'set_aside' | 'not
   'condition_not_met' | 'agenda';
 // A note of a card as the person is shown it. `depend_on_it` are the notes derived from it, and `conclusions` those that rest on it.
 export type TidyNote = {record_id: string; version: number; text: string; source_ref: string; observed_at: string; recorded_at: string} &
-  NoteFields & {depend_on_it: string[]; conclusions: string[]};
+  NoteFields & {depend_on_it: string[]; conclusions: string[]} & validity.Validity;
 // What one answer does: `left` goes to the history of `kept`, or is set aside when there is none. `batch_id`, `position` in it and `answer`
 // are for the tray to know, from the receipt alone, what a cut did not let it write.
 // `criterion`: the one that gave the answer (SC-029), when it was not the person.
@@ -1224,6 +1224,11 @@ export class Store {
       [id, how !== 'current' ? how : lapsed.has(id) ? 'condition_not_met' : agenda.isIntention(this.db, namespace, id) ? 'agenda' : how])));
   }
 
+  // SC-036: where a note holds and what for.
+  validityOf(namespace: string, id: string): validity.Validity {
+    return validity.read(this.db, namespace, id);
+  }
+
   // The notes of a card, whole. Only for ones that `tidyStandings` has as current.
   tidyNotes(namespace: string, ids: string[]): TidyNote[] {
     const read = this.db.prepare(`SELECT id AS record_id, version, text, source_ref, observed_at, recorded_at, ${fieldColumns(this.db).all}
@@ -1231,7 +1236,8 @@ export class Store {
     return ids.map(id => {
       const row = read.get(namespace, id);
       if (!row) throw new CortexError('STALE_VERSION');
-      return {...row, depend_on_it: this.derivedFrom(namespace, [id]).filter(name => this.erasable(namespace, name)).sort(),
+      return {...row, ...validity.read(this.db, namespace, id),
+        depend_on_it: this.derivedFrom(namespace, [id]).filter(name => this.erasable(namespace, name)).sort(),
         conclusions: claims.restingOn(this.db, namespace, [id])} as TidyNote;
     });
   }

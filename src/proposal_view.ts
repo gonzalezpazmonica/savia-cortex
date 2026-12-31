@@ -180,7 +180,7 @@ const KINDS = {observe: 'guardar un recuerdo nuevo', revoke: 'retirar un recuerd
   link: 'que un recuerdo solo valga mientras valga otro'} as const;
 const SHORT_KINDS = {observe: 'guardar un recuerdo', revoke: 'retirar un recuerdo', correct: 'corregir un recuerdo', link: 'enlazar dos recuerdos'} as const;
 // SC-036.
-const USE_SAID: Record<Use, string> = {project: 'solo en su proyecto', person: 'en cualquier proyecto tuyo', shareable: 'puede compartirse'};
+export const USE_SAID: Record<Use, string> = {project: 'solo en su proyecto', person: 'en cualquier proyecto tuyo', shareable: 'puede compartirse'};
 export const scopeSaid = (scope: Pairs) => Object.entries(scope).map(([key, value]) => `${key}=${value}`).join(', ');
 
 type Payload = {

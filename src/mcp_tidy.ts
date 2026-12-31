@@ -39,7 +39,8 @@ const NOT_APPLIED: Record<NonNullable<Applied['code']>, string> = {CHANGED: 'una
   HASH_MISMATCH: 'lo que se vio no es lo que hay ahora', HAS_DEPENDENTS: 'otra nota deriva de la que se iría; se puede apartar',
   JOIN_NOT_AVAILABLE: 'esta tarjeta no dice con qué frases unirlas', NOT_JOINABLE: 'ya no se pueden unir, y la propuesta se ha quitado',
   ANSWERED_BEFORE: 'ya se había respondido otra cosa', NOT_FOUND: 'ya no está en la bandeja',
-  ALREADY_SAVED: 'ya hay una nota con ese mismo texto', SIMILAR_NOTE: 'ya hay una nota muy parecida', NOTE_SET_ASIDE: 'su texto es el de una nota apartada'};
+  ALREADY_SAVED: 'ya hay una nota con ese mismo texto', SIMILAR_NOTE: 'ya hay una nota muy parecida', NOTE_SET_ASIDE: 'su texto es el de una nota apartada',
+  SCOPES_DIFFER: 'no dicen lo mismo de dónde valen o para qué pueden usarse; se puede apartar una o dejar las dos'};
 // A text withdrawn in another note is said as any withdrawal: over MCP it is not said that a text was withdrawn (SC-014 rule 5).
 type UndoCode = Exclude<NonNullable<UndoneCard['code']>, 'TEXT_WITHDRAWN'>;
 const NOT_UNDONE: Record<UndoCode, string> = {NOT_IN_DATABASE: 'la base se restauró desde una copia y no sabe qué hizo esta limpieza',

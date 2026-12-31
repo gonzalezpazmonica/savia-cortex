@@ -181,6 +181,7 @@ The order is refused whole, before any card, with `INVALID_INPUT` (shape, an ans
 | `JOIN_NOT_AVAILABLE` | The card does not say with which sentences: only one of kind `union` does. It goes on waiting |
 | `NOT_JOINABLE` | Of a `union`: it can no longer be made of its notes, or holds a text withdrawn or set aside since. The proposal leaves the tray |
 | `ANSWERED_BEFORE` | It has another answer already |
+| `SCOPES_DIFFER` | The notes do not say the same of where they hold or what they may be used for ([SC-036](../specs/SC-036-conditions-of-use.md)): keeping one would lose what the other says. Set one aside, or keep both. It goes on waiting |
 | `NOT_FOUND` | It is not in the tray: a note changed before, or it is of somebody else |
 
 A busy or damaged file stops the order with its error. Sending the same order again goes on where it was, also after a cut: no card is applied twice, and the batch keeps its `batch_id`.
