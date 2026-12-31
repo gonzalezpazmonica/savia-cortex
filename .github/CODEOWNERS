@@ -1,0 +1,4 @@
+# Every change needs the maintainer's review, this file and the workflows included.
+# GitHub reads this file from the default branch, not from the pull request.
+*          @gonzalezpazmonica
+/.github/  @gonzalezpazmonica

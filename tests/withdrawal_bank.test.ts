@@ -282,10 +282,16 @@ test('the same phrase comes in pairs: a retired one and a new one, alike in ever
   }
 });
 
-test('the dumb checkers fail the pairs, each of them, and the current src/ does not', {timeout: HANG_MS}, async t => {
+// Its length is the work of six runs of the bank: each checker is capped, the whole is not.
+test('the dumb checkers fail the pairs, each of them, and the current src/ does not', async t => {
   const workdir = mkdtempSync(join(tmpdir(), 'cortex-bank-dumb-'));
   t.after(() => rmSync(workdir, {recursive: true, force: true}));
-  const table = await compare({workdir, perFamily: 2, jobs: 2});
+  const table: Awaited<ReturnType<typeof compare>> = [];
+  for (const checker of ['actual', 'pararlo todo', 'no parar nada', 'por tipo', 'por fecha', 'por origen']) {
+    await t.test(checker, {timeout: HANG_MS}, async () => {
+      table.push(...await compare({workdir, perFamily: 2, jobs: 2, checkers: [checker]}));
+    });
+  }
   const rows = Object.fromEntries(table.map(row => [row.checker, row]));
   assert.deepEqual(Object.keys(rows), ['actual', 'pararlo todo', 'no parar nada', 'por tipo', 'por fecha', 'por origen']);
   for (const row of table) assert.deepEqual(row.invalid, [], row.checker);

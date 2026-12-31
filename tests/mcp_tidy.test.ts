@@ -3,7 +3,7 @@ import { HANG_MS } from './support/hang.ts';
 // answer does. Invented data only.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test, type TestContext } from 'node:test';
@@ -600,11 +600,23 @@ test('C7: the state says how many wait and no text, and no read brings anything 
       ['cortex_get', {record_id: first![0]}], ['cortex_history', {record_id: first![0]}]] as Array<[string, Json]>) out.push(await s.raw(name, args));
     return JSON.stringify(out);
   };
+  rmSync(join(process.env.CORTEX_STATE_DIR!, 'uses'), {recursive: true, force: true});
   const full = await reads();
+  // SC-019 annex A1: search and find mark a hit that is in a waiting contradiction, with the fixed words and the cards. It is
+  // the one thing of the tray that a read brings.
+  const marks = [...full.matchAll(/"conflict":\{"code":"PENDING_CONTRADICTION","message":"([^"]*)","proposal_ids":\[[^\]]*\]\}/g)];
+  assert.ok(marks.length > 0 && marks.every(mark => mark[1] === 'Hay otra nota que dice otra cosa; está en la bandeja.'), String(marks.length));
   const db = new DatabaseSync(f.proposals);
   db.exec('DELETE FROM tidy_proposals');
   db.close();
-  assert.equal(await reads(), full);
+  // SC-031: the first pass counted what it gave, and counts order among equals. Both passes start from none.
+  rmSync(join(process.env.CORTEX_STATE_DIR!, 'uses'), {recursive: true, force: true});
+  // Without the cards the replies are the same but for that mark: same notes, same order, same fields.
+  const unmarked = (reply: string) => JSON.stringify(JSON.parse(reply, function (key, value) {
+    if (key === 'conflict') return undefined;
+    return key === 'text' && this.type === 'text' ? JSON.stringify(JSON.parse(value, (k, v) => k === 'conflict' ? undefined : v)) : value;
+  }));
+  assert.equal(unmarked(await reads()), unmarked(full));
   assert.deepEqual((await s.call('cortex_status')).tidy, {waiting: 0, message: 'No espera ninguna propuesta de limpieza.'});
 });
 

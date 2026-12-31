@@ -12,6 +12,7 @@ import { CortexError, databaseError } from '../src/errors.ts';
 import { ledgerPaths } from '../src/ledger.ts';
 import { Store, type StoreOptions } from '../src/store.ts';
 import './support/restore_gate.ts';
+import { beforeFileCheck } from './support/before_file_check.ts';
 
 const NODE = ['--disable-warning=ExperimentalWarning', '--experimental-strip-types'];
 const program = (name: string) => fileURLToPath(new URL(`../src/${name}.ts`, import.meta.url));
@@ -182,7 +183,7 @@ test('C1: a link to a database that never was creates it, also when it is first 
   assert.ok(existsSync(target));
   const [other, otherLink] = [join(w.home, 'other.db'), join(w.dir, 'other-link.db')];
   symlinkSync(other, otherLink);
-  open(otherLink, false, {beforeFileCheck: () => open(other, false)});
+  beforeFileCheck(() => open(other, false), () => open(otherLink, false));
 });
 
 test('C1: an empty file without a ledger is started as a database, also through a link', t => {
@@ -249,7 +250,7 @@ test('C1: an open that meets a restore of the missing database waits for it', t 
   const bytes = join(w.dir, 'kept');
   writeFileSync(bytes, readFileSync(w.path));
   unlinkSync(w.path);
-  const beforeFileCheck = () => {
+  const restoreBegins = () => {
     const child = spawn(process.execPath, ['-e', `
       const fs = require('node:fs');
       const [from, to] = process.argv.slice(1);
@@ -258,7 +259,7 @@ test('C1: an open that meets a restore of the missing database waits for it', t 
     t.after(() => { child.kill('SIGKILL'); });
     writeFileSync(w.path + '.restore-lock', `${child.pid}\n`, {mode: 0o600, flag: 'wx'});
   };
-  open(w.path, false, {beforeFileCheck, restoreWaitMs: HANG_MS});
+  beforeFileCheck(restoreBegins, () => open(w.path, false, {restoreWaitMs: HANG_MS}));
 });
 
 for (const [mode, readOnly] of MODES) {

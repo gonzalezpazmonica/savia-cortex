@@ -6,7 +6,7 @@
 cortex read <scope.json> <database> < request.json
 ```
 
-The pair of `cortex batch`: one JSON object on stdin, one on stdout. Every step is answered from one snapshot of the database. It writes nothing and does not create a database that is not there.
+The pair of `cortex batch`: one JSON object on stdin, one on stdout. Every step is answered from one snapshot of the database. It writes nothing in the database and does not create one that is not there. The notes that its steps give are counted apart ([SC-031](../specs/SC-031-use-counts.md), PROPOSED); `--no-uses` gives the order without the counts.
 
 ## Request
 
@@ -36,6 +36,8 @@ Objects are closed: an unknown key is `INVALID_INPUT`. Identity and namespace co
 | `search` | `hits`, `truncated`, as `cortex search`; each hit also has `kind` and `project`, and `text` when asked |
 | `find` | `outcome`, `terms`, `ignored_terms`, `required_matches`, `hits`, `truncated`, as `cortex find`; each hit also has `kind` and `project`, and `text` when asked |
 | `list` | `records`, oldest saved first; `total`, the current notes under the filter; `next_cursor`, or `null` on the last page |
+
+With `CORTEX_PROPOSALS_DB` set, a hit of `search` or `find`, and a note of `start`, in a contradiction that waits also has `conflict`, as `cortex search` (in `start` it counts in `bytes`) ([SC-019 annex A1](../specs/SC-019-A1-pending-contradiction.md), proposed).
 
 A record of `get` is one of:
 

@@ -18,6 +18,6 @@ Each row ends in a reviewable artifact. Run one implementation cycle at a time. 
 - **D2 first runtime review.** Show the local operator scenario plus evidence of denied reads, restart and restore before asking for acceptance.
 - **D3 provider activation.** Ask only after current official terms are checked for the exact plan, purpose and operating mode. Present expected cost, allowed data, cancellation and fallback. A blocked profile stays disabled.
 
-Use the project roadmap for gate status and Savia Labs for private research context. Link evidence by immutable commit. Update status only after the relevant acceptance has been verified.
+Use the project roadmap for gate status and the private research notes for context. Link evidence by immutable commit. Update status only after the relevant acceptance has been verified.
 
 The [initial reuse ledger](reuse-ledger.md) records the source pins and remaining checks for G0.

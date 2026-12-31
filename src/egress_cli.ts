@@ -37,11 +37,12 @@ const ENDS = {sent: 'salió', failed: 'falló', unknown: 'no se sabe si salió'}
 function describeReceipts(receipts: Receipt[]): string {
   if (receipts.length === 0) return 'No hay ningún recibo.\n';
   return receipts.map(receipt => `${oneLine(receipt.at)}  ${ENDS[receipt.outcome]}: ` +
-    `${receipt.purpose === 'exam' ? 'examen del modelo, sin notas' : notes(receipt.record_ids.length)}, ${calls(receipt.calls)}, hacia ` +
+    `${receipt.purpose === 'exam' ? 'examen del modelo, sin notas' : receipt.purpose === 'file' ? 'texto de un fichero, sin notas' :
+      notes(receipt.record_ids.length)}, ${calls(receipt.calls)}, hacia ` +
     `${oneLine(receipt.destination)} (${oneLine(receipt.model)}). ` + (receipt.usage === 'UNKNOWN' ?
       `Uso no declarado; se cuentan ${receipt.estimated_tokens} tokens estimados.` :
       `Uso declarado: ${receipt.usage.input_tokens} de entrada y ${receipt.usage.output_tokens} de salida.`) +
-    (receipt.purpose === 'exam' ? '\n' : `\n  Notas: ${receipt.record_ids.map(oneLine).join(', ')}\n`)).join('');
+    (receipt.purpose !== 'notes' ? '\n' : `\n  Notas: ${receipt.record_ids.map(oneLine).join(', ')}\n`)).join('');
 }
 
 export function salidaCommand(argv: string[]) {

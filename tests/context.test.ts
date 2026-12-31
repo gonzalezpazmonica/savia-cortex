@@ -7,6 +7,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { test, type TestContext } from 'node:test';
 import { Store } from '../src/store.ts';
 import { NODE_FLAGS, observeInput, proposalsFixture, root } from './support/proposals.ts';
+import { measured } from './support/hang.ts';
 
 // SC-011 annex A1, docs/contracts/context-v0.md: what a task needs, in one call. All data is invented.
 type Dict = Record<string, any>;
@@ -691,7 +692,7 @@ test('C7: with 1000 notes and 200 claims it takes less than a second', t => {
   }
   t.diagnostic(`wall ms: ${wall.join(' ')}; cpu ms: ${cpu.join(' ')}; load ${loadavg().map(n => n.toFixed(0)).join(' ')}`);
   // Of the processor, which other work on the machine does not stretch.
-  assert.ok(cpu.sort((a, b) => a - b)[5] < 1000, `${cpu}`);
+  measured(t, cpu.sort((a, b) => a - b)[5], 1000, 'median processor time of context');
 });
 
 test('C7: the limits of a tool call hold: past the work cap or the deadline there is no reply', t => {

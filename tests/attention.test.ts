@@ -1,4 +1,5 @@
 // SC-027 annex A1: what waits for attention, in `cortex agenda due` and at the start of a session. Invented data only.
+import { proposalStore } from './support/clock.ts';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
@@ -12,6 +13,7 @@ import { readRequest } from '../src/start.ts';
 import type { CortexError, Store } from '../src/store.ts';
 import { assertNoNetworkAttempts, denyNetwork } from './fixtures/sc007_a1_scene.ts';
 import { cli, observation, proposal, revocation, saved, scope, workspace, type Workspace } from './support/sc014.ts';
+import { measured } from './support/hang.ts';
 
 denyNetwork();
 after(assertNoNetworkAttempts);
@@ -142,7 +144,7 @@ test('C3: the proposals that wait for a yes are counted only when the file can b
   assert.deepEqual(attention(store).proposals, {counted: false});
   assert.deepEqual(attention(store, {proposals: w.proposals}).proposals, {counted: false});
   assert.equal(existsSync(w.proposals), false);
-  const queue = new ProposalStore(w.proposals, {mainPath: w.db, now: () => time.now});
+  const queue = proposalStore(w.proposals, {mainPath: w.db, now: () => time.now});
   t.after(() => queue.close());
   assert.deepEqual(attention(store, {proposals: w.proposals}).proposals, {counted: true, waiting: 0});
   const first = queue.create(scope, 'observe', proposal('p1', 'invented proposal one'));
@@ -180,9 +182,8 @@ test('C4: a thousand notes and a few hundred intentions are read in under a seco
   const started = performance.now();
   const step = start(store, {attention: {max_bytes: 4096}});
   const took = performance.now() - started;
-  t.diagnostic(`start with attention: ${took.toFixed(0)} ms`);
   assert.equal(step.attention.total, 100);
-  assert.ok(took < 1000, `${took} ms`);
+  measured(t, took, 1000, 'start with attention');
 });
 
 test('C5: defer postpones until a date, is written down, and a new change asks again', t => {
@@ -367,7 +368,7 @@ test('C3: the proposals of a store that goes with another database are not count
   saved(store, 'a', 'invented note');
   const other = w.open(join(w.dir, 'other.sqlite'), {clock: () => time.now});
   saved(other, 'b', 'invented other note');
-  const queue = new ProposalStore(w.proposals, {mainPath: join(w.dir, 'other.sqlite'), now: () => time.now});
+  const queue = proposalStore(w.proposals, {mainPath: join(w.dir, 'other.sqlite'), now: () => time.now});
   t.after(() => queue.close());
   queue.create(scope, 'observe', proposal('p1', 'invented proposal'));
   assert.deepEqual(attention(other, {proposals: w.proposals}).proposals, {counted: true, waiting: 1});

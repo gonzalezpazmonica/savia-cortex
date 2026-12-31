@@ -330,9 +330,9 @@ const work = (name: keyof typeof WORK) => `temp.restoring_${name}`;
 // What the rows of the sections above speak of, by its identifier: each has to be in the copy. A withdrawn note is, without
 // its text. `where` is for a column that speaks of one thing or another, and `rows` for what is inside a column.
 type Link = {table: string; column: string; to: Array<keyof typeof HELD>; where?: string; rows?: string};
-const heldIn = (table: string) => (column: string) => `SELECT 1 FROM ${table} WHERE namespace=?1 AND id=t.${column}`;
+const heldIn = (table: string) => (column: string) => `SELECT 1 FROM ${table} WHERE namespace=:ns AND id=t.${column}`;
 const HELD = {note: heldIn('records'), claim: heldIn('claims'), source: heldIn('sources'), intention: heldIn('agenda'), inquiry: heldIn('research'),
-  revision: (column: string) => `SELECT 1 FROM source_revisions WHERE namespace=?1 AND source_id=t.${column} AND revision=t.revision`};
+  revision: (column: string) => `SELECT 1 FROM source_revisions WHERE namespace=:ns AND source_id=t.${column} AND revision=t.revision`};
 const HOLDS: Record<keyof typeof HELD, string> = {note: 'records', claim: 'claims', source: 'sources', intention: 'agenda', inquiry: 'research', revision: 'source_revisions'};
 const LINKS: Link[] = [
   {table: 'dependencies', column: 'dependent_id', to: ['note', 'claim']},
@@ -363,8 +363,8 @@ const LINKS: Link[] = [
 // Those of the notes set aside: of a copy, before they are written as the rest is going to stay.
 const asideLinks = (rows?: string) => ['id', 'root'].map((column): Link => ({table: 'set_aside', column, to: ['note'], rows}));
 const lostOf = (db: DatabaseSync, namespace: string, links: Link[]) => links.flatMap(({table, column, to, where, rows}) => db.prepare(`SELECT DISTINCT ${column} AS id
-    FROM ${rows ?? table} t WHERE namespace=?1 AND ${column} IS NOT NULL ${where === undefined ? '' : `AND ${where}`}
-    AND ${to.map(kind => `NOT EXISTS (${HELD[kind](column)})`).join(' AND ')}`).all(namespace).map(row => ({table, id: String(row.id)})));
+    FROM ${rows ?? table} t WHERE namespace=:ns AND ${column} IS NOT NULL ${where === undefined ? '' : `AND ${where}`}
+    AND ${to.map(kind => `NOT EXISTS (${HELD[kind](column)})`).join(' AND ')}`).all({ns: namespace}).map(row => ({table, id: String(row.id)})));
 
 // What the tables of a database speak of and it does not have (`cortex check`). A table that it lacks speaks of nothing.
 export function lostLinks(db: DatabaseSync, namespace: string): Array<{table: string; id: string}> {
@@ -495,7 +495,7 @@ class TooSlow extends Error {}
 // The rows of the namespace go to the snapshot, without what is not to be given. SQLite copies them from one file to the
 // other, which takes a fraction of what bringing each row here would; nothing is indexed until the others can go on.
 function takeSnapshot(to: DatabaseSync, path: string, namespace: string, {hidden, away, withheld, barred, reworded}: Kept, withHistory: boolean,
-    until: number, onStep: Exporting['onStep']) {
+    late: () => boolean) {
   to.prepare('ATTACH ? AS src').run(path);
   // Withdrawn, and its text is still there: the copy stops, as `export` does.
   if (to.prepare(`SELECT 1 FROM src.records WHERE namespace=? AND (${claims.WITHDRAWN_ROW}) AND version<>1 AND text IS NOT NULL`).get(namespace)) {
@@ -542,11 +542,10 @@ function takeSnapshot(to: DatabaseSync, path: string, namespace: string, {hidden
       WHERE rowid>? AND rowid<=? AND +namespace=?${only[table] ?? ''} ORDER BY rowid`);
     for (let from = 0, last; (last = end.get(from)!.place) !== null; from = Number(last)) {
       copy.run(from, last as number, namespace);
-      if (performance.now() > until) throw new TooSlow();
+      if (late()) throw new TooSlow();
     }
-    if (table === SECTIONS[0].table) onStep?.('taking');
   }
-  if (performance.now() > until) throw new TooSlow();
+  if (late()) throw new TooSlow();
   to.exec('DETACH src');
 }
 
@@ -626,20 +625,16 @@ function publish(partial: string, directory: string) {
   }
 }
 
-// How far a command has got. `taking`: some sections are in the snapshot and others are not yet; then the snapshot is taken,
-// a part is written, the copy is about to be published. `read`: a restore has read one more part.
-export type SetStep = 'taking' | 'snapshot' | 'part' | 'publish' | 'read';
-
 // What the store gives to `export-set`: its connection, its ledger and its write transaction.
 export type Exporting = {
   db: DatabaseSync; ledger: Ledger; path: string; namespace: string; hidden: Hidden;
   // SC-036: the conditions of a note as they may be copied.
   told: (id: string) => validity.Validity;
   transaction: <T>(apply: () => T) => T;
-  // Longest time that the others are kept from saving; LOCK_MS unless a test says another.
-  lockMs?: number;
-  onStep?: (step: SetStep) => void;
 };
+
+// What LOCK_MS is measured with. Neither is an option: no program that opens a store can lengthen it.
+const lockClock = () => Number(process.hrtime.bigint()) / 1e6;
 
 // How long a copy waits to take its snapshot, and in turns of how much. A process that saves without rest lets go of the
 // write lock for an instant at a time: SQLite asks less and less often, so many short waits find that instant and a long
@@ -668,7 +663,7 @@ function inTurn<T>(db: DatabaseSync, take: () => T): T {
   } finally { db.exec(`PRAGMA busy_timeout=${usual}`); }
 }
 
-export function exportSet({db, ledger, path, namespace, hidden, told, transaction, lockMs = LOCK_MS, onStep}: Exporting, input: unknown) {
+export function exportSet({db, ledger, path, namespace, hidden, told, transaction}: Exporting, input: unknown) {
   const {directory, withHistory} = setRequest(input, true);
   const set_id = randomUUID();
   const name = randomUUID();
@@ -686,17 +681,16 @@ export function exportSet({db, ledger, path, namespace, hidden, told, transactio
   };
   try {
     const {kept, watermark} = inTurn(db, () => transaction(() => {
-      const until = performance.now() + lockMs;
+      const until = lockClock() + LOCK_MS;
       removeLeftovers(beside);
       checkDestination(directory);
       completeLedger(db, ledger);
       const kept = keptBack(db, ledger, namespace, hidden, told);
       snapshot = openSnapshot(file, partial);
-      try { takeSnapshot(snapshot, beside, namespace, kept, withHistory, until, onStep); } catch (error) { discard(); throw error; }
+      try { takeSnapshot(snapshot, beside, namespace, kept, withHistory, () => lockClock() > until); } catch (error) { discard(); throw error; }
       return {kept, watermark: currentWatermark(db, ledger, namespace)};
     }));
     const source = sourceOf(snapshot!, namespace, kept, withHistory);
-    onStep?.('snapshot');
     const manifest: Manifest = {schema_version: FORMAT, kind: 'set', set_id, namespace, exported_at: new Date().toISOString(),
       sections: Object.fromEntries(SECTIONS.map(section => [section.name, 0])), history_left_out: 0, parts: [], watermark};
     mkdirSync(partial, {mode: 0o700});
@@ -708,14 +702,12 @@ export function exportSet({db, ledger, path, namespace, hidden, told, transactio
         writeNew(join(partial, partName(index)), bytes);
         manifest.parts.push({index, section: section.name, items, bytes: bytes.length, sha256: hashOf(bytes)});
         manifest.sections[section.name] += items;
-        onStep?.('part');
       }
     }
     for (const found of ways(source)) if (isHistory(found)) manifest.history_left_out++;
     manifest.history_left_out -= manifest.sections.history;
     writeNew(join(partial, MANIFEST), Buffer.from(manifestText(manifest), 'utf8'));
     flushFolder(partial);
-    onStep?.('publish');
     publish(partial, directory);
     // The copy is there already: a folder that cannot be flushed does not undo it.
     try { flushFolder(dirname(directory)); } catch { /* see above */ }
@@ -859,13 +851,12 @@ export function openSet(scope: Scope, input: unknown): OpenSet {
 }
 
 // The items of a section, one part in memory at a time, each from the bytes that were checked.
-function* itemsOf({directory, manifest}: OpenSet, section: string, onStep?: Exporting['onStep']): Generator<any, undefined> {
+function* itemsOf({directory, manifest}: OpenSet, section: string): Generator<any, undefined> {
   let last: string[] | undefined;
   for (const part of manifest.parts) {
     if (part.section !== section) continue;
     const read = readPart(directory, manifest, part, last);
     last = read.last;
-    onStep?.('read');
     yield* read.items;
   }
 }
@@ -887,7 +878,6 @@ export type Restoring = {
   // `place` is that of the note among those of the database, in the order they were saved.
   insert: (row: RecordRow, place: number | null) => void;
   answers: Answers;
-  onStep?: (step: SetStep) => void;
 };
 
 const disagree = () => new CortexError('INVALID_BUNDLE', 'SET_SECTIONS_DISAGREE: every part is as the manifest says, but what one says of a note, ' +
@@ -897,7 +887,7 @@ const disagree = () => new CortexError('INVALID_BUNDLE', 'SET_SECTIONS_DISAGREE:
 // written out: anything else may be a text.
 const MAX_NAMED = 20;
 function checkLinks(db: DatabaseSync, namespace: string) {
-  const lost = lostOf(db, namespace, [...asideLinks(`(SELECT ?1 AS namespace, id, root FROM ${work('aside')})`), ...LINKS])
+  const lost = lostOf(db, namespace, [...asideLinks(`(SELECT :ns AS namespace, id, root FROM ${work('aside')})`), ...LINKS])
     .map(({table, id}) => `${table}: ${UUID.test(id) ? id : 'an identifier that is not one of Cortex'}`);
   if (lost.length === 0) return;
   const said = [...new Set(lost)];
@@ -907,9 +897,9 @@ function checkLinks(db: DatabaseSync, namespace: string) {
 
 // Puts a copy back. Every section is read once, and every part is checked before the transaction can end. What was withdrawn
 // is known before any text is written, so none of it reaches the file.
-export function restoreSet({db, ledger, namespace, named, insert, answers, onStep}: Restoring, set: OpenSet) {
+export function restoreSet({db, ledger, namespace, named, insert, answers}: Restoring, set: OpenSet) {
   const {manifest} = set;
-  const items = (section: string) => itemsOf(set, section, onStep);
+  const items = (section: string) => itemsOf(set, section);
   const now = new Date().toISOString();
   const holds = (sql: string, ...values: string[]) => db.prepare(`SELECT 1 WHERE EXISTS (${sql})`).get(...values) !== undefined;
   const write = (section: string, table: string, values: (item: any) => Array<string | number | null>,
@@ -961,7 +951,7 @@ export function restoreSet({db, ledger, namespace, named, insert, answers, onSte
 
   // The notes, with the old text of each that has one: both sections go by the same order.
   const check = restoredCheck(db, ledger, namespace, answers);
-  const left = db.prepare(`SELECT (SELECT gone FROM ${work('away')} WHERE id=?1) AS gone, EXISTS (SELECT 1 FROM ${work('ways')} WHERE record_id=?1) AS known`);
+  const left = db.prepare(`SELECT (SELECT gone FROM ${work('away')} WHERE id=:id) AS gone, EXISTS (SELECT 1 FROM ${work('ways')} WHERE record_id=:id) AS known`);
   const keep = db.prepare(`INSERT INTO ${work('old')} VALUES(?)`);
   const isBack = db.prepare(`UPDATE ${work('back')} SET text=1 WHERE id=?`);
   const texts = items('history');
@@ -977,7 +967,7 @@ export function restoreSet({db, ledger, namespace, named, insert, answers, onSte
   };
   relevance.rebuild(db, namespace);
   for (const note of items('notes') as Iterable<RecordRow>) {
-    const {gone, known} = left.get(note.id) as {gone: number | null; known: number};
+    const {gone, known} = left.get({id: note.id}) as {gone: number | null; known: number};
     if (known !== (note.version === 2 ? 1 : 0)) throw disagree();
     let text = note.text;
     if (!old.done && old.value.record_id === note.id) {
@@ -1048,8 +1038,8 @@ export function restoreSet({db, ledger, namespace, named, insert, answers, onSte
       holds(`SELECT 1 FROM ${work('aside')} s WHERE NOT EXISTS (SELECT 1 FROM ${work('aside')} WHERE id=s.root AND root=s.root)`)) throw disagree();
   const inForce = db.prepare('SELECT 1 FROM records WHERE namespace=? AND id=? AND version=1');
   const [unchecked, waiting] = [true, false].map(now => wrong.filter(id => (inForce.get(namespace, id) !== undefined) === now));
-  db.prepare(`INSERT INTO set_aside SELECT ?1, s.id, s.root, s.via, s.at FROM ${work('aside')} s
-    WHERE NOT EXISTS (SELECT 1 FROM ${work('away')} WHERE id IN (s.id, s.root)) AND EXISTS (SELECT 1 FROM records WHERE namespace=?1 AND id=s.id)`).run(namespace);
+  db.prepare(`INSERT INTO set_aside SELECT :ns, s.id, s.root, s.via, s.at FROM ${work('aside')} s
+    WHERE NOT EXISTS (SELECT 1 FROM ${work('away')} WHERE id IN (s.id, s.root)) AND EXISTS (SELECT 1 FROM records WHERE namespace=:ns AND id=s.id)`).run({ns: namespace});
   const isAside = db.prepare('SELECT 1 FROM set_aside WHERE namespace=? AND id=?');
   const add = db.prepare("INSERT INTO set_aside VALUES(?,?,?,'unknown',?)");
   for (const id of unchecked) if (!isAside.get(namespace, id)) add.run(namespace, id, id, now);

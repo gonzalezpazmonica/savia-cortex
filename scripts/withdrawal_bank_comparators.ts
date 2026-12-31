@@ -70,11 +70,13 @@ function copyWith(dir: string, stops: string): string {
   return copy;
 }
 
-export async function compare(options: {workdir: string; seed?: number; jobs?: number; perFamily?: number}) {
+// `checkers` names the ones to run; all of them unless it is given.
+export async function compare(options: {workdir: string; seed?: number; jobs?: number; perFamily?: number; checkers?: string[]}) {
   mkdirSync(options.workdir, {recursive: true});
   const table = [];
   // One at a time: a run of the bank sets variables of this process.
   for (const comparator of [undefined, ...COMPARATORS]) {
+    if (options.checkers && !options.checkers.includes(comparator?.name ?? 'actual')) continue;
     const dir = mkdtempSync(join(resolve(options.workdir), 'comparator-'));
     try {
       const report = await runBank({...options, workdir: join(dir, 'work'), families: ['same-phrase'],

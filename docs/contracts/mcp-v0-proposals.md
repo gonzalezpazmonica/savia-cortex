@@ -8,7 +8,7 @@
 node --experimental-strip-types src/mcp.ts <scope.json> <database> [--proposals <proposal-store> [--form] [--tidy] [--criteria]]
 ```
 
-The proposal tools exist only when the launch names a proposal store with `--proposals`. Without it the server publishes the read tools alone, their names answer `UNKNOWN_TOOL`, and no file is created. No environment variable publishes them: `CORTEX_PROPOSALS_DB` is read by `restore` only.
+The proposal tools exist only when the launch names a proposal store with `--proposals`. Without it the server publishes the read tools alone, their names answer `UNKNOWN_TOOL`, and no file is created. No environment variable publishes them: `CORTEX_PROPOSALS_DB` is read by the command line only: by `restore`, and by `search`, `find` and `read` to [mark disputed hits](../specs/SC-019-A1-pending-contradiction.md).
 
 `--form`, last and only with `--proposals`, is off by default. With it the server asks the person through an MCP form and applies the answer, as [SC-008 annex A2](../specs/SC-008-A2-form-approval.md) (proposed) describes; it amends what this page says about accepting over MCP.
 

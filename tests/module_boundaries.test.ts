@@ -189,7 +189,8 @@ test('SC-022: nothing that opens, finds, saves, withdraws or serves by MCP loads
   assert.deepEqual(sources().filter(name => /['"`]\.\/model_client\.ts['"`]/.test(readFileSync(join(SRC, name), 'utf8'))), ['model_exam.ts']);
   // SC-023: tidy_model.ts asks the model about notes, and only `cortex ordenar buscar --con-modelo` loads it. mcp_tidy_apply.ts
   // is that command too, in a process of its own: the server names the file and does not load it.
-  const apart = ['model_client.ts', 'model_exam.ts', 'model_cli.ts', 'tidy_model.ts'];
+  const apart = ['model_client.ts', 'model_exam.ts', 'model_cli.ts', 'tidy_model.ts', 'perceive.ts', 'perceive_cli.ts'];
+  // SC-030: perceive.ts asks the model about the sentences of a file, and only `cortex perceive` loads it.
   // The command of the criteria (SC-029) writes with the words of tidy_cli.ts, and the server runs it as a program too.
   const whenAsked = ['cli.ts', 'tidy_cli.ts', 'mcp_tidy_apply.ts', 'criteria_cli.ts', 'criteria_form.ts', 'lessons_cli.ts'];
   for (const name of sources().filter(name => name.endsWith('.ts') && !apart.includes(name))) {

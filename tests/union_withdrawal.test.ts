@@ -1,4 +1,4 @@
-import { HANG_MS } from './support/hang.ts';
+import { HANG_MS, measured } from './support/hang.ts';
 // SC-008 annex A6: withdrawing a note that others were joined with undoes the union, so that no text of it stays inside the
 // note that replaced them; and a note that replaces others does not bring a withdrawn text in. Invented data only.
 import assert from 'node:assert/strict';
@@ -385,7 +385,7 @@ test('C3: the longest note is compared in seconds, and a withdrawn text is found
   const started = performance.now();
   f.main(store => assert.throws(() => runBatch(store, scope, batchOf([note('l', `${long} ${PHONE.join(' ')}`, {replaces: targets([a])})])),
     {code: 'WITHDRAWN_BEFORE'}));
-  assert.ok(performance.now() - started < 60_000);
+  measured(t, performance.now() - started, 60_000, 'the longest note compared');
 });
 
 // ── C4: cuts ───────────────────────────────────────────────────────────────
@@ -964,7 +964,7 @@ test('the tables let a replaced note come back only with its own text and once w
   join1(f, [a, b], JOINED, 'm');
   const db = new DatabaseSync(f.database);
   t.after(() => db.close());
-  assert.equal(db.prepare('PRAGMA user_version').get()!.user_version, 10);
+  assert.equal(db.prepare('PRAGMA user_version').get()!.user_version, 11);
   for (const sql of [`UPDATE records SET version=1, text='${WATERING}', withdrawn_at=NULL WHERE id='${b}'`,
     `DELETE FROM supersessions WHERE old_id='${b}'`, `DELETE FROM departures WHERE id='${b}'`]) {
     assert.throws(() => db.exec(sql), /impossible/, sql);

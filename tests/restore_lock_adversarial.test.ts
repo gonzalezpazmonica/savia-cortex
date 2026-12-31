@@ -109,11 +109,22 @@ test('retiring an orphan does not remove a replacement with another inode and th
   const orphanPid = deadPid();
   try {
     writeFileSync(lock, `${orphanPid}\n`);
-    const result = clearIfStale(lock, () => {
-      // Replacing the path preserves bytes but changes the inode observed after rename.
-      renameSync(lock, `${lock}.old`);
-      writeFileSync(lock, `${orphanPid}\n`);
-    });
+    const originalRename = fs.renameSync;
+    let result: boolean | undefined;
+    // Between the judgement of the orphan and the rename that moves it away, watched from here.
+    fs.renameSync = ((from: PathLike, to: PathLike) => {
+      if (String(from) === lock && String(to).startsWith(`${lock}.stale-`)) {
+        // Replacing the path preserves bytes but changes the inode observed after rename.
+        renameSync(lock, `${lock}.old`);
+        writeFileSync(lock, `${orphanPid}\n`);
+      }
+      originalRename(from, to);
+    }) as typeof fs.renameSync;
+    syncBuiltinESMExports();
+    try { result = clearIfStale(lock); } finally {
+      fs.renameSync = originalRename;
+      syncBuiltinESMExports();
+    }
     assert.equal(result, false);
     assert.equal(readFileSync(lock, 'utf8'), `${orphanPid}\n`);
   } finally { f.cleanup(); }

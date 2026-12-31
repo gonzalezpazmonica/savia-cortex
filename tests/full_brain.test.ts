@@ -4,7 +4,7 @@ import { HANG_MS } from './support/hang.ts';
 // step is a public command or a tool of the conversation, and every yes is given in a form. What was withdrawn comes out of no
 // surface of any line of work. Invented data and a made-up model only.
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
@@ -144,6 +144,56 @@ test('the whole cycle, with every line of work, and nothing withdrawn comes out 
   assert.ok(!JSON.stringify(start()).includes(agenda_id));
   observe('el taller inventado cierra en agosto', {kind: 'dato'});
   assert.ok(JSON.stringify(start()).includes(agenda_id));
+
+  // ── Propose from a text, use it, clash, settle and withdraw ──
+  allow('taller');
+  const [CLOSED, OPEN] = PAIRS.contradiction[2].yes, RING = 'El timbre nuevo suena dos veces.';
+  const minutes = join(w.dir, 'acta.txt');
+  writeFileSync(minutes, `Acta inventada\n\n${CLOSED}\n${RING}\n`);
+  server.become('say:' + JSON.stringify({sentences: [CLOSED, RING]}));
+  // Not `run`: the made-up model is in this process, and answers while the command runs.
+  const perceive = (...extra: string[]) => new Promise<string>((resolve, reject) => {
+    const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', '--experimental-strip-types', join(import.meta.dirname, '..', 'src/cli.ts'),
+      'perceive', minutes, w.scope, db, queue, '--project', 'taller', ...extra], {timeout: HANG_MS, env: {...process.env, CORTEX_STATE_DIR: w.state, CORTEX_MODEL_CONFIG: configPath}});
+    let out = '';
+    child.stdout.on('data', chunk => { out += chunk; });
+    child.stderr.on('data', chunk => { out += chunk; });
+    child.on('close', code => code === 0 ? resolve(out) : reject(new Error(out)));
+  });
+  await perceive('--huella', /Huella de este aviso: (\S+)/.exec(await perceive())![1]!);
+  server.become('knows');
+  const proposal = (text: string): Json => json(['proposals', 'list', w.scope, db, queue, '--all', '--json']).proposals
+    .find((item: Json) => JSON.stringify(item.text ?? null).includes(text));
+  const chosen = proposal(CLOSED!), ring = proposal(RING);
+  run(['proposals', 'accept', w.scope, db, queue, chosen.proposal_id, '--hash', chosen.payload_hash]);
+  const board = observe('Cuándo el almacén cierra se apunta en la pizarra.');
+  const tray = {CORTEX_PROPOSALS_DB: queue};
+  const searched = (): Json[] => json(['search', w.scope, db], {query: 'almacén cierra', limit: 5}, tray).hits;
+  const closed = searched().map(hit => hit.record_id).find(id => id !== board) as string;
+  assert.deepEqual(searched().map(hit => hit.record_id), [board, closed], 'the newest first');
+  for (let i = 0; i < 6; i++) status(closed);
+  assert.deepEqual(searched().map(hit => hit.record_id), [closed, board], 'now the most used');
+  const open = observe(OPEN!);
+  s.become(chooses(/^enviar/));
+  assert.equal((await s.call('cortex_tidy_search', {with_model: true})).kinds.contradiction, 1);
+  const marked = async () => [searched(), json(['context', w.scope, db, '--json'], {intent: 'almacén en agosto'}, tray).notes,
+    json(['read', w.scope, db], {schema_version: 1, steps: [{op: 'start', project: 'taller', kinds: ['dato'], max_bytes: 32_768}]}, tray).steps[0].notes,
+    (await s.call('cortex_context', {intent: 'almacén en agosto'})).notes].map(notes => (notes as Json[]).filter(note => note.conflict).length);
+  // The search finds one of the two by its words; the others give both.
+  assert.deepEqual(await marked(), [1, 2, 2, 2]);
+  s.become(chooses(/^quedarme con la 1/));
+  assert.deepEqual(outcomes(await s.ask('contradiction')), ['applied']);
+  assert.deepEqual(await marked(), [0, 0, 0, 0]);
+  const [kept] = [closed, open].filter(id => status(id)[0] === 'current');
+  json(['revoke', w.scope, db], revocation('r-almacen', kept!));
+  const note = observe(`Apunte del portal. ${RING}`);
+  json(['revoke', w.scope, db], revocation('r-ring', note));
+  assert.equal(proposal(RING), undefined);
+  assert.equal(json(['proposals', 'show', w.scope, db, queue, ring.proposal_id, '--json']).proposal.state, 'FAILED');
+  for (const id of [kept!, note]) assert.ok(!run(['uses', w.scope, db]).includes(id));
+  for (const file of [db, queue]) for (const gone of [RING, CLOSED!, OPEN!]) {
+    if (kept === closed || gone !== OPEN) assert.ok(!readFileSync(file).includes(gone), `${basename(file)}: ${gone}`);
+  }
 
   // ── Copy, lose the folder and bring it back ──
   const requests = [{intent: 'cambiar la junta del depósito inventado'}, {intent: 'cambiar la junta del depósito inventado', project: 'taller'}, {intent: 'publicar la web', project: 'taller'}, {intent: 'el almacén'}]

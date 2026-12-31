@@ -1,6 +1,6 @@
 import { ErrorCode, McpError, type CallToolResult, type Tool } from '@modelcontextprotocol/sdk/types.js';
 import { parseRequest } from './context.ts';
-import { CONTEXT_DATA, CONTEXT_INPUT, EXPLAIN_DATA } from './mcp_brain.ts';
+import { CONFLICT, CONTEXT_DATA, CONTEXT_INPUT, EXPLAIN_DATA } from './mcp_brain.ts';
 import * as relevance from './relevance.ts';
 import { HIDDEN, HIDDEN_KEY, KEY, MAX_PAIRS, pairsFrom, REASONS as UNUSABLE, USES, VALUE } from './validity.ts';
 import { DOORS } from './schema.ts';
@@ -415,7 +415,7 @@ export const TOOLS: Tool[] = [
             type: 'object',
             properties: {
               record_id: {type: 'string'}, version: {type: 'integer'},
-              source_ref: {type: 'string'}, observed_at: {type: 'string'}, ...HIT_FIELDS,
+              source_ref: {type: 'string'}, observed_at: {type: 'string'}, ...HIT_FIELDS, conflict: CONFLICT,
             },
             required: ['record_id', 'version', 'source_ref', 'observed_at', ...Object.keys(HIT_FIELDS)],
             additionalProperties: false,
@@ -463,7 +463,7 @@ export const TOOLS: Tool[] = [
             type: 'object',
             properties: {
               record_id: {type: 'string'}, version: {type: 'integer'},
-              source_ref: {type: 'string'}, observed_at: {type: 'string'},
+              source_ref: {type: 'string'}, observed_at: {type: 'string'}, conflict: CONFLICT,
               matched_terms: {
                 type: 'array', minItems: 1, maxItems: 16,
                 items: {

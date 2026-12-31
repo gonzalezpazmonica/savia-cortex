@@ -12,6 +12,7 @@ import * as explanation from './explain.ts';
 import * as fts from './fts.ts';
 import * as history from './history.ts';
 import { type Budget, spend, type Tally } from './mcp_budget.ts';
+import { MAX_NAMED, NOTICE, type Waiting } from './pending.ts';
 import { atStep, meter, parseRead, readCursor, type ReadStep, writeCursor } from './read_batch.ts';
 import * as relevance from './relevance.ts';
 import { readResearch } from './research.ts';
@@ -19,6 +20,7 @@ import { bounded, type Dict, fieldColumns, integer, type LabelFilter, labelFilte
 import { readSources } from './sources.ts';
 import { isIntention } from './agenda.ts';
 import * as validity from './validity.ts';
+import type { Use } from './uses.ts';
 
 // Per namespace, how far its relevance index has been compared with the records, and at which data_version.
 export type Compared = Map<string, {version: number; after: bigint | null; done: boolean}>;
@@ -38,11 +40,24 @@ export type ReadContext = {
   repeats: (text: string) => boolean;
   // Tells the operator of replaced texts that were not given because they were withdrawn.
   warnWithheld: (ids: string[]) => void;
+  // The contradictions that wait in the tidy tray. Asked for at most once for each reply.
+  contradictions: () => Waiting[];
   // For a read that has to bring its index into step first.
   transaction: <T>(apply: () => T) => T;
   // The instant of a read, in milliseconds since the epoch.
   clock: () => number;
+  // SC-031: how many times each note was delivered on this machine, by identifier. Absent: the order without it.
+  uses?: () => Map<string, Use>;
 };
+
+// SC-031: among hits that a search ranks the same, the most delivered goes first; with the same count, the order they
+// had. It only moves them among themselves: which ones are given was settled before.
+function mostUsed<T extends Record<string, unknown>>({uses}: ReadContext, hits: T[], rank: (hit: T) => number): T[] {
+  const counts = hits.length > 1 ? uses?.() : undefined;
+  if (!counts?.size) return hits;
+  const times = (hit: T) => counts.get(String(hit.record_id))?.times ?? 0;
+  return hits.toSorted((a, b) => rank(a) - rank(b) || times(b) - times(a));
+}
 
 // How a record is shown to any reader: a row the visibility rule hides (claims.hiddenRow, selected as
 // `hidden`) is shown as withdrawn, without its text, whether or not the withdrawal has been settled.
@@ -94,11 +109,37 @@ export function shown(row: Omit<RecordRow, 'kind' | 'project' | 'entered_via' | 
     recorded_at: record.recorded_at, text: record.text, withdrawn_at: record.withdrawn_at};
 }
 
+// SC-019 annex A1: the mark of each note that is in a pending contradiction, or of each of those of `given`. Both notes of
+// a card have to be in force: with one retired, replaced or set aside there is nothing to say, although the card is still
+// in the tray. Every read that marks takes it from here, so that all say the same.
+export type Conflict = typeof NOTICE & {proposal_ids: string[]};
+export function conflictsOf({db, namespace, hiddenByLedger, contradictions}: ReadContext, given?: ReadonlySet<string>): Map<string, Conflict> {
+  const touching = contradictions().filter(card => !given || card.record_ids.some(id => given.has(id)));
+  if (touching.length === 0) return new Map();
+  const current = currentNotes(db, namespace, hiddenByLedger());
+  const inForce = new Set(db.prepare(`SELECT id FROM records WHERE namespace=? AND id IN (SELECT value FROM json_each(?)) AND ${current.sql}`)
+    .all(namespace, JSON.stringify(touching.flatMap(card => card.record_ids)), ...current.bind).map(row => String(row.id)));
+  const standing = touching.filter(card => card.record_ids.every(id => inForce.has(id)));
+  return new Map([...Map.groupBy(standing.flatMap(card => card.record_ids.map(id => ({id, card: card.proposal_id}))), found => found.id)]
+    .map(([id, cards]) => [id, {...NOTICE, proposal_ids: cards.slice(0, MAX_NAMED).map(found => found.card)}]));
+}
+
+// It adds no hit and moves none.
+function withContradictions(context: ReadContext, hits: Array<Record<string, unknown>>) {
+  if (hits.length === 0) return hits;
+  const marks = conflictsOf(context, new Set(hits.map(hit => String(hit.record_id))));
+  return marks.size === 0 ? hits : hits.map(hit => {
+    const conflict = marks.get(String(hit.record_id));
+    return conflict ? {...hit, conflict} : hit;
+  });
+}
+
 function search(context: ReadContext, data: Dict, budget?: Budget) {
   return inSnapshot(context.db, () => searchInSnapshot(context, data, budget));
 }
 
-function searchInSnapshot({db, namespace, hiddenByLedger}: ReadContext, data: Dict, budget?: Budget) {
+function searchInSnapshot(context: ReadContext, data: Dict, budget?: Budget) {
+  const {db, namespace, hiddenByLedger} = context;
   const query = bounded(data.query, 1024);
   const limit = integer(data.limit, 1, 50);
   const filter = labelFilter(db, labelsFrom(data));
@@ -126,9 +167,12 @@ function searchInSnapshot({db, namespace, hiddenByLedger}: ReadContext, data: Di
     WHERE ${candidates} ${candidates ? '+' : ''}namespace=? AND instr(lower(text),lower(?))>0${filter.sql} AND ${current.sql}
     ORDER BY recorded_at DESC, id ASC LIMIT ?
   `).all(...params, namespace, query, ...filter.bind, ...current.bind, limit + 1);
-  // A running statement cannot be interrupted, so a late answer is dropped whole, never returned.
+  // Uses order first: a mark is of a copy of its hit, and it moves none.
+  const hits = withContradictions(context, mostUsed(context, rows.slice(0, limit), () => 0));
+  // A running statement cannot be interrupted, nor a wait for the tray, so a late answer is dropped whole, never returned.
   if (budget && performance.now() - started > budget.deadlineMs) throw new CortexError('DEADLINE_EXCEEDED');
-  return {hits: rows.slice(0, limit), truncated: rows.length > limit};
+  // Literal text ranks no hit above another.
+  return {hits, truncated: rows.length > limit};
 }
 
 // SC-009: relevance search. It answers only from an index in step with the canonical tables,
@@ -200,10 +244,11 @@ function findInSnapshot(context: ReadContext, words: {searched: string[]; ignore
   }
   if (table && !indexMatches(context, table, inTime)) return undefined;
   const required = relevance.requiredMatches(words.searched.length);
+  const scores = new Map<Record<string, unknown>, number>();
   const answer = (hits: Array<Record<string, unknown>>) => ({
     outcome: words.searched.length === 0 ? 'no_searchable_terms' : hits.length > 0 ? 'matches' : 'nothing_relevant',
     terms: words.searched, ignored_terms: words.ignored, required_matches: required,
-    hits: hits.slice(0, limit), truncated: hits.length > limit,
+    hits: withContradictions(context, mostUsed(context, hits.slice(0, limit), hit => scores.get(hit)!)), truncated: hits.length > limit,
   });
   if (!table || words.searched.length === 0) return answer([]);
   const anyTerm = words.searched.map(relevance.expression).join(' OR ');
@@ -254,18 +299,20 @@ function findInSnapshot(context: ReadContext, words: {searched: string[]; ignore
       SELECT rowid AS key, record_id, bm25(${table}, ${titleWeight}, ${bodyWeight}) AS score
       FROM ${table} WHERE ${table} MATCH ?
     )
-    SELECT m.key, m.record_id AS indexed_id, id AS record_id, version, source_ref, observed_at, ${current.sql} AS served
+    SELECT m.key, m.record_id AS indexed_id, id AS record_id, version, source_ref, observed_at, ${current.sql} AS served, m.score
     FROM matched m LEFT JOIN records ON records.rowid=m.key AND namespace=?
     ORDER BY m.score, recorded_at DESC, id ASC
   `).iterate(anyTerm, ...current.bind, namespace);
   const hits: Array<Record<string, unknown>> = [];
-  for (const {key, indexed_id, served, ...hit} of ranked) {
+  for (const {key, indexed_id, served, score, ...hit} of ranked) {
     inTime();
     const terms = relevant.get(Number(key));
     if (!terms) continue;
     // Every hit is the canonical row of what was indexed, and current: otherwise the index diverged.
     if (hit.record_id !== indexed_id || !served) throw new CortexError('UNAVAILABLE');
-    hits.push({...hit, matched_terms: terms});
+    const given = {...hit, matched_terms: terms};
+    scores.set(given, Number(score));
+    hits.push(given);
     if (hits.length > limit) break;
   }
   return answer(hits);
@@ -553,6 +600,19 @@ function usable(context: ReadContext, data: Dict): validity.Answer {
   return validity.answered(question, validity.reasonOf(question, note, isIntention(context.db, context.namespace, question.record_id)));
 }
 
+// SC-031: the notes in force of a project, or of all of the space, by reference and with their counts.
+function usage(context: ReadContext, data: Dict) {
+  const {db, namespace} = context;
+  const filter = labelFilter(db, labelsFrom(data));
+  return inSnapshot(db, () => {
+    const current = currentNotes(db, namespace, context.hiddenByLedger());
+    const counts = context.uses?.() ?? new Map<string, Use>();
+    return db.prepare(`SELECT id AS record_id, source_ref FROM records WHERE +namespace=?${filter.sql} AND ${current.sql} ORDER BY rowid`)
+      .all(namespace, ...filter.bind, ...current.bind).map(row => ({record_id: String(row.record_id), source_ref: String(row.source_ref),
+        ...counts.get(String(row.record_id)) ?? {times: 0, last_day: null}}));
+  });
+}
+
 // Each one gets the input as an object of this namespace, and the budget if the caller has one.
 export const READS = {
   search,
@@ -563,7 +623,7 @@ export const READS = {
   claims: explanation.list,
   explain: explanation.explain,
   depends,
-  context: (context: ReadContext, data: Dict, budget?: Budget) => work(context, data, findInSnapshot, dueNotes, budget),
+  context: (context: ReadContext, data: Dict, budget?: Budget) => work(context, data, findInSnapshot, dueNotes, conflictsOf, budget),
   // SC-025: `list` and `show` of the registry of sources.
   sources: ({db, namespace, hiddenByLedger, gone}: ReadContext, data: Dict) => readSources(db, data,
     {namespace, current: () => sourceRule(data.op)(db, namespace, hiddenByLedger()), gone: () => new Set([...gone(), ...hiddenByLedger()])}),
@@ -571,6 +631,7 @@ export const READS = {
   agenda,
   research,
   usable,
+  usage,
 };
 
 type Reads = typeof READS;
@@ -582,6 +643,7 @@ export function reader(context: ReadContext): Reader {
     if (data.namespace !== undefined && data.namespace !== context.namespace) throw new CortexError('UNAUTHORIZED');
     // A read of a database older than its ledger says so, whatever it answers.
     context.hiddenByLedger();
-    return read(context, data, budget);
+    let waiting: Waiting[] | undefined;
+    return read({...context, contradictions: () => waiting ??= context.contradictions()}, data, budget);
   }])) as Reader;
 }

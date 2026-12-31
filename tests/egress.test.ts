@@ -1,3 +1,4 @@
+import { setClock, under } from './support/clock.ts';
 import { HANG_MS } from './support/hang.ts';
 // SC-018: what decides which notes may leave for a language model, what shows it to the person before and what is
 // left written after. Nothing here opens the network: the sender is a function of each test. Invented data only.
@@ -386,7 +387,8 @@ test('C6: the month adds the receipts: declared use, and what was estimated when
   assert.equal(f.sent.length, 3);
   // Another month starts again.
   const later = () => new Date('2099-01-01T00:00:00Z');
-  await deliver({...f.where, without: [], yes: cap(estimated), now: later}, f.send());
+  setClock(t, () => later().getTime());
+  await deliver({...f.where, without: [], yes: cap(estimated)}, f.send());
   assert.equal(f.sent.length, 4);
 });
 
@@ -584,7 +586,8 @@ test('C2: a withdrawal committed after the walk and before the handover does not
     confirmed ??= revoke(first);
     return new Date();
   };
-  await deliver({...f.where, without: [], yes, now}, f.send())
+  setClock(t, () => now().getTime());
+  await deliver({...f.where, without: [], yes}, f.send())
     .catch((error: Json) => assert.equal(error.code, 'EGRESS_NOTICE_CHANGED'));
   assert.notEqual(confirmed, undefined);
   assert.ok(!(confirmed && f.sent.some(({pack}) => texts(pack.notes).includes('nota 0'))), 'a withdrawn note left');
@@ -594,8 +597,8 @@ test('C4: a configuration or an identity that changes after the walk stops the d
   const f = fixture(t);
   f.save('primera');
   const yes = f.notice().fingerprint;
-  const during = (change: () => void, code: string) => assert.rejects(deliver({...f.where, without: [], yes,
-    now: () => { change(); return new Date(); }}, f.send()), {code});
+  const during = (change: () => void, code: string) => assert.rejects(under(() => { change(); return Date.now(); },
+    () => deliver({...f.where, without: [], yes}, f.send())), {code});
   await during(() => f.configure({allowed_projects: []}), 'EGRESS_NOTICE_CHANGED');
   f.configure();
   await during(() => writeFileSync(f.scopePath, JSON.stringify({...scope, expires_at: '2000-01-01T00:00:00Z'})),

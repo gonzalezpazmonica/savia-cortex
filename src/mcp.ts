@@ -161,7 +161,7 @@ async function main() {
     return send(message, options);
   };
 
-  const store = new Store(databasePath, true);
+  const store = new Store(databasePath, true, undefined, undefined, {tray: proposing ? proposalsPath : undefined});
   const warnings = () => databaseWarnings(databasePath, scope);
   const formClient: FormClient = {
     supported: () => !!server.getClientCapabilities()?.elicitation?.form,
@@ -255,11 +255,17 @@ async function main() {
           const {query, kind, project} = args;
           const found = store.execute(scope, name === 'cortex_find' ? 'find' : 'search',
             {query, limit: args.limit ?? DEFAULT_LIMIT, kind, project}, budget) as Record<string, unknown>;
-          return withNotes(found, store.reader(scope));
+          const hits = withNotes(found, store.reader(scope));
+          store.delivered(scope, hits);
+          return hits;
         }, warnings);
       case 'cortex_get':
         // Closed input: record_id alone. A namespace or principal argument is refused before any lookup.
-        return read(name, () => getData(store.note(scope, args.record_id as string)), warnings);
+        return read(name, () => {
+          const note = getData(store.note(scope, args.record_id as string));
+          store.delivered(scope, note);
+          return note;
+        }, warnings);
       case 'cortex_usable':
         return read(name, () => {
           const reply = store.reader(scope).usable(args) as Answer;
@@ -267,9 +273,17 @@ async function main() {
           return waits ? {...reply, reason: 'pending'} : reply;
         }, warnings);
       case 'cortex_history':
-        return read(name, () => historyData(store.history(scope.namespace, args.record_id as string), args.record_id as string), warnings);
+        return read(name, () => {
+          const history = historyData(store.history(scope.namespace, args.record_id as string), args.record_id as string);
+          store.delivered(scope, history);
+          return history;
+        }, warnings);
       case 'cortex_context':
-        return read(name, () => store.reader(scope).context(args, budget) as unknown as Record<string, unknown>, warnings);
+        return read(name, () => {
+          const reply = store.reader(scope).context(args, budget) as unknown as Record<string, unknown>;
+          store.delivered(scope, reply);
+          return reply;
+        }, warnings);
       case 'cortex_explain':
         return read(name, () => explainData(store.reader(scope), args.claim_id, budget), warnings);
     }

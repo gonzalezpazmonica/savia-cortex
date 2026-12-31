@@ -19,6 +19,7 @@ import { recordImport } from '../src/sources.ts';
 import { observeFields, type Store, type StoreOptions, WithdrawnBefore } from '../src/store.ts';
 import { cli, lines, observation, proposal, refused, revocation, saved, scope, type Workspace, workspace } from './support/sc014.ts';
 import { tidied } from './support/tidied.ts';
+import { watching } from './support/steps.ts';
 
 const STORE = new URL('../src/store.ts', import.meta.url).href;
 const sha = (bytes: string | Buffer) => createHash('sha256').update(bytes).digest('hex');
@@ -336,17 +337,17 @@ test('C2: a file changed while the copy is being read puts nothing else in the d
   // A part that has not been read yet: what counts is what is read then.
   let steps = 0;
   const path = target(w);
-  stopped(w, path, () => restore(w, path, set, {onSetStep: step => {
+  stopped(w, path, () => watching(step => {
     if (step === 'read' && steps++ === 0) writeFileSync(join(set, partFile(1)), readFileSync(join(set, partFile(1)), 'utf8').replace('inventad', 'cambiado'));
-  }}), 'INVALID_BUNDLE', /^SET_PART_ALTERED: part 1 /);
+  }, () => restore(w, path, set)), 'INVALID_BUNDLE', /^SET_PART_ALTERED: part 1 /);
   assert.equal(steps > 0 && steps < last, true);
   rmSync(set, {recursive: true});
   cpSync(good, set, {recursive: true});
   // And everything changed once it has been read: it is not looked at again.
   steps = 0;
-  restore(w, path, set, {onSetStep: step => {
+  watching(step => {
     if (step === 'read' && ++steps === last) for (const name of readdirSync(set)) change(name);
-  }});
+  }, () => restore(w, path, set));
   assert.equal(steps, last);
   assert.deepEqual(contents(path), before);
 });

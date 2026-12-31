@@ -41,12 +41,14 @@ function restoreWaitFromEnv(): number | undefined {
 function answerFlags(command: string | undefined, flags: string[]) {
   const keep: string[] = [];
   let skip = false;
+  let noUses = false;
   for (let i = 0; i < flags.length; i++) {
     if (flags[i] === '--skip-withdrawal-check' && !skip && (isRestore(command) || command === 'observe' || command === 'batch')) skip = true;
     else if (flags[i] === '--keep' && isRestore(command) && flags[i + 1]) keep.push(flags[++i]);
+    else if (flags[i] === '--no-uses' && !noUses && (command === 'search' || command === 'find' || command === 'read')) noUses = true;
     else return undefined;
   }
-  return {skipWithdrawalCheck: skip, keep};
+  return {skipWithdrawalCheck: skip, keep, noUses};
 }
 
 // SC-006 annex A7: `--default`, where the two paths go, names the default memory of the person; the commands of
@@ -116,8 +118,12 @@ async function main() {
   if (args[0] === 'criterio') return (await import('./criteria_cli.ts')).criteriaCommand(args.slice(1));
   // SC-006 annex A5: `check` takes no standard input, and only this command loads it.
   if (args[0] === 'check') return (await import('./check.ts')).checkCommand(args.slice(1));
+  // SC-031: how often each note was delivered, and setting it to zero.
+  if (args[0] === 'uses') return (await import('./uses_cli.ts')).usesCommand(args.slice(1));
   if (args[0] === 'agenda') return (await import('./agenda_cli.ts')).agendaCommand(args.slice(1));
   if (args[0] === 'research') return (await import('./research_cli.ts')).researchCommand(args.slice(1));
+  // SC-030: from a text of work to proposals. Only this command and `modelo` load what reaches a model at once.
+  if (args[0] === 'perceive') return (await import('./perceive_cli.ts')).perceiveCommand(args.slice(1));
   const [operation, configPath, databasePath, ...flags] = args;
   // SC-010 annex A2: `read`, the pair of `batch`, with a usage line of its own.
   const command = operation === 'read' ? 'read' : operations.find(value => value === operation);
@@ -161,7 +167,9 @@ async function main() {
   try {
     // status and read only read, and must not create a database that is not there.
     const store = new Store(databasePath, command === 'status' || command === 'read', undefined, undefined,
-      {exclusive: isRestore(command), restoreWaitMs: restoreWaitFromEnv(), ...answers});
+      {exclusive: isRestore(command), restoreWaitMs: restoreWaitFromEnv(), ...answers,
+        // What a hit says of a pending contradiction comes from the tray that the person names.
+        tray: process.env.CORTEX_PROPOSALS_DB || undefined});
     try {
       let reply, done = false;
       try {
@@ -176,6 +184,7 @@ async function main() {
         }
       }
       process.stdout.write(JSON.stringify(reply) + '\n');
+      if (command === 'search' || command === 'find' || command === 'read') store.delivered(scope, reply);
       if (store.mirrorLinked) process.stderr.write(JSON.stringify({warning: 'WITHDRAWAL_MIRROR_NOT_WRITTEN'}) + '\n');
       if (command === 'observe') warnBackup(store, scope);
       // A batch that only retires saves no record.

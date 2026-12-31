@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test, type TestContext } from 'node:test';
 import { parseBatch, runBatch } from '../src/batch.ts';
+import { SCHEMA_VERSION } from '../src/schema.ts';
 import { Store } from '../src/store.ts';
 import { NODE_FLAGS, OBSERVED, observeInput, proposalsFixture, revokeInput, root, scope, type Json } from './support/proposals.ts';
 
@@ -737,7 +738,7 @@ test('a database of the version before is read as it is, and says that the reaso
   assert.deepEqual(texts(v.f.database, v.chain[2]), [TUESDAY, THURSDAY, FRIDAY]);
   v.f.main(() => {});
   assert.deepEqual(get(v.f.database, ...every(v)), before);
-  assert.deepEqual(new DatabaseSync(v.f.database).prepare('PRAGMA user_version').get()!.user_version, 10);
+  assert.deepEqual(new DatabaseSync(v.f.database).prepare('PRAGMA user_version').get()!.user_version, 11);
 });
 
 test('the tables refuse a reason without its departure, and one that changes', t => {

@@ -15,7 +15,7 @@ import { CortexError } from './errors.ts';
 import { departure } from './explain.ts';
 import * as history from './history.ts';
 import { type Budget, spend, type Tally } from './mcp_budget.ts';
-import type { ReadContext } from './reads.ts';
+import type { Conflict, ReadContext } from './reads.ts';
 import * as relevance from './relevance.ts';
 import { bounded, type Dict, fieldColumns, integer, type LabelFilter, labelsFrom, restoreMark, sha } from './schema.ts';
 
@@ -69,7 +69,7 @@ type State = 'current' | 'stale' | 'abstain' | 'condition_not_met' | 'due';
 // What a card and a summary say of an element: a field that is optional here is always there in its layer and place.
 export type Item = Head & {kind?: 'note' | 'claim' | 'intention'; state: State; first_line?: string | null; text_bytes?: number; fragments?: Fragment[];
   same_origin_count?: number; same_origin?: Source[]; disputes?: string[]; group?: string | null; objections?: string[];
-  support_groups?: number; threshold?: number; support?: Group[]; rests_on?: Rests[]};
+  support_groups?: number; threshold?: number; support?: Group[]; rests_on?: Rests[]; conflict?: Conflict};
 type Section = 'claims' | 'notes' | 'objections' | 'pending' | 'gaps';
 type Reason = 'objection_in_force' | 'no_searchable_terms' | 'nothing_relevant' | 'only_unmet_conditions' | 'did_not_fit';
 export type Packet = {schema_version: 1; layer: 'card' | 'summary'; content_role: 'untrusted_data'; grants: 'none'; snapshot: string;
@@ -77,7 +77,7 @@ export type Packet = {schema_version: 1; layer: 'card' | 'summary'; content_role
   {coverage: {terms: Array<{term: string; found: boolean}>; terms_not_searched: number; included: number; left_out: number}};
 export type SourceReply = {schema_version: 1; layer: 'source'; content_role: 'untrusted_data'; grants: 'none'; snapshot: string;
   outcome: 'given' | 'not_current' | 'condition_not_met' | 'too_large' | 'not_found';
-  record: (Head & {text: string}) | null; current: {id: string; version: number} | null; needed_bytes: number | null};
+  record: (Head & {text: string; conflict?: Conflict}) | null; current: {id: string; version: number} | null; needed_bytes: number | null};
 
 type Words = {searched: string[]; ignored: string[]};
 // `find` of src/reads.ts inside the snapshot of its caller, undefined when the index is not the one of these records.
@@ -244,7 +244,10 @@ const SNAPSHOT = '0'.repeat(32);
 // The notes of the intentions of a project, or of none, that are due.
 type Due = (context: ReadContext, project: string) => string[];
 
-export function work(context: ReadContext, data: Dict, find: Find, due: Due, budget?: Budget): Packet | SourceReply {
+// SC-019 annex A1: the mark of the notes that are in a pending contradiction (src/reads.ts).
+type Marks = (context: ReadContext) => Map<string, Conflict>;
+
+export function work(context: ReadContext, data: Dict, find: Find, due: Due, marks: Marks, budget?: Budget): Packet | SourceReply {
   const asked = parseRequest(data);
   const started = performance.now();
   const inTime = () => {
@@ -252,7 +255,8 @@ export function work(context: ReadContext, data: Dict, find: Find, due: Due, bud
   };
   context.db.exec('BEGIN');
   try {
-    const reply = asked.layer === 'source' ? source(context, asked) : packet(context, asked, find, due, inTime, budget && {left: budget.workCap});
+    const reply = asked.layer === 'source' ? source(context, asked, marks) :
+      packet(context, asked, find, due, marks, inTime, budget && {left: budget.workCap});
     inTime();
     return reply;
   } finally {
@@ -264,11 +268,11 @@ export function work(context: ReadContext, data: Dict, find: Find, due: Due, bud
 // identifiers and positions and never from a text, with a value of this database that is not given.
 const snapshotOf = (db: DatabaseSync, parts: unknown) => sha([restoreMark(db) ?? '', parts]).slice(0, SNAPSHOT.length);
 
-function source(context: ReadContext, asked: Extract<Request, {layer: 'source'}>): SourceReply {
+function source(context: ReadContext, asked: Extract<Request, {layer: 'source'}>, marks: Marks): SourceReply {
   const {db, namespace} = context;
   const {row, kept, text, lapsed, how} = sight(context, undefined);
   const answer = (outcome: SourceReply['outcome'], said: Partial<SourceReply> = {}): SourceReply => ({...HEAD, layer: 'source',
-    snapshot: snapshotOf(db, [asked, outcome, said.current ?? null]), outcome, record: null, current: null, needed_bytes: null, ...said});
+    snapshot: snapshotOf(db, [asked, outcome, said.current ?? null, ...(said.record?.conflict ? [said.record.conflict.proposal_ids] : [])]), outcome, record: null, current: null, needed_bytes: null, ...said});
   const {record_id: id, version, max_bytes} = asked;
   if (!kept(id)) {
     const last = row(id) && how(id) === 'replaced' ? history.lastOf(db, namespace, id) : id;
@@ -277,12 +281,14 @@ function source(context: ReadContext, asked: Extract<Request, {layer: 'source'}>
   const {source_ref, observed_at, recorded_at, version: held} = row(id)!;
   if (held !== version) return answer('not_current', {current: {id, version: held}});
   if (lapsed.has(id)) return answer('condition_not_met');
-  const given = answer('given', {record: {id, version, source_ref, observed_at, recorded_at, text: text(id)}});
+  const conflict = marks(context).get(id);
+  const given = answer('given', {record: {id, version, source_ref, observed_at, recorded_at, text: text(id), ...(conflict && {conflict})}});
   const needed_bytes = size(given) + 1;
   return needed_bytes <= max_bytes ? given : answer('too_large', {needed_bytes});
 }
 
-function packet(context: ReadContext, asked: Exclude<Request, {layer: 'source'}>, find: Find, due: Due, inTime: () => void, tally?: Tally): Packet {
+function packet(context: ReadContext, asked: Exclude<Request, {layer: 'source'}>, find: Find, due: Due, marks: Marks, inTime: () => void,
+    tally?: Tally): Packet {
   const {db, namespace} = context;
   const {layer, intent, project, kinds, max_bytes} = asked;
   const full = layer === 'summary';
@@ -371,6 +377,9 @@ function packet(context: ReadContext, asked: Exclude<Request, {layer: 'source'}>
 
   // ── the elements ──
 
+  // Part of its item, so that it counts in the bytes of the reply.
+  const conflicts = marks(context);
+
   const cite = (id: string): Source => {
     const {version, source_ref, observed_at} = row(id)!;
     return {id, version, source_ref, observed_at};
@@ -393,7 +402,7 @@ function packet(context: ReadContext, asked: Exclude<Request, {layer: 'source'}>
     return [against.length > 0 ? 'objections' : 'notes', {...head(id), state: 'current',
       ...(full ? {text_bytes: Buffer.byteLength(body), fragments: [first]} : {first_line: firstLine(body)}), same_origin_count: same.size,
       ...(against.length > 0 && {disputes: [...new Set(against.map(group => group.claim))], group: against[0].group}),
-      ...(full && {same_origin: [], rests_on: restsOn(id)})}];
+      ...(full && {same_origin: [], rests_on: restsOn(id)}), ...(conflicts.has(id) && {conflict: conflicts.get(id)})}];
   };
   // A claim has no origin or date of its own: those of the latest note that supports it, or that objects if none does.
   const claimHead = (claim: View): Head => {
@@ -489,6 +498,15 @@ function packet(context: ReadContext, asked: Exclude<Request, {layer: 'source'}>
   reply.snapshot = snapshotOf(db, [asked, reply.state, reply.reasons, reply.coverage, (['claims', 'notes', 'objections', 'pending', 'gaps'] as const)
     .map(section => reply[section].map(item => [item.id, item.version, item.state, item.objections, item.disputes, item.support_groups, item.rests_on,
       item.support?.map(group => group.sources.map(ref => ref.id)), item.same_origin_count, item.same_origin?.map(ref => ref.id),
-      item.fragments?.map(part => [part.start_byte, part.end_byte])]))]);
+      item.fragments?.map(part => [part.start_byte, part.end_byte]), ...(item.conflict ? [item.conflict.proposal_ids] : [])]))]);
+  // SC-031: after what is given was settled, and after `snapshot` was made, which does not move with a count. Among
+  // notes that are worth the same, the most delivered takes the first of their places.
+  const counts = context.uses?.();
+  for (const list of counts?.size ? [reply.notes, reply.objections, reply.pending] : []) {
+    for (const places of Map.groupBy([...list.keys()].filter(at => scores.has(list[at].id)), at => scores.get(list[at].id)!).values()) {
+      const items = places.map(at => list[at]).sort((a, b) => (counts!.get(b.id)?.times ?? 0) - (counts!.get(a.id)?.times ?? 0));
+      places.forEach((at, i) => { list[at] = items[i]; });
+    }
+  }
   return reply;
 }

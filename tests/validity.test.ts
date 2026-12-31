@@ -341,11 +341,14 @@ test('C6: check names a scope that is not of the shape, and an older database ge
   } finally { db.close(); }
   const checked = w.run(['check', w.scopePath, w.database]);
   assert.match(checked.stdout, /VALIDITY_INVALID/);
-  const older = new DatabaseSync(w.database);
-  try { older.exec('DROP TABLE note_validity; PRAGMA user_version = 9'); } finally { older.close(); }
-  w.note('otra nota', {scope: B1});
-  assert.equal(w.sql('PRAGMA user_version')[0].user_version, 10);
-  assert.equal(w.sql('SELECT 1 FROM note_validity').length, 1);
+  // 10 is the number that a database without this table carries when SC-031 wrote it.
+  for (const [before, note] of [[9, 'otra nota'], [10, 'y otra más']] as const) {
+    const older = new DatabaseSync(w.database);
+    try { older.exec(`DROP TABLE note_validity; PRAGMA user_version = ${before}`); } finally { older.close(); }
+    w.note(note, {scope: B1});
+    assert.equal(w.sql('PRAGMA user_version')[0].user_version, 11);
+    assert.equal(w.sql('SELECT 1 FROM note_validity').length, 1);
+  }
 });
 
 // ── C7 ─────────────────────────────────────────────────────────────────────

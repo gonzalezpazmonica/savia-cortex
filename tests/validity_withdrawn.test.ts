@@ -230,6 +230,8 @@ test('no way in writes a withdrawn word of a scope or a use, and no way out give
     sources: none('no scope is read'), import: none('writes notes without a scope'), salida: none('text and project only'),
     modelo: none('text only'), criterio: none('compares scopes and prints none'), agenda: none('no scope is read'),
     research: none('no scope is read'),
+    perceive: none('proposes text and project only, and needs a model to say anything'),
+    uses: [cortex(['uses', w.scopePath, w.database])],
   };
   const cli = readFileSync(join(root, 'src/cli.ts'), 'utf8');
   const commands = new Set([...cli.matchAll(/(?:args|given)\[0\] === '([a-z-]+)'/g)].map(match => match[1]!)

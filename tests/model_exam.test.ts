@@ -13,6 +13,7 @@ import type { Reply } from '../src/model_client.ts';
 import { type Ask, CALLS, EXAM_PLAN, examNotice, type Kind, KINDS, PAIRS, runExam, standing, takeExam } from '../src/model_exam.ts';
 import { readPrompt } from './support/model_command.mjs';
 import { modelServer } from './support/model_server.ts';
+import { until } from './support/hang.ts';
 
 type Reader = (a: string, b: string, kind: Kind) => boolean;
 
@@ -399,7 +400,8 @@ for (const signal of ['SIGHUP', 'SIGQUIT'] as const) {
     program = JSON.parse(readFileSync(log, 'utf8').split('\n')[0]).pid;
     child.kill(signal);
     const status = await new Promise(resolve => child.on('close', resolve));
-    for (let waited = 0; running() && waited < 250; waited++) await new Promise(resolve => setTimeout(resolve, 20));
+    // The program never ends by itself, and the command that would time it out has ended.
+    await until(() => !running(), 'the program to end');
     assert.equal(running(), false, 'the program is still running');
     assert.equal(status, 1);
     assert.match(stdout, /se ha parado \(CANCELLED\)/);

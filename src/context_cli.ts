@@ -12,6 +12,7 @@ import { Store } from './store.ts';
 export const CONTEXT_USAGE = `Usage: cortex context <scope.json> <database> [--json] < request.json
        {"intent": "…", "project": "…", "kinds": ["…"], "layer": "summary" | "card", "max_bytes": 8192}
        {"layer": "source", "record_id": "…", "version": 1}
+       --no-uses: the order without the counts of use
 `;
 // Far more than the longest request.
 const MAX_REQUEST_BYTES = 65536;
@@ -46,10 +47,12 @@ const OUTCOMES = {
   too_large: 'No cabe en el tope pedido.', not_found: 'No hay ninguna nota vigente con ese identificador.',
 };
 
+const aviso = (conflict: Item['conflict']) => conflict ? [`  ${conflict.message} Propuesta: ${conflict.proposal_ids.map(shown).join(', ')}`] : [];
+
 function describeItem(item: Item): string[] {
   const line = (item.fragments ?? []).flatMap(part => [`  bytes ${part.start_byte} a ${part.end_byte} de ${item.text_bytes}:`, data(part.text)]);
   return [`- ${shown(item.id)}, versión ${item.version}, fecha ${shown(item.observed_at)}`, '  origen:', data(item.source_ref),
-    ...(item.first_line ? [data(item.first_line)] : []), ...line,
+    ...(item.first_line ? [data(item.first_line)] : []), ...line, ...aviso(item.conflict),
     ...(item.disputes ?? []).map(id => `  en contra de ${shown(id)}`),
     ...(item.objections ?? []).map(id => `  tiene en contra ${shown(id)}`),
     ...(item.support_groups === undefined ? [] : [`  orígenes que la apoyan: ${item.support_groups} de ${item.threshold}`]),
@@ -62,7 +65,7 @@ function describe(reply: Packet | SourceReply): string {
   if (reply.layer === 'source') {
     const {record, current, needed_bytes} = reply;
     return [HEADER, ...(record ? [`Nota ${shown(record.id)}, versión ${record.version}, fecha ${shown(record.observed_at)}`, '  origen:', data(record.source_ref),
-      '  texto:', data(record.text)] : [OUTCOMES[reply.outcome]]), ...(current ? [`La vigente es ${shown(current.id)}, versión ${current.version}.`] : []),
+      '  texto:', data(record.text), ...aviso(record.conflict)] : [OUTCOMES[reply.outcome]]), ...(current ? [`La vigente es ${shown(current.id)}, versión ${current.version}.`] : []),
     ...(needed_bytes === null ? [] : [`Hacen falta ${needed_bytes} bytes.`])].join('\n') + '\n';
   }
   const {coverage} = reply;
@@ -78,8 +81,9 @@ function describe(reply: Packet | SourceReply): string {
 }
 
 export async function runContext(argv: string[]) {
-  const [scopePath, database, flag] = argv;
-  if (!scopePath || !database || argv.length > 3 || [scopePath, database].some(value => value.startsWith('--')) || (argv.length === 3 && flag !== '--json')) {
+  const [scopePath, database, ...flags] = argv;
+  if (!scopePath || !database || [scopePath, database].some(value => value.startsWith('--')) || new Set(flags).size !== flags.length ||
+      flags.some(flag => flag !== '--json' && flag !== '--no-uses')) {
     process.stderr.write(CONTEXT_USAGE);
     process.exitCode = 2;
     return;
@@ -90,10 +94,13 @@ export async function runContext(argv: string[]) {
     const input = await readInput();
     parseRequest(input);
     if (!existsSync(database)) throw new CortexError('UNAVAILABLE', 'there is no database at that path');
-    const store = new Store(database, true);
+    const store = new Store(database, true, undefined, undefined, {noUses: flags.includes('--no-uses'),
+      // What a note says of a pending contradiction comes from the tray that the person names.
+      tray: process.env.CORTEX_PROPOSALS_DB || undefined});
     try {
       const reply = store.reader(identity.scope).context(input);
-      process.stdout.write(flag ? serialize(reply) + '\n' : describe(reply));
+      process.stdout.write(flags.includes('--json') ? serialize(reply) + '\n' : describe(reply));
+      store.delivered(identity.scope, reply);
     } finally {
       for (const warning of store.warnings) process.stderr.write(JSON.stringify(warning) + '\n');
       store.close();
