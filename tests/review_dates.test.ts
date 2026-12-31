@@ -440,3 +440,19 @@ test('join stops, the health check looks at it and the copy by parts carries it'
   assert.deepEqual(checkDatabase(f.database, scope.namespace, false).problems.map(problem => problem.code).sort(),
     ['LINK_MISSING', 'REVIEW_DATE_INVALID']);
 });
+
+test('C9: a date that is not a day is reported with what to do, and the copy in parts stops at it', t => {
+  const f = fixture(t);
+  const id = f.note();
+  const db = new DatabaseSync(f.database);
+  db.prepare("INSERT INTO note_reviews VALUES('alpha',?,1,'dated','valid_until','2041-13-45','terminal','2041-01-01T00:00:00.000Z')").run(id);
+  db.close();
+  const run = cortex(['check', f.scopePath, f.database]);
+  assert.equal(run.status, 1, run.stderr);
+  const [found] = JSON.parse(run.stdout).problems;
+  assert.deepEqual([found.code, found.record_id], ['REVIEW_DATE_INVALID', id]);
+  assert.match(found.action ?? '', /export-set/);
+  const directory = join(f.database, '..', 'copy');
+  const copy = cortex(['export-set', f.scopePath, f.database], JSON.stringify({directory}));
+  assert.equal(copy.status, 1, copy.stdout);
+});
