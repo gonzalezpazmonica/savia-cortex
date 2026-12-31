@@ -40,12 +40,10 @@ export function requireOwnerOnly(path: string, what: string) {
 
 export class PhoneState {
   readonly #db: DatabaseSync;
-  readonly #now: () => number;
 
   static exists(dir: string) { return existsSync(join(dir, FILE)); }
 
-  constructor(dir: string, options: {now?: () => number} = {}) {
-    this.#now = options.now ?? Date.now;
+  constructor(dir: string) {
     mkdirSync(dir, {recursive: true, mode: 0o700});
     requireOwnerOnly(dir, 'the phone directory');
     const path = join(dir, FILE);
@@ -81,7 +79,7 @@ export class PhoneState {
     const code = Array.from({length: 8}, () => ALPHABET[randomInt(ALPHABET.length)]).join('');
     this.#transaction(() => {
       this.#db.exec('DELETE FROM code');
-      this.#db.prepare('INSERT INTO code VALUES (?, ?)').run(hashOf(code), this.#now() + CODE_LIFE);
+      this.#db.prepare('INSERT INTO code VALUES (?, ?)').run(hashOf(code), Date.now() + CODE_LIFE);
     });
     return code;
   }
@@ -91,7 +89,7 @@ export class PhoneState {
   pair(input: {code: string; name: string; publicKey: string}):
     {id: string} | {error: 'BAD_CODE' | 'TOO_MANY' | 'TOO_MANY_DEVICES' | 'INVALID_INPUT'} {
     return this.#transaction(() => {
-      const now = this.#now();
+      const now = Date.now();
       const block = this.#db.prepare('SELECT max(until) AS until FROM block').get() as {until: number | null};
       if (block.until !== null && now < block.until) return {error: 'TOO_MANY' as const};
       const live = this.#db.prepare('SELECT 1 FROM code WHERE hash = ? AND expires_at > ?')
@@ -121,7 +119,7 @@ export class PhoneState {
   }
 
   devices(): Device[] {
-    const now = this.#now();
+    const now = Date.now();
     return this.#db.prepare('SELECT * FROM devices ORDER BY created_at, rowid').all().map((row: any) => ({
       ...row, fingerprint: fingerprintOf(row.public_key),
       state: row.state !== 'revoked' && now >= row.expires_at ? 'expired' : row.state,
@@ -132,7 +130,7 @@ export class PhoneState {
 
   // Something that could use the listener: a live code, or a phone that is waiting or authorized.
   usable(): boolean {
-    return !!this.#db.prepare('SELECT 1 FROM code WHERE expires_at > ?').get(this.#now()) ||
+    return !!this.#db.prepare('SELECT 1 FROM code WHERE expires_at > ?').get(Date.now()) ||
       this.devices().some(device => device.state === 'pending' || device.state === 'active');
   }
 
@@ -142,7 +140,7 @@ export class PhoneState {
     return this.#transaction(() => {
       const device = this.devices().find(d => d.state === 'pending' && d.fingerprint.replaceAll(' ', '') === wanted);
       if (!device) throw new CortexError('NOT_FOUND', 'no phone is waiting with that fingerprint');
-      const expires_at = this.#now() + DEVICE_LIFE;
+      const expires_at = Date.now() + DEVICE_LIFE;
       this.#db.prepare('UPDATE devices SET state = \'active\', expires_at = ? WHERE id = ?').run(expires_at, device.id);
       return {...device, state: 'active', expires_at};
     });

@@ -8,7 +8,7 @@ Tomadas por la operadora en preguntas interactivas. Deciden el camino; no aprueb
 
 1. **La etapa 1 se demuestra en la conversación con el asistente (Claude Code)**, donde la persona trabaja casi siempre: proponer, aprobar y volver a encontrar.
 2. **La página móvil propia ([SC-012](../specs/SC-012-phone-approval-page.md)) queda aparcada** tras los dos slices hechos, apagada. Se retoma si hace falta aprobar sin sesión abierta o con datos más delicados. **Se pierde una aprobación firmada con una clave que solo tiene el móvil.**
-3. **La etapa 2 va sin modelo local.** La lista de sinónimos precargada y el silencio por margen se abandonan según su prerregistro. La vía es la búsqueda asistida: el asistente reformula y juzga desde fuera; Cortex sigue sin modelo ni red.
+3. **La etapa 2 va sin modelo local.** La lista de sinónimos precargada y el silencio por margen se abandonan según su prerregistro. La vía es la búsqueda asistida: el asistente reformula y juzga desde fuera. Para buscar, Cortex sigue sin modelo ni red; desde el 2026-12-28 puede llevar un modelo opcional para otras tareas, solo si la persona lo configura y el modelo aprueba un examen ([SC-022](../specs/SC-022-model-inside.md), PROPOSED).
 4. **La búsqueda asistida se compara también con que el asistente busque en Markdown sin Cortex.** Si no gana, se dice.
 
 ## 1. Punto de partida

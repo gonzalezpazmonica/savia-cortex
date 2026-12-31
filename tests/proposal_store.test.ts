@@ -1,3 +1,4 @@
+import { proposalStore } from './support/clock.ts';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { chmodSync, linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync, existsSync, readdirSync } from 'node:fs';
@@ -34,7 +35,7 @@ function open(box: ReturnType<typeof sandbox>, extra: Record<string, unknown> = 
   const now = clock();
   // SC-008 A1 (G6): a store is only created for a database that exists and has a restore mark.
   if (!existsSync(box.main)) new Store(box.main).close();
-  const store = new ProposalStore(box.proposals, {mainPath: box.main, now, ...extra});
+  const store = proposalStore(box.proposals, {mainPath: box.main, now, ...extra});
   return {store, now};
 }
 

@@ -9,7 +9,12 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test, type TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { runAgenda } from '../src/agenda.ts';
 import * as checks from '../src/check.ts';
+import { ruleFrom } from '../src/criteria.ts';
+import { depends } from '../src/dependencies_cli.ts';
+import { runResearch } from '../src/research.ts';
+import { runSources } from '../src/sources.ts';
 import { Store } from '../src/store.ts';
 
 const NODE = ['--disable-warning=ExperimentalWarning', '--experimental-strip-types'];
@@ -549,4 +554,51 @@ test('C4: the times of the guide are those of the recorded runs with 4000 notes'
   // And whoever reads them can take them again: the guide leads to the measures, and those name the script.
   assert.ok(guide.includes('](../measurements/2026-12-28-tanda-m.md)'));
   assert.match(recorded, /`scripts\/measure_check\.ts <workdir>`/);
+});
+
+// ── What the tables beside the notes speak of ──────────────────────────────
+
+const LOST = '00000000-0000-4000-8000-000000000001';
+test('what a table beside the notes says of something that is not there is named, and a sound one has no problem', t => {
+  const inDays = (days: number) => new Date(Date.now() + days * 86_400_000).toISOString();
+  const scene = () => {
+    const w = workspace(t);
+    const store = new Store(w.path);
+    const [first, second] = [`El molino inventado muele los martes. Tiene dos ruedas.`, `El molino inventado lo lleva una vecina. Los lunes descansa.`].map((text, i) =>
+      (store.execute(scope, 'observe', {source_ref: 'synthetic:u', observed_at: '2026-12-27T00:00:00Z', text, idempotency_key: `u${i}`}) as {record_id: string}).record_id);
+    const {record_id: union} = store.applyUnion(scope, 'card', {left: [first, second], batch_id: 'b', position: 0}, () => ({text: `El molino inventado muele los martes.\nLos lunes descansa.`,
+      source_ref: 'synthetic:u', observed_at: '2026-12-27T00:00:00Z', sentences: [{record_id: first, sentence: 1, text: `El molino inventado muele los martes.`}, {record_id: second, sentence: 2, text: 'Los lunes descansa.'}]}), 'terminal');
+    store.setAside(scope, 'set_aside', {record_id: w.c, expected_version: 1}, true);
+    store.addCriterion(scope, 'criterion-1', ruleFrom({kind: 'repeated', action: 'keep_newest'}), 'terminal', null);
+    const {agenda_id} = runAgenda(store, scope, 'add', {source_ref: 'synthetic:a', observed_at: '2026-12-27T00:00:00Z', text: `${MARKER} water the greenhouse`, type: 'intention',
+      match: 'all', conditions: [{on: 'note_changed', record_id: w.a}], expires_at: inDays(20), idempotency_key: 'a'}) as {agenda_id: string};
+    runResearch(store, scope, 'open', {question_record_id: w.b, idempotency_key: 'o'});
+    const {source_id} = runSources(store, scope, 'register', {domain: 'd', resource: 'r', state: 'no_access', idempotency_key: 's'}) as {source_id: string};
+    runSources(store, scope, 'link', {source_id, revision: 1, notes: [{record_id: w.a, expected_version: 1}], idempotency_key: 'l'});
+    store.close();
+    depends(w.path, scope, 'add', {dependent_id: w.a, condition_id: w.b});
+    return {...w, union, agenda_id};
+  };
+  assert.deepEqual(check(scene()), {healthy: true, notes: 8, problem_count: 0, problems: []});
+  const broken = (sql: string, code: string, id: string | ((w: ReturnType<typeof scene>) => string)) => {
+    const w = scene();
+    const db = new DatabaseSync(w.path);
+    for (const {name} of db.prepare("SELECT name FROM sqlite_schema WHERE type='trigger' AND name LIKE 'guard_%'").all()) db.exec(`DROP TRIGGER ${name}`);
+    db.exec(sql);
+    db.close();
+    has(check(w), code, typeof id === 'string' ? id : id(w));
+  };
+  for (const sql of [`UPDATE set_aside SET id='${LOST}', root='${LOST}'`, `UPDATE dependencies SET condition_id='${LOST}'`, `UPDATE source_notes SET record_id='${LOST}'`,
+    `UPDATE agenda SET record_id='${LOST}'`, `UPDATE research SET question_id='${LOST}'`, `UPDATE union_sentences SET source_id='${LOST}' WHERE position=1`]) broken(sql, 'LINK_MISSING', LOST);
+  broken('UPDATE union_sentences SET sentence=2 WHERE position=1', 'UNION_SENTENCES_WRONG', w => w.union);
+  broken(`UPDATE criteria SET text='${MARKER}'`, 'CRITERION_INVALID', 'criterion-1');
+});
+
+test('a database made before those tables is checked without them', t => {
+  const w = workspace(t);
+  const db = new DatabaseSync(w.path);
+  for (const {name} of db.prepare("SELECT name FROM sqlite_schema WHERE type='trigger' AND name LIKE 'guard_%'").all()) db.exec(`DROP TRIGGER ${name}`);
+  for (const table of ['set_aside', 'union_sentences', 'criteria', 'dependencies', 'sources', 'source_revisions', 'source_notes', 'agenda', 'research']) db.exec(`DROP TABLE ${table}`);
+  db.close();
+  assert.equal(check(w).healthy, true);
 });

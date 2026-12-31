@@ -8,6 +8,7 @@ import { existsSync, writeFileSync } from 'node:fs';
 import { test, type TestContext } from 'node:test';
 import { Store } from '../src/store.ts';
 import { absentTarget } from './support/restore_gate.ts';
+import { beforeFileCheck } from './support/before_file_check.ts';
 
 const lockOf = (database: string) => database + '.restore-lock';
 
@@ -35,8 +36,8 @@ function restoreElsewhere(t: TestContext, database: string, end: 'writes' | 'fai
   writeFileSync(database, '', {mode: 0o600, flag: 'wx'});
 }
 
-function open(database: string, beforeFileCheck: () => void, restoreWaitMs = HANG_MS) {
-  return new Store(database, false, () => undefined, undefined, {beforeFileCheck, restoreWaitMs});
+function open(database: string, meanwhile: () => void, restoreWaitMs = HANG_MS) {
+  return beforeFileCheck(meanwhile, () => new Store(database, false, () => undefined, undefined, {restoreWaitMs}));
 }
 
 test('an open that meets the file a running restore has just created waits for it', t => {

@@ -40,6 +40,9 @@ A repair holds the write lock while it runs. Another write waits 10 seconds and 
 | `RETIRED_NOTE_WITH_TEXT` | A retired note still has its text in the file. It is not served. |
 | `NOTE_VERSION_IMPOSSIBLE`, `NOTE_DATE_INVALID`, `NOTE_INVALID` | A note breaks a rule of the copy. |
 | `RECEIPT_UNREADABLE` | A stored receipt is not JSON. |
+| `LINK_MISSING` | A condition, a source, an intention, an inquiry, a note set aside or a union speaks of something that is not in the database. A copy in parts of it cannot be brought back. |
+| `UNION_SENTENCES_WRONG` | A note that joined others does not say rightly where each sentence came from. Read it before you trust that a withdrawal reaches it. |
+| `CRITERION_INVALID` | A criterion is not as it was approved, so it does not act. |
 | `LITERAL_INDEX_ENTRY_MISSING`, `LITERAL_INDEX_ENTRY_EXTRA` | The index of `search` lacks a note or lists too much. |
 | `RELEVANCE_INDEX_ENTRY_MISSING`, `..._EXTRA`, `..._DIFFERENT`, `RELEVANCE_INDEX_OUT_OF_DATE` | The same for the index of `find`. |
 | `INDEX_DAMAGED` | An index cannot be read. If it is one of another namespace, the action says so: repair with the `scope.json` of that namespace. |

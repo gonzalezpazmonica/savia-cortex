@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test, type TestContext } from 'node:test';
 import { parseBatch, runBatch } from '../src/batch.ts';
+import { SCHEMA_VERSION } from '../src/schema.ts';
 import { Store } from '../src/store.ts';
 import { NODE_FLAGS, OBSERVED, observeInput, proposalsFixture, revokeInput, root, scope, type Json } from './support/proposals.ts';
 
@@ -207,6 +208,31 @@ test('C1: a reason that an older program writes while the others are compared is
   });
   assert.equal(written, true);
   assert.deepEqual(left, ['cambió el proveedor', null]);
+});
+
+// Every stretch of a reason that is mostly punctuation or single letters is a candidate: 1024 bytes of them would keep
+// the first open busy for many minutes. Past a ceiling the reason is erased without comparing, the safe side.
+const PROSE = 'porque el equipo de prueba cambió de proveedor en otoño, y el riego pasó a otro turno; '.repeat(11).slice(0, 1000);
+
+test('C1: an old reason with too many places to cut is erased without comparing them all; long prose is compared and kept', t => {
+  let compared = 0;
+  const left = oldReasons(t, ['a.'.repeat(512), PROSE], () => {
+    compared += 1;
+    assert.ok(compared <= 100_000, 'the comparison of one reason has no ceiling');
+  });
+  assert.deepEqual(left, [null, PROSE]);
+  assert.ok(compared > 1000, `${compared} marks were made`);
+});
+
+test('C1: with nothing withdrawn, an old reason with many places to cut is kept', t => {
+  const f = proposalsFixture(t);
+  const id = f.seed('a', TUESDAY);
+  correct(f, id, THURSDAY, 'c');
+  const db = new DatabaseSync(f.database);
+  db.prepare(PUT_REASON).run('a.'.repeat(512), id);
+  db.exec("DELETE FROM cortex_meta WHERE key='reasons_checked'");
+  db.close();
+  assert.deepEqual(f.main(store => store.supersessions(scope.namespace)).map(row => row.reason), ['a.'.repeat(512)]);
 });
 
 // ── C2: what get and the history say ───────────────────────────────────────
@@ -712,7 +738,7 @@ test('a database of the version before is read as it is, and says that the reaso
   assert.deepEqual(texts(v.f.database, v.chain[2]), [TUESDAY, THURSDAY, FRIDAY]);
   v.f.main(() => {});
   assert.deepEqual(get(v.f.database, ...every(v)), before);
-  assert.deepEqual(new DatabaseSync(v.f.database).prepare('PRAGMA user_version').get()!.user_version, 3);
+  assert.deepEqual(new DatabaseSync(v.f.database).prepare('PRAGMA user_version').get()!.user_version, 10);
 });
 
 test('the tables refuse a reason without its departure, and one that changes', t => {

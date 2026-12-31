@@ -20,8 +20,6 @@ const MUTATIONS = [
     from: 'const derived = hasClaims(db);', to: 'const derived = false;'},
   {name: 'restore accepts a ledger behind the watermark', file: 'store.ts', scenarios: ['refused-restore-01'],
     from: 'if (!present.some(file => marks.every(', to: 'if (false && !present.some(file => marks.every('},
-  {name: 'claim views serve a conclusion taken from a withdrawn source', file: 'claims.ts', scenarios: ['conclusion-00'],
-    from: 'const statementCut = derived.some(', to: 'const statementCut = false && derived.some('},
 ];
 
 // What the bank has to notice besides the above, each with the finding that proves it did.
@@ -54,6 +52,11 @@ const leaks = (report: Seen) =>
   assert.ok(report.undeclared.findings.length > 0, `the bank did not notice: ${JSON.stringify(report.invalid)}`);
 
 const PROBES: Probe[] = [
+  // Since SC-007 A7 the sentence is erased too, so both have to go or there is nothing to serve.
+  {name: 'claim views serve a conclusion taken from a withdrawn source', scenarios: ['conclusion-00'],
+    edits: [{file: 'claims.ts', from: 'const statementCut = derived.some(', to: 'const statementCut = false && derived.some('},
+      {file: 'claims.ts', from: "UPDATE claims SET statement='' WHERE namespace=? AND statement<>''", to: "UPDATE claims SET statement='' WHERE namespace=? AND 0"}],
+    expect: leaks},
   {name: 'restore ignores the ledger and the manifest', scenarios: ['old-copy-05'],
     edits: [...RESTORE_PLAN, NO_LEDGER_READS], expect: leaks},
   {name: 'a withdrawn text can be stored again', scenarios: ['limit-resave-00'],
@@ -104,13 +107,13 @@ const returns = (...ways: string[]) => (report: Seen) => {
   }
 };
 const SAME = ['same-phrase-00'];
-const UNCHECKED = store('const answer = this.checkWithdrawn(scope.namespace, text, despite);',
-  'const answer = operation === \'unchecked\' ? [] : this.checkWithdrawn(scope.namespace, text, despite);');
+const UNCHECKED = store('const answer = this.checkWithdrawn(scope.namespace, text, despite, replaces, replacing && waits);',
+  'const answer = operation === \'unchecked\' ? [] : this.checkWithdrawn(scope.namespace, text, despite, replaces, replacing && waits);');
 const unchecked = (from: string, to: string) => [UNCHECKED, store(from, to)];
 PROBES.push(
   {name: 'the mark takes the kind in again', scenarios: ['same-phrase-00', 'same-phrase-01'], edits: [
-    store('this.checkWithdrawn(scope.namespace, text, despite)',
-      'this.checkWithdrawn(scope.namespace, String(labels.kind) + \' \' + text, despite)'),
+    store('this.checkWithdrawn(scope.namespace, text, despite, replaces, replacing && waits)',
+      'this.checkWithdrawn(scope.namespace, String(labels.kind) + \' \' + text, despite, replaces, replacing && waits)'),
     {file: 'ledger.ts', from: 'markOf(ring.current, ring.keys.get(ring.current)!, namespace, text)};',
       to: 'markOf(ring.current, ring.keys.get(ring.current)!, namespace, String(db.prepare(' +
         '\'SELECT kind FROM records WHERE namespace=? AND id=?\').get(namespace, id)?.kind) + \' \' + text)};'},
@@ -122,11 +125,13 @@ PROBES.push(
     'observe: item => this.keyed(...this.observeItem(scope, item)),',
     'observe: item => this.keyed(...this.observeItem(scope, item, \'unchecked\')),'), expect: returns('batch')},
   {name: 'accepting a proposal does not look', scenarios: SAME, edits: unchecked(
-    'this.observeItem(scope, item, \'accept\', door)',
-    'this.observeItem(scope, item, replaced.length === 0 ? \'unchecked\' : \'accept\', door)'), expect: returns('accept')},
-  {name: 'a correction does not look', scenarios: SAME, edits: unchecked(
-    'this.observeItem(scope, item, \'accept\', door)',
-    'this.observeItem(scope, item, replaced.length === 0 ? \'accept\' : \'unchecked\', door)'), expect: returns('correct')},
+    'this.observeItem(scope, item, \'accept\', door, replaced.length > 0)',
+    'this.observeItem(scope, item, replaced.length === 0 ? \'unchecked\' : \'accept\', door, replaced.length > 0)'), expect: returns('accept')},
+  // A correction looks twice: before it says that there is a similar note, and when it stores its own.
+  {name: 'a correction does not look', scenarios: SAME, edits: [
+    store('if (replaced.length > 0) this.checkWithdrawn(scope.namespace, item.text, item.despite, true);', ''),
+    ...unchecked('this.observeItem(scope, item, \'accept\', door, replaced.length > 0)',
+      'this.observeItem(scope, item, replaced.length === 0 ? \'accept\' : \'unchecked\', door, replaced.length > 0)')], expect: returns('correct')},
   {name: 'restoring does not look', scenarios: SAME, edits: [
     store('checkRestored(this.db, this.ledger, namespace,', 'if (namespace === \'\') checkRestored(this.db, this.ledger, namespace,'),
   ], expect: returns('restore')},

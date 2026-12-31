@@ -1,10 +1,12 @@
 // SC-012: where the page may listen and with which certificate, and what it refuses before opening a
 // socket or writing a file. Loopback addresses and throwaway certificates only.
+import { under } from './support/clock.ts';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
-import { tmpdir } from 'node:os';
+import { syncBuiltinESMExports } from 'node:module';
+import os, { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { connect } from 'node:tls';
@@ -13,10 +15,12 @@ import { phoneCommand, startPairedPhone } from '../src/phone.ts';
 import { PhoneState } from '../src/phone_state.ts';
 import { send } from './support/phone_client.ts';
 import { makeCert, phoneDir } from './support/phone_tls.ts';
+import { loopbackAsPrivate } from './support/loopback.ts';
 
+// The pages of these tests listen on this computer only.
+const undoLoopback = loopbackAsPrivate();
 const root = fileURLToPath(new URL('..', import.meta.url));
 const DAY = 86_400_000;
-const TEST = {loopbackForTests: true};
 
 function withCode(dir: string) {
   const state = new PhoneState(dir);
@@ -25,15 +29,15 @@ function withCode(dir: string) {
   return code;
 }
 
-async function start(t: TestContext, dir: string, options: object = TEST) {
-  const server = await startPairedPhone(dir, options);
+async function start(t: TestContext, dir: string) {
+  const server = await startPairedPhone(dir);
   t.after(() => server.close());
   return server;
 }
 
-async function refuses(dir: string, detail: RegExp, options: object = TEST) {
+async function refuses(dir: string, detail: RegExp) {
   const before = readdirSync(dir).sort();
-  await assert.rejects(startPairedPhone(dir, options), (error: any) => {
+  await assert.rejects(startPairedPhone(dir), (error: any) => {
     assert.equal(error.code, 'INVALID_INPUT', String(error.cause ?? error));
     assert.match(error.detail, detail);
     return true;
@@ -56,10 +60,17 @@ test('every address that is not one private address of the named interface is re
 test('an address the interface has is required, and loopback is for the tests only', async t => {
   const {dir} = phoneDir(t);
   withCode(dir);
-  await refuses(dir, /loopback/, {});
+  // As the program is, with nothing of the test.
+  undoLoopback();
+  await refuses(dir, /loopback/);
+  // The tests that follow listen on this computer again.
+  loopbackAsPrivate();
   await refuses(phoneDir(t, {interface: 'no-such0'}).dir, /does not have/);
   const vpn = {vpn0: [{address: '10.9.8.7', internal: false}]};
-  await refuses(phoneDir(t, {address: '10.9.8.8', interface: 'vpn0'}).dir, /does not have/, {interfaces: () => vpn});
+  t.mock.method(os, 'networkInterfaces', () => vpn);
+  syncBuiltinESMExports();
+  t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
+  await refuses(phoneDir(t, {address: '10.9.8.8', interface: 'vpn0'}).dir, /does not have/);
 });
 
 test('client ranges are required, private and never everything', async t => {
@@ -78,8 +89,8 @@ test('without a valid certificate and key it does not listen', async t => {
     return made.dir;
   };
   let dir = fresh();
-  await refuses(dir, /expired/, {...TEST, now: () => Date.now() + 31 * DAY});
-  await refuses(dir, /not yet valid/, {...TEST, now: () => Date.now() - DAY});
+  await under(() => Date.now() + 31 * DAY, () => refuses(dir, /expired/));
+  await under(() => Date.now() - DAY, () => refuses(dir, /not yet valid/));
   chmodSync(join(dir, 'server.key'), 0o640);
   await refuses(dir, /owner only/);
   dir = fresh();
@@ -127,7 +138,7 @@ test('without a pairing code or an authorized phone it does not listen outside 1
   const state = new PhoneState(dir);
   state.createCode();
   state.close();
-  await refuses(dir, /pair/, {...TEST, now: () => Date.now() + 6 * 60_000});
+  await under(() => Date.now() + 6 * 60_000, () => refuses(dir, /pair/));
   await (await start(t, dir)).close();
 });
 
@@ -176,7 +187,7 @@ test('phone serve --dir says where it listens and what it does not protect', asy
     out += chunk;
     return true;
   });
-  const server = await phoneCommand(['serve', '--dir', dir], TEST);
+  const server = await phoneCommand(['serve', '--dir', dir]);
   t.after(() => server!.close());
   t.mock.restoreAll();
   assert.match(out, /invented data/i);

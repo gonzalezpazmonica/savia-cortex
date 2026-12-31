@@ -78,7 +78,8 @@ function offences(source: string): number[] {
 }
 
 // Timers that stand for work of another process: they end nothing and fail nothing.
-const FAKE_WORK: Record<string, number> = {'restore_empty_window.test.ts': 1, 'open_faults.test.ts': 1};
+const FAKE_WORK: Record<string, number> = {'restore_empty_window.test.ts': 1, 'open_faults.test.ts': 1,
+  'backup_set_export.test.ts': 1};
 
 test('no test declares a timeout of its own: the one cap against hangs is tests/support/hang.ts', () => {
   const offenders: string[] = [];
@@ -137,4 +138,69 @@ test('the watch leaves alone the shared cap, its multiples and the pauses that o
     "db.exec('PRAGMA busy_timeout = 10000');",
   ];
   assert.deepEqual(fine.filter(source => offences(source).length > 0), []);
+});
+
+// A bound on how long something takes goes through `measured()` (docs/specs/test-deadlines.md): asserted directly, it
+// fails on a slow machine with the code right. Textual too: it knows a measured time by its name or by the clock it is
+// read from.
+const TIME = /(?:performance|Date)\.now\(\)\s*-|\b(?:took|ms|elapsed|seconds|cpu|wall|waited|\w+_ms|\w+Ms)\b/;
+
+function bounds(source: string): number[] {
+  const found: number[] = [];
+  for (const match of source.matchAll(/\bassert(?:\.ok)?\(/g)) {
+    const [condition = ''] = expressions(source, match.index + match[0].length, false);
+    const code = condition.replace(/'[^']*'|"[^"]*"|`[^`]*`/g, "''");
+    if (/(?<![<])<(?![<])/.test(code) && TIME.test(code)) found.push(source.slice(0, match.index).split('\n').length);
+  }
+  return found;
+}
+
+// A limit that tells apart two behaviours 8 s of injected delay from each other, not how fast the machine is.
+const APART: Record<string, number> = {'docs_sc010_batch_load.test.ts': 1};
+const sources = () => readdirSync(root, {recursive: true, encoding: 'utf8'})
+  .filter(name => /\.(ts|mjs|js)$/.test(name) && name !== 'hang_cap.test.ts' && name !== 'support/hang.ts' && !name.startsWith('fixtures/'))
+  .map(name => [name, readFileSync(new URL(name, root), 'utf8')] as const);
+
+test('no test asserts by itself how long something takes', () => {
+  const offenders: string[] = [];
+  const known: Record<string, number> = {};
+  for (const [name, source] of sources()) {
+    const lines = bounds(source);
+    if (lines.length === APART[name]) known[name] = lines.length;
+    else offenders.push(...lines.map(line => `${name}:${line}`));
+  }
+  assert.deepEqual(offenders.sort(), []);
+  assert.deepEqual(known, APART, 'an entry of APART has no bound left');
+});
+
+test('every file with a bound that the battery only reports is in the run that asserts it', () => {
+  const script = readFileSync(new URL('../scripts/measure_timings.sh', root), 'utf8');
+  const absent = sources().filter(([name, source]) => name.endsWith('.test.ts') && /^\s*measured\(/m.test(source) &&
+    !script.split(/\s+/).includes(`tests/${name}`)).map(([name]) => name);
+  assert.deepEqual(absent.sort(), []);
+});
+
+test('the watch of the bounds sees a time however it is compared, and leaves the rest', () => {
+  const own = ['assert.ok(took < 1000, `${took} ms`);', 'assert.ok(performance.now() - from < 5000);',
+    'assert.ok(Date.now() - started <= 500);', "assert.ok(cpu.sort((a, b) => a - b)[5] < 1000, 'x');", 'assert(seconds < 10);'];
+  assert.deepEqual(own.filter(source => bounds(source).length === 0), []);
+  const fine = ['assert.ok(waited >= 250, `took < ${waited}`);', 'assert.ok(items.length < 30);',
+    'assert.ok(rows.every(row => row.ms >= 0));', 'measured(t, took, 1000, "x");'];
+  assert.deepEqual(fine.filter(source => bounds(source).length > 0), []);
+});
+
+// A wait of so many turns of so many milliseconds is a deadline of its own, written as a loop.
+const TURNS = /\bfor\s*\([^\n]*<\s*\d+[^\n]*\)\s*\{?\s*await new Promise(?:<\w+>)?\(\w+\s*=>\s*setTimeout\(/;
+
+test('no test waits for a fact a number of turns of its own', () => {
+  assert.match('for (let i = 0; i < 500 && alive(pid); i++) await new Promise(resolve => setTimeout(resolve, 20));', TURNS);
+  assert.doesNotMatch('while (alive(pid)) await new Promise(resolve => setTimeout(resolve, 20));', TURNS);
+  assert.deepEqual(sources().filter(([, source]) => TURNS.test(source)).map(([name]) => name).sort(), []);
+});
+
+// H1 of the review: its length is the work of six runs of the bank, so the cap is of each checker.
+test('the comparators of the withdrawal bank cap each checker and not the whole of their work', () => {
+  const bank = readFileSync(new URL('withdrawal_bank.test.ts', root), 'utf8');
+  assert.match(bank, /^test\('the dumb checkers[^']*', async t => \{$/m);
+  assert.match(bank, /await t\.test\(checker, \{timeout: HANG_MS\}, /);
 });

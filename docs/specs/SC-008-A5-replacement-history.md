@@ -1,6 +1,6 @@
 # SC-008 annex A5 — Why a note left, what replaced it, and one note for several
 
-**Status:** PROPOSED. It would amend [annex A3](SC-008-A3-correction-and-duplicates.md), the inputs of [SC-008](SC-008-mcp-proposals.md) and [SC-010](SC-010-batch-load.md), [`read-v1`](../contracts/read-v1.md) and the bundle of [SC-006 annex A4](SC-006-A4-record-fields.md). The code is on the same branch; merging it is the decision. It marks no criterion as met.
+**Status:** PROPOSED, with the withdrawal of a joined note changed by [annex A6](SC-008-A6-undoing-unions.md). It would amend [annex A3](SC-008-A3-correction-and-duplicates.md), the inputs of [SC-008](SC-008-mcp-proposals.md) and [SC-010](SC-010-batch-load.md), [`read-v1`](../contracts/read-v1.md) and the bundle of [SC-006 annex A4](SC-006-A4-record-fields.md). The code is on the same branch; merging it is the decision. It marks no criterion as met.
 
 ## Why
 
@@ -16,7 +16,7 @@
 
 ## Reasons written before this
 
-One that repeats a withdrawn text is erased, on withdrawing and once when the database is first opened for writing. With many long reasons that first open is slow; other commands can write meanwhile. The others stay in that database, shown by `proposals history`, and no copy or `get` carries them. A reason that quotes only part of a text, or a text withdrawn without a mark, is not recognised.
+One that repeats a withdrawn text is erased, on withdrawing and once when the database is first opened for writing. With many long reasons that first open is slow; other commands can write meanwhile. A long reason that is mostly punctuation, code or single letters has too many places to cut (more than 100 000 pairs): if anything was withdrawn with a mark in its namespace, it is erased without comparing, even when it repeats nothing. The others stay in that database, shown by `proposals history`, and no copy or `get` carries them. A reason that quotes only part of a text, or a text withdrawn without a mark, is not recognised.
 
 ## What is lost, and limits
 

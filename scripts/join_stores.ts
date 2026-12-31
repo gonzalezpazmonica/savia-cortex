@@ -9,7 +9,7 @@
 import { closeSync, copyFileSync, existsSync, fsyncSync, mkdtempSync, openSync, readdirSync, readFileSync, renameSync, rmSync,
   statSync } from 'node:fs';
 import { join } from 'node:path';
-import type { JoinAnswers, JoinPlan } from '../src/bundle.ts';
+import { canJoin, JOIN_NOT_YET, type JoinAnswers, type JoinPlan, NOT_JOINED } from '../src/bundle.ts';
 import { isExpired, loadIdentity } from '../src/identity.ts';
 import { withStateDir } from '../src/marks.ts';
 import { lockPathFor } from '../src/restore_lock.ts';
@@ -128,6 +128,9 @@ const QUESTIONS = {
   other_fields: 'mismo texto con otros campos o fechas (manda el destino salvo que digas «source»)',
 } as const;
 
+const NAMES: Record<keyof typeof NOT_JOINED, string> = {set_aside: 'notas apartadas', unions: 'uniones hechas con frases', criteria: 'criterios',
+  conditions: 'condiciones entre notas', sources: 'fuentes registradas', agenda: 'intenciones de la agenda', inquiries: 'expedientes de investigación'};
+
 function view(summary: JoinPlan['summary'], texts?: Record<string, unknown>): string {
   const {left_out: out, not_joined: not} = summary;
   const lines = [
@@ -163,7 +166,12 @@ function view(summary: JoinPlan['summary'], texts?: Record<string, unknown>): st
       `${not.old_versions_without_replacement.length} versiones antiguas sin enlace, ${not.old_texts_missing_in_destination.length} textos antiguos de notas que el destino ya tiene sin texto`,
     ...(not.withdrawn_without_mark ? [`AVISO: ${not.withdrawn_without_mark} retiradas del origen no tienen marca: se reconocen por identificador, no por texto`] : []),
     ...(summary.destination_after > summary.export_limit ? [`AVISO: el destino tendría ${summary.destination_after} notas y «export» admite ${summary.export_limit}`] : []),
-    summary.changes === 0 && summary.needs_choice === 0 ? 'No hay nada que juntar.' : `Huella de este resumen: ${summary.fingerprint}`,
+    ...(canJoin(summary) ? [summary.changes === 0 && summary.needs_choice === 0 ? 'No hay nada que juntar.' : `Huella de este resumen: ${summary.fingerprint}`] :
+      ['No se puede juntar todavía. Hay cosas que esta orden no sabe llevar y que se perderían:',
+        ...Object.entries(summary.cannot_join_yet.source).map(([name, n]) => `  en el origen, ${NAMES[name as keyof typeof NOT_JOINED]}: ${n}`),
+        ...(summary.cannot_join_yet.destination.length ? ['  en el destino, notas que ya están y no se usan, o que dejarían de usarse al juntar (apartadas, de la agenda o con una condición que no se cumple):',
+          ...summary.cannot_join_yet.destination.map(id => `    ${quoted(id)}`)] : []),
+        'No se ha escrito nada. Sigue usando las dos memorias por separado.']),
   ];
   return lines.join('\n') + '\n';
 }
@@ -197,6 +205,7 @@ async function main() {
     const texts = options.text ? textsOf(to, from, summary) : undefined;
     return show({...summary, ...(texts && {texts})}, view(summary, texts));
   }
+  if (!canJoin(summary)) throw new CortexError('JOIN_NOT_YET', JOIN_NOT_YET);
   // The copy is of the database as it was confirmed, so what is not confirmed does not even get one.
   if (summary.changes === 0 && summary.needs_choice === 0) return show({joined: false, ...summary}, 'No hay nada que juntar. No se ha escrito nada.\n');
   if (summary.fingerprint !== options.confirm) {

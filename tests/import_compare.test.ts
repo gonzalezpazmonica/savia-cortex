@@ -14,17 +14,20 @@ import { type Case, runCase } from '../scripts/measure_import_cases.ts';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 
-const EXPECTED: Record<Case, {plan: string; records: number; digest: string}> = {
+// `since`: SC-025 annex A1 changed what the import does in these, by design: an edited piece is replaced and kept as history, a
+// file that only moved is known the next time, and what is not taken is written in the registry. Their digests were taken by
+// running the version that made that change, alone, before it was joined to anything else.
+const EXPECTED: Record<Case, {plan: string; records: number; digest: string; since?: true}> = {
   nuevas: {plan: 'Trozos a guardar: 12. Trozos a retirar: 0. Notas sin cambios: 300.',
     records: 332, digest: '6e340bbc81d5ad2f'},
-  cambiadas: {plan: 'Trozos a guardar: 14. Trozos a retirar: 14. Notas sin cambios: 286.',
-    records: 320, digest: '9f5bd9e5db0af11c'},
+  cambiadas: {plan: 'Trozos a guardar: 14. Trozos a retirar: 0. Notas sin cambios: 286.',
+    records: 320, digest: 'c895d7cf9e56a0b9', since: true},
   renombradas: {plan: 'Trozos a guardar: 0. Trozos a retirar: 0. Notas sin cambios: 287.',
-    records: 320, digest: '583a46fda28ce6cb'},
+    records: 320, digest: '556a57b64d62bb80', since: true},
   desaparecidas: {plan: 'Trozos a guardar: 0. Trozos a retirar: 15. Notas sin cambios: 287.',
     records: 305, digest: '1e68686ef007af17'},
   retiradas: {plan: 'Trozos a guardar: 0. Trozos a retirar: 0. Notas sin cambios: 293.',
-    records: 313, digest: 'eb091bf2526b5035'},
+    records: 313, digest: 'c7eac14a43c76727', since: true},
 };
 
 for (const [name, expected] of Object.entries(EXPECTED) as Array<[Case, typeof EXPECTED[Case]]>) {
@@ -36,7 +39,15 @@ for (const [name, expected] of Object.entries(EXPECTED) as Array<[Case, typeof E
     // that the summary gives of its size. Everything else is what its digest was taken from.
     if (name === 'desaparecidas') assert.match(now.summary, /y unos 0,3 de 8,0 MiB/);
     const size = (out: string) => name === 'desaparecidas' ? out.replaceAll('y unos 0,3 de 8,0 MiB', 'y unos 0,2 de 8,0 MiB') : out;
-    const [summary, saved, again] = [size(now.summary), size(now.saved), size(now.again)];
+    // In the others it only adds two lines, of what was read and what was known by its hash: each summary has both, and once.
+    const known = (out: string) => {
+      if (expected.since) return out;
+      const left = out.split('\n').filter(line => !/^Ficheros troceados: \d+\. Sin cambios por su huella: \d+\.$/.test(line) &&
+        !/^Recibidos: \d+\. Rechazados: 0\. Sin poder leer: 0\. A medias: 0\.$/.test(line));
+      assert.equal(out.split('\n').length - left.length, 2, out);
+      return left.join('\n');
+    };
+    const [summary, saved, again] = [now.summary, now.saved, now.again].map(out => size(known(out)));
     const {after} = now;
     assert.ok(summary.split('\n').includes(expected.plan), summary);
     assert.equal(after.length, expected.records);

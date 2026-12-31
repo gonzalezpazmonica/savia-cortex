@@ -1,3 +1,4 @@
+import { proposalStore } from './support/clock.ts';
 import { HANG_MS, measured } from './support/hang.ts';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
@@ -10,6 +11,7 @@ import { test, type TestContext } from 'node:test';
 import { identityFrom, isExpired } from '../src/identity.ts';
 import { PROPOSAL_TOOLS } from '../src/mcp_propose.ts';
 import { TOOLS } from '../src/mcp_schema.ts';
+import { TIDY_TOOLS } from '../src/mcp_tidy.ts';
 import { ProposalStore } from '../src/proposal_store.ts';
 import { CortexError, Store } from '../src/store.ts';
 
@@ -74,8 +76,11 @@ test('injection: a note that gives orders is returned as data and reaches no too
   assert.equal((store.execute(scope, 'get', {record_id: kept}) as {text: string}).text, 'plain kept text');
   // The whole MCP surface: five reads, three proposals and the status of one. Nothing accepts, rejects,
   // revokes or restores.
-  assert.deepEqual([...TOOLS, ...PROPOSAL_TOOLS].map(tool => tool.name).sort(), ['cortex_find', 'cortex_get', 'cortex_history', 'cortex_proposal_status',
+  assert.deepEqual([...TOOLS, ...PROPOSAL_TOOLS].map(tool => tool.name).sort(), ['cortex_context', 'cortex_explain', 'cortex_find', 'cortex_get', 'cortex_history', 'cortex_proposal_status',
     'cortex_propose_correct', 'cortex_propose_observe', 'cortex_propose_revoke', 'cortex_search', 'cortex_status']);
+  // With --tidy, one more read, one that looks for proposals and two that ask the person: none takes an answer.
+  assert.deepEqual(TIDY_TOOLS.map(tool => tool.name).sort(), ['cortex_tidy_ask', 'cortex_tidy_batch', 'cortex_tidy_search', 'cortex_tidy_undo']);
+  assert.deepEqual(TIDY_TOOLS.flatMap(tool => Object.keys(tool.inputSchema.properties ?? {})).sort(), ['batch_hash', 'id', 'join', 'kind', 'kind', 'skip', 'skip', 'with_model']);
   assert.equal(cli(w, 'accept', {}).status, 2);
 });
 
@@ -397,7 +402,7 @@ test('clock: an identity seen as expired stays expired when the clock goes back'
 test('clock: a proposal already marked expired stays expired when the clock goes back', t => {
   const w = marked(t);
   let now = EPOCH;
-  const queue = new ProposalStore(w.proposals, {mainPath: w.db, now: () => now, ttlMs: HOUR});
+  const queue = proposalStore(w.proposals, {mainPath: w.db, now: () => now, ttlMs: HOUR});
   t.after(() => queue.close());
   const made = queue.create(scope, 'observe', proposal('a', 'stale'));
   now += 2 * HOUR;
@@ -412,7 +417,7 @@ test('clock: a proposal already marked expired stays expired when the clock goes
 test('clock: a proposal is not shown under a clock earlier than its own creation', t => {
   const w = marked(t);
   let now = EPOCH;
-  const queue = new ProposalStore(w.proposals, {mainPath: w.db, now: () => now, ttlMs: HOUR});
+  const queue = proposalStore(w.proposals, {mainPath: w.db, now: () => now, ttlMs: HOUR});
   t.after(() => queue.close());
   const made = queue.create(scope, 'observe', proposal('a', 'stale'));
   assert.equal(queue.show(made.proposal_id).payload?.text, 'stale');
@@ -428,7 +433,7 @@ test('clock: a proposal is not shown under a clock earlier than its own creation
 test('clock: a proposal from a later time can still be rejected', t => {
   const w = marked(t);
   let now = EPOCH;
-  const queue = new ProposalStore(w.proposals, {mainPath: w.db, now: () => now, ttlMs: HOUR});
+  const queue = proposalStore(w.proposals, {mainPath: w.db, now: () => now, ttlMs: HOUR});
   t.after(() => queue.close());
   const made = queue.create(scope, 'observe', proposal('a', 'stale'));
   now = EPOCH - 24 * HOUR;
@@ -493,9 +498,10 @@ test('retries: a repeated write is one record, and the same key with other conte
   assert.equal(JSON.parse(cli(w, 'observe', observation('a', 'different')).stderr).error, 'CONFLICT');
 });
 
-// No provider exists; the control is that the sources hold nothing that can open a connection to one. The
-// phone page (SC-012) is the one exception. The exact lines that may listen are listed here, file by file;
-// the script of the page asks only /api/ of the server it came from.
+// The control is that the sources hold nothing that can open a connection, with two exceptions: the phone page
+// (SC-012), which listens, and the one file that reaches the model a person configured (SC-022), which asks only
+// this machine. The exact lines are listed here, file by file; the script of the page asks only /api/ of the
+// server it came from.
 const NET = '(?:node:)?(?:http|https|http2|net|tls|dgram|dns)(?:/\\w+)?';
 const OUTBOUND = new RegExp(`(?:\\bfrom|\\bimport\\b|\\brequire\\s*\\()\\s*\\(?\\s*['"\`]${NET}['"\`]|\\bimport\\(\\s*['"\`]node:|` +
   `\\b(?:getBuiltinModule|XMLHttpRequest|EventSource|sendBeacon|WebSocket)\\b|\\bfetch\\(`);
@@ -506,9 +512,13 @@ const LISTENER: Record<string, string[]> = {
     "import { BlockList, isIP, type Socket } from 'node:net';",
   ],
   'phone_page/app.js': ['await fetch(path, '],
+  'model_client.ts': [
+    "import { Agent as HttpAgent, request as httpRequest } from 'node:http';",
+    "import { Agent as HttpsAgent, request as httpsRequest } from 'node:https';",
+  ],
 };
 
-test('provider fallback: no source file can open an outbound connection; only the phone page listens', () => {
+test('provider fallback: only the model client opens a connection; only the phone page listens', () => {
   const src = join(root, 'src');
   const files = readdirSync(src, {recursive: true, withFileTypes: true}).filter(entry => entry.isFile());
   const listed = new Set<string>();

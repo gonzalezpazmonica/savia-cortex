@@ -15,8 +15,13 @@
 //   equals a source's text (compared exactly, ignoring case and outer whitespace; nothing is inferred),
 //   or the operator names the sources it was taken from (`statement_from`). It is withheld once any of
 //   them is withdrawn or derived from a withdrawn source.
+//   A withdrawal also erases it from the claim (annex A7); what a correction replaced does not.
+// - A source whose own condition is not met (annex A7, src/dependencies.ts) counts for nothing meanwhile, as if it had
+//   left, and comes back with it. Nothing is erased for that.
 // - Nothing here reads a record's text to decide anything. Text is only served for valid sources.
 import type { DatabaseSync } from 'node:sqlite';
+import * as dependencies from './dependencies.ts';
+import { replacedDirectly } from './history.ts';
 
 export const MAX_CLAIMS = 4096;
 export const MAX_REFS = 64;
@@ -46,6 +51,7 @@ export const SCHEMA = `
     namespace TEXT NOT NULL, claim_id TEXT NOT NULL, record_id TEXT NOT NULL,
     PRIMARY KEY(namespace, claim_id, record_id)
   ) STRICT;
+  CREATE INDEX IF NOT EXISTS statement_sources_by_record ON statement_sources(namespace, record_id);
   CREATE TABLE IF NOT EXISTS withdrawals (
     namespace TEXT NOT NULL, id TEXT NOT NULL, reason_record_id TEXT NOT NULL,
     recorded_at TEXT NOT NULL, PRIMARY KEY(namespace, id)
@@ -69,41 +75,76 @@ export const DERIVED_FROM_WITHDRAWN = `
     JOIN records o ON o.namespace=c.namespace AND o.id=c.derived_from
     WHERE c.namespace=? AND o.version<>1
     UNION
-    SELECT c.record_id FROM claim_refs c JOIN hidden h ON c.derived_from=h.id WHERE c.namespace=?
+    -- CROSS JOIN keeps this order: from each hidden id to what declares it, by index. The other way round every
+    -- hidden id walks every reference of the namespace.
+    SELECT c.record_id FROM hidden h CROSS JOIN claim_refs c ON c.derived_from=h.id WHERE c.namespace=?
   ) SELECT id FROM hidden`;
 
 // A stored withdrawal. The partial index `records_withdrawn` (src/schema.ts) has this very condition:
 // a query uses it only when the condition is written the same way.
 export const WITHDRAWN_ROW = 'withdrawn_at IS NOT NULL OR version<>1';
 
+// SC-017: a note set aside is stored as it was and is not served, and neither is what derives from it. `root` is the
+// note that was set aside: the id itself, or for a note restored from a copy, which keeps no claim, the one it derives from.
+export type Aside = {id: string; root: string; via: string; at: string};
+
+const hasSetAside = (db: DatabaseSync) =>
+  db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='set_aside'").get() !== undefined;
+
+const asideQuery = (derived: boolean) => `WITH RECURSIVE aside(id, root, via, at) AS (
+    SELECT id, root, via, recorded_at FROM set_aside WHERE namespace=?${derived ? `
+    UNION
+    SELECT c.record_id, a.root, a.via, a.at FROM claim_refs c JOIN aside a ON c.derived_from=a.id WHERE c.namespace=?` : ''}
+  )`;
+const asideBind = (derived: boolean, namespace: string) => derived ? [namespace, namespace] : [namespace];
+
+// Every id that is not served because a note was set aside, with each note it is so for.
+export function setAside(db: DatabaseSync, namespace: string): Aside[] {
+  if (!hasSetAside(db)) return [];
+  const claimed = hasClaims(db);
+  return db.prepare(`${asideQuery(claimed)} SELECT id, root, via, at FROM aside ORDER BY at, id, root`)
+    .all(...asideBind(claimed, namespace)).map(row => ({id: String(row.id), root: String(row.root), via: String(row.via), at: String(row.at)}));
+}
+
+export const setAsideIds = (db: DatabaseSync, namespace: string) => new Set(setAside(db, namespace).map(row => row.id));
+
 // The one visibility rule for a record's text, as a SQL expression over a `records` row: hidden when
 // the record is withdrawn, or when it belongs to the cut set (derived, at any depth, from a withdrawn
-// source), whether or not the withdrawal has been settled yet. Every read of record text (search, get,
+// source), whether or not the withdrawal has been settled yet, or set aside (SC-017). Only a copy, and who has to
+// tell the two apart, asks for the rule `withAside`, which does not hide what is set aside. Every read of record text (search, get,
 // export, claim views) goes through here; nothing else decides it. `bind` gives its parameters.
 // `named` adds the ids a ledger names although this database does not hold them as withdrawn (SC-014 rule
 // 8): the database is older than the ledger.
-export function hiddenRow(db: DatabaseSync, named: ReadonlySet<string> = new Set()):
+export function hiddenRow(db: DatabaseSync, named: ReadonlySet<string> = new Set(), withAside = false):
     {sql: string; bind: (namespace: string) => string[]} {
   const derived = hasClaims(db);
   const also = named.size === 0 ? '' : ' OR id IN (SELECT value FROM json_each(?))';
   const list = named.size === 0 ? [] : [JSON.stringify([...named])];
+  const aside = !withAside && hasSetAside(db);
+  const set = aside ? ` OR id IN (${asideQuery(derived)} SELECT id FROM aside)` : '';
+  const bound = (ns: string) => aside ? asideBind(derived, ns) : [];
   return derived ?
-    {sql: `(${WITHDRAWN_ROW} OR id IN (${DERIVED_FROM_WITHDRAWN})${also})`, bind: ns => [ns, ns, ...list]} :
-    {sql: `(${WITHDRAWN_ROW}${also})`, bind: () => list};
+    {sql: `(${WITHDRAWN_ROW} OR id IN (${DERIVED_FROM_WITHDRAWN})${set}${also})`, bind: ns => [ns, ns, ...bound(ns), ...list]} :
+    {sql: `(${WITHDRAWN_ROW}${set}${also})`, bind: ns => [...bound(ns), ...list]};
 }
 
-// The ids of one namespace that the rule above hides, in the order the records were written. Its two
-// halves are read apart, each through an index: joined by OR they walk the whole namespace.
+// The ids of one namespace that the ledger counts as withdrawn, in the order the records were written: what is set
+// aside is not among them.
 export function hiddenIds(db: DatabaseSync, namespace: string): string[] {
-  return hiddenRows(db, namespace).map(row => row.id);
+  return hiddenRows(db, namespace, true).map(row => row.id);
 }
 
-export function hiddenRows(db: DatabaseSync, namespace: string): {rowid: number; id: string}[] {
+// The rows that the rule above hides. Its parts are read apart, each through an index: joined by OR they walk the
+// whole namespace.
+export function hiddenRows(db: DatabaseSync, namespace: string, withAside = false): {rowid: number; id: string}[] {
   const derived = hasClaims(db) ?
     `UNION SELECT rowid, id FROM records WHERE namespace=? AND id IN (${DERIVED_FROM_WITHDRAWN})` : '';
+  const aside = withAside ? [] : [...setAsideIds(db, namespace)];
+  const set = aside.length === 0 ? '' :
+    'UNION SELECT rowid, id FROM records WHERE namespace=? AND id IN (SELECT value FROM json_each(?))';
   return db.prepare(`
-    SELECT rowid AS position, id FROM records WHERE namespace=? AND (${WITHDRAWN_ROW}) ${derived} ORDER BY 1
-  `).all(namespace, ...(derived ? [namespace, namespace, namespace] : []))
+    SELECT rowid AS position, id FROM records WHERE namespace=? AND (${WITHDRAWN_ROW}) ${derived} ${set} ORDER BY 1
+  `).all(namespace, ...(derived ? [namespace, namespace, namespace] : []), ...(set ? [namespace, JSON.stringify(aside)] : []))
     .map(row => ({rowid: Number(row.position), id: String(row.id)}));
 }
 
@@ -198,10 +239,38 @@ export function recomputeClaim(db: DatabaseSync, namespace: string, claim: strin
   db.prepare('UPDATE claims SET state=?, pending=0 WHERE namespace=? AND id=?').run(state, namespace, claim);
 }
 
+// SC-013 annex A1: writes the claims of a copy, one by one, once its notes are as they are going to stay and its references
+// are there. The state is worked out from them. A statement that came out of a note no longer in force is not written, and
+// `shown` is given each one that is. False for a claim that says it is withheld and nothing withholds it.
+export function restorer(db: DatabaseSync, namespace: string, shown: (claim: string, statement: string) => void) {
+  const hidden = derivedFromWithdrawn(db, namespace);
+  const left = db.prepare(`SELECT 1 FROM statement_sources s JOIN records r ON r.namespace=s.namespace AND r.id=s.record_id
+    WHERE s.namespace=? AND s.claim_id=? AND r.version<>1 LIMIT 1`);
+  const insert = db.prepare('INSERT INTO claims VALUES(?,?,?,?,?,0)');
+  return (claim: string, statement: string | null, threshold: number): boolean => {
+    const withheld = left.get(namespace, claim) !== undefined;
+    if (statement === null && !withheld) return false;
+    if (!withheld) shown(claim, statement!);
+    insert.run(namespace, claim, withheld ? '' : statement, threshold, evaluate(refsOf(db, namespace, claim, hidden), threshold).state);
+    return true;
+  };
+}
+
 export function recomputePending(db: DatabaseSync, namespace: string): number {
   const rows = db.prepare('SELECT id, threshold FROM claims WHERE namespace=? AND pending=1 ORDER BY id').all(namespace);
   for (const row of rows) recomputeClaim(db, namespace, String(row.id), Number(row.threshold));
   return rows.length;
+}
+
+// The conclusions with one of these as a source, or with their text taken from one of them.
+export function restingOn(db: DatabaseSync, namespace: string, records: string[]): string[] {
+  if (!hasClaims(db)) return [];
+  const names = JSON.stringify(records);
+  return db.prepare(`
+    SELECT claim_id FROM claim_refs WHERE namespace=? AND record_id IN (SELECT value FROM json_each(?))
+    UNION SELECT claim_id FROM statement_sources WHERE namespace=? AND record_id IN (SELECT value FROM json_each(?))
+    ORDER BY 1
+  `).all(namespace, names, namespace, names).map(row => String(row.claim_id));
 }
 
 // Claims that rest on any of the sources, or every claim of the namespace when the
@@ -241,6 +310,108 @@ export function groupMembers(db: DatabaseSync, namespace: string, group: string,
   return [...members].sort();
 }
 
+// SC-007 annex A6: the claims of a namespace in the order they were entered, or only those with a reference to
+// `record`. A position is where a page left off.
+export type ClaimRow = {position: number; id: string; statement: string; threshold: number; pending: number};
+const USING = 'AND id IN (SELECT claim_id FROM claim_refs WHERE namespace=? AND record_id=?)';
+const CLAIM_COLUMNS = 'rowid AS position, id, statement, threshold, pending';
+
+export function claimRows(db: DatabaseSync, namespace: string, record: string | undefined, after: number, limit: number): ClaimRow[] {
+  const using = record === undefined ? [] : [namespace, record];
+  return db.prepare(`SELECT ${CLAIM_COLUMNS} FROM claims WHERE namespace=? ${using.length ? USING : ''} AND rowid>?
+    ORDER BY rowid LIMIT ?`).all(namespace, ...using, after, limit) as ClaimRow[];
+}
+
+export function countClaims(db: DatabaseSync, namespace: string, record?: string): number {
+  const using = record === undefined ? [] : [namespace, record];
+  return Number(db.prepare(`SELECT COUNT(*) AS n FROM claims WHERE namespace=? ${using.length ? USING : ''}`)
+    .get(namespace, ...using)!.n);
+}
+
+export function claimRow(db: DatabaseSync, namespace: string, claim: string): ClaimRow | undefined {
+  return db.prepare(`SELECT ${CLAIM_COLUMNS} FROM claims WHERE namespace=? AND id=?`).get(namespace, claim) as ClaimRow | undefined;
+}
+
+export function statementSources(db: DatabaseSync, namespace: string, claim: string): string[] {
+  return db.prepare('SELECT record_id FROM statement_sources WHERE namespace=? AND claim_id=?')
+    .all(namespace, claim).map(row => String(row.record_id));
+}
+
+// Annex A7: the sentences taken from a note go with its text. An erased one is empty, which no entered one can be.
+// Gives the claims that lost theirs.
+export function forgetStatements(db: DatabaseSync, namespace: string, record: string): string[] {
+  return db.prepare(`UPDATE claims SET statement='' WHERE namespace=? AND statement<>''
+    AND id IN (SELECT claim_id FROM statement_sources WHERE namespace=? AND record_id=?) RETURNING id`)
+    .all(namespace, namespace, record).map(row => String(row.id));
+}
+
+// Those of the notes that were withdrawn before, for a database that is brought up to date. A note that was only
+// replaced keeps its history, and the sentence with it.
+export const FORGET_OLD_STATEMENTS = `UPDATE claims SET statement='' WHERE statement<>'' AND EXISTS (
+  SELECT 1 FROM statement_sources s JOIN records r ON r.namespace=s.namespace AND r.id=s.record_id
+  WHERE s.namespace=claims.namespace AND s.claim_id=claims.id AND r.version<>1
+    AND NOT EXISTS (SELECT 1 FROM superseded_texts t WHERE t.namespace=r.namespace AND t.id=r.id)
+    AND (EXISTS (SELECT 1 FROM departures d WHERE d.namespace=r.namespace AND d.id=r.id AND d.how='withdrawn')
+      OR NOT EXISTS (SELECT 1 FROM departures d WHERE d.namespace=r.namespace AND d.id=r.id)))`;
+
+// What a claim that has been recomputed rests on now. `hidden` are the notes that count for nothing.
+export function facts(db: DatabaseSync, namespace: string, hidden: Set<string>, row: Pick<ClaimRow, 'id' | 'statement' | 'threshold'>) {
+  const refs = refsOf(db, namespace, row.id, hidden);
+  const {state, groups, unknown} = evaluate(refs, row.threshold);
+  const valid = refs.filter(ref => !cut(refs, ref));
+  const version = db.prepare('SELECT version FROM records WHERE namespace=? AND id=?');
+  // The sentence is withheld when its text is that of a source that left, and when the claim lost a source and no
+  // longer stands. It is never called a conclusion: the state goes with it.
+  const taken = statementSources(db, namespace, row.id)
+    .some(id => hidden.has(id) || version.get(namespace, id)?.version !== 1);
+  const lost = valid.length < refs.length && state !== 'current';
+  return {state, groups, unknown, refs, valid, taken, statement: taken || lost ? null : row.statement};
+}
+
+// Annex A7: what is not in force because of what it rests on. `named` are the ids of a newer ledger. `settled` looks past
+// the claims that wait to be recomputed, to say what a withdrawal leaves once it has finished.
+export function conditions(db: DatabaseSync, namespace: string, named: ReadonlySet<string>, settled = false): dependencies.Judged {
+  let left: Set<string> | undefined;
+  const from = new Map<string, string[]>();
+  return dependencies.judge(db, namespace, {
+    held: ids => {
+      const rule = hiddenRow(db, named);
+      return new Map(db.prepare(`SELECT id, version FROM records WHERE namespace=? AND id IN (SELECT value FROM json_each(?))
+        AND text IS NOT NULL AND NOT ${rule.sql}`).all(namespace, JSON.stringify(ids), ...rule.bind(namespace))
+        .map(row => [String(row.id), Number(row.version)]));
+    },
+    claims: ids => new Set(db.prepare(`SELECT id FROM claims WHERE namespace=? AND id IN (SELECT value FROM json_each(?))
+      AND NOT EXISTS (SELECT 1 FROM records r WHERE r.namespace=claims.namespace AND r.id=claims.id)`)
+      .all(namespace, JSON.stringify(ids)).map(row => String(row.id))),
+    concludes: (id, lapsed) => {
+      const row = claimRow(db, namespace, id)!;
+      if (row.pending === 1 && !settled) return false;
+      left ??= new Set([...derivedFromWithdrawn(db, namespace), ...named, ...setAsideIds(db, namespace)]);
+      const {state, statement} = facts(db, namespace, new Set([...left, ...lapsed]), row);
+      return state === 'current' && statement !== null;
+    },
+    origins: id => {
+      let known = from.get(id);
+      if (known === undefined) from.set(id, known = originsOf(db, namespace, id));
+      return known;
+    },
+  });
+}
+
+// Every place where the database says that two things have one origin. Of a note: what it derives from and its group of
+// origin (rules 1 and 2), in any claim, and the notes it replaced, whose origin it keeps. Of a claim: the sources that
+// support it and those of its sentence; what contradicts it is not what it rests on.
+function originsOf(db: DatabaseSync, namespace: string, id: string): string[] {
+  if (db.prepare('SELECT 1 FROM records WHERE namespace=? AND id=?').get(namespace, id) === undefined) {
+    return [...statementSources(db, namespace, id), ...db.prepare(`SELECT record_id FROM claim_refs
+      WHERE namespace=? AND claim_id=? AND kind='support'`).all(namespace, id).map(row => String(row.record_id))];
+  }
+  const said = db.prepare('SELECT derived_from, group_id FROM claim_refs WHERE namespace=? AND record_id=?').all(namespace, id);
+  // No identifier holds a NUL, so a group is never taken for one.
+  return [...replacedDirectly(db, namespace, id), ...said.flatMap(row => [
+    ...(row.derived_from === null ? [] : [String(row.derived_from)]), ...(row.group_id === null ? [] : [`\0${row.group_id}`])])];
+}
+
 type Source = {record_id: string; source_ref: string; observed_at: string; text: string | null; group: string | null};
 
 // Every view starts from valid sources only (rule 5): a withdrawn source has no text and no id here.
@@ -251,8 +422,14 @@ export function view(db: DatabaseSync, namespace: string, claim: string, which: 
   if (!row) return undefined;
   // Rule 4: until recomputation succeeds the claim is denied and nothing about it is served.
   if (row.pending === 1) return {claim_id: claim, state: 'denied'};
-  const refs = refsOf(db, namespace, claim, new Set([...derivedFromWithdrawn(db, namespace), ...named]));
+  const {lapsed} = conditions(db, namespace, named);
+  const aside = setAsideIds(db, namespace);
+  const left = new Set([...derivedFromWithdrawn(db, namespace), ...named]);
+  const away = new Set([...left, ...aside, ...lapsed.keys()]);
+  const refs = refsOf(db, namespace, claim, away);
   const ev = evaluate(refs, Number(row.threshold));
+  // Annex A7: whatever its sources say, it is not a conclusion while its own condition is not met.
+  const state = lapsed.has(claim) ? 'condition_not_met' : ev.state;
   const rule = hiddenRow(db, named);
   const text = db.prepare(`SELECT source_ref, observed_at, CASE WHEN ${rule.sql} THEN NULL ELSE text END AS text
     FROM records WHERE namespace=? AND id=?`);
@@ -263,19 +440,22 @@ export function view(db: DatabaseSync, namespace: string, claim: string, which: 
   });
   const support = sources('support');
   const contradiction = sources('contradiction');
-  const base = {claim_id: claim, state: ev.state};
+  const base = {claim_id: claim, state};
   // The conclusion is withheld when its text is derived from a source that is withdrawn or cut.
   const derived = db.prepare('SELECT record_id FROM statement_sources WHERE namespace=? AND claim_id=?').all(namespace, claim);
-  const hidden = derived.length > 0 ? new Set([...derivedFromWithdrawn(db, namespace), ...named]) : new Set<string>();
   const version = db.prepare('SELECT version FROM records WHERE namespace=? AND id=?');
-  const statementCut = derived.some(r => hidden.has(String(r.record_id)) || version.get(namespace, String(r.record_id))?.version !== 1);
+  const inForce = (id: string) => version.get(namespace, id)?.version === 1;
+  const statementCut = derived.some(r => away.has(String(r.record_id)) || !inForce(String(r.record_id)));
+  // Never said to be withdrawn when it is only set aside (SC-017) or waits for a condition: the source is kept.
+  const why = derived.some(r => left.has(String(r.record_id)) || !inForce(String(r.record_id))) ? 'derived from a withdrawn source' :
+    derived.some(r => aside.has(String(r.record_id))) ? 'derived from a set-aside source' : 'derived from a source whose condition is not met';
   const strip = (s: Source) => ({record_id: s.record_id, source_ref: s.source_ref, observed_at: s.observed_at, group: s.group});
   switch (which) {
     case 'status': {
       return {
         ...base, threshold: Number(row.threshold),
-        ...(ev.state === 'current' && !statementCut ? {conclusion: String(row.statement)} : {}),
-        ...(statementCut ? {conclusion_withheld: 'derived from a withdrawn source'} : {}),
+        ...(state === 'current' && !statementCut ? {conclusion: String(row.statement)} : {}),
+        ...(statementCut ? {conclusion_withheld: why} : {}),
         support: {count: ev.groups.length, groups: ev.groups},
         unknown_independence: ev.unknown,
         contradiction_count: contradiction.length,
@@ -317,7 +497,8 @@ export function view(db: DatabaseSync, namespace: string, claim: string, which: 
         unknown_independence: ev.unknown,
         contradiction: contradiction.map(strip),
         withdrawal_reasons: reasons,
-        rule: ev.state === 'current' ? 'valid groups meet the threshold'
+        rule: state === 'condition_not_met' ? 'a condition of the claim is not met; it is withheld as a conclusion'
+          : ev.state === 'current' ? 'valid groups meet the threshold'
           : ev.state === 'stale' ? 'valid groups are below the threshold; the claim is withheld as a conclusion'
             : 'no valid support remains; the system abstains',
       };

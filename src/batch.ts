@@ -82,7 +82,9 @@ export function parseBatch(input: unknown): Batch {
   };
 }
 
-export function runBatch(store: Store, scope: Scope, batch: Batch) {
+// `after` writes what goes in the same transaction as the items; `observed` are the notes of `observe`, in order.
+export function runBatch(store: Store, scope: Scope, batch: Batch,
+  after?: (steps: Parameters<Parameters<Store['inBatch']>[1]>[0], observed: string[]) => void) {
   const replaces = batch.observe.some(item => item.replacing !== undefined);
   const reply = store.inBatch(scope, steps => {
     // SC-014: every item that holds a withdrawn text is named, then the batch fails as a whole.
@@ -98,7 +100,13 @@ export function runBatch(store: Store, scope: Scope, batch: Batch) {
         return undefined;
       }
     }));
-    if (stopped.length > 0) throw new BatchError('WITHDRAWN_BEFORE', {items: stopped}, refusal);
+    const stop = () => {
+      const {notes, detail} = steps.repeating();
+      const items = [...stopped, ...notes.map(({record_id, withdrawn}) => ({list: 'observe' as const,
+        index: observe.findIndex(done => done?.receipt.record_id === record_id), record_ids: withdrawn}))].sort((a, b) => a.index - b.index);
+      if (items.length > 0) throw new BatchError('WITHDRAWN_BEFORE', {items}, refusal ?? detail);
+    };
+    if (stopped.length > 0) stop();
     const retire = batch.retire.map((item, index) => at('retire', index, () => steps.retire(item)));
     // Derived records go once, after all items. A batch that only replays retirements erases nothing.
     if (retire.some(done => !done.replayed) || observe.some((done, index) => !done!.replayed && batch.observe[index].replacing)) {
@@ -110,6 +118,8 @@ export function runBatch(store: Store, scope: Scope, batch: Batch) {
       const codes = new Set([...batch.retire.map(item => item.reason_code ?? 'other'),
         ...batch.observe.flatMap(item => item.replacing ? [item.replacing.reason_code ?? 'other' as const] : [])]);
       steps.settle(codes.size === 1 ? [...codes][0] : 'other');
+      // What it writes in place of others does not say what it has just withdrawn.
+      stop();
     }
     // `replayed` and `state` describe this call; the rest is the stored receipt.
     const stored = observe.map(done => done!);
@@ -117,6 +127,7 @@ export function runBatch(store: Store, scope: Scope, batch: Batch) {
     const shown = ({receipt, replayed}: typeof retire[number]) => ({record_id: receipt.record_id,
       version: receipt.version, receipt: receipt.receipt, replayed,
       state: hidden.has(receipt.record_id) ? 'withdrawn' : 'active'});
+    after?.(steps, stored.map(done => done.receipt.record_id));
     return {observe: stored.map(shown), retire: retire.map(shown),
       ...(retire.length > 0 && !replaces && {watermark: steps.watermark()})};
   });

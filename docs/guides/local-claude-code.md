@@ -10,7 +10,7 @@ Cortex is a small local store for notes, called *observations*. Each observation
 
 The connection is read-only. Claude Code can check that Cortex is ready, search it and read one record by its id. It cannot add or change anything. You make every change yourself with the command-line tool.
 
-Cortex keeps its data on your computer. Cortex makes no network calls and uses no AI model. Claude Code does use a model: what Claude Code reads with these tools, including the text of a note, is sent to the model provider. Use only made-up data while you try it: this is a preview.
+Cortex keeps its data on your computer. Cortex makes no network calls and uses no AI model unless you configure one ([language model](language-model.md)). Claude Code does use a model: what Claude Code reads with these tools, including the text of a note, is sent to the model provider. Use only made-up data while you try it: this is a preview.
 
 ## 1. Check the requirements
 
@@ -241,7 +241,7 @@ Start Claude Code in your project and type:
 /mcp
 ```
 
-The list should show `cortex` as connected, with five tools: `cortex_status`, `cortex_search`, `cortex_find`, `cortex_get` and `cortex_history`. If it shows *failed* or *pending approval*, see [If something fails](#if-something-fails).
+The list should show `cortex` as connected, with seven tools: `cortex_status`, `cortex_search`, `cortex_find`, `cortex_get`, `cortex_history`, `cortex_context` and `cortex_explain`. If it shows *failed* or *pending approval*, see [If something fails](#if-something-fails).
 
 You can also ask:
 
@@ -369,8 +369,13 @@ Nothing was written. To store it anyway, name every record in `record_ids`:
 | `observe`, `batch` | Add `"despite_withdrawal":["5b0c…"]` to the input, or to the item of the batch |
 | `proposals accept` | `--despite-withdrawal 5b0c…` (`proposals show` prints the line to copy) |
 | `restore` | `--keep <record_id>` for each record the refusal names |
+| `recover` | `--despite-withdrawal 5b0c…` (the reply without `--yes` prints it) |
 
 Your answer is recorded in the database. A reworded text is not recognised, and neither is a withdrawal made with an earlier version. An assistant using the MCP tools is told nothing about it.
+
+**A note that was joined with others.** When one note replaces several, at once or one after another, its text may repeat any of them. Withdraw one of those (`expected_version` 2) and the union is undone: the note that joined them is withdrawn too, with whatever replaced it later, and the others are in force again as they were. `proposals show` says it before your yes, and any command that does it warns `UNION_UNDONE`: `record_ids` are back and `withdrawn_ids` went with it. `revoke` and `batch` say it only afterwards, so propose the withdrawal if you want to look first. One that repeats the whole withdrawn text goes with it; one that only shares a sentence comes back, and the view tells you. Withdraw the union itself and all of it goes. If the command is cut half way nothing withdrawn is shown, but the others may stay hidden: send the same command again to finish.
+
+**A note that replaces others** is checked for withdrawn text inside it as well, and stops with the same error. In a batch, that includes what the batch itself withdraws, also the text of a union that it undoes. If the batch joins notes and withdraws an old version of one of them, the union is undone there and then: `state` says `withdrawn`, and the notes are in force again.
 
 **Carry the key with the ledger.** To restore on another machine, copy `withdrawal.key` to its state directory too (`chmod 600`). Keep it apart from the database and the backups: who has both can test guesses of what you withdrew. If it is missing, unreadable or another one, writes and `restore` fail with `UNAVAILABLE` and `WITHDRAWAL_KEY_…`; nothing is lost, and `detail` says what to do. If the other instance has its own key, add the line of the old one to yours. If the key is lost for good, `--skip-withdrawal-check` writes without the check, one command at a time.
 
@@ -410,11 +415,7 @@ Rules for the program that sends batches:
 - `state` says whether the record is `active` or `withdrawn` now.
 - A retirement also withdraws the records derived from it, which the answer does not list. If a later batch names one of them and gets `STALE_VERSION`, it is already withdrawn: drop that item and send the batch again.
 
-Limits: 500 items, 8 MiB of input, 64 KiB per text and 1000 records withdrawn by one batch, derived ones included. Split a larger load: only each batch is atomic. While a large batch runs, another `observe` or `revoke` can fail with `UNAVAILABLE`; send it again with the same key. An export still stops at 4,096 records or 8 MiB and counts withdrawn records, so many replacements can make a namespace impossible to export.
-
-A failure names the item, never its text: `{"error":"CONFLICT","item":{"list":"observe","index":12}}`, counting from 0.
-
-A record with 1000 or more derived records cannot be retired in a batch. See [the spec](../specs/SC-010-batch-load.md#a-record-with-more-derived-records-than-the-limit).
+Limits: 500 items, 8 MiB of input, 64 KiB per text and 1000 records withdrawn by one batch, derived ones included. Split a larger load: only each batch is atomic. While a large batch runs, another `observe` or `revoke` can fail with `UNAVAILABLE`; send it again with the same key. An export still stops at 4,096 records or 8 MiB and counts withdrawn records, so many replacements can make a namespace impossible to export. A failure names the item, never its text: `{"error":"CONFLICT","item":{"list":"observe","index":12}}`, counting from 0. A record with 1000 or more derived records cannot be retired in a batch. See [the spec](../specs/SC-010-batch-load.md#a-record-with-more-derived-records-than-the-limit).
 
 ## Let the assistant propose memories (optional)
 
@@ -437,13 +438,11 @@ npm run --silent cortex -- proposals list ~/cortex-demo/scope.json ~/cortex-demo
 
 The list gives the command to see each proposal in full. That view is written for you, in Spanish: what would be remembered, who proposes it, where it says it comes from, what happens if you say yes or no, and the line to copy to decide. Saying yes is `proposals accept <id> --hash <hash>`: the hash ties your answer to the text you saw. Saying no is `proposals reject <id>`. Add `--json` to any of them to get the same data for another program.
 
-**What this does not protect.** No MCP call accepts a proposal. But an assistant that can run commands on your computer as you (Claude Code can, if you let it) can run `proposals accept` itself, or `observe` without proposing anything. Deny it those commands in its permissions while the data is made up, and do not keep anything that matters in Cortex under an assistant with a shell.
-
-Each proposal file serves one database. If you move or copy the database, start a new proposal file. A restore into the same database ends everything that was waiting.
+**What this does not protect.** No MCP call accepts a proposal. But an assistant that can run commands on your computer as you (Claude Code can, if you let it) can run `proposals accept` itself, or `observe` without proposing anything. Deny it those commands in its permissions while the data is made up, and do not keep anything that matters in Cortex under an assistant with a shell. Each proposal file serves one database. If you move or copy the database, start a new proposal file. A restore into the same database ends everything that was waiting.
 
 ## What Cortex does not do yet
 
-- **No writes through Claude Code.** Started as this guide shows, without `--proposals`, the MCP server only reads: `cortex_status`, `cortex_search`, `cortex_find`, `cortex_get` and `cortex_history`. Claude Code cannot add, withdraw or propose changes. Use the command-line tool.
+- **No writes through Claude Code.** Started as this guide shows, without `--proposals`, the MCP server only reads: `cortex_status`, `cortex_search`, `cortex_find`, `cortex_get`, `cortex_history`, `cortex_context` and `cortex_explain`. Claude Code cannot add, withdraw or propose changes. Use the command-line tool.
 - **No meaning-based search.** `search` returns matching records newest first, at most 50; `find` ranks by shared words only.
 - **Little text in search results.** On the command line hits carry none, and in Claude Code only the first line; `cortex_get` returns the whole text of one.
 - **No network service in this setup.** The MCP server and the command-line tool open no port: Claude Code starts Cortex as a local process. The phone page is a separate server, parked and off, with made-up data, that only runs if you start it by hand ([on your own computer](phone-demo.md), or [with encryption and pairing](phone-vpn.md) on one private address). It does not open your memory.
@@ -489,7 +488,7 @@ In Claude Code:
   `{"error":"UNAVAILABLE"}` usually means the database does not exist yet or a path is wrong. Add an observation first (step 4) and use absolute paths. `{"error":"INVALID_INPUT"}` means `scope.json` is not valid. A warning that SQLite is an experimental feature is normal, and so is the line `{"event":"SHUTDOWN","store":"closed"}`. If that is all you see and the command ends, the server command works, and the problem is in the Claude Code settings.
 - **`/mcp` shows pending approval.** Approve the `.mcp.json` server when Claude Code asks, or restart Claude Code in the project.
 - **A tool call fails with invalid arguments (`INVALID_INPUT`).** `cortex_search` accepts only `query` (1 to 1,024 bytes, required), `limit` (1 to 50), `kind` and `project`. `cortex_get` accepts only `record_id` (1 to 128 characters of `A-Z a-z 0-9 . _ : -`).
-- **`UNKNOWN_TOOL`.** With the server started as this guide shows, without `--proposals`, only `cortex_status`, `cortex_search`, `cortex_find`, `cortex_get` and `cortex_history` exist. Writes go through the command-line tool.
+- **`UNKNOWN_TOOL`.** With the server started as this guide shows, without `--proposals`, only `cortex_status`, `cortex_search`, `cortex_find`, `cortex_get`, `cortex_history`, `cortex_context` and `cortex_explain` exist. Writes go through the command-line tool.
 - **`cortex_get` says `NOT_FOUND`.** No record with that id in your namespace. Copy the `record_id` from a search hit.
 - **A tool result says `UNAVAILABLE`.** The database could not be read. Check that the file still exists and that no other program has locked it for long.
 

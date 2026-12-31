@@ -1,6 +1,6 @@
 # Savia Cortex
 
-Cortex is a local memory of short notes that you and your assistant share, with your approval in between. You save notes from the terminal; an assistant connected through the Model Context Protocol (MCP) finds and reads them and, if you allow it, proposes new ones that enter only when you accept them. Cortex makes no network calls and uses no AI model. It is a preview: use made-up data.
+Cortex is a local memory of short notes that you and your assistant share, with your approval in between. You save notes from the terminal; an assistant connected through the Model Context Protocol (MCP) finds and reads them and, if you allow it, proposes new ones that enter only when you accept them. Cortex makes no network calls and uses no AI model unless you [set one up](docs/guides/language-model.md) to look for what to tidy or to propose notes from a text: then it sends only what you say yes to. It is a preview: use made-up data.
 
 [What it does today](#what-cortex-does-today) · [Try it](#try-it-in-five-minutes) · [Not built yet](#not-built-yet) · [Roadmap](ROADMAP.md) · [Contribute](CONTRIBUTING.md) · [MIT license](LICENSE)
 
@@ -12,16 +12,27 @@ TypeScript on Node.js with its own SQLite store ([ADR-003](docs/adr/ADR-003-sqli
 |---|---|---|
 | Check that it is there, or how full the backup is | `status` | `cortex_status`: whether it can propose, live notes, pending proposals and warnings |
 | Save a note | `observe`, or `batch` for many | `cortex_propose_observe` |
+| Propose notes from a text of work | `perceive`, with a model ([guide](docs/guides/perceive.md)) | — (they wait with the other proposals) |
 | Find by words or a question | `find` | `cortex_find` |
 | Find an exact piece of text | `search` | `cortex_search` |
 | Read one note | `read` | `cortex_get` |
+| Bring in a folder of Markdown notes | `import` ([guide](docs/guides/import-notes.md)) | — |
+| Get what a task needs, in one reply | `context` | `cortex_context` |
+| See what a claim rests on | `claims` (`explain`) | `cortex_explain` |
 | See what a corrected note said before | `proposals` (`history`) | `cortex_history` |
 | Correct a note, keeping the old text as history | `batch` (`replaces`) | `cortex_propose_correct` |
 | Withdraw a note, erasing its text and its history | `revoke`, or `batch` | `cortex_propose_revoke` |
 | Say yes or no to a proposal | `proposals` (`list`, `show`, `accept`, `reject`) | No tool: with `--form` Cortex asks you in the conversation ([guide](docs/guides/form-approval.md)). `cortex_proposal_status` only reports the outcome |
-| Back up and bring back | `export`, `restore` | — |
+| Tidy: notes that repeat, contradict each other, can be joined or are out of date | `ordenar`, and `criterio` for a rule that you approve once | With `--tidy`, `cortex_tidy_search`, `cortex_tidy_batch`, `cortex_tidy_ask` and `cortex_tidy_undo` ([guide](docs/guides/tidy-in-conversation.md)); with `--criteria`, `cortex_criteria` and two more ([guide](docs/guides/criteria.md)) |
+| Learn from what happened | `episodes`, `lessons` | With `--tidy`, the lessons that wait for your yes |
+| Keep what you promised, or want to do, until it is time | `agenda` | — |
+| Say what a note or a claim depends on, where it comes from, or what an inquiry has found | `depends`, `sources`, `research` | — |
+| Back up and bring back | `export`, `restore`; in parts and with everything, `export-set`, `check-set`, `restore-set` ([guide](docs/guides/backup-sets.md)) | — |
+| Know which notes are used | `uses` ([guide](docs/guides/use-counts.md)): counted on this machine only, used to order, never to hide | counted too |
+| Know when two notes disagree | `search`, `find`, `context` and `read` say it, with `CORTEX_PROPOSALS_DB` ([guide](docs/guides/pending-contradiction.md)) | With `--proposals`, the same mark |
+| Know whether the memory is sound | `check` | — |
 
-The four proposal tools exist only when the server is started with `--proposals`.
+The four proposal tools exist only when the server is started with `--proposals`. No tool saves, tidies or sends anything without your yes.
 
 - **`find` is PROVISIONAL, not accepted.** Its first version failed its acceptance exam: 55.6 % (25 of 45) against a threshold of 70 % ([exam](docs/research/sc009-exam.md)). It matches words, not meaning, so no result does not prove that nothing is stored. The tool description tells the assistant to ask it first and to retry with other words.
 - **A withdrawn note is not returned**, also after restoring an older backup if you keep the withdrawal ledger and its watermark (see [below](#operating-notes-for-the-cli)). Saving the same text again stops until you name the withdrawn record; a reworded text is not recognised ([SC-014](docs/specs/SC-014-withdrawn-content-seen-again.md)).
@@ -61,9 +72,9 @@ Claude Code has been tried only with the tools that read, without an interactive
 None of this works today.
 
 - A separate evaluator that checks each proposal before a person decides.
-- Keeping dissent and abstaining when support is insufficient. Claims and support exist only inside the store (`src/claims.ts`); no command or MCP tool offers them.
-- Recomputing or withholding conclusions when a source is withdrawn, from any interface.
-- Governed learning, inference through an external provider, and the [v0.1 release](docs/releases/v0.1.md) evaluation.
+- Weighing dissent among several people. A claim (`src/claims.ts`) counts its supports and names the notes against it, and stops being a conclusion when it loses support; nothing decides who is right.
+- Saving a claim, an episode, a source or a commitment from the conversation: only the terminal does.
+- Governed learning, a general adapter for external inference, and the [v0.1 release](docs/releases/v0.1.md) evaluation.
 - An interface for people who do not use a terminal.
 
 The order of work is in the [roadmap](ROADMAP.md) and the [Digital Brain plan](docs/plans/digital-brain.md) (in Spanish).
@@ -89,7 +100,7 @@ The pull request workflow checks the description, changelog and proposed merge. 
 - Database file checks. The CLI and the MCP server refuse a database that anyone, or a group other than your own, can write (`chmod 600` after checking it), and an empty database file beside its `<database>.withdrawn`. A ledger that has another hard link is not written. If the mirror is a symbolic or hard link it is not written either, and the CLI warns `WITHDRAWAL_MIRROR_NOT_WRITTEN`. Do not put back an older copy of the database file: use `export` and `restore` ([threat results](docs/research/threat-results-v0.md)).
 - Restore gate ([SC-007 annex A5](docs/specs/SC-007-A5-withdrawal-manifest-restore.md)). `revoke` and `export` report a `watermark` (`<count>:<sha256>` of the withdrawn ids in ledger order). Keep the latest one apart from the database, the ledger and the backup. `restore` needs the ledger of the source, copied to `<database>.withdrawn` of the target before anything opens it, and `CORTEX_WITHDRAWAL_WATERMARK`; otherwise it fails with `UNAVAILABLE` and a `detail` that starts with a `WITHDRAWAL_*` code and says how to recover. This also applies to bundles exported before the gate existed. A ledger and a watermark that are both older than a withdrawal cannot be detected.
 - Batch load ([SC-010](docs/specs/SC-010-batch-load.md)). `cortex batch <scope.json> <database>` adds and withdraws many records in one transaction, with the same keys and receipts as `observe` and `revoke`. It is a local command: MCP has no batch tool. See the [guide](docs/guides/local-claude-code.md#load-many-notes-or-replace-a-changed-document).
-- `CORTEX_PROPOSALS_DB` (optional, a path) names the proposal store of [SC-008](docs/specs/SC-008-mcp-proposals.md), a database of its own that is not the main one. Only `restore` reads it: it ends as `FAILED` (`NAMESPACE_RESTORED`) the pending proposals of the restored namespace, once the restore has applied (a restore that fails validation ends none). `CORTEX_PROPOSAL_TTL_MS` (milliseconds, 60000 to 366 days, default 7 days) sets the lifetime of a new proposal; an invalid value is `INVALID_INPUT`. A path that is, links to or sits beside the main database as one of its files is refused with `INVALID_INPUT`, and the proposal file must be reserved to its owner (mode 0600). If the step after a successful restore fails, the restore stands and the command exits with an error. The MCP server publishes the proposal and status tools only when launched with `--proposals <path>` ([contract](docs/contracts/mcp-v0-proposals.md)). Nothing is recorded until the operator runs `cortex proposals accept` on their own computer or, with `--form`, says yes in the form; `proposals list`, `show` and `reject` complete the local channel. It does not stop an agent that can run commands as the operator.
+- `CORTEX_PROPOSALS_DB` (optional, a path) names the proposal store of [SC-008](docs/specs/SC-008-mcp-proposals.md), a database of its own that is not the main one. `search`, `find` and `read` read it to [mark a note that another one contradicts](docs/guides/pending-contradiction.md). `restore` ends as `FAILED` (`NAMESPACE_RESTORED`) the pending proposals of the restored namespace, once the restore has applied (a restore that fails validation ends none). `CORTEX_PROPOSAL_TTL_MS` (milliseconds, 60000 to 366 days, default 7 days) sets the lifetime of a new proposal; an invalid value is `INVALID_INPUT`. A path that is, links to or sits beside the main database as one of its files is refused with `INVALID_INPUT`, and the proposal file must be reserved to its owner (mode 0600). If the step after a successful restore fails, the restore stands and the command exits with an error. The MCP server publishes the proposal and status tools only when launched with `--proposals <path>` ([contract](docs/contracts/mcp-v0-proposals.md)). Nothing is recorded until the operator runs `cortex proposals accept` on their own computer or, with `--form`, says yes in the form; `proposals list`, `show` and `reject` complete the local channel. It does not stop an agent that can run commands as the operator.
 
 ## Where Cortex is going
 

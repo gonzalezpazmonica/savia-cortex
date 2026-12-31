@@ -1,3 +1,4 @@
+import { proposalStore, setClock } from './support/clock.ts';
 import { HANG_MS, measured } from './support/hang.ts';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -24,7 +25,7 @@ import {advice} from '../src/mcp_schema.ts';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const NODE_FLAGS = ['--disable-warning=ExperimentalWarning', '--experimental-strip-types'];
-const READ_TOOLS = ['cortex_find', 'cortex_get', 'cortex_history', 'cortex_search', 'cortex_status'];
+const READ_TOOLS = ['cortex_context', 'cortex_explain', 'cortex_find', 'cortex_get', 'cortex_history', 'cortex_search', 'cortex_status'];
 const PROPOSE = ['cortex_propose_correct', 'cortex_propose_observe', 'cortex_propose_revoke'];
 // S7 adds the status tool; it proposes nothing and decides nothing (tests/sc008_s7_mcp.test.ts).
 const ALL_TOOLS = [...READ_TOOLS, ...PROPOSE, 'cortex_proposal_status'].sort();
@@ -452,7 +453,7 @@ test('store size ceiling: LIMIT_EXCEEDED over the wire, and a replay still answe
 test('room freed by expired proposals can be used again (gap G9, expiry half)', t => {
   const f = fixture(t);
   let now = Date.parse('2026-12-23T10:00:00Z');
-  const store = new ProposalStore(f.proposals, {mainPath: f.database, maxBytes: 512 * 1024, ttlMs: 60_000, now: () => now});
+  const store = proposalStore(f.proposals, {mainPath: f.database, maxBytes: 512 * 1024, ttlMs: 60_000, now: () => now});
   t.after(() => store.close());
   const text = 'x'.repeat(65536);
   let made = 0;
@@ -495,13 +496,14 @@ test('expired identity: both tools refuse, also an identical replay, and neither
   assert.deepEqual(mainState(f), before[1]);
 });
 
-test('unit: an injected clock moves the expiry boundary, and validation and expiry never touch the store', async () => {
+test('unit: an injected clock moves the expiry boundary, and validation and expiry never touch the store', async t => {
   const {proposalHandler} = await import('../src/mcp_propose.ts');
   const touched: string[] = [];
   const failing = new Proxy({}, {get: (_, key) => { touched.push(String(key)); throw new Error('the store was opened'); }});
   let now = 1000;
+  setClock(t, () => now);
   const handle = proposalHandler({
-    identity: {scope, expiresAt: 2000}, now: () => now, clientInfo: () => undefined, diagnostic: () => {},
+    identity: {scope, expiresAt: 2000}, clientInfo: () => undefined, diagnostic: () => {},
     proposals: failing as never, records: failing as never,
   });
   const invalid = (call: Json) => assert.throws(() => handle(call), (error: any) => error.data?.code === 'INVALID_INPUT');

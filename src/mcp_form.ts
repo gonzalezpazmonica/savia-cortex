@@ -31,37 +31,71 @@ export const APPROVAL_SCHEMA = {
 // Claude Code 2.1.354 shows a form message whole only up to 4 screen rows; from the fifth on it keeps three
 // and folds the rest, with no key to unfold it (measured, SC-008 A2). A yes is only worth something over text
 // the person saw: what does not fit is decided in the terminal. Counted for a terminal of 80 columns.
-const MAX_ROWS = 4;
-const ROW = 72;
+export const MAX_ROWS = 4;
+export const ROW = 72;
 const DEFAULT_TIMEOUT_MS = 300_000;
 const COMMAND_TIMEOUT_MS = 30_000;
-const CLI = fileURLToPath(new URL('./cli.ts', import.meta.url));
+export const CLI = fileURLToPath(new URL('./cli.ts', import.meta.url));
 const ACCEPT = fileURLToPath(new URL('./mcp_accept.ts', import.meta.url));
-const FLAGS = ['--disable-warning=ExperimentalWarning', '--experimental-strip-types'];
+export const FLAGS = ['--disable-warning=ExperimentalWarning', '--experimental-strip-types'];
 
-function timeoutFromEnv(raw = process.env.CORTEX_FORM_TIMEOUT_MS): number {
+export function timeoutFromEnv(raw = process.env.CORTEX_FORM_TIMEOUT_MS): number {
   return raw && /^[1-9]\d{2,6}$/.test(raw) ? Number(raw) : DEFAULT_TIMEOUT_MS;
 }
 
 // Columns of the screen; a character from U+0300 on counts double, as in proposals show.
-const width = (part: string) => [...part].reduce((n, c) => n + (c.codePointAt(0)! < 0x300 ? 1 : 2), 0);
+export const width = (part: string) => [...part].reduce((n, c) => n + (c.codePointAt(0)! < 0x300 ? 1 : 2), 0);
 
-// Screen rows the text takes, wrapping by words.
-function rowsOf(text: string): number {
-  return text.split('\n').reduce((total, line) => {
-    let rows = 1, used = 0;
-    for (const word of line.match(/[^ ]+ ?| /g) ?? []) {
-      let size = width(word);
-      if (used > 0 && used + size > ROW) { rows++; used = 0; }
-      for (; size > ROW; size -= ROW) rows++;
-      used += size;
+/** The screen rows of one line, wrapping by words. Together they are the line. */
+export function wrap(line: string): string[] {
+  const rows = [''];
+  let used = 0;
+  for (const word of line.match(/[^ ]+ ?| /g) ?? []) {
+    if (used > 0 && used + width(word) > ROW) { rows.push(''); used = 0; }
+    for (const c of word) {
+      if (used + width(c) > ROW) { rows.push(''); used = 0; }
+      rows[rows.length - 1] += c;
+      used += width(c);
     }
-    return total + rows;
-  }, 0);
+  }
+  return rows;
 }
+
+export const rowsOf = (text: string): number => text.split('\n').reduce((total, line) => total + wrap(line).length, 0);
+
+/**
+ * A message as it is sent. Claude Code 2.1.358 wraps one that has a single line, but of one with several it cuts each line
+ * to its row (measured, SC-021): those come already in rows.
+ */
+export const onScreen = (message: string): string => message.includes('\n') ? message.split('\n').flatMap(wrap).join('\n') : message;
 
 // The title and the description of the field get one row each, marker included.
 const FIELD_ROW = 68;
+
+/**
+ * Runs a local command in a process of its own and gives the object it prints; an empty one if it prints none. If the call is
+ * cancelled the command is told to stop, and what it says before it ends is still read.
+ */
+export function runCommand(args: string[], input?: string, {timeout = COMMAND_TIMEOUT_MS, signal}: {timeout?: number; signal?: AbortSignal} = {}): Promise<Record<string, any>> {
+  return new Promise(done => {
+    const stop = () => { child.kill('SIGTERM'); };
+    const child = execFile(process.execPath, [...FLAGS, ...args], {timeout, maxBuffer: 4 * 1024 * 1024, encoding: 'utf8'},
+      (_error, stdout, stderr) => {
+        signal?.removeEventListener('abort', stop);
+        // Codes and warnings of the command (no payload text) go on to this server's log.
+        for (const line of stderr.split('\n')) {
+          // Why a yes over a withdrawn text is refused is for the person's terminal, not for this log.
+          if (line.startsWith('{') && !/"WITHDRAW(N_BEFORE|AL_KEY)/.test(line)) process.stderr.write(line + '\n');
+        }
+        try { done(JSON.parse(stdout) as Record<string, any>); } catch { done({}); }
+      });
+    if (signal?.aborted) stop(); else signal?.addEventListener('abort', stop, {once: true});
+    if (input === undefined) return;
+    // A command that ends before reading it all says so by its answer.
+    child.stdin!.on('error', () => {});
+    child.stdin!.end(input);
+  });
+}
 
 type Operation = 'observe' | 'revoke' | 'correct';
 type Label = {shown: string} | null | undefined;
@@ -146,7 +180,7 @@ function form(shown: Shown): Form | string {
     return own.length > 0 ? 'El tipo y el proyecto no caben enteros en el formulario.' : 'Lo que haría un sí no cabe entero en el formulario.';
   }
   const description = [`${said} Esc: pendiente.`, said].find(text => said !== '' && width(text) <= FIELD_ROW) ?? 'Esc: queda pendiente.';
-  return {yes, no, accept: near.length > 0 ? ['--keep-both'] : [], params: {mode: 'form', message, requestedSchema: {
+  return {yes, no, accept: near.length > 0 ? ['--keep-both'] : [], params: {mode: 'form', message: onScreen(message), requestedSchema: {
     type: 'object',
     properties: {decision: {type: 'string', title, description, enum: [yes, no]}},
     required: ['decision'],
@@ -168,17 +202,7 @@ export function formApproval(options: FormOptions) {
   // One `cortex proposals` command, exactly as typed in a terminal. A nonzero exit is not read here: the
   // state of the proposal afterwards says what happened.
   const cli = (verb: 'show' | 'accept' | 'reject', id: string, extra: string[] = []) =>
-    new Promise<Record<string, any>>(done => {
-      execFile(process.execPath, [...FLAGS, ...(verb === 'accept' ? [ACCEPT] : [CLI, 'proposals']), verb, ...files, id, ...extra, '--json'],
-        {timeout: COMMAND_TIMEOUT_MS, maxBuffer: 4 * 1024 * 1024, encoding: 'utf8'}, (_error, stdout, stderr) => {
-          // Codes and warnings of the command (no payload text) go on to this server's log.
-          for (const line of stderr.split('\n')) {
-            // Why a yes over a withdrawn text is refused is for the person's terminal, not for this log.
-            if (line.startsWith('{') && !/"WITHDRAW(N_BEFORE|AL_KEY)/.test(line)) process.stderr.write(line + '\n');
-          }
-          try { done(JSON.parse(stdout) as Record<string, any>); } catch { done({}); }
-        });
-    });
+    runCommand([...(verb === 'accept' ? [ACCEPT] : [CLI, 'proposals']), verb, ...files, id, ...extra, '--json']);
 
   // The command the person can copy. `show` ends with the lines that say yes or no.
   const terminal = (id: string) => 'Para decidirlo, ejecuta esto en tu terminal; al final salen las líneas para decir ' +

@@ -1,7 +1,7 @@
 // SC-014: what lets the store recognise a withdrawn text without keeping it. A mark is HMAC-SHA-256 over
 // namespace and normalised text under a random key of this instance. The key lives in a file of its owner
 // under the state directory, never inside the database, the ledger or a bundle.
-import { createHmac, randomBytes, randomUUID } from 'node:crypto';
+import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { closeSync, constants, fstatSync, fsyncSync, linkSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, unlinkSync, writeSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
@@ -41,7 +41,8 @@ export function stateDir(): string {
   return chosen ?? (process.env.CORTEX_STATE_DIR || defaultStateDir());
 }
 
-const keyFile = () => join(stateDir(), 'withdrawal.key');
+// `name`: the withdrawal key, or the one `cortex import` seals with what it left out (SC-025 annex A1).
+const keyFile = (name = 'withdrawal.key') => join(stateDir(), name);
 
 // A keyring: one key per line. The first one makes new marks; the others are there to recognise marks made
 // by another instance, whose key the operator appended.
@@ -52,9 +53,9 @@ export const MARK = /^[0-9a-f]{16}:[0-9a-f]{64}$/;
 const hmac = (key: Buffer, value: string) => createHmac('sha256', key).update(value).digest('hex');
 const idOf = (key: Buffer) => hmac(key, 'cortex withdrawal key id').slice(0, 16);
 
-export function readKeyring(): Keyring {
+export function readKeyring(name = 'withdrawal.key'): Keyring {
   // Outside the `try`: the refusal of stateDir() is not a key that cannot be read.
-  const file = keyFile();
+  const file = keyFile(name);
   let content: string;
   try {
     const fd = openSync(file, constants.O_RDONLY | constants.O_NONBLOCK);
@@ -81,8 +82,8 @@ export function readKeyring(): Keyring {
 
 // Creates the key file unless there is one. It is on disk before any mark made with it: a mark whose key
 // was lost in a crash would stop every later write. Two processes that create it at once end with one key.
-export function createKeyring(): Keyring {
-  const file = keyFile();
+export function createKeyring(name = 'withdrawal.key'): Keyring {
+  const file = keyFile(name);
   const draft = `${file}.${randomUUID()}`;
   try {
     mkdirSync(dirname(file), {recursive: true, mode: 0o700});
@@ -105,7 +106,7 @@ export function createKeyring(): Keyring {
   } catch {
     // Read back below: what counts is what a later command will find.
   }
-  return readKeyring();
+  return readKeyring(name);
 }
 
 // Adds keys of another instance after those of this one, whose first key goes on making the marks. Whole or not at all.
@@ -155,6 +156,41 @@ export function unlabelled(text: string): string {
 
 export function markOf(keyId: string, key: Buffer, namespace: string, text: string): string {
   return `${keyId}:${hmac(key, JSON.stringify([namespace, normalise(text)]))}`;
+}
+
+// The words of a text as `normalise` leaves them, line by line.
+export const normalisedLines = (text: string) => text.split('\n').map(line => normalise(line).split(' ').filter(Boolean));
+
+// The marks, as `markOf` makes them, of stretches of a text: each call goes from the word `from` while `more`, and gives the
+// mark of every stretch that ends where `wanted`. Whatever punctuation touches a stretch at its ends is also left out, and a
+// full stop put in its place. HMAC is written out (RFC 2104, a key shorter than the block) because a hash can be copied and
+// carried on from there: with `createHmac` each stretch would be read again from its start.
+export function markStretches(keyId: string, key: Buffer, namespace: string, words: string[], each: (mark: string) => void) {
+  const pad = (byte: number) => Uint8Array.from({length: 64}, (_, i) => (key[i] ?? 0) ^ byte);
+  const inner = createHash('sha256').update(pad(0x36)).update(`[${JSON.stringify(namespace)},"`);
+  const outer = createHash('sha256').update(pad(0x5c));
+  const written = (piece: string) => JSON.stringify(piece).slice(1, -1);
+  const cut = words.map(word => {
+    const from = /^[^\p{L}\p{N}]*/u.exec(word)![0].length;
+    return {from, to: from === word.length ? from : word.length - /[^\p{L}\p{N}]*$/u.exec(word)![0].length};
+  });
+  return (from: number, more: (at: number) => boolean, wanted: (at: number) => boolean = () => true) => {
+    if (from >= words.length) return;
+    for (const skip of new Set([0, cut[from].from])) {
+      const read = inner.copy();
+      for (let at = from; at < words.length && more(at); at++) {
+        const [space, start] = at === from ? ['', skip] : [' ', 0];
+        if (wanted(at)) {
+          const bare = words[at].slice(start, cut[at].to);
+          for (const end of new Set([words[at].slice(start), bare, bare && `${bare}.`])) {
+            if (end === '') continue;
+            each(`${keyId}:${outer.copy().update(read.copy().update(`${space}${written(end)}"]`).digest()).digest('hex')}`);
+          }
+        }
+        read.update(space + written(words[at].slice(start)));
+      }
+    }
+  };
 }
 
 // SC-014 rule 7: the keyed form of the payload hash a receipt keeps. It is made from the unkeyed hash, so

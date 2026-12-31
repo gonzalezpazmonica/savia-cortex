@@ -11,6 +11,9 @@ import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test, type TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { ruleFrom } from '../src/criteria.ts';
+import { withStateDir } from '../src/marks.ts';
+import { Store } from '../src/store.ts';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const NODE = ['--disable-warning=ExperimentalWarning', '--experimental-strip-types'];
@@ -51,8 +54,8 @@ function world(t: TestContext) {
     return copies().at(-1)!;
   };
   // Every file of one copy, to show that a later failure did not touch it.
-  const snapshot = (name: string) => readdirSync(join(dest, name)).sort()
-    .map(file => [file, readFileSync(join(dest, name, file), 'utf8')]);
+  const snapshot = (name: string) => readdirSync(join(dest, name), {recursive: true, withFileTypes: true}).filter(entry => entry.isFile())
+    .map(entry => join(entry.parentPath, entry.name)).sort().map(file => [file, readFileSync(file, 'utf8')]);
   return {dir, db, dest, scope, node, cli, note, copy, status, copies, good, snapshot};
 }
 
@@ -63,33 +66,39 @@ test('C1: a copy restores into an empty database with the same records, and what
   w.cli('revoke', {record_id: gone, expected_version: 1, reason: 'prueba', idempotency_key: 'r1'});
   const name = w.good();
   const from = (file: string) => join(w.dest, name, file);
-  assert.deepEqual(readdirSync(join(w.dest, name)).sort(), ['bundle.json', 'marca.txt', 'resumen.json', 'retiradas.jsonl']);
+  assert.deepEqual(readdirSync(join(w.dest, name)).sort(), ['marca.txt', 'partes', 'resumen.json', 'retiradas.jsonl']);
   assert.match(readFileSync(from('retiradas.jsonl'), 'utf8'), new RegExp(gone));
-  const bundle = JSON.parse(readFileSync(from('bundle.json'), 'utf8'));
+  const manifest = JSON.parse(readFileSync(from('partes/manifest.json'), 'utf8'));
   const mark = readFileSync(from('marca.txt'), 'utf8').trim();
-  assert.equal(mark, bundle.watermark);
+  assert.equal(mark, manifest.watermark);
   assert.match(mark, /^1:/);
   assert.equal(JSON.parse(readFileSync(from('resumen.json'), 'utf8')).recuerdos, 2);
 
   // The restore the guide describes, with the files of the copy and nothing else.
   const fresh = join(w.dir, 'nueva.sqlite');
   copyFileSync(from('retiradas.jsonl'), fresh + '.withdrawn');
-  w.cli('restore', bundle, fresh, {CORTEX_WITHDRAWAL_WATERMARK: mark});
+  w.cli('restore-set', {directory: from('partes')}, fresh, {CORTEX_WITHDRAWAL_WATERMARK: mark});
   const again = w.cli('export', {}, fresh);
-  assert.deepEqual(again.record_hashes, bundle.record_hashes);
+  assert.deepEqual(again.record_hashes, w.cli('export', {}).record_hashes);
   assert.doesNotMatch(JSON.stringify(again), /k4512/);
 });
+
+// Whatever is published as the parts of a copy, or of what came back from it, ends up being another copy: whole, and not that one.
+const swapped = (other: string, of = '.parcial-') => `const real = fs.renameSync;
+  fs.renameSync = (from, to) => {
+    real(from, to);
+    if (!String(to).includes(${JSON.stringify(of)}) || !fs.existsSync(to + '/manifest.json')) return;
+    fs.rmSync(to, {recursive: true});
+    fs.cpSync(${JSON.stringify(other)}, to, {recursive: true});
+  };`;
 
 test('C1: a copy that does not add up is not kept, and the command fails and says so', t => {
   const w = world(t);
   w.note('Primer recuerdo.');
   const first = w.good();
-  const older = readFileSync(join(w.dest, first, 'bundle.json'), 'utf8');
   w.note('Segundo recuerdo.');
-  // The disk ends up holding a valid bundle that lacks one record.
-  const out = w.copy(`const real = fs.writeFileSync;
-    fs.writeFileSync = (file, data, ...rest) => real(file,
-      String(data).startsWith('{"schema_version"') ? ${JSON.stringify(older)} : data, ...rest);`);
+  // The disk ends up holding a valid copy that lacks one record.
+  const out = w.copy(swapped(join(w.dest, first, 'partes')));
   assert.notEqual(out.status, 0);
   assert.match(out.stderr, /AVISO.*no cuadra.*recuento 1 de 2/);
   assert.deepEqual(w.copies(), [first]);
@@ -138,7 +147,7 @@ test('C2: estado warns when there is no good copy of the last 26 hours', t => {
   assert.match(old.stderr, /AVISO.*27 horas/);
   // A recent copy that was damaged afterwards does not count.
   const recent = w.good();
-  writeFileSync(join(w.dest, recent, 'bundle.json'), '{}');
+  writeFileSync(join(w.dest, recent, 'partes/manifest.json'), '{}');
   assert.match(w.status().stderr, /AVISO.*27 horas/);
 });
 
@@ -355,20 +364,41 @@ test('C1: a restored copy with the same count but another content is not kept', 
   w.note('El invernadero se riega los martes.');
   const first = w.good();
   w.note('Otro recuerdo.');
-  // What was exported and what comes back differ in one fingerprint: the file is written as it was, and
-  // only the list the script holds to compare with is changed afterwards.
-  const out = w.copy(`const real = JSON.stringify;
-    JSON.stringify = (value, ...rest) => {
-      const text = real(value, ...rest);
-      if (value?.record_hashes && new Error().stack.split('\\n')[2].includes('copia_diaria.ts')) {
-        JSON.stringify = real;
-        value.record_hashes[0] = '0'.repeat(64);
-      }
-      return text;
-    };`);
+  // What was copied and what comes back differ in the text of one note.
+  const other = join(w.dir, 'otra.sqlite'), set = join(w.dir, 'otra');
+  copyFileSync(w.db, other);
+  const base = new DatabaseSync(other);
+  base.prepare("UPDATE records SET text='Otro recuerdo cambiado.' WHERE text='Otro recuerdo.'").run();
+  base.close();
+  w.cli('export-set', {directory: set, history: true}, other);
+  const out = w.copy(swapped(set, 'cortex-prueba-'));
   assert.notEqual(out.status, 0);
   assert.match(out.stderr, /AVISO.*no cuadra.*recuento 2 de 2, 1 huellas/);
   assert.deepEqual(w.copies(), [first]);
+});
+
+test('C1: a restored copy with the same notes that loses, or gains, something else of the memory is not kept', t => {
+  const w = world(t);
+  w.note('El invernadero se riega los martes.');
+  const criterion = (path: string, id: string, kind: 'repeated' | 'similar') => withStateDir(join(w.dir, 'state'), () => {
+    const store = new Store(path);
+    try { store.addCriterion({principal: 'fixture', namespace: 'synthetic'}, id, ruleFrom({kind, action: 'keep_newest'}), 'terminal', null); } finally { store.close(); }
+  });
+  // The same database, before it had a criterion and with one more.
+  const [less, more] = ['menos', 'mas'].map(name => join(w.dir, `${name}.sqlite`));
+  copyFileSync(w.db, less);
+  criterion(w.db, 'criterion-1', 'repeated');
+  copyFileSync(w.db, more);
+  criterion(more, 'criterion-2', 'similar');
+  const first = w.good();
+  for (const [path, said] of [[less, /AVISO.*no cuadra.*1 de 1 entradas de «criteria»/], [more, /AVISO.*no cuadra.*0 de 1 entradas de «criteria»/]] as const) {
+    const set = path + '.partes';
+    w.cli('export-set', {directory: set, history: true}, path);
+    const out = w.copy(swapped(set, 'cortex-prueba-'));
+    assert.notEqual(out.status, 0, path);
+    assert.match(out.stderr, said);
+    assert.deepEqual(w.copies(), [first]);
+  }
 });
 
 // The block of the guide that removes earlier copies, run as written with HOME as the person's folder.
@@ -819,7 +849,7 @@ test('testigo C5: the daily task of the guide runs copiar and estado and shows a
   const run = (line: string) => h.sh('node ' + line.replaceAll('%h/savia-cortex/', root).replaceAll('%h', h.casa));
   assert.equal(run(lines[1]).status, 1);
   for (const line of lines) assert.equal(run(line).status, 0, line);
-  assert.ok(existsSync(join(h.dest, readdirSync(h.dest)[0], 'bundle.json')));
+  assert.ok(existsSync(join(h.dest, readdirSync(h.dest)[0], 'partes/manifest.json')));
 });
 
 // ── The history of what was corrected (SC-008 annex A5) ───────────────────
@@ -846,9 +876,11 @@ test('historia: the copy carries the corrected text, and it comes back as histor
   const current = correct(w, first, THURSDAY);
   const before = versions(w, current);
   assert.deepEqual(before.versions.map((v: {text: string}) => v.text), [TUESDAY, THURSDAY]);
-  const bundle = JSON.parse(readFileSync(join(w.dest, w.good(), 'bundle.json'), 'utf8'));
-  assert.deepEqual(bundle.history, [{record_id: first, text: TUESDAY}]);
-  assert.equal(bundle.history_left_out, 0);
+  const parts = join(w.dest, w.good(), 'partes');
+  const manifest = JSON.parse(readFileSync(join(parts, 'manifest.json'), 'utf8'));
+  const {index} = manifest.parts.find((part: {section: string}) => part.section === 'history');
+  assert.deepEqual(JSON.parse(readFileSync(join(parts, `part-${String(index).padStart(5, '0')}.json`), 'utf8')).items, [{record_id: first, text: TUESDAY}]);
+  assert.equal(manifest.history_left_out, 0);
   const fresh = join(w.dir, 'nueva.sqlite');
   const out = recover(w, fresh);
   assert.equal(out.status, 0, out.stderr);
@@ -860,10 +892,9 @@ test('historia: the copy carries the corrected text, and it comes back as histor
 test('historia: a copy that comes back without a corrected text is not kept', t => {
   const w = world(t);
   correct(w, w.note(TUESDAY), THURSDAY);
-  const plain = JSON.stringify(w.cli('export', {}));
-  const out = w.copy(`const real = fs.writeFileSync;
-    fs.writeFileSync = (file, data, ...rest) => real(file,
-      String(data).startsWith('{"schema_version"') ? ${JSON.stringify(plain)} : data, ...rest);`);
+  const plain = join(w.dir, 'sin-historia');
+  w.cli('export-set', {directory: plain});
+  const out = w.copy(swapped(plain, 'cortex-prueba-'));
   assert.notEqual(out.status, 0);
   assert.match(out.stderr, /AVISO.*no cuadra.*falta 1 texto de la historia/);
   assert.doesNotMatch(out.stderr, /martes/);
@@ -901,7 +932,7 @@ test('historia: a note only corrected after the copy is not said to be withdrawn
   assert.match(out.stdout, /1 recuerdos corregidos después de la copia: no vuelve el texto de antes, y el nuevo no está en ella/);
 });
 
-test('historia: when it does not fit, the copy is made without it and says so', t => {
+test('historia: what did not fit in the one file of before is copied whole, and all of it comes back', t => {
   const w = world(t);
   const long = (i: number, day: string) => `Nota inventada ${i}, ${day}. ${'x'.repeat(62_000)}`;
   const batch = (observe: unknown[]) => w.cli('batch', {schema_version: 1, observe}).observe
@@ -913,10 +944,15 @@ test('historia: when it does not fit, the copy is made without it and says so', 
     const old = batch(some(from).map(i => item(i, 'martes')));
     batch(some(from).map((i, k) => ({...item(i, 'jueves'), replaces: [{record_id: old[k], expected_version: 1}]})));
   }
+  const refused = w.node([join(root, 'src/cli.ts'), 'export', w.scope, w.db], JSON.stringify({history: true}));
+  assert.match(refused.stderr, /LIMIT_EXCEEDED/, 'one file does not hold it');
   const out = w.copy();
   assert.equal(out.status, 0, out.stderr);
-  assert.match(out.stderr, /AVISO: .*75 textos de la historia.*no caben/);
-  assert.equal(recover(w, join(w.dir, 'nueva.sqlite')).status, 0);
+  assert.doesNotMatch(out.stderr, /de la historia/);
+  const fresh = join(w.dir, 'nueva.sqlite');
+  assert.equal(recover(w, fresh).status, 0);
+  const base = new DatabaseSync(fresh, {readOnly: true});
+  try { assert.equal(base.prepare('SELECT COUNT(*) AS n FROM superseded_texts').get()!.n, 75); } finally { base.close(); }
 });
 
 test('historia: the guide says that the copies keep the corrected texts, and until when', () => {

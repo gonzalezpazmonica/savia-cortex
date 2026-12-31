@@ -11,6 +11,10 @@ Join one source at a time. The first join decides nothing about the next one.
 - Accept or reject what is waiting for a yes in the source. Proposals are not joined.
 - The destination has to exist. To start from an empty one: `printf '{}' | npm run --silent cortex -- export <scope.json> <database> > /dev/null`.
 
+## What stops a join
+
+Some things cannot be joined yet. If the source has notes set aside, unions made with sentences, criteria, conditions between notes, registered sources, intentions of the agenda or research inquiries, the summary counts them under `cannot_join_yet` and gives no fingerprint; `apply` answers `JOIN_NOT_YET`. It is the same if a note of the source is already in the destination but is not in use there, because it is set aside, belongs to its agenda or has a condition that is not met, or if it would stop being in use because your answers withdraw or replace its condition. In that last case another answer may let the join go on. Nothing is copied or written: go on using the two memories apart.
+
 ## 1. Read the summary
 
 ```sh
@@ -19,7 +23,7 @@ node --experimental-strip-types scripts/join_stores.ts summary \
   --from old/scope.json old/cortex.sqlite old/state
 ```
 
-It is in Spanish and writes nothing. It counts the notes that enter, those already there, and those that stay out because either database withdrew them. It names the notes that look alike, those that say what the destination has already replaced by something else, and the questions for you. `--with-text` adds the texts you have to compare. `--json` gives the whole lists.
+It is in Spanish and writes nothing. It counts the notes that enter, those already there, and those that stay out because either database withdrew them. It says first whether there is something that stops the join. It names the notes that look alike, those that say what the destination has already replaced by something else, and the questions for you. `--with-text` adds the texts you have to compare. `--json` gives the whole lists.
 
 ## 2. Answer the questions
 
@@ -74,6 +78,6 @@ The copy holds the texts of that day, also those you withdraw later. Once you ar
 
 ## What does not come
 
-Claims, proposals, idempotency keys, notes of other namespaces of the source, and the free reasons of old corrections. A program that sends an old request again to the joined database saves the note again. If the total passes 4,096 notes, `export` no longer works; the summary warns.
+Claims, proposals, idempotency keys, use counts, notes of other namespaces of the source, and the free reasons of old corrections. A program that sends an old request again to the joined database saves the note again. If the total passes 4,096 notes, `export` no longer works; the summary warns.
 
 The same sentence with a label inside (`[decision] …`) and without it are two notes. The summary counts them as similar and you decide later which one to correct or withdraw.

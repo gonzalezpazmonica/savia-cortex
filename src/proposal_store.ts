@@ -1,3 +1,4 @@
+import { endWithdrawn } from './perceived.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import { closeSync, constants, existsSync, fchmodSync, fstatSync, lstatSync, openSync, readlinkSync, realpathSync, statSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
@@ -29,7 +30,6 @@ const BUSY_MS = 3000;
 
 export type ProposalOptions = {
   mainPath: string;
-  now?: () => number;
   ttlMs?: number;
   maxPending?: number;
   maxBytes?: number;
@@ -271,19 +271,22 @@ function summary(row: Row): ProposalSummary {
 
 export class ProposalStore {
   private readonly db: DatabaseSync;
-  private readonly now: () => number;
+  // Set while `stamped` runs: the clock of the store is stopped then.
+  private held?: number;
   private readonly ttlMs: number;
   private readonly maxPending: number;
   private readonly maxBytes: number;
   private readonly busyMs: number;
   private pageLimit = 1;
 
+  private mainPath: string;
+
   constructor(path: string, options: ProposalOptions) {
-    this.now = options.now ?? Date.now;
     this.ttlMs = options.ttlMs === undefined ? proposalTtlFromEnv(options.env ?? process.env) : integer(options.ttlMs, 1, MAX_TTL_MS);
     this.maxPending = options.maxPending === undefined ? MAX_PENDING_PER_PRINCIPAL :
       integer(options.maxPending, 1, MAX_PENDING_PER_PRINCIPAL);
     this.maxBytes = options.maxBytes === undefined ? MAX_STORE_BYTES : integer(options.maxBytes, 1, MAX_STORE_BYTES);
+    this.mainPath = options.mainPath;
     if (typeof path !== 'string' || !path || typeof options.mainPath !== 'string' || !options.mainPath) {
       throw new CortexError('INVALID_INPUT');
     }
@@ -325,6 +328,11 @@ export class ProposalStore {
       this.db.close();
       throw error instanceof CortexError ? error : new CortexError('UNAVAILABLE', undefined, error);
     }
+  }
+
+  // SC-019: the same file, opened with every check of the constructor, for the tidy tray (src/tidy_store.ts). The caller closes it.
+  static open(path: string, options: ProposalOptions): DatabaseSync {
+    return new ProposalStore(path, options).db;
   }
 
   private requireMark(mainPath: string): string {
@@ -399,6 +407,16 @@ export class ProposalStore {
     this.db.close();
   }
 
+  private now(): number {
+    return this.held ?? Date.now();
+  }
+
+  // Runs a creation with the clock of the store stopped, and tells it the time it is dated with. No caller chooses it.
+  stamped<T>(run: (time: string) => T): T {
+    this.held = Date.now();
+    try { return run(new Date(this.held).toISOString()); } finally { this.held = undefined; }
+  }
+
   private iso(): string {
     return new Date(this.now()).toISOString();
   }
@@ -448,6 +466,8 @@ export class ProposalStore {
       });
     }
     this.expire();
+    // SC-030: those that say what was withdrawn since.
+    endWithdrawn(this.db, this.mainPath, this.iso());
   }
 
   private accepted(id: string, receipt: ApplyReceipt) {
@@ -538,6 +558,34 @@ export class ProposalStore {
       .all(principal, namespace, tool, prefix.length, prefix)
       .map(row => [String(row.idempotency_key), {proposal_id: String(row.id), state: String(row.state) as ProposalState,
         proposed_at: String(row.proposed_at)}])));
+  }
+
+  // SC-030: every proposal of this owner that brings a text, new or corrected, with the key it was proposed with and, while
+  // it waits, that text.
+  proposed(owner: Scope): Array<{operation: Tool; key: string; state: ProposalState; text: string | null}> {
+    return this.transaction(() => this.db.prepare(`SELECT operation, idempotency_key, state, payload FROM proposals
+      WHERE principal=? AND namespace=? AND operation IN ('observe','correct')`).all(owner.principal, owner.namespace).map(row => ({
+      operation: row.operation as Tool, key: String(row.idempotency_key), state: row.state as ProposalState,
+      text: row.payload === null ? null : String((JSON.parse(String(row.payload)) as {text: unknown}).text)})));
+  }
+
+  // SC-030: a file that had its pass is not read again, unless all that it gave ran out without an answer.
+  hadPass(owner: Scope, fileHash: string): boolean {
+    return this.transaction(() => {
+      const row = this.db.prepare('SELECT proposals FROM perceived WHERE principal=? AND namespace=? AND file_hash=?')
+        .get(owner.principal, owner.namespace, fileHash);
+      if (!row) return false;
+      const ids = JSON.parse(String(row.proposals)) as string[];
+      return ids.length === 0 || ids.some(id => !['EXPIRED', 'FAILED'].includes(String(this.find(id)?.state)));
+    });
+  }
+
+  recordPass(owner: Scope, fileHash: string, ids: string[]): void {
+    this.transaction(() => {
+      this.db.prepare(`INSERT INTO perceived(principal, namespace, file_hash, proposals) VALUES(?,?,?,?)
+        ON CONFLICT(principal, namespace, file_hash) DO UPDATE SET proposals=excluded.proposals`)
+        .run(owner.principal, owner.namespace, fileHash, JSON.stringify(ids));
+    });
   }
 
   // With an owner, a proposal of another principal or namespace is the same as an absent one: the filter
@@ -651,10 +699,15 @@ export class ProposalStore {
           const late = this.clockBehind(before);
           if (late) throw late;
           if (String(before.expires_at) <= this.iso()) throw new CortexError('PROPOSAL_EXPIRED');
+          // SC-030: a withdrawal made while this yes waited for the database could not write in this store.
+          endWithdrawn(this.db, this.mainPath, this.iso());
+          if (this.find(wanted)!.state !== 'PENDING') throw new CortexError('SOURCE_WITHDRAWN');
         }, options.despite, options.keepBoth, options.door);
       } catch (error) {
         if (!(error instanceof CortexError)) throw error;
         if (error.code === 'PROPOSAL_EXPIRED') this.expire();
+        // It has ended already; the database takes note, as of any refusal that ends one.
+        else if (error.code === 'SOURCE_WITHDRAWN') options.main.recordOutcome(scope, wanted, 'FAILED', error.code);
         else if (FINAL_REFUSALS.includes(error.code)) end(error.code);
         else throw error;
         return done(false);
@@ -664,6 +717,8 @@ export class ProposalStore {
     });
     if (typeof outcome === 'string') throw new CortexError(outcome);
     if (outcome instanceof CortexError) throw outcome;
+    // SC-030: a withdrawal applied here could not write in this store while it held it: what says what left goes now.
+    if (outcome.applied) this.transaction(() => {});
     return outcome;
   }
 
@@ -697,6 +752,10 @@ const SCHEMA = `
   ${INDEX}
   CREATE TABLE IF NOT EXISTS binding (
     one INTEGER PRIMARY KEY CHECK (one = 1), main_path TEXT NOT NULL, restore_mark TEXT NOT NULL
+  ) STRICT;
+  CREATE TABLE IF NOT EXISTS perceived (
+    principal TEXT NOT NULL, namespace TEXT NOT NULL, file_hash TEXT NOT NULL, proposals TEXT NOT NULL,
+    PRIMARY KEY(principal, namespace, file_hash)
   ) STRICT;
 `;
 

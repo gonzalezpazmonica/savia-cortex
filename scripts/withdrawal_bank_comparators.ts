@@ -40,7 +40,9 @@ function stops(path: string, row: {kind: unknown; date: unknown; origin: unknown
       appendFileSync(retiredNotes(this.path), JSON.stringify(this.db.prepare(
         'SELECT kind, observed_at AS date, source_ref AS origin FROM records WHERE namespace=? AND id=?')
         .get(namespace, name)) + '\\n');`],
-  ['const answer = this.checkWithdrawn(scope.namespace, text, despite);',
+  // A correction looks once more before it stores: here only the comparator looks.
+  ['      if (replaced.length > 0) this.checkWithdrawn(scope.namespace, item.text, item.despite, true);\n', ''],
+  ['const answer = this.checkWithdrawn(scope.namespace, text, despite, replaces, replacing && waits);',
     `if (stops(this.path, {kind: labels.kind, date: observed_at, origin: source_ref})) {
         throw new WithdrawnBefore(['comparator'], 'stopped by the comparator');
       }
@@ -68,11 +70,13 @@ function copyWith(dir: string, stops: string): string {
   return copy;
 }
 
-export async function compare(options: {workdir: string; seed?: number; jobs?: number; perFamily?: number}) {
+// `checkers` names the ones to run; all of them unless it is given.
+export async function compare(options: {workdir: string; seed?: number; jobs?: number; perFamily?: number; checkers?: string[]}) {
   mkdirSync(options.workdir, {recursive: true});
   const table = [];
   // One at a time: a run of the bank sets variables of this process.
   for (const comparator of [undefined, ...COMPARATORS]) {
+    if (options.checkers && !options.checkers.includes(comparator?.name ?? 'actual')) continue;
     const dir = mkdtempSync(join(resolve(options.workdir), 'comparator-'));
     try {
       const report = await runBank({...options, workdir: join(dir, 'work'), families: ['same-phrase'],

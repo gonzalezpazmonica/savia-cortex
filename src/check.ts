@@ -5,8 +5,10 @@
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
-import { readBundle } from './bundle.ts';
+import { readBundle, wrongUnions } from './bundle.ts';
+import { lostLinks } from './bundle_set.ts';
 import * as claims from './claims.ts';
+import { criterionFrom } from './criteria.ts';
 import { CortexError, databaseError, RECOVER } from './errors.ts';
 import * as fts from './fts.ts';
 import { isExpired, loadIdentity } from './identity.ts';
@@ -40,6 +42,11 @@ const ACTIONS = {
   NOTE_DATE_INVALID: NOT_REPAIRED + RECOVERY,
   NOTE_INVALID: NOT_REPAIRED + RECOVERY,
   RECEIPT_UNREADABLE: 'a stored receipt is not JSON, so retiring a note can fail. Cortex does not repair it. ' + RECOVERY,
+  LINK_MISSING: 'a table beside the notes speaks of this and it is not in the database: what was tied to it can be left out of what is read, ' +
+    'and a copy in parts (export-set) of it cannot be brought back. Cortex does not repair it and has deleted nothing. ' + RECOVERY,
+  UNION_SENTENCES_WRONG: 'this note joined others and does not say rightly which sentence came from which one, so withdrawing one of them may ' +
+    'leave its words here. Read it, and withdraw it if it holds what you withdrew. ' + RECOVERY,
+  CRITERION_INVALID: 'a criterion is not as it was approved, so it does not act. Cortex does not repair it: approve it again',
   LITERAL_INDEX_ENTRY_MISSING: `search can leave this note out: ${REPAIR}`,
   LITERAL_INDEX_ENTRY_EXTRA: `the literal index lists something that is not a note with text: ${REPAIR}`,
   RELEVANCE_INDEX_ENTRY_MISSING: `find can leave this note out: ${REPAIR}`,
@@ -216,13 +223,25 @@ function receiptProblems(db: DatabaseSync, namespace: string): Problem[] {
     .get(namespace) ? [problem('RECEIPT_UNREADABLE')] : [];
 }
 
+// What the tables beside the notes say (SC-013 annex A2). A database may have been made before any of them.
+function tableProblems(db: DatabaseSync, namespace: string): Problem[] {
+  const problems = [...new Set(lostLinks(db, namespace).map(({id}) => id))].map(id => problem('LINK_MISSING', identifier(id)));
+  if (fts.tableExists(db, 'union_sentences')) problems.push(...wrongUnions(db, namespace).map(id => problem('UNION_SENTENCES_WRONG', identifier(id))));
+  if (!fts.tableExists(db, 'criteria')) return problems;
+  const rows = db.prepare(`SELECT id AS criterion_id, principal, text, rule, hash, state, via, approved_at, changed_at FROM criteria WHERE namespace=? ORDER BY rowid`);
+  for (const row of rows.all(namespace)) {
+    if (!passes(() => criterionFrom({...row, rule: JSON.parse(String(row.rule))}))) problems.push(problem('CRITERION_INVALID', identifier(row.criterion_id)));
+  }
+  return problems;
+}
+
 // Everything, read from one snapshot: the caller holds the transaction.
 function inspect(db: DatabaseSync, path: string, namespace: string, named: Set<string>) {
   const file = fileProblems(db, path, namespace);
   // Past damage that is not of an index, nothing read from the file can be trusted to be whole.
   if (file.some(found => found.code === 'DATABASE_DAMAGED')) return {notes: null, problems: file};
   const {notes, problems} = noteProblems(db, namespace, named);
-  problems.push(...receiptProblems(db, namespace), ...file);
+  problems.push(...tableProblems(db, namespace), ...receiptProblems(db, namespace), ...file);
   const unnamed = impossibleNumber(db, namespace);
   if (unnamed) problems.push(problem('NAMESPACE_NUMBER_IMPOSSIBLE'));
   for (const compare of unnamed ? [] : [literalProblems, relevanceProblems]) {

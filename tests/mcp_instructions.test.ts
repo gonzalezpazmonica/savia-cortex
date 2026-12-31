@@ -18,7 +18,7 @@ import { ERROR_TABLE, TOOL_VERSIONS } from '../src/mcp_schema.ts';
 import { Store } from '../src/store.ts';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
-const READ = ['cortex_find', 'cortex_get', 'cortex_history', 'cortex_search', 'cortex_status'];
+const READ = ['cortex_context', 'cortex_explain', 'cortex_find', 'cortex_get', 'cortex_history', 'cortex_search', 'cortex_status'];
 const PROPOSE = ['cortex_proposal_status', 'cortex_propose_correct', 'cortex_propose_observe', 'cortex_propose_revoke'];
 type Mode = 'read' | 'proposals' | 'form';
 const MODES: Mode[] = ['read', 'proposals', 'form'];
@@ -134,8 +134,9 @@ test('C4: no description carries exam figures, and the total is at most 15 % ove
     for (const text of [instructions, ...descriptions(tools)]) assert.doesNotMatch(text, /%|\d+ of \d+|threshold|\bexam\b/i, mode);
     assert.match(description('cortex_find'), /PROVISIONAL, not accepted/, mode);
     // The merge had no tool to correct and none for the history: the limit holds for the tools it measured. The first has its
-    // own here, and what the second adds is counted in tests/mcp_fields.test.ts.
-    const older = tools.filter(tool => tool.name !== 'cortex_history');
+    // own here, what the second adds is counted in tests/mcp_fields.test.ts and what cortex_context and cortex_explain add in
+    // tests/mcp_brain.test.ts.
+    const older = tools.filter(tool => !['cortex_history', 'cortex_context', 'cortex_explain'].includes(tool.name));
     const measured = older.filter(tool => tool.name !== 'cortex_propose_correct');
     // The sentence of SC-003-A3 about the door is counted there too: the limit here is for the rest.
     const door = /entered_via and principal[^.]*\. /.exec(description('cortex_get'))![0].length;
@@ -152,13 +153,14 @@ test('C4: no description carries exam figures, and the total is at most 15 % ove
 });
 
 // SHA-256 of tools/list without its descriptions, recorded with SC-003-A2 (warnings, optional inputs, state) and SC-008-A4
-// (the correction, texts already kept), and again with SC-003-A3 (kind, project, door, history).
+// (the correction, texts already kept), and again with SC-003-A3 (kind, project, door, history) and SC-003-A4 (context, explain, status of a note),
+// and with SC-013-A2 (`intention` and `due` in what cortex_context has pending) and SC-017 (`set_aside`, one more status of a note).
 const SCHEMAS: Record<Mode, string> = {
-  read: '15372f03e9f2c8a4d5d40c47b466ecf9642523f05613893dee36b019ac8a99c8',
-  proposals: 'e9a27f5c11118e7af90b5d1ae459279d5710150c8f62421ab1a95e2de42ea586',
-  form: 'bae10134fd627fd6b1caab9c8b3d9c41112d304bb1682ae97109c8f391ab0015',
+  read: '61c83dfabc7c33263886b81c1c931ae762ce79884832e89b30a2d48b846d63ae',
+  proposals: '03065baf11543015100a4d0ddb185a345de6b4026a34b03ec6dd249158db9c2d',
+  form: '2638a681fae1af93a54c3dff7144ee8c7f239bc2f1fd9fd51a56d839f4bb30eb',
 };
-const ERRORS = 'f713bbc73793ff2d619e2f82a4a485a8e765781309f933cb470dc154e2ca3b69';
+const ERRORS = 'e95ee8a3fb33d1e347f6259001cc349ce62ae1be4abd8fc1627bed4743262440';
 
 test('C5: apart from the descriptions, schemas, errors and versions are those recorded', {timeout: HANG_MS}, async t => {
   for (const mode of MODES) {

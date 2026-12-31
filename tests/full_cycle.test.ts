@@ -194,12 +194,13 @@ test('the whole cycle: a corrected text is only history, a withdrawn one is nowh
 
   // The copy of before the withdrawal, restored beside the ledger of today: by hand and with the command of the guide.
   const [older] = readdirSync(w.copies).filter(name => name.startsWith('copia-'));
-  const bundle = JSON.parse(readFileSync(join(w.copies, older!, 'bundle.json'), 'utf8'));
-  assert.match(JSON.stringify(bundle), /los martes[^]*los jueves|los jueves[^]*los martes/, 'that copy still has both');
+  const partsOf = (name: string) => readdirSync(join(w.copies, name, 'partes')).map(file => readFileSync(join(w.copies, name, 'partes', file), 'utf8')).join('');
+  assert.match(partsOf(older!), /los martes[^]*los jueves|los jueves[^]*los martes/, 'that copy still has both');
   const [byHand, byGuide] = ['a-mano.sqlite', 'con-la-guia.sqlite'].map(name => join(w.dir, name));
   for (const base of [byHand!, byGuide!]) copyFileSync(w.database + '.withdrawn', base + '.withdrawn');
-  const restored = spawnSync(process.execPath, [...FLAGS, 'src/cli.ts', 'restore', w.scope, byHand!], {cwd: root, encoding: 'utf8',
-    timeout: HANG_MS, input: JSON.stringify(bundle), env: {...w.env, CORTEX_WITHDRAWAL_WATERMARK: bundle.watermark}});
+  const restored = spawnSync(process.execPath, [...FLAGS, 'src/cli.ts', 'restore-set', w.scope, byHand!], {cwd: root, encoding: 'utf8',
+    timeout: HANG_MS, input: JSON.stringify({directory: join(w.copies, older!, 'partes')}),
+    env: {...w.env, CORTEX_WITHDRAWAL_WATERMARK: readFileSync(join(w.copies, older!, 'marca.txt'), 'utf8').trim()}});
   assert.equal(restored.status, 0, restored.stderr);
   assert.match(w.run([COPY, 'recuperar', w.scope, byGuide!, '--destino', w.copies]), /1 recuerdos retirados después de la copia/);
   for (const base of [byHand!, byGuide!]) {
@@ -211,7 +212,7 @@ test('the whole cycle: a corrected text is only history, a withdrawn one is nowh
   w.run([COPY, 'copiar', w.scope, w.database, '--destino', w.copies]);
   const newest = readdirSync(w.copies).filter(name => name.startsWith('copia-')).sort().at(-1)!;
   assert.notEqual(newest, older);
-  assert.doesNotMatch(readFileSync(join(w.copies, newest, 'bundle.json'), 'utf8'), /riega los/);
+  assert.doesNotMatch(partsOf(newest), /riega los/);
   assert.doesNotMatch(w.importNotes(), /riega los/);
   nowhere();
 });

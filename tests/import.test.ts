@@ -13,6 +13,7 @@ import { parseBatch, runBatch } from '../src/batch.ts';
 import { importCommand } from '../src/import.ts';
 import { Store } from '../src/store.ts';
 import { workspace } from './support/batch.ts';
+import { playing } from './support/terminal.ts';
 
 const CLI = fileURLToPath(new URL('../src/cli.ts', import.meta.url));
 const scope = {principal: 'fixture', namespace: 'one'};
@@ -100,8 +101,8 @@ test('C1: at a terminal it asks, and only "sí" saves', async t => {
   const ws = setup(t, {'a.md': 'La llave está en el tiesto azul.\n'});
   const ask = async (answer: string) => {
     let out = '';
-    await importCommand([ws.folder, ws.scope, ws.database],
-      {out: text => { out += text; }, err: () => {}, ask: async () => answer});
+    await playing({out: text => { out += text; }, err: () => {}, ask: async () => answer},
+      () => importCommand([ws.folder, ws.scope, ws.database]));
     return out;
   };
   assert.match(await ask(''), /No se ha guardado nada/);
@@ -127,8 +128,9 @@ for (const [what, change] of [
   test(`C1: at a terminal, nothing is saved if ${what} changes before the yes`, async t => {
     const ws = setup(t, {'a.md': 'La llave está en el tiesto azul.\n'});
     let out = '', err = '';
-    await importCommand([ws.folder, ws.scope, ws.database], {out: text => { out += text; }, err: text => { err += text; },
-      ask: async () => { change(ws); return 'sí'; }});
+    await playing({out: text => { out += text; }, err: text => { err += text; },
+      ask: async () => { change(ws); return 'sí'; }},
+      () => importCommand([ws.folder, ws.scope, ws.database]));
     const code = process.exitCode;
     process.exitCode = 0;
     assert.equal(code, 1);
@@ -179,7 +181,7 @@ test('C3: again adds nothing; a changed file is replaced and a missing one retir
   assert.match(plan, /Desaparecidas: 1\b/);
   assert.match(plan, /llave\.md/);
   assert.deepEqual(ws.records(), first);
-  assert.match(ws.save(), /Guardado: 1 trozos? nuevos?, 2 retirados/);
+  assert.match(ws.save(), /Guardado: 1 trozos? nuevos?, 1 retirados/);
   const after = ws.records();
   assert.equal(after.length, 2);
   assert.ok(after.some(record => record.text.includes('en enero')));
@@ -572,8 +574,8 @@ test('a chunk retired with nothing in its place is said so', t => {
   ws.save();
   ws.write('a.md', '# Caldera\n\nEn marzo.\n');
   const plan = ws.preview();
-  assert.match(plan, /a\.md: se retiran 1 trozos sin nada en su lugar/);
-  assert.doesNotMatch(plan, /a\.md: se sustituyen/);
+  assert.match(plan, /a\.md: se sustituyen sus trozos cambiados/);
+  assert.doesNotMatch(plan, /sin nada en su lugar/);
 });
 
 test('what was migrated from the old header is not called withdrawn under another name', t => {
@@ -741,7 +743,7 @@ test('with more records than a backup holds, import still reads what was there a
   ws.write('a.md', 'La llave está en el tiesto rojo.\n');
   const out = ws.preview();
   assert.match(out.split('\n')[0], /^AVISO: .*NO CABE en una copia de seguridad/);
-  assert.match(out, /Trozos a guardar: 1\. Trozos a retirar: 1\./);
+  assert.match(out, /Trozos a guardar: 1\. Trozos a retirar: 0\./);
   assert.match(out, /quedará en 4102 de 4096 registros/);
 });
 
@@ -801,8 +803,9 @@ for (const [what, prepare] of RETIRED) {
   test(`at a terminal, nothing is saved if ${what} is withdrawn before the yes`, async t => {
     const {ws, target} = prepare(t);
     let out = '', err = '', left: ReturnType<typeof ws.records> = [];
-    await importCommand([ws.folder, ws.scope, ws.database, '--keep-missing'], {out: text => { out += text; },
-      err: text => { err += text; }, ask: async () => { revoke(ws, target); left = ws.records(); return 'sí'; }});
+    await playing({out: text => { out += text; },
+      err: text => { err += text; }, ask: async () => { revoke(ws, target); left = ws.records(); return 'sí'; }},
+      () => importCommand([ws.folder, ws.scope, ws.database, '--keep-missing']));
     const code = process.exitCode;
     process.exitCode = 0;
     assert.equal(code, 1, out);
@@ -866,14 +869,16 @@ const BETWEEN: Record<string, (ws: Folder, put: Put) => void> = {
   },
 };
 
-// Taken from the version that still opened the database (commit faa232e), by running these tests over its src/.
+// Taken from the version that made SC-025 annex A1, alone and before it was joined to anything else, by running these tests over its
+// src/: it says what was read and what was known by its hash, and an edited piece is replaced and kept as history. What the change
+// of reads had to leave the same is in tests/import_compare.test.ts.
 // The --confirm value is left out: SC-010-A1 puts in it how many records are no longer current.
 const AS_BEFORE: Record<string, string> = {
-  'new notes': 'cd998cd67ae0da05',
-  'changed notes': 'd606a8d96c7ca8c3',
-  'renamed notes': '5ce8a1adc7c653dd',
-  'notes that are gone': '6a55f7d5af77babe',
-  'withdrawn memories': 'c194e44fa5bf183c',
+  'new notes': '1cdc9c2a2347c5c1',
+  'changed notes': '0405210f6acedeb7',
+  'renamed notes': 'd80aafcd1ee75f13',
+  'notes that are gone': '07409af09aa5e351',
+  'withdrawn memories': '115dda7f74ffa2da',
 };
 // A record takes more of a copy since SC-006 annex A4 and SC-008 annex A5, and in these three that moves the one figure
 // that the summary gives of its size. Everything else is what those hashes were taken from.
@@ -893,7 +898,7 @@ function held(database: string) {
 }
 
 for (const [what, change] of Object.entries(BETWEEN)) {
-  test(`300 notes, ${what}: the same summary and the same memory as before the change of reads`, t => {
+  test(`300 notes, ${what}: the same summary and the same memory as the version that made each change`, t => {
     const ws = setup(t, {});
     // The date of a note is part of what is stored.
     const date = new Date('2026-12-01T12:00:00Z');
