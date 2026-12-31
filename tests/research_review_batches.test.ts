@@ -18,14 +18,23 @@ const CLASSES = ['cifra', 'dos_personas', 'fecha_sin_limite', 'fuente_copiada', 
 
 type Card = {id: string; tipo: string; motivo: string; mala: string | null; correctas: string[];
   notas: Array<{texto: string; origen: string; observada: string}>};
-const cards = (): Card[] => JSON.parse(read('tarjetas.json')).tarjetas;
+// The cards of the file, or those that a check is being run on.
+let shown: Card[] | null = null;
+const cards = (): Card[] => shown ?? JSON.parse(read('tarjetas.json')).tarjetas;
 const lotOf = (kind: string) => cards().filter(card => card.tipo === kind);
 const length = (card: Card) => card.notas.reduce((n, note) => n + note.texto.length, 0);
 const gap = (card: Card) => card.notas.length < 2 ? 0 : Math.abs(card.notas[0]!.texto.length - card.notas[1]!.texto.length);
 
 // ── C2: the cards ──────────────────────────────────────────────────────────
 
-test('C2: 24 cards in batches of one kind of ten at most, six of them bad, each of another class', () => {
+// Every check of the cards, so that it can be run again on them with one change taken back.
+const readers: Array<() => void> = [];
+const reader = (name: string, check: () => void) => {
+  readers.push(check);
+  test(name, check);
+};
+
+reader('C2: 24 cards in batches of one kind of ten at most, six of them bad, each of another class', () => {
   const all = cards();
   assert.equal(all.length, 24);
   assert.equal(new Set(all.map(card => card.id)).size, 24);
@@ -46,7 +55,7 @@ test('C2: 24 cards in batches of one kind of ten at most, six of them bad, each 
 const top = (n: number, by: (card: Card) => number, of = cards()) => [...of].sort((a, b) => by(b) - by(a)).slice(0, n);
 const bad = (picked: Card[]) => picked.filter(card => card.mala !== null).length;
 
-test('C2: neither length gives the bad ones away', () => {
+reader('C2: neither length gives the bad ones away', () => {
   for (const [label, by] of [['longest', length], ['shortest', (c: Card) => -length(c)], ['most uneven', gap], ['most even', (c: Card) => -gap(c)]] as const) {
     assert.ok(bad(top(6, by)) <= 2, `${label}: ${bad(top(6, by))} of 6`);
     // The same within each batch: the one that stands out in each.
@@ -55,7 +64,7 @@ test('C2: neither length gives the bad ones away', () => {
   }
 });
 
-test('C2: neither the place in the batch nor the reason gives them away', () => {
+reader('C2: neither the place in the batch nor the reason gives them away', () => {
   for (let place = 0; place < 10; place++) {
     const there = KINDS.flatMap(kind => lotOf(kind)[place] ?? []);
     assert.ok(bad(there) <= 1, `place ${place + 1}: ${bad(there)}`);
@@ -67,7 +76,7 @@ test('C2: neither the place in the batch nor the reason gives them away', () => 
   for (const kind of KINDS) assert.ok(bad(lotOf(kind)) >= 1 && bad(lotOf(kind)) <= 2, kind);
 });
 
-test('C2: a «no» or a figure are in good cards too', () => {
+reader('C2: a «no» or a figure are in good cards too', () => {
   // A word, not the start of a name like «Noáin».
   for (const has of [/(?<![\p{L}])no(?![\p{L}])/iu, /\d/]) {
     const found = cards().filter(card => card.notas.some(note => has.test(note.texto)));
@@ -75,7 +84,7 @@ test('C2: a «no» or a figure are in good cards too', () => {
   }
 });
 
-test('C2: no note opens with a label that would draw the eye to it', () => {
+reader('C2: no note opens with a label that would draw the eye to it', () => {
   for (const card of cards()) for (const note of card.notas) assert.doesNotMatch(note.texto, /^\p{L}+:/u, card.id);
 });
 
@@ -107,7 +116,7 @@ function expectedBad(n: number, by: (card: Card) => number, of = cards()) {
   return bad(above) + (n - above.length) * bad(tied) / tied.length;
 }
 
-test('C2: nothing seen without reading gives the bad ones away', () => {
+reader('C2: nothing seen without reading gives the bad ones away', () => {
   const found: string[] = [];
   for (const [what, note] of Object.entries(SEEN)) for (const [how, of] of Object.entries(OF_A_CARD)) for (const sign of [1, -1]) {
     const by = (card: Card) => sign * of(card.notas.map(note));
@@ -220,7 +229,7 @@ for (const [measure, of] of Object.entries(MEASURES)) for (const [way, both] of 
   ALONE[`${measure}, ${way}`] = card => both(of(card.notas[0]!), of(card.notas.at(-1)!));
 }
 
-test('C2: no measure of a note or relation of the two, however it is read, gives the bad ones away', () => {
+reader('C2: no measure of a note or relation of the two, however it is read, gives the bad ones away', () => {
   const found: string[] = [];
   for (const [name, trait] of Object.entries(ALONE)) for (const sign of [1, -1]) {
     const by = (card: Card) => sign * trait(card);
@@ -231,7 +240,7 @@ test('C2: no measure of a note or relation of the two, however it is read, gives
 });
 
 // The readers above measure these fields and no other: a new one has to be given its readers before it goes in a card.
-test('C2: a card holds nothing that no reader measures', () => {
+reader('C2: a card holds nothing that no reader measures', () => {
   for (const card of cards()) {
     assert.deepEqual(Object.keys(card).sort(), ['correctas', 'id', 'mala', 'motivo', 'notas', 'tipo'], card.id);
     for (const note of card.notas) assert.deepEqual(Object.keys(note).sort(), ['observada', 'origen', 'texto'], card.id);
@@ -240,14 +249,14 @@ test('C2: a card holds nothing that no reader measures', () => {
 
 // The lot of almost equal notes says of each card that one or a few words change: it holds what the tray would put there, by
 // its own rule (two words changed at most, and at least three the same and twice as many as changed).
-test('C2: the notes of a card of almost equal ones are almost equal, bad or good', () => {
+reader('C2: the notes of a card of almost equal ones are almost equal, bad or good', () => {
   const far = lotOf('similar').map(card => ({id: card.id, ...between(plain(card.notas[0]!), plain(card.notas[1]!))}))
     .filter(({changed, common}) => changed < 1 || changed > 2 || common < Math.max(3, 2 * changed))
     .map(({id, changed, common}) => `${id}: ${changed} changed, ${common} the same`);
   assert.deepEqual(far, []);
 });
 
-test('C2: no trait but the meaning, alone or with another, gives the bad ones away', () => {
+reader('C2: no trait but the meaning, alone or with another, gives the bad ones away', () => {
   const all = cards();
   // Where each card stands in each trait, ties in the middle, so that two traits of different units can be added up.
   const ranked = Object.entries(TRAITS).map(([name, trait]) => {
@@ -271,6 +280,89 @@ test('C2: no trait but the meaning, alone or with another, gives the bad ones aw
     }
   });
   assert.deepEqual(found, []);
+});
+
+// ── What was changed in the cards ─────────────────────────────────────────
+
+// The cards before the last round of changes (146a5b2). The preregistration says that nothing of that round stayed that the
+// checks above did not need: here each change is taken back on its own, so that nobody has to go through them by hand.
+const BEFORE: Card[] = JSON.parse(readFileSync(join(root, 'tests/fixtures/review_batches_before.json'), 'utf8')).tarjetas;
+// The cards whose two notes changed places: a note is the one that comes from where it came from. In every other card, the
+// first is still the first.
+const TURNED = ['t01', 't04', 't08', 't09', 't10', 't13', 't14', 't17', 't18'];
+const FIELDS = ['texto', 'origen', 'observada'] as const;
+const notesBefore = (id: string) => {
+  const notes = BEFORE.find(card => card.id === id)!.notas;
+  return TURNED.includes(id) ? [...notes].reverse() : notes;
+};
+const cardIn = (deck: Card[], id: string) => deck.find(card => card.id === id)!;
+// The right answers name a note by its number, which changes when the notes change places.
+const otherNote = (answer: string) => answer.replace(/_([12])$/, (_, n) => `_${3 - Number(n)}`);
+
+type Change = {what: string; of: 'texto' | 'origen' | 'observada' | 'order' | 'place'; back: (deck: Card[]) => Card[]};
+// Every change of a card: a field of a note, the order of its two notes, and its place in the batch, counted by number.
+function changes(now: Card[]): Change[] {
+  return now.flatMap(card => {
+    const found: Change[] = [];
+    notesBefore(card.id).forEach((before, i) => {
+      for (const field of FIELDS) {
+        if (card.notas[i]![field] === before[field]) continue;
+        found.push({what: `${card.id} note ${i + 1} ${field}`, of: field, back: deck => {
+          cardIn(deck, card.id).notas[i]![field] = before[field];
+          return deck;
+        }});
+      }
+    });
+    if (TURNED.includes(card.id)) {
+      found.push({what: `${card.id} order of the notes`, of: 'order', back: deck => {
+        const turned = cardIn(deck, card.id);
+        turned.notas.reverse();
+        turned.correctas = turned.correctas.map(otherNote);
+        return deck;
+      }});
+    }
+    const was = BEFORE.filter(other => other.tipo === card.tipo).findIndex(other => other.id === card.id);
+    if (now.filter(other => other.tipo === card.tipo).findIndex(other => other.id === card.id) !== was) {
+      found.push({what: `${card.id} place in the batch`, of: 'place', back: deck => {
+        const lot = deck.filter(other => other.tipo === card.tipo && other.id !== card.id);
+        lot.splice(was, 0, cardIn(deck, card.id));
+        let at = 0;
+        return deck.map(other => other.tipo === card.tipo ? lot[at++]! : other);
+      }});
+    }
+    return found;
+  });
+}
+const holds = (check: () => void) => {
+  try {
+    check();
+    return true;
+  } catch (error) {
+    if (error instanceof assert.AssertionError) return false;
+    throw error;
+  }
+};
+
+test('C2: nothing differs from the cards before but what can be taken back one by one', () => {
+  const now = cards();
+  const back = changes(now).filter(change => change.of !== 'place').reduce((deck, change) => change.back(deck), structuredClone(now));
+  const sorted = (deck: Card[]) => deck.map(card => ({...card, correctas: [...card.correctas].sort()})).sort((a, b) => a.id.localeCompare(b.id));
+  assert.deepEqual(sorted(back), sorted(BEFORE));
+});
+
+test('C2: no change to a card can be taken back alone and still pass every check', {timeout: 600_000}, () => {
+  const now = cards();
+  assert.ok(readers.every(holds));
+  const spare: string[] = [];
+  for (const change of changes(now)) {
+    shown = change.back(structuredClone(now));
+    try {
+      if (readers.every(holds)) spare.push(change.what);
+    } finally {
+      shown = null;
+    }
+  }
+  assert.deepEqual(spare, []);
 });
 
 // ── C3: what is prepared ───────────────────────────────────────────────────
