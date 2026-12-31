@@ -25,9 +25,9 @@ Consumers wrote the kind and the project of a note as labels inside its text. Th
 - After a withdrawal the kind, the project, the door and the identity stay with the row, as `source_ref` does. Do not put in them what may have to be erased.
 - The same text under another kind or project is not a duplicate in silence: accepting it asks for `--keep-both`.
 - An older Cortex that looks at the number refuses this database (`DATABASE_NEWER`). Copies handed out before [A3](SC-006-A3-open-faults.md) do not look. No older Cortex restores a version 3 bundle.
-- A replaced note is in the bundle as a withdrawn one is: a row without text. The bundle still does not carry the history.
+- A replaced note is in the bundle as a withdrawn one is: a row without text. This version of the bundle does not carry the history; from version 4 on, `export` does when asked with `{"history": true}` ([SC-008 annex A5](SC-008-A5-replacement-history.md)).
 - The statistics of `find` and its work limit are still those of the whole namespace, so a filter does not make it cheaper.
-- `search` and `find` still ignore an input field they do not know. The replies of `get`, `search` and `find` keep their shape; the new fields are in `cortex read`. The MCP tools do not publish them yet.
+- `search` and `find` still ignore an input field they do not know. The replies of `get`, `search` and `find` keep their shape; the new fields are in `cortex read`. Over MCP they are in [SC-003 annex A3](SC-003-A3-record-fields.md).
 - A row that was already in an impossible state is left as it is. The triggers stop new ones; who can edit the file can also drop them.
 
 ## Acceptance tests

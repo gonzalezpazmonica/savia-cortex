@@ -3,6 +3,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import * as claims from './claims.ts';
+import * as dependencies from './dependencies.ts';
 import { CortexError, databaseError } from './errors.ts';
 import * as fts from './fts.ts';
 import * as history from './history.ts';
@@ -24,6 +25,15 @@ export type Labels = {kind: string | null; project: string | null};
 export type NoteFields = Labels & {entered_via: Door; principal: string | null};
 export const NO_FIELDS: NoteFields = {kind: null, project: null, entered_via: 'unknown', principal: null};
 const MAX_LABEL_BYTES = 128;
+// SC-029: what a criterion may do by itself. All of it can be undone.
+export const CRITERION_ACTIONS = ['keep_newest', 'keep_oldest', 'set_aside'] as const;
+
+// SC-025: what a revision of a source may be.
+export const SOURCE_STATES = ['received', 'partial', 'rejected', 'no_access'] as const;
+// SC-027: what an entry of the agenda may be, and why one is abandoned. Closed, so that no reason can hold a text.
+export const AGENDA_TYPES = ['intention', 'commitment'] as const;
+export const ABANDON_CODES = ['no_longer_needed', 'not_possible', 'replaced_by_another', 'mistaken', 'other'] as const;
+export type AbandonCode = typeof ABANDON_CODES[number];
 
 const FIELD_COLUMNS = [
   ['kind', 'TEXT'],
@@ -103,6 +113,100 @@ export const TABLES = [
         PRIMARY KEY(namespace, id, root)
       ) STRICT;
   `,
+  `
+      -- SC-024: of a note made of copied sentences, which note, at which version, each one was copied from, and which sentence of it.
+      CREATE TABLE IF NOT EXISTS union_sentences (
+        namespace TEXT NOT NULL, union_id TEXT NOT NULL, position INTEGER NOT NULL CHECK (position>0),
+        source_id TEXT NOT NULL, source_version INTEGER NOT NULL, sentence INTEGER NOT NULL CHECK (sentence>0),
+        PRIMARY KEY(namespace, union_id, position), UNIQUE(namespace, union_id, source_id, sentence)
+      ) STRICT;
+      -- SC-029: the decisions of a person kept as a rule. \`text\` is what they said yes to and \`hash\` ties it to \`rule\`. What
+      -- each one did is in the receipts. \`forgiven\` is how many of its applications were undone when it was last kept.
+      CREATE TABLE IF NOT EXISTS criteria (
+        namespace TEXT NOT NULL, id TEXT NOT NULL, principal TEXT NOT NULL, text TEXT NOT NULL,
+        rule TEXT NOT NULL CHECK (ifnull(json_extract(rule,'$.action'),'') IN (${CRITERION_ACTIONS.map(action => `'${action}'`).join(',')})),
+        hash TEXT NOT NULL, state TEXT NOT NULL CHECK (state IN ('active','paused','revoked')),
+        via TEXT NOT NULL CHECK (via IN (${DOORS.map(door => `'${door}'`).join(',')})), approved_at TEXT NOT NULL,
+        changed_at TEXT NOT NULL, forgiven INTEGER NOT NULL, PRIMARY KEY(namespace, id)
+      ) STRICT;
+  `,
+  dependencies.SCHEMA,
+  `
+      -- SC-025: the registry of sources. A source is a space, a domain and a resource, which is an opaque text that
+      -- Cortex never opens. No column holds text of a note or of a document.
+      CREATE TABLE IF NOT EXISTS sources (
+        namespace TEXT NOT NULL, id TEXT NOT NULL, domain TEXT NOT NULL, resource TEXT NOT NULL, recorded_at TEXT NOT NULL,
+        PRIMARY KEY(namespace, id), UNIQUE(namespace, domain, resource)
+      ) STRICT;
+      -- \`content_hash\` is the SHA-256 the caller gave, or its keyed form once a note of that content was withdrawn
+      -- (SC-014), or null when it is not known. \`erased\` says it was taken out because there was no key.
+      CREATE TABLE IF NOT EXISTS source_revisions (
+        namespace TEXT NOT NULL, source_id TEXT NOT NULL, revision INTEGER NOT NULL,
+        content_hash TEXT, erased INTEGER NOT NULL DEFAULT 0, content_date TEXT, allowed_scope TEXT,
+        state TEXT NOT NULL CHECK (state IN (${SOURCE_STATES.map(state => `'${state}'`).join(',')})), recorded_at TEXT NOT NULL,
+        PRIMARY KEY(namespace, source_id, revision)
+      ) STRICT;
+      CREATE INDEX IF NOT EXISTS source_revisions_content ON source_revisions(namespace, content_hash);
+      CREATE TABLE IF NOT EXISTS source_notes (
+        namespace TEXT NOT NULL, source_id TEXT NOT NULL, revision INTEGER NOT NULL,
+        record_id TEXT NOT NULL, version INTEGER NOT NULL,
+        PRIMARY KEY(namespace, source_id, revision, record_id)
+      ) STRICT;
+      CREATE INDEX IF NOT EXISTS source_notes_record ON source_notes(namespace, record_id);
+      -- SC-025 annex A1: why \`cortex import\` did not take a file whole, and the keyed hash that knows it again.
+      CREATE TABLE IF NOT EXISTS source_reasons (
+        namespace TEXT NOT NULL, source_id TEXT NOT NULL, revision INTEGER NOT NULL, reason TEXT NOT NULL,
+        PRIMARY KEY(namespace, source_id, revision)
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS source_seals (
+        namespace TEXT NOT NULL, source_id TEXT NOT NULL, revision INTEGER NOT NULL, seal TEXT NOT NULL, told TEXT NOT NULL,
+        PRIMARY KEY(namespace, source_id, revision)
+      ) STRICT;
+  `,
+  `
+      -- SC-027: each intention points at the note that holds its text, and has the identifier of the first one.
+      -- \`conditions\` is a JSON list of a closed shape: identifiers, instants, states, and the kind and project of a note.
+      CREATE TABLE IF NOT EXISTS agenda (
+        namespace TEXT NOT NULL, id TEXT NOT NULL, record_id TEXT NOT NULL, version INTEGER NOT NULL,
+        type TEXT NOT NULL CHECK (type IN (${AGENDA_TYPES.map(type => `'${type}'`).join(',')})),
+        match_by TEXT NOT NULL CHECK (match_by IN ('all','any')), conditions TEXT NOT NULL,
+        expires_at TEXT NOT NULL, recorded_at TEXT NOT NULL,
+        PRIMARY KEY(namespace, id), UNIQUE(namespace, record_id)
+      ) STRICT;
+      -- How each one was closed, in order. A reopening is one more row, so the closing before it stays.
+      CREATE TABLE IF NOT EXISTS agenda_outcomes (
+        namespace TEXT NOT NULL, agenda_id TEXT NOT NULL, position INTEGER NOT NULL,
+        how TEXT NOT NULL CHECK (how IN ('resolved','abandoned','reopened')), proof_id TEXT,
+        reason_code TEXT CHECK (reason_code IN (${ABANDON_CODES.map(code => `'${code}'`).join(',')})), recorded_at TEXT NOT NULL,
+        CHECK ((how='resolved') = (proof_id IS NOT NULL) AND (how='abandoned') = (reason_code IS NOT NULL)),
+        PRIMARY KEY(namespace, agenda_id, position)
+      ) STRICT;
+      -- SC-027 annex A1: until when an intention or a claim was put off, and in \`seen\` marks of what was asking then.
+      CREATE TABLE IF NOT EXISTS agenda_deferrals (
+        namespace TEXT NOT NULL, of TEXT NOT NULL CHECK (of IN ('intention','claim')), id TEXT NOT NULL, position INTEGER NOT NULL,
+        until TEXT NOT NULL, seen TEXT NOT NULL, recorded_at TEXT NOT NULL, PRIMARY KEY(namespace, of, id, position)
+      ) STRICT;
+  `,
+  `
+      -- SC-028: the file of an inquiry. References with their version, role and date, never a text.
+      CREATE TABLE IF NOT EXISTS research (
+        namespace TEXT NOT NULL, id TEXT NOT NULL, question_id TEXT NOT NULL, version INTEGER NOT NULL, recorded_at TEXT NOT NULL,
+        PRIMARY KEY(namespace, id), UNIQUE(namespace, question_id)
+      ) STRICT;
+      -- \`after_id\` is the last note there was when a refutation was linked: only a later one can reopen.
+      CREATE TABLE IF NOT EXISTS research_links (
+        namespace TEXT NOT NULL, research_id TEXT NOT NULL, position INTEGER NOT NULL,
+        role TEXT NOT NULL CHECK (role IN ('hypothesis','conclusion','test','result','refutation','pending')),
+        ref_id TEXT NOT NULL, version INTEGER NOT NULL, about TEXT, says TEXT CHECK (says IN ('for','against','unclear')),
+        test_id TEXT, after_id TEXT, recorded_at TEXT NOT NULL,
+        PRIMARY KEY(namespace, research_id, position)
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS research_reopenings (
+        namespace TEXT NOT NULL, research_id TEXT NOT NULL, position INTEGER NOT NULL,
+        claim_id TEXT NOT NULL, record_id TEXT NOT NULL, version INTEGER NOT NULL, recorded_at TEXT NOT NULL,
+        PRIMARY KEY(namespace, research_id, position)
+      ) STRICT;
+  `,
 ];
 
 const VALID_STATE = `((NEW.version=1 AND NEW.text IS NOT NULL AND NEW.withdrawn_at IS NULL) OR
@@ -114,6 +218,7 @@ const TIDIED = `EXISTS (SELECT 1 FROM superseded_texts t JOIN supersessions s ON
   JOIN receipts r ON r.namespace=s.namespace AND r.operation='tidy' AND json_extract(r.response,'$.kept')=s.new_id
     AND json_extract(r.response,'$.left[0]')=s.old_id
   WHERE t.namespace=NEW.namespace AND t.id=NEW.id AND t.text=NEW.text)`;
+const withdrawn = (row: string) => `EXISTS (SELECT 1 FROM departures WHERE namespace=${row}.namespace AND id=${row}.union_id AND how='withdrawn')`;
 // SC-006 annex A4: the states a note cannot be in, refused by the database whoever writes. They are triggers and not
 // constraints of the table so that a database made before keeps every row where it is, also one that was already wrong.
 export const GUARDS = [
@@ -145,15 +250,54 @@ export const GUARDS = [
       CREATE TRIGGER IF NOT EXISTS guard_set_aside_leaves AFTER UPDATE OF version ON records WHEN NEW.version<>1
       BEGIN DELETE FROM set_aside WHERE namespace=NEW.namespace AND id=NEW.id; END;
   `,
+  // SC-024: only a note that replaced its sources has sentences of them. They do not change, and go when it is withdrawn.
+  `
+      CREATE TRIGGER IF NOT EXISTS guard_union_insert BEFORE INSERT ON union_sentences
+      WHEN NOT EXISTS (SELECT 1 FROM supersessions WHERE namespace=NEW.namespace AND old_id=NEW.source_id AND new_id=NEW.union_id)
+        OR ${withdrawn('NEW')}
+      BEGIN SELECT RAISE(ABORT, 'impossible state of a union'); END;
+  `,
+  `
+      CREATE TRIGGER IF NOT EXISTS guard_union_update BEFORE UPDATE ON union_sentences
+      BEGIN SELECT RAISE(ABORT, 'impossible state of a union'); END;
+  `,
+  `
+      CREATE TRIGGER IF NOT EXISTS guard_union_delete BEFORE DELETE ON union_sentences WHEN NOT ${withdrawn('OLD')}
+      BEGIN SELECT RAISE(ABORT, 'impossible state of a union'); END;
+  `,
+  `
+      CREATE TRIGGER IF NOT EXISTS guard_union_leaves AFTER INSERT ON departures WHEN NEW.how='withdrawn'
+      BEGIN DELETE FROM union_sentences WHERE namespace=NEW.namespace AND union_id=NEW.id; END;
+  `,
+  // SC-029: what was approved does not change, and a criterion that was revoked is not in force again.
+  `
+      CREATE TRIGGER IF NOT EXISTS guard_criteria_update BEFORE UPDATE ON criteria
+      WHEN OLD.state='revoked' OR NEW.namespace<>OLD.namespace OR NEW.id<>OLD.id OR NEW.principal<>OLD.principal OR
+        NEW.text<>OLD.text OR NEW.rule<>OLD.rule OR NEW.hash<>OLD.hash OR NEW.via<>OLD.via OR NEW.approved_at<>OLD.approved_at
+      BEGIN SELECT RAISE(ABORT, 'impossible change of a criterion'); END;
+  `,
+  ...dependencies.GUARDS,
+  // SC-027: how an intention was closed is not rewritten.
+  ...['UPDATE', 'DELETE'].map(event => `CREATE TRIGGER IF NOT EXISTS guard_agenda_outcomes_${event.toLowerCase()} BEFORE ${event} ON agenda_outcomes
+      BEGIN SELECT RAISE(ABORT, 'impossible change of a closed intention'); END;`),
+  // SC-028: a link and a reopening are not rewritten, so a refutation stays in sight.
+  ...['research_links', 'research_reopenings'].flatMap(table => ['UPDATE', 'DELETE'].map(event =>
+    `CREATE TRIGGER IF NOT EXISTS guard_${table}_${event.toLowerCase()} BEFORE ${event} ON ${table}
+      BEGIN SELECT RAISE(ABORT, 'impossible change of the file of an inquiry'); END;`)),
 ];
 
 // SC-006 A3: the number a database carries (`user_version`). It goes up when an older program must not open the
 // database any more; a table that an older program can ignore does not need it. 0 is a database without a number.
 // 1 was the first number; 2 is annex A4, whose notes an older program would copy without their fields; 3 is SC-008 annex
-// A5: an older program would withdraw a replaced note without saying so, and copy no reason and no link; 4 is SC-008 annex
-// A6: an older program would withdraw a note of a union and leave its text inside it; 5 is SC-017: an older program would
-// serve the notes set aside; 6 is SC-019: the guard of an older database would not let a tidy be undone.
-export const SCHEMA_VERSION = 6;
+// A5: an older program would withdraw a replaced note without saying so, and copy no reason and no link; 4 to 7 were given by
+// several changes made at the same time, each to its own tables, so two databases with one of them may differ; 8 joined those
+// that tidy the memory (SC-008 annex A6, SC-017, SC-019, SC-024 and SC-029 criteria); 9 joined them with what is known and what is
+// pending (SC-007 annex A7, SC-025, SC-027 and SC-028); 10 adds SC-031, the counts of use, and is the one number of all. An older program would serve the notes set aside
+// or whose condition is not met, would withdraw a note and leave its text inside a union or the plain hash of the document it
+// came from, would copy the database without saying what it leaves out, and would withdraw a note and leave the count of its
+// deliveries, which is in a file of its own (src/uses.ts). No table is created only when the number is
+// lower: every open for writing runs TABLES, so a database with any of those numbers gets the tables it lacks.
+export const SCHEMA_VERSION = 10;
 // Their condition changed with number 4, and that of the first one with 6: an older database has them as they were.
 const CHANGED_GUARDS = ['guard_records_update', 'guard_replacement_delete', 'guard_departure_delete'];
 const SQLITE_READONLY = 8;
@@ -170,7 +314,8 @@ export function checkVersion(db: DatabaseSync): boolean {
 
 export function createTables(db: DatabaseSync) {
   try {
-    if (checkVersion(db)) bringUpToDate(db);
+    // The number alone does not say that this program wrote it: another line of work may have used the same one.
+    if (checkVersion(db) || !dependencies.ready(db)) bringUpToDate(db);
     else db.exec([...TABLES, ...GUARDS].join('\n'));
   } catch (error) {
     throw databaseError(error);
@@ -184,7 +329,9 @@ function bringUpToDate(db: DatabaseSync) {
   db.exec('BEGIN IMMEDIATE');
   try {
     checkVersion(db);
+    const before = dependencies.ready(db);
     for (const table of TABLES) db.exec(table);
+    if (!before) db.exec(claims.FORGET_OLD_STATEMENTS);
     const held = new Set(db.prepare("SELECT name FROM pragma_table_info('records')").all().map(row => row.name));
     for (const [name, type] of FIELD_COLUMNS) if (!held.has(name)) db.exec(`ALTER TABLE records ADD COLUMN ${name} ${type}`);
     for (const name of CHANGED_GUARDS) db.exec(`DROP TRIGGER IF EXISTS ${name}`);
@@ -222,6 +369,23 @@ export function restoreMark(db: DatabaseSync): string | undefined {
   if (!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='cortex_meta'").get()) return undefined;
   const row = db.prepare("SELECT value FROM cortex_meta WHERE key='restore_mark'").get();
   return row === undefined ? undefined : String(row.value);
+}
+
+// SC-024: the unions of a copy whose sentences were missing or did not fit and that were history already when it was restored. They cannot
+// be set aside until they come back, which `comeBack` of src/store.ts does; the mark goes then. It holds identifiers only.
+const UNCHECKED = 'union_not_checked:';
+const uncheckedKey = (namespace: string, id: string) => UNCHECKED + JSON.stringify([namespace, id]);
+export function uncheckedUnions(db: DatabaseSync, namespace: string): Set<string> {
+  if (!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='cortex_meta'").get()) return new Set();
+  const rows = db.prepare('SELECT key FROM cortex_meta WHERE substr(key, 1, ?)=?').all(UNCHECKED.length, UNCHECKED);
+  return new Set(rows.map(row => JSON.parse(String(row.key).slice(UNCHECKED.length)) as [string, string])
+    .filter(([held]) => held === namespace).map(([, id]) => id));
+}
+export function markUnchecked(db: DatabaseSync, namespace: string, id: string) {
+  db.prepare("INSERT OR IGNORE INTO cortex_meta VALUES(?, '1')").run(uncheckedKey(namespace, id));
+}
+export function clearUnchecked(db: DatabaseSync, namespace: string, id: string) {
+  db.prepare('DELETE FROM cortex_meta WHERE key=?').run(uncheckedKey(namespace, id));
 }
 
 // SC-008 A1 (G6): the restore mark, created by the first open for writing and replaced by every restore.

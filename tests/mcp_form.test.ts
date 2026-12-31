@@ -1,3 +1,4 @@
+import { HANG_MS } from './support/hang.ts';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -94,7 +95,7 @@ function data(result: Json): Json {
   return result.structuredContent.data;
 }
 
-test('C1: the form shows the stored text, and «guardar» saves it', {timeout: 90_000}, async t => {
+test('C1: the form shows the stored text, and «guardar» saves it', {timeout: HANG_MS}, async t => {
   const f = fixture(t);
   const s = await connect(t, f, {answer: say('guardar')});
   const out = data(await s.call('cortex_propose_observe', observe()));
@@ -113,7 +114,7 @@ test('C1: the form shows the stored text, and «guardar» saves it', {timeout: 9
   assert.equal(after.record_id, out.approval.record_id);
 });
 
-test('C1: «descartar» rejects the proposal and saves nothing', {timeout: 90_000}, async t => {
+test('C1: «descartar» rejects the proposal and saves nothing', {timeout: HANG_MS}, async t => {
   const f = fixture(t);
   const s = await connect(t, f, {answer: say('descartar')});
   const out = data(await s.call('cortex_propose_observe', observe()));
@@ -133,7 +134,7 @@ const UNDECIDED: Array<[string, Answer]> = [
   ['an error', () => { throw new Error('synthetic client failure'); }],
 ];
 
-test('C1: closing, cancelling, an error or a strange answer leave the proposal pending', {timeout: 120_000}, async t => {
+test('C1: closing, cancelling, an error or a strange answer leave the proposal pending', {timeout: HANG_MS}, async t => {
   const f = fixture(t);
   let answer: Answer = say('guardar');
   const s = await connect(t, f, {answer: asked => answer(asked)});
@@ -147,7 +148,7 @@ test('C1: closing, cancelling, an error or a strange answer leave the proposal p
   }
 });
 
-test('C1: a form left unanswered times out, and a late yes does not count', {timeout: 90_000}, async t => {
+test('C1: a form left unanswered times out, and a late yes does not count', {timeout: HANG_MS}, async t => {
   const f = fixture(t);
   let release = () => {};
   const late = new Promise<void>(resolve => { release = resolve; });
@@ -161,7 +162,7 @@ test('C1: a form left unanswered times out, and a late yes does not count', {tim
   assert.equal(found(f, NOTE), 0);
 });
 
-test('C1: asking again shows the form again while pending, and never once decided', {timeout: 90_000}, async t => {
+test('C1: asking again shows the form again while pending, and never once decided', {timeout: HANG_MS}, async t => {
   const f = fixture(t);
   let answer: Answer = () => ({action: 'cancel'});
   const s = await connect(t, f, {answer: asked => answer(asked)});
@@ -174,7 +175,7 @@ test('C1: asking again shows the form again while pending, and never once decide
   assert.equal(found(f, NOTE), 0);
 });
 
-test('C2: no tool, argument or text of the assistant can give the yes', {timeout: 90_000}, async t => {
+test('C2: no tool, argument or text of the assistant can give the yes', {timeout: HANG_MS}, async t => {
   const f = fixture(t);
   const s = await connect(t, f, {answer: () => ({action: 'cancel'})});
   const tools = (await s.client.listTools()).tools;
@@ -204,7 +205,7 @@ test('C2: no tool, argument or text of the assistant can give the yes', {timeout
   assert.equal(found(f, 'APPROVED'), 0);
 });
 
-test('C2: what is shown is the stored proposal: a different text under the same key is refused unasked', {timeout: 90_000}, async t => {
+test('C2: what is shown is the stored proposal: a different text under the same key is refused unasked', {timeout: HANG_MS}, async t => {
   const f = fixture(t);
   const s = await connect(t, f, {answer: () => ({action: 'cancel'})});
   data(await s.call('cortex_propose_observe', observe()));
@@ -213,7 +214,7 @@ test('C2: what is shown is the stored proposal: a different text under the same 
   assert.equal(s.asked.length, 1);
 });
 
-test('C2: hidden characters are shown, and nothing is added to the stored text', {timeout: 90_000}, async t => {
+test('C2: hidden characters are shown, and nothing is added to the stored text', {timeout: HANG_MS}, async t => {
   const f = fixture(t);
   const s = await connect(t, f, {answer: () => ({action: 'cancel'})});
   data(await s.call('cortex_propose_observe', observe('k1', 'nota inventada\u202Efin\nsegunda línea')));
@@ -221,7 +222,7 @@ test('C2: hidden characters are shown, and nothing is added to the stored text',
   assert.match(s.asked[0]!.requestedSchema.properties.decision.description, /ocultos/);
 });
 
-test('C1: a note is asked about only when the form can show all of it', {timeout: 90_000}, async t => {
+test('C1: a note is asked about only when the form can show all of it', {timeout: HANG_MS}, async t => {
   const f = fixture(t);
   const s = await connect(t, f, {answer: () => ({action: 'cancel'})});
   const fits = ['uno', 'dos', 'tres', 'cuatro'].join('\n');
@@ -239,7 +240,7 @@ test('C1: a note is asked about only when the form can show all of it', {timeout
   assert.match(tool.description!, /250 characters/);
 });
 
-test('C3: a client without the capability gets today\'s receipt and the terminal command in plain words', {timeout: 90_000}, async t => {
+test('C3: a client without the capability gets today\'s receipt and the terminal command in plain words', {timeout: HANG_MS}, async t => {
   const f = fixture(t);
   const s = await connect(t, f);
   const out = data(await s.call('cortex_propose_observe', observe()));
@@ -253,7 +254,7 @@ test('C3: a client without the capability gets today\'s receipt and the terminal
   assert.equal(state(f, out.proposal_id), 'PENDING');
 });
 
-test('C4: a text withdrawn before is asked about, its yes is refused and nothing skips that check', {timeout: 90_000}, async t => {
+test('C4: a text withdrawn before is asked about, its yes is refused and nothing skips that check', {timeout: HANG_MS}, async t => {
   const f = fixture(t);
   const store = new Store(f.database);
   store.execute(scope, 'revoke', {record_id: f.own, expected_version: 1, reason: 'inventado', idempotency_key: 'gone'});
@@ -272,7 +273,15 @@ test('C4: a text withdrawn before is asked about, its yes is refused and nothing
 /** What an answer says once its own proposal id is taken out. */
 const said = (out: Json): string => out.approval.message.replaceAll(out.proposal_id, '<id>');
 
-test('C4: a check of withdrawals that cannot be made is not named, and reads as a text withdrawn before', {timeout: 90_000}, async t => {
+test('C4: a check of withdrawals that cannot be made is not named, and reads as a text withdrawn before', {timeout: HANG_MS}, async t => {
+  // The key is taken away from a state directory of this test: another test file may be using the shared one.
+  const shared = process.env.CORTEX_STATE_DIR;
+  const state = mkdtempSync(join(tmpdir(), 'cortex-own-state-'));
+  process.env.CORTEX_STATE_DIR = state;
+  t.after(() => {
+    if (shared === undefined) delete process.env.CORTEX_STATE_DIR; else process.env.CORTEX_STATE_DIR = shared;
+    rmSync(state, {recursive: true, force: true});
+  });
   const f = fixture(t);
   const store = new Store(f.database);
   store.execute(scope, 'revoke', {record_id: f.own, expected_version: 1, reason: 'inventado', idempotency_key: 'gone'});
@@ -281,7 +290,6 @@ test('C4: a check of withdrawals that cannot be made is not named, and reads as 
   const withdrawn = data(await s.call('cortex_propose_observe', observe('again', SEEDED)));
   const key = join(process.env.CORTEX_STATE_DIR!, 'withdrawal.key');
   renameSync(key, `${key}.away`);
-  t.after(() => renameSync(`${key}.away`, key));
   const unchecked = data(await s.call('cortex_propose_observe', observe('fresh', NOTE)));
   assert.equal(s.asked.length, 2);
   assert.equal(unchecked.approval.state, 'PENDING');
@@ -290,7 +298,7 @@ test('C4: a check of withdrawals that cannot be made is not named, and reads as 
   assert.equal(found(f, NOTE), 0);
 });
 
-test('C4: where no form can be shown, a text withdrawn before is answered exactly as a new one', {timeout: 90_000}, async t => {
+test('C4: where no form can be shown, a text withdrawn before is answered exactly as a new one', {timeout: HANG_MS}, async t => {
   const f = fixture(t);
   const long = (name: string) => `${name} `.repeat(60).trim();
   const store = new Store(f.database);
@@ -350,7 +358,7 @@ for (const [label, form, answer] of [
   ['with --proposals and no --form', false, say('guardar')],
   ['with --form and a client without forms', true, undefined],
 ] as const) {
-  test(`SC-014 rule 5, ${label}: a withdrawn text and a new one get the same replies`, {timeout: 90_000}, async t => {
+  test(`SC-014 rule 5, ${label}: a withdrawn text and a new one get the same replies`, {timeout: HANG_MS}, async t => {
     const f = withdrawnFixture(t);
     const s = await connect(t, f, {form, answer});
     for (const [size, gone, unseen] of PAIRS) {
@@ -375,7 +383,7 @@ for (const [label, form, answer] of [
   });
 }
 
-test('SC-014 rule 5, with a form client: a short withdrawn text stays pending and no reply names it', {timeout: 90_000}, async t => {
+test('SC-014 rule 5, with a form client: a short withdrawn text stays pending and no reply names it', {timeout: HANG_MS}, async t => {
   const f = withdrawnFixture(t);
   const s = await connect(t, f, {answer: say('guardar')});
   const first = await s.call('cortex_propose_observe', observe('known', SEEDED));
@@ -392,7 +400,7 @@ test('SC-014 rule 5, with a form client: a short withdrawn text stays pending an
   assert.equal(found(f, SEEDED), 0);
 });
 
-test('C3: if asking fails, the receipt comes without approval and the description says what to do then', {timeout: 60_000}, async t => {
+test('C3: if asking fails, the receipt comes without approval and the description says what to do then', {timeout: HANG_MS}, async t => {
   const f = fixture(t);
   const records = new Store(f.database, true);
   const proposals = new ProposalStore(f.proposals, {mainPath: f.database});
@@ -428,7 +436,7 @@ test('the annexes that SC-003-A1 corrects point to it, and A2 leaves no exceptio
   assert.match(read('docs/guides/form-approval.md'), /the assistant is not told/);
 });
 
-test('C4: a yes for a record that changed while the form was open applies nothing', {timeout: 90_000}, async t => {
+test('C4: a yes for a record that changed while the form was open applies nothing', {timeout: HANG_MS}, async t => {
   const f = fixture(t);
   const s = await connect(t, f, {answer: () => {
     const store = new Store(f.database);
@@ -449,7 +457,7 @@ test('C4: the MCP process keeps the main database read-only', () => {
   }
 });
 
-test('C5: without --form nothing changes, also for a client that could show one', {timeout: 90_000}, async t => {
+test('C5: without --form nothing changes, also for a client that could show one', {timeout: HANG_MS}, async t => {
   const f = fixture(t);
   const s = await connect(t, f, {form: false, answer: say('guardar')});
   const out = data(await s.call('cortex_propose_observe', observe()));
@@ -474,7 +482,7 @@ test('C5: --form without --proposals does not start', () => {
   assert.match(run.stderr, /Usage/);
 });
 
-test('C6: withdrawing shows the text that goes, and only «retirar» withdraws it', {timeout: 90_000}, async t => {
+test('C6: withdrawing shows the text that goes, and only «retirar» withdraws it', {timeout: HANG_MS}, async t => {
   const f = fixture(t);
   let decision = 'conservar';
   const s = await connect(t, f, {answer: () => ({action: 'accept', content: {decision}})});
@@ -511,7 +519,7 @@ test('C8: the demonstration prepares invented data and prints its one Claude Cod
   }
 });
 
-test('C8: withdrawing in the demonstration writes nothing outside its folder, also from the terminal', {timeout: 120_000}, async t => {
+test('C8: withdrawing in the demonstration writes nothing outside its folder, also from the terminal', {timeout: HANG_MS}, async t => {
   const dir = mkdtempSync(join(tmpdir(), 'cortex-demo-test-'));
   t.after(() => rmSync(dir, {recursive: true, force: true}));
   const home = join(dir, 'person');
@@ -559,7 +567,7 @@ test('C8: withdrawing in the demonstration writes nothing outside its folder, al
   assert.deepEqual(readdirSync(home), []);
 });
 
-test('C1: a decision taken in the terminal while the form was open is not put in the person\'s mouth', {timeout: 120_000}, async t => {
+test('C1: a decision taken in the terminal while the form was open is not put in the person\'s mouth', {timeout: HANG_MS}, async t => {
   const f = fixture(t);
   const elsewhere = (verb: 'accept' | 'reject') => {
     const store = new ProposalStore(f.proposals, {mainPath: f.database});
@@ -585,7 +593,7 @@ test('C1: a decision taken in the terminal while the form was open is not put in
   }
 });
 
-test('C6: a withdrawal whose restore code cannot be computed says so', {timeout: 90_000}, async t => {
+test('C6: a withdrawal whose restore code cannot be computed says so', {timeout: HANG_MS}, async t => {
   const f = fixture(t);
   // The commands the server runs cannot compute the code; everything else is the real thing.
   const preload = join(f.dir, 'no-watermark.mjs');
@@ -609,12 +617,12 @@ test('the contract, the usage line and the changelog tell the truth about --form
   assert.match(entry, /not every test was seen failing before its code/);
 });
 
-// SC-014 rule 5 with --form (operator's decision, 2026-12-28): the form is shown for a withdrawn text too,
+// SC-014 rule 5 with --form: the form is shown for a withdrawn text too,
 // so that its absence says nothing. The yes is refused afterwards and only the terminal says why.
 for (const [label, decision, expected] of [
   ['closed without choosing', undefined, 'PENDING'], ['descartar', 'descartar', 'REJECTED'],
 ] as const) {
-  test(`SC-014 rule 5, form ${label}: a short withdrawn note and a new one get the same replies`, {timeout: 90_000}, async t => {
+  test(`SC-014 rule 5, form ${label}: a short withdrawn note and a new one get the same replies`, {timeout: HANG_MS}, async t => {
     const f = withdrawnFixture(t);
     const s = await connect(t, f, {answer: () => decision ? {action: 'accept', content: {decision}} : {action: 'cancel'}});
     const replies = async (key: string, text: string) => {
@@ -637,7 +645,7 @@ for (const [label, decision, expected] of [
   });
 }
 
-test('SC-014 rule 5, a yes over a withdrawn text is refused, and nothing over MCP says why', {timeout: 90_000}, async t => {
+test('SC-014 rule 5, a yes over a withdrawn text is refused, and nothing over MCP says why', {timeout: HANG_MS}, async t => {
   const f = withdrawnFixture(t);
   let answer: Answer = say('guardar');
   const s = await connect(t, f, {answer: asked => answer(asked)});

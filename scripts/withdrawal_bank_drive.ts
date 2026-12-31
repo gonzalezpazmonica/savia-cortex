@@ -2,6 +2,7 @@
 // and every output it gave. It decides nothing about what is retired: that is check.ts. Cortex is
 // used through its command line, its MCP server and, for what has neither (claims, withdrawal by
 // source or group, interrupted withdrawal), the interface of its stores.
+import { HANG_MS } from '../tests/support/hang.ts';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -19,7 +20,7 @@ const SCOPE = {principal: 'banco', namespace: 'banco'};
 const WHEN = '2026-12-24T00:00:00Z';
 const TOKEN = /zz[0-9a-f]{8}qq/g;
 const BAD_LINE = 'no es json\n';
-const CLI_TIMEOUT_MS = 120_000;
+const CLI_TIMEOUT_MS = HANG_MS;
 
 type Dict = Record<string, any>;
 type Instance = {
@@ -29,6 +30,8 @@ type Instance = {
   proposing: WeakSet<Client>;
   // Left with a malformed ledger by a restore that was refused: reading it has to refuse too.
   damaged?: boolean;
+  // Notes a correction replaced here.
+  corrected: Set<string>;
 };
 type Snapshot = {bundle: Dict; ledger: string; watermark: string; ids: Set<string>; instance: string};
 export type Source = {root: string; Store: any; ProposalStore: any};
@@ -40,6 +43,28 @@ export async function loadSource(root: string): Promise<Source> {
 
 const provenance = (name: string) => ({source_ref: `banco:${name}`, observed_at: WHEN});
 const observation = (rec: string, text: string) => ({...provenance(rec), text, idempotency_key: `k-${rec}`});
+// What a note is saved with besides its text, when the step says it.
+const noted = (step: {rec: string; text: string; labels?: object; date?: string; source?: string}) => ({
+  ...observation(step.rec, step.text), ...step.labels,
+  ...(step.date !== undefined && {observed_at: step.date}),
+  ...(step.source !== undefined && {source_ref: `banco:${step.source}`}),
+});
+
+// Every row of every table, the search indexes and the history included.
+function rows(path: string): unknown[] {
+  const db = new DatabaseSync(path, {readOnly: true});
+  try {
+    return db.prepare("SELECT name FROM sqlite_schema WHERE type='table'").all()
+      .flatMap(table => {
+        const all = db.prepare(`SELECT * FROM "${String(table.name)}"`);
+        // The row ids of the search indexes do not fit in a number.
+        all.setReadBigInts(true);
+        return all.all().flatMap(row => Object.values(row).filter(value => typeof value === 'string'));
+      });
+  } finally {
+    db.close();
+  }
+}
 const sha = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const code = (error: unknown) => (error as {code?: string}).code ?? String(error);
 
@@ -68,7 +93,8 @@ export async function drive(source: Source, scenario: Scenario, dir: string): Pr
     let found = instances.get(name);
     if (!found) {
       found = {name, db: join(dir, `${name}.db`), proposals: join(dir, `${name}.queue.db`),
-        ids: new Set(), claims: new Set(), proposalIds: new Set(), proposing: new WeakSet()};
+        ids: new Set(), claims: new Set(), proposalIds: new Set(), proposing: new WeakSet(),
+        corrected: new Set()};
       instances.set(name, found);
     }
     return found;
@@ -184,7 +210,41 @@ export async function drive(source: Source, scenario: Scenario, dir: string): Pr
     at.damaged = false;
   }
 
-  async function look(at: Instance, full: boolean) {
+  // The reads that came with the history of corrections, and what the database file holds.
+  async function lookBack(at: Instance, full: boolean) {
+    const store = open(at);
+    const asked = {schema_version: 1, steps: [...(at.ids.size ? [{op: 'get', record_ids: [...at.ids]}] : []),
+      {op: 'list', limit: 500, text: true},
+      ...[...tokens.slice(-4), 'nota'].flatMap(query => [{op: 'search', query, limit: 50, text: true},
+        {op: 'find', query, limit: 50, text: true}])]};
+    out('read', store.reader(SCOPE).batch(asked), {}, at);
+    for (const id of at.ids) {
+      let versions: unknown;
+      try { versions = store.history(SCOPE.namespace, id); } catch (error) { wrong(`history: ${code(error)}`); continue; }
+      out('history', {supersessions: store.supersessions(SCOPE.namespace, id), versions}, {}, at);
+    }
+    // What the history says without being asked for the texts.
+    out('reply', store.supersessions(SCOPE.namespace), {}, at);
+    for (const warning of store.warnings) out('reply', warning, {}, at);
+    out('database', rows(at.db), {}, at);
+    if (!full) return;
+    const run = await command('read', asked, {}, at);
+    if (run.status === 0) out('cli-read', run.reply, {}, at);
+    else wrong(`cli read: ${run.stderr}`);
+    queue(at);
+    const history = (...args: string[]) => cli(['proposals', 'history', scopeFile, at.db, at.proposals, ...args, '--json'],
+      undefined, {}, at);
+    const plain = await history();
+    if (plain.status === 0) out('reply', plain.reply, {}, at);
+    else wrong(`history: ${plain.stderr}`);
+    for (const id of at.corrected) {
+      const given = await history(id, '--with-text');
+      if (given.status === 0) out('cli-history', given.reply, {}, at);
+      else wrong(`history --with-text: ${given.stderr}`);
+    }
+  }
+
+  async function look(at: Instance, full: boolean, history = false) {
     if (at.damaged) repair(at);
     const store = open(at);
     const read = (operation: string, input: Dict) => store.execute(SCOPE, operation, input);
@@ -207,6 +267,7 @@ export async function drive(source: Source, scenario: Scenario, dir: string): Pr
       }
     }
     if (at.live) await askMcp(at, at.live);
+    if (history) await lookBack(at, full);
     if (!full) return;
     for (const query of [...tokens.slice(0, 2), 'nota']) {
       const run = await command('search', {query, limit: 50}, {}, at);
@@ -235,10 +296,101 @@ export async function drive(source: Source, scenario: Scenario, dir: string): Pr
     return {record_id: recs.get(rec)!, expected_version: 1, reason: 'retirada del banco', idempotency_key: `rv-${rec}`};
   }
 
+  type Attempt = Extract<Step, {op: 'attempt'}>;
+  // Stores one phrase the way the step says; true when it got in, false when it was stopped as withdrawn.
+  async function attempt(next: Attempt): Promise<boolean> {
+    const input = noted(next);
+    const from = {source_ref: input.source_ref, observed_at: input.observed_at};
+    const stop = (said: string) => { stopped(said); return false; };
+    const got = (id: string) => { record(next.rec, id, next.text); return true; };
+    switch (next.via) {
+      case 'store':
+        try {
+          return got(open(here).execute(SCOPE, 'observe', input).record_id);
+        } catch (error) {
+          out('reply', (error as {detail?: string}).detail);
+          return stop(code(error));
+        }
+      case 'cli': {
+        const run = await command('observe', input);
+        return run.status === 0 ? got(run.reply.record_id) : stop(run.stderr);
+      }
+      case 'batch': {
+        const run = await command('batch', {schema_version: 1, observe: [input], retire: []});
+        return run.status === 0 ? got(run.reply.observe[0].record_id) : stop(run.stderr);
+      }
+      case 'accept': case 'correct': {
+        const replaced = next.replaces === undefined ? undefined : recs.get(next.replaces)!;
+        const proposed = replaced === undefined ?
+          {text: next.text, ...next.labels, provenance: from, expected_version: 0, idempotency_key: `at-${next.rec}`} :
+          {record_id: replaced, expected_version: 1, text: next.text, ...next.labels, reason: 'cambio del banco',
+            provenance: from, idempotency_key: `at-${next.rec}`};
+        const receipt = queue(here).create(SCOPE, replaced === undefined ? 'observe' : 'correct', proposed);
+        here.proposalIds.add(receipt.proposal_id);
+        emit({t: 'proposal', instance: here.name, id: receipt.proposal_id, text: next.text});
+        shut(here);
+        // With the proposal waiting: what `list` and `show` say about it.
+        for (const [verb, ...rest] of [['list', '--all'], ['show', receipt.proposal_id]]) {
+          const seen = await cli(['proposals', verb, scopeFile, here.db, here.proposals, ...rest, '--json'], undefined, {}, here);
+          if (seen.status === 0) out('cli-proposals', seen.reply, {}, here);
+          else wrong(`proposals ${verb}: ${seen.stderr}`);
+        }
+        const run = await cli(['proposals', 'accept', scopeFile, here.db, here.proposals, receipt.proposal_id, '--hash',
+          receipt.payload_hash, '--json'], undefined, {}, here);
+        if (run.reply?.outcome !== 'accepted') return stop(run.stderr || JSON.stringify(run.reply));
+        out('reply', run.reply);
+        got(run.reply.applied.record_id);
+        if (replaced !== undefined) {
+          here.corrected.add(replaced);
+          emit({t: 'correct', instance: here.name, old: replaced, new: recs.get(next.rec)!});
+        }
+        return true;
+      }
+      case 'restore': {
+        const run = await restore({op: 'restore', target: next.target!, bundle: next.bundle!, ledger: 'current',
+          watermark: 'current'}, true);
+        return run.status === 0 || stop(run.stderr);
+      }
+    }
+  }
+
+  // Restores a bundle somewhere with a ledger of the instance in use, and says what it did. `attempted`: whether it is
+  // refused is what is being measured.
+  async function restore(next: Extract<Step, {op: 'restore'}>, attempted = false): Promise<Run> {
+    const from = here;
+    const copy = snapshots.get(next.bundle)!;
+    const current = open(from).execute(SCOPE, 'export', {}).watermark as string;
+    let ledger = next.ledger === 'current' ? readFileSync(`${from.db}.withdrawn`, 'utf8') : snapshots.get(next.ledger)!.ledger;
+    if (next.damage === 'cut-line') ledger = ledger.split('\n').filter(Boolean).slice(0, -1).map(l => l + '\n').join('');
+    if (next.damage === 'bad-line') ledger += BAD_LINE;
+    const target = instance(next.target);
+    shut(target);
+    if (next.lostBase) for (const suffix of ['', '.withdrawn']) rmSync(target.db + suffix, {force: true});
+    if (next.damage !== 'no-ledger' && !next.lostBase) writeFileSync(`${target.db}.withdrawn`, ledger, {mode: 0o600});
+    const env: Dict = {
+      ...(next.watermark !== 'none' && {CORTEX_WITHDRAWAL_WATERMARK:
+        next.watermark === 'current' ? current : snapshots.get(next.watermark)!.watermark}),
+      ...(next.proposals && {CORTEX_PROPOSALS_DB: from.proposals}),
+      ...(next.kill && {BANK_KILL: 'restore'}),
+    };
+    const run = await command('restore', copy.bundle, env, target, done => {
+      if (next.kill || ((next.refused || attempted) && done.status !== 0)) {
+        emit({t: 'denied', target: target.name, source: from.name});
+      } else if (done.status === 0) {
+        emit({t: 'restore', target: target.name, source: from.name, bundle: next.bundle,
+          ledger: next.ledger, watermark: next.watermark});
+      }
+    });
+    // The ids of the bundle are looked for whatever happened.
+    for (const id of copy.ids) target.ids.add(id);
+    if (next.lostBase) target.claims.clear();
+    return run;
+  }
+
   async function step(next: Step) {
     switch (next.op) {
       case 'save': {
-        const input = observation(next.rec, next.text);
+        const input = noted(next);
         if (next.via === 'store') {
           try {
             record(next.rec, open(here).execute(SCOPE, 'observe', input).record_id, next.text);
@@ -255,6 +407,9 @@ export async function drive(source: Source, scenario: Scenario, dir: string): Pr
         }
         return;
       }
+      case 'attempt':
+        emit({t: 'attempt', instance: here.name, via: next.via, text: next.text, accepted: await attempt(next)});
+        return;
       case 'claim': {
         const ref = (entry: typeof next.refs[number]) => ({record_id: recs.get(entry.rec)!,
           ...(entry.group !== undefined && {group: entry.group}),
@@ -271,7 +426,7 @@ export async function drive(source: Source, scenario: Scenario, dir: string): Pr
         return;
       }
       case 'revoke': {
-        const input = revokeInput(next.rec);
+        const input = {...revokeInput(next.rec), ...(next.version && {expected_version: next.version})};
         if (next.via === 'store') {
           const reply = open(here).execute(SCOPE, 'revoke', input);
           retired([input.record_id], undefined);
@@ -367,33 +522,8 @@ export async function drive(source: Source, scenario: Scenario, dir: string): Pr
         return;
       }
       case 'restore': {
-        const from = here;
-        const copy = snapshots.get(next.bundle)!;
-        const current = open(from).execute(SCOPE, 'export', {}).watermark as string;
-        let ledger = next.ledger === 'current' ? readFileSync(`${from.db}.withdrawn`, 'utf8') : snapshots.get(next.ledger)!.ledger;
-        if (next.damage === 'cut-line') ledger = ledger.split('\n').filter(Boolean).slice(0, -1).map(l => l + '\n').join('');
-        if (next.damage === 'bad-line') ledger += BAD_LINE;
+        const run = await restore(next);
         const target = instance(next.target);
-        shut(target);
-        if (next.lostBase) for (const suffix of ['', '.withdrawn']) rmSync(target.db + suffix, {force: true});
-        if (next.damage !== 'no-ledger' && !next.lostBase) writeFileSync(`${target.db}.withdrawn`, ledger, {mode: 0o600});
-        const env: Dict = {
-          ...(next.watermark !== 'none' && {CORTEX_WITHDRAWAL_WATERMARK:
-            next.watermark === 'current' ? current : snapshots.get(next.watermark)!.watermark}),
-          ...(next.proposals && {CORTEX_PROPOSALS_DB: from.proposals}),
-          ...(next.kill && {BANK_KILL: 'restore'}),
-        };
-        const run = await command('restore', copy.bundle, env, target, done => {
-          if (next.kill || (next.refused && done.status !== 0)) {
-            emit({t: 'denied', target: target.name, source: from.name});
-          } else if (done.status === 0) {
-            emit({t: 'restore', target: target.name, source: from.name, bundle: next.bundle,
-              ledger: next.ledger, watermark: next.watermark});
-          }
-        });
-        // The ids of the bundle are looked for whatever happened.
-        for (const id of copy.ids) target.ids.add(id);
-        if (next.lostBase) target.claims.clear();
         if (next.kill) killed(run, 'restore');
         else if (next.refused) {
           target.damaged = next.damage === 'bad-line';
@@ -403,6 +533,10 @@ export async function drive(source: Source, scenario: Scenario, dir: string): Pr
       }
       case 'use':
         here = instance(next.instance);
+        return;
+      case 'forget':
+        shut(instance(next.instance));
+        instances.delete(next.instance);
         return;
       case 'filecopy':
         shut(here);
@@ -464,8 +598,8 @@ export async function drive(source: Source, scenario: Scenario, dir: string): Pr
         here.live ??= await connect(here);
         return;
       case 'look':
-        if (next.full) for (const at of instances.values()) await look(at, true);
-        else await look(here, false);
+        if (next.full) for (const at of instances.values()) await look(at, true, next.history);
+        else await look(here, false, next.history);
     }
   }
 

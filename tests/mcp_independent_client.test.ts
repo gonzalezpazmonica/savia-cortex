@@ -1,3 +1,4 @@
+import { HANG_MS } from './support/hang.ts';
 import assert from 'node:assert/strict';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
@@ -24,7 +25,7 @@ type Response = {jsonrpc: '2.0', id: Id, result?: Json, error?: {code: number, m
 
 function cli(command: string, scopePath: string, database: string, input: unknown, children: ChildProcess[]) {
   const child = spawn(process.execPath, [...NODE_FLAGS, 'src/cli.ts', command, scopePath, database],
-    {cwd: root, stdio: ['pipe', 'pipe', 'pipe'], timeout: 10_000, killSignal: 'SIGKILL'});
+    {cwd: root, stdio: ['pipe', 'pipe', 'pipe'], timeout: HANG_MS, killSignal: 'SIGKILL'});
   children.push(child);
   let stdout = '';
   let stderr = '';
@@ -159,7 +160,7 @@ function fixture(t: TestContext) {
 const observation = (key: string, text: string) =>
   ({source_ref: `fixture:${key}`, observed_at: '2026-11-30T10:00:00Z', text, idempotency_key: key});
 
-test('an MCP stdio client written without the SDK completes initialize, discovery, scoped search, status and shutdown', {timeout: 20_000}, async t => {
+test('an MCP stdio client written without the SDK completes initialize, discovery, scoped search, status and shutdown', {timeout: HANG_MS}, async t => {
   const {dir, children, scope, database} = fixture(t);
   const alpha = scope('alpha');
   const beta = scope('beta');
@@ -197,7 +198,7 @@ test('an MCP stdio client written without the SDK completes initialize, discover
   ]);
   assert.equal(list.error, undefined, JSON.stringify(list.error));
   const tools = (list.result as {tools: Array<{name: string, inputSchema?: {type?: unknown}}>}).tools;
-  assert.deepEqual(tools.map(tool => tool.name).sort(), ['cortex_find', 'cortex_get', 'cortex_history', 'cortex_search', 'cortex_status']);
+  assert.deepEqual(tools.map(tool => tool.name).sort(), ['cortex_context', 'cortex_explain', 'cortex_find', 'cortex_get', 'cortex_history', 'cortex_search', 'cortex_status']);
   for (const tool of tools) assert.equal(tool.inputSchema?.type, 'object', `${tool.name} inputSchema`);
 
   // 3. cortex_search over the CLI-written store: only alpha, never the revoked record. Of the text, its first line.

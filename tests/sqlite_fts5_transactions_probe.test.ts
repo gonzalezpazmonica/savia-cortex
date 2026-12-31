@@ -1,3 +1,4 @@
+import { HANG_MS } from './support/hang.ts';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { test } from 'node:test';
@@ -8,7 +9,7 @@ test('FTS5 index follows store transactions, reopen and rebuild; bm25 order leak
   const output = execFileSync(
     process.execPath,
     ['--no-warnings', '--experimental-strip-types', 'scripts/probe_fts5_transactions.ts'],
-    {cwd: fileURLToPath(new URL('..', import.meta.url)), encoding: 'utf8', timeout: 20_000},
+    {cwd: fileURLToPath(new URL('..', import.meta.url)), encoding: 'utf8', timeout: HANG_MS},
   );
   const probe = JSON.parse(output);
   assert.equal(probe.runtime.fts5, true);

@@ -5,10 +5,10 @@
 ## Launch
 
 ```text
-node --experimental-strip-types src/mcp.ts <scope.json> <database> [--proposals <proposal-store> [--form] [--tidy]]
+node --experimental-strip-types src/mcp.ts <scope.json> <database> [--proposals <proposal-store> [--form] [--tidy] [--criteria]]
 ```
 
-The proposal tools exist only when the launch names a proposal store with `--proposals`. Without it the server publishes the read tools alone, their names answer `UNKNOWN_TOOL`, and no file is created. No environment variable publishes them: `CORTEX_PROPOSALS_DB` is read by `restore` only.
+The proposal tools exist only when the launch names a proposal store with `--proposals`. Without it the server publishes the read tools alone, their names answer `UNKNOWN_TOOL`, and no file is created. No environment variable publishes them: `CORTEX_PROPOSALS_DB` is read by the command line only: by `restore`, and by `search`, `find` and `read` to [mark disputed hits](../specs/SC-019-A1-pending-contradiction.md).
 
 `--form`, last and only with `--proposals`, is off by default. With it the server asks the person through an MCP form and applies the answer, as [SC-008 annex A2](../specs/SC-008-A2-form-approval.md) (proposed) describes; it amends what this page says about accepting over MCP.
 
@@ -50,7 +50,7 @@ The first two codes are JSON-RPC errors (-32602, `error.data` = `{"code", "actio
 | `UNKNOWN_TOOL` | The name is not published: without `--proposals` that includes these tools; with it, any name that would accept, reject or list. |
 | `IDENTITY_EXPIRED` | The launch identity is past `expires_at`, also for an identical replay. Nothing is read or written. |
 | `CONFLICT` | The same key, under the same principal, namespace and tool, with other content. |
-| `LIMIT_EXCEEDED` | 256 pending proposals of this principal and namespace, or the 64 MiB ceiling of the store. A replay still answers. |
+| `LIMIT_EXCEEDED` | 256 pending proposals of this principal and namespace, or the 64 MiB ceiling of the store. A replay still answers. Also a call without `idempotency_key` whose 100 earlier proposals all ended without leaving the note: send it with a new `idempotency_key`. |
 | `NOT_FOUND` | Revoke and correct: the record is absent or belongs to another namespace; both answer the same bytes. |
 | `STALE_VERSION` | Revoke and correct: `expected_version` is not the current one. |
 | `UNAVAILABLE` | A storage failure, or the proposal store, or the main database during the check of the record or the text, stayed locked for 500 ms. Nothing is stored; stderr gets the code only. |
@@ -62,9 +62,10 @@ cortex proposals list   <scope.json> <database> <proposal-store> [--all] [--json
 cortex proposals show   <scope.json> <database> <proposal-store> <id> [--json]
 cortex proposals accept <scope.json> <database> <proposal-store> <id> --hash <payload_hash> [--json]
 cortex proposals reject <scope.json> <database> <proposal-store> <id> [--json]
+cortex proposals history <scope.json> <database> <proposal-store> [<record_id> [--with-text]] [--json]
 ```
 
-All four see only the principal and namespace of the scope file. The default output is plain Spanish for the person who decides. Client text is printed behind a `|` margin, with control, direction and invisible characters escaped and counted, and is cut into lines of at most 72 columns (fewer on a narrower terminal, never under 20), each with its margin, so it cannot pass for a line of the command. `--json` prints one object with `schema_version` 1: `proposals` (list), `proposal` (show), or `outcome` with `state`, `applied`, `error`, `already_decided` and, for a revocation, `watermark`. In a proposal, `text` and `reason` hold `shown` (safe to display) and `exact` (what the hash covers). A pending one carries `effect.code`, what accepting it would do: `saves`, `erases`, `replaces`, `already_saved`, `similar_exists`, `withdrawn_before`, `nothing_changed`, `nothing_gone`, `nothing_same` or `unknown`; `effect` is null once decided. The form reads `effect.code`, never the sentence, and does not ask about a code it does not know.
+All five see only the principal and namespace of the scope file. The default output is plain Spanish for the person who decides. Client text is printed behind a `|` margin, with control, direction and invisible characters escaped and counted, and is cut into lines of at most 72 columns (fewer on a narrower terminal, never under 20), each with its margin, so it cannot pass for a line of the command. `--json` prints one object with `schema_version` 1: `proposals` (list), `proposal` (show), or `outcome` with `state`, `applied`, `error`, `already_decided` and, for a revocation, `watermark`. In a proposal, `text` and `reason` hold `shown` (safe to display) and `exact` (what the hash covers). A pending one carries `effect.code`, what accepting it would do: `saves`, `erases`, `replaces`, `already_saved`, `similar_exists`, `withdrawn_before`, `nothing_changed`, `nothing_gone`, `nothing_same` or `unknown`; `effect` is null once decided. The form reads `effect.code`, never the sentence, and does not ask about a code it does not know.
 
 `accept` applies the change with the principal and namespace of the proposal, only if the hash equals the one shown, and rechecks inside the write transaction: the restore mark, the identity expiry, the proposal expiry and the record version. A refused recheck ends the proposal (`FAILED` with `STALE_VERSION`, `ALREADY_REVOKED`, `NOT_FOUND`, `IDENTITY_EXPIRED` or `NAMESPACE_RESTORED`, or `EXPIRED`). A busy or unreadable database leaves it `PENDING`. The change and its apply receipt are committed together; after an interruption the next operation on the store reads that receipt and marks the proposal `ACCEPTED`, so repeating `accept` returns the first receipt and writes nothing. No final state keeps the proposal text.
 

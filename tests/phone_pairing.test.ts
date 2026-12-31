@@ -1,5 +1,7 @@
 // SC-012: pairing with a one-time code, confirmation and revocation on the computer, and what an
 // unpaired device, a used or expired code, a revoked phone and a foreign page cannot do.
+import { setClock } from './support/clock.ts';
+import { HANG_MS } from './support/hang.ts';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
@@ -10,18 +12,21 @@ import { startPairedPhone } from '../src/phone.ts';
 import { PhoneState } from '../src/phone_state.ts';
 import { newPhone, send, sha } from './support/phone_client.ts';
 import { phoneDir } from './support/phone_tls.ts';
+import { loopbackAsPrivate } from './support/loopback.ts';
 
+// The pages of these tests listen on this computer only.
+loopbackAsPrivate();
 const root = fileURLToPath(new URL('..', import.meta.url));
 const MINUTE = 60_000, HOUR = 60 * MINUTE, DAY = 24 * HOUR;
 
 async function setup(t: TestContext) {
   const made = phoneDir(t);
   const clock = {offset: 0};
-  const now = () => Date.now() + clock.offset;
-  const state = new PhoneState(made.dir, {now});
+  setClock(t, () => Date.now() + clock.offset);
+  const state = new PhoneState(made.dir);
   t.after(() => state.close());
   const code = state.createCode();
-  const server = await startPairedPhone(made.dir, {loopbackForTests: true, now});
+  const server = await startPairedPhone(made.dir);
   t.after(() => server.close());
   const phone = () => newPhone(server.origin, made.pem);
   return {...made, state, code, server, clock, phone};
@@ -289,11 +294,11 @@ test('the computer side from the command line: pair, devices, confirm, history, 
   const {dir, root: tmp, pem} = phoneDir(t);
   const cli = (...args: string[]) => spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning',
     '--experimental-strip-types', join(root, 'src/cli.ts'), 'phone', ...args],
-  {cwd: tmp, env: {...process.env, HOME: tmp}, encoding: 'utf8', timeout: 20_000});
+  {cwd: tmp, env: {...process.env, HOME: tmp}, encoding: 'utf8', timeout: HANG_MS});
   const paired = cli('pair', '--dir', dir);
   assert.equal(paired.status, 0, paired.stderr);
   const [code] = /\b[A-Z2-9]{8}\b/.exec(paired.stdout)!;
-  const server = await startPairedPhone(dir, {loopbackForTests: true});
+  const server = await startPairedPhone(dir);
   t.after(() => server.close());
   const phone = await newPhone(server.origin, pem);
   assert.equal((await phone.pair(code, 'Móvil azul')).status, 200);

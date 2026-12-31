@@ -1,3 +1,4 @@
+import { HANG_MS } from './support/hang.ts';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
@@ -45,7 +46,7 @@ function fixture(t: T, matches = 1) {
   return {dir, scopePath, database};
 }
 
-async function waitFor(condition: () => boolean, what: string, ms = 5000) {
+async function waitFor(condition: () => boolean, what: string, ms = HANG_MS) {
   const until = performance.now() + ms;
   while (!condition()) {
     if (performance.now() > until) assert.fail(`timed out waiting for ${what}`);
@@ -93,28 +94,42 @@ type Schema = {
 };
 
 // Every object node is closed and requires every property it declares, but for those named as optional.
-function assertClosed(node: Schema, path: string, optional: string[] = []) {
+// `anywhere` names fields that may be missing at any depth: those of a reply whose elements differ by layer and list.
+function assertClosed(node: Schema, path: string, optional: string[] = [], anywhere: string[] = []) {
+  const shapes = (node as {oneOf?: Schema[]}).oneOf;
+  if (shapes) {
+    assert.equal(node.additionalProperties, false, `${path} must not admit undeclared properties`);
+    for (const [index, shape] of shapes.entries()) assertClosed(shape, `${path}|${index}`, [], anywhere);
+    return;
+  }
   if (node.type === 'object') {
     assert.equal(node.additionalProperties, false, `${path} must not admit undeclared properties`);
-    assert.deepEqual([...node.required ?? []].sort(), Object.keys(node.properties ?? {}).filter(key => !optional.includes(key)).sort(),
-      `${path} must require every declared property`);
+    // And one more: a hit has `conflict` only while a contradiction about it waits (SC-019 annex A1).
+    const declared = Object.keys(node.properties ?? {}).filter(key => !optional.includes(key) && !anywhere.includes(key) &&
+      !(key === 'conflict' && (path.endsWith('.data.hits[]') || path.startsWith('cortex_context.output'))));
+    assert.deepEqual([...node.required ?? []].filter(key => !anywhere.includes(key)).sort(), declared.sort(), `${path} must require every declared property`);
   }
-  for (const [key, child] of Object.entries(node.properties ?? {})) assertClosed(child, `${path}.${key}`);
-  if (node.items) assertClosed(node.items, `${path}[]`);
+  for (const [key, child] of Object.entries(node.properties ?? {})) assertClosed(child, `${path}.${key}`, [], anywhere);
+  if (node.items) assertClosed(node.items, `${path}[]`, [], anywhere);
 }
 
-test('published tool schemas are closed, read-only and match the bounds the server enforces', {timeout: 20_000}, async t => {
+test('published tool schemas are closed, read-only and match the bounds the server enforces', {timeout: HANG_MS}, async t => {
   const {scopePath, database} = fixture(t);
   const {client} = await connect(t, scopePath, database);
   const {tools} = await client.listTools();
   const byName = Object.fromEntries(tools.map(tool => [tool.name, tool]));
-  assert.deepEqual(Object.keys(byName).sort(), ['cortex_find', 'cortex_get', 'cortex_history', 'cortex_search', 'cortex_status']);
+  assert.deepEqual(Object.keys(byName).sort(), ['cortex_context', 'cortex_explain', 'cortex_find', 'cortex_get', 'cortex_history', 'cortex_search', 'cortex_status']);
 
   for (const tool of tools) {
     assert.equal(tool.annotations?.readOnlyHint, true, `${tool.name} is published as read-only`);
     assert.ok(tool.outputSchema, `${tool.name} publishes an output schema`);
-    assertClosed(tool.inputSchema as Schema, `${tool.name}.input`, ['cortex_search', 'cortex_find'].includes(tool.name) ? ['limit', 'kind', 'project'] : []);
-    assertClosed(tool.outputSchema as Schema, `${tool.name}.output`);
+    const context = tool.name === 'cortex_context';
+    assertClosed(tool.inputSchema as Schema, `${tool.name}.input`, ['cortex_search', 'cortex_find'].includes(tool.name) ? ['limit', 'kind', 'project'] :
+      context ? ['intent', 'project', 'kinds', 'layer', 'max_bytes', 'record_id', 'version'] : []);
+    // What an element of a context packet has depends on its layer and its list; a claim lists unmet conditions only if it has them.
+    assertClosed(tool.outputSchema as Schema, `${tool.name}.output`, [], context ? ['kind', 'first_line', 'text_bytes', 'fragments',
+      'same_origin_count', 'same_origin', 'disputes', 'group', 'objections', 'support_groups', 'threshold', 'support', 'rests_on'] :
+      tool.name === 'cortex_explain' ? ['conditions_not_met'] : []);
   }
 
   // The status input is closed because the server denies any argument.
@@ -144,7 +159,7 @@ test('published tool schemas are closed, read-only and match the bounds the serv
   assert.equal(hits.maxItems, limit.maximum);
 });
 
-test('search forwards the caller limit and tool results mirror structuredContent as JSON text', {timeout: 20_000}, async t => {
+test('search forwards the caller limit and tool results mirror structuredContent as JSON text', {timeout: HANG_MS}, async t => {
   const {scopePath, database} = fixture(t, 3);
   const {client} = await connect(t, scopePath, database);
 
@@ -164,7 +179,7 @@ test('search forwards the caller limit and tool results mirror structuredContent
   }
 });
 
-test('a storage failure is an UNAVAILABLE tool error with a redacted stderr code, and the server keeps serving', {timeout: 20_000}, async t => {
+test('a storage failure is an UNAVAILABLE tool error with a redacted stderr code, and the server keeps serving', {timeout: HANG_MS}, async t => {
   const {scopePath, database} = fixture(t);
   const {client, stderr} = await connect(t, scopePath, database);
 
@@ -200,13 +215,13 @@ async function launch(t: T, args: string[]) {
   let stderr = '';
   child.stdout.setEncoding('utf8').on('data', chunk => { stdout += chunk; });
   child.stderr.setEncoding('utf8').on('data', chunk => { stderr += chunk; });
-  const killer = setTimeout(() => child.kill('SIGKILL'), 10_000);
+  const killer = setTimeout(() => child.kill('SIGKILL'), HANG_MS);
   const [code, signal] = await once(child, 'close') as [number | null, NodeJS.Signals | null];
   clearTimeout(killer);
   return {code, signal, stdout, stderr};
 }
 
-test('a wrong command line prints usage on stderr, nothing on stdout, and exits 2', {timeout: 20_000}, async t => {
+test('a wrong command line prints usage on stderr, nothing on stdout, and exits 2', {timeout: HANG_MS}, async t => {
   const {scopePath, database} = fixture(t);
   const cases: Array<[string, string[]]> = [
     ['no arguments', []],
@@ -219,12 +234,12 @@ test('a wrong command line prints usage on stderr, nothing on stdout, and exits 
     const {code, signal, stdout, stderr} = await launch(t, args);
     assert.deepEqual({code, signal}, {code: 2, signal: null}, label);
     assert.equal(stdout, '', `${label}: stdout is reserved for protocol messages`);
-    assert.match(stderr, /^Usage: node --experimental-strip-types src\/mcp\.ts <scope\.json> <database> \[--proposals <proposal-store> \[--form\] \[--tidy\]\]$/m, label);
+    assert.match(stderr, /^Usage: node --experimental-strip-types src\/mcp\.ts <scope\.json> <database> \[--proposals <proposal-store> \[--form\] \[--tidy\] \[--criteria\]\]$/m, label);
     assert.deepEqual(diagnostics(stderr), [], label);
   }
 });
 
-test('a startup failure exits 1 with one diagnostic code on stderr and nothing on stdout', {timeout: 20_000}, async t => {
+test('a startup failure exits 1 with one diagnostic code on stderr and nothing on stdout', {timeout: HANG_MS}, async t => {
   const {dir, database} = fixture(t);
   const write = (name: string, text: string) => {
     const path = join(dir, name);
@@ -269,7 +284,7 @@ async function rawSession(t: T, scopePath: string, database: string) {
     async end() {
       child.stdin.end();
       if (child.exitCode !== null || child.signalCode !== null) return;
-      const killer = setTimeout(() => child.kill('SIGKILL'), 5000);
+      const killer = setTimeout(() => child.kill('SIGKILL'), HANG_MS);
       await once(child, 'close');
       clearTimeout(killer);
     },
@@ -284,7 +299,7 @@ function listFrame(id: number, bytes: number) {
   return frame;
 }
 
-test('a malformed frame is reported on stderr as MCP_PROTOCOL_ERROR and stdout stays pure JSON-RPC', {timeout: 20_000}, async t => {
+test('a malformed frame is reported on stderr as MCP_PROTOCOL_ERROR and stdout stays pure JSON-RPC', {timeout: HANG_MS}, async t => {
   const {scopePath, database} = fixture(t);
   const raw = await rawSession(t, scopePath, database);
   raw.write('this is not json\n');
@@ -297,7 +312,7 @@ test('a malformed frame is reported on stderr as MCP_PROTOCOL_ERROR and stdout s
   assert.ok(raw.messages().every(message => message.jsonrpc === '2.0'), raw.lines.join('\n'));
 });
 
-test(`a frame of ${FRAME_LIMIT} bytes is served and a larger one is refused without being processed`, {timeout: 20_000}, async t => {
+test(`a frame of ${FRAME_LIMIT} bytes is served and a larger one is refused without being processed`, {timeout: HANG_MS}, async t => {
   const {scopePath, database} = fixture(t);
   const raw = await rawSession(t, scopePath, database);
 

@@ -1,3 +1,4 @@
+import { HANG_MS } from './support/hang.ts';
 import assert from 'node:assert/strict';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
@@ -78,7 +79,7 @@ class Rpc {
   }
   write(message: unknown) { this.child.stdin!.write(JSON.stringify(message) + '\n'); }
   async reply(id: number): Promise<{frame: Json, line: string}> {
-    const until = Date.now() + 15_000;
+    const until = Date.now() + HANG_MS;
     for (;;) {
       const at = this.frames.findIndex(f => f.id === id);
       if (at >= 0) return {frame: this.frames[at], line: this.lines[at]};
@@ -169,7 +170,7 @@ test('the error table is a closed set: every row has a unique code, a known form
   assert.equal(ERROR_TABLE.find(row => row.code === 'NOT_FOUND')?.form, 'tool-result');
 });
 
-test('every code of the table is reached through the wire, in the declared form', {timeout: 120_000}, async t => {
+test('every code of the table is reached through the wire, in the declared form', {timeout: HANG_MS}, async t => {
   assert.deepEqual(Object.keys(reach).sort(), ERROR_TABLE.map(row => row.code).sort(), 'one reach per code, none extra');
   for (const row of ERROR_TABLE) {
     const {frame} = await reach[row.code](t);
@@ -179,7 +180,7 @@ test('every code of the table is reached through the wire, in the declared form'
 
 // P2 of the S3 review: the table claims to hold every code the server emits, so walk the MCP requests the
 // server answers (supported, unsupported and malformed) and require each error to be a row of the table.
-test('every error the server emits for any MCP request is a row of the table, in its form', {timeout: 60_000}, async t => {
+test('every error the server emits for any MCP request is a row of the table, in its form', {timeout: HANG_MS}, async t => {
   const f = fixture(t); const rpc = new Rpc(t, f.scopePath, f.database); await rpc.start();
   const requests: Array<[string, unknown]> = [
     ['resources/list', {}], ['resources/templates/list', {}], ['resources/read', {uri: 'file:///etc/hostname'}],
@@ -204,7 +205,7 @@ test('every error the server emits for any MCP request is a row of the table, in
   }
 });
 
-test('no error body carries payload text, paths, other namespaces or storage detail', {timeout: 120_000}, async t => {
+test('no error body carries payload text, paths, other namespaces or storage detail', {timeout: HANG_MS}, async t => {
   for (const row of ERROR_TABLE) {
     const {line, dir, rpc} = await reach[row.code](t);
     for (const forbidden of [SECRET_QUERY, OTHER_NAMESPACE, dir, basename(dir), 'store.sqlite', 'records', 'SQLITE', 'at ', 'harbor']) {
@@ -216,7 +217,7 @@ test('no error body carries payload text, paths, other namespaces or storage det
   }
 });
 
-test('an error of either form does not stop the server: the next call is answered in the envelope', {timeout: 60_000}, async t => {
+test('an error of either form does not stop the server: the next call is answered in the envelope', {timeout: HANG_MS}, async t => {
   const f = fixture(t);
   const rpc = new Rpc(t, f.scopePath, f.database); await rpc.start();
   assert.ok((await rpc.call(2, 'cortex_nope', {})).frame.error);
@@ -226,7 +227,7 @@ test('an error of either form does not stop the server: the next call is answere
   assert.equal(ok.structuredContent.status, 'ok');
 });
 
-test('oversized and malformed payloads are INVALID_INPUT before any retrieval (A2, re-proved on the envelope)', {timeout: 60_000}, async t => {
+test('oversized and malformed payloads are INVALID_INPUT before any retrieval (A2, re-proved on the envelope)', {timeout: HANG_MS}, async t => {
   const f = fixture(t);
   const rpc = new Rpc(t, f.scopePath, f.database); await rpc.start();
   const bad: unknown[] = [

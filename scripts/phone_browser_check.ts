@@ -4,6 +4,7 @@
 // Not part of `npm test`: it needs a Chromium that the project does not install. No dependencies.
 //
 //   node --experimental-strip-types scripts/phone_browser_check.ts <chrome binary> <output directory>
+import { HANG_MS } from '../tests/support/hang.ts';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash, X509Certificate } from 'node:crypto';
@@ -14,6 +15,7 @@ import { join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { startPairedPhone, startPhone } from '../src/phone.ts';
+import { loopbackAsPrivate } from '../tests/support/loopback.ts';
 import { PhoneState } from '../src/phone_state.ts';
 
 const [binary, out] = process.argv.slice(2);
@@ -247,7 +249,7 @@ async function paired(scheme: 'light' | 'dark') {
     clients: ['127.0.0.0/8'], cert: 'server.crt', key: 'server.key'}));
   const state = new PhoneState(dir);
   const code = state.createCode();
-  const server = await startPairedPhone(dir, {loopbackForTests: true});
+  const server = await (loopbackAsPrivate(), startPairedPhone(dir));
   // Pages of another site: one tries what it can against ours, one request at a time, and another
   // frames it. Apart and in turn, so that the browser stays under the connection limit of its address.
   const foreign = createServer({cert: foreignCert, key: readFileSync(join(foreignDir, 'server.key'))}, (req, res) => {
@@ -330,7 +332,7 @@ async function paired(scheme: 'light' | 'dark') {
     // after navigating away, and they would count against the limit together with the next page's.
     const leave = async () => {
       await cdp('Page.navigate', {url: 'about:blank'});
-      const deadline = Date.now() + 30_000;
+      const deadline = Date.now() + HANG_MS;
       while (established(server.port) && Date.now() < deadline) await sleep(50);
       assert.equal(established(server.port), 0, 'connections of the page left are still open');
     };
@@ -340,13 +342,13 @@ async function paired(scheme: 'light' | 'dark') {
     // Wait for what the page concludes. While it loads it has no title yet, so a title that is not
     // the first one does not mean it has finished.
     const concluded = (title?: string) => title === 'no pudo leer' || !!title?.startsWith('leyó ');
-    let title, deadline = Date.now() + 30_000;
+    let title, deadline = Date.now() + HANG_MS;
     while (!concluded(title = await evaluate('document.title')) && Date.now() < deadline) await sleep(50);
     assert.equal(title, 'no pudo leer');
     // Every one of its requests has to be answered, and refused.
     const paths = ['pair', 'nonce', 'session', 'decide', 'demo/next', 'pending'].map(name => `${server.origin}/api/${name}`);
     const tries = () => answered().slice(before).filter(answer => paths.includes(answer.url));
-    deadline = Date.now() + 30_000;
+    deadline = Date.now() + HANG_MS;
     while (!paths.every(path => tries().some(answer => answer.url === path)) && Date.now() < deadline) await sleep(50);
     const tried = tries();
     assert.deepEqual([...new Set(tried.map(answer => answer.url))].sort(), [...paths].sort());
@@ -357,7 +359,7 @@ async function paired(scheme: 'light' | 'dark') {
     before = answered().length;
     await cdp('Page.navigate', {url: `${foreignOrigin}/marco`});
     const framed = () => answered().slice(before).filter(answer => answer.url === `${server.origin}/`);
-    deadline = Date.now() + 30_000;
+    deadline = Date.now() + HANG_MS;
     while (!framed().length && Date.now() < deadline) await sleep(50);
     assert.deepEqual(framed().map(answer => answer.status), [403], 'the framed page');
 

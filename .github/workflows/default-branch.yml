@@ -23,7 +23,7 @@ jobs:
   cortex-tests:
     runs-on: ubuntu-latest
     # A guard against a hung run, not a quality threshold: the account is in CHANGELOG.md.
-    timeout-minutes: 20
+    timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:

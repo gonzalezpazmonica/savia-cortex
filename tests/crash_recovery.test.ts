@@ -5,6 +5,7 @@
 // A real child process imports src/store.ts, patches DatabaseSync.prototype.exec
 // so that the literal 'COMMIT' reports what the doomed transaction holds and then
 // SIGKILLs its own process before the commit runs. The parent reopens the file.
+import { HANG_MS } from './support/hang.ts';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -22,7 +23,6 @@ type Pending = { records: Row[]; receipts: Row[] };
 
 const STORE_URL = pathToFileURL(join(import.meta.dirname, '..', 'src', 'store.ts')).href;
 const CLI = join(import.meta.dirname, '..', 'src', 'cli.ts');
-const CHILD_TIMEOUT_MS = 15_000;
 const main: Scope = {principal: 'fixture', namespace: 'main'};
 const other: Scope = {principal: 'fixture', namespace: 'other'};
 
@@ -42,7 +42,7 @@ DatabaseSync.prototype.exec = function (sql) {
     };
     writeSync(1, JSON.stringify({pending}) + '\\n');
     process.kill(process.pid, 'SIGKILL');
-    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5000);
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);
     writeSync(1, JSON.stringify({survived: true}) + '\\n');
     process.exit(3);
   }
@@ -56,7 +56,7 @@ function crashAtCommit(database: string, scope: Scope, operation: string, input:
   const run = spawnSync(process.execPath, [
     '--disable-warning=ExperimentalWarning', '--experimental-strip-types', '--input-type=module', '-e', CHILD,
   ], {
-    encoding: 'utf8', timeout: CHILD_TIMEOUT_MS, killSignal: 'SIGKILL',
+    encoding: 'utf8', timeout: HANG_MS, killSignal: 'SIGKILL',
     env: {...process.env, CORTEX_CRASH_SPEC: JSON.stringify({store: STORE_URL, database, scope, operation, input})},
   });
   assert.ifError(run.error);
@@ -142,7 +142,7 @@ function seed(database: string) {
   });
 }
 
-test('observe killed at COMMIT leaves nothing and its retry writes exactly once', {timeout: 20_000}, t => {
+test('observe killed at COMMIT leaves nothing and its retry writes exactly once', {timeout: HANG_MS}, t => {
   const database = join(setup(t), 'store.db');
   const {otherBefore} = seed(database);
   const input = observation('crash fixture beta', 'observe-crash');
@@ -170,7 +170,7 @@ test('observe killed at COMMIT leaves nothing and its retry writes exactly once'
   });
 });
 
-test('revoke killed at COMMIT keeps version 1 and its retry withdraws once', {timeout: 20_000}, t => {
+test('revoke killed at COMMIT keeps version 1 and its retry withdraws once', {timeout: HANG_MS}, t => {
   const database = join(setup(t), 'store.db');
   const {target, otherBefore} = seed(database);
   const revoke = {record_id: target, expected_version: 1, reason: 'crash fixture', idempotency_key: 'revoke-crash'};
@@ -202,7 +202,7 @@ test('revoke killed at COMMIT keeps version 1 and its retry withdraws once', {ti
   assert.deepEqual(namespaceRows(database, 'other'), otherBefore);
 });
 
-test('restore killed at COMMIT leaves an empty target and its retry restores the bundle', {timeout: 20_000}, t => {
+test('restore killed at COMMIT leaves an empty target and its retry restores the bundle', {timeout: HANG_MS}, t => {
   const dir = setup(t);
   const source = join(dir, 'source.db');
   const bundle = withStore(source, store => {
@@ -229,7 +229,7 @@ test('restore killed at COMMIT leaves an empty target and its retry restores the
   const run = spawnSync(process.execPath, [
     '--disable-warning=ExperimentalWarning', '--experimental-strip-types', CLI,
     'restore', join(dir, 'main.json'), database,
-  ], {encoding: 'utf8', input: JSON.stringify(bundle), timeout: CHILD_TIMEOUT_MS, killSignal: 'SIGKILL'});
+  ], {encoding: 'utf8', input: JSON.stringify(bundle), timeout: HANG_MS, killSignal: 'SIGKILL'});
   assert.ifError(run.error);
   assert.deepEqual({status: run.status, stderr: run.stderr, stdout: run.stdout},
     {status: 0, stderr: '', stdout: JSON.stringify({restored: N}) + '\n'});

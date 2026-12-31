@@ -144,7 +144,7 @@ The phone key does protect against someone else on the VPN and a foreign web pag
 
 | Source | What is there | Use |
 |---|---|---|
-| `scripts/savia-bridge.py` in the public Savia repository (read 2026-12-24) | Python HTTP server with self-signed TLS from the `openssl` program, long-lived bearer tokens, cookie sessions, `Origin` and `Host` checks, a failed-attempt limit. Listens on all interfaces by default; no device pairing | No code. Ideas: `Host` and `Origin` checks, no credential in a URL, refuse to start without TLS |
+| `scripts/savia-bridge.py` in the then public Savia repository (read 2026-12-24) | Python HTTP server with self-signed TLS from the `openssl` program, long-lived bearer tokens, cookie sessions, `Origin` and `Host` checks, a failed-attempt limit. Listens on all interfaces by default; no device pairing | No code. Ideas: `Host` and `Origin` checks, no credential in a URL, refuse to start without TLS |
 | Cortex `ProposalStore` and the SC-008 acceptance function | Immutable proposals, payload hash, expiry, erasure | Reused as is. No second way to write memory |
 
 ## Dependencies

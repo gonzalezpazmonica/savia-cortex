@@ -1,4 +1,5 @@
 // The harness of the measurement of trusted memory, with simulated assistants and a fake `claude`. No model.
+import { until } from './support/hang.ts';
 import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -228,7 +229,7 @@ test('a BLOCKED stop keeps the locks until every session in flight has ended, an
   const assistant: Assistant = async task => {
     started++;
     if (task.world.id === 'm01') {
-      await setTimeout(20);
+      await until(() => started === 4, '4 sessions in flight');
       throw new Error('BLOCKED: test');
     }
     await setTimeout(150);

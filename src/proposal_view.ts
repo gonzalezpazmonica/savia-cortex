@@ -1,8 +1,10 @@
 // What a person reads before deciding (SC-008; A1, G12): what will be remembered, who proposes it, where
 // it comes from and what each answer does. Everything a client wrote is data: hidden characters are
 // escaped and said so, and every line of it is marked so it cannot pass for a line of this program.
-import type { ReasonCode, Version } from './history.ts';
+import type { Rested } from './dependencies.ts';
+import type { ReasonCode } from './history.ts';
 import type { AcceptOutcome, ProposalView } from './proposal_store.ts';
+import type { ShownVersion as Version } from './reads.ts';
 import { correctedLabels, type Labels, sharedLabels, type Target as Asked } from './schema.ts';
 import { loose } from './store.ts';
 
@@ -551,11 +553,12 @@ export function describeVersions(versions: Version[]) {
     text: version.text === null ? null : {shown: visible(version.text).shown, exact: version.text}}));
   const text = (screen?: number) => versions.length === 0 ? 'No hay ningún recuerdo con ese número.\n' : data.map((version, i) => [
     `${i + 1}. Recuerdo ${visible(version.record_id, true).shown}: ` +
-      {replaced: 'versión anterior', current: 'es el vigente', withdrawn: 'retirado', set_aside: 'apartado'}[version.state],
+      {replaced: 'versión anterior', current: 'es el vigente', withdrawn: 'retirado', set_aside: 'apartado',
+        condition_not_met: 'guardado, pero su condición no se cumple'}[version.state],
     version.text !== null ? block(version.text.shown, screen) : version.state === 'set_aside' ?
       '  (está apartado: se ve con «cortex set-aside» y --list)' : version.state === 'replaced' ?
       '  (su texto no está en esta base o no se muestra)' : '  (su texto se borró o no se muestra porque se retiró)',
-    ...(version.state === 'current' || version.state === 'set_aside' ? [] : [`  Motivo: ${why(version.reason_code)}.`]),
+    ...(['current', 'set_aside', 'condition_not_met'].includes(version.state) ? [] : [`  Motivo: ${why(version.reason_code)}.`]),
     `  Visto el ${when(version.observed_at)} y guardado el ${when(version.recorded_at)}. Venía de:`, block(version.source_ref, screen),
     ...(version.kind === null ? [] : [block(`Tipo: ${version.kind}`, screen)]),
     ...(version.project === null ? [] : [block(`Proyecto: ${version.project}`, screen)]),
@@ -592,6 +595,25 @@ function cameBack(used: number, aside: number): string {
   const parts = [...(used === 0 ? [] : [used === 1 ? '1 recuerdo vuelve a estar vigente' : `${used} recuerdos vuelven a estar vigentes`]),
     ...(aside === 0 ? [] : [aside === 1 ? '1 recuerdo vuelve apartado' : `${aside} recuerdos vuelven apartados`])];
   return parts.length === 0 ? '.' : ` y ${parts.join(' y ')}.`;
+}
+
+// SC-007 annex A7: what is no longer current for a yes to a withdrawal or a correction. It says what happened and offers
+// nothing to do about those notes. Undefined for a yes given before this was kept.
+export function describeRested(rested: Rested | undefined, operation: string): string {
+  if (rested === undefined) return '';
+  const count = (n: number, one: string, many: string) => n === 1 ? `1 ${one}` : `${n} ${many}`;
+  const {record_ids, claim_ids, declared} = rested;
+  if (declared + record_ids.length + claim_ids.length === 0) {
+    return operation === 'revoke' ? 'Nadie declaró que otro recuerdo dependiera de este. Eso no dice que ninguno dependa.\n' : '';
+  }
+  const listed = (ids: string[]) => ids.map(id => `  ${visible(id, true).shown}`);
+  return [
+    record_ids.length === 0 ? 'Ningún recuerdo deja por ello de presentarse como vigente.' :
+      `${count(record_ids.length, 'recuerdo deja', 'recuerdos dejan')} de presentarse como vigente${record_ids.length === 1 ? '' : 's'}, y su texto sigue guardado:`,
+    ...listed(record_ids),
+    ...(claim_ids.length === 0 ? [] : [`${count(claim_ids.length, 'afirmación deja', 'afirmaciones dejan')} de darse por concluida${claim_ids.length === 1 ? '' : 's'}:`,
+      ...listed(claim_ids)]),
+  ].join('\n') + '\n';
 }
 
 // `kept`: how many of the texts a correction replaced are still there as history; undefined when it is not known.

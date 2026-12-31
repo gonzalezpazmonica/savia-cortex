@@ -31,7 +31,7 @@ Not shown in the form, for lack of room: the claimed source, the reason for a wi
 
 ## A withdrawn text in the form
 
-Rule 5 of SC-014 says that the MCP proposal tools answer a withdrawn text exactly as any other, so that they cannot be used to test guesses. A missing form would give it away, so **a withdrawn text is asked about like any other** (operator's decision, 2026-12-28), also when the check cannot be made:
+Rule 5 of SC-014 says that the MCP proposal tools answer a withdrawn text exactly as any other, so that they cannot be used to test guesses. A missing form would give it away, so **a withdrawn text is asked about like any other**, also when the check cannot be made:
 
 - `descartar`, closing the form, a timeout or an error answer exactly as for a new text;
 - `guardar` is refused by `proposals accept`, which needs a flag this server never passes. The proposal stays `PENDING` and the reply is the one of a form that decided nothing. Only `proposals show`, in the person's terminal, says why; the server does not log the refusal either.

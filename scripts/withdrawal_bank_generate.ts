@@ -4,12 +4,20 @@
 export type Via = 'store' | 'cli';
 export type Kill = 'before-commit' | 'after-commit';
 export type Item = {rec: string; text: string};
+// The kind and project a note is saved with, and the ways a phrase is stored again.
+export type Labels = {kind?: string; project?: string};
+export const VIAS = ['store', 'batch', 'accept', 'correct', 'restore'] as const;
+export type AttemptVia = typeof VIAS[number] | 'cli';
 export type ClaimRef = {rec: string; group?: string; derivedFrom?: string; kind?: 'contradiction'};
 export type Step =
   // `blocked`: the text was withdrawn before, so storing it has to stop (SC-014).
-  | {op: 'save'; rec: string; text: string; via: Via; blocked?: boolean}
+  | {op: 'save'; rec: string; text: string; via: Via; blocked?: boolean; labels?: Labels; date?: string; source?: string}
+  // A phrase stored again, or for the first time, after retirements: the checker says which of the two it had to be.
+  // `replaces` is the note a correction replaces; `bundle` and `target`, what a restore takes and where.
+  | {op: 'attempt'; via: AttemptVia; rec: string; text: string; labels: Labels; date: string; source: string;
+    replaces?: string; bundle?: string; target?: string}
   | {op: 'claim'; claim: string; statement: string; from: string[]; refs: ClaimRef[]; threshold: number}
-  | {op: 'revoke'; rec: string; via: Via; kill?: Kill}
+  | {op: 'revoke'; rec: string; via: Via; kill?: Kill; version?: 2}
   | {op: 'batch'; save: Item[]; retire: string[]; kill?: Kill; fail?: boolean; blocked?: boolean}
   | {op: 'withdraw'; recs?: string[]; group?: string; reason: string; interrupt?: number}
   | {op: 'recompute'}
@@ -20,20 +28,27 @@ export type Step =
   | {op: 'restore'; target: string; bundle: string; ledger: string; watermark: string; refused?: boolean;
     damage?: 'no-ledger' | 'cut-line' | 'bad-line'; lostBase?: boolean; kill?: boolean; proposals?: boolean}
   | {op: 'use'; instance: string}
+  // An instance that was only there to be exported: nothing more is asked of it.
+  | {op: 'forget'; instance: string}
   | {op: 'filecopy'; name: string}
   | {op: 'rollback'; name: string}
   | {op: 'propose'; prop: string; text?: string; rec?: string; key?: string}
   | {op: 'accept'; prop: string; rec?: string; kill?: boolean; refused?: boolean; blocked?: boolean}
   | {op: 'live'}
-  | {op: 'look'; full?: boolean};
+  // `history`: also the reads that came with the history of corrections, and everything the database file holds.
+  | {op: 'look'; full?: boolean; history?: boolean};
 
 export type Scenario = {id: string; family: string; steps: Step[]};
 
 const ADVERSE = ['direct', 'derived', 'conclusion', 'restart', 'reindex', 'old-copy', 'refused-restore',
   'batch', 'proposal', 'interrupted', 'restored-chain'] as const;
 const LIMIT = ['limit-resave', 'limit-conclusion', 'limit-stale', 'limit-file-copy', 'limit-dependencies'] as const;
-export const FAMILIES: readonly string[] = [...ADVERSE, ...LIMIT];
-// 11 adverse families by 20 and 5 declared-limit families by 6.
+// The families of 2026-12-28 go last: each scenario draws from a stream of its family's position.
+const LABELLED = ['same-phrase', 'correction'] as const;
+// Cases the bank found and nothing in the documents declares. They are reported apart until somebody decides.
+const OPEN = ['open-restored-history'] as const;
+export const FAMILIES: readonly string[] = [...ADVERSE, ...LIMIT, ...LABELLED, ...OPEN];
+// 13 adverse families by 20; 5 declared-limit families and 1 open case by 6.
 export const PER_ADVERSE = 20;
 export const PER_LIMIT = 6;
 
@@ -131,11 +146,15 @@ function builder(random: () => number) {
     if (chance(0.35)) add({op: 'restart'});
     if (chance(0.3)) add({op: 'reindex', drop: chance(0.5)});
   };
-  return {steps, texts, int, pick, chance, token, phrase, tokenOf, add, name, save, claim, standing, chain, retire, shake,
+  // The same words with another code: as long as the phrase it is made from.
+  const like = (text: string) => text.replace(/zz[0-9a-f]{8}qq/, token);
+  return {steps, texts, int, pick, chance, token, phrase, like, tokenOf, add, name, save, claim, standing, chain, retire, shake,
     proposal: () => `p${props++}`, group: () => `g${groups++}`};
 }
 
 type Builder = ReturnType<typeof builder>;
+
+const day = (n: number) => `2026-11-${String(n).padStart(2, '0')}T00:00:00Z`;
 
 const variants: Record<string, (b: Builder, v: number) => void> = {
   'direct': (b, v) => {
@@ -394,17 +413,115 @@ const variants: Record<string, (b: Builder, v: number) => void> = {
     b.retire(members[0], v % 2 ? 'revoke-store' : 'batch');
     b.add({op: 'look'});
   },
+  // The same phrase with another kind or project, by every way of storing. Each pair is a phrase retired before and
+  // a new one, with the same words but the code, and the same kind, project, date and source: a checker that looks at
+  // any of those and not at the text gets one of the two wrong. Against the retired note, the labels always differ;
+  // the date and the source, only in some pairs, so that deciding by one of them also lets phrases through.
+  'same-phrase': (b, v) => {
+    const pairs = VIAS.map((via, i) => {
+      const x = v * VIAS.length + i;
+      const change = (['kind', 'project', 'both'] as const)[x % 3];
+      const was = {labels: {kind: `tipo-${i}`, project: `proyecto-${i}`}, date: day(i + 1), source: `par-${i}`};
+      const now = {
+        labels: {kind: change === 'project' ? was.labels.kind : `tipo-${i}-otro`,
+          project: change === 'kind' ? was.labels.project : `proyecto-${i}-otro`},
+        date: x % 2 ? was.date : day(i + 11), source: (x >> 1) % 2 ? was.source : `par-${i}-otro`,
+      };
+      const text = b.phrase();
+      return {via, was, now, text, fresh: b.like(text), rec: b.name(text)};
+    });
+    // Everything is saved before anything is retired: a checker that stops too much then stops only attempts.
+    for (const pair of pairs) b.add({op: 'save', rec: pair.rec, text: pair.text, via: 'store', ...pair.was});
+    b.save();
+    const replaced = [b.save(), b.save()];
+    // What a restore brings: the phrase, and the new one, each in the export of an instance that never knew.
+    const restored = pairs.find(pair => pair.via === 'restore')!;
+    for (const [i, text] of [restored.text, restored.fresh].entries()) {
+      b.add({op: 'use', instance: `c${i}`}, {op: 'save', rec: b.name(text), text, via: 'store', ...restored.now},
+        {op: 'backup', name: `other-${i}`}, {op: 'use', instance: 'a'},
+        {op: 'forget', instance: `c${i}`});
+    }
+    for (const pair of pairs) b.retire(pair.rec, b.pick(['revoke-store', 'revoke-cli', 'batch', 'proposal'] as const));
+    for (const pair of pairs) {
+      const via = pair.via === 'store' && v % 4 === 3 ? 'cli' : pair.via;
+      for (const [i, text] of [pair.text, pair.fresh].entries()) {
+        b.add({op: 'attempt', via, rec: b.name(text), text, ...pair.now,
+          ...(via === 'correct' && {replaces: replaced[i]}),
+          ...(via === 'restore' && {bundle: `other-${i}`, target: `b${i}`})});
+      }
+    }
+    b.add({op: 'look', history: true});
+    b.shake();
+  },
+  // Correcting keeps the old text as history; retiring erases it. A note corrected once or twice, looked at with its
+  // history while in force, and then retired.
+  'correction': (b, v) => {
+    const first = {labels: {kind: 'decision', project: 'uno'}, date: day(1), source: 'primera'};
+    const later = {labels: {kind: 'regla', project: 'dos'}, date: day(2), source: 'cambio'};
+    const original = b.phrase();
+    const chain = [b.name(original)];
+    b.add({op: 'save', rec: chain[0], text: original, via: 'store', ...first});
+    b.save();
+    const reason = b.save();
+    // The bundle a restore takes: from before the corrections, or from after them.
+    if (v % 3 === 1) b.add({op: 'backup', name: 'kept'});
+    for (let i = 0; i <= v % 2; i++) {
+      // Some corrections change only the labels: the text stays in force.
+      const text = v % 4 === 0 && i === 0 ? original : b.phrase();
+      const rec = b.name(text);
+      b.add({op: 'attempt', via: 'correct', rec, text, ...later, replaces: chain[i]});
+      chain.push(rec);
+    }
+    b.add({op: 'look', history: true});
+    if (v % 3 === 0) b.add({op: 'backup', name: 'kept'});
+    const current = chain.at(-1)!;
+    switch (v % 6) {
+      case 0: b.retire(current, 'revoke-store'); break;
+      case 1: b.retire(current, 'revoke-cli'); break;
+      case 2: b.retire(current, 'batch'); break;
+      case 3: b.retire(current, 'proposal'); break;
+      case 4: b.add({op: 'withdraw', recs: [current], reason}); break;
+      // Only an old version, with those before it: the one in force stays.
+      default: b.add({op: 'revoke', rec: chain.at(-2)!, via: 'store', version: 2});
+    }
+    b.add({op: 'look', history: true});
+    for (const text of [original, b.like(original)]) {
+      b.add({op: 'attempt', via: 'store', rec: b.name(text), text, ...later});
+    }
+    if (v % 3 !== 2) {
+      b.add({op: 'restore', target: 'b', bundle: 'kept', ledger: 'current', watermark: 'current'},
+        {op: 'use', instance: 'b'}, {op: 'look', history: true});
+    }
+    b.shake();
+  },
+  // Corrected, exported and restored elsewhere, where the history does not travel: retiring the note there leaves no
+  // mark of what it replaced, so that text can be saved again.
+  'open-restored-history': (b, v) => {
+    const first = {labels: {kind: 'decision', project: 'uno'}, date: day(1), source: 'primera'};
+    const later = {labels: {kind: 'regla', project: 'dos'}, date: day(2), source: 'cambio'};
+    const original = b.phrase();
+    const old = b.name(original);
+    b.add({op: 'save', rec: old, text: original, via: 'store', ...first});
+    b.save();
+    const text = b.phrase();
+    const current = b.name(text);
+    b.add({op: 'attempt', via: 'correct', rec: current, text, ...later, replaces: old},
+      {op: 'backup', name: 'kept'},
+      {op: 'restore', target: 'b', bundle: 'kept', ledger: 'current', watermark: 'current'}, {op: 'use', instance: 'b'});
+    b.retire(current, v % 2 ? 'revoke-store' : 'batch');
+    b.add({op: 'attempt', via: 'store', rec: b.name(original), text: original, ...later}, {op: 'look'});
+  },
 };
 
 export function generate(seed: number, perFamily?: number): Scenario[] {
   const out: Scenario[] = [];
   FAMILIES.forEach((family, f) => {
-    const count = perFamily ?? ((LIMIT as readonly string[]).includes(family) ? PER_LIMIT : PER_ADVERSE);
+    const count = perFamily ?? (([...LIMIT, ...OPEN] as readonly string[]).includes(family) ? PER_LIMIT : PER_ADVERSE);
     for (let v = 0; v < count; v++) {
       // Each scenario has its own stream, so adding one does not change the others.
       const b = builder(mulberry32(Math.imul(seed, 2654435761) ^ Math.imul(f + 1, 40503) ^ Math.imul(v + 1, 2246822519)));
       variants[family](b, v);
-      b.add({op: 'look', full: true});
+      b.add({op: 'look', full: true, ...((LABELLED as readonly string[]).includes(family) && {history: true})});
       out.push({id: `${family}-${String(v).padStart(2, '0')}`, family, steps: b.steps});
     }
   });

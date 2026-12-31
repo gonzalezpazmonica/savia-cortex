@@ -1,3 +1,4 @@
+import { HANG_MS } from './support/hang.ts';
 import assert from 'node:assert/strict';
 import { type ChildProcess, spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -96,7 +97,7 @@ function busyLimits(t: TestContext) {
   };
 }
 
-test('observe waits for a writer that holds the lock longer than the old 3 s limit', {timeout: 30_000}, async t => {
+test('observe waits for a writer that holds the lock longer than the old 3 s limit', {timeout: HANG_MS}, async t => {
   const h = setup(t);
   const writer = await h.hold('BEGIN IMMEDIATE');
   const started = Date.now();
@@ -126,7 +127,7 @@ test('observe waits for a writer that holds the lock longer than the old 3 s lim
   assert.ok(Date.now() - started >= 3500, 'it must have waited for the writer, not skipped it');
 });
 
-test('the wait is bounded: a lock held past the limit fails explicitly, with its cause', {timeout: 30_000}, async t => {
+test('the wait is bounded: a lock held past the limit fails explicitly, with its cause', {timeout: HANG_MS}, async t => {
   const h = setup(t);
   const writer = await h.hold('BEGIN IMMEDIATE');
   const limits = busyLimits(t);
@@ -159,7 +160,7 @@ test('the wait is bounded: a lock held past the limit fails explicitly, with its
   await writer.release();
 });
 
-test('a lock that outlasts the wait on the very first read keeps its cause (not read as a missing FTS5)', {timeout: 30_000}, async t => {
+test('a lock that outlasts the wait on the very first read keeps its cause (not read as a missing FTS5)', {timeout: HANG_MS}, async t => {
   const h = setup(t);
   const writer = await h.hold('BEGIN EXCLUSIVE');
   const limits = busyLimits(t);
@@ -176,7 +177,7 @@ test('a lock that outlasts the wait on the very first read keeps its cause (not 
 
 // SC-010 B12: a batch that retires many records holds the exclusive lock for the whole of its
 // COMMIT, longer since freed pages are zeroed (SC-009). A reader waits as long as a tool call may take.
-test('a read-only store waits for a commit that holds the lock longer than the old 3 s limit', {timeout: 30_000}, async t => {
+test('a read-only store waits for a commit that holds the lock longer than the old 3 s limit', {timeout: HANG_MS}, async t => {
   const h = setup(t);
   const writer = await h.hold('BEGIN EXCLUSIVE');
   const mark = join(h.dir, 'read-attempt');

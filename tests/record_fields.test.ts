@@ -1,5 +1,6 @@
 // SC-006 annex A4: kind, project and the door a note came in by are fields of the note, not labels inside its
 // text. Invented data only.
+import { HANG_MS } from './support/hang.ts';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -346,7 +347,7 @@ test('C4: nobody declares its own door, and observe refuses a field it does not 
 
 const FIELDS = ['kind', 'project', 'entered_via', 'principal'];
 const TABLES = ['records', 'superseded_texts', 'supersessions', 'claims', 'claim_refs', 'statement_sources', 'withdrawals',
-  'withdrawal_sources', 'receipts', 'withdrawal_overrides'];
+  'withdrawal_sources', 'receipts', 'withdrawal_overrides', 'dependencies'];
 
 // A database with every kind of note, taken back to what the version before this one wrote: `records` without the
 // new columns, no guard and number 1.
@@ -416,10 +417,10 @@ test('C5: a database of the version before is read as it is, and opening it to w
     assert.equal(save(store, 'live', 'amapola vigente'), live);
   });
   assert.deepEqual(rows(f.database), held);
-  assert.equal(shape(f.database).number, 6);
+  assert.equal(shape(f.database).number, 10);
 });
 
-test('C5: cut at each step, the database is the one of before or the new one, and the next command finishes it', {timeout: 600_000}, async t => {
+test('C5: cut at each step, the database is the one of before or the new one, and the next command finishes it', {timeout: HANG_MS}, async t => {
   const {f} = before(t);
   const held = rows(f.database);
   const run = (n: number, steps?: string) => new Promise<{path: string; signal: string | null; stderr: string}>(resolve => {
@@ -440,7 +441,7 @@ test('C5: cut at each step, the database is the one of before or the new one, an
   const whole = await run(0, log);
   assert.equal(whole.signal, null, whole.stderr);
   const after = shape(whole.path);
-  assert.deepEqual([after.number, after.fields], [6, 4]);
+  assert.deepEqual([after.number, after.fields], [10, 4]);
   assert.ok(Number(after.guards) > 0);
   const steps = readFileSync(log, 'utf8').trim().split('\n');
   const commit = steps.indexOf('exec COMMIT') + 1;

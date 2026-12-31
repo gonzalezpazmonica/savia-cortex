@@ -14,7 +14,7 @@ test('README starts with what it does today and a five minute try; what is missi
   const [, after] = read('README.md').split('\n## What Cortex does today\n');
   const today = after.split('\n## Not built yet\n')[0];
   const operations = [...read('src/cli.ts').match(/const operations = \[([^\]]+)\]/)![1].matchAll(/'(\w+)'/g)].map(match => match[1]);
-  for (const name of [...operations, 'proposals', ...[...TOOLS, ...PROPOSAL_TOOLS].map(tool => tool.name)]) {
+  for (const name of [...operations, 'read', 'proposals', ...[...TOOLS, ...PROPOSAL_TOOLS].map(tool => tool.name)]) {
     assert.match(today, new RegExp(`\`${name}\``), name);
   }
 });

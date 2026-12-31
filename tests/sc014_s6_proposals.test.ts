@@ -1,5 +1,7 @@
+import { HANG_MS } from './support/hang.ts';
 import assert from 'node:assert/strict';
-import { renameSync } from 'node:fs';
+import { mkdtempSync, renameSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -57,10 +59,17 @@ test('criterion 6: accept without the answer changes nothing and leaves it pendi
 });
 
 test('without the key, show says it could not check and accept fails closed', t => {
+  // The key is taken away from a state directory of this test: another test file may be using the shared one.
+  const shared = process.env.CORTEX_STATE_DIR;
+  const state = mkdtempSync(join(tmpdir(), 'cortex-own-state-'));
+  process.env.CORTEX_STATE_DIR = state;
+  t.after(() => {
+    if (shared === undefined) delete process.env.CORTEX_STATE_DIR; else process.env.CORTEX_STATE_DIR = shared;
+    rmSync(state, {recursive: true, force: true});
+  });
   const {f, id, hash} = proposedAgain(t);
   const key = join(process.env.CORTEX_STATE_DIR!, 'withdrawal.key');
   renameSync(key, key + '.away');
-  t.after(() => renameSync(key + '.away', key));
   assert.match(JSON.parse(f.cli('show', [id, '--json']).stdout).proposal.withdrawn_check_problem, /^WITHDRAWAL_KEY_MISSING/);
   assert.match(f.cli('show', [id]).stdout, /No se ha podido comprobar/);
   const run = f.cli('accept', [id, '--hash', hash, '--json']);
@@ -69,7 +78,7 @@ test('without the key, show says it could not check and accept fails closed', t 
   assert.equal(f.cli('accept', [id, '--hash', hash, '--skip-withdrawal-check']).status, 0);
 });
 
-test('criterion 6: the MCP proposal tools answer alike for a withdrawn text and a new one', {timeout: 90_000}, async t => {
+test('criterion 6: the MCP proposal tools answer alike for a withdrawn text and a new one', {timeout: HANG_MS}, async t => {
   const f = proposalsFixture(t);
   const gone = f.seed('gone', TEXT);
   f.main(store => store.execute(scope, 'revoke', {record_id: gone, expected_version: 1, reason: 'x', idempotency_key: 'r'}));

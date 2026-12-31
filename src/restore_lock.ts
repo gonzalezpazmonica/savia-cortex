@@ -118,21 +118,18 @@ function identityOf(file: string): string | undefined {
 }
 
 // Removes the lock when its owner is gone. Returns true when the lock is absent afterwards.
-// `afterRead` and `afterRename` are test seams: they run between judging the owner and moving
-// the file away, and right after the file was moved away.
-export function clearIfStale(lock: string, afterRead?: () => void, afterRename?: () => void): boolean {
+export function clearIfStale(lock: string): boolean {
   const judged = seen(lock);
   if (judged === undefined) return ownerExists(lock) === false;
   try {
-    return retire(lock, judged, afterRead, afterRename);
+    return retire(lock, judged);
   } finally {
     closeSync(judged.fd);
   }
 }
 
-function retire(lock: string, judged: Seen, afterRead?: () => void, afterRename?: () => void): boolean {
+function retire(lock: string, judged: Seen): boolean {
   if (!isOrphan(lock, judged.content)) return false;
-  afterRead?.();
   const grave = `${lock}.stale-${process.pid}-${Date.now()}`;
   try {
     renameSync(lock, grave);
@@ -140,7 +137,6 @@ function retire(lock: string, judged: Seen, afterRead?: () => void, afterRename?
     // Somebody else removed or replaced it first; the caller looks again.
     return ownerExists(lock) === false;
   }
-  afterRename?.();
   // The rename takes whatever file sits at the path now. If it is not the orphan we judged
   // (see isSameFile), it is a live lock that replaced it: put it back and report the lock as
   // present.

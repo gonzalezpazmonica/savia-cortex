@@ -1,6 +1,7 @@
 // SC-012: protections of the paired page that the other files would not miss if they were removed:
 // limits on connections and requests, what a nonce and a session are tied to, what is written before
 // a decision applies, and what is refused before listening.
+import { until } from './support/hang.ts';
 import assert from 'node:assert/strict';
 import { renameSync, symlinkSync } from 'node:fs';
 import { connect, type Socket } from 'node:net';
@@ -11,18 +12,20 @@ import { startPairedPhone } from '../src/phone.ts';
 import { PhoneState } from '../src/phone_state.ts';
 import { newPhone, send } from './support/phone_client.ts';
 import { makeCert, phoneDir } from './support/phone_tls.ts';
+import { loopbackAsPrivate } from './support/loopback.ts';
 
-const TEST = {loopbackForTests: true};
+// The pages of these tests listen on this computer only.
+loopbackAsPrivate();
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 // A server that starts when it should not is closed, so the test fails instead of hanging.
-const refusal = (dir: string) => startPairedPhone(dir, TEST).then(server => server.close());
+const refusal = (dir: string) => startPairedPhone(dir).then(server => server.close());
 
 async function setup(t: TestContext, config: Record<string, unknown> = {}) {
   const made = phoneDir(t, config);
   const state = new PhoneState(made.dir);
   t.after(() => state.close());
   const code = state.createCode();
-  const server = await startPairedPhone(made.dir, TEST);
+  const server = await startPairedPhone(made.dir);
   t.after(() => server.close());
   // Paired, confirmed on the computer and with a session.
   const authorized = async (pairingCode = state.createCode()) => {
@@ -48,7 +51,7 @@ async function hold(t: TestContext, port: number, from: string[], expected: numb
     await new Promise<void>(resolve => { socket.once('connect', resolve); socket.once('close', () => resolve()); });
   }
   // The handshake limit of the server is 10 s: nothing else closes these before that.
-  for (let i = 0; i < 100 && dropped < expected; i++) await sleep(20);
+  await until(() => dropped >= expected, `${expected} dropped connections`);
   await sleep(200);
   return dropped;
 }

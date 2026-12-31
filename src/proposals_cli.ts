@@ -7,7 +7,7 @@ import { warnBackup } from './backup_warning.ts';
 import { CortexError, SimilarExists, WithdrawnBefore } from './errors.ts';
 import { isExpired, loadIdentity } from './identity.ts';
 import { ProposalStore, type ProposalView } from './proposal_store.ts';
-import { commandLine, describe, describeHistory, describeList, describeOutcome, describeRejection, describeVersions, explain,
+import { commandLine, describe, describeHistory, describeList, describeOutcome, describeRejection, describeRested, describeVersions, explain,
   type Same } from './proposal_view.ts';
 import { correctedLabels, NO_FIELDS, sharedLabels, type Target } from './schema.ts';
 import { Store } from './store.ts';
@@ -218,6 +218,9 @@ function run(args: Args): number {
         }
       }
       const accepted = outcome.state === 'ACCEPTED';
+      // SC-007 annex A7: kept with the receipt, so that a repeated yes says the same.
+      const rested = !accepted || outcome.proposal.operation === 'observe' ? undefined :
+        main.acceptances([{...scope, id: args.id}])[0]?.[1].rested_on_it;
       const corrected = outcome.proposal.operation !== 'correct' ? [] :
         several(outcome.proposal) ?? [outcome.proposal.payload?.record_id].filter(id => typeof id === 'string');
       const kept = !accepted || corrected.length === 0 ? undefined :
@@ -228,10 +231,11 @@ function run(args: Args): number {
         operation: outcome.proposal.operation, already_decided: outcome.repeated, error: outcome.failure_code,
         applied: outcome.applied, ...(outcome.alreadySaved ? {already_saved: true} : {}), ...(watermark === undefined ? {} : {watermark}),
         ...(watermarkProblem === undefined ? {} : {watermark_problem: watermarkProblem}),
+        ...(rested === undefined ? {} : {rested_on_it: rested}),
       }, () => {
         const returned = main.warnings.find(warning => warning.warning === 'UNION_UNDONE')?.record_ids;
         return describeOutcome(outcome, watermark, watermarkProblem, kept, returned?.length,
-          returned && main.setAsideAmong(scope.namespace, returned).length);
+          returned && main.setAsideAmong(scope.namespace, returned).length) + describeRested(rested, outcome.proposal.operation);
       });
       // Only an accepted note takes room in a backup, as with observe; a withdrawal saves no record.
       if (accepted && outcome.proposal.operation !== 'revoke' && !outcome.alreadySaved) warnBackup(main, scope);

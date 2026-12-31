@@ -1,3 +1,4 @@
+import { HANG_MS } from './support/hang.ts';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { appendFileSync, copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -79,7 +80,7 @@ const READS = (f: Fixture): Array<[string, Json]> => [['cortex_search', {query: 
 
 // --- C1 ---
 
-test('C1: a database older than its ledger is said over MCP as on the command line, as code and count', {timeout: 60_000}, async t => {
+test('C1: a database older than its ledger is said over MCP as on the command line, as code and count', {timeout: HANG_MS}, async t => {
   const f = fixture(t, 3);
   olderCopy(f, 2);
   assert.match(cli(f, 'search', {query: SECRET, limit: 5}).stderr, /"WITHDRAWN_BY_LEDGER"/);
@@ -92,14 +93,14 @@ test('C1: a database older than its ledger is said over MCP as on the command li
   }
 });
 
-test('C1: the count is exact past the hundred identifiers the store keeps', {timeout: 120_000}, async t => {
+test('C1: the count is exact past the hundred identifiers the store keeps', {timeout: HANG_MS}, async t => {
   const f = fixture(t, 102);
   olderCopy(f, 101);
   const s = await connect(t, f);
   assert.deepEqual((await s.data('cortex_search', {query: SECRET})).warnings, [{code: 'WITHDRAWN_BY_LEDGER', count: 101}]);
 });
 
-test('C1: a damaged ledger is said over MCP as on the command line; a healthy database says nothing', {timeout: 60_000}, async t => {
+test('C1: a damaged ledger is said over MCP as on the command line; a healthy database says nothing', {timeout: HANG_MS}, async t => {
   const f = fixture(t);
   const s = await connect(t, f);
   for (const [name, args] of READS(f)) assert.deepEqual((await s.data(name, args)).warnings, [], name);
@@ -113,7 +114,7 @@ test('C1: a damaged ledger is said over MCP as on the command line; a healthy da
   }
 });
 
-test('C1: a proposal reply carries the database warnings too', {timeout: 60_000}, async t => {
+test('C1: a proposal reply carries the database warnings too', {timeout: HANG_MS}, async t => {
   const f = fixture(t);
   olderCopy(f);
   const s = await connect(t, f, {proposing: true});
@@ -141,7 +142,7 @@ const INVALID: Array<[string, Json, string, RegExp]> = [
   ['cortex_proposal_status', {}, 'proposal_id', /required/],
 ];
 
-test('C2: an input error names the field and the rule, says to change the request and repeats nothing', {timeout: 90_000}, async t => {
+test('C2: an input error names the field and the rule, says to change the request and repeats nothing', {timeout: HANG_MS}, async t => {
   const f = fixture(t);
   const s = await connect(t, f, {proposing: true});
   for (const [name, args, field, rule] of INVALID) {
@@ -166,7 +167,7 @@ function assertAdvice(reply: Json, code: string, action: string) {
   assert.doesNotMatch(reply.content[1].text, /store\.sqlite|\/tmp|zanahoria/, code);
 }
 
-test('C2: every error says whether to retry, repair or change the request', {timeout: 90_000}, async t => {
+test('C2: every error says whether to retry, repair or change the request', {timeout: HANG_MS}, async t => {
   const f = fixture(t);
   const s = await connect(t, f);
   assertAdvice(await s.call('cortex_get', {record_id: 'absent'}), 'NOT_FOUND', 'change');
@@ -188,7 +189,7 @@ test('C2: every error says whether to retry, repair or change the request', {tim
   assert.match(ledger.content[1].text, /ledger/);
 });
 
-test('C2: a busy database says to retry, and is not the same sentence as a damaged one', {timeout: 60_000}, async t => {
+test('C2: a busy database says to retry, and is not the same sentence as a damaged one', {timeout: HANG_MS}, async t => {
   const f = fixture(t);
   const s = await connect(t, f);
   const lock = new DatabaseSync(f.database);
@@ -201,7 +202,7 @@ test('C2: a busy database says to retry, and is not the same sentence as a damag
   }
 });
 
-test('C2: a proposal refusal keeps its structured content and adds the advice', {timeout: 60_000}, async t => {
+test('C2: a proposal refusal keeps its structured content and adds the advice', {timeout: HANG_MS}, async t => {
   const f = fixture(t);
   const s = await connect(t, f, {proposing: true});
   const reply = await s.call('cortex_propose_revoke', {record_id: f.ids[0], expected_version: 9, reason: 'inventado'});
@@ -211,7 +212,7 @@ test('C2: a proposal refusal keeps its structured content and adds the advice', 
 
 // --- C3 ---
 
-test('C3: cortex_status reads the database: proposing, live notes, pending proposals and version', {timeout: 60_000}, async t => {
+test('C3: cortex_status reads the database: proposing, live notes, pending proposals and version', {timeout: HANG_MS}, async t => {
   const f = fixture(t, 3);
   const store = new Store(f.database);
   store.execute(scope, 'revoke', {record_id: f.ids[0], expected_version: 1, reason: 'inventado', idempotency_key: 'gone'});
@@ -238,14 +239,14 @@ test('C3: cortex_status reads the database: proposing, live notes, pending propo
   assert.doesNotMatch(JSON.stringify(body), new RegExp(SECRET));
 });
 
-test('C3: live notes leave out what an older database still holds', {timeout: 60_000}, async t => {
+test('C3: live notes leave out what an older database still holds', {timeout: HANG_MS}, async t => {
   const f = fixture(t, 3);
   olderCopy(f);
   const s = await connect(t, f);
   assert.equal((await s.data('cortex_status')).data.records, 2);
 });
 
-test('C3: with a database that cannot be read, cortex_status says so', {timeout: 60_000}, async t => {
+test('C3: with a database that cannot be read, cortex_status says so', {timeout: HANG_MS}, async t => {
   const f = fixture(t);
   const s = await connect(t, f);
   const db = new DatabaseSync(f.database);
@@ -256,7 +257,7 @@ test('C3: with a database that cannot be read, cortex_status says so', {timeout:
 
 // --- C4 ---
 
-test('C4: limit is 10 when missing', {timeout: 60_000}, async t => {
+test('C4: limit is 10 when missing', {timeout: HANG_MS}, async t => {
   const f = fixture(t, 12);
   const s = await connect(t, f);
   for (const name of ['cortex_search', 'cortex_find']) {
@@ -276,7 +277,7 @@ function payloads(f: Fixture): Json[] {
   }
 }
 
-test('C4: text is enough; the server fills the time, the source is «not declared» and a repeat does not duplicate', {timeout: 60_000}, async t => {
+test('C4: text is enough; the server fills the time, the source is «not declared» and a repeat does not duplicate', {timeout: HANG_MS}, async t => {
   const f = fixture(t);
   const before = new Date().toISOString();
   const s = await connect(t, f, {proposing: true});
@@ -298,7 +299,7 @@ test('C4: text is enough; the server fills the time, the source is «not declare
   assert.deepEqual(conflict.structuredContent, {error: 'CONFLICT'});
 });
 
-test('C4: a revocation needs no key nor provenance, and a repeat does not duplicate', {timeout: 60_000}, async t => {
+test('C4: a revocation needs no key nor provenance, and a repeat does not duplicate', {timeout: HANG_MS}, async t => {
   const f = fixture(t);
   const s = await connect(t, f, {proposing: true});
   const args = {record_id: f.ids[0], expected_version: 1, reason: 'inventado'};
@@ -307,7 +308,7 @@ test('C4: a revocation needs no key nor provenance, and a repeat does not duplic
   assert.equal(payloads(f).length, 1);
 });
 
-test('C4: once a proposal ended without saving, the same call proposes again', {timeout: 60_000}, async t => {
+test('C4: once a proposal ended without saving, the same call proposes again', {timeout: HANG_MS}, async t => {
   const f = fixture(t);
   const s = await connect(t, f, {proposing: true});
   const args = {text: 'una nota que se descarta'};
@@ -320,7 +321,7 @@ test('C4: once a proposal ended without saving, the same call proposes again', {
   assert.deepEqual((await s.data('cortex_propose_observe', args)).data, second);
 });
 
-test('C4: a note saved and then withdrawn is proposed again, like a new one', {timeout: 60_000}, async t => {
+test('C4: a note saved and then withdrawn is proposed again, like a new one', {timeout: HANG_MS}, async t => {
   const f = fixture(t);
   const s = await connect(t, f, {proposing: true});
   const args = {text: 'una nota que se guarda'};
@@ -341,10 +342,10 @@ test('C4: a note saved and then withdrawn is proposed again, like a new one', {t
 
 // --- C5 ---
 
-const VERSIONS = {cortex_status: '2', cortex_search: '3', cortex_find: '3', cortex_get: '3', cortex_history: '2',
+const VERSIONS = {cortex_status: '2', cortex_search: '3', cortex_find: '3', cortex_get: '4', cortex_history: '2', cortex_context: '2', cortex_explain: '2',
   cortex_propose_observe: '3', cortex_propose_correct: '3', cortex_propose_revoke: '2', cortex_proposal_status: '1'};
 
-test('C5: each tool has its own schema version, and only the ones that changed moved', {timeout: 60_000}, async t => {
+test('C5: each tool has its own schema version, and only the ones that changed moved', {timeout: HANG_MS}, async t => {
   const f = fixture(t);
   const s = await connect(t, f, {proposing: true});
   assert.deepEqual(Object.fromEntries(s.tools.map(tool => [tool.name, tool._meta.schema_version])), VERSIONS);

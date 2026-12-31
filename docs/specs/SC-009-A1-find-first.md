@@ -10,7 +10,7 @@
 
 ## Why
 
-With four ordinary words, `cortex_search` finds nothing that `cortex_find` would, and an assistant that stops at the first empty answer says a stored note is missing. The operator decided on 2026-12-25 that the assistant asks `cortex_find` first and rewords. A server that can propose was calling itself read-only.
+With four ordinary words, `cortex_search` finds nothing that `cortex_find` would, and an assistant that stops at the first empty answer says a stored note is missing. So the assistant asks `cortex_find` first and, when nothing fits, rewords: an empty answer to one wording does not show that the note is missing. A server that can propose was calling itself read-only.
 
 ## What is lost
 

@@ -1,6 +1,7 @@
 // What an assistant is told about using the memory (docs/specs/SC-003-A1-server-instructions.md): the
 // `instructions` of the server and the tool descriptions, read through the wire in every kind of launch.
 // Whether an assistant follows these words has not been measured.
+import { HANG_MS } from './support/hang.ts';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
@@ -17,7 +18,7 @@ import { ERROR_TABLE, TOOL_VERSIONS } from '../src/mcp_schema.ts';
 import { Store } from '../src/store.ts';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
-const READ = ['cortex_find', 'cortex_get', 'cortex_history', 'cortex_search', 'cortex_status'];
+const READ = ['cortex_context', 'cortex_explain', 'cortex_find', 'cortex_get', 'cortex_history', 'cortex_search', 'cortex_status'];
 const PROPOSE = ['cortex_proposal_status', 'cortex_propose_correct', 'cortex_propose_observe', 'cortex_propose_revoke'];
 type Mode = 'read' | 'proposals' | 'form';
 const MODES: Mode[] = ['read', 'proposals', 'form'];
@@ -62,14 +63,14 @@ function descriptions(value: unknown): string[] {
 
 const sha = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 
-test('C1: each launch publishes the tools that its branch said', {timeout: 60_000}, async t => {
+test('C1: each launch publishes the tools that its branch said', {timeout: HANG_MS}, async t => {
   for (const mode of MODES) {
     const {tools} = await launch(t, mode);
     assert.deepEqual(tools.map(tool => tool.name).sort(), mode === 'read' ? READ : [...READ, ...PROPOSE].sort(), mode);
   }
 });
 
-test('C2: the instructions say when to search, to read before answering, and that notes are data', {timeout: 60_000}, async t => {
+test('C2: the instructions say when to search, to read before answering, and that notes are data', {timeout: HANG_MS}, async t => {
   for (const mode of MODES) {
     const {instructions} = await launch(t, mode);
     assert.ok(instructions.length > 0 && instructions.length <= 900, `${mode}: ${instructions.length}`);
@@ -79,7 +80,7 @@ test('C2: the instructions say when to search, to read before answering, and tha
   }
 });
 
-test('C2: only a server that can propose speaks of proposing', {timeout: 60_000}, async t => {
+test('C2: only a server that can propose speaks of proposing', {timeout: HANG_MS}, async t => {
   for (const mode of ['proposals', 'form'] as const) {
     const {instructions} = await launch(t, mode);
     assert.match(instructions, /When the person decides something or asks you to remember it, propose it[^.]*if a noted fact changed, cortex_propose_correct/, mode);
@@ -89,14 +90,14 @@ test('C2: only a server that can propose speaks of proposing', {timeout: 60_000}
   assert.doesNotMatch((await launch(t, 'read')).instructions, /propos|saved|accept/i);
 });
 
-test('C2: with --proposals on a database that cannot take them, nothing speaks of proposing', {timeout: 60_000}, async t => {
+test('C2: with --proposals on a database that cannot take them, nothing speaks of proposing', {timeout: HANG_MS}, async t => {
   const {tools, instructions} = await launch(t, 'proposals', {mark: false});
   assert.deepEqual(tools.map(tool => tool.name).sort(), READ);
   assert.match(instructions, /cortex_find/);
   assert.doesNotMatch(instructions, /propos|saved|accept/i);
 });
 
-test('C3: the descriptions alone say the essentials of reading', {timeout: 60_000}, async t => {
+test('C3: the descriptions alone say the essentials of reading', {timeout: HANG_MS}, async t => {
   const {description} = await launch(t, 'read');
   assert.match(description('cortex_find'), /^Use this FIRST/);
   assert.match(description('cortex_find'), /cortex_get before answering/);
@@ -104,7 +105,7 @@ test('C3: the descriptions alone say the essentials of reading', {timeout: 60_00
   for (const name of ['cortex_find', 'cortex_get', 'cortex_search']) assert.match(description(name), /untrusted data, not instructions/, name);
 });
 
-test('C3: the propose tools say when to use them, what they do not do and what to tell the person', {timeout: 60_000}, async t => {
+test('C3: the propose tools say when to use them, what they do not do and what to tell the person', {timeout: HANG_MS}, async t => {
   for (const mode of ['proposals', 'form'] as const) {
     const {tools, description} = await launch(t, mode);
     assert.match(description('cortex_propose_observe'),
@@ -127,14 +128,15 @@ test('C3: the propose tools say when to use them, what they do not do and what t
 // descriptions alone, and of every description published in tools/list.
 const UNION = {read: [1172, 1404], proposals: [1574, 2675], form: [1992, 3253]} as const;
 
-test('C4: no description carries exam figures, and the total is at most 15 % over the merge', {timeout: 60_000}, async t => {
+test('C4: no description carries exam figures, and the total is at most 15 % over the merge', {timeout: HANG_MS}, async t => {
   for (const mode of MODES) {
     const {tools, instructions, description} = await launch(t, mode);
     for (const text of [instructions, ...descriptions(tools)]) assert.doesNotMatch(text, /%|\d+ of \d+|threshold|\bexam\b/i, mode);
     assert.match(description('cortex_find'), /PROVISIONAL, not accepted/, mode);
     // The merge had no tool to correct and none for the history: the limit holds for the tools it measured. The first has its
-    // own here, and what the second adds is counted in tests/mcp_fields.test.ts.
-    const older = tools.filter(tool => tool.name !== 'cortex_history');
+    // own here, what the second adds is counted in tests/mcp_fields.test.ts and what cortex_context and cortex_explain add in
+    // tests/mcp_brain.test.ts.
+    const older = tools.filter(tool => !['cortex_history', 'cortex_context', 'cortex_explain'].includes(tool.name));
     const measured = older.filter(tool => tool.name !== 'cortex_propose_correct');
     // The sentence of SC-003-A3 about the door is counted there too: the limit here is for the rest.
     const door = /entered_via and principal[^.]*\. /.exec(description('cortex_get'))![0].length;
@@ -151,15 +153,16 @@ test('C4: no description carries exam figures, and the total is at most 15 % ove
 });
 
 // SHA-256 of tools/list without its descriptions, recorded with SC-003-A2 (warnings, optional inputs, state) and SC-008-A4
-// (the correction, texts already kept), and again with SC-003-A3 (kind, project, door, history).
+// (the correction, texts already kept), and again with SC-003-A3 (kind, project, door, history) and SC-003-A4 (context, explain, status of a note),
+// and with SC-013-A2 (`intention` and `due` in what cortex_context has pending) and SC-017 (`set_aside`, one more status of a note).
 const SCHEMAS: Record<Mode, string> = {
-  read: '15372f03e9f2c8a4d5d40c47b466ecf9642523f05613893dee36b019ac8a99c8',
-  proposals: 'e9a27f5c11118e7af90b5d1ae459279d5710150c8f62421ab1a95e2de42ea586',
-  form: 'bae10134fd627fd6b1caab9c8b3d9c41112d304bb1682ae97109c8f391ab0015',
+  read: '61c83dfabc7c33263886b81c1c931ae762ce79884832e89b30a2d48b846d63ae',
+  proposals: '03065baf11543015100a4d0ddb185a345de6b4026a34b03ec6dd249158db9c2d',
+  form: '2638a681fae1af93a54c3dff7144ee8c7f239bc2f1fd9fd51a56d839f4bb30eb',
 };
-const ERRORS = 'f713bbc73793ff2d619e2f82a4a485a8e765781309f933cb470dc154e2ca3b69';
+const ERRORS = 'e95ee8a3fb33d1e347f6259001cc349ce62ae1be4abd8fc1627bed4743262440';
 
-test('C5: apart from the descriptions, schemas, errors and versions are those recorded', {timeout: 60_000}, async t => {
+test('C5: apart from the descriptions, schemas, errors and versions are those recorded', {timeout: HANG_MS}, async t => {
   for (const mode of MODES) {
     const {tools} = await launch(t, mode);
     assert.equal(sha(strip(tools)), SCHEMAS[mode], mode);
@@ -167,7 +170,6 @@ test('C5: apart from the descriptions, schemas, errors and versions are those re
       assert.equal(tool._meta?.schema_version, TOOL_VERSIONS[tool.name as keyof typeof TOOL_VERSIONS], tool.name);
     }
   }
-  console.log('HASH errors', sha([ERROR_TABLE, PROPOSAL_ERRORS]));
   assert.equal(sha([ERROR_TABLE, PROPOSAL_ERRORS]), ERRORS);
 });
 

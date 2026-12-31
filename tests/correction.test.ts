@@ -1,4 +1,5 @@
 // SC-008 annex A3: correcting a note in one decision, and never keeping the same text twice. Invented data only.
+import { HANG_MS } from './support/hang.ts';
 import assert from 'node:assert/strict';
 import { copyFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -82,7 +83,7 @@ function halves(database: string, old: string) {
 
 for (const when of ['CORTEX_KILL_AT', 'CORTEX_KILL_AFTER']) {
   test(`C1: killed ${when === 'CORTEX_KILL_AT' ? 'before' : 'after'} any step, the database holds both halves or neither`,
-    {timeout: 600_000}, async t => {
+    {timeout: HANG_MS}, async t => {
       const cut = async (n: number) => {
         const {f, old, receipt} = corrected(t);
         const steps = join(f.dir, 'steps');
@@ -330,7 +331,7 @@ test('C6: a database and a proposal store made before this change open, keep the
   assert.deepEqual(live(f), [NEW, 'una nota pendiente'].sort());
 });
 
-test('C6: the migration of the proposal store, killed at each step, is finished by the next command', {timeout: 600_000}, async t => {
+test('C6: the migration of the proposal store, killed at each step, is finished by the next command', {timeout: HANG_MS}, async t => {
   for (let n = 1; ; n++) {
     const f = proposalsFixture(t);
     const waiting = f.propose('observe', observeInput());
@@ -372,7 +373,7 @@ function served(database: string, old: string) {
 
 for (const when of ['CORTEX_KILL_AT', 'CORTEX_KILL_AFTER']) {
   test(`C1: killed ${when === 'CORTEX_KILL_AT' ? 'before' : 'after'} any step, a reader is served exactly one of the two, ` +
-    'also after a no', {timeout: 600_000}, async t => {
+    'also after a no', {timeout: HANG_MS}, async t => {
     let next = 1, ended = false;
     await Promise.all(Array.from({length: 4}, async () => {
       while (!ended) {
@@ -433,7 +434,7 @@ async function killedYes(t: TestContext, when: string, make: () => ReturnType<ty
 for (const when of ['CORTEX_KILL_AT', 'CORTEX_KILL_AFTER']) {
   const side = when === 'CORTEX_KILL_AT' ? 'before' : 'after';
   test(`C1: a yes killed ${side} any step, whose proposal then expires, leaves the old note in force`,
-    {timeout: 600_000}, async t => {
+    {timeout: HANG_MS}, async t => {
     let expired = 0;
     await killedYes(t, when, () => corrected(t), ({f, old, receipt}, n) => {
       // Past the commit the correction is done: there is nothing left to expire.
@@ -446,7 +447,7 @@ for (const when of ['CORTEX_KILL_AT', 'CORTEX_KILL_AFTER']) {
   });
 
   test(`C1: a yes that comes after the proposal expired, killed ${side} any step, leaves the old note in force`,
-    {timeout: 600_000}, async t => {
+    {timeout: HANG_MS}, async t => {
     // Proposed eight days ago: the command finds it expired and is the one that records it.
     const late = () => {
       const f = proposalsFixture(t);
@@ -490,3 +491,43 @@ test('C2: a copy of the new text that derives from the corrected note is not ann
   assert.notEqual(applied, copy);
   assert.deepEqual(live(f), [NEW]);
 });
+
+// The reason of a correction is the words of who proposes it, and may quote a text that is withdrawn. `quoted` prepares
+// the fixture, corrects the note and returns the correction and what its reason quotes.
+const QUOTED = 'la amapola inventada se planta en marzo';
+const quoting = `antes ponía «${QUOTED.toUpperCase()}», y no`;
+for (const [label, quoted] of [
+  ['of a note already withdrawn', (f: ReturnType<typeof proposalsFixture>, old: string) => {
+    const gone = f.seed('gone', QUOTED);
+    f.main(store => store.execute(scope, 'revoke',
+      {record_id: gone, expected_version: 1, reason: 'sintético', idempotency_key: 'r'}));
+    reply(accept(f, f.propose('correct', correction(old, NEW, 'c', quoting))));
+  }],
+  ['of a derived note that the same correction withdraws', (f: ReturnType<typeof proposalsFixture>, old: string) => {
+    const derived = f.seed('derived', QUOTED);
+    f.main(store => store.execute(scope, 'claim_add', {idempotency_key: 'claim', statement: 'riego del invernadero',
+      support: [{record_id: old, group: 'g'}, {record_id: derived, derived_from: old}]}));
+    reply(accept(f, f.propose('correct', correction(old, NEW, 'c', quoting))));
+    assert.equal((f.main(store => store.execute(scope, 'get', {record_id: derived})) as Json).text, null);
+  }],
+] as const) {
+  test(`C3: proposals history does not give the text ${label}, quoted in a reason`, t => {
+    const f = proposalsFixture(t);
+    const old = f.seed('old', OLD);
+    quoted(f, old);
+    const said = () => ['', old].flatMap(id => [[], ['--json'], ...(id ? [['--with-text'], ['--with-text', '--json']] : [])]
+      .map(more => {
+        const run = f.cli('history', [...(id ? [id] : []), ...more]);
+        assert.equal(run.status, 0, run.stderr);
+        return run.stdout + run.stderr;
+      })).join('\n');
+    assert.match(said(), new RegExp(old));
+    assert.doesNotMatch(said(), /amapola/i);
+    // A reason kept by a version of before, which wrote the words beside the link.
+    const db = new DatabaseSync(f.database);
+    db.prepare('UPDATE supersessions SET reason=? WHERE old_id=?').run(quoting, old);
+    db.exec("DELETE FROM cortex_meta WHERE key='reasons_checked'");
+    db.close();
+    assert.doesNotMatch(said(), /amapola/i);
+  });
+}

@@ -46,8 +46,10 @@ test('cortex_get is how a hit is read before answering', () => {
 
 // The descriptions are sent to the model in every conversation: measured before this change, at 745db9e.
 test('the descriptions are not more than 20 % longer than before', () => {
-  const tools = TOOLS.reduce((sum, tool) => sum + tool.description!.length, 0);
-  const inputs = TOOLS.flatMap(tool => Object.values(tool.inputSchema.properties ?? {}))
+  // cortex_context and cortex_explain are a later change, bounded in tests/mcp_brain.test.ts.
+  const measured = TOOLS.filter(tool => !['cortex_context', 'cortex_explain'].includes(tool.name));
+  const tools = measured.reduce((sum, tool) => sum + tool.description!.length, 0);
+  const inputs = measured.flatMap(tool => Object.values(tool.inputSchema.properties ?? {}))
     .reduce((sum, value) => sum + ((value as {description?: string}).description?.length ?? 0), 0);
   assert.ok(tools <= 1485 * 1.2, `tool descriptions: ${tools}`);
   assert.ok(tools + inputs <= 1717 * 1.2, `with the input descriptions: ${tools + inputs}`);

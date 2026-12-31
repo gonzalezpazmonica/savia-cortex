@@ -15,7 +15,10 @@ The tray could only be answered in the terminal. A form shows four lines and a s
 - **What does not fit is read by pages.** The form says how many lines are missing. The person asks to read a card, Cortex shows each note in pages that fit, and goes back to the batch with the answers given still marked. The last page can take the answer. **A card with a cut text that was not read to the end is not applied**: it goes on waiting, and it is said. The exact repeats are the exception, because no text is lost.
 - **Nothing else changes anything**: closing, cancelling, a timeout, an error, a strange answer or a client without a form leave everything as it was and give the terminal command.
 - **`cortex_tidy_undo` asks to undo** a card or a batch, also through the form. What was withdrawn is not offered back. That a text was withdrawn in another note is said as any withdrawal ([SC-014](SC-014-withdrawn-content-seen-again.md) rule 5).
-- **The server only reads the main database.** `cortex ordenar` applies and undoes, in a process of its own. The history says that the yes was given in the `form`.
+- **Unions and lessons are cards too.** Of a [union](SC-024-verbatim-union.md) the form shows what the note would say (`Queda`) and the sentences that would stay out (`Fuera`); its two notes can be opened. Of a [lesson](SC-004-A1-lesson-candidates.md), the text that would be saved and its cases, with those that ended otherwise. The cases never fit in a row, so a lesson is always read before a yes. Undoing a lesson sets its note aside, and the form says what stops being used with it.
+- **What a [criterion](SC-029-criteria.md) resolved** is undone with `cortex_tidy_undo` and its `criterion_id`, which `cortex_criteria` gives.
+- **`cortex_tidy_search` looks for what to tidy.** By itself it runs the rules, asks nobody and sends nothing. With `with_model` it first runs `cortex ordenar buscar --con-modelo`, which only gives [its notice](SC-023-tidy-with-model.md). The form shows how many notes and calls, the destination, the model and the projects, and offers to read the whole notice and every note. Only a yes there runs the command again, with the fingerprint of that notice: what the [permission to send](SC-018-egress-permit.md) checks is checked then too. If a line of the notice does not fit, there is no yes to choose until it has been read. Without a form nothing is sent. The reply has counts and no text. `join` asks how to join the pairs that already wait.
+- **The server only reads the main database.** `cortex ordenar` searches, applies and undoes, in a process of its own. The history says that the yes was given in the `form`.
 - **The state says a count.** With `--tidy`, `cortex_status` goes to version `"3"` and adds `tidy: {waiting, message}`, never a text. `cortex_get` goes to `"4"` and adds `status`: `current`, `replaced`, `set_aside` or `withdrawn`. A tidy replaces and sets aside, and until now a note without text was described as withdrawn.
 
 ## What the form shows
@@ -38,10 +41,12 @@ Assumed, not measured: other clients, other versions and narrower screens. No cl
 ## What is lost, and limits
 
 - Reading a long note takes many pages: one of 60 lines takes 15.
+- Notes are taken out of a search one by one only in the terminal (`--without`).
+- A search with a model asks about one pair after another and the conversation waits for it. If the client gives up or cancels, the search stops; what it found stays and the next one goes on from there.
 - The kind of a note is given to the assistant and is not in the form. Its date, project and source are under the text, on the pages, cut if they do not fit.
 - To undo, the form says how many lines are missing and offers to read them, and does not require it: undoing brings back what the person already had.
 - `cortex_tidy_batch` takes off the tray a proposal whose notes changed. It is published as read-only because it changes no note and no answer.
 - A client, or something that answers for it, can answer for the person, as with [any form](SC-008-A2-form-approval.md#what-this-does-not-protect). That the assistant shows the texts as they come is asked for in the description and cannot be enforced; what the form says does not depend on it.
 - If the command that applies ends halfway, it is said, and asking again goes on without applying a card twice.
 
-Tests: `tests/mcp_tidy.test.ts`.
+Tests: `tests/mcp_tidy.test.ts`, `tests/mcp_tidy_everything.test.ts`.

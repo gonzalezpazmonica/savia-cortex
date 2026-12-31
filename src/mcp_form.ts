@@ -72,11 +72,16 @@ export const onScreen = (message: string): string => message.includes('\n') ? me
 // The title and the description of the field get one row each, marker included.
 const FIELD_ROW = 68;
 
-/** Runs a local command in a process of its own and gives the object it prints; an empty one if it prints none. */
-export function runCommand(args: string[], input?: string): Promise<Record<string, any>> {
+/**
+ * Runs a local command in a process of its own and gives the object it prints; an empty one if it prints none. If the call is
+ * cancelled the command is told to stop, and what it says before it ends is still read.
+ */
+export function runCommand(args: string[], input?: string, {timeout = COMMAND_TIMEOUT_MS, signal}: {timeout?: number; signal?: AbortSignal} = {}): Promise<Record<string, any>> {
   return new Promise(done => {
-    const child = execFile(process.execPath, [...FLAGS, ...args], {timeout: COMMAND_TIMEOUT_MS, maxBuffer: 4 * 1024 * 1024, encoding: 'utf8'},
+    const stop = () => { child.kill('SIGTERM'); };
+    const child = execFile(process.execPath, [...FLAGS, ...args], {timeout, maxBuffer: 4 * 1024 * 1024, encoding: 'utf8'},
       (_error, stdout, stderr) => {
+        signal?.removeEventListener('abort', stop);
         // Codes and warnings of the command (no payload text) go on to this server's log.
         for (const line of stderr.split('\n')) {
           // Why a yes over a withdrawn text is refused is for the person's terminal, not for this log.
@@ -84,6 +89,7 @@ export function runCommand(args: string[], input?: string): Promise<Record<strin
         }
         try { done(JSON.parse(stdout) as Record<string, any>); } catch { done({}); }
       });
+    if (signal?.aborted) stop(); else signal?.addEventListener('abort', stop, {once: true});
     if (input === undefined) return;
     // A command that ends before reading it all says so by its answer.
     child.stdin!.on('error', () => {});

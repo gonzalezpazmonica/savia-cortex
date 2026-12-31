@@ -1,3 +1,4 @@
+import { HANG_MS } from './support/hang.ts';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -224,7 +225,7 @@ test('the restore mark is rechecked inside the transaction that applies', t => {
   assert.equal(f.records().length, 0);
 });
 
-test('two acceptances at once, and an acceptance against a rejection, leave one decision', {timeout: 120_000}, async t => {
+test('two acceptances at once, and an acceptance against a rejection, leave one decision', {timeout: HANG_MS}, async t => {
   for (let round = 0; round < 3; round++) {
     const f = proposalsFixture(t);
     const receipt = f.propose('observe', observeInput());

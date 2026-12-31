@@ -1,3 +1,4 @@
+import { HANG_MS } from './support/hang.ts';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -10,7 +11,6 @@ import test, { type TestContext } from 'node:test';
 // The write may already be committed; retrying with the same idempotency key
 // must return one stable receipt without a second effect.
 const cli = new URL('../src/cli.ts', import.meta.url).pathname;
-const DEADLINE_MS = 10_000;
 const TEXT = 'synthetic lost response marker 7f3a';
 
 type Run = { status: number | null; signal: NodeJS.Signals | null; stdout: string; stderr: string };
@@ -27,7 +27,6 @@ function setup(t: TestContext) {
 // closeStdout: the parent closes its read end of the child's stdout before the
 // child gets any input, so the receipt line is written into a pipe with no reader.
 async function run(scope: string, db: string, operation: string, input: unknown, closeStdout: boolean): Promise<Run> {
-  const started = Date.now();
   const child = spawn(process.execPath, [
     '--disable-warning=ExperimentalWarning', '--experimental-strip-types', cli, operation, scope, db
   ], {stdio: ['pipe', 'pipe', 'pipe']});
@@ -46,15 +45,14 @@ async function run(scope: string, db: string, operation: string, input: unknown,
   child.stdin!.on('error', () => {});
   child.stdin!.end(JSON.stringify(input));
   let timer: NodeJS.Timeout | undefined;
-  const late = new Promise<'late'>(resolve => { timer = setTimeout(() => resolve('late'), DEADLINE_MS); });
+  const late = new Promise<'late'>(resolve => { timer = setTimeout(() => resolve('late'), HANG_MS); });
   const outcome = await Promise.race([closed, late]);
   clearTimeout(timer);
   if (outcome === 'late') {
     child.kill('SIGKILL');
     await closed;
-    assert.fail(`${operation} with closed stdout=${closeStdout} did not exit within ${DEADLINE_MS} ms`);
+    assert.fail(`${operation} with closed stdout=${closeStdout} did not exit within ${HANG_MS} ms`);
   }
-  assert.ok(Date.now() - started < DEADLINE_MS);
   return outcome;
 }
 

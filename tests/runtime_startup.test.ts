@@ -1,3 +1,4 @@
+import { HANG_MS } from './support/hang.ts';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -94,11 +95,11 @@ function run(preload: string, entry: string, args: string[], input: string) {
   return spawnSync(process.execPath, [
     '--disable-warning=ExperimentalWarning', '--experimental-strip-types', '--import', pathToFileURL(preload).href,
     entry, ...args,
-  ], {cwd: ROOT, encoding: 'utf8', input, timeout: 15_000});
+  ], {cwd: ROOT, encoding: 'utf8', input, timeout: HANG_MS});
 }
 
 for (const [name, entry, input] of [['CLI', 'src/cli.ts', '{}'], ['MCP server', 'src/mcp.ts', '']] as const) {
-  test(`${name} fails closed with a clear message when SQLite lacks FTS5`, {timeout: 30_000}, () => {
+  test(`${name} fails closed with a clear message when SQLite lacks FTS5`, {timeout: HANG_MS}, () => {
     withoutFts5((dir, preload) => {
       const scope = join(dir, 'scope.json');
       writeFileSync(scope, JSON.stringify({principal: 'fixture', namespace: 'one'}));

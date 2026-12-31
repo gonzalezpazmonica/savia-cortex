@@ -1,5 +1,7 @@
 // Shared fixtures of the SC-014 tests. Invented data only; every workspace has its own state directory, so
 // no key or mirror is shared between tests.
+import { timed } from './clock.ts';
+import { HANG_MS } from './hang.ts';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHmac } from 'node:crypto';
@@ -12,6 +14,12 @@ import { CortexError, Store, type StoreOptions } from '../../src/store.ts';
 export const scope = {principal: 'p', namespace: 'ns'};
 const root = join(import.meta.dirname, '..', '..');
 const NODE = ['--disable-warning=ExperimentalWarning', '--experimental-strip-types'];
+
+function standingStill<T>(run: () => T): T {
+  const {bigint} = process.hrtime;
+  process.hrtime.bigint = () => 0n;
+  try { return run(); } finally { process.hrtime.bigint = bigint; }
+}
 
 export function workspace(t: TestContext) {
   const dir = mkdtempSync(join(tmpdir(), 'cortex-sc014-'));
@@ -26,8 +34,13 @@ export function workspace(t: TestContext) {
   const scopePath = join(dir, 'scope.json');
   writeFileSync(scopePath, JSON.stringify(scope), {mode: 0o600});
   const db = join(dir, 'store.sqlite');
-  const open = (path = db, options: StoreOptions = {}, readOnly = false) => {
-    const store = new Store(path, readOnly, undefined, undefined, options);
+  const open = (path = db, {clock, ...options}: StoreOptions & {clock?: () => number} = {}, readOnly = false) => {
+    const store = timed(clock, () => new Store(path, readOnly, undefined, undefined, options));
+    // A copy is taken with the clock of its limit standing still, so that no test depends on how fast the machine is;
+    // a test of the limit opens its store itself.
+    const execute = store.execute.bind(store);
+    store.execute = ((...args: Parameters<Store['execute']>) =>
+      args[1] === 'export-set' ? standingStill(() => execute(...args)) : execute(...args)) as Store['execute'];
     stores.push(store);
     return store;
   };
@@ -59,7 +72,7 @@ export const keys = (w: Workspace) => readFileSync(w.key, 'utf8').split('\n').fi
 
 export function cli(w: Workspace, args: string[], input: unknown, env: Record<string, string> = {}) {
   return spawnSync(process.execPath, [...NODE, join(root, 'src', 'cli.ts'), ...args],
-    {input: JSON.stringify(input), encoding: 'utf8', timeout: 60_000, killSignal: 'SIGKILL',
+    {input: JSON.stringify(input), encoding: 'utf8', timeout: HANG_MS, killSignal: 'SIGKILL',
       env: {...process.env, CORTEX_STATE_DIR: w.state, ...env}});
 }
 
