@@ -353,7 +353,10 @@ test('C6: the search of the tray says how many dates it proposed, on the screen,
   assert.equal(JSON.parse(search(fresh(), '--json')).dates_proposed, 1);
   assert.match(search(fresh()), /1 fecha/);
   const s = await conversation(t, fresh());
-  assert.match((await s.call('cortex_tidy_search', {})).message, /1 fecha/);
+  const {message} = await s.call('cortex_tidy_search', {});
+  assert.match(message, /1 fecha/);
+  // One date is said as one.
+  assert.match(message, /1 fecha escrita en una nota: se decide en/);
 });
 
 test('the commands of the guide work as they are written', t => {
