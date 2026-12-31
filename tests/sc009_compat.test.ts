@@ -9,11 +9,11 @@ import { TOOLS } from '../src/mcp_schema.ts';
 // SC-003-A2, which moves the three to schema version "2" (warnings, optional limit, the state in cortex_status),
 // and cortex_search and cortex_get with SC-003-A3, which moves them to "3" (kind, project, first line, door).
 // cortex_get again as "4", which adds `status`: its list has the values of SC-003-A4 and those of SC-021; and as "5", which
-// adds `scope` and `use` (SC-036).
+// adds `scope` and `use` (SC-036), where a word of the scope that is a withdrawn text comes as "(hidden)".
 const BEFORE: Record<string, string> = {
   cortex_status: 'ea9bd5e9c199089669b9cba12e82119c486f1114338f6a6aeb73994790aa4877',
   cortex_search: '6484e414218076a738d8000864727c1d52407478f33a8e7bdb449783ef687ac8',
-  cortex_get: 'd234a5fa4a8c28f617978520cfe9157fa2fc5c1360e642ef8cc1187fda5cc70a',
+  cortex_get: 'fa1f0fa5fe6abbb071411097ac73c214e8ce16179a70f24ae7ef1736ecac591e',
 };
 
 // The descriptions of cortex_search (2026-12-24) and of cortex_get (2026-12-25, SC-009-A1) changed. Their
