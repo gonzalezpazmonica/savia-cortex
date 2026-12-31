@@ -25,7 +25,7 @@ const FAMILIES: Record<string, string[]> = {
   controles: verbsIn('control_cli.ts', /const VERBS = \[([^\]]*)\]/, /'([a-z-]+)'/g),
   proposals: verbsIn('proposals_cli.ts', /const VERBS = \[([^\]]*)\]/, /'([a-z-]+)'/g),
   review: verbsIn('review_cli.ts', /!\[([^\]]*)\]\.includes\(verb\)/, /'([a-z-]+)'/g),
-  preguntas: verbsIn('questions_cli.ts', /PREGUNTAS_USAGE = `([^`]*)`/, /(?:<database> |cortex preguntas |\|)(borrar|proponer|apagar|encender)/g),
+  preguntas: verbsIn('questions_cli.ts', /function preguntasCommand([^]*?)loadIdentity/, /(?:verb|argv\[0\]) === '([a-z][a-z-]*)'/g),
 };
 const NODE = ['--disable-warning=ExperimentalWarning', '--experimental-strip-types'];
 // The whole text of the note that is withdrawn. It is short so that it fits in every field of words: a class is of 32 bytes.
@@ -75,7 +75,104 @@ async function connect(t: TestContext, w: ReturnType<typeof world>) {
   return {tools, call, flags};
 }
 
-// What a command of `cortex` is that nothing here runs, and why it gives nothing of what the four keep.
+// What is asked for after the withdrawal, in one list: the test walks it, and what a new tool or order gives is looked at by
+// adding it here. In the order in which it is asked: the answers to what waits, last.
+type Scene = {w: ReturnType<typeof world>['w']; gone: string; kept: string; named: string; other: string; held: string; copy: string;
+  questionIds: () => string[]; pending: () => Json[]; waiting: () => Json[]; drafts: () => Json[]};
+type Orders = Record<string, (x: Scene) => Array<[args: string[], input?: unknown]>>;
+const two = ({w}: Scene) => [w.scope, w.db];
+const three = ({w}: Scene) => [w.scope, w.db, w.proposals];
+const TERMINAL: Orders = {
+  'nombres crear': x => [[['nombres', 'crear', ...three(x), '--nombre', GONE, '--clase', 'cosa']]],
+  'nombres otro': x => [[['nombres', 'otro', ...three(x), x.other, '--nombre', `${GONE} ter`]]],
+  'nombres unir': x => [[['nombres', 'unir', ...three(x), x.other, x.named]]],
+  'review propose': x => [x.gone, x.kept].map(id => [['review', 'propose', ...three(x)], {record_id: id, expected_version: 1, review_on: '2041-01-01'}]),
+  'controles guardar': x => [[['controles', 'guardar', ...three(x), '--buscar', GONE]]],
+  'controles actualizar': x => [[['controles', 'actualizar', ...three(x), x.held]]],
+  'controles borrar': x => [[['controles', 'borrar', ...three(x), x.held]]],
+  'preguntas proponer': x => x.questionIds().concat('none').slice(0, 1)
+    .map(id => [['preguntas', ...two(x), 'proponer', id, x.w.proposals], {text: 'La fresadora se engrasa en mayo.'}]),
+  find: x => [[['find', ...two(x)], {query: 'torno banco', limit: 10}]],
+  search: x => [[['search', ...two(x)], {query: 'torno', limit: 10}]],
+  read: x => [[['read', ...two(x)], {schema_version: 1, steps: [{op: 'start', max_bytes: 20000}]}]],
+  context: x => [[['context', ...two(x), '--json'], {intent: 'torno banco'}]],
+  'nombres que': x => [[['nombres', 'que', ...two(x), x.named]], [['nombres', 'que', ...two(x), 'el banco']]],
+  'nombres sugerir': x => [[['nombres', 'sugerir', ...three(x)]]],
+  'review list': x => [[['review', 'list', ...two(x)]], [['review', 'list', ...two(x), '--all']]],
+  'review suggest': x => [[['review', 'suggest', ...three(x)]]],
+  'controles pasar': x => [[['controles', 'pasar', ...two(x)]], [['controles', 'pasar', ...two(x), '--json']]],
+  'controles lista': x => [[['controles', 'lista', ...two(x)]]],
+  'controles pendientes': x => [[['controles', 'pendientes', ...three(x)]]],
+  preguntas: x => [[['preguntas', ...two(x)]], [['preguntas', ...two(x), '--json']]],
+  check: x => [[['check', ...two(x)]]],
+  'proposals list': x => [[['proposals', 'list', ...three(x)]], [['proposals', 'list', ...three(x), '--json']]],
+  'proposals show': x => x.pending().flatMap(one => [[['proposals', 'show', ...three(x), one.proposal_id]],
+    [['proposals', 'show', ...three(x), one.proposal_id, '--json']]]),
+  'agenda due': x => [[['agenda', 'due', ...two(x)]]],
+  'ordenar buscar': x => [[['ordenar', 'buscar', ...three(x)]]],
+  'export-set': x => [[['export-set', ...two(x)], {directory: x.copy}]],
+  'check-set': x => [[['check-set', x.w.scope], {directory: x.copy}]],
+  status: x => [[['status', ...two(x)]]],
+};
+// What says yes or no to all that waits, and what is read after it.
+const ANSWERS: Orders = {
+  'proposals accept': x => x.waiting().map(one => [['proposals', 'accept', ...three(x), one.proposal_id, '--hash', one.payload_hash]]),
+  'proposals reject': x => x.waiting().map(one => [['proposals', 'reject', ...three(x), one.proposal_id]]),
+  'controles aceptar': x => x.drafts().slice(0, 1).map(draft => [['controles', 'aceptar', ...three(x), draft.draft_id]]),
+  'controles rechazar': x => x.drafts().slice(1).map(draft => [['controles', 'rechazar', ...three(x), draft.draft_id]]),
+  'nombres no-es': x => [[['nombres', 'no-es', ...two(x), x.other, x.kept]]],
+  'nombres si-es': x => [[['nombres', 'si-es', ...two(x), x.other, x.kept]]],
+  'nombres olvidar': x => [[['nombres', 'olvidar', ...two(x), x.other, '--nombre', GONE]]],
+  'preguntas borrar': x => [[['preguntas', ...two(x), 'borrar', '--todas']]],
+  'preguntas apagar': () => [[['preguntas', 'apagar']]],
+  'preguntas encender': () => [[['preguntas', 'encender']]],
+  'proposals history': x => [[['proposals', 'history', ...three(x)]], [['proposals', 'history', ...three(x), x.gone, '--with-text']]],
+  'proposals list': x => [[['proposals', 'list', ...three(x), '--all']], [['proposals', 'list', ...three(x), '--all', '--json']]],
+  'controles lista': x => [[['controles', 'lista', ...two(x)]]],
+  'nombres que': x => [[['nombres', 'que', ...two(x), 'el banco']]],
+  find: x => [[['find', ...two(x)], {query: 'torno banco', limit: 10}]],
+};
+const from = {provenance: {source_ref: 'fixture:mcp', observed_at: '2026-01-01T00:00:00Z'}};
+const MCP: Record<string, (x: Scene) => Json[]> = {
+  cortex_about: x => [{name: x.named}, {name: 'el banco'}],
+  cortex_questions: () => [{}],
+  cortex_control_check: () => [{}],
+  cortex_control_propose: x => [{replaces: x.held}, {replaces: x.held, remove: true}],
+  cortex_find: () => [{query: 'torno banco'}],
+  cortex_search: () => [{query: 'torno'}],
+  cortex_context: () => [{intent: 'torno banco'}],
+  cortex_get: x => [{record_id: x.gone}, {record_id: x.kept}],
+  cortex_history: x => [{record_id: x.gone}],
+  cortex_status: () => [{}],
+  cortex_propose_review: x => [{record_id: x.gone, expected_version: 1, no_date: true, idempotency_key: 'm1', ...from}],
+  cortex_propose_observe: () => [{text: 'La sierra se afila en junio.', expected_version: 0, idempotency_key: 'm2', ...from}],
+  cortex_propose_correct: x => [{record_id: x.kept, expected_version: 1, text: 'El banco de trabajo se limpia los jueves.', reason: 'synthetic', idempotency_key: 'm3', ...from}],
+  cortex_propose_revoke: x => [{record_id: x.kept, expected_version: 1, reason: 'synthetic', idempotency_key: 'm4', ...from}],
+  cortex_propose_name: x => [{action: 'alias', entity_id: x.other, name: GONE, idempotency_key: 'm5'},
+    {action: 'merge', entity_id: x.other, retired_id: x.named, idempotency_key: 'm6'}],
+  cortex_explain: () => [{claim_id: 'none'}],
+  cortex_tidy_search: () => [{}],
+  cortex_tidy_batch: () => [{}],
+  cortex_tidy_ask: () => [{kind: 'repeated', batch_hash: '0'.repeat(64)}],
+  cortex_tidy_undo: () => [{id: 'none'}],
+  cortex_criteria: () => [{}],
+  cortex_criterion_propose: () => [{}],
+  cortex_criterion_ask: () => [{draft_id: 'none'}],
+  cortex_proposal_status: x => x.pending().map(one => ({proposal_id: one.proposal_id})),
+};
+// Tools of the server and orders of the four that the lists above leave out, each with its reason. None today.
+const MCP_EXCLUDED: Record<string, string> = {};
+const ORDERS_EXCLUDED: Record<string, string> = {};
+
+// Every command of `cortex`, read from its source.
+const source = (path: string) => readFileSync(join(root, path), 'utf8');
+const commands = () => {
+  const cliSource = source('src/cli.ts');
+  return [...new Set([...cliSource.matchAll(/(?:args|given)\[0\] === '([a-z-]+)'/g)].map(found => found[1]!)
+    .concat([...[.../const operations = \[([^\]]*)\]/.exec(cliSource)![1]!.matchAll(/'([a-z-]+)'/g)].map(found => found[1]!)], 'read'))];
+};
+
+// What a command of `cortex` is that the lists above do not have, and why.
 const NOT_RUN: Record<string, string> = {
   where: 'says two paths', observe: 'writes a note; run to set the scene', revoke: 'writes; run to set the scene', batch: 'writes notes',
   claims: 'claims and their notes', depends: 'conditions of notes', episodes: 'their own file', lessons: 'from episodes',
@@ -83,6 +180,8 @@ const NOT_RUN: Record<string, string> = {
   'set-aside': 'says identifiers', recover: 'says identifiers', salida: 'what may go to a model, of notes in use', modelo: 'the exam of a model',
   criterio: 'the criteria of the tray', uses: 'counts by identifier', research: 'inquiries', perceive: 'from a text of work to proposals',
 };
+// Run by the test itself, each into a database of its own, and what they write is looked at whole.
+const BY_HAND: Record<string, string> = {export: 'its bundle', restore: 'from that bundle', 'restore-set': 'from the copies in parts'};
 // The scripts that open a memory and that nothing here runs: they measure on invented data of their own.
 const NOT_RUN_SCRIPTS = /^(measure_|probe_|sc0|memory_value|withdrawal_bank)/;
 const NOT_RUN_FLAGS: Record<string, string> = {
@@ -179,46 +278,25 @@ test('a withdrawn text comes out of none of what the four add, in the terminal o
   };
   const [held] = done(['controles', 'lista', w.scope, w.db]).questions.filter((one: Json) => one.question === null);
   assert.ok(held, 'the question that says it is still there, without its words');
-  read('nombres crear', ['nombres', 'crear', w.scope, w.db, w.proposals, '--nombre', GONE, '--clase', 'cosa']);
-  read('nombres otro', ['nombres', 'otro', w.scope, w.db, w.proposals, other, '--nombre', `${GONE} ter`]);
-  read('nombres unir', ['nombres', 'unir', w.scope, w.db, w.proposals, other, named]);
-  for (const id of [gone, kept]) read('review propose', ['review', 'propose', w.scope, w.db, w.proposals], {record_id: id, expected_version: 1, review_on: '2041-01-01'});
-  read('controles guardar', ['controles', 'guardar', w.scope, w.db, w.proposals, '--buscar', GONE]);
-  read('controles actualizar', ['controles', 'actualizar', w.scope, w.db, w.proposals, held.id]);
-  read('controles borrar', ['controles', 'borrar', w.scope, w.db, w.proposals, held.id]);
-  for (const one of done(['preguntas', w.scope, w.db, '--json']).questions.map((q: Json) => q.id).concat('none').slice(0, 1)) {
-    read('preguntas proponer', ['preguntas', w.scope, w.db, 'proponer', one, w.proposals], {text: 'La fresadora se engrasa en mayo.'});
-  }
-  read('find', ['find', w.scope, w.db], {query: 'torno banco', limit: 10});
-  read('search', ['search', w.scope, w.db], {query: 'torno', limit: 10});
-  read('start', ['read', w.scope, w.db], {schema_version: 1, steps: [{op: 'start', max_bytes: 20000}]});
-  read('context', ['context', w.scope, w.db, '--json'], {intent: 'torno banco'});
-  read('nombres que id', ['nombres', 'que', w.scope, w.db, named]);
-  read('nombres que', ['nombres', 'que', w.scope, w.db, 'el banco']);
-  read('nombres sugerir', ['nombres', 'sugerir', w.scope, w.db, w.proposals]);
-  read('review list', ['review', 'list', w.scope, w.db]);
-  read('review list --all', ['review', 'list', w.scope, w.db, '--all']);
-  read('review suggest', ['review', 'suggest', w.scope, w.db, w.proposals]);
-  for (const verb of ['pasar', 'lista']) read(`controles ${verb}`, ['controles', verb, w.scope, w.db]);
-  read('controles pasar --json', ['controles', 'pasar', w.scope, w.db, '--json']);
-  read('controles pendientes', ['controles', 'pendientes', w.scope, w.db, w.proposals]);
-  read('preguntas', ['preguntas', w.scope, w.db]);
-  read('preguntas --json', ['preguntas', w.scope, w.db, '--json']);
-  read('check', ['check', w.scope, w.db]);
-  read('proposals list', ['proposals', 'list', w.scope, w.db, w.proposals]);
-  read('proposals list --json', ['proposals', 'list', w.scope, w.db, w.proposals, '--json']);
-  for (const one of s.pending()) {
-    read(`proposals show ${one.operation}`, ['proposals', 'show', w.scope, w.db, w.proposals, one.proposal_id]);
-    read(`proposals show ${one.operation} --json`, ['proposals', 'show', w.scope, w.db, w.proposals, one.proposal_id, '--json']);
-  }
-  read('agenda due', ['agenda', 'due', w.scope, w.db]);
-  read('ordenar buscar', ['ordenar', 'buscar', w.scope, w.db, w.proposals]);
+  const once = <T>(make: () => T) => { let made: T | undefined; return () => made ??= make(); };
   const copy = join(w.dir, 'copy');
-  read('export-set', ['export-set', w.scope, w.db], {directory: copy});
+  const scene: Scene = {w, gone, kept, named, other, held: held.id, copy, pending: s.pending,
+    questionIds: () => done(['preguntas', w.scope, w.db, '--json']).questions.map((q: Json) => q.id),
+    waiting: once(s.pending),
+    drafts: once(() => done(['controles', 'pendientes', w.scope, w.db, w.proposals]).drafts as Json[])};
+  const walk = (orders: Orders) => {
+    for (const [order, asked] of Object.entries(orders)) {
+      for (const [i, [args, input]] of asked(scene).entries()) {
+        const [family, verb] = order.split(' ');
+        // The name in the list is the order that is run.
+        assert.ok(args[0] === family && (verb === undefined || args.includes(verb)), order);
+        read(`${order} #${i} ${args.filter(arg => arg.startsWith('--')).join(' ')}`, args, input);
+      }
+    }
+  };
+  walk(TERMINAL);
   const files = (folder: string) => readdirSync(folder).map(file => readFileSync(join(folder, file), 'utf8')).join('\n');
   said.push(['the copy', files(copy)]);
-  read('check-set', ['check-set', w.scope], {directory: copy});
-  read('status', ['status', w.scope, w.db]);
   // Back into a database of its own, with the ledger of this one beside it: what is written is looked at whole.
   const {watermark} = done(['export-set', w.scope, w.db], {directory: join(w.dir, 'marked')});
   const bundle = done(['export', w.scope, w.db]);
@@ -241,53 +319,20 @@ test('a withdrawn text comes out of none of what the four add, in the terminal o
   joined(s, said, script);
 
   const m = await connect(t, s);
-  const from = {provenance: {source_ref: 'fixture:mcp', observed_at: '2026-01-01T00:00:00Z'}};
-  for (const [name, args] of [
-    ['cortex_about', {name: named}], ['cortex_about', {name: 'el banco'}], ['cortex_questions', {}], ['cortex_control_check', {}],
-    ['cortex_control_propose', {replaces: held.id}], ['cortex_control_propose', {replaces: held.id, remove: true}],
-    ['cortex_find', {query: 'torno banco'}], ['cortex_search', {query: 'torno'}], ['cortex_context', {intent: 'torno banco'}],
-    ['cortex_get', {record_id: gone}], ['cortex_get', {record_id: kept}], ['cortex_history', {record_id: gone}],
-    ['cortex_status', {}],
-    ['cortex_propose_review', {record_id: gone, expected_version: 1, no_date: true, idempotency_key: 'm1',
-      provenance: {source_ref: 'fixture:mcp', observed_at: '2026-01-01T00:00:00Z'}}],
-    ['cortex_propose_observe', {text: 'La sierra se afila en junio.', expected_version: 0, idempotency_key: 'm2', ...from}],
-    ['cortex_propose_correct', {record_id: kept, expected_version: 1, text: 'El banco de trabajo se limpia los jueves.', reason: 'synthetic', idempotency_key: 'm3', ...from}],
-    ['cortex_propose_revoke', {record_id: kept, expected_version: 1, reason: 'synthetic', idempotency_key: 'm4', ...from}],
-    ['cortex_propose_name', {action: 'alias', entity_id: other, name: GONE, idempotency_key: 'm5'}],
-    ['cortex_propose_name', {action: 'merge', entity_id: other, retired_id: named, idempotency_key: 'm6'}],
-    ['cortex_explain', {claim_id: 'none'}], ['cortex_tidy_search', {}], ['cortex_tidy_batch', {}],
-    ['cortex_tidy_ask', {kind: 'repeated', batch_hash: '0'.repeat(64)}], ['cortex_tidy_undo', {id: 'none'}],
-    ['cortex_criteria', {}], ['cortex_criterion_propose', {}], ['cortex_criterion_ask', {draft_id: 'none'}],
-    ...s.pending().map(one => ['cortex_proposal_status', {proposal_id: one.proposal_id}]),
-  ] as Array<[string, Json]>) {
-    called.add(name);
-    // A refusal of the arguments is an answer too, and is looked at.
-    said.push([`MCP ${name} ${Object.keys(args).join()}`, await m.call(name, args).catch(error => String(error))]);
+  for (const [name, asked] of Object.entries(MCP)) {
+    for (const args of asked(scene)) {
+      called.add(name);
+      // A refusal of the arguments is an answer too, and is looked at.
+      said.push([`MCP ${name} ${Object.keys(args).join()}`, await m.call(name, args).catch(error => String(error))]);
+    }
   }
+  // The search to tidy answers by searching, not with a refusal.
+  assert.match(said.find(([name]) => name.startsWith('MCP cortex_tidy_search'))![1], /"state":"SEARCHED"/);
 
   // The answers to all that waits, and what is read after them.
-  for (const one of s.pending()) {
-    const id = one.proposal_id as string;
-    read(`proposals accept ${one.operation}`, ['proposals', 'accept', w.scope, w.db, w.proposals, id, '--hash', one.payload_hash]);
-    read(`proposals reject ${one.operation}`, ['proposals', 'reject', w.scope, w.db, w.proposals, id]);
-  }
-  const drafts = done(['controles', 'pendientes', w.scope, w.db, w.proposals]).drafts as Json[];
-  assert.ok(drafts.length > 1, 'drafts to say yes and no to');
-  for (const [i, draft] of drafts.entries()) {
-    const verb = i === 0 ? 'aceptar' : 'rechazar';
-    read(`controles ${verb}`, ['controles', verb, w.scope, w.db, w.proposals, draft.draft_id]);
-  }
-  for (const verb of ['no-es', 'si-es']) read(`nombres ${verb}`, ['nombres', verb, w.scope, w.db, other, kept]);
-  read('nombres olvidar', ['nombres', 'olvidar', w.scope, w.db, other, '--nombre', GONE]);
-  read('preguntas borrar', ['preguntas', w.scope, w.db, 'borrar', '--todas']);
-  for (const verb of ['apagar', 'encender']) read(`preguntas ${verb}`, ['preguntas', verb]);
-  read('proposals history', ['proposals', 'history', w.scope, w.db, w.proposals]);
-  read('proposals history --with-text', ['proposals', 'history', w.scope, w.db, w.proposals, gone, '--with-text']);
-  read('proposals list --all', ['proposals', 'list', w.scope, w.db, w.proposals, '--all']);
-  read('proposals list --all --json', ['proposals', 'list', w.scope, w.db, w.proposals, '--all', '--json']);
-  read('controles lista after', ['controles', 'lista', w.scope, w.db]);
-  read('nombres que after', ['nombres', 'que', w.scope, w.db, 'el banco']);
-  read('find after', ['find', w.scope, w.db], {query: 'torno banco', limit: 10});
+  assert.ok(scene.waiting().length > 0, 'proposals to say yes and no to');
+  walk(ANSWERS);
+  assert.ok(scene.drafts().length > 1, 'drafts to say yes and no to');
 
   assert.deepEqual(said.filter(([, text]) => TRACE.test(text)).map(([name]) => name), []);
   assert.deepEqual(m.tools.filter(name => !called.has(name)), [], 'tools of the server that were not called');
@@ -295,15 +340,26 @@ test('a withdrawn text comes out of none of what the four add, in the terminal o
   assert.deepEqual(Object.entries(FAMILIES).flatMap(([family, verbs]) => verbs.map(verb => `${family} ${verb}`)).filter(one => !ran.has(one)), [],
     'verbs that were not run');
   // And every command of `cortex`, every script that opens a memory and every flag of the server, read from their sources.
-  const source = (path: string) => readFileSync(join(root, path), 'utf8');
-  const cliSource = source('src/cli.ts');
-  const commands = [...new Set([...cliSource.matchAll(/(?:args|given)\[0\] === '([a-z-]+)'/g)].map(found => found[1]!)
-    .concat([...[.../const operations = \[([^\]]*)\]/.exec(cliSource)![1]!.matchAll(/'([a-z-]+)'/g)].map(found => found[1]!)], 'read'))];
-  assert.deepEqual(commands.filter(command => !s.ran.includes(command) && !NOT_RUN[command]), [], 'commands that were not run');
+  assert.deepEqual(commands().filter(command => !s.ran.includes(command) && !NOT_RUN[command]), [], 'commands that were not run');
   assert.deepEqual(readdirSync(join(root, 'scripts')).filter(name => name.endsWith('.ts') && !NOT_RUN_SCRIPTS.test(name) &&
     /src\/(store|bundle|bundle_set)\.ts|'export-set'/.test(source(`scripts/${name}`)) && !scripts.has(name)), [], 'scripts that were not run');
   assert.deepEqual([...new Set([...source('src/mcp.ts').matchAll(/'(--[a-z]+)'/g)].map(found => found[1]!))]
     .filter(flag => !m.flags.includes(flag) && !NOT_RUN_FLAGS[flag]), [], 'flags of the server that were not given');
+});
+
+// A tool of the server or an order of the four that nobody has put in the lists, nor left out with its reason, is named here.
+test('every tool of the server and every order of the four is asked for or left out with its reason', {timeout: HANG_MS}, async t => {
+  const s = world(t);
+  s.note('El taller abre a las ocho.');
+  const m = await connect(t, s);
+  const unclassified = (all: string[], asked: string[], excluded: Record<string, string>) =>
+    all.filter(one => !asked.includes(one) && !excluded[one]?.trim());
+  assert.deepEqual(unclassified(m.tools, Object.keys(MCP), MCP_EXCLUDED), [], 'tools of the server');
+  for (const [family, verbs] of Object.entries(FAMILIES)) assert.ok(verbs.length > 2, family);
+  const orders = [...Object.keys(TERMINAL), ...Object.keys(ANSWERS)];
+  assert.deepEqual(unclassified(Object.entries(FAMILIES).flatMap(([family, verbs]) => verbs.map(verb => `${family} ${verb}`)),
+    orders, ORDERS_EXCLUDED), [], 'orders of the four');
+  assert.deepEqual(unclassified(commands(), orders.map(order => order.split(' ')[0]!), {...NOT_RUN, ...BY_HAND}), [], 'commands');
 });
 
 // SC-035: a join carries the control questions. One memory says in a question what it then withdraws; the other takes it in.
