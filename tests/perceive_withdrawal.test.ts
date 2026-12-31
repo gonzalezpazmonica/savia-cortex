@@ -178,6 +178,28 @@ test('C6: a clock set back between the proposals and the withdrawal does not lea
   assert.deepEqual(f.pending(), []);
 });
 
+test('C6: after a pass with the clock ahead and a withdrawal that could not read the store, what is proposed again waits',
+  {timeout: HANG_MS}, async t => {
+    const f = fixture(t);
+    const [first, second] = [f.add(NOTE), f.add('Apunte de la llave. Nada más que contar.')];
+    const unread = (id: string) => {
+      const busy = new DatabaseSync(f.proposals);
+      busy.exec('BEGIN EXCLUSIVE');
+      try { f.revoke(id); } finally { busy.exec('ROLLBACK'); busy.close(); }
+    };
+    // Only while the first pass runs: five minutes ahead.
+    const real = Date.now.bind(Date);
+    t.mock.timers.enable({apis: ['Date'], now: real() + 5 * 60_000});
+    try { await f.pass(); } finally { t.mock.timers.reset(); }
+    unread(first);
+    assert.deepEqual(f.pending(), []);
+    assert.equal((await f.pass()).added, 2);
+    assert.equal(f.pending().length, 2);
+    // A later withdrawal that cannot read the store ends those too.
+    unread(second);
+    assert.deepEqual(f.pending(), []);
+  });
+
 test('SC-030 and the guide say that a sentence of a note withdrawn before the pass is proposed', () => {
   for (const file of ['specs/SC-030-perceive.md', 'guides/perceive.md']) {
     assert.match(readFileSync(new URL(`../docs/${file}`, import.meta.url), 'utf8'),
