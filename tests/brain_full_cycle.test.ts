@@ -8,6 +8,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import * as validity from '../src/validity.ts';
 import { runAgenda } from '../src/agenda.ts';
 import { depends } from '../src/dependencies_cli.ts';
 import { READS } from '../src/reads.ts';
@@ -425,6 +426,7 @@ test('C3: no published read that looks for notes gives, names or counts one whos
     // Those that ask for one by its identifier, or for the agenda.
     history: () => [], depends: () => [], agenda: () => [], retired: () => [],
     set_aside: () => reader.set_aside({}),
+    usable: () => [],
   };
   assert.deepEqual(Object.keys(reads).sort(), Object.keys(READS).sort(), 'a read that nobody said here how it treats them');
   for (const [name, answer] of Object.entries(reads)) {
@@ -472,6 +474,7 @@ test('C3: no published read that looks for notes gives, names or counts one whos
     cortex_context: async () => ({...await call('cortex_context', {intent: 'zumaque inventado', project: 'faro'}), pending: []}),
     cortex_explain: () => call('cortex_explain', {claim_id}),
     cortex_get: async () => [], cortex_history: async () => [],
+    cortex_usable: () => call('cortex_usable', {record_id: 'absent', expected_version: 1}),
   };
   assert.deepEqual((await client.listTools()).tools.map(tool => tool.name).sort(), Object.keys(tools).sort());
   for (const [name, answer] of Object.entries(tools)) {
@@ -719,6 +722,7 @@ test('C6: a phrase withdrawn after the copy comes out of nothing, nor is in the 
     agenda: () => ['list', 'due'].map(op => runAgenda(back, scope, op as 'list', {})),
     retired: () => reader.retired({source_prefix: 'fixture:', key_prefix: 'import'}),
     set_aside: () => reader.set_aside({}),
+    usable: () => reader.usable({record_id: note, expected_version: 1}),
   };
   assert.deepEqual(Object.keys(reads).sort(), Object.keys(READS).sort());
   // Only the history of a withdrawn note may be refused: any other read has to answer, and to answer without it.
@@ -763,7 +767,8 @@ test('C6: a phrase withdrawn after the copy comes out of nothing, nor is in the 
   t.after(() => client.close());
   const calls: Record<string, object[]> = {cortex_status: [{}], cortex_search: [{query: 'zarzaparrilla'}], cortex_find: [{query: PHRASE}],
     cortex_context: [{intent: PHRASE, project: 'faro'}], cortex_explain: [{claim_id}], cortex_get: all.map(record_id => ({record_id})),
-    cortex_history: all.map(record_id => ({record_id}))};
+    cortex_history: all.map(record_id => ({record_id})),
+    cortex_usable: all.map(record_id => ({record_id, expected_version: 1}))};
   assert.deepEqual((await client.listTools()).tools.map(tool => tool.name).sort(), Object.keys(calls).sort());
   for (const [name, list] of Object.entries(calls)) for (const [i, args] of list.entries()) {
     said[`${name} ${i}`] = JSON.stringify(await client.callTool({name, arguments: args as Record<string, unknown>}));
@@ -786,7 +791,8 @@ test('C6: a phrase withdrawn after the copy comes out of nothing, nor is in the 
 const LINKED = ['dependencies'], REGISTRY = ['sources', 'source_revisions', 'source_notes'], IMPORTED = ['source_reasons', 'source_seals'];
 const AGENDA = ['agenda', 'agenda_outcomes'], DEFERRED = ['agenda_deferrals'];
 const TIDY = ['set_aside', 'union_sentences', 'criteria'];
-const NEW_TABLES = [...TIDY, ...LINKED, ...REGISTRY, ...IMPORTED, ...AGENDA, ...DEFERRED, ...RESEARCH];
+const VALIDITY = ['note_validity'];
+const NEW_TABLES = [...TIDY, ...LINKED, ...REGISTRY, ...IMPORTED, ...AGENDA, ...DEFERRED, ...RESEARCH, ...VALIDITY];
 
 test('C7: a database of main, and one of each line of work with its own number and tables, comes up to date and loses nothing', async t => {
   const {SCHEMA_VERSION, TABLES} = await import('../src/schema.ts');
@@ -805,6 +811,7 @@ test('C7: a database of main, and one of each line of work with its own number a
   tidied(store);
   store.close();
   const db = new DatabaseSync(w.db);
+  validity.write(db, scope.namespace, support, {scope: {origin: 'A'}});
   recordImport(db, scope.namespace, 'import:notas', [{resource: 'a.md', hash: sha('y'), state: 'partial', reason: 'secret', notes: [support],
     content: 'y', told: {secrets: [{line: 3, kind: 'contraseña en una dirección'}], flags: ['secret'], recognised: []}}]);
   db.close();

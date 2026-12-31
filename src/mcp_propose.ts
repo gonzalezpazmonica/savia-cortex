@@ -9,7 +9,7 @@ import { APPROVAL_SCHEMA, formApproval, type Approval, type FormClient } from '.
 import { checkProposal, ProposalStore, refuseMainDatabase } from './proposal_store.ts';
 import { correctedLabels, type Labels, NO_FIELDS } from './schema.ts';
 import { bounded, CortexError, Store } from './store.ts';
-import { SCOPE_SCHEMA } from './mcp_schema.ts';
+import { SCOPE_SCHEMA, SCOPE_SHAPE } from './mcp_schema.ts';
 import { inherited, present, saidFrom, same, USES, type Validity } from './validity.ts';
 
 // G2 slices S6 and S7: the proposal tools of SC-008 over MCP (contract: docs/contracts/mcp-v0-proposals.md).
@@ -68,7 +68,7 @@ const KIND = label('Optional, such as decision or rule. Not in the text.');
 const PROJECT = label('Optional, the project it is about.');
 const kept = (what: string) => ({...label(what), type: ['string', 'null']});
 // SC-036.
-const USE = {type: 'string', enum: [...USES], description: 'What it may be used for. The narrowest, project, if missing.'};
+const USE = {type: 'string', enum: [...USES], description: 'Allowed use; project if missing.'};
 
 // SC-008 refusals carry structuredContent, and the SDK client validates it on errors too: the
 // published schema declares both closed forms.
@@ -142,7 +142,7 @@ export const PROPOSAL_TOOLS: Tool[] = [
     text: text(65536, 'The whole new text.'),
     kind: kept('Kept if missing; null removes it.'),
     project: kept('As kind.'),
-    scope: {...SCOPE_SCHEMA, type: ['object', 'null']},
+    scope: {...SCOPE_SHAPE, type: ['object', 'null']},
     use: {type: ['string', 'null'], enum: [...USES, null]},
     reason: text(1024, 'Why it changes.'),
     provenance: PROVENANCE,

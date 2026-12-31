@@ -1076,6 +1076,8 @@ test('the same file twice is refused, and the guide names the real script', t =>
 
 // One of each thing that a join does not take, and what the summary calls it.
 const NOT_YET: Array<[string, (b: Base) => void]> = [
+  ['validity', b => void b.use(store => store.execute(b.scope, 'observe', {source_ref: 'invented:scoped', observed_at: '2026-12-20T09:00:00Z',
+    text: 'una nota inventada con ámbito', idempotency_key: 'scoped', scope: {origin: 'A'}}))],
   ['set_aside', b => setAside(b, b.save('un aviso inventado que ya no se usa'))],
   ['unions', b => void unite(b)],
   ['criteria', b => b.use(store => store.addCriterion(b.scope, 'criterion-1', ruleFrom({kind: 'repeated', action: 'keep_newest'}), 'terminal', null))],

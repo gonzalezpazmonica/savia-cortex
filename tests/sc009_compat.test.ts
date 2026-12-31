@@ -8,11 +8,12 @@ import { TOOLS } from '../src/mcp_schema.ts';
 // cortex_search and cortex_get as of 993ff37, where main added the untrusted-data sentence. Recorded again with
 // SC-003-A2, which moves the three to schema version "2" (warnings, optional limit, the state in cortex_status),
 // and cortex_search and cortex_get with SC-003-A3, which moves them to "3" (kind, project, first line, door).
-// cortex_get again as "4", which adds `status`: its list has the values of SC-003-A4 and those of SC-021.
+// cortex_get again as "4", which adds `status`: its list has the values of SC-003-A4 and those of SC-021; and as "5", which
+// adds `scope` and `use` (SC-036).
 const BEFORE: Record<string, string> = {
   cortex_status: 'ea9bd5e9c199089669b9cba12e82119c486f1114338f6a6aeb73994790aa4877',
   cortex_search: '6484e414218076a738d8000864727c1d52407478f33a8e7bdb449783ef687ac8',
-  cortex_get: '4a31439c7a20336c73f97cac44b52ccbe22baae7c29fa3d10285b4fe8809acbb',
+  cortex_get: 'd234a5fa4a8c28f617978520cfe9157fa2fc5c1360e642ef8cc1187fda5cc70a',
 };
 
 // The descriptions of cortex_search (2026-12-24) and of cortex_get (2026-12-25, SC-009-A1) changed. Their
@@ -24,7 +25,7 @@ const EARLIER_DESCRIPTION: Record<string, string> = {
 };
 
 test('R-9: the three earlier tools are published as recorded, beside cortex_find and cortex_history', () => {
-  const later = ['cortex_find', 'cortex_history', 'cortex_context', 'cortex_explain'];
+  const later = ['cortex_find', 'cortex_history', 'cortex_context', 'cortex_explain', 'cortex_usable'];
   assert.deepEqual(TOOLS.map(tool => tool.name).sort(), [...Object.keys(BEFORE), ...later].sort());
   for (const tool of TOOLS.filter(value => !later.includes(value.name))) {
     assert.equal(createHash('sha256').update(JSON.stringify(

@@ -251,7 +251,7 @@ export function waiting(context: ReadContext, principal: string, path: string): 
     if (!file.isFile() || (file.mode & 0o077) !== 0) return undefined;
     store = new DatabaseSync(path, {readOnly: true});
     // A main database, or the store of another database or of before its last restore.
-    if (exists(store, 'records') || Number(store.prepare('PRAGMA user_version').get()!.user_version) > 2) return undefined;
+    if (exists(store, 'records') || Number(store.prepare('PRAGMA user_version').get()!.user_version) > 3) return undefined;
     const bound = store.prepare('SELECT restore_mark FROM binding').get()?.restore_mark;
     if (bound === undefined || bound !== restoreMark(db)) return undefined;
     const pending = store.prepare("SELECT id FROM proposals WHERE principal=? AND namespace=? AND state='PENDING' AND expires_at>?")

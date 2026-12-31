@@ -5,6 +5,7 @@ import { runAgenda } from '../../src/agenda.ts';
 import { depends } from '../../src/dependencies_cli.ts';
 import { runResearch } from '../../src/research.ts';
 import { recordImport, runSources } from '../../src/sources.ts';
+import * as validity from '../../src/validity.ts';
 import { observeFields, type Store } from '../../src/store.ts';
 import { observation, revocation, saved, scope } from './sc014.ts';
 import { tidied } from './tidied.ts';
@@ -49,6 +50,7 @@ export function everything(store: Store, path: string) {
   const joined = tidied(store);
   const db = new DatabaseSync(path);
   try {
+    validity.write(db, scope.namespace, support, {scope: {origin: 'A'}, use: 'person'});
     recordImport(db, scope.namespace, 'import:notas', [{resource: 'a.md', hash: sha('y'), state: 'partial', reason: 'secret', notes: [support],
       content: 'y', told: {secrets: [{line: 3, kind: 'contraseña en una dirección'}], flags: ['secret'], recognised: []}}]);
   } finally { db.close(); }

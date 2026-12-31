@@ -226,7 +226,7 @@ export const EFFECT_PHRASES: Record<EffectCode, (told: Told) => string> = {
     'Se borra el texto de ese recuerdo y deja de aparecer al buscar. No se puede deshacer.') + told.derived + told.earlier,
   replaces: swapped,
   already_saved: told => copy(told.held!),
-  links: () => 'El primero solo se presentará como vigente mientras valga el segundo.',
+  links: () => 'El primero solo se presentará como vigente mientras valga el segundo. No se borra ni se retira nada.',
   scopes_differ: told => nothing(told, 'los recuerdos que se sustituyen no dicen lo mismo de dónde valen, y la propuesta no lo dice.'),
   similar_exists: told => told.operation === 'correct' ? swapped(told) : added(true),
   // A plain yes is refused: what follows happens only with the express answer.
@@ -536,7 +536,7 @@ function describeLink(view: ProposalView, target: (id: unknown) => Target | unde
   const code: EffectCode | null = pending ? changed ? 'nothing_changed' : 'links' : null;
   const effects = {
     if_accepted: code === null ? '' : changed ? 'No se enlazará nada: uno de los dos recuerdos ha cambiado, y la propuesta se cerrará como no aplicada.' :
-      'El primero solo se presentará como vigente mientras valga el segundo. No se borra ni se retira nada.',
+      EFFECT_PHRASES.links({} as Told),
     if_rejected: 'No se enlaza nada.',
     if_nothing: `No se enlaza nada. La propuesta caduca el ${when(view.expires_at)}.`,
   };

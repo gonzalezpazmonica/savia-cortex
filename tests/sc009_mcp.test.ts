@@ -54,7 +54,7 @@ const typed = (code: string) => ({isError: true, content: [{type: 'text', text: 
 test('cortex_find is published with closed, versioned schemas', async t => {
   const client = await connect(t, fixture(t));
   const {tools} = await client.listTools();
-  assert.deepEqual(tools.map(tool => tool.name).sort(), ['cortex_context', 'cortex_explain', 'cortex_find', 'cortex_get', 'cortex_history', 'cortex_search', 'cortex_status']);
+  assert.deepEqual(tools.map(tool => tool.name).sort(), ['cortex_context', 'cortex_explain', 'cortex_find', 'cortex_get', 'cortex_history', 'cortex_search', 'cortex_status', 'cortex_usable']);
   const tool = tools.find(value => value.name === 'cortex_find') as Json;
   assert.equal(tool.annotations.readOnlyHint, true);
   assert.equal(tool._meta.schema_version, '3');

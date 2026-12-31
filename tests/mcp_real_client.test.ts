@@ -24,7 +24,7 @@ const CLIENT_PACKAGE = '@modelcontextprotocol/inspector';
 const CLIENT_VERSION = '1.0.8';
 const CLIENT_BIN = join(root, 'node_modules', CLIENT_PACKAGE, 'cli', 'build', 'cli.js');
 const PHRASE = 'harbor lantern';
-const ALLOWED_TOOLS = ['cortex_context', 'cortex_explain', 'cortex_find', 'cortex_get', 'cortex_history', 'cortex_search', 'cortex_status'];
+const ALLOWED_TOOLS = ['cortex_context', 'cortex_explain', 'cortex_find', 'cortex_get', 'cortex_history', 'cortex_search', 'cortex_status', 'cortex_usable'];
 
 type Json = Record<string, unknown>;
 type Run = {code: number | null, stdout: string, stderr: string};
@@ -299,7 +299,7 @@ test('S2: the same client gets the unchanged answer under default limits and und
 
 // G2 slice S3: the envelope and the typed errors as a third-party client sees them. No network is involved:
 // the client launches the server on stdio (scripts/test_mcp_real_client_offline.sh runs this file in a network namespace).
-const VERSIONS: Record<string, string> = {cortex_status: '2', cortex_search: '3', cortex_find: '3', cortex_get: '4', cortex_history: '2', cortex_context: '2', cortex_explain: '2'};
+const VERSIONS: Record<string, string> = {cortex_status: '2', cortex_search: '3', cortex_find: '3', cortex_get: '5', cortex_history: '2', cortex_usable: '2', cortex_context: '2', cortex_explain: '2'};
 test('S3: the third-party client reads the versioned envelope and the published output schemas', {timeout: HANG_MS}, async t => {
   const {scopePath, database, own} = fixture(t);
   const list = json(await client(scopePath, database, '--method', 'tools/list')) as {tools: Array<{name: string, outputSchema: Json, _meta?: Json}>};
@@ -350,7 +350,7 @@ test('S4: through the third-party client cortex_get returns the own record, in t
   const {scopePath, database, own} = fixture(t);
   const run = json(await client(scopePath, database, ...call('cortex_get', {record_id: own}))) as {structuredContent: Json};
   const body = run.structuredContent as {schema_version: string, status: string, warnings: unknown[], data: Json};
-  assert.equal(body.schema_version, '4');
+  assert.equal(body.schema_version, '5');
   assert.equal(body.status, 'ok');
   assert.deepEqual(Object.keys(body.data).sort(), ['entered_via', 'kind', 'observed_at', 'principal', 'project', 'record_id', 'recorded_at',
     'source_ref', 'status', 'text', 'version', 'withdrawn_at']);
