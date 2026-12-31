@@ -273,6 +273,10 @@ test('C5: it stops at the cap of tokens, and goes on from there with room', asyn
 
 // ── The permit limits the call ─────────────────────────────────────────────
 
+/** A made-up program that, if anybody waits for it, leaves `marker` behind: a session that was cut never writes it. */
+const outwaited = (marker: string) => `exec '${process.execPath}' -e 'Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 30_000); ` +
+  `require("node:fs").writeFileSync("${marker}", "")'`;
+
 /**
  * A made-up program that says of its transport what it is told to, writes down each launch that is not that question
  * (arguments and environment) and then does `then`: by default, to say that a limit was reached.
@@ -450,12 +454,12 @@ test('N3: after the sessions of the permit nothing more is launched, and each ca
 
 test('N3: the date of the permit ends a call of the product and a session that are still going', async t => {
   const folder = dir(t);
-  const claude = launcher(folder, {then: 'exec sleep 30'});
+  const waited = join(folder, 'waited');
+  const claude = launcher(folder, {then: outwaited(waited)});
   const soon = () => new Date(Date.now() + 4000).toISOString();
-  const started = Date.now();
   assert.equal((await run(permitted(folder, claude, {expires: soon()}), {assistant: noSession})).stopped, 'cap');
   await assert.rejects(anAnswer(claude.path, folder, {expires: soon()}));
-  assert.ok(Date.now() - started < 25_000, `${Date.now() - started} ms`);
+  assert.ok(!existsSync(waited), 'cut, not waited for');
 });
 
 test('N3: an answer from a model that is not that of the permit stops the run', async t => {

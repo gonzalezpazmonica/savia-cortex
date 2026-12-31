@@ -96,6 +96,10 @@ function dir(t: TestContext) {
   return path;
 }
 
+/** A made-up program that, if anybody waits for it, leaves `marker` behind: a session that was cut never writes it. */
+const outwaited = (marker: string) => `exec '${process.execPath}' -e 'Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 30_000); ` +
+  `require("node:fs").writeFileSync("${marker}", "")'`;
+
 /** A program in place of `claude`: it counts its launches and then does `then`. */
 function program(folder: string, then: string) {
   const path = join(folder, 'claude');
@@ -172,7 +176,7 @@ function endless(folder: string) {
   const lines = [JSON.stringify({type: 'system', subtype: 'init', tools: SETUPS.cortex.allowed, model: 'fake-model'}),
     ...[1, 2, 3, 4, 5, 6].map(turn)];
   writeFileSync(join(folder, 'stream'), lines.map(line => `${line}\n`).join(''));
-  return program(folder, `cat '${join(folder, 'stream')}'\nexec sleep 30`);
+  return program(folder, `cat '${join(folder, 'stream')}'\n${outwaited(join(folder, 'waited'))}`);
 }
 
 test('R5: a session is cut inside when the room of the permit runs out', async t => {
@@ -181,7 +185,6 @@ test('R5: a session is cut inside when the room of the permit runs out', async t
     [{tokens: 100_000, requests: 100, cost: 0.02}, 3]] as const) {
     const folder = dir(t);
     const claude = endless(folder);
-    const started = Date.now();
     const task = {arm: 'raw' as const, phase: 'answer' as const, world: ALL[0], message: 'hola', scope: join(folder, 'scope'),
       database: join(folder, 'db'), state: join(folder, 'state'), hear: () => {}, room};
     await assert.rejects(realAssistant(claude.path, grant({margin_tokens: 500}), folder)(task), (error: any) => {
@@ -191,7 +194,7 @@ test('R5: a session is cut inside when the room of the permit runs out', async t
       assert.ok(error.consumption.tokens <= room.tokens, `${error.consumption.tokens}`);
       return true;
     });
-    assert.ok(Date.now() - started < 20_000, 'cut, not waited for');
+    assert.ok(!existsSync(join(folder, 'waited')), 'cut, not waited for');
   }
 });
 
@@ -342,7 +345,7 @@ const LEDGERS = [join(DONE, 'permit.json.used'), join(DONE, 'out', 'sessions.use
 let examinedOnce: Promise<string[]> | undefined;
 
 /** The same folder, with its ledgers as the exam left them and `session` as what each session of the program does. */
-async function examined(session: object[], then = 'exec sleep 30') {
+async function examined(session: object[], then = outwaited(join(DONE, 'waited'))) {
   const path = join(DONE, 'claude');
   const [sessions, hung] = [join(DONE, 'sessions.log'), join(DONE, 'hung')];
   writeFileSync(join(DONE, 'stream'), session.map(event => `${JSON.stringify(event)}\n`).join(''));
@@ -361,7 +364,7 @@ async function examined(session: object[], then = 'exec sleep 30') {
   })();
   const saved = await examinedOnce;
   LEDGERS.forEach((file, i) => writeFileSync(file, saved[i]));
-  for (const file of [sessions, hung, `${join(DONE, 'permit.json')}.open`]) rmSync(file, {force: true});
+  for (const file of [sessions, hung, join(DONE, 'waited'), `${join(DONE, 'permit.json')}.open`]) rmSync(file, {force: true});
   return {path, args, hung, sessions: () => lines(sessions).length};
 }
 
@@ -411,9 +414,8 @@ test('P1-2: a session that ends with no result is charged what it had shown, not
 
 test('P1-4: the first turn signed by another model cuts its session, and what it showed is charged', async () => {
   const claude = await examined([init(), step(1, 400, 'otro-modelo'), step(2, 400, 'otro-modelo')]);
-  const started = Date.now();
   await assert.rejects(run(claude.args()), /BLOCKED: .*otro-modelo/);
-  assert.ok(Date.now() - started < 20_000, 'cut, not waited for');
+  assert.ok(!existsSync(join(DONE, 'waited')), 'cut, not waited for');
   assert.equal(claude.sessions(), 1);
   assert.deepEqual(charges().at(-1), [1400, 2]);
 });
@@ -438,11 +440,10 @@ test('P1-4: a turn that the program writes by itself is no model, and an answer 
 test('P2-1: a program that announces another model is cut before it says anything', async t => {
   const folder = dir(t);
   writeFileSync(join(folder, 'stream'), `${JSON.stringify(init({model: 'otro-modelo', tools: SETUPS.cortex.allowed}))}\n`);
-  const claude = program(folder, `cat '${join(folder, 'stream')}'\nexec sleep 30`);
-  const started = Date.now();
+  const claude = program(folder, `cat '${join(folder, 'stream')}'\n${outwaited(join(folder, 'waited'))}`);
   await assert.rejects(realAssistant(claude.path, grant(), folder)({arm: 'raw', phase: 'answer', world: ALL[0], message: 'hola',
     scope: join(folder, 'scope'), database: join(folder, 'db'), state: join(folder, 'state'), hear: () => {}}), /otro-modelo/);
-  assert.ok(Date.now() - started < 20_000, 'cut, not waited for');
+  assert.ok(!existsSync(join(folder, 'waited')), 'cut, not waited for');
 });
 
 // Thousands of calls go through the gate in this suite alone: compiling it on each of them ran past the time of CI.
