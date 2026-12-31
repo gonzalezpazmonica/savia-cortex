@@ -227,6 +227,18 @@ test('C3: the MCP tool is read-only, takes a closed input and answers as the com
   }
 });
 
+// The older bounds on what tools/list costs a client leave these two out: theirs is here.
+test('C3 and C4: what the two new tools add to the descriptions is bounded', {timeout: HANG_MS}, async t => {
+  const all = (value: unknown): string[] => Array.isArray(value) ? value.flatMap(all) : !value || typeof value !== 'object' ? [] :
+    Object.entries(value).flatMap(([key, entry]) => key === 'description' && typeof entry === 'string' ? [entry] : all(entry));
+  const {tools} = await connect(t, world(t));
+  const added = tools.filter(tool => ['cortex_usable', 'cortex_propose_link'].includes(tool.name));
+  assert.equal(added.length, 2);
+  const size = all(added).reduce((sum, text) => sum + text.length, 0);
+  t.diagnostic(`two new tools: ${size} characters of description`);
+  assert.ok(size <= 1100, `${size}`);
+});
+
 // ── C4 ─────────────────────────────────────────────────────────────────────
 
 test('C4: a program proposes that a note rests on another one, and only a yes makes the link', async t => {
