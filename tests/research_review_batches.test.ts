@@ -365,6 +365,22 @@ test('C2: no change to a card can be taken back alone and still pass every check
   assert.deepEqual(spare, []);
 });
 
+// The paragraph of the preregistration that says how much changed counts what is there, with notes matched as above.
+test('C14: the preregistration counts the changes that there are', () => {
+  const said = read('PREREGISTRO.md').split('\n\n').find(paragraph => paragraph.startsWith('Para pasarlo se cambian'))!;
+  const found = changes(cards());
+  const of = (kind: Change['of']) => found.filter(change => change.of === kind).length;
+  const numbers = /cambian (\d+) redacciones .*?, (\d+) fechas y (\d+) orígenes, se invierte el orden de las notas en (\d+) tarjetas/.exec(said);
+  assert.deepEqual(numbers?.slice(1).map(Number), [of('texto'), of('observada'), of('origen'), of('order')]);
+  const named = (list: RegExp) => list.exec(said)?.[1]?.match(/t\d\d/g);
+  assert.deepEqual(named(/orden de las notas en \d+ tarjetas \(([^)]*)\)/), [...TURNED].sort());
+  const renumbered = cards().filter(card =>
+    String([...card.correctas].sort()) !== String([...BEFORE.find(other => other.id === card.id)!.correctas].sort()));
+  assert.deepEqual(named(/En ([^.]*?) las respuestas correctas cambian de número/), renumbered.map(card => card.id).sort());
+  // And how the place is counted: two ways of counting it give different lists of what is left over.
+  assert.match(read('PREREGISTRO.md'), /el sitio se cuenta por el número de puesto en el lote/);
+});
+
 // ── C3: what is prepared ───────────────────────────────────────────────────
 
 type Prepared = {dir: string; home: string; state: string; said: string};
