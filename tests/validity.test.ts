@@ -540,3 +540,14 @@ test('C4: a proposed link that became a circle, or whose condition was set aside
     assert.equal(w.sql('SELECT 1 FROM dependencies WHERE dependent_id=?', rule).length, 0, name);
   }
 });
+
+test('C3: a proposal of before the last restore of the database is not told as waiting', async t => {
+  const w = world(t);
+  const mcp = await connect(t, w);
+  const {proposal_id} = await mcp.call('cortex_propose_observe', {text: 'regla de antes'});
+  assert.equal(w.why(proposal_id), 'pending');
+  const db = new DatabaseSync(w.database);
+  // What a restore leaves: another mark, and a store of proposals that has not been opened since.
+  try { db.exec("UPDATE cortex_meta SET value='otra-marca' WHERE key='restore_mark'"); } finally { db.close(); }
+  assert.equal(w.why(proposal_id), 'not_found');
+});
