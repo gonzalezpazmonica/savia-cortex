@@ -567,7 +567,7 @@ export async function run(args: string[],
       }
       writeFileSync(configPath, JSON.stringify({model: permit?.model ?? 'simulated-model',
         ...(permit ? {provider: 'orden', command: process.execPath,
-          args: [...node('./puerta.ts', sentPath, binary!), ...productArgs(permit)]} :
+          args: [...node('./puerta.mjs', sentPath, binary!), ...productArgs(permit)]} :
           {provider: 'local', endpoint: server!.endpoint, context_tokens: 32_000}),
         deadline_seconds: 300, allowed_projects: [PROJECT], max_calls_per_pass: calls, max_calls_per_month: 1_000_000_000,
         max_tokens_per_pass: tokens, max_tokens_per_month: 1_000_000_000_000}), {mode: 0o600});

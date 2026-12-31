@@ -90,7 +90,7 @@ Qué comprueba el arnés antes de llamar:
 
 `max_tokens`, `max_requests`, `max_cost` y `max_sessions` son máximos. Una petición que ya ha salido no se puede cortar, así que antes de cada una se aparta `margin_tokens` (y su precio):
 
-- **Llamadas del producto**, también las del examen: pasan una a una por [puerta.ts](puerta.ts), que no deja salir la que no cabe.
+- **Llamadas del producto**, también las del examen: pasan una a una por [puerta.mjs](puerta.mjs), que no deja salir la que no cabe.
 - **Sesiones:** el arnés suma lo que declara cada vuelta y corta el programa mientras aún cabe la petición que puede haber salido ya. Una sesión no empieza sin sitio para dos peticiones (la que lee y la que puede haber salido para entonces), con sus tokens y su precio, ni sin dinero para `max_session_cost` más el margen.
 - **El margen que autoriza quien firma el permiso** es, como mucho, una petición: `margin_tokens` tokens, su precio, y ese precio por encima de `max_session_cost` en una sesión. Los totales no pasan de sus máximos **mientras ninguna petición gaste más que `margin_tokens`**. Ponga ahí la ventana de contexto del modelo, según su página oficial (en el ejemplo, 200 000). Si una gasta más, se para en ella y el informe lo dice.
 - Lo que el programa gaste por su cuenta sin anunciarlo en una vuelta solo se conoce al acabar la sesión. **A comprobar en el ensayo:** que cada vuelta declare toda su salida; si declara menos, el corte de la sesión llega tarde por la diferencia.
