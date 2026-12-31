@@ -2,7 +2,7 @@
 import { HANG_MS } from './support/hang.ts';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, readFileSync } from 'node:fs';
+import { copyFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test, type TestContext } from 'node:test';
@@ -397,4 +397,43 @@ test('C5: restoring an older copy in parts gives a withdrawn note no scope back,
   const kept = copy.restore('--keep', keeps);
   assert.equal(kept.status, 0, kept.stderr);
   assert.deepEqual(rowsOf(copy.target), [keeps]);
+});
+
+test('C5: a copy in parts of a database older than its ledger does not take the scope of a note withdrawn since', t => {
+  const w = world(t);
+  const left = w.note(RULE_A, {scope: A1}), stays = w.note(RULE_B, {scope: B1});
+  const older = join(w.dir, 'older.sqlite');
+  copyFileSync(w.database, older);
+  w.revoke(left);
+  copyFileSync(older, w.database);
+  assert.deepEqual(rowsOf(w.database), [left, stays]);
+  const {directory} = copied(t, w);
+  assert.equal(w.ok(['check-set', w.scopePath], {directory}).sections.validity, 1);
+});
+
+test('C6: a join says before it replaces a note of the destination that says where it holds, also when the source says nothing', t => {
+  const w = world(t);
+  const old = w.note('el pozo inventado se limpia en abril');
+  const to = join(w.dir, 'to.sqlite');
+  copyFileSync(w.database, to);
+  // Each side gets its ledger with a write of its own.
+  w.command('observe', {idempotency_key: 'd', source_ref: 's', observed_at: '2026-12-20T10:00:00Z', text: 'destino'}, to);
+  w.note('origen');
+  const db = new DatabaseSync(to);
+  try { db.prepare("INSERT INTO note_validity VALUES(?,?,?,NULL)").run(scope.namespace, old, JSON.stringify(A1)); } finally { db.close(); }
+  w.command('batch', {schema_version: 1, observe: [{idempotency_key: 'm', source_ref: 's', observed_at: '2026-12-20T10:00:00Z',
+    text: 'el pozo inventado se limpia en mayo', replaces: [{record_id: old, expected_version: 1}]}]});
+  const state = process.env.CORTEX_STATE_DIR!;
+  const summary = (answers: Json) => {
+    const file = join(w.dir, 'answers.json');
+    writeFileSync(file, JSON.stringify(answers));
+    const done = w.run(['summary', '--to', w.scopePath, to, state, '--from', w.scopePath, w.database, state, '--answers', file, '--json'],
+      undefined, 'scripts/join_stores.ts');
+    assert.equal(done.status, 0, done.stderr);
+    return JSON.parse(done.stdout) as Json;
+  };
+  const [choice] = summary({}).choices;
+  assert.equal(choice.kind, 'replaced_in_source');
+  assert.deepEqual(summary({[choice.choice]: 'replace'}).cannot_join_yet.destination, [old]);
+  assert.deepEqual(summary({[choice.choice]: 'keep'}).cannot_join_yet.destination, []);
 });
