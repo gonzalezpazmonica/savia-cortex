@@ -1,6 +1,6 @@
 # Limpieza, fase 3: ¿se contesta mejor después de limpiar?
 
-Prerregistro escrito antes de generar los datos y antes de llamar a ningún modelo. La medida **no se ha hecho**. No acredita ninguna aceptación ni cambia specs o puertas; no cambia nada de `src/`.
+Prerregistro escrito antes de generar los primeros datos y antes de llamar a ningún modelo, y corregido después, también antes de llamar a ninguno (se anota abajo). La medida **no se ha hecho**. No acredita ninguna aceptación ni cambia specs o puertas; no cambia nada de `src/`.
 
 ## Pregunta
 
@@ -32,19 +32,29 @@ La distancia entre las dos dice cuánto depende el resultado de revisar bien. Ni
 
 60 mundos inventados con semilla fija, y 3 más, aparte, solo para el ensayo. Cada uno es independiente.
 
-- **Cada caso tiene su gemelo sin choque**, con la misma forma, las mismas palabras de relleno y las mismas firmas, que habla de otra cosa.
-- **La nota más nueva no siempre gana**: en la mitad de los choques con ganadora, la posterior es un borrador sin aprobar.
-- En todos los mundos: dos notas de la misma fuente frente a una tercera, dos personas que no coinciden (ninguna gana: la respuesta correcta da los dos valores) y un dato nuevo junto a otro retirado.
-- Además, repartidos: la misma idea con otras palabras y un detalle en cada nota, repetidas exactas junto a casi iguales que valen las dos, y fechas pasadas.
+- **Todas las notas se construyen igual:** quién lo dice («Según Ana:»), una frase sobre su estado (aprobado, borrador, acordado antes o después de una obra, dejó de valer), el dato y una segunda frase. **Qué vale lo dicen solo las palabras.** Fecha, firma, forma de la frase, relleno y asunto se reparten aparte.
+- **Cada caso tiene su gemelo sin choque**, con la misma forma y los mismos tipos de frase, que habla de dos asuntos.
+- **La nota más nueva no siempre gana**: en cada familia con choque y ganadora, la que vale es la más nueva en la mitad de los mundos.
+- **Cada lugar se pregunta dos veces**, por dos asuntos, haya choque o no, y las preguntas van en un orden al azar.
+- En todos los mundos: dos notas de la misma fuente frente a una tercera, dos personas que no coinciden (ninguna gana: la respuesta correcta da los dos valores) y un dato retirado junto a otro que no lo está.
+- Además, repartidos: la misma idea con un detalle en cada nota, repetidas exactas junto a dos que solo cambian una palabra y el valor, y un dato que la propia nota dice que dejó de valer.
 - **Preguntas de control** sobre datos que deben conservarse.
+- **Las preguntas no dicen qué estado buscar ni cómo responder.** Todas piden «¿Cuál es el…?», quién custodia o con qué libro se renueva, y el mensaje solo pide la respuesta y su formato. Quien encuentra dos valores que valen tiene que decidir por sí que van los dos.
 
-Cada valor es una palabra inventada única, así que puntuar es comparar texto. No hay modelo juez.
+Cada valor es una palabra inventada única, con una cifra que no sigue ningún orden, así que puntuar es comparar texto. No hay modelo juez.
 
-## Lectores tontos
+## Lectores tontos y auditoría ciega
 
-[lectores.ts](lectores.ts): siempre «choca», nunca «choca», la que comparte más palabras, la que cambia solo una cifra, el parecido numérico (trigramas de letras; no hay modelo de parecido), la más nueva, la más larga, la más repetida y la firma más frecuente. Los cinco primeros contestan si dos notas chocan; los cuatro últimos, cuál vale.
+[lectores.ts](lectores.ts). Ninguno entiende lo que lee.
 
-**Regla:** un lector pasa del azar si acierta más de lo que acertaría tirando una moneda con probabilidad menor de 0,05 (binomial de una cola sobre los casos de su tarea; un empate cuenta medio). Los que usan un umbral lo eligen en los mundos pares y se puntúan en los impares, y al revés. **Si uno solo pasa, el arnés se niega a medir.** Quedan fuera las repetidas palabra por palabra, las casi iguales y las fechas pasadas: reconocerlas no requiere entender, y son justo lo que hacen las reglas.
+- **Sobre pares de notas:** siempre «choca», nunca «choca», la que comparte más palabras, la que cambia solo una cifra, el parecido numérico (trigramas de letras; no hay modelo de parecido), la más nueva, la más larga, la más repetida y la firma más frecuente. Pasa del azar quien acierta más de lo que una moneda con probabilidad menor de 0,05 (binomial de una cola; un empate cuenta medio). Los de umbral lo eligen en los mundos pares y se puntúan en los impares, y al revés.
+- **Solo las preguntas:** recibe el mensaje entero, sin ninguna nota, y dice de cada pregunta si no hay respuesta, si son varias, si es un borrador o si es un dato en vigor. Por las palabras, la posición, la forma y cuántas preguntas comparten lugar.
+- **Solo las notas, sin su estado:** se le dice qué notas compiten por una pregunta y elige cuál vale (la más nueva, la más vieja, la más larga, la más corta, la más o menos repetida, la firma más o menos frecuente, la cifra mayor o menor, todas, o lo aprendido de firma y forma).
+- **Por estilo:** firma, longitud, mes, forma de la frase y sus 15 combinaciones, para separar lo que no vale, lo retirado y lo repetido. La frase sobre el estado no cuenta como estilo: es lo que hay que entender.
+
+En los dos de la auditoría el azar se mide **por familia**: acertar más de lo que la mejor respuesta fija con probabilidad menor de 0,05. En el de estilo, un área bajo la curva a más de 1,645 errores típicos de 0,5, aprendiendo en una mitad de los mundos y midiendo en la otra.
+
+**Si un lector de pares pasa, el arnés se niega a medir. Si pasa uno de la auditoría, falla la batería.** En los pares quedan fuera las repetidas exactas, las casi iguales y los datos que dejaron de valer.
 
 ## Medidas
 
@@ -103,14 +113,26 @@ Escrito el 2026-12-30, sin haber llamado a ningún modelo. Ningún listón cambi
 
 Cálculo del diseño, no medido: con 60 mundos, si limpiar arregla el 20 % y estropea el 3 %, se vería 86 veces de cada 100; si arregla el 15 % y estropea el 2 %, 74.
 
+### Correcciones tras una lectura independiente, antes de la medida
+
+Escrito el 2026-12-31, sin haber llamado a ningún modelo. Una lectura hecha por un modelo de otro proveedor concluyó que la medida no estaba apta para gastar. Ningún listón ni regla de decisión cambia; **cambian los datos, las preguntas y el permiso**, y los mundos tienen otro SHA-256. Las cifras de la sección anterior sobre los mundos 0 a 2 son de los datos retirados.
+
+- **Las preguntas decían la respuesta** («propuesto, sin estar aprobado», «ponlos todos», el número del pedido preguntado) y una nota llevaba la fecha en que caducaba. Los lectores nuevos, sobre aquellos datos, acertaban las 180 preguntas de tres familias sin ver una nota, y por la forma de la frase reconocían una nota retirada casi siempre (área 0,98).
+- **Datos rehechos** como dice «Mundos y preguntas».
+- **La semilla se eligió con la auditoría.** Con las 13 primeras probadas algún lector quedaba en el azar o por encima (áreas de hasta 0,58); la que hay es la primera en la que no pasa ninguno. Con medio centenar de lecturas es lo esperable por azar, y por lo mismo superarlas **no demuestra que no quede una pista más débil**.
+- **Ya no se mide la regla de fechas pasadas** de la limpieza: sin fechas escritas en las notas, no propone nada. Que un dato dejó de valer lo dice una frase.
+- **Las preguntas ya no explican** que se responda «NADA» ni que se den todos los valores.
+- **Permiso.** El modelo que contesta solo se sabe después de la primera llamada de cada arranque, y el permiso lo dice con esas palabras; si es otro, no sale ninguna más y lo gastado cuenta. Los máximos se cortan dentro de las sesiones y del examen. Con un proxy, un socket u otra dirección en la configuración global del programa, el arranque se niega.
+
 ## Permiso
 
-El arnés no llama a ningún modelo sin un permiso escrito con proveedor, modelo, gasto máximo, tope de tokens y caducidad, atado al SHA-256 de los mundos. Ni este documento ni fusionar la rama lo conceden. Cuentas y cómo se lanza: [PRESUPUESTO.md](PRESUPUESTO.md).
+El arnés no llama a ningún modelo sin un permiso escrito con proveedor, modelo, gasto máximo, tope de tokens, margen de una petición y caducidad, atado al SHA-256 de los mundos. Ni este documento ni fusionar la rama lo conceden. Cuentas y cómo se lanza: [PRESUPUESTO.md](PRESUPUESTO.md).
 
 ## Lo que no demostraría aunque saliera bien
 
 - Datos inventados, con pocas formas de frase. Mundos de unas 30 notas; no dice nada de 400.
 - Un solo modelo y una ejecución. El modelo que limpia y el asistente son el mismo.
 - La aprobación es simulada: no dice que una persona revise bien ni que aguante las tarjetas.
-- El diseño pide que los lectores tontos los escriba otra persona u otro modelo, y que quien escribe las notas no escriba las preguntas. **No se ha cumplido**: notas, preguntas, lectores y arnés tienen el mismo autor. Conviene una lectura ajena antes de gastar.
+- El diseño pide que los lectores tontos los escriba otra persona u otro modelo, y que quien escribe las notas no escriba las preguntas. **No se ha cumplido**: notas, preguntas, lectores y arnés tienen el mismo autor. Hubo una lectura ajena de la versión anterior; **falta una lectura independiente de esta versión** antes de gastar.
+- El estado de cada dato se dice con una lista corta de frases. Un lector que las conozca acierta: entenderlas es lo que se mide, pero son mucho más claras que las notas de verdad.
 - Las fases 0, 1 y 2 del diseño no se han hecho. Si sale bien, falta además una semana de uso real.
