@@ -16,6 +16,16 @@ import { cli, observation, ok, proposal, revocation, scope, workspace } from './
 
 type Json = Record<string, any>;
 const root = fileURLToPath(new URL('..', import.meta.url));
+// Every verb of the families of commands that the four bring or change, read from their own sources.
+const verbsIn = (file: string, list: RegExp, verb: RegExp) =>
+  [...list.exec(readFileSync(join(root, 'src', file), 'utf8'))![1]!.matchAll(verb)].map(found => found[1]!);
+const FAMILIES: Record<string, string[]> = {
+  nombres: verbsIn('names_cli.ts', /const VERBS[^=]*= \{\n([^]*?)\n\};/, /^ {2}'?([a-z-]+)'?:/gm),
+  controles: verbsIn('control_cli.ts', /const VERBS = \[([^\]]*)\]/, /'([a-z-]+)'/g),
+  proposals: verbsIn('proposals_cli.ts', /const VERBS = \[([^\]]*)\]/, /'([a-z-]+)'/g),
+  review: verbsIn('review_cli.ts', /!\[([^\]]*)\]\.includes\(verb\)/, /'([a-z-]+)'/g),
+  preguntas: verbsIn('questions_cli.ts', /PREGUNTAS_USAGE = `([^`]*)`/, /(?:<database> |cortex preguntas |\|)(borrar|proponer|apagar|encender)/g),
+};
 const NODE = ['--disable-warning=ExperimentalWarning', '--experimental-strip-types'];
 // The whole text of the note that is withdrawn. It is short so that it fits in a name, a kind, a project and a question.
 const GONE = 'El torno de Zumaque vence el 30/06/2041';
@@ -47,7 +57,7 @@ function world(t: TestContext) {
 async function connect(t: TestContext, w: ReturnType<typeof world>) {
   const client = new Client({name: 'cortex-union-test', version: '1'});
   await client.connect(new StdioClientTransport({command: process.execPath, cwd: root, stderr: 'ignore', env: w.env as Record<string, string>,
-    args: [...NODE, 'src/mcp.ts', w.w.scope, w.w.db, '--proposals', w.w.proposals, '--names', '--controls', '--questions']}));
+    args: [...NODE, 'src/mcp.ts', w.w.scope, w.w.db, '--proposals', w.w.proposals, '--controls', '--questions', '--tidy', '--names']}));
   t.after(() => client.close());
   const tools = (await client.listTools()).tools.map(tool => tool.name);
   const call = async (name: string, args: Json = {}) => {
@@ -79,7 +89,10 @@ test('a withdrawn text comes out of none of what the four add, in the terminal o
   s.revoke(gone);
 
   const said: Array<[string, string]> = [];
+  // What was asked after the withdrawal, to see that nothing is left without being asked.
+  const ran = new Set<string>(), called = new Set<string>();
   const read = (name: string, args: string[], input?: unknown) => {
+    ran.add(`${args[0]} ${args[1]}`);
     const got = s.run(args, input);
     assert.notEqual(got.status, 2, `${name}: ${got.stderr}`);
     said.push([name, got.stdout + got.stderr]);
@@ -124,9 +137,16 @@ test('a withdrawn text comes out of none of what the four add, in the terminal o
     ['cortex_propose_review', {record_id: gone, expected_version: 1, no_date: true, idempotency_key: 'm1',
       provenance: {source_ref: 'fixture:mcp', observed_at: '2026-01-01T00:00:00Z'}}],
     ...s.pending().map(one => ['cortex_proposal_status', {proposal_id: one.proposal_id}]),
-  ] as Array<[string, Json]>) said.push([`MCP ${name} ${Object.keys(args).join()}`, await m.call(name, args)]);
+  ] as Array<[string, Json]>) {
+    called.add(name);
+    said.push([`MCP ${name} ${Object.keys(args).join()}`, await m.call(name, args)]);
+  }
 
   assert.deepEqual(said.filter(([, text]) => TRACE.test(text)).map(([name]) => name), []);
+  assert.deepEqual(m.tools.filter(name => !called.has(name)), [], 'tools of the server that were not called');
+  for (const [family, verbs] of Object.entries(FAMILIES)) assert.ok(verbs.length > 2, family);
+  assert.deepEqual(Object.entries(FAMILIES).flatMap(([family, verbs]) => verbs.map(verb => `${family} ${verb}`)).filter(one => !ran.has(one)), [],
+    'verbs that were not run');
 });
 
 // The database as a program before these four left it: number 10, none of their tables, and the tray of proposals that
