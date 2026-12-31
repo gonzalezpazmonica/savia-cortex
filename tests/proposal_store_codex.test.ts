@@ -1,3 +1,4 @@
+import { proposalStore } from './support/clock.ts';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { mkdtempSync, writeFileSync, chmodSync, symlinkSync, linkSync, rmSync } from 'node:fs';
@@ -30,7 +31,7 @@ function codeIs(code: string) {
 }
 
 function open(path: string, mainPath: string, options: Record<string, unknown> = {}) {
-  return new ProposalStore(path, { mainPath, ...options });
+  return proposalStore(path, { mainPath, ...options });
 }
 
 test('refuses the proposal path when it is the main database path', () => {
