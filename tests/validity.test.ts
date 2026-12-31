@@ -533,7 +533,7 @@ test('C4: a proposed link that became a circle, or whose condition was set aside
     const proposed = await mcp.call('cortex_propose_link', {record_id: rule, expected_version: 1, condition_id: spec, condition_version: 1});
     later(w, rule, spec);
     const shown = JSON.parse(w.cli('show', [proposed.proposal_id, '--json']).stdout).proposal as Json;
-    assert.notEqual(shown.effect.code, 'links', name);
+    assert.equal(shown.effect.code, name === 'circle' ? 'nothing_changed' : 'target_set_aside', name);
     assert.match(shown.effects.if_accepted, /^No se enlazará nada/, name);
     assert.equal(w.cli('accept', [proposed.proposal_id, '--hash', shown.payload_hash]).status, 1, name);
     assert.equal((await mcp.call('cortex_proposal_status', {proposal_id: proposed.proposal_id})).state, 'FAILED', name);
