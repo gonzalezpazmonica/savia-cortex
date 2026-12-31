@@ -8,6 +8,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { readBundle, wrongUnions } from './bundle.ts';
 import { lostLinks } from './bundle_set.ts';
 import * as claims from './claims.ts';
+import * as validity from './validity.ts';
 import { criterionFrom } from './criteria.ts';
 import { CortexError, databaseError, RECOVER } from './errors.ts';
 import * as fts from './fts.ts';
@@ -227,6 +228,14 @@ function receiptProblems(db: DatabaseSync, namespace: string): Problem[] {
 function tableProblems(db: DatabaseSync, namespace: string): Problem[] {
   const problems = [...new Set(lostLinks(db, namespace).map(({id}) => id))].map(id => problem('LINK_MISSING', identifier(id)));
   if (fts.tableExists(db, 'union_sentences')) problems.push(...wrongUnions(db, namespace).map(id => problem('UNION_SENTENCES_WRONG', identifier(id))));
+  if (validity.ready(db)) {
+    for (const {id} of db.prepare('SELECT id FROM note_validity WHERE namespace=? ORDER BY rowid').all(namespace)) {
+      try { validity.read(db, namespace, String(id)); } catch (error) {
+        if (!(error instanceof CortexError)) throw error;
+        problems.push(problem('VALIDITY_INVALID', identifier(String(id))));
+      }
+    }
+  }
   if (!fts.tableExists(db, 'criteria')) return problems;
   const rows = db.prepare(`SELECT id AS criterion_id, principal, text, rule, hash, state, via, approved_at, changed_at FROM criteria WHERE namespace=? ORDER BY rowid`);
   for (const row of rows.all(namespace)) {

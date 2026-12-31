@@ -11,6 +11,7 @@ import { commandLine, describe, describeHistory, describeList, describeOutcome, 
   type Same } from './proposal_view.ts';
 import { correctedLabels, NO_FIELDS, sharedLabels, type Target } from './schema.ts';
 import { Store } from './store.ts';
+import { inherited, present, saidFrom, type Validity } from './validity.ts';
 
 export const PROPOSALS_USAGE = `Usage: cortex proposals list <scope.json> <database> <proposal-store> [--all] [--json]
        cortex proposals show <scope.json> <database> <proposal-store> <id> [--json]
@@ -124,13 +125,21 @@ function run(args: Args): number {
         // SC-014 rule 5: the person is told before deciding. A key problem does not hide the proposal.
         let withdrawn: ReturnType<Store['withdrawnBefore']> = [];
         let problem: string | undefined;
-        const text = view.state !== 'PENDING' || view.operation === 'revoke' ? undefined : view.payload?.text;
+        const text = view.state !== 'PENDING' || view.operation === 'revoke' || view.operation === 'link' ? undefined : view.payload?.text;
         // The note being corrected is not a duplicate of its own replacement.
         const same: Same = {identical: [], similar: []};
         if (typeof text === 'string') {
           const except = view.operation === 'correct' ? several(view) ?? [String(view.payload!.record_id)] : [];
           const labels = correctedLabels(view.payload!, except.length === 0 ? NO_FIELDS : sharedLabels(except.map(id => target(id) ?? NO_FIELDS)));
-          const found = main.sameText(view.namespace, text, except, labels);
+          // SC-036: of notes that differ and a correction that does not say, no copy is looked for: the yes would be refused.
+          let held: Validity = {};
+          try {
+            const before = except.map(id => present(target(id) ?? {}));
+            held = inherited(before.length === 0 ? [{}] : before, saidFrom(view.payload!, true));
+          } catch (error) {
+            if (!(error instanceof CortexError)) throw error;
+          }
+          const found = main.sameText(view.namespace, text, except, labels, held);
           same.identical = found.identical;
           same.similar = found.similar.map(record_id => {
             const {text, kind, project} = main.note(scope, record_id);
@@ -211,7 +220,7 @@ function run(args: Args): number {
       let watermark: string | undefined;
       let watermarkProblem: string | undefined;
       // A correction names the replaced note in the ledger too, so the code changes with it.
-      if (outcome.applied && outcome.proposal.operation !== 'observe') {
+      if (outcome.applied && (outcome.proposal.operation === 'revoke' || outcome.proposal.operation === 'correct')) {
         // The change stands either way; what may fail is only the code the operator has to keep.
         try { watermark = main.watermark(scope.namespace); } catch (error) {
           watermarkProblem = error instanceof CortexError ? error.detail ?? error.code : 'UNAVAILABLE';
@@ -238,7 +247,7 @@ function run(args: Args): number {
           returned && main.setAsideAmong(scope.namespace, returned).length) + describeRested(rested, outcome.proposal.operation);
       });
       // Only an accepted note takes room in a backup, as with observe; a withdrawal saves no record.
-      if (accepted && outcome.proposal.operation !== 'revoke' && !outcome.alreadySaved) warnBackup(main, scope);
+      if (accepted && (outcome.proposal.operation === 'observe' || outcome.proposal.operation === 'correct') && !outcome.alreadySaved) warnBackup(main, scope);
       return accepted ? 0 : 1;
     } finally {
       for (const warning of main.warnings) process.stderr.write(JSON.stringify(warning) + '\n');

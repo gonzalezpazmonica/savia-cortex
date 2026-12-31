@@ -615,12 +615,14 @@ export type JoinSide = {
   // The notes that this database keeps and no read would give as in use once those of `leaving` have left: set aside, of the agenda,
   // or resting on a condition that is not met (`currentNotes` in src/reads.ts).
   idle: (leaving: Iterable<string>) => Set<string>;
+  // SC-036: the notes that say where they hold or what they may be used for.
+  scoped: Set<string>;
 };
 
 // The tables of the namespace that a join does not take yet, each by the one that has a row for each thing. A source with any is
 // not joined: without them it would lose what the person tidied, wrote down or was waiting for, and nothing would say so.
 export const NOT_JOINED = {set_aside: 'set_aside', unions: 'union_sentences', criteria: 'criteria', conditions: 'dependencies', sources: 'sources',
-  agenda: 'agenda', inquiries: 'research'} as const;
+  agenda: 'agenda', inquiries: 'research', validity: 'note_validity'} as const;
 const EACH: Partial<Record<keyof typeof NOT_JOINED, string>> = {set_aside: 'DISTINCT root', unions: 'DISTINCT union_id'};
 
 export function readSide(db: DatabaseSync, ledger: Ledger, namespace: string, hidden: Hidden): JoinSide {
@@ -661,6 +663,7 @@ export function readSide(db: DatabaseSync, ledger: Ledger, namespace: string, hi
     elsewhere: count('SELECT COUNT(*) AS n FROM records WHERE namespace<>?'),
     notYet: Object.fromEntries((Object.keys(NOT_JOINED) as Array<keyof typeof NOT_JOINED>).filter(name => has(NOT_JOINED[name]))
       .map(name => [name, count(`SELECT COUNT(${EACH[name] ?? '*'}) AS n FROM ${NOT_JOINED[name]} WHERE namespace=?`)]).filter(([, n]) => n !== 0)),
+    scoped: new Set(has('note_validity') ? db.prepare('SELECT id FROM note_validity WHERE namespace=?').all(namespace).map(row => String(row.id)) : []),
     idle: leaving => new Set([...away, ...claims.conditions(db, namespace, new Set([...named, ...leaving])).lapsed.keys()]),
   };
 }
@@ -1060,7 +1063,8 @@ function decide(from: JoinSide, to: JoinSide, given: JoinAnswers, replacing: Rea
 
   const versions = from.links.filter(id => old.has(id)).map(id => old.get(id)!);
   // What replaces a note inherits its conditions, so that note is looked at as if it stayed.
-  for (const {id, there} of versions) if (there && to.idle(out.filter(other => other !== id)).has(id)) idle.add(id);
+  // SC-036: nor is a note of the destination replaced by one of the source, which says nothing of where it holds.
+  for (const {id, there} of versions) if (there && (to.scoped.has(id) || to.idle(out.filter(other => other !== id)).has(id))) idle.add(id);
   const marked = new Set(from.marks.map(({id}) => id));
   return {
     enter, versions, update, withdraw, finish, kept, answered, goneThere, marksThere, leaving,

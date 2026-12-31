@@ -2,15 +2,14 @@
 // that away, and asks what rests on what. No MCP tool imports this. No command here creates a database.
 import { existsSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
-import * as claims from './claims.ts';
 import { MISSING, safeJson } from './claims_cli.ts';
-import { GROUP, MAX_CONDITIONS, put, reaches, take } from './dependencies.ts';
+import { GROUP, take } from './dependencies.ts';
+import { addLink, versions } from './link.ts';
 import { CortexError, databaseError } from './errors.ts';
 import { UNKNOWN } from './explain.ts';
-import { isReplaced, replacedBy } from './history.ts';
 import { isExpired, loadIdentity } from './identity.ts';
 import { visible } from './proposal_view.ts';
-import { keptNotes, type Reader } from './reads.ts';
+import { type Reader } from './reads.ts';
 import { RESTORE_WAIT_MS, waitForRestore } from './restore_lock.ts';
 import { bounded, type Dict, type Scope } from './schema.ts';
 import { BUSY_TIMEOUT_MS, Store } from './store.ts';
@@ -61,53 +60,12 @@ function writing<T>(database: string, apply: (db: DatabaseSync) => T): T {
   }
 }
 
-// What is there under these identifiers: a note that has not left, at its version, or a claim. What does not exist and what
-// is of another namespace are refused alike, before anything else is said.
-function versions(db: DatabaseSync, namespace: string, named: ReadonlySet<string>, ids: string[]): number[] {
-  const kept = keptNotes(db, namespace, named);
-  const record = db.prepare('SELECT 1 FROM records WHERE namespace=? AND id=?');
-  const here = db.prepare(`SELECT version FROM records WHERE namespace=? AND id=? AND ${kept.sql}`);
-  const isNote = ids.map(id => record.get(namespace, id) !== undefined);
-  if (ids.some((id, i) => !isNote[i] && !claims.claimRow(db, namespace, id))) throw new CortexError('NOT_FOUND');
-  return ids.map((id, i) => {
-    if (!isNote[i]) return 1;
-    const row = here.get(namespace, id, ...kept.bind);
-    if (row) return Number(row.version);
-    if (!named.has(id) && isReplaced(db, namespace, id)) {
-      throw new CortexError('STALE_VERSION', 'REPLACED: one of them was corrected. Nothing was written. Use the note that ' +
-        'replaced it: cortex depends list gives its identifier in "current"');
-    }
-    throw new CortexError('ALREADY_REVOKED');
-  });
-}
-
 function add(database: string, store: Store, namespace: string, id: string, condition: string, group?: string): string[] {
   if (group !== undefined && (!GROUP.test(group) || group === UNKNOWN)) {
     throw new CortexError('INVALID_INPUT', 'GROUP_NAME: a group is a name of 1 to 64 of A-Z a-z 0-9 . _ : - and not «unknown». Nothing was written');
   }
   if (id === condition) throw new CortexError('INVALID_INPUT', 'SELF: nothing rests on itself. Nothing was written');
-  return writing(database, db => {
-    const named = new Set(store.checkLedger(namespace));
-    const [, condition_version] = versions(db, namespace, named, [id, condition]);
-    const {links} = claims.conditions(db, namespace, named);
-    const sources = (name: string) => claims.claimRow(db, namespace, name) === undefined ? [] :
-      [...claims.refsOf(db, namespace, name).map(ref => ref.record_id), ...claims.statementSources(db, namespace, name)];
-    if (reaches(links, condition, id, sources)) {
-      throw new CortexError('INVALID_INPUT', 'CIRCLE: the condition already rests on it. Nothing was written');
-    }
-    const own = links.filter(link => link.dependent_id === id);
-    const held = own.find(link => link.condition_id === condition);
-    // Linked with a new version, it no longer waits for the old ones.
-    const before = new Set(replacedBy(db, namespace, [condition]));
-    const old = own.filter(link => before.has(link.condition_id));
-    const groups = new Set((held ? [held] : old).map(link => link.group_id));
-    const group_id = group ?? (groups.size === 1 ? [...groups][0] : null);
-    if (held && held.group_id === group_id && old.length === 0) return [];
-    if (own.length - old.length + (held ? 0 : 1) > MAX_CONDITIONS) throw new CortexError('LIMIT_EXCEEDED');
-    for (const link of old) take(db, namespace, id, link.condition_id);
-    put(db, namespace, {dependent_id: id, condition_id: condition, condition_version, group_id, recorded_at: new Date().toISOString()});
-    return old.map(link => link.condition_id);
-  });
+  return writing(database, db => addLink(db, namespace, new Set(store.checkLedger(namespace)), id, condition, group).relinked);
 }
 
 // Also for a condition that left, which is when it is needed.

@@ -88,6 +88,8 @@ async function main() {
   // SC-008 acceptance has its own arguments and reads no standard input.
   if (args[0] === 'proposals') return runProposals(args.slice(1));
   if (args[0] === 'claims') return (await import('./claims_cli.ts')).runClaims(args.slice(1));
+  // SC-036: whether a note can be used here and now.
+  if (args[0] === 'usable') return (await import('./usable_cli.ts')).usableCommand(args.slice(1), given[1] === '--default', await readInput());
   if (args[0] === 'depends') return (await import('./dependencies_cli.ts')).runDepends(args.slice(1));
   if (args[0] === 'context') return (await import('./context_cli.ts')).runContext(args.slice(1));
   // SC-026: episodes have their own file and arguments; nothing else loads them.

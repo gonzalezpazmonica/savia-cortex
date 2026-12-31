@@ -2,8 +2,7 @@
 import { HANG_MS } from './support/hang.ts';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
+import { copyFileSync, existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test, type TestContext } from 'node:test';
@@ -139,7 +138,7 @@ test('C1: the same text of another scope is not the note already saved', async t
 test('C1: several notes become one only if they say the same of where it holds, or the correction says it', t => {
   const w = world(t);
   const a = w.note(RULE_A, {scope: A1}), b = w.note(RULE_B, {scope: B1});
-  const done = w.run(['batch', w.scopePath, w.database], {observe: [{idempotency_key: 'u', source_ref: 's', observed_at: '2026-12-20T10:00:00Z',
+  const done = w.run(['batch', w.scopePath, w.database], {schema_version: 1, observe: [{idempotency_key: 'u', source_ref: 's', observed_at: '2026-12-20T10:00:00Z',
     text: 'una sola regla', replaces: [{record_id: a, expected_version: 1}, {record_id: b, expected_version: 1}]}]});
   assert.equal(done.status, 1, done.stdout);
   assert.match(done.stderr, /SCOPES_DIFFER/);
@@ -194,12 +193,12 @@ test('C3: pending, withdrawn, corrected, set aside, condition not met, and anoth
   w.revoke(gone);
   assert.equal(w.why(gone), 'withdrawn');
   const old = w.note('regla vieja');
-  const next = w.command('batch', {observe: [{idempotency_key: 'c', source_ref: 's', observed_at: '2026-12-20T10:00:00Z',
+  const next = w.command('batch', {schema_version: 1, observe: [{idempotency_key: 'c', source_ref: 's', observed_at: '2026-12-20T10:00:00Z',
     text: 'regla nueva', replaces: [{record_id: old, expected_version: 1}]}]});
   assert.equal(w.why(old), 'corrected');
   assert.equal(w.why(next.observe[0].record_id), null);
   const aside = w.note('regla que se aparta');
-  assert.equal(w.run(['set-aside', w.scopePath, w.database, aside]).status, 0);
+  assert.equal(w.run(['set-aside', w.scopePath, w.database, aside, '--version', '1', '--yes']).status, 0);
   assert.equal(w.why(aside), 'set_aside');
   const condition = w.note('condición'), dependent = w.note('regla con condición');
   w.rests(dependent, condition);
@@ -238,7 +237,7 @@ test('C4: a program proposes that a note rests on another one, and only a yes ma
   const proposed = await mcp.call('cortex_propose_link', ask);
   assert.equal(proposed.state, 'PENDING');
   assert.equal(w.sql('SELECT 1 FROM dependencies').length, 0);
-  const seen = w.show(proposed.proposal_id).replaceAll(/\n\s*\| /g, ' ');
+  const seen = w.show(proposed.proposal_id).replaceAll(/\n\s*\| /g, ' ').replaceAll(/ +/g, ' ');
   assert.ok(seen.includes(RULE_A), seen);
   assert.ok(seen.includes(SPEC_A), seen);
   assert.equal(w.cli('list').status, 0);
@@ -296,9 +295,11 @@ test('C6: a copy in parts carries scope and use; the single export stops; a join
   assert.equal(exported.status, 1);
   assert.match(exported.stderr, /VALIDITY_NOT_CARRIED/);
   const directory = join(w.dir, 'copy');
-  w.command('export-set', {directory});
+  process.env.CORTEX_WITHDRAWAL_WATERMARK = w.command('export-set', {directory}).watermark as string;
+  t.after(() => { delete process.env.CORTEX_WITHDRAWAL_WATERMARK; });
   assert.equal(w.ok(['check-set', w.scopePath], {directory}).sections.validity, 1);
   const target = join(w.dir, 'restored.sqlite');
+  if (existsSync(`${w.database}.withdrawn`)) copyFileSync(`${w.database}.withdrawn`, `${target}.withdrawn`);
   w.command('restore-set', {directory}, target);
   assert.equal(w.why(id, {scope: A1}, target), null);
   assert.equal(w.why(id, {scope: A2}, target), 'scope_mismatch');
@@ -311,7 +312,7 @@ test('C6: a copy in parts carries scope and use; the single export stops; a join
   const summary = w.run(['summary', '--to', w.scopePath, to, state, '--from', w.scopePath, w.database, state, '--json'],
     undefined, 'scripts/join_stores.ts');
   assert.equal(summary.status, 0, summary.stderr);
-  assert.equal(JSON.parse(summary.stdout).cannot_join_yet.validity, 1);
+  assert.equal(JSON.parse(summary.stdout).cannot_join_yet.source.validity, 1);
 });
 
 test('C6: check names a scope that is not of the shape, and an older database gets the table when it is opened', t => {
@@ -321,7 +322,7 @@ test('C6: check names a scope that is not of the shape, and an older database ge
   try {
     db.prepare('UPDATE note_validity SET scope=? WHERE id=?').run('una frase', id);
   } finally { db.close(); }
-  const checked = w.run(['check', w.scopePath, w.database, '--json']);
+  const checked = w.run(['check', w.scopePath, w.database]);
   assert.match(checked.stdout, /VALIDITY_INVALID/);
   const older = new DatabaseSync(w.database);
   try { older.exec('DROP TABLE note_validity; PRAGMA user_version = 9'); } finally { older.close(); }

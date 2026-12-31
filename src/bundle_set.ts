@@ -22,6 +22,7 @@ import * as relevance from './relevance.ts';
 import { ROLES, SAYS } from './research.ts';
 import { ABANDON_CODES, AGENDA_TYPES, bounded, type Dict, integer, object, type RecordRow, type Scope, markUnchecked, sha, SOURCE_STATES, timestamp } from './schema.ts';
 import { IMPORT_REASONS, withdrawnForm } from './sources.ts';
+import { pairsFrom, useFrom } from './validity.ts';
 
 const FORMAT = 5;
 const MAX_PARTS = 32_768;
@@ -274,6 +275,15 @@ export const SECTIONS: Section[] = [
       return {of: oneOf(data.of, ['intention', 'claim']), id: id(data.id), position: count(data.position, 1), until: timestamp(data.until),
         seen: JSON.stringify(listOf(JSON.parse(String(data.seen)), mark => matches(mark, SEEN))), recorded_at: timestamp(data.recorded_at)};
     }},
+  // SC-036: where each note holds and what it may be used for. None of a withdrawn one: see `takeSnapshot`.
+  {name: 'validity', table: 'note_validity', columns: ['id', 'scope', 'allowed_use'],
+    items: source => rows(source, 'id AS record_id, scope, allowed_use', 'note_validity', 'rowid'),
+    read(value) {
+      const data = object(value);
+      if (data.scope === null && data.allowed_use === null) throw new CortexError('INVALID_BUNDLE');
+      return {record_id: id(data.record_id), scope: data.scope === null ? null : JSON.stringify(pairsFrom(JSON.parse(String(data.scope)))),
+        allowed_use: data.allowed_use === null ? null : useFrom(data.allowed_use)};
+    }},
   {name: 'research', table: 'research', columns: ['id', 'question_id', 'version', 'recorded_at'],
     items: source => rows(source, 'id AS research_id, question_id, version, recorded_at', 'research', 'rowid'),
     read(value) {
@@ -326,6 +336,7 @@ const LINKS: Link[] = [
   {table: 'dependencies', column: 'dependent_id', to: ['note', 'claim']},
   {table: 'dependencies', column: 'condition_id', to: ['note', 'claim']},
   {table: 'source_notes', column: 'record_id', to: ['note']},
+  {table: 'note_validity', column: 'id', to: ['note']},
   {table: 'source_revisions', column: 'source_id', to: ['source']},
   ...['source_notes', 'source_reasons', 'source_seals'].map((table): Link => ({table, column: 'source_id', to: ['revision']})),
   {table: 'agenda', column: 'id', to: ['note']},
@@ -508,7 +519,8 @@ function takeSnapshot(to: DatabaseSync, path: string, namespace: string, {hidden
       erased: `CASE WHEN ${known} AND form IS NULL) THEN 1 ELSE erased END`},
   };
   // A rule that names a withdrawn text would be its text again.
-  const only: Record<string, string> = {criteria: ` AND NOT ${among('barred')}`};
+  const only: Record<string, string> = {criteria: ` AND NOT ${among('barred')}`,
+    note_validity: ` AND NOT ${among('away')} AND NOT ${among('hidden')}`};
   for (const {table, columns, omitted} of TABLES) {
     const all = ['namespace', ...columns, ...Object.keys(omitted ?? {})];
     to.exec(`CREATE TABLE ${table} AS SELECT ${all.join()} FROM src.${table} WHERE 0`);
@@ -751,7 +763,9 @@ export function readManifest(directory: string): Manifest {
     const sections = object(data.sections);
     if (!Array.isArray(data.parts) || data.parts.length > MAX_PARTS) throw altered;
     manifest = {schema_version: FORMAT, kind: 'set', set_id: matches(data.set_id, UUID), namespace: id(data.namespace),
-      exported_at: timestamp(data.exported_at), sections: Object.fromEntries(SECTIONS.map(({name}) => [name, count(sections[name])])),
+      exported_at: timestamp(data.exported_at), sections: Object.fromEntries(SECTIONS.map(({name}) => [name,
+        // A copy made before SC-036 has no section of scopes.
+        count(name === 'validity' ? sections[name] ?? 0 : sections[name])])),
       history_left_out: count(data.history_left_out),
       parts: data.parts.map((value, at) => {
         const part = object(value);
@@ -1082,6 +1096,7 @@ export function restoreSet({db, ledger, namespace, named, insert, answers, onSte
   });
   write('agenda_outcomes', 'agenda_outcomes', row => [namespace, row.agenda_id, row.position, row.how, row.proof_id, row.reason_code, row.recorded_at]);
   write('agenda_deferrals', 'agenda_deferrals', row => [namespace, row.of, row.id, row.position, row.until, row.seen, row.recorded_at]);
+  write('validity', 'note_validity', row => [namespace, row.record_id, row.scope, row.allowed_use]);
   write('research', 'research', row => [namespace, row.research_id, row.question_id, row.version, row.recorded_at]);
   write('research_links', 'research_links', row => [namespace, row.research_id, row.position, row.role, row.ref_id, row.version, row.about, row.says,
     row.test_id, row.after_id, row.recorded_at]);

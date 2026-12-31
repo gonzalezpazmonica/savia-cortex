@@ -17,6 +17,8 @@ import * as relevance from './relevance.ts';
 import { readResearch } from './research.ts';
 import { bounded, type Dict, fieldColumns, integer, type LabelFilter, labelFilter, labelsFrom, object, type RecordRow, restoreMark } from './schema.ts';
 import { readSources } from './sources.ts';
+import { isIntention } from './agenda.ts';
+import * as validity from './validity.ts';
 
 // Per namespace, how far its relevance index has been compared with the records, and at which data_version.
 export type Compared = Map<string, {version: number; after: bigint | null; done: boolean}>;
@@ -293,7 +295,7 @@ function getStep(context: ReadContext, {lapsed}: Conditions, asked: string[], ta
       const fallen = lapsed.get(id);
       const {record_id, ...fields} = row;
       const before = history.replacedBy(db, namespace, [id]);
-      return take(step, {record_id, status: fallen ? 'condition_not_met' : 'current', ...fields, replaces: history.replacedDirectly(db, namespace, id),
+      return take(step, {record_id, status: fallen ? 'condition_not_met' : 'current', ...fields, ...validity.read(db, namespace, id), replaces: history.replacedDirectly(db, namespace, id),
         earlier_versions: before.filter(old => left(held.get(namespace, old) as Held).at(-1)?.how === 'replaced').length,
         ...(fallen && {conditions_not_met: explanation.missing(context, named, fallen)})});
     }
@@ -541,6 +543,14 @@ const research = (context: ReadContext, data: Dict) => readResearch(context, () 
   return {facts: currentNotes(context.db, context.namespace, named), asked: keptNotes(context.db, context.namespace, named)};
 }, data);
 
+// SC-036: whether a note can be used here and now, from the one `get` of a read (src/validity.ts). No text in the reply.
+function usable(context: ReadContext, data: Dict): validity.Answer {
+  const question = validity.questionFrom(data);
+  const [step] = batch(context, {schema_version: 1, steps: [{op: 'get', record_ids: [question.record_id]}]}).steps;
+  const note = (step as {records: validity.Held[]}).records[0]!;
+  return validity.answered(question, validity.reasonOf(question, note, isIntention(context.db, context.namespace, question.record_id)));
+}
+
 // Each one gets the input as an object of this namespace, and the budget if the caller has one.
 export const READS = {
   search,
@@ -558,6 +568,7 @@ export const READS = {
   retired,
   agenda,
   research,
+  usable,
 };
 
 type Reads = typeof READS;
