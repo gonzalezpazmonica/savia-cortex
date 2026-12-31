@@ -92,11 +92,24 @@ test('a withdrawn text comes out of none of what the four add, in the terminal o
   // What was asked after the withdrawal, to see that nothing is left without being asked.
   const ran = new Set<string>(), called = new Set<string>();
   const read = (name: string, args: string[], input?: unknown) => {
-    ran.add(`${args[0]} ${args[1]}`);
+    // `preguntas` takes its verb after the two files; the others, first.
+    ran.add(`${args[0]} ${args[0] === 'preguntas' && args[1] === w.scope ? args[3] : args[1]}`);
     const got = s.run(args, input);
     assert.notEqual(got.status, 2, `${name}: ${got.stderr}`);
     said.push([name, got.stdout + got.stderr]);
   };
+  const [held] = done(['controles', 'lista', w.scope, w.db]).questions.filter((one: Json) => one.question === null);
+  assert.ok(held, 'the question that says it is still there, without its words');
+  read('nombres crear', ['nombres', 'crear', w.scope, w.db, w.proposals, '--nombre', GONE, '--clase', 'cosa']);
+  read('nombres otro', ['nombres', 'otro', w.scope, w.db, w.proposals, other, '--nombre', `${GONE} ter`]);
+  read('nombres unir', ['nombres', 'unir', w.scope, w.db, w.proposals, other, named]);
+  for (const id of [gone, kept]) read('review propose', ['review', 'propose', w.scope, w.db, w.proposals], {record_id: id, expected_version: 1, review_on: '2041-01-01'});
+  read('controles guardar', ['controles', 'guardar', w.scope, w.db, w.proposals, '--buscar', GONE]);
+  read('controles actualizar', ['controles', 'actualizar', w.scope, w.db, w.proposals, held.id]);
+  read('controles borrar', ['controles', 'borrar', w.scope, w.db, w.proposals, held.id]);
+  for (const one of done(['preguntas', w.scope, w.db, '--json']).questions.map((q: Json) => q.id).concat('none').slice(0, 1)) {
+    read('preguntas proponer', ['preguntas', w.scope, w.db, 'proponer', one, w.proposals], {text: 'La fresadora se engrasa en mayo.'});
+  }
   read('find', ['find', w.scope, w.db], {query: 'torno banco', limit: 10});
   read('search', ['search', w.scope, w.db], {query: 'torno', limit: 10});
   read('start', ['read', w.scope, w.db], {schema_version: 1, steps: [{op: 'start', max_bytes: 20000}]});
@@ -126,8 +139,7 @@ test('a withdrawn text comes out of none of what the four add, in the terminal o
   said.push(['the copy', readdirSync(copy).map(file => readFileSync(join(copy, file), 'utf8')).join('\n')]);
 
   const m = await connect(t, s);
-  const [held] = done(['controles', 'lista', w.scope, w.db]).questions.filter((one: Json) => one.question === null);
-  assert.ok(held, 'the question that says it is still there, without its words');
+  const from = {provenance: {source_ref: 'fixture:mcp', observed_at: '2026-01-01T00:00:00Z'}};
   for (const [name, args] of [
     ['cortex_about', {name: named}], ['cortex_about', {name: 'el banco'}], ['cortex_questions', {}], ['cortex_control_check', {}],
     ['cortex_control_propose', {replaces: held.id}], ['cortex_control_propose', {replaces: held.id, remove: true}],
@@ -136,11 +148,42 @@ test('a withdrawn text comes out of none of what the four add, in the terminal o
     ['cortex_status', {}],
     ['cortex_propose_review', {record_id: gone, expected_version: 1, no_date: true, idempotency_key: 'm1',
       provenance: {source_ref: 'fixture:mcp', observed_at: '2026-01-01T00:00:00Z'}}],
+    ['cortex_propose_observe', {text: 'La sierra se afila en junio.', expected_version: 0, idempotency_key: 'm2', ...from}],
+    ['cortex_propose_correct', {record_id: kept, expected_version: 1, text: 'El banco de trabajo se limpia los jueves.', reason: 'synthetic', idempotency_key: 'm3', ...from}],
+    ['cortex_propose_revoke', {record_id: kept, expected_version: 1, reason: 'synthetic', idempotency_key: 'm4', ...from}],
+    ['cortex_propose_name', {action: 'alias', entity_id: other, name: GONE, idempotency_key: 'm5'}],
+    ['cortex_propose_name', {action: 'merge', entity_id: other, retired_id: named, idempotency_key: 'm6'}],
+    ['cortex_explain', {claim_id: 'none'}], ['cortex_tidy_search', {}], ['cortex_tidy_batch', {}],
+    ['cortex_tidy_ask', {kind: 'repeated', batch_hash: '0'.repeat(64)}], ['cortex_tidy_undo', {id: 'none'}],
     ...s.pending().map(one => ['cortex_proposal_status', {proposal_id: one.proposal_id}]),
   ] as Array<[string, Json]>) {
     called.add(name);
     said.push([`MCP ${name} ${Object.keys(args).join()}`, await m.call(name, args)]);
   }
+
+  // The answers to all that waits, and what is read after them.
+  for (const one of s.pending()) {
+    const id = one.proposal_id as string;
+    read(`proposals accept ${one.operation}`, ['proposals', 'accept', w.scope, w.db, w.proposals, id, '--hash', one.payload_hash]);
+    read(`proposals reject ${one.operation}`, ['proposals', 'reject', w.scope, w.db, w.proposals, id]);
+  }
+  const drafts = done(['controles', 'pendientes', w.scope, w.db, w.proposals]).drafts as Json[];
+  assert.ok(drafts.length > 1, 'drafts to say yes and no to');
+  for (const [i, draft] of drafts.entries()) {
+    const verb = i === 0 ? 'aceptar' : 'rechazar';
+    read(`controles ${verb}`, ['controles', verb, w.scope, w.db, w.proposals, draft.draft_id]);
+  }
+  for (const verb of ['no-es', 'si-es']) read(`nombres ${verb}`, ['nombres', verb, w.scope, w.db, other, kept]);
+  read('nombres olvidar', ['nombres', 'olvidar', w.scope, w.db, other, '--nombre', GONE]);
+  read('preguntas borrar', ['preguntas', w.scope, w.db, 'borrar', '--todas']);
+  for (const verb of ['apagar', 'encender']) read(`preguntas ${verb}`, ['preguntas', verb]);
+  read('proposals history', ['proposals', 'history', w.scope, w.db, w.proposals]);
+  read('proposals history --with-text', ['proposals', 'history', w.scope, w.db, w.proposals, gone, '--with-text']);
+  read('proposals list --all', ['proposals', 'list', w.scope, w.db, w.proposals, '--all']);
+  read('proposals list --all --json', ['proposals', 'list', w.scope, w.db, w.proposals, '--all', '--json']);
+  read('controles lista after', ['controles', 'lista', w.scope, w.db]);
+  read('nombres que after', ['nombres', 'que', w.scope, w.db, 'el banco']);
+  read('find after', ['find', w.scope, w.db], {query: 'torno banco', limit: 10});
 
   assert.deepEqual(said.filter(([, text]) => TRACE.test(text)).map(([name]) => name), []);
   assert.deepEqual(m.tools.filter(name => !called.has(name)), [], 'tools of the server that were not called');
