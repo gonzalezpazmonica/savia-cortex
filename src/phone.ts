@@ -35,8 +35,7 @@ export function checkListenAddress(address: string): string {
 }
 
 type Settings = {address: string; interface: string; port: number; origin?: string; clients: string[]; cert: string; key: string};
-type Interfaces = Record<string, Array<{address: string; internal: boolean}> | undefined>;
-export type PairedOptions = {now?: () => number; loopbackForTests?: boolean; interfaces?: () => Interfaces};
+type Interfaces = Record<string, Array<{address: string}> | undefined>;
 
 type Block = [string, number, 'ipv4' | 'ipv6'];
 const PRIVATE: Block[] = [['10.0.0.0', 8, 'ipv4'], ['172.16.0.0', 12, 'ipv4'], ['192.168.0.0', 16, 'ipv4'],
@@ -69,32 +68,28 @@ function readSettings(dir: string): Settings {
   return data;
 }
 
-function checkAddress(settings: Settings, options: PairedOptions) {
+function checkAddress(settings: Settings) {
   const {address} = settings;
   if (isWildcard(address)) throw invalid(EVERY_INTERFACE);
   if (isIP(address) === 0) throw invalid('address must be one address, written in full');
-  const loopback = !!blockFor([LOOPBACK_BLOCK], address, 32);
-  if (loopback && !options.loopbackForTests) throw invalid('a loopback address is accepted by the tests only');
-  if (!loopback && !blockFor(PRIVATE, address, isIP(address) === 4 ? 32 : 128)) {
+  if (blockFor([LOOPBACK_BLOCK], address, 32)) throw invalid('a loopback address is refused: a phone cannot reach it');
+  if (!blockFor(PRIVATE, address, isIP(address) === 4 ? 32 : 128)) {
     throw invalid('address must be a private address, such as the one the VPN gives this computer');
   }
-  const entries = (options.interfaces ?? (networkInterfaces as () => Interfaces))()[settings.interface] ?? [];
+  const entries = (networkInterfaces as () => Interfaces)()[settings.interface] ?? [];
   const same = listOf([]);
   same.addAddress(address, familyOf(address));
-  // A loopback interface lists 127.0.0.1 but answers for all of 127.0.0.0/8.
-  if (!entries.some(entry => (loopback && entry.internal) ||
-      (isIP(entry.address) === isIP(address) && same.check(entry.address, familyOf(entry.address))))) {
+  if (!entries.some(entry => isIP(entry.address) === isIP(address) && same.check(entry.address, familyOf(entry.address)))) {
     throw invalid('the named interface does not have that address');
   }
 }
 
-function checkClients(settings: Settings, options: PairedOptions): BlockList {
-  const allowed = options.loopbackForTests ? [...PRIVATE, LOOPBACK_BLOCK] : PRIVATE;
+function checkClients(settings: Settings): BlockList {
   const list = new BlockList();
   const ranges: unknown = settings.clients;
   const good = Array.isArray(ranges) && ranges.length > 0 && ranges.every(range => {
     const match = typeof range === 'string' ? /^([0-9a-fA-F.:]+)\/(\d{1,3})$/.exec(range) : null;
-    if (!match || Number(match[2]) > (isIP(match[1]) === 4 ? 32 : 128) || !blockFor(allowed, match[1], Number(match[2]))) return false;
+    if (!match || Number(match[2]) > (isIP(match[1]) === 4 ? 32 : 128) || !blockFor(PRIVATE, match[1], Number(match[2]))) return false;
     list.addSubnet(match[1], Number(match[2]), familyOf(match[1]));
     return true;
   });
@@ -349,17 +344,17 @@ function signedBy(publicKey: string, parts: string[], signature: string) {
   return !!key && verify('sha256', message(parts), {key, dsaEncoding: 'ieee-p1363'}, Buffer.from(signature, 'base64'));
 }
 
-export async function startPairedPhone(dir: string, options: PairedOptions = {}): Promise<PhoneServer & {interface: string}> {
-  const now = options.now ?? Date.now;
+export async function startPairedPhone(dir: string): Promise<PhoneServer & {interface: string}> {
+  const now = () => Date.now();
   // Everything is checked before a socket is opened or a file is written.
   const settings = readSettings(dir);
-  checkAddress(settings, options);
-  const clients = checkClients(settings, options);
+  checkAddress(settings);
+  const clients = checkClients(settings);
   const {cert, key, x509} = checkTls(dir, settings, now());
   checkCovered(x509, originFor(settings, settings.port || 1), settings.address);
   const nobody = 'nobody can use it yet: run `cortex phone pair` first to pair a phone';
   if (!PhoneState.exists(dir)) throw invalid(nobody);
-  const state = new PhoneState(dir, {now});
+  const state = new PhoneState(dir);
   try {
     if (!state.usable()) throw invalid(nobody);
     const proposals = inventedProposals();
@@ -555,9 +550,8 @@ function manage(verb: string, dir: string, rest: string[]) {
   }
 }
 
-// `cortex phone …`. It takes no scope file and no memory database. `hooks` is for the tests only:
-// the command line cannot set it.
-export async function phoneCommand(args: string[], hooks: PairedOptions = {}): Promise<PhoneServer | undefined> {
+// `cortex phone …`. It takes no scope file and no memory database.
+export async function phoneCommand(args: string[]): Promise<PhoneServer | undefined> {
   const [verb, ...rest] = args;
   if (rest[0] === '--dir') {
     const [, dir, ...extra] = rest;
@@ -565,7 +559,7 @@ export async function phoneCommand(args: string[], hooks: PairedOptions = {}): P
       devices: n => n === 0, history: n => n === 0, confirm: n => n > 0, revoke: n => n === 1};
     if (!dir || !Object.hasOwn(wanted, verb) || !wanted[verb](extra.length)) return void usage();
     if (verb !== 'serve') return void manage(verb, dir, extra);
-    const server = await startPairedPhone(dir, hooks);
+    const server = await startPairedPhone(dir);
     process.stdout.write(`DEMO with invented data: nothing is saved to any memory and no memory database is opened.\n` +
       `HTTPS on ${server.origin} (interface ${server.interface}). Only paired phones can read or decide.\n` +
       `Check that this is the VPN interface: the program cannot tell. Also set a firewall rule.\n` +

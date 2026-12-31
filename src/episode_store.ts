@@ -202,8 +202,6 @@ export type EpisodeOptions = {
   create?: boolean;
   // May lower the ceiling, never raise it.
   maxEpisodes?: number;
-  // Test seam: runs inside the transaction that records, before COMMIT.
-  beforeCommit?: () => void;
 };
 
 type Row = {id: string; namespace: string; request_key: string; payload: string};
@@ -213,12 +211,10 @@ export class EpisodeStore {
   private readonly db: DatabaseSync;
   private readonly main: Store;
   private readonly maxEpisodes: number;
-  private readonly beforeCommit?: () => void;
 
   constructor(path: string, options: EpisodeOptions) {
     this.main = options.main;
     this.maxEpisodes = options.maxEpisodes === undefined ? MAX_EPISODES : integer(options.maxEpisodes, 1, MAX_EPISODES);
-    this.beforeCommit = options.beforeCommit;
     refuseMainDatabase(path, options.mainPath);
     // SQLite deletes what it finds under these names beside a database, so an episode file there would be lost.
     if (/-(wal|shm|journal)$/i.test(path)) {
@@ -381,7 +377,6 @@ export class EpisodeStore {
       }
       const id = randomUUID();
       this.db.prepare('INSERT INTO episodes VALUES(?,?,?,?,?,?)').run(id, principal, namespace, key, hash, JSON.stringify(episode));
-      this.beforeCommit?.();
       return {episode_id: id, basis: basisOf(episode)};
     });
   }

@@ -13,6 +13,7 @@ import { importCommand, limits, work } from '../src/import.ts';
 import { runSources } from '../src/sources.ts';
 import { Store } from '../src/store.ts';
 import { workspace } from './support/batch.ts';
+import { playing } from './support/terminal.ts';
 
 const CLI = fileURLToPath(new URL('../src/cli.ts', import.meta.url));
 const FLAGS = ['--disable-warning=ExperimentalWarning', '--experimental-strip-types'];
@@ -352,8 +353,9 @@ test('C7: at a terminal, a file that changes while the question waits saves noth
   ws.write('a.md', '# Caldera\n\nEn abril.\n');
   const before = ws.written();
   let err = '';
-  await importCommand([ws.folder, ws.scope, ws.database], {out: () => {}, err: text => { err += text; },
-    ask: async () => { ws.write('a.md', '# Caldera\n\nEn  abril.\n'); return 'sí'; }});
+  await playing({out: () => {}, err: text => { err += text; },
+    ask: async () => { ws.write('a.md', '# Caldera\n\nEn  abril.\n'); return 'sí'; }},
+      () => importCommand([ws.folder, ws.scope, ws.database]));
   const code = process.exitCode;
   process.exitCode = 0;
   assert.equal(code, 1);
@@ -969,7 +971,8 @@ test('C4: what is stored is read once, however many files have lines that look l
   for (const [name, content] of Object.entries(files('corregido'))) ws.write(name, content);
   let out = '';
   work.records = 0;
-  await importCommand([ws.folder, ws.scope, ws.database], {out: text => { out += text; }, err: text => { out += text; }});
+  await playing({out: text => { out += text; }, err: text => { out += text; }},
+      () => importCommand([ws.folder, ws.scope, ws.database]));
   assert.match(out, /Trozos a guardar: 30\./);
   assert.ok(work.records > 0 && work.records <= 60, `${work.records} readings of 30 stored notes`);
 });
@@ -1133,8 +1136,8 @@ test('C4: in invented notes, spacing moves nothing and any change of what is sai
     const run = async (source: string, ...flags: string[]) => {
       writeFileSync(join(folder, 'a.md'), source);
       let out = '';
-      await importCommand([folder, ws.scope, database, '--name', 'notas', ...flags],
-        {out: text => { out += text; }, err: text => { out += text; }});
+      await playing({out: text => { out += text; }, err: text => { out += text; }},
+      () => importCommand([folder, ws.scope, database, '--name', 'notas', ...flags]));
       return out;
     };
     const original = render(note, false);
@@ -1171,8 +1174,8 @@ test('C4: in invented notes with repeated titles and sections, spacing moves not
     const run = async (source: string, ...flags: string[]) => {
       writeFileSync(join(folder, 'a.md'), source);
       let out = '';
-      await importCommand([folder, ws.scope, database, '--name', 'notas', ...flags],
-        {out: text => { out += text; }, err: text => { out += text; }});
+      await playing({out: text => { out += text; }, err: text => { out += text; }},
+      () => importCommand([folder, ws.scope, database, '--name', 'notas', ...flags]));
       return out;
     };
     // Saves, and tells whether the import said that this may move notes later.
@@ -1390,8 +1393,8 @@ test('limit: in invented notes in two files, spacing moves nothing that was not 
       writeFileSync(join(folder, 'a.md'), a);
       writeFileSync(join(folder, 'b.md'), b);
       let out = '';
-      await importCommand([folder, ws.scope, database, '--name', 'notas', ...flags],
-        {out: text => { out += text; }, err: text => { out += text; }});
+      await playing({out: text => { out += text; }, err: text => { out += text; }},
+      () => importCommand([folder, ws.scope, database, '--name', 'notas', ...flags]));
       return out;
     };
     const save = async (a: string, b: string) => {
@@ -1449,8 +1452,8 @@ test('C4: spaces move nothing when a repetitive word longer than a chunk follows
       const run = async (source: string, ...flags: string[]) => {
         writeFileSync(join(folder, 'a.md'), source);
         let out = '';
-        await importCommand([folder, ws.scope, database, '--name', 'notas', ...flags],
-          {out: text => { out += text; }, err: text => { out += text; }});
+        await playing({out: text => { out += text; }, err: text => { out += text; }},
+      () => importCommand([folder, ws.scope, database, '--name', 'notas', ...flags]));
         return out;
       };
       const original = note(before);
@@ -1471,7 +1474,8 @@ test('C10: the words of what is stored are joined once, however many files were 
   for (const [name, content] of Object.entries(files('corregido'))) ws.write(name, content);
   let out = '';
   work.joined = 0;
-  await importCommand([ws.folder, ws.scope, ws.database], {out: text => { out += text; }, err: text => { out += text; }});
+  await playing({out: text => { out += text; }, err: text => { out += text; }},
+      () => importCommand([ws.folder, ws.scope, ws.database]));
   assert.match(out, /Trozos a guardar: 30\./);
   // A stored note is read in two ways at most, and a new one in one.
   assert.ok(work.joined > 0 && work.joined <= 4 * stored, `${work.joined} words joined of ${stored} stored`);
@@ -1508,8 +1512,8 @@ test('C4: in invented notes full of repeated text, spacing moves nothing and one
     const run = async (source: string, ...flags: string[]) => {
       writeFileSync(join(folder, 'a.md'), source);
       let out = '';
-      await importCommand([folder, ws.scope, database, '--name', 'notas', ...flags],
-        {out: text => { out += text; }, err: text => { out += text; }});
+      await playing({out: text => { out += text; }, err: text => { out += text; }},
+      () => importCommand([folder, ws.scope, database, '--name', 'notas', ...flags]));
       return out;
     };
     const original = render(parts, next() < 0.5);
@@ -1574,7 +1578,8 @@ test('C10: a stored note is not tried in a file that lacks one of its words', as
   for (const [name, content] of Object.entries(files('corregido'))) ws.write(name, content);
   let out = '';
   work.tried = 0;
-  await importCommand([ws.folder, ws.scope, ws.database], {out: text => { out += text; }, err: text => { out += text; }});
+  await playing({out: text => { out += text; }, err: text => { out += text; }},
+      () => importCommand([ws.folder, ws.scope, ws.database]));
   assert.match(out, /Trozos a guardar: 30\./);
   assert.equal(work.tried, 0, `${work.tried} places tried for notes that are in no file`);
 });

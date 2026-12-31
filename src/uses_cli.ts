@@ -14,7 +14,7 @@ export const USES_USAGE = `Usage: cortex uses <scope.json> <database> [--project
 const YES = 'borrar';
 const SHOWN = 20;
 
-export type Io = {out: (text: string) => void; err: (text: string) => void; ask?: (question: string) => Promise<string>};
+type Io = {out: (text: string) => void; err: (text: string) => void; ask?: (question: string) => Promise<string>};
 
 function terminal(): Io {
   return {
@@ -29,7 +29,9 @@ function terminal(): Io {
 
 const shown = (value: string) => visible(value, true).shown;
 
-export async function usesCommand(args: string[], io: Io = terminal()) {
+// Who is asked is who is at the terminal: the caller cannot answer for them.
+export async function usesCommand(args: string[]) {
+  const io = terminal();
   const forgetting = args[0] === 'forget';
   const [scopePath, database, flag, project, ...more] = forgetting ? args.slice(1) : args;
   if (!scopePath || !database || more.length > 0 || (flag !== undefined && (flag !== '--project' || !project))) {

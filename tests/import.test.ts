@@ -13,6 +13,7 @@ import { parseBatch, runBatch } from '../src/batch.ts';
 import { importCommand } from '../src/import.ts';
 import { Store } from '../src/store.ts';
 import { workspace } from './support/batch.ts';
+import { playing } from './support/terminal.ts';
 
 const CLI = fileURLToPath(new URL('../src/cli.ts', import.meta.url));
 const scope = {principal: 'fixture', namespace: 'one'};
@@ -100,8 +101,8 @@ test('C1: at a terminal it asks, and only "sí" saves', async t => {
   const ws = setup(t, {'a.md': 'La llave está en el tiesto azul.\n'});
   const ask = async (answer: string) => {
     let out = '';
-    await importCommand([ws.folder, ws.scope, ws.database],
-      {out: text => { out += text; }, err: () => {}, ask: async () => answer});
+    await playing({out: text => { out += text; }, err: () => {}, ask: async () => answer},
+      () => importCommand([ws.folder, ws.scope, ws.database]));
     return out;
   };
   assert.match(await ask(''), /No se ha guardado nada/);
@@ -127,8 +128,9 @@ for (const [what, change] of [
   test(`C1: at a terminal, nothing is saved if ${what} changes before the yes`, async t => {
     const ws = setup(t, {'a.md': 'La llave está en el tiesto azul.\n'});
     let out = '', err = '';
-    await importCommand([ws.folder, ws.scope, ws.database], {out: text => { out += text; }, err: text => { err += text; },
-      ask: async () => { change(ws); return 'sí'; }});
+    await playing({out: text => { out += text; }, err: text => { err += text; },
+      ask: async () => { change(ws); return 'sí'; }},
+      () => importCommand([ws.folder, ws.scope, ws.database]));
     const code = process.exitCode;
     process.exitCode = 0;
     assert.equal(code, 1);
@@ -801,8 +803,9 @@ for (const [what, prepare] of RETIRED) {
   test(`at a terminal, nothing is saved if ${what} is withdrawn before the yes`, async t => {
     const {ws, target} = prepare(t);
     let out = '', err = '', left: ReturnType<typeof ws.records> = [];
-    await importCommand([ws.folder, ws.scope, ws.database, '--keep-missing'], {out: text => { out += text; },
-      err: text => { err += text; }, ask: async () => { revoke(ws, target); left = ws.records(); return 'sí'; }});
+    await playing({out: text => { out += text; },
+      err: text => { err += text; }, ask: async () => { revoke(ws, target); left = ws.records(); return 'sí'; }},
+      () => importCommand([ws.folder, ws.scope, ws.database, '--keep-missing']));
     const code = process.exitCode;
     process.exitCode = 0;
     assert.equal(code, 1, out);

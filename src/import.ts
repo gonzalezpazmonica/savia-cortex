@@ -1281,7 +1281,7 @@ function apply(plan: Plan, hash: string, name: string, scope: Scope, database: s
   }
 }
 
-export type Io = {out: (text: string) => void; err: (text: string) => void; ask?: (question: string) => Promise<string>};
+type Io = {out: (text: string) => void; err: (text: string) => void; ask?: (question: string) => Promise<string>};
 
 function terminal(): Io {
   return {
@@ -1298,7 +1298,9 @@ function terminal(): Io {
   };
 }
 
-export async function importCommand(args: string[], io: Io = terminal()) {
+// Who is asked is who is at the terminal: the caller cannot answer for them.
+export async function importCommand(args: string[]) {
+  const io = terminal();
   const positional: string[] = [];
   let confirm: string | undefined, name: string | undefined, keepMissing = false, all = false, bad = false;
   const despite = new Set<string>();

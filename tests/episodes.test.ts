@@ -294,8 +294,15 @@ test('C4: a process killed before the commit leaves no episode, and the next rec
     const {EpisodeStore} = await import(${JSON.stringify(pathToFileURL(join(root, 'src/episode_store.ts')).href)});
     const {Store} = await import(${JSON.stringify(pathToFileURL(join(root, 'src/store.ts')).href)});
     const main = new Store(${JSON.stringify(w.database)}, true);
-    const store = new EpisodeStore(${JSON.stringify(w.episodes)}, {mainPath: ${JSON.stringify(w.database)}, main,
-      beforeCommit: () => process.kill(process.pid, 'SIGKILL')});
+    const store = new EpisodeStore(${JSON.stringify(w.episodes)}, {mainPath: ${JSON.stringify(w.database)}, main});
+    // Killed at the COMMIT that would keep the episode, which is written and not yet kept.
+    const {DatabaseSync} = await import('node:sqlite');
+    const exec = DatabaseSync.prototype.exec;
+    DatabaseSync.prototype.exec = function (sql) {
+      if (sql === 'COMMIT' && this.prepare("SELECT 1 FROM sqlite_schema WHERE name='episodes'").get() &&
+        this.prepare('SELECT 1 FROM episodes WHERE request_key=?').get('cut')) process.kill(process.pid, 'SIGKILL');
+      return exec.call(this, sql);
+    };
     store.record(${JSON.stringify(SCOPE)}, {idempotency_key: 'cut', intent: 'half of an episode'});`;
   const killed = spawnSync(process.execPath, [...NODE_FLAGS, '--input-type=module', '-e', script], {encoding: 'utf8'});
   assert.equal(killed.signal, 'SIGKILL', killed.stderr);

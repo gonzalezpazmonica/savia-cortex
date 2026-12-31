@@ -57,9 +57,10 @@ function setup(t: TestContext) {
       '--experimental-strip-types', '--input-type=module', '-e', `
       const {Store} = await import(${JSON.stringify(storeModule)});
       const {existsSync, readFileSync} = await import('node:fs');
+      const {atEndOfRestore} = await import(${JSON.stringify(new URL('./support/restore_pause.ts', import.meta.url).href)});
       const [database, bundleFile, releaseFile, fail] = process.argv.slice(1);
-      const store = new Store(database, false, undefined, undefined, {exclusive: true,
-        pauseWhileLocked() {
+      const store = new Store(database, false, undefined, undefined, {exclusive: true});
+      atEndOfRestore(() => {
           process.stdout.write('locked\\n');
           // The bound only ends an orphan left by a test run that died.
           for (let i = 0; !existsSync(releaseFile); i++) {
@@ -67,7 +68,7 @@ function setup(t: TestContext) {
             Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
           }
           if (fail === '1') throw new Error('restore failed half way');
-        }});
+      });
       try {
         store.execute(${JSON.stringify(scope)}, 'restore', JSON.parse(readFileSync(bundleFile, 'utf8')));
       } finally {
@@ -230,6 +231,22 @@ test('CORTEX_RESTORE_WAIT_MS must be a positive integer', {timeout: HANG_MS}, t 
   }
 });
 
+// `clearIfStale` with `before` run before the orphan is renamed away and `after` once it has been, watched from here.
+function clearing(lock: string, before?: () => void, after?: () => void): boolean {
+  const rename = fs.renameSync;
+  fs.renameSync = ((from: fs.PathLike, to: fs.PathLike) => {
+    const retiring = String(from) === lock && String(to).startsWith(`${lock}.stale-`);
+    if (retiring) before?.();
+    rename(from, to);
+    if (retiring) after?.();
+  }) as typeof fs.renameSync;
+  syncBuiltinESMExports();
+  try { return lockModule.clearIfStale(lock); } finally {
+    fs.renameSync = rename;
+    syncBuiltinESMExports();
+  }
+}
+
 function deadPid(): string {
   return spawnSync(process.execPath, ['-e', 'process.stdout.write(String(process.pid))'], {encoding: 'utf8'}).stdout;
 }
@@ -239,7 +256,7 @@ test('retiring an orphan lock never removes a live lock that replaced it in betw
   const lock = lockOf(h.database);
   writeFileSync(lock, `${deadPid()}\n`);
   // Another waiter retires the orphan and takes the lock between our read and our rename.
-  const cleared = lockModule.clearIfStale(lock, () => {
+  const cleared = clearing(lock, () => {
     unlinkSync(lock);
     writeFileSync(lock, `${process.pid}\n`);
   });
@@ -257,7 +274,7 @@ test('an empty orphan replaced by a fresh empty lock is not retired: identity, n
   // Between our read and our rename the orphan is retired and a live restore creates its own
   // lock, still empty (it has not written its pid yet). Same path, same content, other file.
   // The orphan is kept under another name so the new file cannot reuse its inode number.
-  const cleared = lockModule.clearIfStale(lock, () => {
+  const cleared = clearing(lock, () => {
     renameSync(lock, `${lock}.kept`);
     writeFileSync(lock, '');
   });
@@ -274,7 +291,7 @@ test('retiring an old empty orphan never removes a fresh empty lock that replace
   const old = new Date(Date.now() - 3_600_000);
   utimesSync(lock, old, old);
   // A new owner creates its lock (still empty, same content) between our read and our rename.
-  const cleared = lockModule.clearIfStale(lock, () => {
+  const cleared = clearing(lock, () => {
     unlinkSync(lock);
     writeFileSync(lock, '');
   });
@@ -312,7 +329,7 @@ test('retiring an old empty lock never removes a fresh empty lock that replaced 
   const old = new Date(Date.now() - 3_600_000);
   utimesSync(lock, old, old);
   // Another waiter retires the old file and a new restore creates an identical (empty) one.
-  const cleared = lockModule.clearIfStale(lock, () => {
+  const cleared = clearing(lock, () => {
     const fresh = lock + '.fresh';
     writeFileSync(fresh, '');
     renameSync(fresh, lock);
@@ -326,7 +343,7 @@ test('retiring an orphan lock reports the lock present when a live one appears r
   const h = setup(t);
   const lock = lockOf(h.database);
   writeFileSync(lock, `${deadPid()}\n`);
-  const cleared = lockModule.clearIfStale(lock, undefined, () => writeFileSync(lock, `${process.pid}\n`));
+  const cleared = clearing(lock, undefined, () => writeFileSync(lock, `${process.pid}\n`));
   assert.equal(cleared, false, 'true would let waitForRestore proceed under a live lock');
   assert.equal(readFileSync(lock, 'utf8').trim(), String(process.pid));
 });
@@ -400,7 +417,7 @@ function retireWithInodeCollision(t: TestContext, collides: (released: boolean) 
   };
   syncBuiltinESMExports();
   try {
-    const cleared = lockModule.clearIfStale(lock, () => {
+    const cleared = clearing(lock, () => {
       unlinkSync(lock);
       writeFileSync(lock, '');
       replaced = true;

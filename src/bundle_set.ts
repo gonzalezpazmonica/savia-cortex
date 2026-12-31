@@ -476,7 +476,7 @@ class TooSlow extends Error {}
 // The rows of the namespace go to the snapshot, without what is not to be given. SQLite copies them from one file to the
 // other, which takes a fraction of what bringing each row here would; nothing is indexed until the others can go on.
 function takeSnapshot(to: DatabaseSync, path: string, namespace: string, {hidden, away, withheld, barred}: Kept, withHistory: boolean,
-    late: () => boolean, onStep: Exporting['onStep']) {
+    late: () => boolean) {
   to.prepare('ATTACH ? AS src').run(path);
   // Withdrawn, and its text is still there: the copy stops, as `export` does.
   if (to.prepare(`SELECT 1 FROM src.records WHERE namespace=? AND (${claims.WITHDRAWN_ROW}) AND version<>1 AND text IS NOT NULL`).get(namespace)) {
@@ -520,7 +520,6 @@ function takeSnapshot(to: DatabaseSync, path: string, namespace: string, {hidden
       copy.run(from, last as number, namespace);
       if (late()) throw new TooSlow();
     }
-    if (table === SECTIONS[0].table) onStep?.('taking');
   }
   if (late()) throw new TooSlow();
   to.exec('DETACH src');
@@ -602,20 +601,14 @@ function publish(partial: string, directory: string) {
   }
 }
 
-// How far a command has got. `taking`: some sections are in the snapshot and others are not yet; then the snapshot is taken,
-// a part is written, the copy is about to be published. `read`: a restore has read one more part.
-export type SetStep = 'taking' | 'snapshot' | 'part' | 'publish' | 'read';
-
 // What the store gives to `export-set`: its connection, its ledger and its write transaction.
 export type Exporting = {
   db: DatabaseSync; ledger: Ledger; path: string; namespace: string; hidden: Hidden;
   transaction: <T>(apply: () => T) => T;
-  // Longest time that the others are kept from saving; LOCK_MS unless a test says another.
-  lockMs?: number;
-  // What that time is measured with, in milliseconds; the monotonic clock of the process unless a test says another.
-  clock?: () => number;
-  onStep?: (step: SetStep) => void;
 };
+
+// What LOCK_MS is measured with. Neither is an option: no program that opens a store can lengthen it.
+const lockClock = () => Number(process.hrtime.bigint()) / 1e6;
 
 // How long a copy waits to take its snapshot, and in turns of how much. A process that saves without rest lets go of the
 // write lock for an instant at a time: SQLite asks less and less often, so many short waits find that instant and a long
@@ -644,7 +637,7 @@ function inTurn<T>(db: DatabaseSync, take: () => T): T {
   } finally { db.exec(`PRAGMA busy_timeout=${usual}`); }
 }
 
-export function exportSet({db, ledger, path, namespace, hidden, transaction, lockMs = LOCK_MS, clock = () => performance.now(), onStep}: Exporting, input: unknown) {
+export function exportSet({db, ledger, path, namespace, hidden, transaction}: Exporting, input: unknown) {
   const {directory, withHistory} = setRequest(input, true);
   const set_id = randomUUID();
   const name = randomUUID();
@@ -662,17 +655,16 @@ export function exportSet({db, ledger, path, namespace, hidden, transaction, loc
   };
   try {
     const {kept, watermark} = inTurn(db, () => transaction(() => {
-      const until = clock() + lockMs;
+      const until = lockClock() + LOCK_MS;
       removeLeftovers(beside);
       checkDestination(directory);
       completeLedger(db, ledger);
       const kept = keptBack(db, ledger, namespace, hidden);
       snapshot = openSnapshot(file, partial);
-      try { takeSnapshot(snapshot, beside, namespace, kept, withHistory, () => clock() > until, onStep); } catch (error) { discard(); throw error; }
+      try { takeSnapshot(snapshot, beside, namespace, kept, withHistory, () => lockClock() > until); } catch (error) { discard(); throw error; }
       return {kept, watermark: currentWatermark(db, ledger, namespace)};
     }));
     const source = sourceOf(snapshot!, namespace, kept, withHistory);
-    onStep?.('snapshot');
     const manifest: Manifest = {schema_version: FORMAT, kind: 'set', set_id, namespace, exported_at: new Date().toISOString(),
       sections: Object.fromEntries(SECTIONS.map(section => [section.name, 0])), history_left_out: 0, parts: [], watermark};
     mkdirSync(partial, {mode: 0o700});
@@ -684,14 +676,12 @@ export function exportSet({db, ledger, path, namespace, hidden, transaction, loc
         writeNew(join(partial, partName(index)), bytes);
         manifest.parts.push({index, section: section.name, items, bytes: bytes.length, sha256: hashOf(bytes)});
         manifest.sections[section.name] += items;
-        onStep?.('part');
       }
     }
     for (const found of ways(source)) if (isHistory(found)) manifest.history_left_out++;
     manifest.history_left_out -= manifest.sections.history;
     writeNew(join(partial, MANIFEST), Buffer.from(manifestText(manifest), 'utf8'));
     flushFolder(partial);
-    onStep?.('publish');
     publish(partial, directory);
     // The copy is there already: a folder that cannot be flushed does not undo it.
     try { flushFolder(dirname(directory)); } catch { /* see above */ }
@@ -831,13 +821,12 @@ export function openSet(scope: Scope, input: unknown): OpenSet {
 }
 
 // The items of a section, one part in memory at a time, each from the bytes that were checked.
-function* itemsOf({directory, manifest}: OpenSet, section: string, onStep?: Exporting['onStep']): Generator<any, undefined> {
+function* itemsOf({directory, manifest}: OpenSet, section: string): Generator<any, undefined> {
   let last: string[] | undefined;
   for (const part of manifest.parts) {
     if (part.section !== section) continue;
     const read = readPart(directory, manifest, part, last);
     last = read.last;
-    onStep?.('read');
     yield* read.items;
   }
 }
@@ -859,7 +848,6 @@ export type Restoring = {
   // `place` is that of the note among those of the database, in the order they were saved.
   insert: (row: RecordRow, place: number | null) => void;
   answers: Answers;
-  onStep?: (step: SetStep) => void;
 };
 
 const disagree = () => new CortexError('INVALID_BUNDLE', 'SET_SECTIONS_DISAGREE: every part is as the manifest says, but what one says of a note, ' +
@@ -879,9 +867,9 @@ function checkLinks(db: DatabaseSync, namespace: string) {
 
 // Puts a copy back. Every section is read once, and every part is checked before the transaction can end. What was withdrawn
 // is known before any text is written, so none of it reaches the file.
-export function restoreSet({db, ledger, namespace, named, insert, answers, onStep}: Restoring, set: OpenSet) {
+export function restoreSet({db, ledger, namespace, named, insert, answers}: Restoring, set: OpenSet) {
   const {manifest} = set;
-  const items = (section: string) => itemsOf(set, section, onStep);
+  const items = (section: string) => itemsOf(set, section);
   const now = new Date().toISOString();
   const holds = (sql: string, ...values: string[]) => db.prepare(`SELECT 1 WHERE EXISTS (${sql})`).get(...values) !== undefined;
   const write = (section: string, table: string, values: (item: any) => Array<string | number | null>,

@@ -14,8 +14,10 @@ const BUSY_MS = 200;
 const PERCEIVED = "state='PENDING' AND substr(idempotency_key, 1, 9)='perceive:'";
 
 // `unsure`: by namespace, when a note was withdrawn and a store could not be read to tell which proposals said it.
-// `latest`: when the last proposal from a text was made.
-type Registry = {stores: string[]; gone: string[]; unsure?: Record<string, string>; latest?: string};
+// `latest`: when the last proposal from a text was made. `after`: by namespace, the proposals made after that withdrawal,
+// which the time alone does not tell when a clock was ahead or behind.
+type Registry = {stores: string[]; gone: string[]; unsure?: Record<string, string>; after?: Record<string, string[]>;
+  latest?: string};
 
 function registryPath(database: string): string | undefined {
   const mirror = ledgerPaths(database)[1];
@@ -45,11 +47,14 @@ export function rememberStore(database: string, proposals: string): void {
 }
 
 // So that a clock set back does not leave a proposal after the withdrawal that came later.
-export function rememberProposed(database: string, at: string): void {
+export function rememberProposed(database: string, at: string, namespace: string, id: string): void {
   const file = registryPath(database);
   if (file === undefined) return;
   const held = registry(file);
-  if (held.latest === undefined || at > held.latest) write(file, {...held, latest: at});
+  const after = held.unsure?.[namespace] === undefined ? held.after :
+    {...held.after, [namespace]: [...held.after?.[namespace] ?? [], id]};
+  const latest = held.latest === undefined || at > held.latest ? at : held.latest;
+  if (latest !== held.latest || after !== held.after) write(file, {...held, latest, after});
 }
 
 // Ends the proposals of these identifiers that still wait, without their text.
@@ -75,7 +80,8 @@ export function endWithdrawn(db: DatabaseSync, database: string, at: string): vo
   endProposals(db, held.gone, at);
   for (const [namespace, since] of Object.entries(held.unsure ?? {})) {
     db.prepare(`UPDATE proposals SET state='FAILED', failure_code='SOURCE_WITHDRAWN', payload=NULL, decided_at=?
-      WHERE ${PERCEIVED} AND namespace=? AND proposed_at<=?`).run(at, namespace, since);
+      WHERE ${PERCEIVED} AND namespace=? AND proposed_at<=? AND id NOT IN (SELECT value FROM json_each(?))`)
+      .run(at, namespace, since, JSON.stringify(held.after?.[namespace] ?? []));
   }
 }
 
@@ -102,6 +108,7 @@ export function forgetProposed(database: string, lost: Array<{namespace: string;
         const now = new Date().toISOString();
         const at = known.latest !== undefined && known.latest > now ? known.latest : now;
         known.unsure = {...known.unsure, ...Object.fromEntries(lost.map(({namespace}) => [namespace, at]))};
+        for (const {namespace} of lost) delete known.after?.[namespace];
         keep();
         continue;
       }

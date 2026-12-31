@@ -189,6 +189,15 @@ test('the watch of the bounds sees a time however it is compared, and leaves the
   assert.deepEqual(fine.filter(source => bounds(source).length > 0), []);
 });
 
+// A wait of so many turns of so many milliseconds is a deadline of its own, written as a loop.
+const TURNS = /\bfor\s*\([^\n]*<\s*\d+[^\n]*\)\s*\{?\s*await new Promise(?:<\w+>)?\(\w+\s*=>\s*setTimeout\(/;
+
+test('no test waits for a fact a number of turns of its own', () => {
+  assert.match('for (let i = 0; i < 500 && alive(pid); i++) await new Promise(resolve => setTimeout(resolve, 20));', TURNS);
+  assert.doesNotMatch('while (alive(pid)) await new Promise(resolve => setTimeout(resolve, 20));', TURNS);
+  assert.deepEqual(sources().filter(([, source]) => TURNS.test(source)).map(([name]) => name).sort(), []);
+});
+
 // H1 of the review: its length is the work of six runs of the bank, so the cap is of each checker.
 test('the comparators of the withdrawal bank cap each checker and not the whole of their work', () => {
   const bank = readFileSync(new URL('withdrawal_bank.test.ts', root), 'utf8');

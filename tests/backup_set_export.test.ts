@@ -10,11 +10,13 @@ import { DatabaseSync } from 'node:sqlite';
 import { test, type TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { checkSet, EXCLUDED, SECTIONS, uncovered } from '../src/bundle_set.ts';
-import { MAX_BUNDLE_BYTES, observeFields, type Store } from '../src/store.ts';
+import { MAX_BUNDLE_BYTES, observeFields, Store, type StoreOptions } from '../src/store.ts';
+import { onSteps } from './support/steps.ts';
 import { cli, ok, observation, refused, revocation, saved, scope, type Workspace, workspace } from './support/sc014.ts';
 
 const MAX_ITEMS = 4096;
 const STORE = new URL('../src/store.ts', import.meta.url).href;
+const STEPS = new URL('./support/steps.ts', import.meta.url).href;
 const NODE = ['--disable-warning=ExperimentalWarning', '--experimental-strip-types'];
 const sha = (bytes: string | Buffer) => createHash('sha256').update(bytes).digest('hex');
 const partFile = (index: number) => `part-${String(index).padStart(5, '0')}.json`;
@@ -112,13 +114,14 @@ test('C1: the manifest is written last and the destination appears at once, whol
   const w = workspace(t);
   const set = join(w.dir, 'set');
   const seen: string[] = [];
-  const store = w.open(w.db, {onSetStep: step => {
+  const store = w.open();
+  t.after(onSteps(step => {
     assert.equal(existsSync(set), false, step);
     const [partial] = readdirSync(w.dir).filter(name => name.endsWith('.partial'));
     const names = partial === undefined ? [] : readdirSync(join(w.dir, partial));
     assert.equal(names.includes('manifest.json'), step === 'publish', step);
     seen.push(step);
-  }});
+  }));
   saved(store, 'a', 'una nota inventada');
   exported(store, set);
   assert.deepEqual(seen, ['taking', 'snapshot', 'part', 'publish']);
@@ -141,9 +144,10 @@ test('C1: a destination that is there is refused and left as it was', t => {
   refused(() => exported(store, join(w.dir, 'no', 'parent')), 'INVALID_INPUT', /^DESTINATION_FOLDER_MISSING: /);
   // One that appears while the copy is being made.
   const late = join(w.dir, 'late');
-  const racing = w.open(w.db, {onSetStep: step => {
+  const racing = w.open();
+  t.after(onSteps(step => {
     if (step === 'publish') { mkdirSync(late); writeFileSync(join(late, 'kept'), 'kept'); }
-  }});
+  }));
   refused(() => exported(racing, late), 'INVALID_INPUT', /^DESTINATION_EXISTS: /);
   assert.deepEqual(readdirSync(late), ['kept']);
   assert.deepEqual(remains(w.dir), []);
@@ -241,17 +245,25 @@ test('C3: all parts are of one instant, and another process writes while they ar
   const w = workspace(t);
   const set = join(w.dir, 'set');
   let id = '';
-  const store = w.open(w.db, {onSetStep: step => {
+  const store = w.open();
+  t.after(onSteps(step => {
     if (step !== 'snapshot') return;
     ok(w, 'observe', observation('late', 'texto inventado tardío'));
     ok(w, 'revoke', revocation('late', id));
-  }});
+  }));
   id = saved(store, 'early', 'texto inventado temprano');
   const {watermark} = exported(store, set);
   assert.deepEqual(itemsOf(set, 'notes').map(note => [note.id, note.version, note.text]), [[id, 1, 'texto inventado temprano']]);
   assert.match(watermark, /^0:/);
   assert.equal((store.execute(scope, 'get', {record_id: id}) as {version: number}).version, 2);
 });
+
+// A store whose copies are measured by the clock of the process as it is.
+function opened(t: TestContext, w: Workspace, options: StoreOptions = {}) {
+  const store = new Store(w.db, false, undefined, undefined, options);
+  t.after(() => store.close());
+  return store;
+}
 
 test('C3: nothing can be written between one section and the next, and nothing has to wait once all are taken', t => {
   const w = workspace(t);
@@ -260,12 +272,13 @@ test('C3: nothing can be written between one section and the next, and nothing h
   const db = new DatabaseSync(w.db);
   t.after(() => db.close());
   const seen: string[] = [];
-  const store = w.open(w.db, {onSetStep: step => {
+  const store = w.open();
+  t.after(onSteps(step => {
     try { db.exec('BEGIN IMMEDIATE'); db.exec('ROLLBACK'); seen.push(`${step}: free`); } catch (error) {
       assert.equal((error as {errcode: number}).errcode, 5);
       seen.push(`${step}: closed`);
     }
-  }});
+  }));
   exported(store, join(w.dir, 'set'));
   assert.deepEqual(seen, ['taking: closed', 'snapshot: free', 'part: free', 'publish: free']);
 });
@@ -273,13 +286,16 @@ test('C3: nothing can be written between one section and the next, and nothing h
 test('C3: a snapshot that takes too long gives way to who wants to save, and is tried again', t => {
   const w = workspace(t);
   saved(w.open(), 'a', 'una nota inventada');
-  let slow = 1, now = 0;
+  let slow = 1, now = 0n;
   const seen: string[] = [];
   // The clock of the limit is of the test: the machine has no say in which attempt is too slow.
-  const store = w.open(w.db, {setClock: () => now, setLockMs: 300, onSetStep: step => {
+  t.mock.method(process.hrtime, 'bigint', () => now);
+  const store = opened(t, w);
+  t.after(onSteps(step => {
     seen.push(step);
-    if (step === 'taking' && slow-- > 0) now += 400;
-  }});
+    // Longer than any save waits, so longer than the limit of a copy.
+    if (step === 'taking' && slow-- > 0) now += 3_600_000_000_000n;
+  }));
   exported(store, join(w.dir, 'set'));
   assert.deepEqual(seen, ['taking', 'taking', 'snapshot', 'part', 'publish']);
   assert.equal(checkSet(scope, {directory: join(w.dir, 'set')}).complete, true);
@@ -293,8 +309,10 @@ test('C3: a snapshot that takes too long gives way to who wants to save, and is 
 test('C3: unless a test gives a clock, the limit is by one that runs', t => {
   const w = workspace(t);
   saved(w.open(), 'a', 'una nota inventada');
-  // No time at all: any clock that moves is past it, whatever the machine.
-  const store = w.open(w.db, {setClock: undefined, setLockMs: 0});
+  // The clock of the process, run a thousand million times faster: any instant that passes is past the limit.
+  const bigint = process.hrtime.bigint.bind(process.hrtime);
+  t.mock.method(process.hrtime, 'bigint', () => bigint() * 1_000_000_000n);
+  const store = opened(t, w);
   refused(() => exported(store, join(w.dir, 'set')), 'UNAVAILABLE', /^SET_TOO_SLOW: /);
 });
 
@@ -370,13 +388,14 @@ test('C3: the copy waits for its turn longer than a save does', async t => {
 test('C3: the snapshot is of its owner only, holds nothing withdrawn, and is gone at the end and on failure', t => {
   const w = workspace(t);
   const seen: string[] = [];
-  const store = w.open(w.db, {onSetStep: step => {
+  const store = w.open();
+  t.after(onSteps(step => {
     if (step !== 'snapshot') { if (step === 'part' && seen.length > 1) throw new Error('synthetic'); return; }
     const [name] = remains(w.dir);
     seen.push(name);
     assert.equal(statSync(join(w.dir, name)).mode & 0o777, 0o600);
     assert.ok(!readFileSync(join(w.dir, name)).includes('SECRETO'));
-  }});
+  }));
   const id = saved(store, 'a', 'SECRETO');
   saved(store, 'b', 'una nota inventada');
   store.execute(scope, 'revoke', revocation('a', id));
@@ -398,18 +417,20 @@ test('C3: what a killed export leaves is removed by the next one, wherever it wa
   for (const step of ['snapshot', 'part', 'publish']) {
     const killed = spawnSync(process.execPath, [...NODE, '--input-type=module', '-e', `
       import { Store } from ${JSON.stringify(STORE)};
-      const store = new Store(${JSON.stringify(w.db)}, false, undefined, undefined,
-        {onSetStep: step => { if (step === ${JSON.stringify(step)}) process.kill(process.pid, 'SIGKILL'); }});
+      import { onSteps } from ${JSON.stringify(STEPS)};
+      const store = new Store(${JSON.stringify(w.db)});
+      onSteps(step => { if (step === ${JSON.stringify(step)}) process.kill(process.pid, 'SIGKILL'); });
       store.execute(${JSON.stringify(scope)}, 'export-set', {directory: ${JSON.stringify(join(away, 'set'))}});
     `]);
     assert.equal(killed.signal, 'SIGKILL', String(killed.stderr));
     assert.equal(remains(w.dir).length, 1, step);
     assert.equal(existsSync(join(away, 'set')), false);
-    const store = w.open(w.db, {onSetStep: at => {
+    const store = w.open();
+    const stop = onSteps(at => {
       // A second export, while this one runs, removes only what is left over.
       if (at === 'snapshot') { ok(w, 'export-set', {directory: join(w.dir, `inner-${step}`)}); assert.equal(remains(w.dir).length, 1); }
-    }});
-    exported(store, join(w.dir, `after-${step}`));
+    });
+    try { exported(store, join(w.dir, `after-${step}`)); } finally { stop(); }
     assert.deepEqual([remains(w.dir), readdirSync(away)], [[], []], step);
     assert.equal(checkSet(scope, {directory: join(w.dir, `after-${step}`)}).complete, true);
   }
@@ -568,10 +589,10 @@ function silent(store: Store, w: Workspace, ids: ReturnType<typeof told>, gone =
   }
 }
 // The phrase is looked for in the snapshot too: a cut would leave it on the disk.
-const watched = (w: Workspace) => ({onSetStep: (step: string) => {
+const watched = (t: TestContext, w: Workspace) => t.after(onSteps(step => {
   if (step !== 'snapshot') return;
   for (const name of remains(w.dir)) assert.ok(!/frase inventada/i.test(readFileSync(join(w.dir, name), 'utf8')));
-}});
+}));
 
 test('C5: while nothing is withdrawn the phrase is in the copy: the search below can find it', t => {
   const w = workspace(t);
@@ -584,7 +605,8 @@ test('C5: while nothing is withdrawn the phrase is in the copy: the search below
 
 test('C5: a withdrawn phrase is in no byte of the copy: the note, what derives from it, its old version and its claims', t => {
   const w = workspace(t);
-  const store = w.open(w.db, watched(w));
+  const store = w.open();
+  watched(t, w);
   const ids = told(store);
   withdraw(store, ids);
   silent(store, w, ids);
@@ -592,7 +614,8 @@ test('C5: a withdrawn phrase is in no byte of the copy: the note, what derives f
 
 test('C5: nor when the withdrawal was cut before it was recomputed', t => {
   const w = workspace(t);
-  const store = w.open(w.db, {...watched(w), traversalBound: 0, afterWithdrawalRecorded: () => { throw new Error('cut'); }});
+  watched(t, w);
+  const store = w.open(w.db, {traversalBound: 0, afterWithdrawalRecorded: () => { throw new Error('cut'); }});
   const ids = told(store);
   assert.throws(() => withdraw(store, ids), /cut/);
   const db = new DatabaseSync(w.db, {readOnly: true});
@@ -619,7 +642,8 @@ for (const [name, whole] of [['every withdrawn note', true], ['only the note tha
       writeFileSync(w.db + '.withdrawn', line + '\n');
       rmSync(join(w.state, 'withdrawn'), {recursive: true});
     }
-    const store = w.open(w.db, watched(w));
+    const store = w.open();
+  watched(t, w);
     silent(store, w, ids);
     assert.ok(store.warnings.some(warning => warning.warning === 'WITHDRAWN_BY_LEDGER'));
   });
