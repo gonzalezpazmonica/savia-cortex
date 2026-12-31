@@ -1096,7 +1096,12 @@ export function restoreSet({db, ledger, namespace, named, insert, answers, onSte
   });
   write('agenda_outcomes', 'agenda_outcomes', row => [namespace, row.agenda_id, row.position, row.how, row.proof_id, row.reason_code, row.recorded_at]);
   write('agenda_deferrals', 'agenda_deferrals', row => [namespace, row.of, row.id, row.position, row.until, row.seen, row.recorded_at]);
-  write('validity', 'note_validity', row => [namespace, row.record_id, row.scope, row.allowed_use]);
+  // SC-036: a note that is withdrawn by now gets neither back, and a value is looked at as any other words of the person.
+  const withdrawnNow = db.prepare("SELECT 1 FROM departures WHERE namespace=? AND id=? AND how='withdrawn'");
+  write('validity', 'note_validity', row => {
+    for (const value of Object.values(row.scope === null ? {} : pairsFrom(JSON.parse(row.scope)))) look(row.record_id, value);
+    return [namespace, row.record_id, row.scope, row.allowed_use];
+  }, [...items('validity')].filter(row => withdrawnNow.get(namespace, row.record_id) === undefined));
   write('research', 'research', row => [namespace, row.research_id, row.question_id, row.version, row.recorded_at]);
   write('research_links', 'research_links', row => [namespace, row.research_id, row.position, row.role, row.ref_id, row.version, row.about, row.says,
     row.test_id, row.after_id, row.recorded_at]);
