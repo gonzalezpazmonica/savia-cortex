@@ -4,7 +4,7 @@ import { HANG_MS } from './support/hang.ts';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { copyFileSync, readdirSync, readFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test, type TestContext } from 'node:test';
@@ -12,6 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { SCHEMA_VERSION } from '../src/schema.ts';
+import { COLUMNS, PAYLOADS, wordsIn } from '../src/words.ts';
 import { cli, observation, ok, proposal, revocation, scope, workspace } from './support/sc014.ts';
 
 type Json = Record<string, any>;
@@ -27,16 +28,21 @@ const FAMILIES: Record<string, string[]> = {
   preguntas: verbsIn('questions_cli.ts', /PREGUNTAS_USAGE = `([^`]*)`/, /(?:<database> |cortex preguntas |\|)(borrar|proponer|apagar|encender)/g),
 };
 const NODE = ['--disable-warning=ExperimentalWarning', '--experimental-strip-types'];
-// The whole text of the note that is withdrawn. It is short so that it fits in a name, a kind, a project and a question.
-const GONE = 'El torno de Zumaque vence el 30/06/2041';
+// The whole text of the note that is withdrawn. It is short so that it fits in every field of words: a class is of 32 bytes.
+const GONE = 'Torno de Zumaque: 30/06/2041';
 const TRACE = /zumaque/i;
 
 function world(t: TestContext) {
   const w = workspace(t);
   const env = {...process.env, CORTEX_STATE_DIR: w.state};
-  const run = (args: string[], input?: unknown) => cli(w, args, input ?? {}, {CORTEX_PROPOSALS_DB: ''});
-  const done = (args: string[], input?: unknown): Json => {
-    const got = run(args, input);
+  // Every command of `cortex` that has been run, to see that none is left out.
+  const ran: string[] = [];
+  const run = (args: string[], input?: unknown, more: Record<string, string> = {}) => {
+    ran.push(args[0]!);
+    return cli(w, args, input ?? {}, {CORTEX_PROPOSALS_DB: '', ...more});
+  };
+  const done = (args: string[], input?: unknown, more?: Record<string, string>): Json => {
+    const got = run(args, input, more);
     assert.equal(got.status, 0, `${args.slice(0, 2).join(' ')}: ${got.stderr}`);
     return JSON.parse(got.stdout);
   };
@@ -44,27 +50,85 @@ function world(t: TestContext) {
   const note = (text: string, extra: Json = {}) => ok(w, 'observe', {...observation(`k${++keys}`, text), ...extra}).record_id as string;
   const revoke = (id: string) => ok(w, 'revoke', revocation(`r${++keys}`, id));
   const yes = (made: Json): Json => done(['proposals', 'accept', w.scope, w.db, w.proposals, made.proposal_id, '--hash', made.payload_hash, '--json']);
-  const thing = (name: string) => yes(done(['nombres', 'crear', w.scope, w.db, w.proposals, '--nombre', name, '--clase', 'cosa'])).applied.record_id as string;
+  const thing = (name: string, kind = 'cosa') =>
+    yes(done(['nombres', 'crear', w.scope, w.db, w.proposals, '--nombre', name, '--clase', kind])).applied.record_id as string;
   const review = (input: Json) => done(['review', 'propose', w.scope, w.db, w.proposals], input);
   const control = (question: string) => {
     const draft = done(['controles', 'guardar', w.scope, w.db, w.proposals, '--buscar', question]);
     done(['controles', 'aceptar', w.scope, w.db, w.proposals, draft.draft_id]);
   };
   const pending = () => done(['proposals', 'list', w.scope, w.db, w.proposals, '--json']).proposals as Json[];
-  return {w, env, run, done, note, revoke, yes, thing, review, control, pending};
+  return {w, env, run, done, note, revoke, yes, thing, review, control, pending, ran};
 }
 
 async function connect(t: TestContext, w: ReturnType<typeof world>) {
   const client = new Client({name: 'cortex-union-test', version: '1'});
+  const flags = ['--proposals', w.w.proposals, '--controls', '--questions', '--tidy', '--criteria', '--names'];
   await client.connect(new StdioClientTransport({command: process.execPath, cwd: root, stderr: 'ignore', env: w.env as Record<string, string>,
-    args: [...NODE, 'src/mcp.ts', w.w.scope, w.w.db, '--proposals', w.w.proposals, '--controls', '--questions', '--tidy', '--names']}));
+    args: [...NODE, 'src/mcp.ts', w.w.scope, w.w.db, ...flags]}));
   t.after(() => client.close());
   const tools = (await client.listTools()).tools.map(tool => tool.name);
   const call = async (name: string, args: Json = {}) => {
     assert.ok(tools.includes(name), name);
     return JSON.stringify(await client.callTool({name, arguments: args}));
   };
-  return {tools, call};
+  return {tools, call, flags};
+}
+
+// What a command of `cortex` is that nothing here runs, and why it gives nothing of what the four keep.
+const NOT_RUN: Record<string, string> = {
+  where: 'says two paths', observe: 'writes a note; run to set the scene', revoke: 'writes; run to set the scene', batch: 'writes notes',
+  claims: 'claims and their notes', depends: 'conditions of notes', episodes: 'their own file', lessons: 'from episodes',
+  phone: 'a page of invented proposals', sources: 'the registry of sources', import: 'writes notes from a folder',
+  'set-aside': 'says identifiers', recover: 'says identifiers', salida: 'what may go to a model, of notes in use', modelo: 'the exam of a model',
+  criterio: 'the criteria of the tray', uses: 'counts by identifier', research: 'inquiries', perceive: 'from a text of work to proposals',
+};
+// The scripts that open a memory and that nothing here runs: they measure on invented data of their own.
+const NOT_RUN_SCRIPTS = /^(measure_|probe_|sc0|memory_value|withdrawal_bank)/;
+const NOT_RUN_FLAGS: Record<string, string> = {
+  '--default': 'stands for the two paths', '--form': 'asks in the conversation about changes of notes only',
+};
+// The tables of a database and of a tray before the four: any other one has to be in the list of src/words.ts.
+const BEFORE = new Set(('records receipts claims claim_refs statement_sources withdrawals withdrawal_sources supersessions superseded_texts ' +
+  'departures union_sentences dependencies sources source_notes source_revisions source_reasons source_seals agenda agenda_outcomes ' +
+  'agenda_deferrals research research_links research_reopenings criteria set_aside saved_order cortex_meta namespaces relevance_synced ' +
+  'proposals binding perceived tidy_proposals tidy_passes criterion_drafts criterion_noes criterion_seen tidy_lessons tidy_asked ' +
+  'tidy_asked_union tidy_clean proposal_outcomes withdrawal_overrides').split(' '));
+const INDEX = /^(records_fts|relevance|rel_ns_|fts_ns_)/;
+
+function tablesOf(database: string): Array<{table: string; columns: string[]; rows: Json[]}> {
+  const db = new DatabaseSync(database, {readOnly: true});
+  try {
+    return db.prepare("SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\'").all()
+      .map(row => String(row.name)).filter(table => !INDEX.test(table)).map(table => ({table,
+        columns: db.prepare('SELECT name FROM pragma_table_info(?)').all(table).map(column => String(column.name)),
+        rows: db.prepare(`SELECT * FROM ${table}`).all().map(row => ({...row}))}));
+  } finally { db.close(); }
+}
+const saidBy = (database: string) => JSON.stringify(tablesOf(database).map(({table, rows}) => [table, rows]));
+
+// Every column is declared, and every field of words holds the text that is going to be withdrawn: without that, a way out
+// that gives it would not be seen.
+function seeded(w: ReturnType<typeof world>['w']) {
+  const files = [w.db, w.proposals, join(w.state, 'questions.sqlite')].flatMap(tablesOf);
+  const undeclared = files.filter(({table}) => !BEFORE.has(table)).flatMap(({table, columns}) =>
+    columns.filter(column => column !== 'namespace' && !COLUMNS[table]?.[column]).map(column => `${table}.${column}`));
+  assert.deepEqual(undeclared, [], 'columns that src/words.ts does not declare');
+  const holds = (values: unknown[]) => values.some(value => TRACE.test(JSON.stringify(value) ?? ''));
+  const empty = Object.entries(COLUMNS).flatMap(([table, fields]) => wordsIn(fields).map(({field}) => ({table, field})))
+    .filter(({table, field}) => !holds(files.find(one => one.table === table)?.rows.map(row => row[field]) ?? []))
+    .map(({table, field}) => `${table}.${field}`);
+  assert.deepEqual(empty, [], 'fields of words that the scene does not fill');
+  const rows = (table: string) => files.find(one => one.table === table)!.rows;
+  const payloads: Record<string, Json[]> = {
+    entity: rows('proposals').filter(row => row.operation === 'entity' && row.payload !== null).map(row => JSON.parse(row.payload)),
+    review: rows('proposals').filter(row => row.operation === 'review' && row.payload !== null).map(row => JSON.parse(row.payload)),
+    control: rows('control_drafts').map(row => JSON.parse(row.payload)),
+  };
+  for (const [kind, held] of Object.entries(payloads)) {
+    assert.deepEqual(held.flatMap(payload => Object.keys(payload)).filter(field => !PAYLOADS[kind]![field]), [], `fields of ${kind}`);
+    assert.deepEqual(wordsIn(PAYLOADS[kind]).filter(({field}) => !holds(held.map(payload => payload[field]))), [], `empty fields of ${kind}`);
+  }
 }
 
 test('a withdrawn text comes out of none of what the four add, in the terminal or over MCP', {timeout: HANG_MS}, async t => {
@@ -72,20 +136,26 @@ test('a withdrawn text comes out of none of what the four add, in the terminal o
   const {w, done, note} = s;
   // Asked before the note exists, so that both are noted as questions without an answer: as words, and as a project.
   ok(w, 'find', {query: GONE, limit: 5});
-  ok(w, 'find', {query: 'calendario de la caldera', limit: 5, project: GONE});
+  ok(w, 'find', {query: 'calendario de la caldera', limit: 5, project: GONE, kind: GONE});
   const gone = note(GONE);
   const kept = note('El banco de trabajo se limpia los viernes.');
   s.yes(s.review({record_id: gone, expected_version: 1, review_on: '2026-01-01'}));
   s.control(GONE);
   s.control('banco de trabajo');
   const named = s.thing(GONE);
-  const other = s.thing('el banco');
+  const other = s.thing('el banco', GONE);
   s.yes(done(['nombres', 'otro', w.scope, w.db, w.proposals, other, '--nombre', GONE]));
   // What is left waiting when the note leaves.
   s.review({record_id: gone, expected_version: 1, set_aside: true});
   done(['nombres', 'crear', w.scope, w.db, w.proposals, '--nombre', GONE, '--clase', 'cosa']);
   done(['nombres', 'otro', w.scope, w.db, w.proposals, other, '--nombre', `${GONE} bis`]);
+  done(['nombres', 'crear', w.scope, w.db, w.proposals, '--nombre', 'la sierra', '--clase', GONE]);
   done(['controles', 'guardar', w.scope, w.db, w.proposals, '--buscar', GONE]);
+  s.review({record_id: kept, expected_version: 1, review_on: '2041-02-02', provenance: {source_ref: GONE, observed_at: '2026-01-01T00:00:00Z'}});
+  seeded(w);
+  // A copy made while nothing was withdrawn yet has every one of those texts: putting it back writes none of them.
+  const early = join(w.dir, 'early');
+  done(['export-set', w.scope, w.db], {directory: early});
   s.revoke(gone);
 
   const said: Array<[string, string]> = [];
@@ -97,6 +167,15 @@ test('a withdrawn text comes out of none of what the four add, in the terminal o
     const got = s.run(args, input);
     assert.notEqual(got.status, 2, `${name}: ${got.stderr}`);
     said.push([name, got.stdout + got.stderr]);
+  };
+  const scripts = new Set<string>();
+  const script = (name: string, args: string[]) => {
+    scripts.add(name);
+    const got = spawnSync(process.execPath, [...NODE, join(root, 'scripts', name), ...args],
+      {encoding: 'utf8', timeout: HANG_MS, killSignal: 'SIGKILL', env: s.env});
+    assert.notEqual(got.status, 2, `${name}: ${got.stderr}`);
+    said.push([`${name} ${args[0]}`, got.stdout + got.stderr]);
+    return got;
   };
   const [held] = done(['controles', 'lista', w.scope, w.db]).questions.filter((one: Json) => one.question === null);
   assert.ok(held, 'the question that says it is still there, without its words');
@@ -136,7 +215,30 @@ test('a withdrawn text comes out of none of what the four add, in the terminal o
   read('ordenar buscar', ['ordenar', 'buscar', w.scope, w.db, w.proposals]);
   const copy = join(w.dir, 'copy');
   read('export-set', ['export-set', w.scope, w.db], {directory: copy});
-  said.push(['the copy', readdirSync(copy).map(file => readFileSync(join(copy, file), 'utf8')).join('\n')]);
+  const files = (folder: string) => readdirSync(folder).map(file => readFileSync(join(folder, file), 'utf8')).join('\n');
+  said.push(['the copy', files(copy)]);
+  read('check-set', ['check-set', w.scope], {directory: copy});
+  read('status', ['status', w.scope, w.db]);
+  // Back into a database of its own, with the ledger of this one beside it: what is written is looked at whole.
+  const {watermark} = done(['export-set', w.scope, w.db], {directory: join(w.dir, 'marked')});
+  const bundle = done(['export', w.scope, w.db]);
+  said.push(['export', JSON.stringify(bundle)]);
+  for (const [name, operation, input, mark] of [['restore-set', 'restore-set', {directory: copy}, watermark],
+    ['restore-set of the copy made before', 'restore-set', {directory: early}, watermark],
+    ['restore', 'restore', bundle, bundle.watermark]] as Array<[string, string, Json, string]>) {
+    const back = join(w.dir, `${name.replaceAll(' ', '-')}.sqlite`);
+    copyFileSync(`${w.db}.withdrawn`, `${back}.withdrawn`);
+    const got = s.run([operation, w.scope, back], input, {CORTEX_WITHDRAWAL_WATERMARK: mark});
+    assert.equal(got.status, 0, `${name}: ${got.stderr}`);
+    said.push([name, got.stdout + got.stderr], [`what ${name} wrote`, saidBy(back)]);
+  }
+  const daily = join(w.dir, 'daily');
+  mkdirSync(daily);
+  script('copia_diaria.ts', ['copiar', w.scope, w.db, '--destino', daily]);
+  for (const name of readdirSync(daily, {recursive: true}).map(String)) {
+    if (statSync(join(daily, name)).isFile() && !name.endsWith('.jsonl')) said.push([`the daily copy ${name}`, readFileSync(join(daily, name), 'utf8')]);
+  }
+  joined(s, said, script);
 
   const m = await connect(t, s);
   const from = {provenance: {source_ref: 'fixture:mcp', observed_at: '2026-01-01T00:00:00Z'}};
@@ -155,10 +257,12 @@ test('a withdrawn text comes out of none of what the four add, in the terminal o
     ['cortex_propose_name', {action: 'merge', entity_id: other, retired_id: named, idempotency_key: 'm6'}],
     ['cortex_explain', {claim_id: 'none'}], ['cortex_tidy_search', {}], ['cortex_tidy_batch', {}],
     ['cortex_tidy_ask', {kind: 'repeated', batch_hash: '0'.repeat(64)}], ['cortex_tidy_undo', {id: 'none'}],
+    ['cortex_criteria', {}], ['cortex_criterion_propose', {}], ['cortex_criterion_ask', {draft_id: 'none'}],
     ...s.pending().map(one => ['cortex_proposal_status', {proposal_id: one.proposal_id}]),
   ] as Array<[string, Json]>) {
     called.add(name);
-    said.push([`MCP ${name} ${Object.keys(args).join()}`, await m.call(name, args)]);
+    // A refusal of the arguments is an answer too, and is looked at.
+    said.push([`MCP ${name} ${Object.keys(args).join()}`, await m.call(name, args).catch(error => String(error))]);
   }
 
   // The answers to all that waits, and what is read after them.
@@ -190,7 +294,41 @@ test('a withdrawn text comes out of none of what the four add, in the terminal o
   for (const [family, verbs] of Object.entries(FAMILIES)) assert.ok(verbs.length > 2, family);
   assert.deepEqual(Object.entries(FAMILIES).flatMap(([family, verbs]) => verbs.map(verb => `${family} ${verb}`)).filter(one => !ran.has(one)), [],
     'verbs that were not run');
+  // And every command of `cortex`, every script that opens a memory and every flag of the server, read from their sources.
+  const source = (path: string) => readFileSync(join(root, path), 'utf8');
+  const cliSource = source('src/cli.ts');
+  const commands = [...new Set([...cliSource.matchAll(/(?:args|given)\[0\] === '([a-z-]+)'/g)].map(found => found[1]!)
+    .concat([...[.../const operations = \[([^\]]*)\]/.exec(cliSource)![1]!.matchAll(/'([a-z-]+)'/g)].map(found => found[1]!)], 'read'))];
+  assert.deepEqual(commands.filter(command => !s.ran.includes(command) && !NOT_RUN[command]), [], 'commands that were not run');
+  assert.deepEqual(readdirSync(join(root, 'scripts')).filter(name => name.endsWith('.ts') && !NOT_RUN_SCRIPTS.test(name) &&
+    /src\/(store|bundle|bundle_set)\.ts|'export-set'/.test(source(`scripts/${name}`)) && !scripts.has(name)), [], 'scripts that were not run');
+  assert.deepEqual([...new Set([...source('src/mcp.ts').matchAll(/'(--[a-z]+)'/g)].map(found => found[1]!))]
+    .filter(flag => !m.flags.includes(flag) && !NOT_RUN_FLAGS[flag]), [], 'flags of the server that were not given');
 });
+
+// SC-035: a join carries the control questions. One memory says in a question what it then withdraws; the other takes it in.
+// And the memory of the scene, with things and dates, is one that a join refuses: its reason is looked at too.
+function joined(s: ReturnType<typeof world>, said: Array<[string, string]>, script: (name: string, args: string[]) => {status: number | null; stdout: string; stderr: string}) {
+  const {w, done} = s;
+  const [from, to, queue] = [join(w.dir, 'from.sqlite'), join(w.dir, 'to.sqlite'), join(w.dir, 'from-proposals.sqlite')];
+  const gone = ok(w, 'observe', observation('j1', GONE), from).record_id as string;
+  ok(w, 'observe', observation('j2', 'El horno de pan se enciende a las seis.'), from);
+  ok(w, 'observe', observation('j3', 'La puerta del patio se cierra a las diez.'), to);
+  for (const question of [GONE, 'horno de pan']) {
+    const draft = done(['controles', 'guardar', w.scope, from, queue, '--buscar', question]);
+    done(['controles', 'aceptar', w.scope, from, queue, draft.draft_id]);
+  }
+  ok(w, 'revoke', revocation('j4', gone), from);
+  const sides = (source: string) => ['--to', w.scope, to, w.state, '--from', w.scope, source, w.state];
+  script('join_stores.ts', ['summary', ...sides(w.db)]);
+  script('join_stores.ts', ['summary', ...sides(w.db), '--json', '--with-text']);
+  script('join_stores.ts', ['summary', ...sides(from)]);
+  const {fingerprint} = JSON.parse(script('join_stores.ts', ['summary', ...sides(from), '--json', '--with-text']).stdout);
+  mkdirSync(join(w.dir, 'before-join'));
+  const applied = script('join_stores.ts', ['apply', ...sides(from), '--confirm', fingerprint, '--backup', join(w.dir, 'before-join')]);
+  assert.equal(applied.status, 0, applied.stdout + applied.stderr);
+  said.push(['what the join wrote', saidBy(to)]);
+}
 
 // The database as a program before these four left it: number 10, none of their tables, and the tray of proposals that
 // only knows the three changes of a note.
