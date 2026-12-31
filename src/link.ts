@@ -28,10 +28,10 @@ export function versions(db: DatabaseSync, namespace: string, named: ReadonlySet
   });
 }
 
-// `expected`: the versions of both that the person saw, when they said yes to a proposal. `relinked` are the earlier
-// versions of the condition that are no longer waited for, and `already` says that the link was there as it is.
-export function addLink(db: DatabaseSync, namespace: string, named: ReadonlySet<string>, id: string, condition: string, group?: string,
-                        expected?: [number, number]): {relinked: string[]; already: boolean} {
+// What writing a link would do, or the refusal that it would meet. Reads only, so that whoever proposes a link or shows one
+// says what a yes would do by the very checks of the yes.
+function planLink(db: DatabaseSync, namespace: string, named: ReadonlySet<string>, id: string, condition: string, group?: string,
+                  expected?: [number, number]) {
   const [version, condition_version] = versions(db, namespace, named, [id, condition]);
   if (expected && (expected[0] !== version || expected[1] !== condition_version)) throw new CortexError('STALE_VERSION');
   const {links} = claims.conditions(db, namespace, named);
@@ -47,10 +47,30 @@ export function addLink(db: DatabaseSync, namespace: string, named: ReadonlySet<
   const old = own.filter(link => before.has(link.condition_id));
   const groups = new Set((held ? [held] : old).map(link => link.group_id));
   const group_id = group ?? (groups.size === 1 ? [...groups][0]! : null);
-  if (held && held.group_id === group_id && old.length === 0) return {relinked: [], already: true};
-  if (own.length - old.length + (held ? 0 : 1) > MAX_CONDITIONS) throw new CortexError('LIMIT_EXCEEDED');
+  const already = held !== undefined && held.group_id === group_id && old.length === 0;
+  if (!already && own.length - old.length + (held ? 0 : 1) > MAX_CONDITIONS) throw new CortexError('LIMIT_EXCEEDED');
+  return {old, group_id, condition_version: condition_version!, already};
+}
+
+// The refusal that the yes to a proposed link would meet now; undefined if it would link.
+export function linkRefusal(db: DatabaseSync, namespace: string, named: ReadonlySet<string>, payload: Record<string, unknown>): CortexError | undefined {
+  try {
+    planLink(db, namespace, named, String(payload.record_id), String(payload.condition_id), undefined,
+      [Number(payload.expected_version), Number(payload.condition_version)]);
+  } catch (error) {
+    if (error instanceof CortexError) return error;
+    throw error;
+  }
+}
+
+// `expected`: the versions of both that the person saw, when they said yes to a proposal. `relinked` are the earlier
+// versions of the condition that are no longer waited for, and `already` says that the link was there as it is.
+export function addLink(db: DatabaseSync, namespace: string, named: ReadonlySet<string>, id: string, condition: string, group?: string,
+                        expected?: [number, number]): {relinked: string[]; already: boolean} {
+  const {old, group_id, condition_version, already} = planLink(db, namespace, named, id, condition, group, expected);
+  if (already) return {relinked: [], already: true};
   for (const link of old) take(db, namespace, id, link.condition_id);
-  put(db, namespace, {dependent_id: id, condition_id: condition, condition_version: condition_version!, group_id,
+  put(db, namespace, {dependent_id: id, condition_id: condition, condition_version, group_id,
     recorded_at: new Date().toISOString()});
   return {relinked: old.map(link => link.condition_id), already: false};
 }

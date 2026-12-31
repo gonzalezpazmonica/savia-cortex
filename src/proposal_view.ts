@@ -271,8 +271,8 @@ const visibleLabel = (value: string | null | undefined) =>
 
 export function describe(view: ProposalView, target: (id: unknown) => Target | undefined,
                          withdrawn: Array<{record_id: string; withdrawn_at: string | null}> = [], checkProblem?: string,
-                         same: Same = {identical: [], similar: []}, together?: Together) {
-  if (view.operation === 'link' && view.payload !== null) return describeLink(view, target);
+                         same: Same = {identical: [], similar: []}, together?: Together, refused?: CortexError) {
+  if (view.operation === 'link' && view.payload !== null) return describeLink(view, target, refused);
   const payload = (view.payload ?? {}) as Payload;
   const pending = view.state === 'PENDING';
   const revoke = view.operation === 'revoke';
@@ -521,8 +521,13 @@ export function describe(view: ProposalView, target: (id: unknown) => Target | u
   return {data, text};
 }
 
+// SC-036: why a yes would not link, by the refusal that it would meet.
+const LINK_STOPS: Record<string, string> = {INVALID_INPUT: 'el segundo ya se apoya en el primero y enlazarlos haría un círculo',
+  ALREADY_REVOKED: 'uno de los dos recuerdos ya no está en uso', STALE_VERSION: 'uno de los dos recuerdos ha cambiado',
+  NOT_FOUND: 'uno de los dos recuerdos ya no está', LIMIT_EXCEEDED: 'el primero ya tiene todas las condiciones que caben, y antes hay que quitarle una'};
+
 // SC-036: what a yes would declare, between two notes shown whole.
-function describeLink(view: ProposalView, target: (id: unknown) => Target | undefined) {
+function describeLink(view: ProposalView, target: (id: unknown) => Target | undefined, refused?: CortexError) {
   const payload = view.payload as Payload;
   const pending = view.state === 'PENDING';
   const ends = [{id: String(payload.record_id), version: payload.expected_version}, {id: String(payload.condition_id), version: payload.condition_version}]
@@ -533,10 +538,12 @@ function describeLink(view: ProposalView, target: (id: unknown) => Target | unde
     });
   const escaped = ends.reduce((n, end) => n + (end.text?.escaped ?? 0), 0);
   const changed = ends.some(end => end.changed);
-  const code: EffectCode | null = pending ? changed ? 'nothing_changed' : 'links' : null;
+  const stops = changed ? 'uno de los dos recuerdos ha cambiado' : refused && LINK_STOPS[refused.code];
+  const code: EffectCode | null = !pending ? null : !changed && refused?.code === 'ALREADY_REVOKED' ? 'target_set_aside' :
+    stops ? 'nothing_changed' : 'links';
   const effects = {
-    if_accepted: code === null ? '' : changed ? 'No se enlazará nada: uno de los dos recuerdos ha cambiado, y la propuesta se cerrará como no aplicada.' :
-      EFFECT_PHRASES.links({} as Told),
+    if_accepted: code === null ? '' : !stops ? EFFECT_PHRASES.links({} as Told) : `No se enlazará nada: ${stops}` +
+      (refused?.code === 'LIMIT_EXCEEDED' && !changed ? '.' : ', y la propuesta se cerrará como no aplicada.'),
     if_rejected: 'No se enlaza nada.',
     if_nothing: `No se enlaza nada. La propuesta caduca el ${when(view.expires_at)}.`,
   };

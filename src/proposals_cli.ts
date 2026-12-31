@@ -155,7 +155,9 @@ function run(args: Args): number {
           }
         }
         const ids = view.state === 'PENDING' ? several(view) : undefined;
-        return {withdrawn, problem, same, together: ids && main.replacing(scope.namespace, ids)};
+        const refused = view.state === 'PENDING' && view.operation === 'link' && view.payload ?
+          main.linkRefusal(view.namespace, view.payload) : undefined;
+        return {withdrawn, problem, same, together: ids && main.replacing(scope.namespace, ids), refused};
       };
       if (args.verb === 'list') {
         const listed = proposals.list(args.all ? {} : {state: 'PENDING'}, scope);
@@ -172,8 +174,8 @@ function run(args: Args): number {
         const data = !args.json ? [] : views.map(item => {
           // Withheld by the clock: nothing of it can be checked.
           if ('withheld' in item) return {...item, effect: {code: 'unknown'}};
-          const {withdrawn, problem, same, together} = check(item);
-          return describe(item, target, withdrawn, problem, same, together).data;
+          const {withdrawn, problem, same, together, refused} = check(item);
+          return describe(item, target, withdrawn, problem, same, together, refused).data;
         });
         print({proposals: data},
           () => describeList(views, (verb, id) => commandFor(args, verb, [id]), process.stdout.columns));
@@ -181,8 +183,8 @@ function run(args: Args): number {
       }
       if (args.verb === 'show') {
         const view = proposals.show(args.id, scope);
-        const {withdrawn, problem, same, together} = check(view);
-        const described = describe(view, target, withdrawn, problem, same, together);
+        const {withdrawn, problem, same, together, refused} = check(view);
+        const described = describe(view, target, withdrawn, problem, same, together, refused);
         const answer = [...withdrawn.flatMap(entry => ['--despite-withdrawal', entry.record_id]),
           ...(same.identical.length === 0 && same.similar.length > 0 ? ['--keep-both'] : [])];
         print({proposal: described.data}, () => described.text({

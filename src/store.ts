@@ -18,7 +18,7 @@ import { afterOpen, beforeOpen, checkRuntime, type Opening } from './open.ts';
 import { type Compared, currentNotes, keptNotes, reader, type Reader, shown, type ShownVersion } from './reads.ts';
 import * as relevance from './relevance.ts';
 import * as research from './research.ts';
-import { linkNotes } from './link.ts';
+import { linkNotes, linkRefusal } from './link.ts';
 import { acquireRestoreLock, READ_RESTORE_WAIT_MS, RESTORE_WAIT_MS, type RestoreLock, waitForRestore } from './restore_lock.ts';
 import { fts5Problem } from './runtime.ts';
 import * as validity from './validity.ts';
@@ -1222,6 +1222,11 @@ export class Store {
     const {lapsed} = claims.conditions(this.db, namespace, new Set([...this.hiddenByLedger(namespace)].filter(id => !own.has(id))));
     return this.tidyStandings(namespace, cards).map(card => new Map([...card].map(([id, how]): [string, Standing] =>
       [id, how !== 'current' ? how : lapsed.has(id) ? 'condition_not_met' : agenda.isIntention(this.db, namespace, id) ? 'agenda' : how])));
+  }
+
+  // SC-036: why a yes to this proposed link would not link, if it would not.
+  linkRefusal(namespace: string, payload: Record<string, unknown>): CortexError | undefined {
+    return linkRefusal(this.db, namespace, new Set(this.hiddenByLedger(namespace)), payload);
   }
 
   // SC-036: where a note holds and what for.

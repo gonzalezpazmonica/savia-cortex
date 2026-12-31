@@ -672,7 +672,8 @@ export class ProposalStore {
       } catch (error) {
         if (!(error instanceof CortexError)) throw error;
         if (error.code === 'PROPOSAL_EXPIRED') this.expire();
-        else if (FINAL_REFUSALS.includes(error.code)) end(error.code);
+        // A link that would close a circle is refused by what the two notes already rest on: it ends too (SC-036).
+        else if (FINAL_REFUSALS.includes(error.code) || (payload.operation === 'link' && error.detail?.startsWith('CIRCLE'))) end(error.code);
         else throw error;
         return done(false);
       }

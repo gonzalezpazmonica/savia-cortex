@@ -317,6 +317,10 @@ export function proposalHandler(deps: ProposalDependencies): (call: Call, signal
         if (conditions.some(link => link.condition_id === input.condition_id && link.version === input.condition_version)) {
           throw new AlreadySaved(input.record_id as string);
         }
+        // A circle, a note set aside or no room: a yes would not link, so the person is not asked.
+        const refused = records.linkRefusal(scope.namespace, input);
+        // Set aside: it has its version and is not in use, which these tools say as a note that changed.
+        if (refused) throw refused.code === 'ALREADY_REVOKED' ? new CortexError('STALE_VERSION') : refused;
         return;
       }
       const after = correctedLabels(input, record);
@@ -403,6 +407,10 @@ export function proposalHandler(deps: ProposalDependencies): (call: Call, signal
         return answer(name, receipt);
       });
     } catch (error) {
+      // A circle is refused as arguments that cannot be; said out here, past the store that would hide it.
+      if (error instanceof CortexError && error.detail?.startsWith('CIRCLE')) {
+        throw invalidInput('condition_id', 'already rests on record_id: the link would be a circle');
+      }
       if (!(error instanceof AlreadySaved)) return failure(error);
       return answer(name, {schema_version: 1, operation, state: 'ALREADY_SAVED', record_id: error.recordId,
         message: operation === 'link' ? 'Ese enlace ya está puesto: no se ha propuesto nada.' :
