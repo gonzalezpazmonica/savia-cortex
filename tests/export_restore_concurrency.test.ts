@@ -9,7 +9,7 @@ import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { Store } from '../src/store.ts';
 import {
-  CHILD_TIMEOUT_MS, EXPORT_RACE_TIMEOUT_MS, RACE_ROUNDS, RACE_TIMEOUT_MS, roundBudget, STARTUP_MS,
+  CHILD_TIMEOUT_MS, EXPORT_RACE_TIMEOUT_MS, RACE_ROUNDS, RACE_TIMEOUT_MS, roundBudget,
 } from './race_budget.ts';
 import { carryLedger, ledgeredTarget, startTarget } from './support/restore_gate.ts';
 
@@ -40,9 +40,9 @@ function harness(t: {after: (fn: () => void) => void}) {
 
   function spawnJob(job: Job) {
     const child = spawn(process.execPath, [
-      '--disable-warning=ExperimentalWarning', '--experimental-strip-types', 'src/cli.ts',
+      '--disable-warning=ExperimentalWarning', '--experimental-strip-types', '--import', './tests/support/stdin_ready.mjs', 'src/cli.ts',
       job.command, scope, job.database,
-    ], {stdio: ['pipe', 'pipe', 'pipe'], timeout: CHILD_TIMEOUT_MS, killSignal: 'SIGKILL',
+    ], {stdio: ['pipe', 'pipe', 'pipe', 'pipe'], timeout: CHILD_TIMEOUT_MS, killSignal: 'SIGKILL',
       // An unexpected UNAVAILABLE then names its cause in the failing assertion.
       env: {...process.env, CORTEX_DIAGNOSE: '1'}});
     children.push(child);
@@ -54,14 +54,16 @@ function harness(t: {after: (fn: () => void) => void}) {
       child.once('error', reject);
       child.once('close', (status, signal) => resolve({status, signal, stdout, stderr}));
     });
-    return {release: () => child.stdin!.end(JSON.stringify(job.input)), done};
+    // Ready when it reads its input; a child that ends before is judged by its result.
+    const ready = new Promise<unknown>(resolve => { child.stdio[3]!.once('data', resolve); child.once('close', resolve); });
+    return {release: () => child.stdin!.end(JSON.stringify(job.input)), ready, done};
   }
 
-  // Spawns every job, waits for the processes to boot and then feeds their
+  // Spawns every job, waits until each one reads its input and then feeds their
   // stdin at once (or `after` ms later), so they reach the store together.
   async function race(jobs: Job[]): Promise<Run[]> {
     const started = jobs.map(spawnJob);
-    await delay(STARTUP_MS);
+    await Promise.all(started.map(run => run.ready));
     const start = Date.now();
     for (const [index, job] of jobs.entries()) {
       const wait = (job.after ?? 0) - (Date.now() - start);
@@ -251,7 +253,8 @@ test('export racing revokes yields self-consistent bundles and touches no other 
       const reply = ok(run);
       assert.match(reply.watermark, /^\d+:[0-9a-f]{64}$/);
       assert.deepEqual({...reply, receipt: null, watermark: null},
-        {record_id: victims[index], version: 2, receipt: null, watermark: null});
+        {record_id: victims[index], version: 2, receipt: null, watermark: null,
+          rested_on_it: {declared: 0, no_longer_current: 0, record_ids: [], claim_ids: [], detail: reply.rested_on_it.detail}});
     }
     const bundles = runs.slice(REVOKERS).map(ok);
     for (const exported of bundles) {

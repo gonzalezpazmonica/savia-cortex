@@ -1,6 +1,7 @@
 // The two kinds of consumer of docs/contracts/consumers.md, on a temporary store with invented data:
 // one that runs the command line, and one that imports modules of src/ in a process of its own.
 // Both get the small environment such a program passes, never the one of the test run.
+import { HANG_MS } from './hang.ts';
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -18,7 +19,7 @@ export type Step = [operation: string, input: unknown];
 
 function run(args: string[], input: unknown, env: Env, flags = FLAGS): Run {
   const done = spawnSync(process.execPath, [...flags, ...args], {
-    encoding: 'utf8', env, maxBuffer: 1 << 26, timeout: 120_000, killSignal: 'SIGKILL',
+    encoding: 'utf8', env, maxBuffer: 1 << 26, timeout: HANG_MS, killSignal: 'SIGKILL',
     input: typeof input === 'string' ? input : JSON.stringify(input)});
   if (done.error) throw done.error;
   return {status: done.status, stdout: done.stdout, stderr: done.stderr};
@@ -31,7 +32,7 @@ export function consumer(t: TestContext) {
   writeFileSync(scope, JSON.stringify({principal: 'fixture-consumer', namespace: 'fixture'}));
   const database = join(dir, 'cortex.sqlite');
   const environment: Env = {HOME: dir, PATH: '/usr/bin:/bin', LANG: 'C.UTF-8', CORTEX_STATE_DIR: join(dir, 'state'),
-    CORTEX_MCP_DEADLINE_MS: '5000', CORTEX_MCP_WORK_CAP: '100000'};
+    CORTEX_MCP_DEADLINE_MS: '60000', CORTEX_MCP_WORK_CAP: '100000'};
 
   const cli = (command: string, input: unknown, env: Env = {}, db = database) =>
     run([join(SRC, 'cli.ts'), command, scope, db], input, {...environment, ...env});

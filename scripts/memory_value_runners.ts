@@ -33,7 +33,7 @@ export function fakeRunner(profile: Profile = 'lector'): Runner {
     if (server && profile === 'lector') {
       const client = new Client({name: 'memory-value-fake', version: '1'});
       try {
-        await client.connect(new StdioClientTransport({command: server.command, args: server.args, stderr: 'ignore'}));
+        await client.connect(new StdioClientTransport({command: server.command, args: server.args, env: server.env, stderr: 'ignore'}));
         const call = async (name: string, args: Record<string, unknown>) => {
           const result = await client.callTool({name, arguments: args});
           const text = (result.content as Array<{text: string}>)[0].text;

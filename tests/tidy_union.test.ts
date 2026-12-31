@@ -1,13 +1,14 @@
 // SC-024: two notes that say nearly the same are joined with their own sentences, copied by the program. The model, the made-up
 // one of tests/support, only says numbers. Invented data only.
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { after, before, test, type TestContext } from 'node:test';
 import { parseBatch, runBatch } from '../src/batch.ts';
+import { depends } from '../src/dependencies_cli.ts';
 import { examNotice, takeExam } from '../src/model_exam.ts';
 import { sha } from '../src/schema.ts';
 import { Store } from '../src/store.ts';
@@ -17,6 +18,8 @@ import { type Candidate, type Kind, TidyStore } from '../src/tidy_store.ts';
 import { joinable, split, unionOf } from '../src/tidy_union.ts';
 import { modelServer } from './support/model_server.ts';
 import { NODE_FLAGS, proposalsFixture, root, scope, type Json } from './support/proposals.ts';
+import { measured, HANG_MS } from './support/hang.ts';
+import { atEndOfRestore } from './support/restore_pause.ts';
 
 const PROJECT = 'Taller';
 const MODEL = 'modelo-inventado-1';
@@ -115,12 +118,14 @@ function fixture(t: TestContext) {
     copyFileSync(`${f.database}.withdrawn`, `${path}.withdrawn`);
     const known = process.env.CORTEX_WITHDRAWAL_WATERMARK;
     process.env.CORTEX_WITHDRAWAL_WATERMARK = f.main(store => store.watermark(scope.namespace));
-    const store = new Store(path, false, undefined, undefined, {exclusive: true, ...(pauseWhileLocked && {pauseWhileLocked})});
+    const store = new Store(path, false, undefined, undefined, {exclusive: true});
+    const stop = pauseWhileLocked && atEndOfRestore(pauseWhileLocked);
     try {
       if (pauseWhileLocked) assert.throws(() => store.execute(scope, 'restore', bundle), /made up/);
       else store.execute(scope, 'restore', bundle);
       return {path, warnings: store.warnings.map(warning => ({...warning}))};
     } finally {
+      stop?.();
       store.close();
       if (known === undefined) delete process.env.CORTEX_WITHDRAWAL_WATERMARK; else process.env.CORTEX_WITHDRAWAL_WATERMARK = known;
     }
@@ -237,14 +242,21 @@ test('C1: after an ordinary word a note goes on being cut', () => {
     split('Lo abre Ana (la de Tudela). Mayor cierra.').safe], [true, true, true, true]);
 });
 
-test('C1: a word without end does not hold the splitter, and is doubtful', () => {
+test('C1: a word without end does not hold the splitter, and is doubtful', t => {
   for (const part of ['arr', 'all', 'abl', 'abr']) {
     const from = performance.now();
     assert.equal(split(`Está en ${part.repeat(26)}k. Mayor lo abre Ana.`).safe, false, part);
     // It takes well under a millisecond; reading each group of letters in two ways took seconds, and twice as long with each one more.
     const took = performance.now() - from;
-    assert.ok(took < 1000, `${part}: ${took} ms`);
+    measured(t, took, 1000, `split of a long ${part}`);
   }
+  // With words this long, reading each group in two ways never ends. In a process of its own, which the cap against hangs
+  // can stop, so that the battery sees it without timing anything.
+  const run = spawnSync(process.execPath, [...NODE_FLAGS, '--input-type=module', '-e',
+    `import {split} from './src/tidy_union.ts';
+    console.log(['arr', 'all', 'abl', 'abr'].map(part => split('Está en ' + part.repeat(200) + 'k. Mayor lo abre Ana.').safe).join());`],
+  {cwd: root, encoding: 'utf8', timeout: HANG_MS, killSignal: 'SIGKILL'});
+  assert.deepEqual([run.signal, run.status, run.stdout], [null, 0, 'false,false,false,false\n'], run.stderr);
 });
 
 test('C1: notes cut at a shortened word with the shape of any other reach neither the model nor the tray', async t => {
@@ -411,7 +423,7 @@ test('C5: each sentence of the union has its note and version, and both travel i
   assert.deepEqual(f.main(store => store.history(scope.namespace, ids[0]).find(version => version.record_id === ids[0])!.text), A);
   for (const history of [false, true]) {
     const bundle = f.exported(history);
-    assert.deepEqual([bundle.schema_version, bundle.unions], [6, [{record_id: union, sentences: rows.map(({source_id, sentence}) => ({record_id: source_id, version: 1, sentence}))}]]);
+    assert.deepEqual([bundle.schema_version, bundle.criteria, bundle.unions], [7, [], [{record_id: union, sentences: rows.map(({source_id, sentence}) => ({record_id: source_id, version: 1, sentence}))}]]);
     const {path, warnings} = f.restore(bundle, `copy-${history}`);
     assert.deepEqual(warnings.filter(w => w.warning === 'UNION_NOT_CHECKED'), []);
     f.inside(path, store => {
@@ -686,6 +698,19 @@ test('C7: a note withdrawn, or found to hold a withdrawn text, while the model a
   }
 });
 
+test('C7: when the condition of a note falls while the model answers, the answer is not held against the pair', async t => {
+  const f = fixture(t);
+  const ids = [f.add(A), f.add(B)];
+  const needed = f.add('El taller sigue alquilado.', {source: 'x'});
+  depends(f.database, scope, 'add', {dependent_id: ids[0], condition_id: needed});
+  f.same(ids);
+  // One sentence of one note alone makes no union.
+  server.become('join:{"sentences":[3]}');
+  server.server.prependOnceListener('request', () => { f.revoke(needed); });
+  const done = await f.search();
+  assert.deepEqual([done.added, done.changed, done.unusable, server.seen.length], [[], 1, 0, 1]);
+});
+
 test('C7: undoing gives back the exact originals, and the union is not proposed again; a refused one neither', async t => {
   const f = fixture(t);
   const ids = [f.add(A), f.add(B)];
@@ -751,6 +776,22 @@ test('a tray from before the unions takes them, with what it held', t => {
   assert.equal(f.cards('same_idea').length, 1);
   assert.equal(f.propose(ids, [[1, 1], [0, 2]]).added.length, 1);
   assert.deepEqual([f.cards('same_idea').length, f.cards().length], [1, 1]);
+});
+
+test('a tray from before the lessons keeps the sentences of a union that waits, and is made again once', t => {
+  const f = fixture(t);
+  const ids = [f.add(A), f.add(B)];
+  f.propose(ids, [[1, 1], [0, 2]]);
+  const [before] = f.cards();
+  const db = new DatabaseSync(f.proposals);
+  t.after(() => db.close());
+  const made = () => String(db.prepare("SELECT sql FROM sqlite_schema WHERE name='tidy_proposals'").get()!.sql);
+  const now = made();
+  const old = now.replace(",'lesson'", '').replace(",'from_episodes'", '').replace(",'person'", '');
+  assert.notEqual(old, now);
+  db.exec(`ALTER TABLE tidy_proposals RENAME TO kept; ${old}; INSERT INTO tidy_proposals SELECT * FROM kept; DROP TABLE kept; DROP TABLE tidy_lessons`);
+  for (let opening = 0; opening < 2; opening++) assert.deepEqual(f.cards(), [before]);
+  assert.match(made(), /'lesson'/);
 });
 
 test('the command asks with --unir, shows the union with the note of each sentence and what is lost, and joins', async t => {

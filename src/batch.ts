@@ -82,7 +82,9 @@ export function parseBatch(input: unknown): Batch {
   };
 }
 
-export function runBatch(store: Store, scope: Scope, batch: Batch) {
+// `after` writes what goes in the same transaction as the items; `observed` are the notes of `observe`, in order.
+export function runBatch(store: Store, scope: Scope, batch: Batch,
+  after?: (steps: Parameters<Parameters<Store['inBatch']>[1]>[0], observed: string[]) => void) {
   const replaces = batch.observe.some(item => item.replacing !== undefined);
   const reply = store.inBatch(scope, steps => {
     // SC-014: every item that holds a withdrawn text is named, then the batch fails as a whole.
@@ -125,6 +127,7 @@ export function runBatch(store: Store, scope: Scope, batch: Batch) {
     const shown = ({receipt, replayed}: typeof retire[number]) => ({record_id: receipt.record_id,
       version: receipt.version, receipt: receipt.receipt, replayed,
       state: hidden.has(receipt.record_id) ? 'withdrawn' : 'active'});
+    after?.(steps, stored.map(done => done.receipt.record_id));
     return {observe: stored.map(shown), retire: retire.map(shown),
       ...(retire.length > 0 && !replaces && {watermark: steps.watermark()})};
   });

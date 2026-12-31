@@ -8,13 +8,13 @@ Cortex keeps notes and does not look after them: two that repeat or contradict e
 
 ## What changes
 
-- **A tray in the proposal store**, in two tables of its own. It keeps references and a reason of a closed list, never a text nor a hash of one. No read of Cortex looks at it: with the tray full or empty they answer the same.
+- **A tray in the proposal store**, in two tables of its own. It keeps references and a reason of a closed list, never a text nor a hash of one. No read of Cortex looks at it: with the tray full or empty they answer the same ([annex A1](SC-019-A1-pending-contradiction.md), proposed, changes this for `search` and `find`).
 - **Four actions**: keep one of two (the other goes to its history, and no text is written), set aside ([SC-017](SC-017-set-aside.md)), both hold, and join, which is declared and refused until joining with copied sentences exists. In a contradiction, "neither" sets both aside. A tidy never proposes to withdraw.
 - **What is approved is what was seen.** The notes are read whole when they are shown. Each card has a hash of all of it and the batch one of its cards in order; both are needed to apply. A batch has one kind and ten cards at most, except the exact repeats, which take one yes for all and which Cortex compares itself.
 - **Each card is whole or nothing**, on its own. All of its notes are checked in the transaction that applies it, also the one that stays. If one changed, was set aside or was withdrawn, that card is not applied and it is said; the others are.
 - **Undoing** a card or a batch gives back each note with its identifier, text, source, dates, door and history, and leaves nothing in the history of the other. It brings back nothing that was withdrawn since, and if the note that stayed changed, it shows both things and does nothing.
-- **Answers are remembered**: "both hold", a no and an undo keep the same notes from being proposed again as the same kind, by a rule or a model and in any order, while none of them changes.
-- **No expiry.** A proposal goes when a note of it changes. At most 50 wait, and it is said how many were left out. A tidy runs when the person asks for it.
+- **Answers are remembered**: "both hold", a no and an undo keep the same notes from being proposed again as the same kind, by a rule or a model and in any order, while none of them changes. [Annex A1](SC-019-A1-pending-contradiction.md), proposed, makes an undone contradiction wait again.
+- **No expiry.** A proposal goes when a note of it changes ([annex A1](SC-019-A1-pending-contradiction.md), proposed, keeps a contradiction while the note may come back). At most 50 wait, and it is said how many were left out. A tidy runs when the person asks for it.
 - **The database gets number 6**, and no table. Its guard let a replaced note come back only once what replaced it was withdrawn; now also if a tidy put it there, which its receipt says, and only with its own text. An earlier Cortex does not open the database.
 - **The receipt** of a card applied or undone is written in `receipts` in the same transaction as the change, without the text or its hash.
 

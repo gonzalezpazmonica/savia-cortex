@@ -1,3 +1,4 @@
+import { HANG_MS } from './support/hang.ts';
 import assert from 'node:assert/strict';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
@@ -8,7 +9,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { test, type TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { Store } from '../src/store.ts';
-import { ERROR_TABLE, RESERVED_ERRORS, SCHEMA_VERSION } from '../src/mcp_schema.ts';
+import { ERROR_TABLE, RESERVED_ERRORS, TOOL_VERSIONS } from '../src/mcp_schema.ts';
 
 // G2 slice S3 (docs/plans/g2-mcp-stdio.md): the closed set of typed errors. Every code in the table is
 // reached through the wire at least once, in the form the table declares, and no error body carries
@@ -78,7 +79,7 @@ class Rpc {
   }
   write(message: unknown) { this.child.stdin!.write(JSON.stringify(message) + '\n'); }
   async reply(id: number): Promise<{frame: Json, line: string}> {
-    const until = Date.now() + 15_000;
+    const until = Date.now() + HANG_MS;
     for (;;) {
       const at = this.frames.findIndex(f => f.id === id);
       if (at >= 0) return {frame: this.frames[at], line: this.lines[at]};
@@ -154,7 +155,7 @@ function codeOf(frame: Json): {code: string, form: string} {
 }
 
 test('the error table is a closed set: every row has a unique code, a known form and an effect', () => {
-  assert.equal(SCHEMA_VERSION, '1');
+  assert.equal(TOOL_VERSIONS.cortex_search, '3');
   const codes = ERROR_TABLE.map(row => row.code);
   assert.deepEqual(codes, [...new Set(codes)], 'codes are unique');
   assert.deepEqual([...codes].sort(), ['DEADLINE_EXCEEDED', 'IDENTITY_EXPIRED', 'INVALID_INPUT', 'METHOD_NOT_FOUND', 'NOT_FOUND', 'UNAVAILABLE', 'UNKNOWN_TOOL', 'WORK_CAP_EXCEEDED']);
@@ -169,7 +170,7 @@ test('the error table is a closed set: every row has a unique code, a known form
   assert.equal(ERROR_TABLE.find(row => row.code === 'NOT_FOUND')?.form, 'tool-result');
 });
 
-test('every code of the table is reached through the wire, in the declared form', {timeout: 120_000}, async t => {
+test('every code of the table is reached through the wire, in the declared form', {timeout: HANG_MS}, async t => {
   assert.deepEqual(Object.keys(reach).sort(), ERROR_TABLE.map(row => row.code).sort(), 'one reach per code, none extra');
   for (const row of ERROR_TABLE) {
     const {frame} = await reach[row.code](t);
@@ -179,7 +180,7 @@ test('every code of the table is reached through the wire, in the declared form'
 
 // P2 of the S3 review: the table claims to hold every code the server emits, so walk the MCP requests the
 // server answers (supported, unsupported and malformed) and require each error to be a row of the table.
-test('every error the server emits for any MCP request is a row of the table, in its form', {timeout: 60_000}, async t => {
+test('every error the server emits for any MCP request is a row of the table, in its form', {timeout: HANG_MS}, async t => {
   const f = fixture(t); const rpc = new Rpc(t, f.scopePath, f.database); await rpc.start();
   const requests: Array<[string, unknown]> = [
     ['resources/list', {}], ['resources/templates/list', {}], ['resources/read', {uri: 'file:///etc/hostname'}],
@@ -204,7 +205,7 @@ test('every error the server emits for any MCP request is a row of the table, in
   }
 });
 
-test('no error body carries payload text, paths, other namespaces or storage detail', {timeout: 120_000}, async t => {
+test('no error body carries payload text, paths, other namespaces or storage detail', {timeout: HANG_MS}, async t => {
   for (const row of ERROR_TABLE) {
     const {line, dir, rpc} = await reach[row.code](t);
     for (const forbidden of [SECRET_QUERY, OTHER_NAMESPACE, dir, basename(dir), 'store.sqlite', 'records', 'SQLITE', 'at ', 'harbor']) {
@@ -216,29 +217,29 @@ test('no error body carries payload text, paths, other namespaces or storage det
   }
 });
 
-test('an error of either form does not stop the server: the next call is answered in the envelope', {timeout: 60_000}, async t => {
+test('an error of either form does not stop the server: the next call is answered in the envelope', {timeout: HANG_MS}, async t => {
   const f = fixture(t);
   const rpc = new Rpc(t, f.scopePath, f.database); await rpc.start();
   assert.ok((await rpc.call(2, 'cortex_nope', {})).frame.error);
   assert.ok((await rpc.call(3, 'cortex_search', {query: 'x', limit: -1})).frame.error);
   const ok = (await rpc.call(4, 'cortex_search', {query: 'harbor lantern', limit: 5})).frame.result;
-  assert.equal(ok.structuredContent.schema_version, SCHEMA_VERSION);
+  assert.equal(ok.structuredContent.schema_version, TOOL_VERSIONS.cortex_search);
   assert.equal(ok.structuredContent.status, 'ok');
 });
 
-test('oversized and malformed payloads are INVALID_INPUT before any retrieval (A2, re-proved on the envelope)', {timeout: 60_000}, async t => {
+test('oversized and malformed payloads are INVALID_INPUT before any retrieval (A2, re-proved on the envelope)', {timeout: HANG_MS}, async t => {
   const f = fixture(t);
   const rpc = new Rpc(t, f.scopePath, f.database); await rpc.start();
   const bad: unknown[] = [
     {query: 'a'.repeat(1025), limit: 1}, {query: 'é'.repeat(513), limit: 1}, {query: '  ', limit: 1}, {query: 'a\0b', limit: 1},
-    {query: 'a', limit: 51}, {query: 'a', limit: 1.5}, {query: 'a'}, {limit: 1}, {query: 'a', limit: 1, principal: 'root'}, [], 'x',
+    {query: 'a', limit: 51}, {query: 'a', limit: 1.5}, {query: 'a', limit: '1'}, {limit: 1}, {query: 'a', limit: 1, principal: 'root'}, [], 'x',
   ];
   let id = 2;
   for (const args of bad) {
     const {frame} = await rpc.call(id++, 'cortex_search', args);
     assert.deepEqual(codeOf(frame), {code: 'INVALID_INPUT', form: 'jsonrpc'}, JSON.stringify(args).slice(0, 60));
     assert.equal(frame.error.code, -32602);
-    assert.deepEqual(frame.error.data, {code: 'INVALID_INPUT'}, 'the error data is the code and nothing else');
+    assert.deepEqual(Object.keys(frame.error.data).sort(), ['action', 'code', 'field', 'rule'], 'nothing else in the error data');
   }
   const {frame} = await rpc.call(id, 'cortex_status', {extra: 1});
   assert.deepEqual(codeOf(frame), {code: 'INVALID_INPUT', form: 'jsonrpc'});
@@ -253,7 +254,7 @@ test('the contract publishes the same table and the same schema version as src/m
   const reserved = [...section.matchAll(/^\| `([A-Z_]+)` \| reserved \|/gm)].map(m => m[1]);
   assert.deepEqual(reserved, RESERVED_ERRORS.map(row => row.code));
   assert.match(contract, /^## Schema version/m);
-  assert.match(contract, new RegExp(`schema_version[^\\n]*"${SCHEMA_VERSION}"`));
+  assert.match(contract, new RegExp(`schema_version[^\\n]*"${TOOL_VERSIONS.cortex_search}"`));
   const spec = readFileSync(join(root, 'docs', 'specs', 'SC-003-mcp-stdio.md'), 'utf8');
   assert.match(spec, /mcp-v0\.md#error-table/, 'SC-003 points at the table');
 });

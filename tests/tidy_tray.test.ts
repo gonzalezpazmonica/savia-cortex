@@ -1,3 +1,4 @@
+import { HANG_MS } from './support/hang.ts';
 // SC-019: the tidy tray. Proposals about notes that already exist, what the person answered and how a batch is applied.
 // Invented data only.
 import assert from 'node:assert/strict';
@@ -39,15 +40,15 @@ function tray(t: TestContext) {
   const status = (...ids: string[]) => f.main(store => (store.reader(scope).batch({schema_version: 1,
     steps: [{op: 'get', record_ids: ids}]}) as {steps: Json[]}).steps[0].records.map((row: Json) => row.status));
   const cli = (args: string[], input?: unknown) => spawnSync(process.execPath, [...NODE_FLAGS, 'src/cli.ts', 'ordenar', args[0],
-    f.scopePath, f.database, f.proposals, ...args.slice(1)], {cwd: root, encoding: 'utf8', timeout: 60_000,
+    f.scopePath, f.database, f.proposals, ...args.slice(1)], {cwd: root, encoding: 'utf8', timeout: HANG_MS,
     input: input === undefined ? '' : JSON.stringify(input)});
   return {...f, open, propose, show, apply, revoke, correct, status, tidyCli: cli};
 }
 type Tray = ReturnType<typeof tray>;
 
-const REASON: Record<Kind, Candidate['reason']> = {repeated: 'same_text', similar: 'few_words', same_idea: 'same_meaning',
+const REASON: Record<Candidate['kind'], Candidate['reason']> = {repeated: 'same_text', similar: 'few_words', same_idea: 'same_meaning',
   contradiction: 'conflict', past_date: 'date_passed'};
-const pair = (kind: Kind, ...ids: string[]): Candidate => ({kind, reason: REASON[kind], notes: ids.map(record_id => ({record_id, version: 1}))});
+const pair = (kind: Candidate['kind'], ...ids: string[]): Candidate => ({kind, reason: REASON[kind], notes: ids.map(record_id => ({record_id, version: 1}))});
 // The order that a person sends for what they were shown; without an answer, the card waits.
 const order = (shown: Json, answer: (card: Json) => Json = () => ({answer: 'later'})): Json => ({schema_version: 1, kind: shown.kind,
   batch_hash: shown.batch_hash, cards: shown.cards.map((card: Json) => ({proposal_id: card.proposal_id, card_hash: card.card_hash, ...answer(card)}))});
@@ -91,7 +92,7 @@ test('C1: the tray keeps references in tables of its own, no text and no hash of
   const db = new DatabaseSync(f.proposals, {readOnly: true});
   t.after(() => db.close());
   const names = db.prepare("SELECT name FROM sqlite_schema WHERE type='table' AND name LIKE 'tidy_%' ORDER BY name").all().map(row => String(row.name));
-  assert.deepEqual(names, ['tidy_passes', 'tidy_proposals']);
+  assert.deepEqual(names, ['tidy_lessons', 'tidy_passes', 'tidy_proposals']);
   const rows = JSON.stringify(names.map(name => db.prepare(`SELECT * FROM ${name}`).all()));
   const main = new DatabaseSync(f.database, {readOnly: true});
   t.after(() => main.close());
@@ -298,10 +299,12 @@ for (const how of ['both', 'reject', 'undo'] as const) {
     const reply = f.apply(order(f.show('contradiction'), card => how === 'undo' ? keepFirst(card) : {answer: how}));
     if (how === 'undo') f.open((tidy, main) => undo(tidy, main, scope, reply.cards[0].proposal_id, true));
     assert.deepEqual(f.status(a, b), ['current', 'current']);
+    // A contradiction whose answer is undone is unanswered again and waits (annex A1): it is not added twice.
+    const said = how === 'undo' ? 'already_waiting' : 'answered_before';
     for (const source of ['rule', {model: 'invented-model'}] as Source[]) {
-      for (const ids of [[a, b], [b, a]]) assert.equal(f.propose([pair('contradiction', ...ids)], source).answered_before, 1);
+      for (const ids of [[a, b], [b, a]]) assert.equal(f.propose([pair('contradiction', ...ids)], source)[said], 1);
     }
-    assert.equal(waiting(f), 0);
+    assert.equal(waiting(f), how === 'undo' ? 1 : 0);
     // Another kind is another question.
     assert.equal(f.propose([pair('same_idea', a, b)]).added.length, 1);
     const now = f.correct(b, 'Las entregas a Lerín son los viernes.');
@@ -353,7 +356,7 @@ test('C8: list, see, apply and undo from the terminal, with --json', t => {
     assert.equal(run.status, 0, run.stderr);
     return JSON.parse(run.stdout) as Json;
   };
-  assert.deepEqual(json(['lista']).kinds, {repeated: 0, similar: 0, same_idea: 0, contradiction: 1, past_date: 0});
+  assert.deepEqual(json(['lista']).kinds, {repeated: 0, similar: 0, same_idea: 0, contradiction: 1, past_date: 0, lesson: 0});
   const shown = json(['ver', 'contradiction']);
   assert.deepEqual(shown.cards[0].notes.map((note: Json) => note.text), BRIDGE);
   const reply = json(['aplicar'], order(shown, () => ({answer: 'keep', record_id: b})));

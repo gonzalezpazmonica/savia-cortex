@@ -1,4 +1,6 @@
+import { HANG_MS, measured } from './support/hang.ts';
 import assert from 'node:assert/strict';
+import {advice} from '../src/mcp_schema.ts';
 import { type ChildProcess, spawn } from 'node:child_process';
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -16,7 +18,6 @@ import { CallToolResultSchema, type CallToolResult } from '@modelcontextprotocol
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const NODE_FLAGS = ['--disable-warning=ExperimentalWarning', '--experimental-strip-types'];
-const CHILD_TIMEOUT_MS = 15_000;
 
 type Run = { status: number | null; stdout: string; stderr: string };
 type Live = { client: Client; transport: StdioClientTransport; stderr: () => string };
@@ -44,7 +45,7 @@ function fixture(t: TestContext) {
 
   function cli(command: string, scopePath: string, database: string, input: unknown): Promise<Run> {
     const child = spawn(process.execPath, [...NODE_FLAGS, 'src/cli.ts', command, scopePath, database],
-      {cwd: root, stdio: ['pipe', 'pipe', 'pipe'], timeout: CHILD_TIMEOUT_MS, killSignal: 'SIGKILL'});
+      {cwd: root, stdio: ['pipe', 'pipe', 'pipe'], timeout: HANG_MS, killSignal: 'SIGKILL'});
     children.push(child);
     let stdout = '';
     let stderr = '';
@@ -109,7 +110,7 @@ function snapshot(dir: string, database: string) {
   return {files: readdirSync(dir).sort(), bytes: readFileSync(database).toString('base64')};
 }
 
-test('a live MCP server sees CLI observe and revoke without a restart', {timeout: 30_000}, async t => {
+test('a live MCP server sees CLI observe and revoke without a restart', {timeout: HANG_MS}, async t => {
   const {dir, scope, write, mcp} = fixture(t);
   const one = scope('one');
   const database = join(dir, 'store.sqlite');
@@ -152,7 +153,7 @@ test('a live MCP server sees CLI observe and revoke without a restart', {timeout
   await stop(live);
 });
 
-test('two live MCP servers with different scopes each see only their namespace', {timeout: 30_000}, async t => {
+test('two live MCP servers with different scopes each see only their namespace', {timeout: HANG_MS}, async t => {
   const {dir, scope, write, mcp} = fixture(t);
   const one = scope('one');
   const two = scope('two');
@@ -192,7 +193,7 @@ process.stdin.on('end', () => { db.exec('ROLLBACK'); db.close(); });
 function hold(children: ChildProcess[], database: string, spill: boolean) {
   const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', '--input-type=module', '-e', HOLDER], {
     env: {...process.env, CORTEX_DB: database, ...(spill ? {CORTEX_SPILL: '1'} : {})},
-    stdio: ['pipe', 'pipe', 'pipe'], timeout: CHILD_TIMEOUT_MS, killSignal: 'SIGKILL',
+    stdio: ['pipe', 'pipe', 'pipe'], timeout: HANG_MS, killSignal: 'SIGKILL',
   });
   children.push(child);
   let stderr = '';
@@ -211,7 +212,7 @@ function diagnosticsOnly(stderr: string) {
   }
 }
 
-test('a live MCP search during an open BEGIN IMMEDIATE ends in bounded time without hanging', {timeout: 30_000}, async t => {
+test('a live MCP search during an open BEGIN IMMEDIATE ends in bounded time without hanging', {timeout: HANG_MS}, async t => {
   const {dir, scope, write, mcp, children} = fixture(t);
   const one = scope('one');
   const database = join(dir, 'store.sqlite');
@@ -231,17 +232,21 @@ test('a live MCP search during an open BEGIN IMMEDIATE ends in bounded time with
   await exclusive.ready;
   const started = performance.now();
   const blocked = await call(live, 'cortex_search', {query: 'beacon', limit: 50});
-  assert.ok(performance.now() - started < 10_000, 'search was not bounded by the busy timeout');
+  measured(t, performance.now() - started, 10_000, 'search under a writer lock');
   if (blocked.isError) {
-    assert.deepEqual(blocked.content, [{type: 'text', text: 'UNAVAILABLE'}]);
+    assert.deepEqual(blocked.content, [{type: 'text', text: 'UNAVAILABLE'}, advice('UNAVAILABLE', {errcode: 5})]);
     assert.equal(blocked.structuredContent, undefined);
   } else {
     const hits = (blocked.structuredContent as {data: {hits: {record_id: string}[]}}).data.hits;
     assert.deepEqual(hits.map(hit => hit.record_id), [committed]);
   }
   // The server is still responsive while the lock is held ...
+  // cortex_status reads the database (SC-003-A2): it answers, ready or saying to retry, after one wait.
+  const asked = performance.now();
   const status = await call(live, 'cortex_status', {});
-  assert.deepEqual(status.structuredContent?.data, {status: 'ready', mode: 'reference-read-only'});
+  measured(t, performance.now() - asked, 10_000, 'status under a writer lock');
+  if (status.isError) assert.deepEqual(status.content, [{type: 'text', text: 'UNAVAILABLE'}, advice('UNAVAILABLE', {errcode: 5})]);
+  else assert.equal((status.structuredContent as {data: {status: string}}).data.status, 'ready');
   await exclusive.release();
   // ... and serves the next search once it is released, without the rolled-back rows.
   assert.deepEqual(await search(live, 'beacon'), [committed]);
@@ -249,7 +254,7 @@ test('a live MCP search during an open BEGIN IMMEDIATE ends in bounded time with
   await stop(live);
 });
 
-test('an MCP-only session leaves the database bytes and directory unchanged', {timeout: 30_000}, async t => {
+test('an MCP-only session leaves the database bytes and directory unchanged', {timeout: HANG_MS}, async t => {
   const {dir, scope, write, mcp} = fixture(t);
   const one = scope('one');
 

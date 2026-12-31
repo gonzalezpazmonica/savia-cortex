@@ -1,4 +1,5 @@
 // Shared fixtures of the SC-010 suites: the real CLI on a temporary store, synthetic items only.
+import { HANG_MS } from './hang.ts';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -43,7 +44,7 @@ export function workspace(t: TestContext) {
   }
   function cli(command: string, input: unknown, env: Record<string, string> = {}, target = database): Reply {
     const run = spawnSync(process.execPath, [...options(env), command, scope, target], {
-      encoding: 'utf8', env: {...process.env, ...env}, maxBuffer: 1 << 26, timeout: 120_000, killSignal: 'SIGKILL',
+      encoding: 'utf8', env: {...process.env, ...env}, maxBuffer: 1 << 26, timeout: HANG_MS, killSignal: 'SIGKILL',
       input: typeof input === 'string' || Buffer.isBuffer(input) ? input : JSON.stringify(input)});
     assert.ifError(run.error);
     return {status: run.status, signal: run.signal, stdout: run.stdout, stderr: run.stderr};
@@ -51,7 +52,7 @@ export function workspace(t: TestContext) {
   // The same, without blocking the event loop.
   function cliAsync(command: string, input: unknown): Promise<Reply> {
     const child = spawn(process.execPath, [...FLAGS, CLI, command, scope, database],
-      {stdio: ['pipe', 'pipe', 'pipe'], timeout: 120_000, killSignal: 'SIGKILL'});
+      {stdio: ['pipe', 'pipe', 'pipe'], timeout: HANG_MS, killSignal: 'SIGKILL'});
     let stdout = '';
     let stderr = '';
     child.stdout.setEncoding('utf8').on('data', chunk => { stdout += chunk; });

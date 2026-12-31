@@ -6,9 +6,17 @@ import {
   type CallToolResult,
 } from '@modelcontextprotocol/sdk/types.js';
 import { isExpired, loadIdentity } from './identity.ts';
+import { requireDefault } from './location.ts';
+import { explainData, getData, notesInForce } from './mcp_brain.ts';
 import { readBudget } from './mcp_budget.ts';
+import type { FormClient } from './mcp_form.ts';
+import { historyData, withNotes } from './mcp_notes.ts';
 import { openProposals, PROPOSAL_MAX_BUFFER } from './mcp_propose.ts';
-import { RECORD_ID, STATUS, TOOLS, envelope } from './mcp_schema.ts';
+import {
+  DEFAULT_LIMIT, TIDY_VERSIONS, TOOLS, TOOL_VERSIONS, VERSION, checkArguments, envelope, instructions, invalidInput, readTools, statusData,
+  toolError, type Warning,
+} from './mcp_schema.ts';
+import { openTidy } from './mcp_tidy.ts';
 import { refuseInsideModelCall } from './runtime.ts';
 import { CortexError, Store } from './store.ts';
 
@@ -16,30 +24,61 @@ import { CortexError, Store } from './store.ts';
 // and gets the same typed Cortex denial. The handler validates name, task and arguments.
 const cortexCallSchema = CallToolRequestSchema.extend({params: RequestSchema.shape.params});
 type Params = Record<string, unknown> | undefined;
+type Scope = {principal: string, namespace: string};
 
-function result(data: Record<string, unknown>): CallToolResult {
-  const structuredContent = envelope(data);
-  return {structuredContent, content: [{type: 'text', text: JSON.stringify(structuredContent)}]};
-}
+type ReadTool = 'cortex_status' | 'cortex_search' | 'cortex_find' | 'cortex_get' | 'cortex_history' | 'cortex_context' |
+  'cortex_explain';
 
-/** Runs one store read and maps its failures to the closed error set. NOT_FOUND carries no diagnostic, so it is the same for an absent and a foreign id. */
-function read(run: () => unknown): CallToolResult {
+// The store says a warning once in its life, and this server lives long: each call asks a store of its own.
+// It is asked after the read, and never waits long for a lock: the reply already has its data.
+const WARNINGS_BUSY_MS = 500;
+function databaseWarnings(path: string, scope: Scope): Warning[] {
+  let probe: Store | undefined;
   try {
-    return result(run() as Record<string, unknown>);
-  } catch (error) {
-    if (error instanceof CortexError && error.code === 'INVALID_INPUT') throw invalidInput();
-    if (error instanceof CortexError && error.code === 'NOT_FOUND') return {isError: true, content: [{type: 'text', text: 'NOT_FOUND'}]};
-    if (error instanceof CortexError && (error.code === 'DEADLINE_EXCEEDED' || error.code === 'WORK_CAP_EXCEEDED')) {
-      diagnostic(error.code);
-      return {isError: true, content: [{type: 'text', text: error.code}]};
+    probe = new Store(path, true, undefined, WARNINGS_BUSY_MS, {restoreWaitMs: WARNINGS_BUSY_MS});
+    try {
+      probe.execute(scope, 'get', {record_id: '-'});
+    } catch (error) {
+      if (!(error instanceof CortexError && error.code === 'NOT_FOUND')) throw error;
     }
-    diagnostic('UNAVAILABLE');
-    return {isError: true, content: [{type: 'text', text: 'UNAVAILABLE'}]};
+    return probe.warnings.flatMap((entry): Warning[] => {
+      if (entry.warning === 'WITHDRAWAL_LEDGER_DAMAGED') return [{code: entry.warning, count: 1}];
+      if (entry.warning !== 'WITHDRAWN_BY_LEDGER') return [];
+      // The identifiers stop at a hundred; the sentence of the warning has the whole count.
+      const count = Number(/names (\d+) record/.exec(entry.detail ?? '')?.[1] ?? entry.record_ids?.length);
+      return [{code: entry.warning, count}];
+    });
+  } catch {
+    // Not knowing is not the same as having nothing to say.
+    return [{code: 'WARNINGS_UNKNOWN', count: 1}];
+  } finally {
+    probe?.close();
   }
 }
 
-function invalidInput(): McpError {
-  return new McpError(ErrorCode.InvalidParams, 'Invalid Cortex tool arguments', {code: 'INVALID_INPUT'});
+// The ids of claims come from another tool than those of notes, so the advice differs.
+function noClaim(): CallToolResult {
+  const {content: [code]} = toolError('NOT_FOUND');
+  return {isError: true, content: [code!, {type: 'text', text: 'change: no claim with this id is visible here. Use an id from cortex_context.'}]};
+}
+
+/** Runs one store read and maps its failures to the closed error set. NOT_FOUND carries no diagnostic, so it is the same for an absent and a foreign id. */
+function read(tool: ReadTool, run: () => Record<string, unknown>, warnings: () => Warning[],
+              version: string = TOOL_VERSIONS[tool]): CallToolResult {
+  try {
+    const data = run();
+    const structuredContent = envelope(data, version, warnings());
+    return {structuredContent, content: [{type: 'text', text: JSON.stringify(structuredContent)}]};
+  } catch (error) {
+    if (error instanceof CortexError && error.code === 'INVALID_INPUT') throw invalidInput();
+    if (error instanceof CortexError && error.code === 'NOT_FOUND') return tool === 'cortex_explain' ? noClaim() : toolError('NOT_FOUND');
+    if (error instanceof CortexError && (error.code === 'DEADLINE_EXCEEDED' || error.code === 'WORK_CAP_EXCEEDED')) {
+      diagnostic(error.code);
+      return toolError(error.code);
+    }
+    diagnostic('UNAVAILABLE');
+    return toolError('UNAVAILABLE', error);
+  }
 }
 
 // docs/contracts/mcp-v0.md declares exit within 2000 ms of a disconnect; force it before that.
@@ -63,7 +102,7 @@ class CortexServer extends Server {
   protected override assertTaskHandlerCapability(method: string): void {
     if (method === 'tools/call') {
       if (this.expired()) return;
-      throw invalidInput();
+      throw invalidInput('task', 'is not supported');
     }
     super.assertTaskHandlerCapability(method);
   }
@@ -76,11 +115,27 @@ function diagnostic(code: string, detail?: string) {
 async function main() {
   process.umask(0o077);
   refuseInsideModelCall();
-  const [scopePath, databasePath, flag, proposalsPath] = process.argv.slice(2);
+  // --criteria, last, publishes those of the criteria (SC-029); --tidy, before it, those of the tidy tray (SC-021); --form,
+  // before both, asks the person in the client (SC-008 A2). All off unless given.
+  const argv = process.argv.slice(2);
+  // SC-006 annex A7: --default stands for the two paths, and --proposals after it for the queue of that memory.
+  if (argv[0] === '--default') {
+    const found = requireDefault();
+    const queue = argv[1] === '--proposals' ? [found.proposals.path] : [];
+    argv.splice(0, 1, found.identity.path, found.database.path);
+    argv.splice(3, 0, ...queue);
+  }
+  const ruling = argv.length > 4 && argv.at(-1) === '--criteria';
+  if (ruling) argv.pop();
+  const tidying = argv.length > 4 && argv.at(-1) === '--tidy';
+  if (tidying) argv.pop();
+  const form = argv.length === 5 && argv[4] === '--form';
+  if (form) argv.pop();
+  const [scopePath, databasePath, flag, proposalsPath] = argv;
   // The proposal tools exist only when the launch names a proposal store (docs/contracts/mcp-v0-proposals.md).
-  const proposing = process.argv.length === 6 && flag === '--proposals' && !!proposalsPath;
-  if (!(process.argv.length === 4 || proposing) || !scopePath || !databasePath) {
-    process.stderr.write('Usage: node --experimental-strip-types src/mcp.ts <scope.json> <database> [--proposals <proposal-store>]\n');
+  const proposing = argv.length === 4 && flag === '--proposals' && !!proposalsPath;
+  if (!(argv.length === 2 || proposing) || !scopePath || !databasePath) {
+    process.stderr.write('Usage: node --experimental-strip-types src/mcp.ts <scope.json> <database> [--proposals <proposal-store> [--form] [--tidy] [--criteria]]\n');
     process.exitCode = 2;
     return;
   }
@@ -88,9 +143,6 @@ async function main() {
   const identity = loadIdentity(scopePath);
   const {scope} = identity;
   const budget = readBudget(process.env);
-  const server = new CortexServer({name: 'savia-cortex', version: '0.1.0-preview'}, {
-    capabilities: {tools: {}},
-  }, () => isExpired(identity));
   const transport = new StdioServerTransport(process.stdin, process.stdout, {maxBufferSize: proposing ? PROPOSAL_MAX_BUFFER : 256 * 1024});
 
   // Protocol requests the SDK rejects itself (bad params of tools/list, initialize...) come back as an untyped
@@ -98,24 +150,47 @@ async function main() {
   const send = transport.send.bind(transport);
   transport.send = (message, options) => {
     const error = (message as {error?: {code: number, message: string, data?: unknown}}).error;
-    if (error && error.code !== ErrorCode.MethodNotFound && !(error.data as {code?: string} | undefined)?.code) {
-      return send({...message, error: {code: ErrorCode.InvalidParams, message: 'Invalid Cortex request', data: {code: 'INVALID_INPUT'}}} as typeof message, options);
+    if (error?.code === ErrorCode.MethodNotFound) {
+      return send({...message, error: {...error, data: {action: 'change'}}} as typeof message, options);
+    }
+    if (error && !(error.data as {code?: string} | undefined)?.code) {
+      return send({...message, error: {code: ErrorCode.InvalidParams, message: 'Invalid Cortex request. Change the request.',
+        data: {code: 'INVALID_INPUT', action: 'change'}}} as typeof message, options);
     }
     return send(message, options);
   };
 
-  const store = new Store(databasePath, true);
+  const store = new Store(databasePath, true, undefined, undefined, {tray: proposing ? proposalsPath : undefined});
+  const warnings = () => databaseWarnings(databasePath, scope);
+  const formClient: FormClient = {
+    supported: () => !!server.getClientCapabilities()?.elicitation?.form,
+    ask: (params, options) => server.elicitInput(params, options),
+  };
+  // The client callbacks run on a call, once the server below exists. A database that cannot take proposals
+  // offers no proposal tool, so the instructions follow what was opened and not the flag.
   const proposals = proposing ? openProposals({
-    path: proposalsPath, mainPath: databasePath, identity, diagnostic,
+    path: proposalsPath, mainPath: databasePath, identity, diagnostic, warnings,
     clientInfo: () => server.getClientVersion(),
+    form: form ? {scopePath, client: formClient} : undefined,
   }) : undefined;
-  const tools = proposals ? [...TOOLS, ...proposals.tools] : TOOLS;
+  // The tray lives in the proposal store: where that cannot be used, neither can the tray.
+  // What a lesson says is in the file of the episodes, which nothing else here opens: loaded only then too.
+  const tidy = tidying && proposals ? openTidy({lessons: (await import('./lessons.ts')).lessonReader(databasePath), scopePath, databasePath, proposalsPath: proposalsPath!, identity, diagnostic, warnings,
+    client: form ? formClient : undefined}) : undefined;
+  // Neither can the criteria, whose drafts live there too. Loaded only then, so that no other launch takes longer.
+  const criteria = ruling && proposals ? (await import('./mcp_criteria.ts')).openCriteria({scopePath, databasePath, proposalsPath: proposalsPath!,
+    identity, diagnostic, warnings, client: formClient}) : undefined;
+  const server = new CortexServer({name: 'savia-cortex', version: VERSION}, {
+    capabilities: {tools: {}}, instructions: instructions(!!proposals, !!tidy),
+  }, () => isExpired(identity));
+  const tools = [...readTools(!!proposals, !!tidy), ...proposals?.tools ?? [], ...tidy?.tools ?? [], ...criteria?.tools ?? []];
   let storeOpen = true;
   const closeStore = () => {
     if (!storeOpen) return;
     storeOpen = false;
     store.close();
     proposals?.close();
+    tidy?.close();
   };
   server.onclose = closeStore;
   server.onerror = () => diagnostic('MCP_PROTOCOL_ERROR');
@@ -150,32 +225,60 @@ async function main() {
     }
     const call = params ?? {};
     // Proposal calls keep their own order of checks (SC-008): shape and size first, then expiry.
-    if (proposals?.serves(call.name)) return proposals.handle(call);
-    if (isExpired(identity)) return {isError: true, content: [{type: 'text', text: 'IDENTITY_EXPIRED'}]};
-    if (typeof call.name !== 'string' || call.task !== undefined) throw invalidInput();
+    if (proposals?.serves(call.name)) return proposals.handle(call, extra.signal);
+    if (isExpired(identity)) return toolError('IDENTITY_EXPIRED');
+    if (typeof call.name !== 'string') throw invalidInput('name', 'must be a string');
+    if (call.task !== undefined) throw invalidInput('task', 'is not supported');
+    if (tidy?.serves(call.name)) return tidy.handle(call.name as string, call.arguments, extra.signal);
+    if (criteria?.serves(call.name)) return criteria.handle(call.name as string, call.arguments, extra.signal);
     if (!TOOLS.some(tool => tool.name === call.name)) {
-      throw new McpError(ErrorCode.InvalidParams, 'Unknown Cortex tool', {code: 'UNKNOWN_TOOL'});
+      throw new McpError(ErrorCode.InvalidParams, 'Unknown Cortex tool. Change the request.', {code: 'UNKNOWN_TOOL', action: 'change'});
     }
-    const args = (call.arguments === undefined ? {} : call.arguments) as Record<string, unknown>;
-    if (!args || typeof args !== 'object' || Array.isArray(args)) throw invalidInput();
-    switch (call.name) {
-      case 'cortex_status':
-        if (Object.keys(args).length > 0) throw invalidInput();
-        return result(STATUS);
-      case 'cortex_search':
-        if (Object.keys(args).some(key => key !== 'query' && key !== 'limit')) throw invalidInput();
-        return read(() => store.execute(scope, 'search', {query: args.query, limit: args.limit}, budget));
-      case 'cortex_find':
-        if (Object.keys(args).some(key => key !== 'query' && key !== 'limit')) throw invalidInput();
-        return read(() => store.execute(scope, 'find', {query: args.query, limit: args.limit}, budget));
-      case 'cortex_get': {
-        // Closed input: record_id alone. A namespace or principal argument is refused before any lookup.
-        const keys = Object.keys(args);
-        if (keys.length !== 1 || keys[0] !== 'record_id' || typeof args.record_id !== 'string' || !RECORD_ID.test(args.record_id)) {
-          throw invalidInput();
-        }
-        return read(() => store.execute(scope, 'get', {record_id: args.record_id}));
+    const name = call.name as ReadTool;
+    const args = checkArguments(name, call.arguments === undefined ? {} : call.arguments);
+    switch (name) {
+      case 'cortex_status': {
+        let found: Warning[] = [];
+        return read(name, () => {
+          // A read of the store first: a database or a ledger it cannot read is not «ready».
+          try { store.execute(scope, 'get', {record_id: '-'}); } catch (error) {
+            if (!(error instanceof CortexError && error.code === 'NOT_FOUND')) throw error;
+          }
+          found = warnings();
+          return statusData(notesInForce(store.reader(scope)), proposals?.pending() ?? null, !!proposals, tidy?.count());
+        }, () => found, tidy ? TIDY_VERSIONS.cortex_status : undefined);
       }
+      case 'cortex_search':
+      case 'cortex_find':
+        return read(name, () => {
+          const {query, kind, project} = args;
+          const found = store.execute(scope, name === 'cortex_find' ? 'find' : 'search',
+            {query, limit: args.limit ?? DEFAULT_LIMIT, kind, project}, budget) as Record<string, unknown>;
+          const hits = withNotes(found, store.reader(scope));
+          store.delivered(scope, hits);
+          return hits;
+        }, warnings);
+      case 'cortex_get':
+        // Closed input: record_id alone. A namespace or principal argument is refused before any lookup.
+        return read(name, () => {
+          const note = getData(store.note(scope, args.record_id as string));
+          store.delivered(scope, note);
+          return note;
+        }, warnings);
+      case 'cortex_history':
+        return read(name, () => {
+          const history = historyData(store.history(scope.namespace, args.record_id as string), args.record_id as string);
+          store.delivered(scope, history);
+          return history;
+        }, warnings);
+      case 'cortex_context':
+        return read(name, () => {
+          const reply = store.reader(scope).context(args, budget) as unknown as Record<string, unknown>;
+          store.delivered(scope, reply);
+          return reply;
+        }, warnings);
+      case 'cortex_explain':
+        return read(name, () => explainData(store.reader(scope), args.claim_id, budget), warnings);
     }
   });
 

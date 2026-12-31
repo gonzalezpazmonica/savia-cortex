@@ -1,3 +1,4 @@
+import { HANG_MS } from './support/hang.ts';
 import assert from 'node:assert/strict';
 import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -18,7 +19,7 @@ function stdioTransport(scopePath: string, database: string, stderr: 'inherit' |
   });
 }
 
-test('official MCP client discovers scoped read-only tools and sees withdrawals after restart', {timeout: 15_000}, async t => {
+test('official MCP client discovers scoped read-only tools and sees withdrawals after restart', {timeout: HANG_MS}, async t => {
   const client = new Client({name: 'cortex-integration-test', version: '1.0.0'});
   const dir = mkdtempSync(join(tmpdir(), 'cortex-mcp-'));
   t.after(async () => {
@@ -66,14 +67,15 @@ test('official MCP client discovers scoped read-only tools and sees withdrawals 
   assert.deepEqual(client.getServerCapabilities(), {tools: {}});
 
   const {tools, nextCursor} = await client.listTools();
-  assert.deepEqual(tools.map(tool => tool.name).sort(), ['cortex_find', 'cortex_get', 'cortex_search', 'cortex_status']);
+  assert.deepEqual(tools.map(tool => tool.name).sort(), ['cortex_context', 'cortex_explain', 'cortex_find', 'cortex_get', 'cortex_history', 'cortex_search', 'cortex_status']);
   assert.equal(nextCursor, undefined);
 
   const status = CallToolResultSchema.parse(await client.callTool({name: 'cortex_status', arguments: {}}));
   assert.notEqual(status.isError, true);
   assert.ok(status.structuredContent);
-  assert.equal(status.structuredContent.schema_version, '1');
-  assert.deepEqual(status.structuredContent.data, {status: 'ready', mode: 'reference-read-only'});
+  assert.equal(status.structuredContent.schema_version, '2');
+  assert.deepEqual(status.structuredContent.data, {status: 'ready', mode: 'reference-read-only',
+    can_propose: false, records: 2, pending: null, version: '0.1.0-preview'});
   assert.equal((status.structuredContent.data as {mode: string}).mode, 'reference-read-only');
 
   const query = {query: 'READINESS', limit: 1};
@@ -122,7 +124,7 @@ test('official MCP client discovers scoped read-only tools and sees withdrawals 
   assert.deepEqual(controlHits.map(hit => hit.source_ref), ['fixture:control']);
 });
 
-test('read-only MCP startup rejects a missing database without creating files', {timeout: 15_000}, async t => {
+test('read-only MCP startup rejects a missing database without creating files', {timeout: HANG_MS}, async t => {
   const client = new Client({name: 'cortex-integration-test', version: '1.0.0'});
   const dir = mkdtempSync(join(tmpdir(), 'cortex-mcp-'));
   t.after(async () => {

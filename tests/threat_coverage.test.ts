@@ -1,3 +1,4 @@
+import { HANG_MS } from './support/hang.ts';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -24,7 +25,7 @@ function workspace(t: {after: (fn: () => void) => void}) {
   return {dir, scope, database: join(dir, 'store.sqlite')};
 }
 
-function cli(scope: string, database: string, command: string, input: unknown, timeout = 30_000) {
+function cli(scope: string, database: string, command: string, input: unknown, timeout = HANG_MS) {
   const started = Date.now();
   const run = spawnSync(process.execPath, [
     '--disable-warning=ExperimentalWarning', '--experimental-strip-types', 'src/cli.ts',
@@ -131,7 +132,7 @@ test('a CLI write blocked by a held lock fails in bounded time with a redacted t
   const holder = new DatabaseSync(database);
   t.after(() => { if (holder.isOpen) holder.close(); });
   holder.exec('BEGIN IMMEDIATE');
-  const blocked = cli(scope, database, 'observe', observation('locked-1'), 15_000);
+  const blocked = cli(scope, database, 'observe', observation('locked-1'));
   holder.exec('ROLLBACK');
   holder.close();
 

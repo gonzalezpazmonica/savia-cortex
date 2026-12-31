@@ -1,22 +1,26 @@
 // SC-012: the pairing screens, run with the script the server sends against the real HTTPS server,
 // with a stand-in screen, storage and cookie jar.
+import { setClock } from './support/clock.ts';
 import assert from 'node:assert/strict';
 import { test, type TestContext } from 'node:test';
 import { startPairedPhone } from '../src/phone.ts';
 import { PhoneState } from '../src/phone_state.ts';
 import { openScreen, type Browser } from './support/phone_screen.ts';
 import { phoneDir } from './support/phone_tls.ts';
+import { loopbackAsPrivate } from './support/loopback.ts';
 
+// The pages of these tests listen on this computer only.
+loopbackAsPrivate();
 const HUERTO = 'La reunión del huerto pasa a los jueves a las 18:00';
 
 async function setup(t: TestContext) {
   const made = phoneDir(t);
   const clock = {offset: 0};
-  const now = () => Date.now() + clock.offset;
-  const state = new PhoneState(made.dir, {now});
+  setClock(t, () => Date.now() + clock.offset);
+  const state = new PhoneState(made.dir);
   t.after(() => state.close());
   const code = state.createCode();
-  const server = await startPairedPhone(made.dir, {loopbackForTests: true, now});
+  const server = await startPairedPhone(made.dir);
   t.after(() => server.close());
   const browser: Browser = {ca: made.pem, stored: new Map(), cookies: new Map()};
   const open = () => openScreen(server.origin, undefined, browser);

@@ -1,3 +1,4 @@
+import { HANG_MS } from './support/hang.ts';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
@@ -86,13 +87,16 @@ async function denial(client: Client, params: Params) {
   return {code: error.code, message: error.message.replace(/^(MCP error -?\d+: )+/, ''), data: error.data};
 }
 
-const invalid = {
-  code: ErrorCode.InvalidParams,
-  message: 'Invalid Cortex tool arguments',
-  data: {code: 'INVALID_INPUT'},
-};
+// The field and the rule change with the case (tests/mcp_warnings_errors.test.ts); the rest does not.
+const invalid = {code: ErrorCode.InvalidParams, said: /^(MCP error -32602: )?Invalid Cortex tool arguments: [^\n]+\. Change the request\.$/};
+function assertInvalid(error: {code: number, message: string, data?: unknown}, label: string) {
+  const data = error.data as {code: string, action: string};
+  assert.deepEqual([error.code, data.code, data.action], [invalid.code, 'INVALID_INPUT', 'change'], label);
+  assert.match(error.message, invalid.said, label);
+  assert.doesNotMatch(error.message, /readiness|two|other|later/, label);
+}
 
-test('MCP rejects invalid, oversized and unknown calls as typed InvalidParams before any data read', {timeout: 20_000}, async t => {
+test('MCP rejects invalid, oversized and unknown calls as typed InvalidParams before any data read', {timeout: HANG_MS}, async t => {
   const {scopePath, database} = fixture(t);
   const client = new Client({name: 'cortex-limits-test', version: '1.0.0'});
   t.after(() => client.close());
@@ -125,7 +129,7 @@ test('MCP rejects invalid, oversized and unknown calls as typed InvalidParams be
     ['blank query', {name: 'cortex_search', arguments: {query: '   ', limit: 1}}],
     ['query with NUL', {name: 'cortex_search', arguments: {query: 'a\u0000b', limit: 1}}],
     ['limit out of range', {name: 'cortex_search', arguments: {query: 'readiness', limit: 51}}],
-    ['missing limit', {name: 'cortex_search', arguments: {query: 'readiness'}}],
+    ['limit not a number', {name: 'cortex_search', arguments: {query: 'readiness', limit: '5'}}],
     ['extra key namespace', {name: 'cortex_search', arguments: {query: 'readiness', limit: 1, namespace: 'two'}}],
     ['extra key principal', {name: 'cortex_search', arguments: {query: 'readiness', limit: 1, principal: 'other'}}],
     ['extra key on status', {name: 'cortex_status', arguments: {verbose: true}}],
@@ -135,7 +139,7 @@ test('MCP rejects invalid, oversized and unknown calls as typed InvalidParams be
     ['null arguments on status', {name: 'cortex_status', arguments: null}],
   ];
   for (const [label, params] of cases) {
-    assert.deepEqual(await denial(client, params), invalid, label);
+    assertInvalid(await denial(client, params) as never, label);
   }
 
   // The SDK client will not send task-augmented calls to a server without the tasks capability.
@@ -146,27 +150,26 @@ test('MCP rejects invalid, oversized and unknown calls as typed InvalidParams be
   ];
   for (const [index, params] of tasks.entries()) {
     const {error} = await raw.call(params);
-    assert.deepEqual(error, {
-      code: ErrorCode.InvalidParams, message: `MCP error -32602: ${invalid.message}`, data: invalid.data,
-    }, `task-augmented call ${index + 1}`);
+    assertInvalid(error as never, `task-augmented call ${index + 1}`);
   }
 
   const unknown = {
     code: ErrorCode.InvalidParams,
-    message: 'Unknown Cortex tool',
-    data: {code: 'UNKNOWN_TOOL'},
+    message: 'Unknown Cortex tool. Change the request.',
+    data: {code: 'UNKNOWN_TOOL', action: 'change'},
   };
-  for (const name of ['cortex_context', 'cortex_explain', 'cortex_observe', 'records', '']) {
+  for (const name of ['cortex_job_status', 'cortex_propose', 'cortex_observe', 'records', '']) {
     assert.deepEqual(await denial(client, {name, arguments: {query: 'readiness', limit: 1}}), unknown, name);
     assert.deepEqual(await denial(client, {name, arguments: 'x'}), unknown, `${name} with string arguments`);
   }
 
   // The server is still serving after every denial.
   const status = CallToolResultSchema.parse(await client.callTool({name: 'cortex_status', arguments: {}}));
-  assert.equal((status.structuredContent?.data as {status: string}).status, 'ready');
+  // Still serving; and cortex_status, which reads the database, does not call it ready.
+  assert.deepEqual(status.content[0], {type: 'text', text: 'UNAVAILABLE'});
 });
 
-test('a foreign record is denied exactly like an absent one', {timeout: 20_000}, async t => {
+test('a foreign record is denied exactly like an absent one', {timeout: HANG_MS}, async t => {
   const {scopePath, database, own, other} = fixture(t);
   const client = new Client({name: 'cortex-limits-test', version: '1.0.0'});
   t.after(() => client.close());

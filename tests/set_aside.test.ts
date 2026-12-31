@@ -1,3 +1,4 @@
+import { HANG_MS } from './support/hang.ts';
 // SC-017: a note that no longer holds and has no replacement is set aside. It stops being used, stays stored and can be
 // recovered as it was. Invented data only.
 import assert from 'node:assert/strict';
@@ -28,7 +29,7 @@ const batchOf = (observe: Json[], retire: Json[] = []) => parseBatch({schema_ver
 
 function cortex(f: Fixture, args: string[], input?: Json, env: Json = {}) {
   return spawnSync(process.execPath, [...NODE_FLAGS, 'src/cli.ts', ...args],
-    {cwd: root, encoding: 'utf8', input: input === undefined ? '' : JSON.stringify(input), env: {...process.env, ...env}, timeout: 60_000});
+    {cwd: root, encoding: 'utf8', input: input === undefined ? '' : JSON.stringify(input), env: {...process.env, ...env}, timeout: HANG_MS});
 }
 function ok(run: {status: number | null; stdout: string; stderr: string}) {
   assert.equal(run.status, 0, run.stderr);
@@ -394,7 +395,7 @@ test('C6: a version that does not know of notes set aside does not open the data
   t.after(() => rmSync(dir, {recursive: true, force: true}));
   cpSync(join(root, 'src'), join(dir, 'src'), {recursive: true});
   const path = join(dir, 'src', 'schema.ts');
-  writeFileSync(path, readFileSync(path, 'utf8').replace('export const SCHEMA_VERSION = 7;', 'export const SCHEMA_VERSION = 4;'));
+  writeFileSync(path, readFileSync(path, 'utf8').replace('export const SCHEMA_VERSION = 10;', 'export const SCHEMA_VERSION = 4;'));
   const earlier = await import(pathToFileURL(join(dir, 'src', 'store.ts')).href);
   for (const readOnly of [true, false]) assert.throws(() => new earlier.Store(f.database, readOnly), /UNAVAILABLE/);
 });
@@ -403,7 +404,7 @@ test('C6: a version that does not know of notes set aside does not open the data
 async function cuts(t: TestContext, make: () => {f: Fixture; args: string[]; check: (label: string) => void}) {
   const run = (f: Fixture, args: string[], env: Json) => new Promise<{signal: NodeJS.Signals | null; stderr: string}>(resolve => {
     const child = spawn(process.execPath, [...NODE_FLAGS, '--import', './tests/support/accept_hook.ts', 'src/cli.ts', ...args],
-      {cwd: root, env: {...process.env, ...env}, timeout: 120_000});
+      {cwd: root, env: {...process.env, ...env}, timeout: HANG_MS});
     let stderr = '';
     child.stdout.resume();
     child.stderr.setEncoding('utf8').on('data', chunk => { stderr += chunk; });
@@ -430,7 +431,7 @@ async function cuts(t: TestContext, make: () => {f: Fixture; args: string[]; che
 }
 
 for (const verb of ['set-aside', 'recover'] as const) {
-  test(`C6: ${verb} cut at any step leaves the note as before or done, never lost`, {timeout: 600_000}, async t => {
+  test(`C6: ${verb} cut at any step leaves the note as before or done, never lost`, {timeout: HANG_MS}, async t => {
     await cuts(t, () => {
       const f = proposalsFixture(t);
       const id = f.seed('s', SIGNING);
@@ -446,7 +447,7 @@ for (const verb of ['set-aside', 'recover'] as const) {
   });
 }
 
-test('C6: withdrawing an original of a union set aside, cut at any step, never serves the others', {timeout: 600_000}, async t => {
+test('C6: withdrawing an original of a union set aside, cut at any step, never serves the others', {timeout: HANG_MS}, async t => {
   await cuts(t, () => {
     const f = proposalsFixture(t);
     const [a, b] = [f.seed('a', PHONE), f.seed('b', WATERING)];

@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { STATUS, TOOLS, envelope } from '../src/mcp_schema.ts';
+import { TOOL_VERSIONS, TOOLS, envelope, statusData } from '../src/mcp_schema.ts';
 
 const guide = readFileSync(new URL('../docs/guides/local-claude-code.md', import.meta.url), 'utf8');
 
@@ -47,7 +47,7 @@ test('the examples show what the commands of the merged tree print', () => {
 });
 
 test('the status example is the envelope the server answers', () => {
-  assert.ok(guide.includes(JSON.stringify(envelope(STATUS))));
+  assert.ok(guide.includes(JSON.stringify(envelope(statusData(1, null), TOOL_VERSIONS.cortex_status))));
 });
 
 test('what the guide says the server cannot write is limited to the launch without proposals', () => {

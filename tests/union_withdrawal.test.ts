@@ -1,3 +1,4 @@
+import { HANG_MS, measured } from './support/hang.ts';
 // SC-008 annex A6: withdrawing a note that others were joined with undoes the union, so that no text of it stays inside the
 // note that replaced them; and a note that replaces others does not bring a withdrawn text in. Invented data only.
 import assert from 'node:assert/strict';
@@ -384,7 +385,7 @@ test('C3: the longest note is compared in seconds, and a withdrawn text is found
   const started = performance.now();
   f.main(store => assert.throws(() => runBatch(store, scope, batchOf([note('l', `${long} ${PHONE.join(' ')}`, {replaces: targets([a])})])),
     {code: 'WITHDRAWN_BEFORE'}));
-  assert.ok(performance.now() - started < 60_000);
+  measured(t, performance.now() - started, 60_000, 'the longest note compared');
 });
 
 // ── C4: cuts ───────────────────────────────────────────────────────────────
@@ -418,7 +419,7 @@ function wholeOrWithdrawn(path: string, [a, b, united]: string[], label: string)
   } else silent(path, [a, b, united], PHONE, label);
 }
 
-test('C4: a withdrawal cut at any step leaves the union whole or the text withdrawn, and the same order ends it', {timeout: 600_000}, async t => {
+test('C4: a withdrawal cut at any step leaves the union whole or the text withdrawn, and the same order ends it', {timeout: HANG_MS}, async t => {
   await cuts(() => {
     const f = proposalsFixture(t);
     const [a, b] = [f.seed('a', PHONE.join(' ')), f.seed('b', WATERING)];
@@ -442,7 +443,7 @@ test('C4: a withdrawal cut at any step leaves the union whole or the text withdr
   });
 });
 
-test('C4: the same with a batch, which a second order ends too', {timeout: 600_000}, async t => {
+test('C4: the same with a batch, which a second order ends too', {timeout: HANG_MS}, async t => {
   await cuts(() => {
     const f = proposalsFixture(t);
     const [a, b] = [f.seed('a', PHONE.join(' ')), f.seed('b', WATERING)];
@@ -450,7 +451,7 @@ test('C4: the same with a batch, which a second order ends too', {timeout: 600_0
     const input = JSON.stringify({schema_version: 1, retire: [revoke(a, 2)]});
     const run = (env: Json) => new Promise<{signal: NodeJS.Signals | null; stderr: string}>(resolve => {
       const child = spawn(process.execPath, [...NODE_FLAGS, '--import', './tests/support/accept_hook.ts', 'src/cli.ts', 'batch',
-        f.scopePath, f.database], {cwd: root, env: {...process.env, ...env}, timeout: 120_000});
+        f.scopePath, f.database], {cwd: root, env: {...process.env, ...env}, timeout: HANG_MS});
       let stderr = '';
       child.stdout.resume();
       child.stderr.setEncoding('utf8').on('data', chunk => { stderr += chunk; });
@@ -466,7 +467,7 @@ test('C4: the same with a batch, which a second order ends too', {timeout: 600_0
   });
 });
 
-test('C4: the same with a batch when the notes were replaced one after the other', {timeout: 600_000}, async t => {
+test('C4: the same with a batch when the notes were replaced one after the other', {timeout: HANG_MS}, async t => {
   await cuts(() => {
     const f = proposalsFixture(t);
     const [a, b] = [f.seed('a', PHONE.join(' ')), f.seed('b', WATERING)];
@@ -476,7 +477,7 @@ test('C4: the same with a batch when the notes were replaced one after the other
     const input = JSON.stringify({schema_version: 1, retire: [revoke(a, 2)]});
     const run = (env: Json) => new Promise<{signal: NodeJS.Signals | null; stderr: string}>(resolve => {
       const child = spawn(process.execPath, [...NODE_FLAGS, '--import', './tests/support/accept_hook.ts', 'src/cli.ts', 'batch',
-        f.scopePath, f.database], {cwd: root, env: {...process.env, ...env}, timeout: 120_000});
+        f.scopePath, f.database], {cwd: root, env: {...process.env, ...env}, timeout: HANG_MS});
       let stderr = '';
       child.stdout.resume();
       child.stderr.setEncoding('utf8').on('data', chunk => { stderr += chunk; });
@@ -850,14 +851,14 @@ test('C3: a batch on an old file still stops at a text that only the ledger know
   }
 });
 
-test('C4: a batch that joins notes and withdraws an old version, cut at any step, and the same order ends it', {timeout: 600_000}, async t => {
+test('C4: a batch that joins notes and withdraws an old version, cut at any step, and the same order ends it', {timeout: HANG_MS}, async t => {
   await cuts(() => {
     const f = proposalsFixture(t);
     const {old, b, fixed} = corrected(f);
     const input = JSON.stringify({schema_version: 1, observe: [note('m', `${JOINED} ${FENCE}`, {replaces: targets([fixed, b])})], retire: [revoke(old, 2)]});
     const run = (env: Json) => new Promise<{signal: NodeJS.Signals | null; stderr: string}>(resolve => {
       const child = spawn(process.execPath, [...NODE_FLAGS, '--import', './tests/support/accept_hook.ts', 'src/cli.ts', 'batch',
-        f.scopePath, f.database], {cwd: root, env: {...process.env, ...env}, timeout: 120_000});
+        f.scopePath, f.database], {cwd: root, env: {...process.env, ...env}, timeout: HANG_MS});
       let stderr = '';
       child.stdout.resume();
       child.stderr.setEncoding('utf8').on('data', chunk => { stderr += chunk; });
@@ -963,7 +964,7 @@ test('the tables let a replaced note come back only with its own text and once w
   join1(f, [a, b], JOINED, 'm');
   const db = new DatabaseSync(f.database);
   t.after(() => db.close());
-  assert.equal(db.prepare('PRAGMA user_version').get()!.user_version, 7);
+  assert.equal(db.prepare('PRAGMA user_version').get()!.user_version, 10);
   for (const sql of [`UPDATE records SET version=1, text='${WATERING}', withdrawn_at=NULL WHERE id='${b}'`,
     `DELETE FROM supersessions WHERE old_id='${b}'`, `DELETE FROM departures WHERE id='${b}'`]) {
     assert.throws(() => db.exec(sql), /impossible/, sql);

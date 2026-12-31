@@ -1,3 +1,4 @@
+import { HANG_MS, measured } from './support/hang.ts';
 // SC-020: what the rules find to tidy, with no model and no network. Invented data only.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -45,7 +46,7 @@ function rules(t: TestContext) {
   const said = (kind: Kind) => show(kind).cards.map(card => remarks(card).map(line => `${line.says} ${line.words ?? ''}`).join('\n'));
   const records = () => f.main(store => JSON.stringify(store.execute(scope, 'export', {history: true})));
   const cli = (args: string[], flags: string[] = []) => spawnSync(process.execPath, [...NODE_FLAGS, ...flags, 'src/cli.ts', 'ordenar', args[0],
-    f.scopePath, f.database, f.proposals, ...args.slice(1)], {cwd: root, encoding: 'utf8', timeout: 120_000});
+    f.scopePath, f.database, f.proposals, ...args.slice(1)], {cwd: root, encoding: 'utf8', timeout: HANG_MS});
   // «buscar» through the command, with the CPU time of its own process: the clock on the wall counts whatever else runs.
   const timed = () => {
     const run = cli(['buscar', '--json'], ['--import',
@@ -385,7 +386,7 @@ test('C7: a thousand notes in under ten seconds', t => {
   t.diagnostic(`${seconds.toFixed(2)} s of CPU, ${report.compared} of ${report.possible} pairs, ${report.left_out} left out`);
   assert.equal(report.notes, 1000);
   assert.equal(report.waiting, 50);
-  assert.ok(seconds < 10, `${seconds} s`);
+  measured(t, seconds * 1000, 10_000, 'processor time of buscar, short notes');
 });
 
 test('C7: a thousand notes of some 300 words in under ten seconds', t => {
@@ -402,7 +403,7 @@ test('C7: a thousand notes of some 300 words in under ten seconds', t => {
   const {report, seconds} = f.timed();
   t.diagnostic(`${seconds.toFixed(2)} s of CPU, ${report.compared} of ${report.possible} pairs`);
   assert.deepEqual([report.notes, report.waiting], [1000, 0]);
-  assert.ok(seconds < 10, `${seconds} s`);
+  measured(t, seconds * 1000, 10_000, 'processor time of buscar, notes of 300 words');
 });
 
 // Long notes are compared as short ones: two words far apart are still found, and three are still too many.

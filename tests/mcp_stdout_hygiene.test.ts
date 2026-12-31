@@ -1,3 +1,4 @@
+import { HANG_MS } from './support/hang.ts';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { randomBytes, randomInt } from 'node:crypto';
@@ -16,12 +17,6 @@ import { Store } from '../src/store.ts';
 const root = fileURLToPath(new URL('..', import.meta.url));
 const scope = {principal: 'fixture', namespace: 'one'};
 const foreign = {...scope, namespace: 'two'};
-// A server that keeps serving answers each request within REPLY_MS. The first request,
-// initialize, also pays the child's cold start (Node, type stripping, the MCP SDK and
-// SQLite), which grows with host load and says nothing about frame handling; it gets
-// the startup bound the other MCP tests give a child (CHILD_TIMEOUT_MS).
-const REPLY_MS = 3000;
-const STARTUP_MS = 15_000;
 
 const secret = () => `SYNTHETIC-SECRET-${randomBytes(8).toString('hex')}`;
 
@@ -123,7 +118,7 @@ function assertResponseFrame(line: string, sentIds: Set<number | string>) {
   }
 }
 
-test('malformed stdio frames leave stdout pure, stderr minimal and the server serving', {timeout: 20_000}, async t => {
+test('malformed stdio frames leave stdout pure, stderr minimal and the server serving', {timeout: HANG_MS}, async t => {
   const {scopePath, database, own} = fixture(t);
   // Node's own ExperimentalWarning lines are runtime output, not server diagnostics; silence
   // them (as `npm run cortex` does) so every remaining stderr line comes from src/mcp.ts.
@@ -158,10 +153,10 @@ test('malformed stdio frames leave stdout pure, stderr minimal and the server se
 
   const sentIds = new Set<number | string>();
   let next = 1;
-  const request = (method: string, params: unknown, label: string, bound = REPLY_MS) => new Promise<Frame>((resolve, reject) => {
+  const request = (method: string, params: unknown, label: string) => new Promise<Frame>((resolve, reject) => {
     const id = next++;
     sentIds.add(id);
-    const timer = setTimeout(() => reject(new Error(`no reply to ${method} after ${label}; stderr:\n${stderr}`)), bound);
+    const timer = setTimeout(() => reject(new Error(`no reply to ${method} after ${label}; stderr:\n${stderr}`)), HANG_MS);
     waiting.set(id, frame => { clearTimeout(timer); resolve(frame); });
     exited.then(([code]) => { clearTimeout(timer); reject(new Error(`server exited (${code}) after ${label}`)); });
     child.stdin.write(JSON.stringify({jsonrpc: '2.0', id, method, params}) + '\n');
@@ -174,7 +169,7 @@ test('malformed stdio frames leave stdout pure, stderr minimal and the server se
 
   const init = await request('initialize', {
     protocolVersion: '2025-11-25', capabilities: {}, clientInfo: {name: 'cortex-hygiene-test', version: '1.0.0'},
-  }, 'initialize', STARTUP_MS);
+  }, 'initialize');
   assert.ok(init.result, JSON.stringify(init));
   child.stdin.write(JSON.stringify({jsonrpc: '2.0', method: 'notifications/initialized'}) + '\n');
 
@@ -183,7 +178,7 @@ test('malformed stdio frames leave stdout pure, stderr minimal and the server se
   for (const {label, frame, ids} of cases) {
     for (const id of ids) sentIds.add(id);
     child.stdin.write(frame);
-    assert.deepEqual(await toolNames(label), ['cortex_find', 'cortex_get', 'cortex_search', 'cortex_status'], label);
+    assert.deepEqual(await toolNames(label), ['cortex_context', 'cortex_explain', 'cortex_find', 'cortex_get', 'cortex_history', 'cortex_search', 'cortex_status'], label);
   }
 
   const search = await request('tools/call', {name: 'cortex_search', arguments: {query: 'readiness', limit: 5}}, 'all cases');

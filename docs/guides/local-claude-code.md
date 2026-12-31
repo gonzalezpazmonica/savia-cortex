@@ -75,6 +75,21 @@ Output:
 
 You write the Claude Code settings yourself in step 6. There is also a script, `bash scripts/install_local.sh --home DIR --principal P --namespace N`, that creates the home, an empty database and an `mcp.json` in one go (it names the server `savia-cortex`). This guide does the steps by hand.
 
+### One memory for all your programs
+
+Programs with a folder each do not find what the others save. Cortex has one default place: `CORTEX_HOME`, else `savia-cortex` in the XDG data directory ([location contract](../contracts/location-v1.md), a proposal not yet approved). The first command below creates it, or connects to the one there is; `where` says where each file is; from then on `--default` takes the place of the two paths:
+
+```sh
+cd ~/savia-cortex
+bash scripts/install_local.sh --principal demo-operator --namespace demo
+npm run --silent cortex -- where
+printf '%s\n' '{"query":"greenhouse","limit":10}' | npm run --silent cortex -- search --default
+```
+
+In step 6 the server command is then `node --experimental-strip-types "$HOME/savia-cortex/src/mcp.ts" --default` (add `--proposals`, with no path, to let it propose). A program to be told apart in the notes keeps its own scope file (same namespace, another principal) and names the database that `where` prints.
+
+**The default memory does not separate confidentiality levels:** every connected consumer can read all of it. Use it only for work data. What must not be mixed goes in another database with explicit paths.
+
 ## 4. Add a made-up observation
 
 The command-line tool reads one JSON object from standard input and prints one JSON object. The fields are:
@@ -132,7 +147,7 @@ printf '%s\n' '{"query":"when is the greenhouse watered?","limit":5}' |
 
 `outcome` is `matches`, `nothing_relevant` or `no_searchable_terms`. Each hit says which of your words it holds (`matched_terms`) and where. A match is a record worth reading, not an answer. There are no synonyms, translation or typo correction. Use `search` to look up an exact string.
 
-**PROVISIONAL, not accepted.** `search` stays the default; use `find` knowing what was measured. It [failed its acceptance exam](../research/sc009-exam.md) on 2026-12-24. The [last measurement](../research/sc009-after-exam.md), on questions already used to work on it (so not an acceptance, and a new set should be expected to score lower):
+**PROVISIONAL, not accepted.** `search` is still the default of the command line; the assistant is told to ask `cortex_find` first ([SC-009-A1](../specs/SC-009-A1-find-first.md), not yet approved). Use `find` knowing what was measured. It [failed its acceptance exam](../research/sc009-exam.md) on 2026-12-24. The [last measurement](../research/sc009-after-exam.md), on questions already used to work on it (so not an acceptance, and a new set should be expected to score lower):
 
 - An accepted document was among the first five for 28 of 45 questions with an answer (62 %, threshold 70 %).
 - 4 of 12 questions with no answer got no hits (33 %, threshold 60 %); the other 8 still got `matches`.
@@ -226,7 +241,7 @@ Start Claude Code in your project and type:
 /mcp
 ```
 
-The list should show `cortex` as connected, with four tools: `cortex_status`, `cortex_search`, `cortex_find` and `cortex_get`. If it shows *failed* or *pending approval*, see [If something fails](#if-something-fails).
+The list should show `cortex` as connected, with seven tools: `cortex_status`, `cortex_search`, `cortex_find`, `cortex_get`, `cortex_history`, `cortex_context` and `cortex_explain`. If it shows *failed* or *pending approval*, see [If something fails](#if-something-fails).
 
 You can also ask:
 
@@ -237,7 +252,7 @@ Call the cortex_status tool and show me the result.
 The expected result is:
 
 ```text
-{"schema_version":"1","status":"ok","data":{"status":"ready","mode":"reference-read-only"},"warnings":[]}
+{"schema_version":"2","status":"ok","data":{"status":"ready","mode":"reference-read-only","can_propose":false,"records":1,"pending":null,"version":"0.1.0-preview"},"warnings":[]}
 ```
 
 Every successful answer has this shape; the result itself is in `data` ([schema version](../contracts/mcp-v0.md#schema-version)).
@@ -250,19 +265,19 @@ Ask in plain words, and name the tool to make it clear:
 Use cortex_search to look for "greenhouse" with a limit of 5. List the source and date of each hit.
 ```
 
-Claude Code may ask for permission before the first tool call. The `data` of the answer has the same shape as step 5:
+Claude Code may ask for permission before the first tool call. The `data` of the answer has the shape of step 5, and each hit adds its kind, its project and the first line of its text:
 
 ```text
-{"schema_version":"1","status":"ok","data":{"hits":[{"record_id":"a9338c92-…","version":1,"source_ref":"fixture:weather-note","observed_at":"2026-11-28T12:00:00.000Z"}],"truncated":false},"warnings":[]}
+{"schema_version":"3","status":"ok","data":{"hits":[{"record_id":"a9338c92-…","version":1,"source_ref":"fixture:weather-note","observed_at":"2026-11-28T12:00:00.000Z","kind":null,"project":null,"untrusted_first_line":"…"}],"truncated":false},"warnings":[]}
 ```
 
-Search hits carry no text. To read a note, ask for it by its id:
+A search hit carries only the first line of the text. To read a note, ask for it by its id:
 
 ```text
 Use cortex_get on the record_id of that hit and show me the text.
 ```
 
-`data` then holds `record_id`, `version`, `source_ref`, `observed_at`, `recorded_at`, `text` and `withdrawn_at`. An id that does not exist, or that belongs to another namespace, answers `NOT_FOUND`.
+`data` then holds `record_id`, `version`, `source_ref`, `observed_at`, `recorded_at`, `text`, `withdrawn_at`, `kind`, `project`, and how and by which identity it was saved (`entered_via`, `principal`). An id that does not exist, or that belongs to another namespace, answers `NOT_FOUND`.
 
 Claude Code sees only records in the namespace from `scope.json` and cannot pick another one. The text it reads with `cortex_get` goes into your Claude Code conversation, so it reaches the model provider. This is one more reason to use made-up data only.
 
@@ -400,11 +415,7 @@ Rules for the program that sends batches:
 - `state` says whether the record is `active` or `withdrawn` now.
 - A retirement also withdraws the records derived from it, which the answer does not list. If a later batch names one of them and gets `STALE_VERSION`, it is already withdrawn: drop that item and send the batch again.
 
-Limits: 500 items, 8 MiB of input, 64 KiB per text and 1000 records withdrawn by one batch, derived ones included. Split a larger load: only each batch is atomic. While a large batch runs, another `observe` or `revoke` can fail with `UNAVAILABLE`; send it again with the same key. An export still stops at 4,096 records or 8 MiB and counts withdrawn records, so many replacements can make a namespace impossible to export.
-
-A failure names the item, never its text: `{"error":"CONFLICT","item":{"list":"observe","index":12}}`, counting from 0.
-
-A record with 1000 or more derived records cannot be retired in a batch. See [the spec](../specs/SC-010-batch-load.md#a-record-with-more-derived-records-than-the-limit).
+Limits: 500 items, 8 MiB of input, 64 KiB per text and 1000 records withdrawn by one batch, derived ones included. Split a larger load: only each batch is atomic. While a large batch runs, another `observe` or `revoke` can fail with `UNAVAILABLE`; send it again with the same key. An export still stops at 4,096 records or 8 MiB and counts withdrawn records, so many replacements can make a namespace impossible to export. A failure names the item, never its text: `{"error":"CONFLICT","item":{"list":"observe","index":12}}`, counting from 0. A record with 1000 or more derived records cannot be retired in a batch. See [the spec](../specs/SC-010-batch-load.md#a-record-with-more-derived-records-than-the-limit).
 
 ## Let the assistant propose memories (optional)
 
@@ -427,15 +438,13 @@ npm run --silent cortex -- proposals list ~/cortex-demo/scope.json ~/cortex-demo
 
 The list gives the command to see each proposal in full. That view is written for you, in Spanish: what would be remembered, who proposes it, where it says it comes from, what happens if you say yes or no, and the line to copy to decide. Saying yes is `proposals accept <id> --hash <hash>`: the hash ties your answer to the text you saw. Saying no is `proposals reject <id>`. Add `--json` to any of them to get the same data for another program.
 
-**What this does not protect.** No MCP call accepts a proposal. But an assistant that can run commands on your computer as you (Claude Code can, if you let it) can run `proposals accept` itself, or `observe` without proposing anything. Deny it those commands in its permissions while the data is made up, and do not keep anything that matters in Cortex under an assistant with a shell.
-
-Each proposal file serves one database. If you move or copy the database, start a new proposal file. A restore into the same database ends everything that was waiting.
+**What this does not protect.** No MCP call accepts a proposal. But an assistant that can run commands on your computer as you (Claude Code can, if you let it) can run `proposals accept` itself, or `observe` without proposing anything. Deny it those commands in its permissions while the data is made up, and do not keep anything that matters in Cortex under an assistant with a shell. Each proposal file serves one database. If you move or copy the database, start a new proposal file. A restore into the same database ends everything that was waiting.
 
 ## What Cortex does not do yet
 
-- **No writes through Claude Code.** Started as this guide shows, without `--proposals`, the MCP server only reads: `cortex_status`, `cortex_search`, `cortex_find` and `cortex_get`. Claude Code cannot add, withdraw or propose changes. Use the command-line tool.
+- **No writes through Claude Code.** Started as this guide shows, without `--proposals`, the MCP server only reads: `cortex_status`, `cortex_search`, `cortex_find`, `cortex_get`, `cortex_history`, `cortex_context` and `cortex_explain`. Claude Code cannot add, withdraw or propose changes. Use the command-line tool.
 - **No meaning-based search.** `search` returns matching records newest first, at most 50; `find` ranks by shared words only.
-- **No text in search results.** Hits point to records; `cortex_get` returns the text of one.
+- **Little text in search results.** On the command line hits carry none, and in Claude Code only the first line; `cortex_get` returns the whole text of one.
 - **No network service in this setup.** The MCP server and the command-line tool open no port: Claude Code starts Cortex as a local process. The phone page is a separate server, parked and off, with made-up data, that only runs if you start it by hand ([on your own computer](phone-demo.md), or [with encryption and pairing](phone-vpn.md) on one private address). It does not open your memory.
 - **Exports have limits.** At most 4,096 records and 8 MiB per export, for the whole namespace. Saving is not stopped by them. Withdrawn records still count. From 80% of either limit, `observe`, a `batch` with observations and `proposals accept` of a new note also write a warning on standard error (`BACKUP_NEAR_LIMIT`, later `BACKUP_OVER_LIMIT`) with `notes_left`, and `printf '{}\n' | npm run --silent cortex -- status <scope.json> <database>` reports the same at any time. `cortex_status` in Claude Code does not report it yet.
 - **Preview only.** Use made-up data. Data formats may change between versions.
@@ -446,6 +455,7 @@ The command-line tool prints errors as JSON on standard error, for example `{"er
 
 | You see | What it means | What to do |
 |---|---|---|
+| `{"error":"UNAVAILABLE","detail":"NO_DEFAULT_MEMORY: ..."}` | `--default` was given and there is no default memory. Nothing was created. | Create it with `install_local.sh` without `--home`, or pass the two paths. |
 | `Usage: cortex <observe\|search\|find\|revoke\|export\|restore\|batch\|status> <scope.json> <database>` | An argument is missing. | Pass the operation, the scope file and the database, in that order. |
 | `{"error":"INVALID_INPUT"}` | The JSON is broken, a field is missing or empty, the date is not in UTC with `Z`, or `limit` is outside 1 to 50. | Compare your input with the examples above. |
 | `{"error":"IDENTITY_EXPIRED"}` | `scope.json` has an `expires_at` that has already passed. Claude Code shows the same word as the tool result. | Set a later `expires_at` in UTC with `Z` (for example `"2027-01-31T00:00:00Z"`), or remove the field to have no expiry. |
@@ -477,8 +487,8 @@ In Claude Code:
 
   `{"error":"UNAVAILABLE"}` usually means the database does not exist yet or a path is wrong. Add an observation first (step 4) and use absolute paths. `{"error":"INVALID_INPUT"}` means `scope.json` is not valid. A warning that SQLite is an experimental feature is normal, and so is the line `{"event":"SHUTDOWN","store":"closed"}`. If that is all you see and the command ends, the server command works, and the problem is in the Claude Code settings.
 - **`/mcp` shows pending approval.** Approve the `.mcp.json` server when Claude Code asks, or restart Claude Code in the project.
-- **A tool call fails with invalid arguments (`INVALID_INPUT`).** `cortex_search` accepts only `query` (1 to 1,024 bytes) and `limit` (1 to 50), both required. `cortex_get` accepts only `record_id` (1 to 128 characters of `A-Z a-z 0-9 . _ : -`).
-- **`UNKNOWN_TOOL`.** With the server started as this guide shows, without `--proposals`, only `cortex_status`, `cortex_search`, `cortex_find` and `cortex_get` exist. Writes go through the command-line tool.
+- **A tool call fails with invalid arguments (`INVALID_INPUT`).** `cortex_search` accepts only `query` (1 to 1,024 bytes, required), `limit` (1 to 50), `kind` and `project`. `cortex_get` accepts only `record_id` (1 to 128 characters of `A-Z a-z 0-9 . _ : -`).
+- **`UNKNOWN_TOOL`.** With the server started as this guide shows, without `--proposals`, only `cortex_status`, `cortex_search`, `cortex_find`, `cortex_get`, `cortex_history`, `cortex_context` and `cortex_explain` exist. Writes go through the command-line tool.
 - **`cortex_get` says `NOT_FOUND`.** No record with that id in your namespace. Copy the `record_id` from a search hit.
 - **A tool result says `UNAVAILABLE`.** The database could not be read. Check that the file still exists and that no other program has locked it for long.
 

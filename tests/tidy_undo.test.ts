@@ -1,3 +1,4 @@
+import { HANG_MS } from './support/hang.ts';
 // SC-019: undoing one card of a tidy batch, or all of it. Invented data only.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -264,7 +265,7 @@ test('C5: a file of the database from before the undo, put back by hand, is undo
 async function cuts(make: () => {f: Tray; args: string[]; input: string; check: (label: string, ended: boolean) => void}) {
   const run = (f: Tray, [verb, ...more]: string[], input: string, env: Json) => new Promise<{signal: NodeJS.Signals | null; status: number | null; stdout: string; stderr: string}>(resolve => {
     const child = spawn(process.execPath, [...NODE_FLAGS, '--import', './tests/support/accept_hook.ts', 'src/cli.ts', 'ordenar', verb,
-      f.scopePath, f.database, f.proposals, ...more, '--json'], {cwd: root, env: {...process.env, ...env}, timeout: 120_000});
+      f.scopePath, f.database, f.proposals, ...more, '--json'], {cwd: root, env: {...process.env, ...env}, timeout: HANG_MS});
     let stdout = '', stderr = '';
     child.stdout.setEncoding('utf8').on('data', chunk => { stdout += chunk; });
     child.stderr.setEncoding('utf8').on('data', chunk => { stderr += chunk; });
@@ -326,7 +327,7 @@ test('C4: after a cut between the database and the tray, only looking puts the t
   cutting('undoTidy', (tidy, main) => undo(tidy, main, scope, order.cards[0].proposal_id, true));
   assert.deepEqual([states(), f.status(a, b)], [[['undone']], ['current', 'current']]);
   assert.equal(f.open((tidy, main) => tidy.propose(main, scope, 'rule', [{kind: 'contradiction', reason: 'conflict',
-    notes: [a, b].map(record_id => ({record_id, version: 1}))}])).answered_before, 1);
+    notes: [a, b].map(record_id => ({record_id, version: 1}))}])).already_waiting, 1);
 });
 
 test('C5: undoing, killed at any step, ends with the same order, and nothing is lost in between', async t => {

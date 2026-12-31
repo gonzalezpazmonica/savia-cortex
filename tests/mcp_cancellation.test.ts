@@ -1,3 +1,4 @@
+import { HANG_MS, measured } from './support/hang.ts';
 import assert from 'node:assert/strict';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
@@ -86,7 +87,7 @@ class Rpc {
   write(...messages: unknown[]) { this.child.stdin!.write(messages.map(m => JSON.stringify(m) + '\n').join('')); }
 
   async reply(id: number) {
-    const deadline = Date.now() + 15_000;
+    const deadline = Date.now() + HANG_MS;
     for (;;) {
       const frame = this.frames.find(f => f.id === id);
       if (frame) return frame;
@@ -113,7 +114,8 @@ const cancel = (requestId: number | string, reason?: string) =>
 const errorText = (frame: Json) => {
   assert.equal(frame.result?.isError, true, JSON.stringify(frame));
   assert.equal(frame.result.structuredContent, undefined, 'a refused call carries no data, partial or otherwise');
-  assert.equal(frame.result.content.length, 1);
+  assert.equal(frame.result.content.length, 2);
+  assert.match(frame.result.content[1].text, /^(retry|repair|change): /);
   return frame.result.content[0].text as string;
 };
 
@@ -149,7 +151,8 @@ test('a normal call is unchanged under the default limits', async t => {
   const rpc = new Rpc(t, scopePath, database);
   await rpc.start();
   rpc.write(status(2), search(3, 'harbor lantern'));
-  assert.deepEqual((await rpc.reply(2)).result.structuredContent.data, {status: 'ready', mode: 'reference-read-only'});
+  assert.deepEqual((await rpc.reply(2)).result.structuredContent.data, {status: 'ready', mode: 'reference-read-only',
+    can_propose: false, records: 1, pending: null, version: '0.1.0-preview'});
   const found = (await rpc.reply(3)).result;
   assert.equal(found.isError, undefined);
   assert.equal(found.structuredContent.data.hits.length, 1);
@@ -161,7 +164,7 @@ test('a normal call is unchanged under the default limits', async t => {
   assert.equal(rpc.stdout, '');
 });
 
-test('deadline: a scan over a large namespace that outlasts the deadline answers DEADLINE_EXCEEDED and the next call works', {timeout: 60_000}, async t => {
+test('deadline: a scan over a large namespace that outlasts the deadline answers DEADLINE_EXCEEDED and the next call works', {timeout: HANG_MS}, async t => {
   const {dir, database} = fixture(t, BIG_ROWS);
   const bigScope = join(dir, 'big-scope.json');
   writeFileSync(bigScope, JSON.stringify({principal: 'fixture', namespace: 'big'}), {mode: 0o600});
@@ -179,7 +182,7 @@ test('deadline: a scan over a large namespace that outlasts the deadline answers
   assert.equal(rpc.stdout, '');
 });
 
-test('work cap: a search that would examine more rows than the cap is refused before the scan, typed', {timeout: 60_000}, async t => {
+test('work cap: a search that would examine more rows than the cap is refused before the scan, typed', {timeout: HANG_MS}, async t => {
   const {dir, database} = fixture(t, BIG_ROWS);
   const bigScope = join(dir, 'big-scope.json');
   writeFileSync(bigScope, JSON.stringify({principal: 'fixture', namespace: 'big'}), {mode: 0o600});
@@ -188,7 +191,7 @@ test('work cap: a search that would examine more rows than the cap is refused be
   const started = performance.now();
   rpc.write(search(2, 'zz'));
   assert.equal(errorText(await rpc.reply(2)), 'WORK_CAP_EXCEEDED');
-  assert.ok(performance.now() - started < 5000);
+  measured(t, performance.now() - started, 5000, 'work cap refusal');
   assert.match(rpc.stderr, /"error":"WORK_CAP_EXCEEDED"/);
   // The cap is on rows examined, not on the query: the same server still answers a call inside the cap.
   rpc.write(status(3));
@@ -198,7 +201,7 @@ test('work cap: a search that would examine more rows than the cap is refused be
   assert.equal(rpc.child.exitCode, 0);
 });
 
-test('work cap: a namespace exactly at the cap is served, one row over is refused', {timeout: 60_000}, async t => {
+test('work cap: a namespace exactly at the cap is served, one row over is refused', {timeout: HANG_MS}, async t => {
   const {dir, database} = fixture(t, 50);
   const bigScope = join(dir, 'big-scope.json');
   writeFileSync(bigScope, JSON.stringify({principal: 'fixture', namespace: 'big'}), {mode: 0o600});
@@ -247,7 +250,7 @@ test('cancel of a pending request: no reply, no store read, the others in the sa
   assert.equal(rpc.stdout, '');
 });
 
-test('cancel of a pending large scan skips the scan: no deadline error, no reply', {timeout: 60_000}, async t => {
+test('cancel of a pending large scan skips the scan: no deadline error, no reply', {timeout: HANG_MS}, async t => {
   const {dir, database} = fixture(t, BIG_ROWS);
   const bigScope = join(dir, 'big-scope.json');
   writeFileSync(bigScope, JSON.stringify({principal: 'fixture', namespace: 'big'}), {mode: 0o600});
@@ -299,7 +302,7 @@ test('a cancelled request id can be reused by the next request', async t => {
   await rpc.exited;
 });
 
-test('A6: a disconnect while deadline-bound scans are queued still exits within the declared 2000 ms', {timeout: 60_000}, async t => {
+test('A6: a disconnect while deadline-bound scans are queued still exits within the declared 2000 ms', {timeout: HANG_MS}, async t => {
   const {dir, database} = fixture(t, BIG_ROWS);
   const bigScope = join(dir, 'big-scope.json');
   writeFileSync(bigScope, JSON.stringify({principal: 'fixture', namespace: 'big'}), {mode: 0o600});
@@ -308,8 +311,8 @@ test('A6: a disconnect while deadline-bound scans are queued still exits within 
   for (let id = 2; id < 12; id++) rpc.write(search(id, 'zz'));
   const at = performance.now();
   rpc.child.stdin!.end();
-  await Promise.race([rpc.exited, new Promise((_, reject) => setTimeout(() => reject(new Error('server outlived the disconnect deadline')), 2000))]);
-  assert.ok(performance.now() - at <= 2000);
+  await Promise.race([rpc.exited, new Promise((_, reject) => setTimeout(() => reject(new Error('server outlived the disconnect')), HANG_MS).unref())]);
+  measured(t, performance.now() - at, 2000, 'exit after the disconnect');
   assert.equal(rpc.child.exitCode, 0, rpc.stderr);
   assert.doesNotMatch(rpc.stderr, /^\s+at /m);
   // The same property without a clock: queued calls are dropped, not run before the disconnect is

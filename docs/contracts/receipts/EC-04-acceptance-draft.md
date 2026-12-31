@@ -118,7 +118,7 @@ One user message of that input format is one line:
 
 ### Claude Code, observed from the client
 
-Results were read from the `tool_result` events and the copied wire, not from the model's prose. The sessions ran on the commit above, by executing the blocks under Commands as written. The client announced itself as `claude-code 2.1.354`, listed exactly `cortex_get`, `cortex_search` and `cortex_status`, and had no other tool. `cortex_find` was published after this run and is not covered by it ([SC-009](../../specs/SC-009-relevance-search.md), provisional and not accepted).
+Results were read from the `tool_result` events and the copied wire, not from the model's prose. The sessions ran on the commit above, by executing the blocks under Commands as written. The client announced itself as `claude-code 2.1.354`, listed exactly `cortex_get`, `cortex_search` and `cortex_status`, and had no other tool. `cortex_find` and `cortex_history` were published after this run and are not covered by it ([SC-009](../../specs/SC-009-relevance-search.md), provisional and not accepted). `cortex_context` and `cortex_explain` were published after this run and are not covered by it either ([SC-003-A4](../../specs/SC-003-A4-explain-and-context.md), proposed).
 
 | Contract point | Call | Observed |
 |---|---|---|

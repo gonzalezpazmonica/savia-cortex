@@ -1,3 +1,5 @@
+import { setClock, under } from './support/clock.ts';
+import { HANG_MS } from './support/hang.ts';
 // SC-018: what decides which notes may leave for a language model, what shows it to the person before and what is
 // left written after. Nothing here opens the network: the sender is a function of each test. Invented data only.
 import assert from 'node:assert/strict';
@@ -350,7 +352,7 @@ test('C5: a cut between the two leaves the first', t => {
     const yes = prepareNotice({...where, without: []}).fingerprint;
     await deliver({...where, without: [], yes}, async () => process.exit(7));
   `);
-  const run = spawnSync(process.execPath, [...FLAGS, script], {encoding: 'utf8', timeout: 60_000});
+  const run = spawnSync(process.execPath, [...FLAGS, script], {encoding: 'utf8', timeout: HANG_MS});
   assert.equal(run.status, 7, run.stderr);
   assert.deepEqual(f.lines().map(line => line.event), ['going']);
   const [receipt] = readReceipts(f.configPath);
@@ -385,7 +387,8 @@ test('C6: the month adds the receipts: declared use, and what was estimated when
   assert.equal(f.sent.length, 3);
   // Another month starts again.
   const later = () => new Date('2099-01-01T00:00:00Z');
-  await deliver({...f.where, without: [], yes: cap(estimated), now: later}, f.send());
+  setClock(t, () => later().getTime());
+  await deliver({...f.where, without: [], yes: cap(estimated)}, f.send());
   assert.equal(f.sent.length, 4);
 });
 
@@ -450,7 +453,7 @@ test('C7: with the network denied every command of today and `cortex salida` wor
   const target = join(f.dir, 'target.sqlite');
   const run = (args: string[], input?: unknown, env: Json = {}) => {
     const done = spawnSync(process.execPath, [...FLAGS, '--import', deny, 'src/cli.ts', ...args], {cwd: root, encoding: 'utf8',
-      input: input === undefined ? '' : JSON.stringify(input), timeout: 60_000,
+      input: input === undefined ? '' : JSON.stringify(input), timeout: HANG_MS,
       env: {...process.env, CORTEX_MODEL_CONFIG: f.configPath, ...env}});
     assert.equal(done.status, 0, `${args[0]} ${args[1]}: ${done.stderr}`);
     return done.stdout;
@@ -489,7 +492,7 @@ test('C7: `cortex salida` shows hidden characters of a note escaped and says whe
   const f = fixture(t);
   f.save('limpia\u001b[2J\u202e sucia\nSegunda línea');
   const run = (args: string[], config: string | undefined = f.configPath) => spawnSync(process.execPath,
-    [...FLAGS, 'src/cli.ts', 'salida', ...args], {cwd: root, encoding: 'utf8', timeout: 60_000,
+    [...FLAGS, 'src/cli.ts', 'salida', ...args], {cwd: root, encoding: 'utf8', timeout: HANG_MS,
       env: {...process.env, ...(config === undefined ? {} : {CORTEX_MODEL_CONFIG: config})}});
   const shown = run(['aviso', f.scopePath, f.database]);
   assert.equal(shown.status, 0, shown.stderr);
@@ -583,7 +586,8 @@ test('C2: a withdrawal committed after the walk and before the handover does not
     confirmed ??= revoke(first);
     return new Date();
   };
-  await deliver({...f.where, without: [], yes, now}, f.send())
+  setClock(t, () => now().getTime());
+  await deliver({...f.where, without: [], yes}, f.send())
     .catch((error: Json) => assert.equal(error.code, 'EGRESS_NOTICE_CHANGED'));
   assert.notEqual(confirmed, undefined);
   assert.ok(!(confirmed && f.sent.some(({pack}) => texts(pack.notes).includes('nota 0'))), 'a withdrawn note left');
@@ -593,8 +597,8 @@ test('C4: a configuration or an identity that changes after the walk stops the d
   const f = fixture(t);
   f.save('primera');
   const yes = f.notice().fingerprint;
-  const during = (change: () => void, code: string) => assert.rejects(deliver({...f.where, without: [], yes,
-    now: () => { change(); return new Date(); }}, f.send()), {code});
+  const during = (change: () => void, code: string) => assert.rejects(under(() => { change(); return Date.now(); },
+    () => deliver({...f.where, without: [], yes}, f.send())), {code});
   await during(() => f.configure({allowed_projects: []}), 'EGRESS_NOTICE_CHANGED');
   f.configure();
   await during(() => writeFileSync(f.scopePath, JSON.stringify({...scope, expires_at: '2000-01-01T00:00:00Z'})),

@@ -1,5 +1,6 @@
 // SC-012 first demo slice: what `cortex phone serve` refuses and what it serves. Invented data,
 // loopback only.
+import { HANG_MS } from './support/hang.ts';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
@@ -39,7 +40,7 @@ function raw(port: number, text: string) {
     socket.on('data', chunk => { got += chunk; });
     socket.on('close', () => resolve(got));
     socket.on('error', reject);
-    socket.setTimeout(3000, () => socket.destroy());
+    socket.setTimeout(HANG_MS, () => socket.destroy());
   });
 }
 
@@ -75,7 +76,7 @@ test('a refused address opens no port and creates no file', t => {
   t.after(() => rmSync(dir, {recursive: true, force: true}));
   for (const address of ['0.0.0.0', '::', '192.0.2.10']) {
     const run = spawnSync(process.execPath, [...NODE_FLAGS, cliPath, 'phone', 'serve', '--address', address, '--port', '0'],
-      {cwd: dir, env: {...process.env, HOME: dir}, encoding: 'utf8', timeout: 10_000});
+      {cwd: dir, env: {...process.env, HOME: dir}, encoding: 'utf8', timeout: HANG_MS});
     assert.equal(run.status, 1, `${address}: ${run.stderr}`);
     assert.equal(run.stdout, '');
     assert.equal(JSON.parse(run.stderr).error, 'INVALID_INPUT');
@@ -87,7 +88,7 @@ test('phone serve takes no scope file or database, and other shapes print usage'
   for (const args of [['phone'], ['phone', 'pair'], ['phone', 'serve', 'scope.json', 'memory.sqlite'],
     ['phone', 'serve', '--port'], ['phone', 'serve', '--port', '70000'], ['phone', 'serve', '--port', '1', '--port', '2'],
     ['phone', 'serve', '--host', '127.0.0.1']]) {
-    const run = spawnSync(process.execPath, [...NODE_FLAGS, cliPath, ...args], {encoding: 'utf8', timeout: 10_000});
+    const run = spawnSync(process.execPath, [...NODE_FLAGS, cliPath, ...args], {encoding: 'utf8', timeout: HANG_MS});
     assert.equal(run.status, 2, JSON.stringify(args));
     assert.match(run.stderr, /^Usage: cortex phone serve /);
   }

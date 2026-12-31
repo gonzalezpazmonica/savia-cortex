@@ -666,7 +666,7 @@ test('C8: without the option the search is the one of the rules, with a model co
   f.add(TUDELA_TOO);
   const first = await f.tidy(['buscar', '--json']);
   assert.deepEqual(JSON.parse(first.stdout), {schema_version: 1, notes: 3, compared: 1, possible: 3, added: 1, waiting: 1,
-    kinds: {repeated: 1, similar: 0, same_idea: 0, contradiction: 0, past_date: 0}, left_out: 0, apart: 0, other_kind: 0, contradictions: 'not_searched'});
+    kinds: {repeated: 1, similar: 0, same_idea: 0, contradiction: 0, past_date: 0, lesson: 0}, left_out: 0, apart: 0, other_kind: 0, contradictions: 'not_searched'});
   const [without, configured] = [await f.tidy(['buscar'], {CORTEX_MODEL_CONFIG: ''}), await f.tidy(['buscar'])];
   assert.equal(without.stdout, configured.stdout);
   assert.match(without.stdout, /Sin modelo: no se han buscado contradicciones\./);

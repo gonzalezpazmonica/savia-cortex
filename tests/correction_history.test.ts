@@ -1,5 +1,6 @@
 // SC-008 annex A3: a corrected text is kept as history, only a withdrawal erases it, and neither is left halfway
 // by a cut. Invented data only.
+import { HANG_MS } from './support/hang.ts';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { appendFileSync, copyFileSync, existsSync, linkSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -380,7 +381,7 @@ function wholeOrWithdrawn(f: Fixture, id: string, step: string): boolean {
   return current(f, id) !== null;
 }
 
-test('C5: a withdrawal cut at any step leaves the note whole or withdrawn with its history, and a no does not lie', {timeout: 600_000}, async t => {
+test('C5: a withdrawal cut at any step leaves the note whole or withdrawn with its history, and a no does not lie', {timeout: HANG_MS}, async t => {
   await cuts(() => {
     const f = proposalsFixture(t);
     const id = correct(f, f.seed('first', FIRST), SECOND);
@@ -407,7 +408,7 @@ test('C5: a withdrawal cut at any step leaves the note whole or withdrawn with i
   });
 });
 
-test('C5: the withdrawal of an old version cut at any step: a no names what stays withheld and how to finish', {timeout: 600_000}, async t => {
+test('C5: the withdrawal of an old version cut at any step: a no names what stays withheld and how to finish', {timeout: HANG_MS}, async t => {
   let told = 0;
   await cuts(() => {
     const {f, ids} = chain(t);
@@ -519,14 +520,14 @@ test('C5: list --json gives every hidden note the effect that show gives, also p
   for (const entry of listed) assert.deepEqual([entry.target_changed, entry.effect.code], [false, 'erases'], entry.record_id);
 });
 
-test('C5: a batch cut at any step gives the same guarantee, and sending it again finishes it', {timeout: 600_000}, async t => {
+test('C5: a batch cut at any step gives the same guarantee, and sending it again finishes it', {timeout: HANG_MS}, async t => {
   await cuts(() => {
     const f = proposalsFixture(t);
     const id = correct(f, f.seed('first', FIRST), SECOND);
     const input = JSON.stringify({schema_version: 1, observe: [observe(THIRD, 'new')], retire: [revoke(id, 1)]});
     const run = (env: Json) => new Promise<{signal: NodeJS.Signals | null; stderr: string}>(resolve => {
       const child = spawn(process.execPath, [...NODE_FLAGS, '--import', './tests/support/accept_hook.ts', 'src/cli.ts', 'batch',
-        f.scopePath, f.database], {cwd: root, env: {...process.env, ...env}, timeout: 120_000});
+        f.scopePath, f.database], {cwd: root, env: {...process.env, ...env}, timeout: HANG_MS});
       let stderr = '';
       child.stdout.resume();
       child.stderr.setEncoding('utf8').on('data', chunk => { stderr += chunk; });
@@ -547,7 +548,7 @@ test('C5: a batch cut at any step gives the same guarantee, and sending it again
   });
 });
 
-test('C5: a correction cut at any step serves one of the two; a derived note it had listed is told by the no', {timeout: 600_000}, async t => {
+test('C5: a correction cut at any step serves one of the two; a derived note it had listed is told by the no', {timeout: HANG_MS}, async t => {
   let told = 0;
   await cuts(() => {
     const f = proposalsFixture(t);
@@ -584,7 +585,7 @@ test('C5: a no, when nothing was cut, says that no note changed', t => {
 // Two commands, each with its own proposal store or both on one, correct the same note at once.
 for (const [name, stores] of [['one proposal store', 1], ['two proposal stores', 2]] as const) {
   test(`C1: two corrections of one note at once, from ${name}: one is saved, the other is told of the newer version`,
-    {timeout: 600_000}, async t => {
+    {timeout: HANG_MS}, async t => {
     for (let round = 0; round < 6; round++) {
       const f = proposalsFixture(t);
       const second = correct(f, f.seed('first', FIRST), SECOND);
@@ -597,7 +598,7 @@ for (const [name, stores] of [['one proposal store', 1], ['two proposal stores',
       const args = (i: number) => ['proposals', 'accept', f.scopePath, f.database, paths[i], sent[i].proposal_id,
         '--hash', sent[i].payload_hash, '--json'];
       const run = (i: number) => new Promise<Ended>(resolve => {
-        const child = spawn(process.execPath, [...NODE_FLAGS, 'src/cli.ts', ...args(i)], {cwd: root, timeout: 120_000});
+        const child = spawn(process.execPath, [...NODE_FLAGS, 'src/cli.ts', ...args(i)], {cwd: root, timeout: HANG_MS});
         let stdout = '', stderr = '';
         child.stdout.setEncoding('utf8').on('data', chunk => { stdout += chunk; });
         child.stderr.setEncoding('utf8').on('data', chunk => { stderr += chunk; });
@@ -616,7 +617,7 @@ for (const [name, stores] of [['one proposal store', 1], ['two proposal stores',
         if (end.stdout !== '') return end;
         assert.equal(end.status, 1, end.stderr);
         assert.match(end.stderr, /"error":"UNAVAILABLE"/);
-        return spawnSync(process.execPath, [...NODE_FLAGS, 'src/cli.ts', ...args(i)], {cwd: root, encoding: 'utf8', timeout: 120_000});
+        return spawnSync(process.execPath, [...NODE_FLAGS, 'src/cli.ts', ...args(i)], {cwd: root, encoding: 'utf8', timeout: HANG_MS});
       });
       const step = `round ${round}: ${JSON.stringify(answered)}`;
       const replies = answered.map(end => JSON.parse(end.stdout) as Json);

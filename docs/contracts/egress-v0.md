@@ -83,13 +83,15 @@ A pass of several calls gives `plan: {calls, overhead_bytes}` to the notice and 
 
 `deliverExam` is the same handover for the exam of a model. It names no database, so no note can leave by it.
 
+`deliverFile` is the same handover for the sentences of a file that the person names ([SC-030](../specs/SC-030-perceive.md)). No note goes. It needs the project among `allowed_projects`, the yes to a notice of exactly those sentences, the caps and a receipt per call; the database is only read, to know that nothing was withdrawn since the sentences were looked at.
+
 ## Receipts
 
 `<configuration>.receipts.jsonl`, mode `0600`. Two lines per delivery:
 
 | Line | Fields |
 |---|---|
-| `going`, on disk before the handover | `id`, `at`, `purpose` (`notes` or `exam`), `provider`, `destination` (the program without its arguments, or the address), `model`, `record_ids`, `calls`, `estimated_tokens`, `call` (which one of its plan, from 0; only of notes) |
+| `going`, on disk before the handover | `id`, `at`, `purpose` (`notes`, `exam` or `file`), `provider`, `destination` (the program without its arguments, or the address), `model`, `record_ids`, `calls`, `estimated_tokens`, `call` (which one of its plan, from 0; only of notes and of a file) |
 | `ended` | `id`, `at`, `outcome`, `usage` (declared, or `UNKNOWN`), `calls` if fewer were made |
 
 A cut in between leaves the first, read as outcome `unknown`. No line holds a text, a hash of one, the fingerprint or an argument.

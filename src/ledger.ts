@@ -10,7 +10,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import * as claims from './claims.ts';
 import { CortexError } from './errors.ts';
 import * as history from './history.ts';
-import { createKeyring, MARK, markOf, markStretches, normalisedLines, readKeyring, stateDir } from './marks.ts';
+import { createKeyring, type Keyring, MARK, markOf, markStretches, normalisedLines, readKeyring, stateDir } from './marks.ts';
 import { object } from './schema.ts';
 
 // Says which write is putting lines into the ledgers and how long they were before it (SC-014 rule 8).
@@ -27,9 +27,15 @@ const APPEND_NO_FOLLOW = constants.O_WRONLY | constants.O_APPEND | constants.O_C
 // One line of the withdrawal ledger. `mark` (SC-014) recognises the erased text; older lines have none.
 // `superseded_by` (SC-008 annex A3) says that a correction replaced the note: it is not a withdrawal and has no
 // mark. It is there to recognise a database from before the correction. A later line without it is a withdrawal.
-// `reinstated_from` (annex A6) says that the note came back when the union that replaced it was undone. Of the lines
+// `mark_namespace` (SC-006 annex A6): the mark came from another database that was joined to this one, and was made with
+// the name of that namespace.
+// `reinstated_from` (SC-008 annex A6) says that the note came back when the union that replaced it was undone. Of the lines
 // that are not a withdrawal the last one counts; a program that does not know it takes it for one, which hides more.
-export type Entry = {namespace: string; id: string; mark?: string; superseded_by?: string; reinstated_from?: string};
+export type Entry = {namespace: string; id: string; mark?: string; mark_namespace?: string; superseded_by?: string;
+  reinstated_from?: string};
+// A mark, the withdrawn note it is of and the namespace it was made for. `own` when this database made it: a line that
+// came from another one names a `mark_namespace`.
+export type Mark = {id: string; mark: string; namespace: string; own: boolean};
 // `withdrawn_ids`: the notes that a withdrawal took with the one it was asked for, by undoing a union (SC-008 annex A6).
 export type StoreWarning = {warning: string; detail?: string; record_ids?: string[]; withdrawn_ids?: string[]};
 
@@ -44,8 +50,6 @@ export type Ledger = {
   readonly warnings: StoreWarning[];
   // Parsed ledger files, kept while the file does not change: a command parses each one once.
   readonly parsed: Map<string, {stamp: string; entries: Entry[]; broken: string[]; unfinished: string[]}>;
-  // Test seam (SC-014 criterion 10): a ledger file is being parsed.
-  readonly onParse?: (file: string) => void;
   // Set when a write to the mirror was refused because the mirror is a link.
   mirrorLinked: boolean;
   // Ids withdrawn inside the open transaction; written to the side ledger just before COMMIT.
@@ -53,7 +57,7 @@ export type Ledger = {
   // Notes replaced inside the open transaction; written after COMMIT.
   superseded: Entry[];
   // The marks of one namespace in both ledgers, for the open transaction.
-  marks?: {namespace: string; byMark: Map<string, Set<string>>; keyIds: Set<string>; within?: {text: string; found: string[]}};
+  marks?: {namespace: string; held: Mark[]; within?: {text: string; found: string[]}};
   // What the files said of one namespace the last time, while neither changes.
   said?: {files: Entry[][]; namespace: string; named: Named};
   announced: boolean;
@@ -61,8 +65,8 @@ export type Ledger = {
   warnedDamaged: boolean;
 };
 
-export function openLedger(path: string, onParse?: (file: string) => void): Ledger {
-  return {path, before: ledgerPaths(path).filter(file => onDisk(file)), warnings: [], parsed: new Map(), onParse,
+export function openLedger(path: string): Ledger {
+  return {path, before: ledgerPaths(path).filter(file => onDisk(file)), warnings: [], parsed: new Map(),
     mirrorLinked: false, pending: [], superseded: [], announced: false, warnedByLedger: false, warnedDamaged: false};
 }
 
@@ -80,6 +84,9 @@ function processBirth(pid: number): string | undefined {
   }
 }
 const entryKey = (entry: Entry) => JSON.stringify([entry.namespace, entry.id]);
+// One note may have a mark of its own and those of the databases that were joined: each of these is a line to keep.
+const lineKey = (entry: Entry) => entry.mark_namespace === undefined ? entryKey(entry) :
+  JSON.stringify([entry.namespace, entry.id, entry.mark, entry.mark_namespace]);
 const sameLine = (a: Entry, b: Entry) => a.superseded_by === b.superseded_by && a.reinstated_from === b.reinstated_from;
 // How much a line says of its record: that it was replaced, that it was withdrawn, or also by which mark its text
 // is recognised.
@@ -210,7 +217,6 @@ function cachedLedger(ledger: Ledger, file: string) {
   const stamp = `${ino}:${size}:${mtimeNs}:${ctimeNs}`;
   let cached = ledger.parsed.get(file);
   if (cached?.stamp !== stamp) {
-    ledger.onParse?.(file);
     cached = {stamp, ...parseLedger(readFileSync(file, 'utf8'))};
     ledger.parsed.set(file, cached);
   }
@@ -246,13 +252,17 @@ function parseLedger(content: string): {entries: Entry[]; broken: string[]; unfi
     const known = broken.length;
     let completes = false;
     try {
-      const {namespace, id, mark, superseded_by, reinstated_from} = object(JSON.parse(line));
-      const marked = typeof mark === 'string' && MARK.test(mark);
+      const {namespace, id, mark, mark_namespace, superseded_by, reinstated_from} = object(JSON.parse(line));
+      const marked = typeof mark === 'string' && MARK.test(mark) && (mark_namespace === undefined || typeof mark_namespace === 'string');
       const named = typeof namespace === 'string' && typeof id === 'string';
       // In doubt it is a withdrawal, which hides more.
       const replaced = typeof superseded_by === 'string' && mark === undefined;
       const back = typeof reinstated_from === 'string' && mark === undefined && superseded_by === undefined;
-      if (named) entries.push({namespace, id, ...(marked ? {mark} : {}), ...(replaced ? {superseded_by} : {}), ...(back ? {reinstated_from} : {})});
+      const from = marked && typeof mark_namespace === 'string' ? {mark_namespace} : {};
+      if (named) {
+        entries.push({namespace, id, ...(marked ? {mark} : {}), ...from, ...(replaced ? {superseded_by} : {}),
+          ...(back ? {reinstated_from} : {})});
+      }
       if (!named || (mark !== undefined && !marked)) broken.push(line);
       completes = named && replaced && before !== undefined && !namesNothing(before) && line.startsWith(before);
     } catch {
@@ -336,9 +346,12 @@ export function syncLedgers(db: DatabaseSync, ledger: Ledger) {
   if (files.length === 0) return;
   // What each file says of each id: its withdrawal, the line that says most of it, or else every time it was replaced and
   // came back, in order. All the files are written alike, so the one with more of those lines is the one that knows more.
+  // The mark of a joined database is a line of its own, and names its note as withdrawn too.
+  const named = new Set<string>();
   const add = (told: Map<string, Entry[]>, entry: Entry) => {
-    const held = told.get(entryKey(entry));
-    if (held === undefined || weight(entry) > weight(held[0])) told.set(entryKey(entry), [entry]);
+    const held = told.get(lineKey(entry));
+    if (entry.mark_namespace !== undefined) named.add(entryKey(entry));
+    if (held === undefined || weight(entry) > weight(held[0])) told.set(lineKey(entry), [entry]);
     else if (weight(entry) === 1 && weight(held[0]) === 1 && !held.some(line => sameLine(line, entry))) held.push(entry);
   };
   const per = files.map(file => {
@@ -364,7 +377,7 @@ export function syncLedgers(db: DatabaseSync, ledger: Ledger) {
   for (const r of db.prepare(`SELECT namespace, id FROM records WHERE ${claims.WITHDRAWN_ROW}`).all()) {
     const entry = {namespace: String(r.namespace), id: String(r.id)};
     const lines = known.get(entryKey(entry));
-    if (lines !== undefined && lines.at(-1)!.reinstated_from === undefined) continue;
+    if (named.has(entryKey(entry)) || (lines !== undefined && lines.at(-1)!.reinstated_from === undefined)) continue;
     const by = !history.isReplaced(db, entry.namespace, entry.id) ? undefined :
       db.prepare('SELECT new_id FROM supersessions WHERE namespace=? AND old_id=?').get(entry.namespace, entry.id)?.new_id;
     const line = by === undefined ? entry : {...entry, superseded_by: String(by)};
@@ -375,7 +388,7 @@ export function syncLedgers(db: DatabaseSync, ledger: Ledger) {
   for (const r of db.prepare('SELECT DISTINCT namespace FROM claim_refs WHERE derived_from IS NOT NULL').all()) {
     const namespace = String(r.namespace);
     for (const id of claims.derivedFromWithdrawn(db, namespace)) {
-      if (!known.has(entryKey({namespace, id}))) known.set(entryKey({namespace, id}), [{namespace, id}]);
+      if (!named.has(entryKey({namespace, id})) && !known.has(entryKey({namespace, id}))) known.set(entryKey({namespace, id}), [{namespace, id}]);
     }
   }
   files.forEach((file, i) => {
@@ -589,6 +602,11 @@ function ledgersBefore(ledger: Ledger, sizes: number[]): Entry[][] {
   });
 }
 
+// The notes the ledger or its mirror names only as replaced by a correction. The caller runs `checkDamage` first.
+export function correctedIds(ledger: Ledger, namespace: string): Set<string> {
+  return new Set(standing(bothLedgers(ledger), namespace).replaced.keys());
+}
+
 // The replaced texts this database holds although the ledger names them as withdrawn.
 export function warnWithheld(ledger: Ledger, ids: string[]) {
   if (ids.length === 0) return;
@@ -600,26 +618,28 @@ export function warnWithheld(ledger: Ledger, ids: string[]) {
 function marksOf(ledger: Ledger, namespace: string) {
   if (ledger.marks?.namespace === namespace) return ledger.marks;
   checkDamage(ledger, true);
-  const byMark = new Map<string, Set<string>>();
-  const keyIds = new Set<string>();
+  const found = new Map<string, Mark>();
   for (const file of ledgerPaths(ledger.path)) {
     let entries: Entry[];
     try { entries = existsSync(file) ? readLedger(ledger, file, false) : []; } catch (error) {
       if (!isMirror(ledger, file)) throw gateError('WITHDRAWAL_LEDGER_UNREADABLE');
       continue;
     }
-    for (const {namespace: held, id, mark} of entries) {
+    for (const {namespace: held, id, mark, mark_namespace} of entries) {
       if (held !== namespace || mark === undefined) continue;
-      keyIds.add(mark.slice(0, mark.indexOf(':')));
-      byMark.set(mark, (byMark.get(mark) ?? new Set()).add(id));
+      const own = mark_namespace === undefined || found.get(`${mark} ${id}`)?.own === true;
+      found.set(`${mark} ${id}`, {id, mark, namespace: mark_namespace ?? held, own});
     }
   }
-  return ledger.marks = {namespace, byMark, keyIds};
+  return ledger.marks = {namespace, held: [...found.values()]};
 }
+
+// Every mark of the namespace in both ledgers.
+export const allMarks = (ledger: Ledger, namespace: string): Mark[] => marksOf(ledger, namespace).held;
 
 // The same while what can be recognised as withdrawn in the namespace is the same. The marks are keyed: it tells no text.
 export function marksState(ledger: Ledger, namespace: string): string {
-  return createHash('sha256').update(JSON.stringify([...marksOf(ledger, namespace).byMark.keys()].sort())).digest('hex');
+  return createHash('sha256').update(JSON.stringify([...new Set(marksOf(ledger, namespace).held.map(mark => mark.mark))].sort())).digest('hex');
 }
 
 // The withdrawn records of the namespace that held this text, by their marks. Fails closed when there
@@ -630,34 +650,62 @@ export function matching(ledger: Ledger, namespace: string, text: string): strin
 
 // The same for many texts: the key is read once.
 export function matcher(ledger: Ledger, namespace: string): (text: string) => string[] {
-  const {byMark, keyIds} = marksOf(ledger, namespace);
-  if (byMark.size === 0) return () => [];
-  const ring = readKeyring();
-  if (ring.status === 'absent') throw keyError('WITHDRAWAL_KEY_MISSING');
-  if (ring.status === 'unreadable') throw keyError('WITHDRAWAL_KEY_UNREADABLE');
-  if ([...keyIds].some(id => !ring.keys.has(id))) throw keyError('WITHDRAWAL_KEY_CHANGED');
-  return text => {
-    const found = new Set<string>();
-    for (const keyId of keyIds) {
-      for (const id of byMark.get(markOf(keyId, ring.keys.get(keyId)!, namespace, text)) ?? []) found.add(id);
-    }
-    return [...found];
-  };
+  const find = recognise(marksOf(ledger, namespace).held).find;
+  return text => [...new Set(find(text).map(mark => mark.id))];
 }
 
-// Whether a phrase holds a withdrawn text whole, between any two of its words and whatever punctuation touches them. A
-// mark recognises only a whole text, so every stretch of the phrase is asked for: only for short phrases.
-export function repeatsWithdrawn(ledger: Ledger, namespace: string, phrase: string): boolean {
+// Which of these marks are of a text, and the keys that made them. Each is compared with its own key and namespace.
+export function recognise(marks: Mark[]): {find: (text: string) => Mark[]; keys: Map<string, Buffer>;
+    makers: Array<{keyId: string; namespace: string}>; byMark: Map<string, Mark[]>} {
+  if (marks.length === 0) return {find: () => [], keys: new Map(), makers: [], byMark: new Map()};
+  const ring: Keyring = readKeyring();
+  if (ring.status === 'absent') throw keyError('WITHDRAWAL_KEY_MISSING');
+  if (ring.status === 'unreadable') throw keyError('WITHDRAWAL_KEY_UNREADABLE');
+  const byMark = new Map<string, Mark[]>();
+  const makers = new Map<string, {keyId: string; namespace: string}>();
+  const keys = new Map<string, Buffer>();
+  for (const mark of marks) {
+    const keyId = mark.mark.slice(0, mark.mark.indexOf(':'));
+    const key = ring.keys.get(keyId);
+    if (key === undefined) throw keyError('WITHDRAWAL_KEY_CHANGED');
+    keys.set(keyId, key);
+    makers.set(`${keyId} ${mark.namespace}`, {keyId, namespace: mark.namespace});
+    byMark.set(mark.mark, [...byMark.get(mark.mark) ?? [], mark]);
+  }
+  return {keys, makers: [...makers.values()], byMark, find: text => [...makers.values()].flatMap(({keyId, namespace}) =>
+    byMark.get(markOf(keyId, keys.get(keyId)!, namespace, text)) ?? [])};
+}
+
+// Which characters are inside a word. A mark belongs to what it follows, so an accent after a letter is part of its
+// word and the variation selector of an emoji is not. A pictograph is not part of one even when Unicode calls it a
+// letter (U+2139), and an enclosing mark (the key of a keycap) ends it.
+function wordChars(chars: string[]): boolean[] {
+  const inWord: boolean[] = [];
+  for (const [at, char] of chars.entries()) {
+    inWord.push(/[\p{Extended_Pictographic}\p{Me}]/u.test(char) ? false :
+      /\p{M}/u.test(char) ? inWord[at - 1] === true : /[\p{L}\p{N}]/u.test(char));
+  }
+  return inWord;
+}
+
+// Whether a phrase holds a withdrawn text whole: between any two places of it that are not inside a word, so also
+// glued to another by punctuation or an emoji (`logs/text`, `text.log`). A mark recognises only a whole text, so
+// every stretch of the phrase is asked for: only for short phrases. With more than `ceiling` pairs of places to cut
+// the phrase is taken to hold one, without comparing.
+export function repeatsWithdrawn(ledger: Ledger, namespace: string, phrase: string, ceiling = Infinity): boolean {
   const matches = matcher(ledger, namespace);
-  const words = phrase.split(/\s+/u).filter(Boolean);
-  // `«word».` may start at `«word».` or `word».`, and end in any of its marks.
-  const starts = words.map(word => { const cut = /^[^\p{L}\p{N}]*/u.exec(word)![0].length; return [...Array(cut + 1).keys()].map(i => word.slice(i)); });
-  const ends = words.map(word => { const cut = /[^\p{L}\p{N}]*$/u.exec(word)![0].length; return [...Array(cut + 1).keys()].map(i => word.length - i); });
-  return words.some((_, i) => words.slice(i).some((last, length) => starts[i].some(start => ends[i + length].some(end => {
-    const cut = last.length - end;
-    const stretch = [start, ...words.slice(i + 1, i + length + 1)].join(' ');
-    return cut < stretch.length && matches(stretch.slice(0, stretch.length - cut)).length > 0;
-  }))));
+  if (marksOf(ledger, namespace).held.length === 0) return false;
+  const chars = [...phrase];
+  const inWord = wordChars(chars);
+  const space = chars.map(char => /\s/u.test(char));
+  // A mark that shows nothing (a variation selector) after the last letter does not hide the end of a text.
+  const unseen = chars.map(char => /(?=\p{M})\p{Default_Ignorable_Code_Point}/u.test(char));
+  const cuts = [...Array(chars.length + 1).keys()].filter(at => !(inWord[at - 1] && inWord[at]) || unseen[at]);
+  // A stretch neither starts nor ends in white space: the mark would be that of the stretch without it.
+  const starts = cuts.filter(at => at < chars.length && !space[at]);
+  const ends = cuts.filter(at => at > 0 && !space[at - 1]);
+  if (starts.length * ends.length > ceiling) return true;
+  return starts.some(start => ends.some(end => end > start && matches(chars.slice(start, end).join('')).length > 0));
 }
 
 // SC-008 annex A6: the withdrawn records whose whole text is inside this one, between any two of its words, whatever
@@ -667,18 +715,15 @@ export function repeatsWithdrawn(ledger: Ledger, namespace: string, phrase: stri
 const MAX_STRETCHES = 80_000;
 export function within(ledger: Ledger, namespace: string, text: string): string[] {
   const marks = marksOf(ledger, namespace);
-  if (marks.byMark.size === 0) return [];
+  if (marks.held.length === 0) return [];
   // The same text is asked for twice in one write: to replace, and to save.
   if (marks.within?.text !== text) marks.within = {text, found: stretches(ledger, namespace, text)};
   return marks.within.found;
 }
 
 function stretches(ledger: Ledger, namespace: string, text: string): string[] {
-  const {byMark, keyIds} = marksOf(ledger, namespace);
-  const found = new Set(matching(ledger, namespace, text));
-  // `matching` has checked that the key of every mark is there.
-  const ring = readKeyring();
-  if (ring.status !== 'ok') return [...found];
+  const {find, keys, makers, byMark} = recognise(marksOf(ledger, namespace).held);
+  const found = new Set(find(text).map(mark => mark.id));
   const lines = normalisedLines(text);
   const words = lines.flat();
   const all = words.length * (words.length + 1) / 2 <= MAX_STRETCHES;
@@ -692,9 +737,9 @@ function stretches(ledger: Ledger, namespace: string, text: string): string[] {
   }
   const order = [...starts];
   const runs = Math.max(1, Math.floor(MAX_STRETCHES / 10 / order.length));
-  for (const keyId of keyIds) {
-    const ask = markStretches(keyId, ring.keys.get(keyId)!, namespace, words, mark => {
-      for (const id of byMark.get(mark) ?? []) found.add(id);
+  for (const maker of makers) {
+    const ask = markStretches(maker.keyId, keys.get(maker.keyId)!, maker.namespace, words, mark => {
+      for (const {id} of byMark.get(mark) ?? []) found.add(id);
     });
     for (let i = 0; i < words.length; i++) ask(i, j => j < i + longest);
     if (!all) order.forEach((start, at) => ask(start, j => j < (order[at + runs] ?? words.length), j => j >= start + longest && starts.has(j + 1)));
@@ -704,7 +749,7 @@ function stretches(ledger: Ledger, namespace: string, text: string): string[] {
 
 // SC-014 rule 6: the check was skipped by name. What there is to record about it, and the operator is told.
 export function skippedCheck(ledger: Ledger, namespace: string): Array<[string, string]> {
-  if (marksOf(ledger, namespace).byMark.size === 0) return [];
+  if (marksOf(ledger, namespace).held.length === 0) return [];
   if (!ledger.warnings.some(warning => warning.warning === 'WITHDRAWAL_CHECK_SKIPPED')) {
     ledger.warnings.push({warning: 'WITHDRAWAL_CHECK_SKIPPED',
       detail: 'this command did not check for withdrawn text, as asked; the database records it'});

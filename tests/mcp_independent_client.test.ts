@@ -1,3 +1,4 @@
+import { HANG_MS } from './support/hang.ts';
 import assert from 'node:assert/strict';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
@@ -24,7 +25,7 @@ type Response = {jsonrpc: '2.0', id: Id, result?: Json, error?: {code: number, m
 
 function cli(command: string, scopePath: string, database: string, input: unknown, children: ChildProcess[]) {
   const child = spawn(process.execPath, [...NODE_FLAGS, 'src/cli.ts', command, scopePath, database],
-    {cwd: root, stdio: ['pipe', 'pipe', 'pipe'], timeout: 10_000, killSignal: 'SIGKILL'});
+    {cwd: root, stdio: ['pipe', 'pipe', 'pipe'], timeout: HANG_MS, killSignal: 'SIGKILL'});
   children.push(child);
   let stdout = '';
   let stderr = '';
@@ -159,7 +160,7 @@ function fixture(t: TestContext) {
 const observation = (key: string, text: string) =>
   ({source_ref: `fixture:${key}`, observed_at: '2026-11-30T10:00:00Z', text, idempotency_key: key});
 
-test('an MCP stdio client written without the SDK completes initialize, discovery, scoped search, status and shutdown', {timeout: 20_000}, async t => {
+test('an MCP stdio client written without the SDK completes initialize, discovery, scoped search, status and shutdown', {timeout: HANG_MS}, async t => {
   const {dir, children, scope, database} = fixture(t);
   const alpha = scope('alpha');
   const beta = scope('beta');
@@ -197,28 +198,31 @@ test('an MCP stdio client written without the SDK completes initialize, discover
   ]);
   assert.equal(list.error, undefined, JSON.stringify(list.error));
   const tools = (list.result as {tools: Array<{name: string, inputSchema?: {type?: unknown}}>}).tools;
-  assert.deepEqual(tools.map(tool => tool.name).sort(), ['cortex_find', 'cortex_get', 'cortex_search', 'cortex_status']);
+  assert.deepEqual(tools.map(tool => tool.name).sort(), ['cortex_context', 'cortex_explain', 'cortex_find', 'cortex_get', 'cortex_history', 'cortex_search', 'cortex_status']);
   for (const tool of tools) assert.equal(tool.inputSchema?.type, 'object', `${tool.name} inputSchema`);
 
-  // 3. cortex_search over the CLI-written store: only alpha, never text, never the revoked record.
+  // 3. cortex_search over the CLI-written store: only alpha, never the revoked record. Of the text, its first line.
   const search = await client.request('search-1', 'tools/call',
     {name: 'cortex_search', arguments: {query: PHRASE.toUpperCase(), limit: 50}});
   assert.equal(search.error, undefined, JSON.stringify(search.error));
   const searchResult = search.result as {isError?: boolean, structuredContent: {schema_version: string, status: string, data: {hits: Json[], truncated: boolean}}, content: Array<{type: string, text: string}>};
   assert.notEqual(searchResult.isError, true, JSON.stringify(searchResult));
-  assert.equal(searchResult.structuredContent.schema_version, '1');
+  assert.equal(searchResult.structuredContent.schema_version, '3');
   assert.equal(searchResult.structuredContent.status, 'ok');
   const {hits, truncated} = searchResult.structuredContent.data;
   assert.equal(truncated, false);
   assert.deepEqual(hits.map(hit => hit.record_id), [kept.record_id],
     `expected only the active alpha record; foreign=${foreign.record_id} revoked=${revoked.record_id}`);
+  const firstLine = `${PHRASE} kept in alpha`;
   for (const hit of hits) {
-    assert.deepEqual(Object.keys(hit).sort(), ['observed_at', 'record_id', 'source_ref', 'version']);
+    assert.deepEqual(Object.keys(hit).sort(), ['kind', 'observed_at', 'project', 'record_id', 'source_ref', 'untrusted_first_line', 'version']);
     assert.equal(hit.source_ref, 'fixture:alpha-kept');
     assert.equal(hit.version, 1);
+    assert.equal(hit.untrusted_first_line, firstLine);
   }
-  const wire = JSON.stringify(search.result);
-  for (const leaked of [PHRASE, 'kept in', 'beta', foreign.record_id as string, revoked.record_id as string]) {
+  // The first line of the note that was found travels; apart from it, no text of any note does.
+  const wire = JSON.stringify(search.result).replaceAll(firstLine, '');
+  for (const leaked of [PHRASE, 'kept in', 'revoked in', 'beta', foreign.record_id as string, revoked.record_id as string]) {
     assert.equal(wire.includes(leaked), false, `search reply leaks ${leaked}: ${wire}`);
   }
 

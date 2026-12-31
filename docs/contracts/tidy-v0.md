@@ -2,11 +2,11 @@
 
 **Status:** proposed, with [SC-019](../specs/SC-019-tidy-tray.md); the model with [SC-023](../specs/SC-023-tidy-with-model.md); joining with [SC-024](../specs/SC-024-verbatim-union.md). Names and shapes are not frozen. It is for whoever writes a detector (rules or a model) and for whoever shows the tray (the terminal, a conversation, a page): both use this interface and neither writes to the main database.
 
-Cortex proposes, a person answers, and nothing in the tray is used to answer anything before that. The data below is invented.
+Cortex proposes, a person answers, and nothing in the tray is used to answer anything before that. `search` and `find` only mark a hit that is in a contradiction which waits ([annex A1](../specs/SC-019-A1-pending-contradiction.md)). The data below is invented.
 
 ## Files
 
-- The tray is two tables, `tidy_proposals` and `tidy_passes`, in the proposal store that the person already configures ([its rules](mcp-v0-proposals.md#one-database-per-proposal-store) apply: one store per database, owner only). The main database gets one table, for [joining](#joining-two-notes-srctidy_unionts).
+- The tray is three tables, `tidy_proposals`, `tidy_passes` and `tidy_lessons`, and three small ones for [criteria](../specs/SC-029-criteria.md), in the proposal store that the person already configures ([its rules](mcp-v0-proposals.md#one-database-per-proposal-store) apply: one store per database, owner only). The main database gets one table for [joining](#joining-two-notes-srctidy_unionts), `union_sentences`, and one for the approved criteria, `criteria`.
 - It keeps the identifier and version of each note, the kind, the reason, who says it and the answer. It keeps no text, no hash of a text, and none of the hashes that `ver` gives.
 - Every proposal belongs to one principal and namespace. Those of another are as if they were not there.
 
@@ -29,6 +29,8 @@ tray.summary(main, scope);
 | `past_date` | `date_passed` | 1 |
 | `union` | `each_adds` | 2, and [which sentences](#joining-two-notes-srctidy_unionts) of them |
 
+One more kind, `lesson`, is about no note and is not proposed here: see [Candidate lessons](#candidate-lessons).
+
 There is no kind, reason or answer that withdraws a note. A malformed candidate, or a model name with spaces, refuses the whole call with `INVALID_INPUT`.
 
 The reply counts what happened to each candidate:
@@ -41,8 +43,9 @@ The reply counts what happened to each candidate:
 | `not_in_force` | A note is not in use now, or is not at that version |
 | `not_repeated` | It was proposed as `repeated` and it is not |
 | `left_out` | There was no room: at most 50 wait at once |
+| `resolved` | Only if there is any: the new ones that [a criterion of the person](../specs/SC-029-criteria.md) covered. They were applied, are not in `added` and take no room. It needs `main` open for writing; otherwise they wait until the tray is opened |
 
-A proposal does not expire. It goes by itself when any of its notes is corrected, set aside or withdrawn. `summary` gives `waiting`, `max`, `kinds` (how many of each), `left_out` (of the last call of each source) and `batches`, those applied, the last one first, with the `record_ids` of each card. It never gives a text.
+A proposal does not expire. It goes by itself when any of its notes is corrected, set aside or withdrawn; a contradiction goes only with a withdrawal, and otherwise is not offered until its notes are back ([annex A1](../specs/SC-019-A1-pending-contradiction.md)). `summary` gives `waiting`, `max`, `kinds` (how many of each), `left_out` (of the last call of each source) and `batches`, those applied, the last one first, with the `record_ids` of each card, and `out_of_reach`, the lessons that wait and cannot be read now. It never gives a text.
 
 ## Showing (`src/tidy_apply.ts`)
 
@@ -172,7 +175,7 @@ The order is refused whole, before any card, with `INVALID_INPUT` (shape, an ans
 
 | `code` | Meaning |
 |---|---|
-| `CHANGED` | A note, also the one that would stay, was corrected, set aside or withdrawn. `changed` names it and how it is now. The proposal leaves the tray |
+| `CHANGED` | A note, also the one that would stay, was corrected, set aside or withdrawn, or no read gives it as in force: its condition is not met, or it is of the agenda. `changed` names it and how it is now. The proposal leaves the tray |
 | `HASH_MISMATCH` | What was shown is not what there is now. Show it again |
 | `HAS_DEPENDENTS` | Another note derives from the one that would leave and would be erased with it, with no way back. Keep that one, or set it aside |
 | `JOIN_NOT_AVAILABLE` | The card does not say with which sentences: only one of kind `union` does. It goes on waiting |
@@ -184,7 +187,7 @@ A busy or damaged file stops the order with its error. Sending the same order ag
 
 ## Undoing
 
-`undo(tray, main, scope, id, apply)` takes a `batch_id` or a `proposal_id`. Without `apply` it says what would happen to each card alone. If two cards of a batch share a note, the earlier one says `CHANGED_SINCE` there; undoing the whole batch goes from the last card to the first, so it does undo both. Each card answers `undone`, `would_undo`, `already_undone` or `not_undone` with a `code`, and `notes`, the notes it was about.
+`undo(tray, main, scope, id, apply)` takes a `batch_id`, a `proposal_id` or, for all that a criterion did, its `criterion_id`. Without `apply` it says what would happen to each card alone. If two cards of a batch share a note, the earlier one says `CHANGED_SINCE` there; undoing the whole batch goes from the last card to the first, so it does undo both. Each card answers `undone`, `would_undo`, `already_undone` or `not_undone` with a `code`, and `notes`, the notes it was about.
 
 | `code` | Meaning |
 |---|---|
@@ -194,6 +197,8 @@ A busy or damaged file stops the order with its error. Sending the same order ag
 | `NOT_IN_DATABASE` | The database was restored from a copy, which does not say what the tidy did |
 
 `returns` are the notes that come back, and `not_in_use` those of them that derive from a note set aside, not served until that one is recovered.
+
+A contradiction that is undone waits again, as a new card with another `proposal_id`.
 
 ## Detecting with rules (`src/tidy_rules.ts`)
 
@@ -291,11 +296,33 @@ One sentence goes on each line. `lost` are those that stay out; they go on in th
 
 **Applying** makes the card again inside the write and compares its hash. The table `union_sentences` of the main database keeps, for each sentence, its note, version and number.
 
-**Copies.** A copy with such a union has version 6: `unions` lists every union of the copy as `{record_id, sentences: [{record_id, version, sentence}]}`, with `sentences` null for one written by hand. A union that the list lacks, or whose sentences do not fit, comes back set aside with the warning `UNION_NOT_CHECKED`; `cortex recover` puts it in use once the person has read it. One that was already history, joined again or corrected, is named in that warning too and is set aside if it comes back; the next copy goes on saying that it was not checked (`sentences: []`). Without the old texts (a copy made without `history`) the notes and the number of sentences are checked, not their words.
+**Copies.** A copy with such a union, or with any [criterion](../specs/SC-029-criteria.md), has version 7: `unions` lists every union of the copy as `{record_id, sentences: [{record_id, version, sentence}]}`, with `sentences` null for one written by hand. A union that the list lacks, or whose sentences do not fit, comes back set aside with the warning `UNION_NOT_CHECKED`; `cortex recover` puts it in use once the person has read it. One that was already history, joined again or corrected, is named in that warning too and is set aside if it comes back; the next copy goes on saying that it was not checked (`sentences: []`). Without the old texts (a copy made without `history`) the notes and the number of sentences are checked, not their words.
 
 **Withdrawing** either note undoes the union ([SC-008 annex A6](../specs/SC-008-A6-undoing-unions.md)): the other one is back whole. **Undoing** the card brings back both and erases the union, which leaves no mark as a withdrawn text. It answers `CHANGED_SINCE` if something rests on the union. If it is cut between the ledger and the database, neither the union nor its notes are served until the same order is sent again, which ends it.
 
 **Asking a model** (`prepareUnions`, `searchUnions`, in `src/tidy_model.ts`): one call for each pair that waits as `same_idea` of that model, which needs the exam of that kind. The notice, caps, receipts and `stopped` are those of [the search](#asking-a-model-srctidy_modelts), with a yes of its own. The reply is `{"code", "sentences": [numbers]}` and nothing else; anything more is thrown away. An empty list is a no and is not asked again while the notes do not change. One more table of the proposal store, `tidy_asked_union`, remembers it.
+## Candidate lessons
+
+Proposed with [SC-004 annex A1](../specs/SC-004-A1-lesson-candidates.md). A card of the kind `lesson` (reason `from_episodes`) is a statement that comes from [episodes](episodes-v0.md#candidate-lessons), and becomes a note only with a yes. Only `cortex lessons propose` puts one in the tray; it is seen, answered and undone with everything above, except this:
+
+- **The tray has a reference**: the identifier of the lesson, the path of the episode file with its text and, once answered, the identifiers of the episodes that its card had.
+- **`new TidyStore(path, {mainPath, lessons})`** needs `lessons`, the way to read that file: `lessonReader(databasePath)` of `src/lessons.ts`. `cortex ordenar` gives it. Without it, or with the file away, those lessons are counted in `out_of_reach`, not in `waiting` or `kinds`, none is lost, and `showBatch` of `lesson` fails with `UNAVAILABLE`.
+- **The card** has `notes` empty and one more field, `lesson`. `said_by.source` may also be `person`.
+
+| Field of `lesson` | What it is |
+|---|---|
+| `text`, `project`, `source_ref`, `observed_at` | Exactly what a yes saves. `source_ref` names the episodes; `observed_at` is the latest date of them, or that of the proposal |
+| `statement`, `applies_when`, `not_when` | Its three parts. A `when` that is null is not known: point it out |
+| `episodes` | The ones that hold it, whole, as `cortex episodes show` gives them |
+| `cases`, `told` | How many of those are cases with a proof, those that share one as one, and how many accounts without a proof |
+| `ended_otherwise`, `inconclusive`, `ended_alike` | The other episodes of the same intent and project: with the opposite result, with none that decides (`partial`, `unknown`), and with the same one |
+
+Its answers are `approve`, `reject` and `later`, without `record_id`. The hash covers all of the card, so an episode recorded or forgotten since is `HASH_MISMATCH`.
+
+- `approve` goes through the entry of any accepted proposal, with its checks, and gives an ordinary note with the door of the yes. `reject` changes no note.
+- The codes it adds: `ALREADY_SAVED` and `SIMILAR_NOTE` (a note says the same, or almost) and `NOTE_SET_ASIDE` (one set aside does; recover it), with the notes in `changed`. The card goes on waiting. `CHANGED` here means that nothing holds the lesson any more, or that it held a withdrawn or forgotten text: it says neither which nor why, and it has no `changed`.
+- Undoing sets the note aside; `cortex recover` brings it back. If it was corrected since, or undone and then recovered by hand, `CHANGED_SINCE`; if withdrawn, `WITHDRAWN`. `returns` is empty. With `undone` and `would_undo` come `also_affected`, the notes that derive from it, and `also_claims`, the conclusions that rest on any of them: they stop being used with it, and come back with it.
+- While lessons wait, every order of the tray that reads them looks for withdrawn texts in them and in their episodes, at the [cost of reading episodes](episodes-v0.md#cost): with many long ones, some seconds, and tens on a busy machine.
 
 ## The command
 
@@ -305,11 +332,11 @@ cortex ordenar lista    <scope.json> <database> <proposal-store> [--json]
 cortex ordenar ver      <scope.json> <database> <proposal-store> <kind> [--skip <n>] [--limit <n>] [--json]
 cortex ordenar ver      <scope.json> <database> <proposal-store> <batch_id|proposal_id> [--json]
 cortex ordenar aplicar  <scope.json> <database> <proposal-store> [--json] < order.json
-cortex ordenar deshacer <scope.json> <database> <proposal-store> <batch_id|proposal_id> [--yes] [--json]
+cortex ordenar deshacer <scope.json> <database> <proposal-store> <batch_id|proposal_id|criterion_id> [--yes] [--json]
 ```
 
 `buscar --con-modelo` searches with the rules and then shows the notice of the model, without sending anything; with `--huella` and its fingerprint it asks. `--json` adds `model` with the objects of that section. With `--unir` it asks which sentences to join instead, and `--json` adds `unions`. Without `--con-modelo`, `buscar` neither reads the configuration of the model nor calls it.
 
-`--json` prints the objects above, with hidden characters escaped as `\uXXXX`. Without it the output is plain Spanish, with every text behind a `|` margin. `ver` with a batch or a card already applied shows what undoing it would do, as `deshacer` without `--yes`.
+`--json` prints the objects above, with hidden characters escaped as `\uXXXX`. That of `lista` adds `criteria`: what they resolved since the last time (`resolved`), those that stopped (`stopped`), the cards on which two clash (`clashes`) and how many rules wait for a yes (`suggested`). Without it the output is plain Spanish, with every text behind a `|` margin. `ver` with a batch or a card already applied shows what undoing it would do, as `deshacer` without `--yes`.
 
 Exit status: 0 done, 1 refused, some card not applied or not undone, or a search with the model that ended early, 2 wrong arguments. Errors are one JSON line on stderr, never with a text.

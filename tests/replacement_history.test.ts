@@ -1,5 +1,6 @@
 // SC-008 annex A5: why a note is no longer current, what replaced it and what was decided before, also after a restore;
 // and one note that replaces several with one yes. Invented data only.
+import { HANG_MS } from './support/hang.ts';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash, createHmac } from 'node:crypto';
@@ -8,6 +9,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test, type TestContext } from 'node:test';
 import { parseBatch, runBatch } from '../src/batch.ts';
+import { SCHEMA_VERSION } from '../src/schema.ts';
 import { Store } from '../src/store.ts';
 import { NODE_FLAGS, OBSERVED, observeInput, proposalsFixture, revokeInput, root, scope, type Json } from './support/proposals.ts';
 
@@ -206,6 +208,31 @@ test('C1: a reason that an older program writes while the others are compared is
   });
   assert.equal(written, true);
   assert.deepEqual(left, ['cambió el proveedor', null]);
+});
+
+// Every stretch of a reason that is mostly punctuation or single letters is a candidate: 1024 bytes of them would keep
+// the first open busy for many minutes. Past a ceiling the reason is erased without comparing, the safe side.
+const PROSE = 'porque el equipo de prueba cambió de proveedor en otoño, y el riego pasó a otro turno; '.repeat(11).slice(0, 1000);
+
+test('C1: an old reason with too many places to cut is erased without comparing them all; long prose is compared and kept', t => {
+  let compared = 0;
+  const left = oldReasons(t, ['a.'.repeat(512), PROSE], () => {
+    compared += 1;
+    assert.ok(compared <= 100_000, 'the comparison of one reason has no ceiling');
+  });
+  assert.deepEqual(left, [null, PROSE]);
+  assert.ok(compared > 1000, `${compared} marks were made`);
+});
+
+test('C1: with nothing withdrawn, an old reason with many places to cut is kept', t => {
+  const f = proposalsFixture(t);
+  const id = f.seed('a', TUESDAY);
+  correct(f, id, THURSDAY, 'c');
+  const db = new DatabaseSync(f.database);
+  db.prepare(PUT_REASON).run('a.'.repeat(512), id);
+  db.exec("DELETE FROM cortex_meta WHERE key='reasons_checked'");
+  db.close();
+  assert.deepEqual(f.main(store => store.supersessions(scope.namespace)).map(row => row.reason), ['a.'.repeat(512)]);
 });
 
 // ── C2: what get and the history say ───────────────────────────────────────
@@ -438,7 +465,7 @@ function allOrNone(f: Fixture, ids: string[], label: string): boolean {
   return by.length > 0;
 }
 
-test('C3: a yes to several notes cut at any step replaces all of them or none', {timeout: 600_000}, async t => {
+test('C3: a yes to several notes cut at any step replaces all of them or none', {timeout: HANG_MS}, async t => {
   await cuts(() => {
     const f = proposalsFixture(t);
     const ids = several(f);
@@ -452,7 +479,7 @@ test('C3: a yes to several notes cut at any step replaces all of them or none', 
   });
 });
 
-test('C3: a batch that replaces several and retires another, cut at any step, does all or nothing', {timeout: 600_000}, async t => {
+test('C3: a batch that replaces several and retires another, cut at any step, does all or nothing', {timeout: HANG_MS}, async t => {
   await cuts(() => {
     const f = proposalsFixture(t);
     const ids = several(f);
@@ -460,7 +487,7 @@ test('C3: a batch that replaces several and retires another, cut at any step, do
     const input = JSON.stringify(batchOf([note('m', MERGED, {replaces: ids.map(record_id => ({record_id, expected_version: 1}))})], [revoke(gone)]));
     const run = (env: Json) => new Promise<{signal: NodeJS.Signals | null; stderr: string}>(resolve => {
       const child = spawn(process.execPath, [...NODE_FLAGS, '--import', './tests/support/accept_hook.ts', 'src/cli.ts', 'batch',
-        f.scopePath, f.database], {cwd: root, env: {...process.env, ...env}, timeout: 120_000});
+        f.scopePath, f.database], {cwd: root, env: {...process.env, ...env}, timeout: HANG_MS});
       let stderr = '';
       child.stdout.resume();
       child.stderr.setEncoding('utf8').on('data', chunk => { stderr += chunk; });
@@ -711,7 +738,7 @@ test('a database of the version before is read as it is, and says that the reaso
   assert.deepEqual(texts(v.f.database, v.chain[2]), [TUESDAY, THURSDAY, FRIDAY]);
   v.f.main(() => {});
   assert.deepEqual(get(v.f.database, ...every(v)), before);
-  assert.deepEqual(new DatabaseSync(v.f.database).prepare('PRAGMA user_version').get()!.user_version, 7);
+  assert.deepEqual(new DatabaseSync(v.f.database).prepare('PRAGMA user_version').get()!.user_version, 10);
 });
 
 test('the tables refuse a reason without its departure, and one that changes', t => {
@@ -726,4 +753,10 @@ test('the tables refuse a reason without its departure, and one that changes', t
     ['another reason', `UPDATE departures SET reason_code='other' WHERE id='${v.gone}'`],
     ['a reason taken out', `DELETE FROM departures WHERE id='${v.gone}'`],
   ]) assert.throws(() => db.exec(sql), /impossible|constraint/i, name);
+});
+
+test('the annex of the record fields does not deny the history that a copy can carry', () => {
+  const annex = readFileSync(new URL('../docs/specs/SC-006-A4-record-fields.md', import.meta.url), 'utf8');
+  assert.doesNotMatch(annex, /still does not carry the history/);
+  assert.match(annex, /\{"history": true\}.*\(SC-008-A5-replacement-history\.md\)/);
 });

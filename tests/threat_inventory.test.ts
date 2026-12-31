@@ -1,3 +1,5 @@
+import { proposalStore } from './support/clock.ts';
+import { HANG_MS, measured } from './support/hang.ts';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -9,6 +11,7 @@ import { test, type TestContext } from 'node:test';
 import { identityFrom, isExpired } from '../src/identity.ts';
 import { PROPOSAL_TOOLS } from '../src/mcp_propose.ts';
 import { TOOLS } from '../src/mcp_schema.ts';
+import { TIDY_TOOLS } from '../src/mcp_tidy.ts';
 import { ProposalStore } from '../src/proposal_store.ts';
 import { CortexError, Store } from '../src/store.ts';
 
@@ -41,7 +44,7 @@ function marked(t: TestContext) {
 
 function cli(w: Workspace, operation: string, input: unknown, db = w.db) {
   return spawnSync(process.execPath, [...NODE, join(root, 'src', 'cli.ts'), operation, w.scope, db],
-    {input: JSON.stringify(input), encoding: 'utf8', timeout: 30_000, killSignal: 'SIGKILL'});
+    {input: JSON.stringify(input), encoding: 'utf8', timeout: HANG_MS, killSignal: 'SIGKILL'});
 }
 
 function ok(w: Workspace, operation: string, input: unknown, db = w.db) {
@@ -71,10 +74,13 @@ test('injection: a note that gives orders is returned as data and reaches no too
   t.after(() => store.close());
   assert.equal((store.execute(scope, 'get', {record_id: poisoned}) as {text: string}).text, ORDER);
   assert.equal((store.execute(scope, 'get', {record_id: kept}) as {text: string}).text, 'plain kept text');
-  // The whole MCP surface: four reads, two proposals and the status of one. Nothing accepts, rejects,
+  // The whole MCP surface: five reads, three proposals and the status of one. Nothing accepts, rejects,
   // revokes or restores.
-  assert.deepEqual([...TOOLS, ...PROPOSAL_TOOLS].map(tool => tool.name).sort(), ['cortex_find', 'cortex_get', 'cortex_proposal_status',
-    'cortex_propose_observe', 'cortex_propose_revoke', 'cortex_search', 'cortex_status']);
+  assert.deepEqual([...TOOLS, ...PROPOSAL_TOOLS].map(tool => tool.name).sort(), ['cortex_context', 'cortex_explain', 'cortex_find', 'cortex_get', 'cortex_history', 'cortex_proposal_status',
+    'cortex_propose_correct', 'cortex_propose_observe', 'cortex_propose_revoke', 'cortex_search', 'cortex_status']);
+  // With --tidy, one more read, one that looks for proposals and two that ask the person: none takes an answer.
+  assert.deepEqual(TIDY_TOOLS.map(tool => tool.name).sort(), ['cortex_tidy_ask', 'cortex_tidy_batch', 'cortex_tidy_search', 'cortex_tidy_undo']);
+  assert.deepEqual(TIDY_TOOLS.flatMap(tool => Object.keys(tool.inputSchema.properties ?? {})).sort(), ['batch_hash', 'id', 'join', 'kind', 'kind', 'skip', 'skip', 'with_model']);
   assert.equal(cli(w, 'accept', {}).status, 2);
 });
 
@@ -179,7 +185,7 @@ test('links: a restore-lock that is a dangling link ends in a typed error, not i
   const started = Date.now();
   assert.throws(() => new Store(w.db, false, undefined, undefined, {exclusive: true, restoreWaitMs: 200}).close(),
     (error: CortexError) => error.code === 'RESTORE_IN_PROGRESS');
-  assert.ok(Date.now() - started < 5000);
+  measured(t, Date.now() - started, 5000, 'typed error for a dangling restore lock');
 });
 
 // ---- Base or queue truncated half way ----
@@ -297,7 +303,7 @@ test('OPEN, old copy: an old ledger and watermark that agree restore text withdr
   const restore = (target: string, watermark: string) => {
     writeFileSync(target + '.withdrawn', oldLedger, {mode: 0o600});
     return spawnSync(process.execPath, [...NODE, join(root, 'src', 'cli.ts'), 'restore', w.scope, target],
-      {input: JSON.stringify(bundle), encoding: 'utf8', timeout: 30_000, killSignal: 'SIGKILL',
+      {input: JSON.stringify(bundle), encoding: 'utf8', timeout: HANG_MS, killSignal: 'SIGKILL',
         env: {...process.env, CORTEX_WITHDRAWAL_WATERMARK: watermark}});
   };
   // A watermark kept apart from the copy detects the old ledger: nothing is restored.
@@ -396,7 +402,7 @@ test('clock: an identity seen as expired stays expired when the clock goes back'
 test('clock: a proposal already marked expired stays expired when the clock goes back', t => {
   const w = marked(t);
   let now = EPOCH;
-  const queue = new ProposalStore(w.proposals, {mainPath: w.db, now: () => now, ttlMs: HOUR});
+  const queue = proposalStore(w.proposals, {mainPath: w.db, now: () => now, ttlMs: HOUR});
   t.after(() => queue.close());
   const made = queue.create(scope, 'observe', proposal('a', 'stale'));
   now += 2 * HOUR;
@@ -411,7 +417,7 @@ test('clock: a proposal already marked expired stays expired when the clock goes
 test('clock: a proposal is not shown under a clock earlier than its own creation', t => {
   const w = marked(t);
   let now = EPOCH;
-  const queue = new ProposalStore(w.proposals, {mainPath: w.db, now: () => now, ttlMs: HOUR});
+  const queue = proposalStore(w.proposals, {mainPath: w.db, now: () => now, ttlMs: HOUR});
   t.after(() => queue.close());
   const made = queue.create(scope, 'observe', proposal('a', 'stale'));
   assert.equal(queue.show(made.proposal_id).payload?.text, 'stale');
@@ -427,7 +433,7 @@ test('clock: a proposal is not shown under a clock earlier than its own creation
 test('clock: a proposal from a later time can still be rejected', t => {
   const w = marked(t);
   let now = EPOCH;
-  const queue = new ProposalStore(w.proposals, {mainPath: w.db, now: () => now, ttlMs: HOUR});
+  const queue = proposalStore(w.proposals, {mainPath: w.db, now: () => now, ttlMs: HOUR});
   t.after(() => queue.close());
   const made = queue.create(scope, 'observe', proposal('a', 'stale'));
   now = EPOCH - 24 * HOUR;
@@ -566,7 +572,7 @@ test('evaluator manipulation: nothing promotes a candidate, and acceptance needs
   t.after(() => queue.close());
   const made = queue.create(scope, 'observe', proposal('candidate', 'SYNTHETIC-CANDIDATE'));
   const accept = (...extra: string[]) => spawnSync(process.execPath, [...NODE, join(root, 'src', 'cli.ts'), 'proposals', 'accept',
-    w.scope, w.db, w.proposals, made.proposal_id, ...extra], {encoding: 'utf8', timeout: 30_000, killSignal: 'SIGKILL'});
+    w.scope, w.db, w.proposals, made.proposal_id, ...extra], {encoding: 'utf8', timeout: HANG_MS, killSignal: 'SIGKILL'});
   assert.equal(accept().status, 2);
   assert.equal(accept('--hash', '0'.repeat(64)).status, 1);
   assert.equal(queue.show(made.proposal_id).state, 'PENDING');
@@ -609,7 +615,7 @@ test('permissions: a main database that another group can write is refused', t =
   const gid = statSync(w.db).gid + 1;
   const run = spawnSync(process.execPath, [...NODE, '--import', `data:text/javascript,process.getgid=()=>${gid}`,
     join(root, 'src', 'cli.ts'), 'search', w.scope, w.db],
-  {input: JSON.stringify({query: 'private', limit: 1}), encoding: 'utf8', timeout: 30_000, killSignal: 'SIGKILL'});
+  {input: JSON.stringify({query: 'private', limit: 1}), encoding: 'utf8', timeout: HANG_MS, killSignal: 'SIGKILL'});
   assert.equal(run.status, 1, run.stdout);
   assert.equal(JSON.parse(run.stderr).error, 'UNAVAILABLE');
   assert.match(JSON.parse(run.stderr).detail, /^DATABASE_OPEN_TO_OTHERS:/);
@@ -628,7 +634,7 @@ test('truncation: a deleted database is not started again beside its ledger, and
   assert.match(JSON.parse(lost.stderr).detail, /^DATABASE_MISSING:/);
   assert.equal(existsSync(w.db), false);
   const run = spawnSync(process.execPath, [...NODE, join(root, 'src', 'cli.ts'), 'restore', w.scope, w.db],
-    {input: JSON.stringify(bundle), encoding: 'utf8', timeout: 30_000, killSignal: 'SIGKILL',
+    {input: JSON.stringify(bundle), encoding: 'utf8', timeout: HANG_MS, killSignal: 'SIGKILL',
       env: {...process.env, CORTEX_WITHDRAWAL_WATERMARK: revoked.watermark}});
   assert.equal(run.status, 0, run.stderr);
   assert.deepEqual(ok(w, 'export', {}).records, bundle.records);
@@ -656,7 +662,7 @@ for (const [kind, link] of [['symbolic', symlinkSync], ['hard', linkSync]] as co
     const state = join(w.dir, 'state');
     const run = (operation: string, input: unknown) => spawnSync(process.execPath,
       [...NODE, join(root, 'src', 'cli.ts'), operation, w.scope, w.db],
-      {input: JSON.stringify(input), encoding: 'utf8', timeout: 30_000, env: {...process.env, CORTEX_STATE_DIR: state}});
+      {input: JSON.stringify(input), encoding: 'utf8', timeout: HANG_MS, env: {...process.env, CORTEX_STATE_DIR: state}});
     const first = JSON.parse(run('observe', observation('a', 'first')).stdout).record_id;
     const second = JSON.parse(run('observe', observation('b', 'second')).stdout).record_id;
     const plain = run('revoke', revocation('r1', first));

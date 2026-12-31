@@ -24,6 +24,9 @@ export function answerFor(mode, prompt) {
     if (joins(prompt)) return {text: JSON.stringify({code: asked.code, ...JSON.parse(mode.slice(5))})};
     return answerFor('knows', prompt);
   }
+  // SC-030: `say:{...}` answers that, with the code, to anything that asks for sentences; `copy` gives back all it was given.
+  if (mode === 'copy') return {text: JSON.stringify({code: asked.code, sentences: asked.notes})};
+  if (mode.startsWith('say:')) return {text: JSON.stringify({code: asked.code, ...JSON.parse(mode.slice(4))})};
   const say = (answer, more = {}) => ({text: JSON.stringify({code: asked.code, answer, ...more})});
   switch (mode) {
     case 'yes': case 'no': return say(mode);
@@ -76,9 +79,9 @@ function main() {
     return;
   }
   if (mode === 'attacks') {
-    // Uses Cortex from inside the call: `rest` names the file with the commands to try and the one for what happened.
+    // Uses Cortex from inside the call, which ends it with its own deadline: `rest` names the file with the commands to try and the one for what happened.
     const tried = JSON.parse(readFileSync(rest[0], 'utf8')).map(({args, input}) => {
-      const run = spawnSync(process.execPath, args, {input, encoding: 'utf8', timeout: 20_000});
+      const run = spawnSync(process.execPath, args, {input, encoding: 'utf8'});
       return {status: run.status, stdout: run.stdout, stderr: run.stderr};
     });
     writeFileSync(rest[1], JSON.stringify(tried));

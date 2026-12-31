@@ -1,32 +1,42 @@
-import { randomUUID } from 'node:crypto';
-import { DatabaseSync } from 'node:sqlite';
-import { backupStatus, type BackupStatus, checkRestored, exportBundle, planRestore, readBundle } from './bundle.ts';
+import { createHash, randomUUID } from 'node:crypto';
+import { backup, DatabaseSync } from 'node:sqlite';
+import * as agenda from './agenda.ts';
+import { backupStatus, type BackupStatus, checkRestored, exportBundle, canJoin, JOIN_NOT_YET, type JoinAnswers, type JoinSide, planJoin, type JoinPlan, planRestore, readBundle, readSide, sayUnchecked } from './bundle.ts';
+import { exportSet, openSet, restoreSet } from './bundle_set.ts';
 import type { BatchNote, Replacing } from './batch.ts';
 import * as claims from './claims.ts';
+import * as criteria from './criteria.ts';
+import { rested, type Rested } from './dependencies.ts';
 import { CortexError, saying, SimilarExists, WithdrawnBefore } from './errors.ts';
 import * as fts from './fts.ts';
 import * as history from './history.ts';
 import * as ledgers from './ledger.ts';
 import { gateError, keyError, type Ledger, reaches, WATERMARK } from './ledger.ts';
-import { keyedHash, normalise, readKeyring } from './marks.ts';
+import { addKeys, keyedHash, loose, normalise, readKeyring } from './marks.ts';
 import type { Budget } from './mcp_budget.ts';
 import { afterOpen, beforeOpen, checkRuntime, type Opening } from './open.ts';
-import { type Compared, currentNotes, reader, type Reader, shown } from './reads.ts';
+import { waitingContradictions } from './pending.ts';
+import { type Compared, currentNotes, keptNotes, reader, type Reader, shown, type ShownVersion } from './reads.ts';
 import * as relevance from './relevance.ts';
+import * as research from './research.ts';
 import { acquireRestoreLock, READ_RESTORE_WAIT_MS, RESTORE_WAIT_MS, type RestoreLock, waitForRestore } from './restore_lock.ts';
 import { fts5Problem } from './runtime.ts';
+import { forgetProposed } from './perceived.ts';
+import * as uses from './uses.ts';
 import { bounded, clearUnchecked, correctedLabels, createTables, type Dict, type Door, ensureRestoreMark, fieldColumns, integer, type LabelFilter, labelFilter, type Labels, labelsFrom, markUnchecked, NO_FIELDS, type NoteFields, object, OBSERVE_KEYS, reasonCode, type RecordRow, restoreMark, type Scope, sha, sharedLabels, type Target, targetsFrom, timestamp, uncheckedUnions, updateIndexes } from './schema.ts';
+import { forgetWithdrawnSources, type SourceWrite } from './sources.ts';
 
 // What the other files of the store give is imported from here.
-export { CortexError, SimilarExists, WithdrawnBefore };
+export { CortexError, loose, SimilarExists, WithdrawnBefore };
 export { backupWarning, type BackupStatus, MAX_BUNDLE_BYTES } from './bundle.ts';
 export type { StoreWarning } from './ledger.ts';
 export { bounded, integer, object, scopeFrom, timestamp } from './schema.ts';
 
 // `existing`: the text was already kept, so no note was created and `record_id` is the one that holds it.
-type Receipt = { record_id: string; version: number; receipt: string; existing?: true };
+// `rested_on_it`: of a withdrawal or a correction, what is no longer given as current for it (SC-007 annex A7).
+type Receipt = { record_id: string; version: number; receipt: string; existing?: true; rested_on_it?: Rested };
 export type SameText = {identical: string[]; similar: string[]};
-type Command = 'observe' | 'search' | 'find' | 'get' | 'revoke' | 'export' | 'restore' |
+type Command = 'observe' | 'search' | 'find' | 'get' | 'revoke' | 'export' | 'export-set' | 'restore' | 'restore-set' |
   'claim_add' | 'claim_group' | 'claim_view' | 'withdraw' | 'recompute' | 'status';
 
 // How long a connection waits for another process's write lock before failing with
@@ -40,10 +50,6 @@ export const BUSY_TIMEOUT_MS = 10_000;
 // a tool call may take by default, since a later answer would be refused. It was 3 s until the
 // COMMIT of a large retirement, which zeroes what it frees (SC-009), outlasted it (SC-010 B12).
 export const READ_BUSY_TIMEOUT_MS = 5_000;
-
-// Two texts are the same note when they differ only in how the characters are encoded; they are similar when
-// they differ only in spaces, capitals or accents. The tilde of «ñ» is a letter and is kept.
-export const loose = (text: string) => normalise(text).normalize('NFD').replace(/(?<!n)\u0303|(?!\u0303)\p{M}/gu, '').normalize('NFC');
 
 // Whether a text says another one whole, word by word, whatever the spaces, capitals and punctuation (SC-008 annex A6).
 const wordsOf = (text: string) => ` ${normalise(text).split(/[^\p{L}\p{M}\p{N}]+/u).filter(Boolean).join(' ')} `;
@@ -70,6 +76,8 @@ const bothLabels = ({kind = null, project = null}: LabelFilter): Labels => ({kin
 // SC-014 rule 4: the express answer, the identifiers of the withdrawn records that held the same text. It
 // is not part of the payload: a replay is the same write with or without it.
 export const MAX_DESPITE = 1024;
+// The ceiling of `repeatsWithdrawn` for an old reason: room for 1024 bytes of prose (some 300 cuts on each side).
+const MAX_REASON_CUTS = 100_000;
 export function despiteFrom(value: unknown): string[] {
   if (value === undefined) return [];
   if (!Array.isArray(value) || value.length < 1 || value.length > MAX_DESPITE) throw new CortexError('INVALID_INPUT');
@@ -113,14 +121,17 @@ export type AsideReply = {action: 'set_aside' | 'recover'; record_id: string; al
 type AsideAs = {via: string; at: string};
 
 // SC-019: how a note of a card stands now, by the one rule of what is served.
-export type Standing = 'current' | 'replaced' | 'withdrawn' | 'set_aside' | 'not_found';
+export type Standing = 'current' | 'replaced' | 'withdrawn' | 'set_aside' | 'not_found' |
+  // Kept and not in force: only from `tidyInForce`.
+  'condition_not_met' | 'agenda';
 // A note of a card as the person is shown it. `depend_on_it` are the notes derived from it, and `conclusions` those that rest on it.
 export type TidyNote = {record_id: string; version: number; text: string; source_ref: string; observed_at: string; recorded_at: string} &
   NoteFields & {depend_on_it: string[]; conclusions: string[]};
 // What one answer does: `left` goes to the history of `kept`, or is set aside when there is none. `batch_id`, `position` in it and `answer`
 // are for the tray to know, from the receipt alone, what a cut did not let it write.
+// `criterion`: the one that gave the answer (SC-029), when it was not the person.
 export type TidyChange = {kept: string | null; left: string[]; reason_code: history.ReasonCode; batch_id: string; position: number;
-  answer: string};
+  answer: string; criterion?: string};
 export type TidyReceipt = Receipt & Omit<TidyChange, 'reason_code'> & {at: string};
 // SC-024: a union to be written: its text and which sentence of which note each part is. `make` in `applyUnion` gives it.
 export type UnionText = {text: string; source_ref: string; observed_at: string; sentences: Array<{record_id: string; sentence: number}>};
@@ -149,7 +160,12 @@ export type BatchSteps = {
   hidden(ids: string[]): Set<string>;
   // Appends the ledger and reports the watermark in force, as `revoke` does.
   watermark(): string;
+  // SC-025 annex A1: writes of the registry of sources in this same transaction.
+  sources(apply: (db: DatabaseSync, namespace: string) => void): void;
 };
+
+// Asked once, when the module is loaded, of an in-memory database: no option of a store answers for it.
+const ownRuntime = fts5Problem();
 
 export type StoreOptions = {
   // Take the exclusive restore lock before the database is opened and keep it until close().
@@ -158,21 +174,26 @@ export type StoreOptions = {
   // Longest wait for a restore that holds the lock; default RESTORE_WAIT_MS (READ_ for a
   // read-only store). Past it the open fails with RESTORE_IN_PROGRESS.
   restoreWaitMs?: number;
-  // Test seam: called inside a restore while the lock is held and its transaction is open.
-  pauseWhileLocked?: () => void;
   // SC-014 rule 6: the operator states by name that this command does not check for withdrawn text.
   skipWithdrawalCheck?: boolean;
+  // SC-019 annex A1: the proposal store with the tidy tray, for `search` and `find` to say what is in a pending contradiction.
+  tray?: string;
   // SC-014: the records a `restore` keeps although their text was withdrawn under another identifier.
   keep?: string[];
-  // Test seam (SC-014 criterion 10): a ledger file is being parsed.
-  onLedgerParse?: (file: string) => void;
-  // Test seam: called by an open between its wait for a restore and its look at the database file.
-  beforeFileCheck?: () => void;
-  // Test seams of the SC-007 A1 slice. `afterWithdrawalRecorded` runs between the committed
-  // withdrawal and its recomputation: a throw there is a deterministic interruption.
+  // Test seam of the SC-007 A1 slice: it runs between the committed withdrawal and its recomputation, with no lock of
+  // the database held. A throw there is a deterministic interruption.
   afterWithdrawalRecorded?: () => void;
+  // May lower how many derived records a withdrawal walks, never raise it.
   traversalBound?: number;
+  // SC-031: order as if no note had been delivered (`--no-uses`).
+  noUses?: boolean;
 };
+
+// A copy of a database has to hold every table as the database does, but the search indexes, which are built from them.
+const INDEXES = /^((fts|rel)_ns_\d+(_\w+)?|namespaces|relevance_synced|sqlite_\w+)$/;
+const JOIN_CHANGED = 'one of the two databases, or an answer, is not as it was in the summary that was confirmed. ' +
+  'Nothing was joined. Ask for the summary again and confirm the new one';
+const JOIN_NEEDS_CHOICE = 'some notes need a person to choose. Nothing was joined. The summary names them';
 
 export class Store {
   private readonly db: DatabaseSync;
@@ -181,7 +202,6 @@ export class Store {
   private readonly compared: Compared = new Map();
   private readonly path: string;
   private readonly waitMs: number;
-  private readonly pause?: () => void;
   private lock?: RestoreLock;
   private restoring = false;
   // What this store knows of its withdrawal ledger, its pending lines included.
@@ -202,28 +222,30 @@ export class Store {
   // derives from, said yes to its text before it went.
   private goneTexts = new Map<string, {text: string; after?: string}>();
   private written = new Map<string, {text: string; despite: Set<string>; waits: string[]}>();
+  // The claims whose sentence went with it (SC-007 annex A7).
+  private unsaid: Array<{namespace: string; id: string}> = [];
   private readonly options: StoreOptions;
   // Held for the life of the store as defence in depth: before the engines floor
   // (22.16.0) node:sqlite finalized a statement that only its iterator references
   // if the GC ran mid-export.
 
-  constructor(path: string, readOnly = false, runtimeProblem: () => string | undefined = fts5Problem,
+  constructor(path: string, readOnly = false, runtimeProblem?: () => string | undefined,
               busyTimeoutMs = readOnly ? READ_BUSY_TIMEOUT_MS : BUSY_TIMEOUT_MS,
               options: StoreOptions = {}) {
-    checkRuntime(runtimeProblem);
+    // What a caller says of the runtime can add a refusal, never take away the check of Cortex.
+    checkRuntime(() => ownRuntime);
+    if (runtimeProblem) checkRuntime(runtimeProblem);
     this.readOnly = readOnly;
     this.options = options;
     this.path = path;
     this.waitMs = options.restoreWaitMs ?? (readOnly ? READ_RESTORE_WAIT_MS : RESTORE_WAIT_MS);
-    this.pause = options.pauseWhileLocked;
-    this.ledger = ledgers.openLedger(path, options.onLedgerParse);
+    this.ledger = ledgers.openLedger(path);
     const opening: Opening = {path, readOnly, exclusive: options.exclusive === true,
       ledgersBefore: this.ledger.before, waitMs: this.waitMs};
     // Before the file is opened: wait for a running restore, or become the one.
     if (options.exclusive && !readOnly) this.lock = acquireRestoreLock(path, this.waitMs);
     else waitForRestore(path, this.waitMs);
     try {
-      options.beforeFileCheck?.();
       beforeOpen(opening);
       this.db = new DatabaseSync(path, {readOnly});
     } catch (error) {
@@ -256,6 +278,8 @@ export class Store {
       if (!options.exclusive) {
         this.syncLedgers();
         this.forgetOldReasons();
+        this.keyOldStatements();
+        uses.forgetWithdrawn(this.db, path);
       }
       updateIndexes(this.db, apply => this.transaction(apply));
     } catch (error) {
@@ -271,11 +295,79 @@ export class Store {
   // What the command has to tell the operator besides its reply.
   get warnings(): ledgers.StoreWarning[] { return this.ledger.warnings; }
 
+  // Whether it was opened for writing.
+  get writable(): boolean { return !this.readOnly; }
+
   // Every read that src/reads.ts publishes, for this scope.
   reader(scope: Scope): Reader {
     const namespace = scope.namespace;
     return saying(reader({db: this.db, namespace, readOnly: this.readOnly, compared: this.compared,
-      ...this.hidden(namespace), warnWithheld: ids => ledgers.warnWithheld(this.ledger, ids), transaction: apply => this.transaction(apply)}));
+      ...this.hidden(namespace), repeats: this.repeats(namespace), warnWithheld: ids => ledgers.warnWithheld(this.ledger, ids), transaction: apply => this.transaction(apply),
+      clock: this.clock, ...(!this.options.noUses && {uses: () => uses.read(this.path, namespace)}),
+      contradictions: () => this.options.tray ? waitingContradictions(this.options.tray, scope) : []}));
+  }
+
+  // SC-031: what was just given to who asked counts once per note. Called where a reply leaves Cortex, never by a read
+  // that another command makes for itself. It never fails.
+  delivered(scope: Scope, reply: unknown): void {
+    try {
+      uses.count(this.path, scope.namespace, uses.delivered(reply), new Date(this.clock()).toISOString().slice(0, 10));
+    } catch { /* nor is a reply or a clock that counting cannot take */ }
+  }
+
+  // SC-027: the clock that the agenda is compared with, in milliseconds since the epoch. SC-031 takes the day from it.
+  private clock = () => Date.now();
+
+  private get traversalBound(): number {
+    const {traversalBound: asked} = this.options;
+    return Number.isInteger(asked) ? Math.min(asked!, claims.DEFAULT_TRAVERSAL_BOUND) : claims.DEFAULT_TRAVERSAL_BOUND;
+  }
+
+  // SC-027: one write of the agenda (src/agenda.ts), in one transaction and with its receipt.
+  inAgenda(scope: Scope, write: agenda.AgendaWrite): {agenda_id: string; receipt: string} {
+    const namespace = scope.namespace;
+    this.hiddenByLedger(namespace);
+    // Asked inside the transaction: another process may have withdrawn something in between.
+    const kept = () => keptNotes(this.db, namespace, this.hiddenByLedger(namespace));
+    const facts = () => currentNotes(this.db, namespace, this.hiddenByLedger(namespace));
+    if (write.operation !== 'add') {
+      const {operation, key, agenda_id, ...rest} = write;
+      return this.transaction(() => this.keyed(scope, `agenda_${operation}`, key, [agenda_id, ...Object.values(rest)], () => {
+        agenda.close(this.db, namespace, write, kept(), facts(), agenda.instant(this.clock));
+        return {agenda_id, receipt: randomUUID()} as unknown as Receipt;
+      }).receipt) as unknown as {agenda_id: string; receipt: string};
+    }
+    // The receipt is that of the note, an `observe`, so that its withdrawal takes the plain hash of its text out of it.
+    const {type, match, conditions, expires_at} = write.entry;
+    const [, operation, key, payload, create] = this.observeItem(scope, observeFields(write.note), 'observe', 'terminal');
+    const receipt = this.write(scope, operation, key, [...payload, ['agenda', type, match, conditions, expires_at]], () => {
+      const at = agenda.instant(this.clock);
+      agenda.checkEntry(this.db, namespace, write.entry, facts(), at);
+      const saved = create();
+      agenda.insert(this.db, namespace, saved.record_id, write.entry, at);
+      return saved;
+    });
+    return {agenda_id: receipt.record_id, ...receipt};
+  }
+
+  // SC-028: one write of the file of an inquiry (src/research.ts), in one transaction and with its receipt.
+  inResearch(scope: Scope, write: research.ResearchWrite): {research_id: string; receipt: string} {
+    const namespace = scope.namespace;
+    this.hiddenByLedger(namespace);
+    const {operation, key, ...asked} = write;
+    return this.transaction(() => this.keyed(scope, `research_${operation}`, key, Object.values(asked), () => {
+      // Asked inside the transaction: another process may have withdrawn something in between.
+      const named = this.hiddenByLedger(namespace);
+      const view = {db: this.db, namespace, named, gone: this.hidden(namespace).gone(), facts: currentNotes(this.db, namespace, named),
+        repeats: this.repeats(namespace)};
+      const done = research.apply(view, write, keptNotes(this.db, namespace, named), agenda.instant(this.clock));
+      return {...done, receipt: randomUUID()} as unknown as Receipt;
+    }).receipt) as unknown as {research_id: string; receipt: string};
+  }
+
+  // SC-031: every note saved under a project, in force or not: identifiers only.
+  projectNotes(namespace: string, project: string): string[] {
+    return this.db.prepare('SELECT id FROM records WHERE namespace=? AND project=?').all(namespace, project).map(row => String(row.id));
   }
 
   // SC-008 A1: which restore of the database this is.
@@ -308,6 +400,33 @@ export class Store {
   withdrawalState(namespace: string): string {
     this.ledger.marks = undefined;
     return ledgers.marksState(this.ledger, namespace);
+  }
+
+  // SC-030: whether one of two texts says the other whole.
+  static saysEither(text: string, other: string): boolean {
+    return repeats(text, other) || repeats(other, text);
+  }
+
+  // SC-030: runs `apply` while no other process can write the database, so that nothing is withdrawn during it. It writes
+  // nothing in it.
+  static holdingWrites<T>(path: string, apply: () => T): T {
+    waitForRestore(path, RESTORE_WAIT_MS);
+    const db = new DatabaseSync(path);
+    try {
+      try {
+        db.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}`);
+        db.exec('BEGIN IMMEDIATE');
+      } catch (error) { throw new CortexError('UNAVAILABLE', undefined, error); }
+      return apply();
+    } finally {
+      // Closing undoes the transaction, which changed nothing.
+      db.close();
+    }
+  }
+
+  // SC-030: what a withdrawal can take from this namespace and what it has taken (src/history.ts).
+  withdrawable(namespace: string) {
+    return history.withdrawable(this.db, namespace);
   }
 
   private withdrawnWhen(namespace: string, ids: string[]) {
@@ -347,6 +466,42 @@ export class Store {
     } finally {
       this.db.exec('COMMIT');
     }
+  }
+
+  // Whether a text is one that was withdrawn, compared as `withdrawnBefore` does, for many texts: the key is read once,
+  // at the first one asked, and it fails closed without it.
+  private repeats(namespace: string): (text: string) => boolean {
+    let matches: ((text: string) => string[]) | undefined;
+    return text => {
+      if (!matches) {
+        this.ledger.marks = undefined;
+        matches = ledgers.matcher(this.ledger, namespace);
+      }
+      return matches(text).length > 0;
+    };
+  }
+
+  // SC-026: of what another file keeps in this namespace, what may no longer be shown: the notes among `ids` that were
+  // withdrawn, or derived from one that was, and the texts that hold a withdrawn text whole. A corrected note that was
+  // not withdrawn is neither. Reads only; without the key that made the marks it fails, as a write would.
+  // `quiet` is for a namespace other than the one of the command: its ids are not said in a warning.
+  withdrawnAmong(namespace: string, ids: string[], texts: string[],
+      {quiet = false} = {}): {notes: Set<string>; texts: Set<string>} {
+    this.ledger.marks = undefined;
+    const {warnedByLedger} = this.ledger;
+    if (quiet) this.ledger.warnedByLedger = true;
+    let hidden: Set<string>;
+    try {
+      hidden = this.hiddenByLedger(namespace);
+    } finally {
+      if (quiet) this.ledger.warnedByLedger = warnedByLedger;
+    }
+    const gone = new Set([...this.hidden(namespace).gone(), ...hidden]);
+    const version = this.db.prepare('SELECT version FROM records WHERE namespace=? AND id=?');
+    const withdrawn = (id: string) => gone.has(id) ||
+      (version.get(namespace, id)?.version === 2 && !this.isReplaced(namespace, id));
+    return {notes: new Set(ids.filter(withdrawn)),
+      texts: new Set([...new Set(texts)].filter(text => ledgers.repeatsWithdrawn(this.ledger, namespace, text)))};
   }
 
   // For a command that reads no record itself: says that the database is older than its ledger (rule 8).
@@ -402,9 +557,12 @@ export class Store {
       return this.observeItem(scope, item, 'accept', door, replaced.length > 0)[4]();
     };
     const change = payload.operation === 'observe' ? () => save(bothLabels(labelsFrom(payload))) :
-      payload.operation === 'correct' ? () => this.correct(scope, proposalId, payload, door, save) :
-      this.revokeItem(scope, revokeFields({...payload, idempotency_key: proposalId}),
-        why => this.settleDerived(scope.namespace, why), door)[4];
+      payload.operation === 'correct' ? () => this.telling(scope.namespace,
+        targetsFrom(payload.replaces ?? [{record_id: payload.record_id, expected_version: payload.expected_version}]).map(old => old.record_id),
+        () => this.correct(scope, proposalId, payload, door, save)) :
+      () => this.telling(scope.namespace, [String(payload.record_id)],
+        this.revokeItem(scope, revokeFields({...payload, idempotency_key: proposalId}),
+          why => this.settleDerived(scope.namespace, why), door)[4]);
     return this.write(scope, 'accept', proposalId, payload, () => { check(this.restoreMark()); return change(); });
   }
 
@@ -445,9 +603,11 @@ export class Store {
   // Annexes A3 and A5: `save` writes the new note and these become its history. It is not a withdrawal: an old text gets
   // no mark, and its ledger line is written after COMMIT. What derives from an old note is for the caller to settle.
   private replace(namespace: string, olds: Array<{id: string; text: string}>, why: Leaving, save: () => Receipt): Receipt {
+    agenda.checkReplaced(this.db, namespace, olds.map(old => old.id));
     const unkept = new Set(this.unkept(namespace, olds.map(old => old.id)));
     for (const {id} of olds) if (unkept.has(id)) this.withdrawRecord(namespace, id, why, false);
     const receipt = save();
+    if (olds.length === 1) agenda.follow(this.db, namespace, olds[0].id, receipt);
     this.made.add(receipt.record_id);
     // What derives from them goes, and one that this note had replaced before goes alone, as if all had been named at once
     // (annex A6): the text that stays has just been said yes to.
@@ -478,18 +638,21 @@ export class Store {
     return ids.filter(id => derived.has(id) || !this.keepsText(namespace, id));
   }
 
-  // The notes a reader is served that hold this text, oldest first. The same text under another kind or project is
-  // another note, and as similar as one that differs in capitals. Reads only.
+  // The notes kept that hold this text, in force or not, oldest first. The same text under another kind or project is
+  // another note, and as similar as one that differs in capitals. The text of an intention (SC-027) is not a note that
+  // holds it, and one that corrects an intention is not compared with any. Reads only.
   sameText(namespace: string, text: string, except: string | string[] = [], labels: Labels = {kind: null, project: null}): SameText {
-    const rule = claims.hiddenRow(this.db, this.hiddenByLedger(namespace));
+    const kept = keptNotes(this.db, namespace, this.hiddenByLedger(namespace));
+    const facts = agenda.notAgenda(this.db, namespace);
     const exact = text.normalize('NFC');
     const near = loose(text);
     // A note that derives from one being corrected is withdrawn with the correction.
     const asked = [except].flat();
     const leaving = new Set([...asked, ...this.derivedFrom(namespace, asked)]);
     const found: SameText = {identical: [], similar: []};
+    if (asked.some(id => agenda.isIntention(this.db, namespace, id))) return found;
     for (const row of this.db.prepare(`SELECT id, text, ${fieldColumns(this.db).labels} FROM records
-      WHERE namespace=? AND version=1 AND text IS NOT NULL AND NOT ${rule.sql} ORDER BY recorded_at, id`).iterate(namespace, ...rule.bind(namespace))) {
+      WHERE namespace=? AND ${kept.sql}${facts.sql} ORDER BY recorded_at, id`).iterate(namespace, ...kept.bind, ...facts.bind)) {
       if (leaving.has(String(row.id))) continue;
       if (String(row.text).normalize('NFC') === exact && row.kind === labels.kind && row.project === labels.project) found.identical.push(String(row.id));
       else if (loose(String(row.text)) === near) found.similar.push(String(row.id));
@@ -524,9 +687,9 @@ export class Store {
   }
 
   // Every version of a note, from the oldest to the one in force: all the pages of the history read (src/reads.ts).
-  history(namespace: string, id: string): history.Version[] {
+  history(namespace: string, id: string): ShownVersion[] {
     const read = this.reader({principal: '', namespace});
-    const versions: history.Version[] = [];
+    const versions: ShownVersion[] = [];
     for (let skip: number | null = 0; skip !== null;) {
       const page: ReturnType<Reader['history']> = read.history({record_id: id, skip});
       versions.push(...page.versions);
@@ -596,9 +759,117 @@ export class Store {
   // How many other records a revocation of these would withdraw with them; undefined past the traversal bound.
   dependents(namespace: string, notes: string | string[]): number | undefined {
     if (!claims.hasClaims(this.db)) return 0;
-    const below = claims.descendants(this.db, namespace, [notes].flat(), this.options.traversalBound ?? claims.DEFAULT_TRAVERSAL_BOUND);
+    const below = claims.descendants(this.db, namespace, [notes].flat(), this.traversalBound);
     const version = this.db.prepare('SELECT version FROM records WHERE namespace=? AND id=?');
     return below?.filter(child => version.get(namespace, child)?.version === 1).length;
+  }
+
+  // SC-006 annex A6. What this database holds, for a join, while no other program can change it. Writes nothing.
+  joining<T>(scope: Scope, use: (side: JoinSide) => T): T {
+    this.db.exec('BEGIN');
+    try { return use(this.side(scope.namespace)); } finally { this.db.exec('ROLLBACK'); }
+  }
+
+  private side(namespace: string): JoinSide {
+    this.checkDamage(true);
+    this.ledger.marks = undefined;
+    return readSide(this.db, this.ledger, namespace, this.hidden(namespace));
+  }
+
+  // What joining `from` would do here. Writes nothing.
+  joinPlan(scope: Scope, from: JoinSide, answers: JoinAnswers): JoinPlan {
+    return this.joining(scope, to => planJoin(from, to, answers));
+  }
+
+  // The whole database in a new file, as it is now.
+  async copyTo(file: string): Promise<void> {
+    try { await backup(this.db, file); } catch (error) { throw new CortexError('UNAVAILABLE', undefined, error); }
+  }
+
+  // Whether the file is a sound copy of what this database holds now, in every namespace.
+  private isCopy(file: string): boolean {
+    const copy = new DatabaseSync(file, {readOnly: true});
+    try {
+      if (copy.prepare('PRAGMA integrity_check').get()!.integrity_check !== 'ok') return false;
+      const tables = this.db.prepare("SELECT name FROM sqlite_schema WHERE type='table'").all().map(row => String(row.name)).filter(name => !INDEXES.test(name));
+      return tables.every(table => {
+        // The free reasons of before SC-008 annex A5 are looked at again by an open, so they may be fewer here.
+        const columns = copy.prepare('SELECT name FROM pragma_table_info(?)').all(table).map(row => `"${row.name}"`)
+          .filter(name => name !== '"reason"' || table === 'source_reasons');
+        if (columns.length === 0) return true;
+        const digest = (db: DatabaseSync) => {
+          const hash = createHash('sha256');
+          for (const row of db.prepare(`SELECT ${columns.join(',')} FROM ${table} ORDER BY rowid`).iterate()) {
+            hash.update(JSON.stringify(Object.values(row)) + '\n');
+          }
+          return hash.digest('hex');
+        };
+        return digest(copy) === digest(this.db);
+      });
+    } finally {
+      copy.close();
+    }
+  }
+
+  // Joins `from` in one transaction: all of it or nothing. `confirmed` is the fingerprint of the summary that a person
+  // saw and `copy` a copy of this database made for this join. Both are compared under the write lock.
+  join(scope: Scope, from: JoinSide, answers: JoinAnswers, confirmed: string, copy: string): JoinPlan['summary'] {
+    const namespace = scope.namespace;
+    return this.transaction(() => {
+      const {work, summary} = planJoin(from, this.side(namespace), answers);
+      if (!canJoin(summary)) throw new CortexError('JOIN_NOT_YET', JOIN_NOT_YET);
+      if (summary.fingerprint !== confirmed || !this.isCopy(copy)) throw new CortexError('JOIN_CHANGED', JOIN_CHANGED);
+      if (summary.needs_choice > 0) throw new CortexError('JOIN_NEEDS_CHOICE', JOIN_NEEDS_CHOICE);
+      const now = new Date().toISOString();
+      const why = leaving('other', 'terminal');
+      for (const id of [...work.withdraw, ...work.finish]) this.withdrawRecord(namespace, id, why);
+      for (const note of work.enter) this.insert(namespace, {...note, version: 1, withdrawn_at: null});
+      for (const {note, id, there} of work.versions) {
+        if (there) continue;
+        this.insert(namespace, note.text === null ? {...note, id, version: 2, withdrawn_at: note.withdrawn_at ?? now} :
+          {...note, id, version: 1, withdrawn_at: null});
+      }
+      // In the order they were replaced in the source, which is the order of the versions.
+      for (const {note, id, by, there} of work.versions) {
+        const {at, reason_code, via} = note.left!;
+        const text = there ? String(this.db.prepare('SELECT text FROM records WHERE namespace=? AND id=?').get(namespace, id)!.text) : note.text;
+        history.link(this.db, namespace, id, by, at ?? note.withdrawn_at ?? now);
+        if (there) this.unindex(namespace, id, text!);
+        if (text !== null) history.keep(this.db, namespace, id, text);
+        history.depart(this.db, namespace, id, {how: 'replaced', reason_code, via, at});
+        this.ledger.superseded.push({namespace, id, superseded_by: by});
+      }
+      this.settleDerived(namespace, why);
+      const update = this.db.prepare(`UPDATE records SET source_ref=?, observed_at=?, recorded_at=?, kind=?, project=?, entered_via=?,
+        principal=? WHERE namespace=? AND id=? AND version=1`);
+      for (const {id, note} of work.update) {
+        update.run(note.source_ref, note.observed_at, note.recorded_at, note.kind, note.project, note.entered_via, note.principal, namespace, id);
+      }
+      for (const {id, withdrawn} of work.kept) ledgers.recordAnswer(this.db, namespace, id, 'join', withdrawn.map(name => [name, 'kept']));
+      const remember = this.db.prepare('INSERT OR REPLACE INTO cortex_meta VALUES(?,?)');
+      for (const [choice, answer] of work.answered) remember.run(`join:${choice}`, answer);
+      fts.rebuild(this.db, namespace);
+      relevance.rebuild(this.db, namespace);
+      // The keys before the marks they made: a mark without its key stops every later write.
+      if (work.lines.some(line => line.mark !== undefined)) {
+        const ring = addKeys(work.keys);
+        if (ring.status !== 'ok') throw keyError('WITHDRAWAL_KEY_UNREADABLE');
+      }
+      this.ledger.pending.push(...work.lines);
+      return summary;
+    });
+  }
+
+  // SC-025: one idempotent write of the registry of sources. What it is and what it writes is in src/sources.ts.
+  inSources(scope: Scope, write: SourceWrite): object {
+    return this.transaction(() => {
+      // A source is linked to any note that has not left, in force or not.
+      const current = () => keptNotes(this.db, scope.namespace, this.hiddenByLedger(scope.namespace));
+      const {receipt, replayed} = this.keyed(scope, write.operation, write.key, write.payload,
+        () => write.apply(this.db, scope.namespace, current()) as unknown as Receipt);
+      if (replayed) write.replayed(this.db, scope.namespace, receipt);
+      return receipt;
+    });
   }
 
   // Rebuild one namespace index from the canonical records table; returns the indexed count.
@@ -635,12 +906,23 @@ export class Store {
     this.goneTexts = new Map();
     this.written = new Map();
     const said = this.ledger.warnings.length;
+    this.unsaid = [];
     try {
       const value = apply();
+      // SC-025: before `keyReceipts`, which empties the list of what was erased.
+      forgetWithdrawnSources(this.db, this.erased);
+      const erased = this.erased;
       this.keyReceipts();
       this.recordWithdrawn();
       this.ledger.pending = [];
       ledgers.checkSuperseded(this.ledger);
+      // SC-031: their counts leave in the same cut.
+      uses.forgetGone(this.path, erased);
+      // SC-030: and the proposals made from a text that say what goes, while the text is still in hand.
+      forgetProposed(this.path, erased.flatMap(({namespace, id}) => {
+        const text = this.goneTexts.get(id)?.text;
+        return text === undefined ? [] : [{namespace, held: (other: string) => Store.saysEither(text, other)}];
+      }));
       this.db.exec('COMMIT');
       ledgers.recordSuperseded(this.ledger);
       return value;
@@ -694,22 +976,30 @@ export class Store {
   // the proposal that saved it (version 1: it created the record), keep the keyed form of their hash. Without
   // a key they stay as they were, and `entry` has already said that no mark was left.
   private keyReceipts() {
-    if (this.erased.length === 0) return;
+    if (this.erased.length + this.unsaid.length === 0) return;
     const ring = readKeyring();
     if (ring.status !== 'ok') return;
     const key = ring.keys.get(ring.current)!;
+    // The receipt of a claim holds a hash of its sentence.
+    const claim = this.db.prepare(`SELECT rowid, payload_hash FROM receipts WHERE operation='claim_add'
+      AND namespace=? AND json_extract(response,'$.record_id')=?`);
     const find = this.db.prepare(`SELECT rowid, payload_hash FROM receipts WHERE operation IN ('observe','accept')
       AND namespace=? AND json_extract(response,'$.record_id') IN (SELECT value FROM json_each(?))
       AND json_extract(response,'$.version')=1`);
     const update = this.db.prepare('UPDATE receipts SET payload_hash=? WHERE rowid=?');
-    for (const namespace of new Set(this.erased.map(entry => entry.namespace))) {
-      const ids = this.erased.filter(entry => entry.namespace === namespace).map(entry => entry.id);
-      for (const row of find.all(namespace, JSON.stringify(ids))) {
+    const keyed = (rows: ReturnType<typeof find.all>) => {
+      for (const row of rows) {
         const stored = String(row.payload_hash);
         if (!stored.startsWith('h:')) update.run(keyedHash(ring.current, key, stored), row.rowid as number);
       }
+    };
+    for (const namespace of new Set(this.erased.map(entry => entry.namespace))) {
+      const ids = this.erased.filter(entry => entry.namespace === namespace).map(entry => entry.id);
+      keyed(find.all(namespace, JSON.stringify(ids)));
     }
+    for (const {namespace, id} of this.unsaid) keyed(claim.all(namespace, id));
     this.erased = [];
+    this.unsaid = [];
   }
 
   private write(scope: Scope, operation: string, key: string, payload: unknown, apply: () => Receipt,
@@ -731,6 +1021,18 @@ export class Store {
     if (hides) relevance.purge(this.db, namespace);
     relevance.markSynced(this.db, namespace);
     return result;
+  }
+
+  // Adds to the receipt of a write what is no longer current for it, among what somebody declared to rest on `ids` or on
+  // what rests on them. The receipt keeps it, so a repeat says the same. Claims that wait to be recomputed count as they
+  // will be. `ids` may be filled in by the write.
+  private telling(namespace: string, ids: string[], apply: () => Receipt): Receipt {
+    const named = this.hiddenByLedger(namespace);
+    const before = claims.conditions(this.db, namespace, named, true);
+    const receipt = apply();
+    // A link to a version before a correction is a declared one too.
+    const all = [...ids, ...history.replacedBy(this.db, namespace, ids)];
+    return Object.assign(receipt, {rested_on_it: rested(before, claims.conditions(this.db, namespace, named, true), all, receipt.record_id)});
   }
 
   private flushWithdrawn() {
@@ -819,7 +1121,7 @@ export class Store {
     this.hiddenByLedger(namespace);
     const asked = (reply: AsideReply) => {
       const held = action === 'recover' && !reply.already && !this.options.skipWithdrawalCheck ?
-        this.withdrawnAmong(namespace, [...(reply.held_by ? [] : [id]), ...reply.also_affected]) : [];
+        this.withdrawnInside(namespace, [...(reply.held_by ? [] : [id]), ...reply.also_affected]) : [];
       const found = [...new Set(held.flatMap(([, gone]) => gone))];
       return {held, found, reply: found.length === 0 ? reply : {...reply, withdrawn_before: this.withdrawnWhen(namespace, found)}};
     };
@@ -885,7 +1187,7 @@ export class Store {
 
   // The withdrawn texts that each of these notes holds and that nobody has said yes to for it: a note that replaced
   // others is asked for those inside it too (SC-008 annex A6).
-  private withdrawnAmong(namespace: string, names: string[]): Array<[string, string[]]> {
+  private withdrawnInside(namespace: string, names: string[]): Array<[string, string[]]> {
     const hidden = this.hiddenByLedger(namespace);
     return names.flatMap((name): Array<[string, string[]]> => {
       const text = hidden.has(name) ? undefined : this.textHere(namespace, name);
@@ -936,6 +1238,17 @@ export class Store {
         return [id, how === 'withdrawn' || derived.has(id) ? 'withdrawn' : how ?? (aside.has(id) ? 'set_aside' : 'current')];
       }));
     });
+  }
+
+  // The same for a card that waits or is about to, which is only about notes that every read gives as in force (`currentNotes`
+  // in src/reads.ts): not one whose condition is not met, nor the text of an intention. What was applied is undone without
+  // asking it, because a note can wait for a condition and be where the card left it.
+  tidyInForce(namespace: string, cards: string[][]): Array<Map<string, Standing>> {
+    const {replaced} = this.named(namespace);
+    const own = new Set(cards.flatMap(ids => ids.filter(id => ids.includes(replaced.get(id) ?? ''))));
+    const {lapsed} = claims.conditions(this.db, namespace, new Set([...this.hiddenByLedger(namespace)].filter(id => !own.has(id))));
+    return this.tidyStandings(namespace, cards).map(card => new Map([...card].map(([id, how]): [string, Standing] =>
+      [id, how !== 'current' ? how : lapsed.has(id) ? 'condition_not_met' : agenda.isIntention(this.db, namespace, id) ? 'agenda' : how])));
   }
 
   // The notes of a card, whole. Only for ones that `tidyStandings` has as current.
@@ -1007,7 +1320,7 @@ export class Store {
   // Undoes what `applyTidy` or `applyUnion` did of one card, all of it or nothing: each note that left is in force as it was. Without `apply`
   // it only says what would happen. It never chooses: a note withdrawn since is not brought back, and neither is anything
   // when what stayed is no longer in force.
-  undoTidy(scope: Scope, cardId: string, apply: boolean): TidyUndone {
+  undoTidy(scope: Scope, cardId: string, apply: boolean, stopAfter = criteria.limitsFromEnv().stopAfter): TidyUndone {
     const namespace = scope.namespace;
     this.hiddenByLedger(namespace);
     this.ledger.marks = undefined;
@@ -1025,6 +1338,11 @@ export class Store {
         }
         this.keyed(scope, 'tidy_undo', cardId, [cardId], () => ({record_id: applied.record_id, version: 1, receipt: randomUUID()}));
       });
+      // SC-029: a criterion that the person goes against stops, in the same step, until they say what to do with it.
+      if (applied.criterion !== undefined) {
+        this.db.prepare(`UPDATE criteria SET state='paused', changed_at=? WHERE namespace=? AND id=? AND principal=? AND state='active' AND ?-forgiven>=?`)
+          .run(new Date().toISOString(), namespace, applied.criterion, scope.principal, this.undoneOf(scope, applied.criterion), stopAfter);
+      }
       return {...reply, outcome: 'undone', not_in_use: this.setAsideAmong(namespace, reply.returns)};
     });
   }
@@ -1034,6 +1352,54 @@ export class Store {
     this.undone.unions.add(id);
     this.eraseRecords(namespace, [id], leaving(), () => undefined);
     for (const entry of this.ledger.pending) if (entry.namespace === namespace && entry.id === id) delete entry.mark;
+  }
+
+  // SC-029: the criteria of this person, the first approved first, and what each one did.
+  criteria(scope: Scope): criteria.Criterion[] {
+    return criteria.stored(this.db, scope.namespace, scope.principal);
+  }
+
+  criterionUses(scope: Scope): Map<string, criteria.Use[]> {
+    return criteria.usesOf(this.db, scope);
+  }
+
+  private undoneOf(scope: Scope, id: string): number {
+    return this.criterionUses(scope).get(id)?.filter(use => use.undone).length ?? 0;
+  }
+
+  // Writes down a criterion that the person has just said yes to; the one it takes the place of ends in the same step. False if it
+  // was there already: the same yes again.
+  addCriterion(scope: Scope, id: string, rule: criteria.Rule, door: Door, replaces: string | null): boolean {
+    const text = criteria.textOf(rule);
+    return this.transaction(() => {
+      const held = this.criteria(scope);
+      if (held.some(one => one.criterion_id === id)) return false;
+      if (replaces !== null) this.endCriterion(scope, replaces);
+      if (held.some(one => one.state !== 'revoked' && one.criterion_id !== replaces && criteria.sameRule(one.rule, rule))) throw new CortexError('CONFLICT');
+      const at = new Date().toISOString();
+      criteria.insert(this.db, scope.namespace, {criterion_id: id, principal: scope.principal, text, rule, hash: criteria.sealOf(text, rule),
+        state: 'active', via: door, approved_at: at, changed_at: at});
+      return true;
+    });
+  }
+
+  // `active` keeps one that had stopped, and counts from now; `revoked` is for good. Neither undoes anything.
+  setCriterion(scope: Scope, id: string, state: 'active' | 'revoked'): void {
+    this.transaction(() => {
+      if (state === 'revoked') return this.endCriterion(scope, id);
+      const held = this.criteria(scope).find(one => one.criterion_id === id);
+      if (!held) throw new CortexError('NOT_FOUND');
+      if (held.state === 'revoked') throw new CortexError('ALREADY_REVOKED');
+      this.db.prepare("UPDATE criteria SET state='active', changed_at=?, forgiven=? WHERE namespace=? AND id=?")
+        .run(new Date().toISOString(), this.undoneOf(scope, id), scope.namespace, id);
+    });
+  }
+
+  private endCriterion(scope: Scope, id: string) {
+    const held = this.criteria(scope).find(one => one.criterion_id === id);
+    if (!held) throw new CortexError('NOT_FOUND');
+    if (held.state === 'revoked') throw new CortexError('ALREADY_REVOKED');
+    this.db.prepare("UPDATE criteria SET state='revoked', changed_at=? WHERE namespace=? AND id=?").run(new Date().toISOString(), scope.namespace, id);
   }
 
   private tidyBack(scope: Scope, cardId: string): {reply: TidyUndone; applied?: TidyReceipt} {
@@ -1052,7 +1418,7 @@ export class Store {
     if ([...now.values()].some(standing => standing === 'withdrawn' || standing === 'not_found')) return no('WITHDRAWN');
     // One that the person has recovered is where undoing would leave it.
     const returns = left.filter(id => kept !== null || now.get(id) !== 'current');
-    if (this.withdrawnAmong(namespace, returns).length > 0) return no('TEXT_WITHDRAWN');
+    if (this.withdrawnInside(namespace, returns).length > 0) return no('TEXT_WITHDRAWN');
     const own = new Map(claims.setAside(this.db, namespace).filter(row => row.id === row.root).map(row => [row.id, row.at]));
     const there = kept === null ? returns.every(id => now.get(id) === 'set_aside' && own.get(id) === at) :
       now.get(kept) === 'current' && left.every(id => history.replacedInto(this.db, namespace, id) === kept);
@@ -1094,6 +1460,7 @@ export class Store {
       },
       settle: code => this.settleDerived(namespace, leaving(code)),
       repeating: () => ({notes: this.repeatingAsked(namespace), detail: beforeDetail(true)}),
+      sources: apply => apply(this.db, namespace),
       hidden: ids => {
         const derived = claims.hasClaims(this.db) ? claims.derivedFromWithdrawn(this.db, namespace) : new Set<string>();
         const version = this.db.prepare('SELECT version FROM records WHERE namespace=? AND id=?');
@@ -1115,13 +1482,14 @@ export class Store {
     return result;
   }
 
-  private insert(namespace: string, given: Omit<RecordRow, keyof NoteFields> & Partial<NoteFields>) {
+  // `place` is for a restore, which knows the order in which its notes were saved.
+  private insert(namespace: string, given: Omit<RecordRow, keyof NoteFields> & Partial<NoteFields>, place: number | null = null) {
     const row = {...NO_FIELDS, ...given};
     return this.db.prepare(`
-      INSERT INTO records(namespace,id,version,source_ref,observed_at,recorded_at,text,withdrawn_at,
+      INSERT INTO records(rowid,namespace,id,version,source_ref,observed_at,recorded_at,text,withdrawn_at,
         kind,project,entered_via,principal)
-      VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
-    `).run(namespace, row.id, row.version, row.source_ref, row.observed_at,
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)
+    `).run(place, namespace, row.id, row.version, row.source_ref, row.observed_at,
       row.recorded_at, row.text, row.withdrawn_at, row.kind, row.project, row.entered_via, row.principal).lastInsertRowid;
   }
 
@@ -1459,6 +1827,7 @@ export class Store {
       const at = this.hideRecord(namespace, name, replaced);
       if (replaced !== undefined) history.erase(this.db, namespace, name);
       history.depart(this.db, namespace, name, {how: 'withdrawn', ...why, at});
+      for (const id of claims.forgetStatements(this.db, namespace, name)) this.unsaid.push({namespace, id});
       this.erased.push({namespace, id: name});
     }
   }
@@ -1502,7 +1871,8 @@ export class Store {
   }
 
   // SC-008 annex A5, once per database: the free reasons that corrections kept before it. One that repeats a withdrawn
-  // text is erased, by the marks of the ledger; without a key to compare with, the next open tries again.
+  // text is erased, by the marks of the ledger; without a key to compare with, the next open tries again. One with too
+  // many places to cut would take minutes: it is erased without comparing.
   // Comparing a long reason takes long, so it is done before the write lock is taken: the others can write meanwhile, and
   // a withdrawal made meanwhile looks at the reasons itself (`forgetInReasons`).
   private forgetOldReasons() {
@@ -1513,7 +1883,7 @@ export class Store {
     const compared = new Map<string, boolean>();
     const repeats = ({namespace, reason}: {namespace: string; reason: string}) => {
       const key = JSON.stringify([namespace, reason]);
-      const known = compared.get(key) ?? ledgers.repeatsWithdrawn(this.ledger, namespace, reason);
+      const known = compared.get(key) ?? ledgers.repeatsWithdrawn(this.ledger, namespace, reason, MAX_REASON_CUTS);
       compared.set(key, known);
       return known;
     };
@@ -1531,6 +1901,18 @@ export class Store {
       // A damaged ledger or a missing key is for the commands that need them to say.
       if (!(error instanceof CortexError && error.detail?.startsWith('WITHDRAWAL_'))) throw error;
     }
+  }
+
+  // SC-007 annex A7, once per database: the receipts of the sentences that were erased when it was brought up to date
+  // (src/schema.ts), which has no key at hand. Without a key the next open tries again.
+  private keyOldStatements() {
+    const erased = () => this.db.prepare("SELECT 1 FROM cortex_meta WHERE key='statements_keyed'").get() !== undefined ? [] :
+      this.db.prepare("SELECT namespace, id FROM claims WHERE statement=''").all() as Array<{namespace: string; id: string}>;
+    if (erased().length === 0 || readKeyring().status !== 'ok') return;
+    this.transaction(() => {
+      this.unsaid = erased();
+      if (this.unsaid.length > 0) this.db.exec("INSERT INTO cortex_meta VALUES('statements_keyed', '1')");
+    });
   }
 
   // Rule 5 at recomputation: whatever still derives from a withdrawn source, past the bound of the
@@ -1558,7 +1940,7 @@ export class Store {
 
   // Size of the export without writing it, so it can be asked after every save. Reads only.
   backupStatus(scope: Scope): BackupStatus {
-    return backupStatus(this.db, scope.namespace, this.hidden(scope.namespace));
+    return backupStatus(this.db, this.ledger, scope.namespace, this.hidden(scope.namespace));
   }
 
   private recompute(namespace: string): number {
@@ -1578,6 +1960,7 @@ export class Store {
       if (!row) throw new CortexError('NOT_FOUND');
       if (row.version !== 1 || this.hiddenByLedger(namespace).has(record_id)) throw new CortexError('ALREADY_REVOKED');
       this.refuseAside(claims.setAsideIds(this.db, namespace), record_id);
+      if (agenda.isIntention(this.db, namespace, record_id)) throw new CortexError('INVALID_INPUT', 'an intention of the agenda is not evidence');
       return {
         record_id, kind,
         group_id: ref.group === undefined ? null : bounded(ref.group, 128),
@@ -1625,8 +2008,11 @@ export class Store {
           // The conclusion text is derived from a source when the operator says so, or when it is that
           // source's text (exact comparison; nothing is inferred). Recorded now: a withdrawal erases the text.
           const derived = new Set(sources);
+          const withdrawn = this.withdrawnInLedger(namespace);
           for (const record of derived) {
             if (!this.db.prepare('SELECT 1 FROM records WHERE namespace=? AND id=?').get(namespace, record)) throw new CortexError('NOT_FOUND');
+            // Withdrawn already, no withdrawal to come would erase the sentence. One that was only corrected still can be.
+            if (!this.erasable(namespace, record) || withdrawn.has(record)) throw new CortexError('ALREADY_REVOKED');
           }
           // Compared in JS: SQLite folds only ASCII case and trims only ASCII blanks. Sources already
           // derived from a withdrawn one are not valid sources.
@@ -1673,11 +2059,12 @@ export class Store {
         const ids = named === undefined ? [] : (Array.isArray(named) && named.length >= 1 && named.length <= claims.MAX_REFS ?
           named.map(value => bounded(value, 128)) : (() => { throw new CortexError('INVALID_INPUT'); })());
         if (new Set(ids).size !== ids.length) throw new CortexError('INVALID_INPUT');
-        const bound = this.options.traversalBound ?? claims.DEFAULT_TRAVERSAL_BOUND;
+        const bound = this.traversalBound;
         // Record first: the sources are disabled and every dependent claim is marked stale and
         // pending in one transaction, before any other result can be served (rule 4).
         let watermark = '';
-        const receipt = this.write(scope, operation, key, [ids, group ?? null, reason, ...(code === undefined ? [] : [code])], () => {
+        const gone: string[] = [];
+        const receipt = this.write(scope, operation, key, [ids, group ?? null, reason, ...(code === undefined ? [] : [code])], () => this.telling(namespace, gone, () => {
           const cited = this.db.prepare('SELECT version FROM records WHERE namespace=? AND id=?').get(namespace, reason);
           if (!cited) throw new CortexError('NOT_FOUND');
           if (cited.version !== 1) throw new CortexError('ALREADY_REVOKED');
@@ -1693,6 +2080,7 @@ export class Store {
           // The cited record is a reason, never support, contradiction or a withdrawn source.
           const asEvidence = this.db.prepare('SELECT 1 FROM claim_refs WHERE namespace=? AND record_id=?').get(namespace, reason);
           if (targets.includes(reason) || asEvidence) throw new CortexError('INVALID_INPUT');
+          gone.push(...named);
           const live: string[] = [];
           for (const id of targets) {
             if (!this.db.prepare('SELECT 1 FROM records WHERE namespace=? AND id=?').get(namespace, id)) throw new CortexError('NOT_FOUND');
@@ -1707,7 +2095,7 @@ export class Store {
           const marked = claims.markDependents(this.db, namespace, live, bound, below === undefined);
           return {record_id: withdrawal, withdrawal_id: withdrawal, version: 2, withdrawn: live.length,
             claims_marked: marked, receipt: randomUUID()} as Receipt;
-        }, stored => { watermark = this.currentWatermark(namespace); return stored; });
+        }), stored => { watermark = this.currentWatermark(namespace); return stored; });
         this.options.afterWithdrawalRecorded?.();
         this.recompute(namespace);
         return {...receipt, watermark};
@@ -1728,7 +2116,7 @@ export class Store {
     }
     const namespace = scope.namespace;
     // A command on a database older than its ledger says so, whatever it does.
-    if (operation !== 'restore') this.hiddenByLedger(namespace);
+    if (operation !== 'restore' && operation !== 'restore-set') this.hiddenByLedger(namespace);
     switch (operation) {
       case 'observe':
         return this.write(...this.observeItem(scope, observeFields(data)));
@@ -1742,29 +2130,34 @@ export class Store {
           FROM records WHERE namespace=? AND id=?
         `).get(...rule.bind(namespace), namespace, id) as (RecordRow & {hidden: number}) | undefined;
         if (!row) throw new CortexError('NOT_FOUND');
-        return shown({...row, aside: claims.setAsideIds(this.db, namespace).has(id) ? 1 : 0});
+        // This reply has no way to say that a note is set aside (SC-017) or that its condition is not met (SC-007 annex A7),
+        // so it gives no text. Asked after the row was read: a condition that falls in between is seen.
+        const lapsed = !row.hidden && claims.conditions(this.db, namespace, this.hiddenByLedger(namespace)).lapsed.has(id);
+        return shown(lapsed ? {...row, text: null} : {...row, aside: claims.setAsideIds(this.db, namespace).has(id) ? 1 : 0});
       }
-      case 'revoke':
-        return this.write(...this.revokeItem(scope, revokeFields(data), why => this.settleDerived(namespace, why)),
+      case 'revoke': {
+        const [, , key, payload, apply] = this.revokeItem(scope, revokeFields(data), why => this.settleDerived(namespace, why));
+        return this.write(scope, 'revoke', key, payload, () => this.telling(namespace, [bounded(data.record_id, 128)], apply),
           receipt => ({...receipt, watermark: this.currentWatermark(namespace)}));
+      }
       case 'claim_add': case 'claim_group': case 'claim_view': case 'withdraw': case 'recompute':
         return this.claimCommand(scope, operation, data);
       case 'export':
         // SC-008 annex A5: the replaced texts go only when asked for by name.
         if (data.history !== undefined && typeof data.history !== 'boolean') throw new CortexError('INVALID_INPUT');
         return exportBundle(this.db, this.ledger, namespace, this.readOnly, this.hidden(namespace), data.history === true);
+      case 'export-set':
+        return exportSet({db: this.db, ledger: this.ledger, path: this.path, namespace, hidden: this.hidden(namespace),
+          transaction: apply => this.transaction(apply)}, data);
       case 'restore': {
         const bundle = readBundle(namespace, data);
-        // Restore owns the lock for as long as it runs; a store opened without it takes it now
-        // and gives it back whatever the outcome.
-        const own = this.lock ? undefined : acquireRestoreLock(this.path, this.waitMs);
-        this.restoring = true;
-        try {
+        return this.locked(() => {
           return this.restoreLocked(namespace, bundle, bundle.version === 1 ? undefined : data.watermark as string);
-        } finally {
-          this.restoring = false;
-          own?.release();
-        }
+        });
+      }
+      case 'restore-set': {
+        const set = openSet(scope, data);
+        return this.locked(() => this.spilling(() => this.restoreSetLocked(namespace, set)));
       }
       case 'status':
         return {backup: this.backupStatus(scope)};
@@ -1773,13 +2166,52 @@ export class Store {
     }
   }
 
+  // Restore owns the lock for as long as it runs; a store opened without it takes it now and gives it back whatever the
+  // outcome.
+  private locked<T>(apply: () => T): T {
+    const own = this.lock ? undefined : acquireRestoreLock(this.path, this.waitMs);
+    this.restoring = true;
+    try { return apply(); } finally {
+      this.restoring = false;
+      own?.release();
+    }
+  }
+
+  // A copy in parts has no limit, so its changed pages go to the file as they come and memory does not grow with it. The
+  // readers that `cache_spill=OFF` spares would have nothing to read yet.
+  private spilling<T>(apply: () => T): T {
+    const usual = Number(this.db.prepare('PRAGMA cache_size').get()!.cache_size);
+    this.db.exec('PRAGMA cache_spill=ON; PRAGMA cache_size=-65536');
+    try { return apply(); } finally { this.db.exec(`PRAGMA cache_spill=OFF; PRAGMA cache_size=${usual}`); }
+  }
+
+  // How every restore begins: over an empty target and past the gate. Gives what the ledgers say of each note.
+  private beginRestore(namespace: string, carried: string | undefined): ledgers.Named {
+    if (['records', 'receipts', 'claims', 'sources', 'criteria'].some(table => this.db.prepare(`SELECT 1 FROM ${table} LIMIT 1`).get())) {
+      throw new CortexError('TARGET_NOT_EMPTY');
+    }
+    return this.gate(namespace, carried);
+  }
+
+  private endRestore() {
+    // SC-008 A1 (G7): in the same transaction as the records, so no proposal store can miss the restore.
+    this.db.prepare("INSERT OR REPLACE INTO cortex_meta VALUES('restore_mark', ?)").run(randomUUID());
+  }
+
+  private restoreSetLocked(namespace: string, set: ReturnType<typeof openSet>) {
+    return this.transaction(() => {
+      const named = this.beginRestore(namespace, set.manifest.watermark);
+      const reply = restoreSet({db: this.db, ledger: this.ledger, namespace, named, insert: (row, place) => { this.insert(namespace, row, place); },
+        answers: this.options}, set);
+      this.syncLedgers();
+      this.endRestore();
+      return reply;
+    });
+  }
+
   private restoreLocked(namespace: string, bundle: ReturnType<typeof readBundle>, carried: string | undefined) {
     return this.transaction(() => {
-      if (this.db.prepare('SELECT 1 FROM records LIMIT 1').get() ||
-          this.db.prepare('SELECT 1 FROM receipts LIMIT 1').get()) {
-        throw new CortexError('TARGET_NOT_EMPTY');
-      }
-      const {rows, left, texts, set, unions, unchecked, waiting} = planRestore(bundle, this.gate(namespace, carried), new Date().toISOString());
+      const {rows, left, texts, set, unions, unchecked, waiting} = planRestore(bundle, this.beginRestore(namespace, carried), new Date().toISOString());
       checkRestored(this.db, this.ledger, namespace, rows.filter(row => row.version === 1), this.options);
       for (const row of rows) this.insert(namespace, row);
       // An old version is written as the note it was and leaves the current ones here, before anything is indexed.
@@ -1796,20 +2228,15 @@ export class Store {
       const copied = this.db.prepare('INSERT INTO union_sentences VALUES(?,?,?,?,?,?)');
       for (const {record_id, sentences} of unions) sentences.forEach((row, i) => copied.run(namespace, record_id, i + 1, row.record_id, row.version, row.sentence));
       for (const id of waiting) markUnchecked(this.db, namespace, id);
-      const wrong = [...unchecked, ...waiting];
-      if (wrong.length > 0) {
-        this.ledger.warnings.push({warning: 'UNION_NOT_CHECKED', record_ids: wrong, detail: `${wrong.length} note(s) of this copy join others, and ` +
-          'the copy does not say, or says wrongly, which note each sentence comes from. ' + (unchecked.length === 0 ? '' :
-          (waiting.length === 0 ? 'They are' : `${unchecked.length} are`) + ' set aside: not used, not lost. Read each one and, if it is right, ' +
-          'run cortex recover <scope.json> <database> <record_id> --version 1') + (unchecked.length === 0 || waiting.length === 0 ? '' : '. ') +
-          (waiting.length === 0 ? '' : `${waiting.length} were replaced by a later note (${waiting.join(', ')}): not used now, and set aside if they come back`)});
+      sayUnchecked(this.ledger, unchecked, waiting);
+      // SC-029: what each one did stays in the database it was made from, and so does the count of what was undone.
+      for (const one of bundle.rules) {
+        if (criteria.wordsOf(one.rule).every(name => ledgers.within(this.ledger, namespace, name).length === 0)) criteria.insert(this.db, namespace, one);
       }
       fts.rebuild(this.db, namespace);
       relevance.rebuild(this.db, namespace);
       this.syncLedgers();
-      // SC-008 A1 (G7): in the same transaction as the records, so no proposal store can miss the restore.
-      this.db.prepare("INSERT OR REPLACE INTO cortex_meta VALUES('restore_mark', ?)").run(randomUUID());
-      this.pause?.();
+      this.endRestore();
       return {restored: rows.length, ...(bundle.old.length > 0 && {history: texts.size})};
     });
   }

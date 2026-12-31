@@ -1,3 +1,4 @@
+import { HANG_MS } from './support/hang.ts';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
@@ -67,7 +68,7 @@ const hashed = (run: Case) => [run.id, '--hash', run.hash, '--json'];
 
 for (const [name, make] of [['observe', observeCase], ['revoke', revokeCase]] as const) {
   for (const when of ['CORTEX_KILL_AT', 'CORTEX_KILL_AFTER'] as const) {
-    test(`accept ${name}, killed ${when === 'CORTEX_KILL_AT' ? 'before' : 'after'} each step, applies once`, {timeout: 600_000}, async t => {
+    test(`accept ${name}, killed ${when === 'CORTEX_KILL_AT' ? 'before' : 'after'} each step, applies once`, {timeout: HANG_MS}, async t => {
       const cuts = await everyStep(() => make(t), 'accept', hashed, when, async (run, n, step) => {
         // What the store says matches what the database holds, whichever side of the commit the cut fell.
         const before = applied(run);
@@ -98,7 +99,7 @@ for (const [name, make] of [['observe', observeCase], ['revoke', revokeCase]] as
     });
   }
 
-  test(`accept ${name}, cut after the change and then expired, rejected and restored, reads accepted (G15)`, {timeout: 600_000}, async t => {
+  test(`accept ${name}, cut after the change and then expired, rejected and restored, reads accepted (G15)`, {timeout: HANG_MS}, async t => {
     let checked = 0;
     await everyStep(() => make(t), 'accept', hashed, 'CORTEX_KILL_AT', run => {
       // Only the cuts that left the change in the database, whether or not the proposal got marked.
@@ -115,7 +116,7 @@ for (const [name, make] of [['observe', observeCase], ['revoke', revokeCase]] as
   });
 }
 
-test('reject, killed before and after each step, ends rejected or still pending, never applied', {timeout: 600_000}, async t => {
+test('reject, killed before and after each step, ends rejected or still pending, never applied', {timeout: HANG_MS}, async t => {
   for (const when of ['CORTEX_KILL_AT', 'CORTEX_KILL_AFTER'] as const) {
     await everyStep(() => observeCase(t), 'reject', run => [run.id], when, async (run, n) => {
       const state = run.f.shown(run.id).state;
@@ -128,7 +129,7 @@ test('reject, killed before and after each step, ends rejected or still pending,
   }
 });
 
-test('list and show, killed at each step, change no record and leave the proposal pending', {timeout: 600_000}, async t => {
+test('list and show, killed at each step, change no record and leave the proposal pending', {timeout: HANG_MS}, async t => {
   for (const verb of ['list', 'show']) {
     await everyStep(() => observeCase(t), verb, run => verb === 'show' ? [run.id] : [], 'CORTEX_KILL_AT', run => {
       assert.equal(run.f.shown(run.id).state, 'PENDING');
@@ -149,7 +150,7 @@ function downgrade(run: Case): Case {
   return run;
 }
 
-test('the migration of an S5 store, killed at each step, is finished by the next command', {timeout: 600_000}, async t => {
+test('the migration of an S5 store, killed at each step, is finished by the next command', {timeout: HANG_MS}, async t => {
   await everyStep(() => downgrade(observeCase(t)), 'accept', hashed, 'CORTEX_KILL_AT', async (run, n) => {
     const again = await run.f.launch('accept', hashed(run));
     assert.equal(again.status, 0, `step ${n}: ${again.stderr}`);
