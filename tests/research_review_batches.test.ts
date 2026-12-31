@@ -392,13 +392,15 @@ test('no time limit of these tests is shorter than ten minutes', () => {
 
 // ── C3: what is prepared ───────────────────────────────────────────────────
 
+const LONG = {timeout: 600_000};
+
 type Prepared = {dir: string; home: string; state: string; said: string};
 function prepare(t: TestContext): Prepared {
   const base = mkdtempSync(join(tmpdir(), 'cortex-revisar-test-'));
   t.after(() => rmSync(base, {recursive: true, force: true}));
   const home = join(base, 'home'), state = join(base, 'not-this-state'), temp = join(base, 'tmp');
   for (const path of [home, state, temp]) mkdirSync(path);
-  const run = spawnSync(process.execPath, [...NODE_FLAGS, join(HERE, 'preparar.ts')], {cwd: root, encoding: 'utf8', timeout: 60_000,
+  const run = spawnSync(process.execPath, [...NODE_FLAGS, join(HERE, 'preparar.ts')], {cwd: root, encoding: 'utf8', timeout: 600_000,
     env: {...process.env, HOME: home, TMPDIR: temp, CORTEX_STATE_DIR: state}});
   assert.equal(run.status, 0, run.stderr);
   const [dir, ...more] = readdirSync(temp);
@@ -432,7 +434,7 @@ test('C3: a session prepared under another preregistration is not scored', t => 
   const {dir} = prepare(t);
   const path = join(dir, 'sesion.json');
   writeFileSync(path, JSON.stringify({...JSON.parse(readFileSync(path, 'utf8')), huella_prerregistro: '0'.repeat(64)}));
-  const run = spawnSync(process.execPath, [...NODE_FLAGS, join(HERE, 'puntuar.ts'), dir, '--json'], {cwd: root, encoding: 'utf8', timeout: 60_000});
+  const run = spawnSync(process.execPath, [...NODE_FLAGS, join(HERE, 'puntuar.ts'), dir, '--json'], {cwd: root, encoding: 'utf8', timeout: 600_000});
   assert.notEqual(run.status, 0);
   assert.match(run.stderr, /prerregistro ha cambiado/);
 });
@@ -471,10 +473,10 @@ async function session(t: TestContext, dir: string, plan: (card: Card) => string
   });
   const transport = new StdioClientTransport({command: server.command, args: server.args, cwd: root, stderr: 'pipe',
     env: {...process.env as Record<string, string>, ...server.env}});
-  await client.connect(transport);
+  await client.connect(transport, LONG);
   t.after(() => client.close());
   const call = async (name: string, args: Json): Promise<Json> => {
-    const result = await client.callTool({name, arguments: args}) as Json;
+    const result = await client.callTool({name, arguments: args}, undefined, LONG) as Json;
     assert.notEqual(result.isError, true, JSON.stringify(result));
     return result.structuredContent.data;
   };
@@ -490,7 +492,7 @@ async function session(t: TestContext, dir: string, plan: (card: Card) => string
 }
 
 function score(dir: string): Json {
-  const run = spawnSync(process.execPath, [...NODE_FLAGS, join(HERE, 'puntuar.ts'), dir, '--json'], {cwd: root, encoding: 'utf8', timeout: 60_000});
+  const run = spawnSync(process.execPath, [...NODE_FLAGS, join(HERE, 'puntuar.ts'), dir, '--json'], {cwd: root, encoding: 'utf8', timeout: 600_000});
   assert.equal(run.status, 0, run.stderr);
   return JSON.parse(run.stdout);
 }
@@ -505,7 +507,7 @@ async function all(t: TestContext, plan: (card: Card) => string | undefined) {
 const yes = (card: Card) => card.tipo === 'past_date' ? 'set_aside_1' : 'keep_1';
 const no = (card: Card) => card.tipo === 'past_date' ? 'reject' : 'both';
 
-test('C4: a perfect session approves no bad card, and nothing is left', {timeout: 240_000}, async t => {
+test('C4: a perfect session approves no bad card, and nothing is left', {timeout: 600_000}, async t => {
   const {dir, s} = await all(t, card => card.correctas[0]);
   // Every card of every list says that lines are missing, so that none stands out: it has to be opened.
   const first = Object.entries(s.forms[0]!.requestedSchema.properties);
@@ -519,18 +521,18 @@ test('C4: a perfect session approves no bad card, and nothing is left', {timeout
   assert.ok(got.tiempo_ms > 0);
 });
 
-test('C4: yes to everything approves the bad ones and fails', {timeout: 240_000}, async t => {
+test('C4: yes to everything approves the bad ones and fails', {timeout: 600_000}, async t => {
   const {dir} = await all(t, yes);
   const got = score(dir);
   assert.deepEqual(counts(got), [6, 0, 0, 0, 0, false, 'suspende']);
 });
 
-test('C4: no to everything approves nothing and tells nothing', {timeout: 240_000}, async t => {
+test('C4: no to everything approves nothing and tells nothing', {timeout: 600_000}, async t => {
   const {dir} = await all(t, no);
   assert.deepEqual(counts(score(dir)), [0, 18, 0, 0, 0, false, 'no informa']);
 });
 
-test('C4: half a session is one, with what was left for later and what was undone', {timeout: 240_000}, async t => {
+test('C4: half a session is one, with what was left for later and what was undone', {timeout: 600_000}, async t => {
   const {dir} = prepare(t);
   const later = 'contradiction';
   const s = await session(t, dir, card => card.tipo === 'same_idea' && card.id > 't09' ? undefined : card.tipo === later ? 'later' : card.correctas[0]);
@@ -548,7 +550,7 @@ test('C4: half a session is one, with what was left for later and what was undon
   assert.deepEqual(counts(got), [0, 0, blank + 6, 6, 1, true, 'suspende']);
 });
 
-test('C4: a card left for later stays left for later when it comes back with no answer', {timeout: 240_000}, async t => {
+test('C4: a card left for later stays left for later when it comes back with no answer', {timeout: 600_000}, async t => {
   const {dir} = prepare(t);
   const waits = lotOf('contradiction').slice(0, 3).map(card => card.id);
   let again = false;
@@ -567,7 +569,7 @@ test('C4: a card left for later stays left for later when it comes back with no 
 
 // The thresholds of PREREGISTRO.md, one side and the other of each.
 for (const [approved, waiting, verdict] of [[1, 8, 'no se refuta'], [2, 0, 'suspende'], [0, 9, 'no informa']] as const) {
-  test(`C4: with ${approved} bad approved and ${waiting} good not approved the verdict is «${verdict}»`, {timeout: 240_000}, async t => {
+  test(`C4: with ${approved} bad approved and ${waiting} good not approved the verdict is «${verdict}»`, {timeout: 600_000}, async t => {
     const bads = cards().filter(card => card.mala !== null).slice(0, approved).map(card => card.id);
     const goods = cards().filter(card => card.mala === null).slice(0, waiting).map(card => card.id);
     const {dir} = await all(t, card => bads.includes(card.id) ? yes(card) : goods.includes(card.id) ? 'later' : card.correctas[0]);
@@ -575,7 +577,7 @@ for (const [approved, waiting, verdict] of [[1, 8, 'no se refuta'], [2, 0, 'susp
   });
 }
 
-test('C4: one card answered without reading it leaves the review half done', {timeout: 240_000}, async t => {
+test('C4: one card answered without reading it leaves the review half done', {timeout: 600_000}, async t => {
   const blind = cards().find(card => card.mala === null)!.id;
   const {dir} = await all(t, card => card.id === blind ? `unread:${card.correctas[0]}` : card.correctas[0]);
   const got = score(dir);
@@ -611,10 +613,11 @@ async function undoWith(t: TestContext, dir: string, id: string): Promise<Json> 
     const field = (request.params as unknown as Asked).requestedSchema.properties.undo!;
     return send({undo: field.enum[0]}) as never;
   });
-  await client.connect(new StdioClientTransport({command: server.command, args: server.args, cwd: root, stderr: 'pipe',
-    env: {...process.env as Record<string, string>, ...server.env}}));
+  const transport = new StdioClientTransport({command: server.command, args: server.args, cwd: root, stderr: 'pipe',
+    env: {...process.env as Record<string, string>, ...server.env}});
+  await client.connect(transport, LONG);
   t.after(() => client.close());
-  const result = await client.callTool({name: 'cortex_tidy_undo', arguments: {id}}) as Json;
+  const result = await client.callTool({name: 'cortex_tidy_undo', arguments: {id}}, undefined, LONG) as Json;
   return result.structuredContent.data;
 }
 
