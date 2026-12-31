@@ -444,3 +444,12 @@ test('P2-1: a program that announces another model is cut before it says anythin
     scope: join(folder, 'scope'), database: join(folder, 'db'), state: join(folder, 'state'), hear: () => {}}), /otro-modelo/);
   assert.ok(Date.now() - started < 20_000, 'cut, not waited for');
 });
+
+// Thousands of calls go through the gate in this suite alone: compiling it on each of them ran past the time of CI.
+test('the gate that stands in front of each call starts without compiling anything', async t => {
+  const folder = dir(t);
+  const claude = program(folder, `echo '${reply('fake-model', 5000)}'`);
+  await run(permitted(folder, claude), {assistant: noSession});
+  const {args} = JSON.parse(readFileSync(join(folder, 'out', 'model.json'), 'utf8')) as {args: string[]};
+  assert.deepEqual(args.filter(arg => /puerta\.\w+$/.test(arg)).map(arg => arg.slice(arg.lastIndexOf('.'))), ['.mjs']);
+});
