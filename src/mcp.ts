@@ -263,7 +263,7 @@ async function main() {
       case 'cortex_usable':
         return read(name, () => {
           const reply = store.reader(scope).usable(args) as Answer;
-          const waits = reply.reason === 'not_found' && proposing && isPending(proposalsPath!, scope, reply.record_id);
+          const waits = reply.reason === 'not_found' && proposing && isPending(proposalsPath!, scope, reply.record_id, store.restoreMark());
           return waits ? {...reply, reason: 'pending'} : reply;
         }, warnings);
       case 'cortex_history':

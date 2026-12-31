@@ -21,7 +21,7 @@ export function usableCommand(args: string[], byDefault: boolean, input: unknown
   try {
     let reply = store.reader(identity.scope).usable(input as Record<string, unknown>) as Answer;
     const proposals = process.env.CORTEX_PROPOSALS_DB || (byDefault ? defaultLocation().proposals.path : undefined);
-    if (reply.reason === 'not_found' && proposals && isPending(proposals, identity.scope, reply.record_id)) reply = {...reply, reason: 'pending'};
+    if (reply.reason === 'not_found' && proposals && isPending(proposals, identity.scope, reply.record_id, store.restoreMark())) reply = {...reply, reason: 'pending'};
     process.stdout.write(JSON.stringify(reply) + '\n');
   } finally {
     for (const warning of store.warnings) process.stderr.write(JSON.stringify(warning) + '\n');

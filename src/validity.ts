@@ -149,12 +149,14 @@ export function reasonOf(question: Question, note: Held, isIntention: boolean): 
 
 // Whether the identifier is that of a text that still waits for a yes. It only reads the file of the proposals: what a
 // proposal store does when it is opened writes to it. Not knowing is answered as not waiting: the note cannot be used
-// either way.
-export function isPending(proposals: string, {principal, namespace}: {principal: string; namespace: string}, id: string): boolean {
+// either way. `mark` is that of the last restore of the database: a store of another one, or of before it, says nothing of it.
+export function isPending(proposals: string, {principal, namespace}: {principal: string; namespace: string}, id: string,
+                          mark: string | undefined): boolean {
   if (!existsSync(proposals)) return false;
   let db: DatabaseSync | undefined;
   try {
     db = new DatabaseSync(proposals, {readOnly: true, timeout: 500});
+    if (mark === undefined || db.prepare('SELECT restore_mark FROM binding').get()?.restore_mark !== mark) return false;
     return db.prepare(`SELECT 1 FROM proposals WHERE id=? AND principal=? AND namespace=? AND state='PENDING' AND expires_at>?
       AND operation IN ('observe','correct')`).get(id, principal, namespace, new Date().toISOString()) !== undefined;
   } catch {
