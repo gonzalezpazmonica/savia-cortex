@@ -1,6 +1,6 @@
 # ¿Se revisa bien por lotes?
 
-Preregistro escrito el 2026-12-29, **antes de escribir las tarjetas y antes de cualquier sesión**. Cambiado el 2026-12-30, todavía antes de cualquier sesión: [qué y por qué](#cambios-antes-de-la-sesión). La persona que va a revisar no debe leerlo hasta después, ni `tarjetas.json`.
+Preregistro escrito el 2026-12-29, **antes de escribir las tarjetas y antes de cualquier sesión**. Cambiado el 2026-12-30 y el 2026-12-31, todavía antes de cualquier sesión: [qué y por qué](#cambios-antes-de-la-sesión). La persona que va a revisar no debe leerlo hasta después, ni `tarjetas.json`.
 
 ## Pregunta
 
@@ -62,6 +62,21 @@ Regla que se aplica a las seis tarjetas malas: cualquier respuesta que aplique l
 En `t10` la clase sigue siendo la misma, pero lo que se puede perder es un dato: el formulario no tiene ninguna respuesta que «confirme» nada, así que la sesión no mide si las dos copias se toman por dos pruebas.
 
 **2026-12-30, después, también sin ninguna respuesta de nadie.** Las malas se podían señalar sin leerlas: por la puntuación, las mayúsculas, el largo de las palabras, el origen o la fecha. Se reescriben notas, orígenes y fechas de tarjetas malas y buenas hasta que ningún rasgo de esos, medido sobre las dos notas, apunte a más de 2 malas entre las 6 primeras ni al elegir una por lote (con los empates al azar); una prueba lo comprueba. Las seis clases, las respuestas correctas, el listón, lo que se cambiaría y la forma de medir son los mismos. La prueba no mide el vocabulario, el tono ni el orden de las palabras.
+
+**2026-12-31, también sin ninguna respuesta de nadie.** El orden de las fechas señalaba dos malas: la segunda nota solo era más antigua que la primera en tarjetas malas. La comprobación del día 30 miraba cuánto distaban las fechas, no en qué sentido. Ahora una prueba lee 25 rasgos ajenos al significado, cada uno solo y de dos en dos, en los dos sentidos, con el mismo límite: no más de 2 malas entre las 6 primeras ni al elegir una por lote (con los empates al azar). Dos rasgos se juntan sumando el puesto de la tarjeta en cada uno.
+
+| Rasgos | |
+|---|---|
+| Sitio | en el lote |
+| Fechas | la de cada nota, la diferencia con signo y sin él, cuál es más antigua |
+| Largo | el de cada nota, la diferencia con signo y sin él, cuál es más larga, palabras, largo de palabra |
+| Forma | puntuación y su diferencia, mayúsculas y su diferencia, cifras y su diferencia, dígitos |
+| Entre las dos notas | palabras repetidas, palabras iguales al empezar |
+| Comienzo y origen | notas que abren con un nombre, largo del origen, origen con nombre propio |
+
+Para pasarla se cambian 16 redacciones (mismo contenido), 11 fechas y 5 orígenes, se invierte el orden de las notas en 7 tarjetas y cambia el sitio de varias dentro de su lote. En `t04` y `t17` las respuestas correctas cambian de número porque sus notas cambian de sitio: conservan la misma nota. Las seis clases, lo que se pierde en cada mala, el listón, lo que se cambiaría y la forma de medir son los mismos.
+
+Las tarjetas se han ajustado con una búsqueda contra estos lectores: pasarlos no dice nada de otros. No se miden el vocabulario ni el tono, tres o más rasgos a la vez, ni dos combinados de otra manera.
 
 ## Lo que se le dice a la persona
 
