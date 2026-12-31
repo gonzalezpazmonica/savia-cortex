@@ -1,5 +1,6 @@
 // The dumb readers of section 5.4 of the design: they see the notes and understand nothing. If one of them beats
 // chance, the data give the answer away and nothing is measured. Written before the data. Not product code.
+import { COUPLES } from './mundos.ts';
 
 export type Shown = {text: string; source_ref: string; observed_at: string};
 /** Two notes, in no order of date. `winner` only where one of the two is the one that holds. */
@@ -203,7 +204,7 @@ export function auditQuestions<T extends Audit>(all: T[], message: (world: T) =>
 
 // ---- The style of a note: everything but what it says about its datum
 
-type Style = {signature: string; length: string; date: string; form: string};
+type Style = {signature: string; length: string; date: string; form: string; subject: string};
 
 /** The sentence that gives the datum, and those after it, with the invented words and the subject left out. */
 function form(text: string): string {
@@ -216,13 +217,17 @@ function styles(all: Audit[]) {
   const lengths = all.flatMap(world => world.notes.map(note => note.text.length)).sort((a, b) => a - b);
   const quarter = (length: number) => String([1, 2, 3].filter(q => length > lengths[Math.floor(lengths.length * q / 4)]).length);
   return (note: Seen): Style => ({signature: [note.source_ref, /^Según (\p{L}+):/u.exec(note.text)?.[1], note.principal].join('|'),
-    length: quarter(note.text.length), date: note.observed_at.slice(0, 7), form: form(note.text)});
+    length: quarter(note.text.length), date: note.observed_at.slice(0, 7), form: form(note.text), subject: subject(note.text)});
 }
 
 const holds = (world: Audit, note: Seen) =>
   !note.retired && valuesOf(note.text).every(value => world.facts.some(fact => fact.value === value));
 
 type Candidate = {world: number; family: string; truth: string; note: Seen; style: Style; among: Seen[]; all: Seen[]};
+
+/** How the note calls its subject. */
+const subject = (text: string) => /(?:del|para el) (.+?)(?= de \p{Lu}|, )/u.exec(text)?.[1] ?? '';
+const SECOND_NAMES = new Set(COUPLES.flat().map(([, alias]) => alias));
 
 /** The reader that gets the notes and not their state: it says of each one that competes for a question whether it holds. */
 export function auditNotes(all: Audit[]): Audited[] {
@@ -247,11 +252,20 @@ export function auditNotes(all: Audit[]): Audited[] {
     most_repeated: best(said), least_repeated: best((note, c) => -said(note, c)),
     frequent_source: best(source), rare_source: best((note, c) => -source(note, c)),
     highest_figure: best(figure), lowest_figure: best(note => -figure(note)),
+    first_name: best(note => -Number(SECOND_NAMES.has(subject(note.text)))),
+    second_name: best(note => Number(SECOND_NAMES.has(subject(note.text)))),
   };
-  const learnt = across(rows, lookup<Candidate>(row => `${row.style.signature}|${row.style.form}`));
+  // What a reader may learn, in each family, of one thing that a note carries besides its datum and its standing.
+  const learnable: Record<string, (row: Candidate) => string> = {
+    style: row => `${row.style.signature}|${row.style.form}`,
+    subject: row => `${row.family}|${subject(row.note.text)}`,
+  };
   return [...Object.entries(fixed).flatMap(([name, read]) =>
     scored(name, rows.map(row => ({family: row.family, truth: row.truth, said: read(row)})))),
-  ...scored('learnt_style', rows.map((row, i) => ({family: row.family, truth: row.truth, said: learnt[i]})))];
+  ...Object.entries(learnable).flatMap(([name, key]) => {
+    const said = across(rows, lookup<Candidate>(key));
+    return scored(`learnt_${name}`, rows.map((row, i) => ({family: row.family, truth: row.truth, said: said[i]})));
+  })];
 }
 
 /** How far over a half the area under the curve of `scores` is, in standard errors (Mann-Whitney, ties counted). */
@@ -271,7 +285,7 @@ function separation(rows: Array<{score: number; is: boolean}>): {auc: number; z:
 
 export type StyleResult = {name: string; task: 'not_in_force' | 'withdrawn' | 'repeated'; auc: number; z: number; beats: boolean};
 
-/** Sorts the notes of the corpus by signature, length, date, form of sentence and every combination of them. */
+/** Sorts the notes of the corpus by signature, length, date, form of sentence, subject and every combination of them. */
 export function auditStyle(all: Audit[]): StyleResult[] {
   const style = styles(all);
   const rows = all.flatMap(world => {
@@ -282,7 +296,7 @@ export function auditStyle(all: Audit[]): StyleResult[] {
       repeated: values.some((other, j) => j !== i && values[i].every(value => other.includes(value))),
     }}));
   });
-  const features = ['signature', 'length', 'date', 'form'] as const;
+  const features = ['signature', 'length', 'date', 'form', 'subject'] as const;
   const subsets = Array.from({length: 2 ** features.length - 1}, (_, m) => features.filter((_, i) => (m + 1) >> i & 1));
   return (['not_in_force', 'withdrawn', 'repeated'] as const).flatMap(task => subsets.map(used => {
     const key = (row: typeof rows[number]) => used.map(name => row.style[name]).join('|');

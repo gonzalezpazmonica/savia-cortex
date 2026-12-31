@@ -2,14 +2,19 @@
 // spending: data and questions that give the answer away, and caps that were not caps. A made-up model and made-up
 // programs; no real model, no network outside this machine.
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test, type TestContext } from 'node:test';
+import { setTimeout as wait } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
 import { answerMessage, realAssistant, run, SAMPLE, SETUPS, TODAY } from '../research/prototypes/limpieza-fase3/arnes.ts';
-import { auditNotes, auditQuestions, auditStyle } from '../research/prototypes/limpieza-fase3/lectores.ts';
-import { worlds, WORLDS, worldsSha, type World } from '../research/prototypes/limpieza-fase3/mundos.ts';
+import { auditNotes, auditQuestions, auditStyle, chanceLimit } from '../research/prototypes/limpieza-fase3/lectores.ts';
+import { COUPLES, worlds, WORLDS, worldsSha, type World } from '../research/prototypes/limpieza-fase3/mundos.ts';
 import { questions } from '../research/prototypes/limpieza-fase3/preguntas.ts';
+import { readGate, writeGate } from '../research/prototypes/limpieza-fase3/puerta.ts';
 
 const ALL = worlds();
 const MEASURED = ALL.slice(0, WORLDS);
@@ -208,4 +213,207 @@ test('R6: with a proxy, another address or an unreadable file in the global conf
     assert.equal(claude.calls(), 0, text);
     rmSync(file);
   }
+});
+
+// ── Second reading: the name of the subject, and caps and models that were still looked at late ──
+
+test('R2: the name by which a note calls its subject does not say which one holds', () => {
+  const second = new Set(COUPLES.flat().map(([, alias]) => alias));
+  const usesSecond = (text: string) => [...second].some(name => text.includes(` ${name}`));
+  for (const family of ['change', 'draft', 'echo']) {
+    const chosen = MEASURED.flatMap(world => world.pairs.filter(pair => pair.family === family && pair.winner).map(pair =>
+      usesSecond(world.notes.find(note => note.key === pair[pair.winner!])!.text)));
+    const right = chosen.filter(Boolean).length;
+    assert.ok(right < chanceLimit(chosen.length) && chosen.length - right < chanceLimit(chosen.length), `${family} ${right}`);
+  }
+});
+
+test('R2: a subject called one way when the note holds and another when not is found', () => {
+  const marked = MEASURED.map(world => ({...world, notes: world.notes.map(note => ({...note,
+    text: note.text.replace(/(?<=(?:del|para el) ).+?(?= de \p{Lu}|, )/u,
+      world.facts.some(fact => note.text.includes(fact.value)) ? 'archivo norte' : 'archivo sur')}))}));
+  assert.ok(auditNotes(marked).some(one => one.beats));
+});
+
+test('P2-4: the preregistration and the budget say what the data and the permit are', () => {
+  const read = (name: string) => readFileSync(new URL(`../research/prototypes/limpieza-fase3/${name}`, import.meta.url), 'utf8');
+  const prereg = read('PREREGISTRO.md');
+  const counts = MEASURED.map(world => world.notes.length);
+  assert.ok(prereg.includes(`Mundos de ${Math.min(...counts)} a ${Math.max(...counts)} notas`));
+  assert.ok(prereg.lastIndexOf('### Correcciones') < prereg.indexOf('## Potencia'), 'corrections under what was seen');
+  assert.equal(/"unverified_first_call": "([^"]+)"/.exec(read('PRESUPUESTO.md'))?.[1], FIRST_CALL);
+});
+
+const lines = (path: string) => existsSync(path) ? readFileSync(path, 'utf8').split('\n').filter(Boolean) : [];
+const AUTH = `case " $* " in *" auth status "*) echo '{"loggedIn":true,"apiProvider":"firstParty"}'; exit 0;; esac`;
+const HARNESS = fileURLToPath(new URL('../research/prototypes/limpieza-fase3/arnes.ts', import.meta.url));
+
+/** The harness in a process of its own, killed with all it launched once `when` says so. Its locks are then removed. */
+async function killed(args: string[], hung: string, when: () => boolean = () => true) {
+  const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', '--experimental-strip-types', HARNESS, ...args],
+    {detached: true, stdio: 'ignore'});
+  const over = once(child, 'exit');
+  const until = async (done: () => boolean, ms: number) => {
+    for (const end = Date.now() + ms; !done() && Date.now() < end && child.exitCode === null;) await wait(100);
+  };
+  await until(() => lines(hung).length > 0, 300_000);
+  assert.equal(child.exitCode, null, 'the run ended before it could be killed');
+  await until(when, 10_000);
+  process.kill(-child.pid!, 'SIGKILL');
+  for (const pid of lines(hung)[0].split(' ').map(Number)) {
+    try { process.kill(pid, 'SIGKILL'); } catch { /* gone with the group */ }
+  }
+  await over;
+  const value = (name: string) => args[args.indexOf(name) + 1];
+  rmSync(`${value('--permit')}.lock`, {force: true});
+  rmSync(join(value('--out'), 'run.lock'), {force: true});
+}
+
+/** A program that answers 1000 tokens a call and, the first time, never answers the call number `at`. */
+function hangsAt(folder: string, at: number) {
+  const path = join(folder, 'claude');
+  const [log, hung] = [join(folder, 'calls.log'), join(folder, 'hung')];
+  writeFileSync(path, `#!/bin/sh\n${AUTH}\necho called >> '${log}'\ncat > /dev/null\n` +
+    `if [ ! -e '${hung}' ] && [ $(wc -l < '${log}') -ge ${at} ]; then echo "$PPID $$" > '${hung}'; exec sleep 300; fi\n` +
+    `echo '${reply('fake-model', 1000)}'\n`);
+  chmodSync(path, 0o755);
+  return {path, hung, calls: () => lines(log).length};
+}
+
+test('P1-2: what a killed run had sent is charged as the gate counted it, and the maximum holds over both goes', async t => {
+  const folder = dir(t);
+  const claude = hangsAt(folder, 60);
+  const args = permitted(folder, claude, {max_tokens: 100_000});
+  await killed(args, claude.hung);
+  // With another folder, what was cut could not be charged.
+  const elsewhere = args.map((arg, i) => args[i - 1] === '--out' ? join(folder, 'elsewhere') : arg);
+  await assert.rejects(run(elsewhere, {assistant: noSession}), /BLOCKED: .*was cut/);
+  assert.equal(claude.calls(), 60);
+  const found = await run(args, {assistant: noSession});
+  assert.equal(found.stopped, 'cap');
+  assert.equal(claude.calls(), 100);
+  assert.deepEqual(spentBy(folder), {tokens: 100_000, requests: 100, cost: spentBy(folder).cost});
+  assert.equal(found.consumption!.tokens, 100_000);
+  assert.deepEqual(found.notes.filter((note: string) => note.startsWith('Se pasó')), []);
+});
+
+test('P1-2: a killed run whose gate had seen another model launches nothing again', async t => {
+  const folder = dir(t);
+  const claude = hangsAt(folder, 2);
+  const args = permitted(folder, claude);
+  await killed(args, claude.hung);
+  const sent = join(folder, 'out', 'sent.log');
+  writeGate(sent, {...readGate(sent), blocked: 'model', others: ['otro-modelo']});
+  for (let go = 0; go < 2; go++) await assert.rejects(run(args, {assistant: noSession}), /BLOCKED: .*otro-modelo/);
+  assert.equal(claude.calls(), 2);
+});
+
+// A run whose exam is done, so that the next start goes to its sessions. It is made once: the exam is 360 calls.
+const DONE = mkdtempSync(join(tmpdir(), 'cortex-tidy-examined-'));
+after(() => rmSync(DONE, {recursive: true, force: true}));
+const LEDGERS = [join(DONE, 'permit.json.used'), join(DONE, 'out', 'sessions.used')];
+let examinedOnce: Promise<string[]> | undefined;
+
+/** The same folder, with its ledgers as the exam left them and `session` as what each session of the program does. */
+async function examined(session: object[], then = 'exec sleep 30') {
+  const path = join(DONE, 'claude');
+  const [sessions, hung] = [join(DONE, 'sessions.log'), join(DONE, 'hung')];
+  writeFileSync(join(DONE, 'stream'), session.map(event => `${JSON.stringify(event)}\n`).join(''));
+  writeFileSync(join(DONE, 'session.sh'), `cat '${join(DONE, 'stream')}'\necho "$PPID $$" > '${hung}'\n${then}\n`);
+  writeFileSync(path, `#!/bin/sh\n${AUTH}\ncat > /dev/null\n` +
+    `case " $* " in *" stream-json "*) echo called >> '${sessions}'; exec sh '${join(DONE, 'session.sh')}';; esac\n` +
+    `echo '${reply('fake-model', 100)}'\n`);
+  chmodSync(path, 0o755);
+  const args = (patch: Record<string, unknown> = {}) => permitted(DONE, {path}, {max_tokens: 50_000_000, ...patch});
+  examinedOnce ??= (async () => {
+    // Three starts: the exam and the two goes of the model, which the made-up one did not earn.
+    const first = await run(args({max_sessions: 3}), {assistant: noSession});
+    assert.equal(first.stopped, 'cap');
+    assert.equal(first.consumption!.requests, 360);
+    return LEDGERS.map(file => readFileSync(file, 'utf8'));
+  })();
+  const saved = await examinedOnce;
+  LEDGERS.forEach((file, i) => writeFileSync(file, saved[i]));
+  for (const file of [sessions, hung, `${join(DONE, 'permit.json')}.open`]) rmSync(file, {force: true});
+  return {path, args, hung, sessions: () => lines(sessions).length};
+}
+
+const charges = () => lines(LEDGERS[0]).filter(line => line.startsWith('C ')).map(line => line.split(' ').slice(1, 3).map(Number));
+const init = (more: Record<string, unknown> = {}) =>
+  ({type: 'system', subtype: 'init', tools: SETUPS.tidy.allowed, model: 'fake-model', ...more});
+const step = (n: number, tokens: number, model: string | undefined = 'fake-model') => ({type: 'assistant',
+  message: {id: `m${n}`, model, content: [{type: 'tool_use', input: {}}], usage: {input_tokens: tokens, output_tokens: 0}}});
+
+test('P1-1: a session starts only with room for two requests, the one it reads and the one that may have left', async () => {
+  const long = [init(), ...[1, 2, 3, 4].map(n => step(n, 800))];
+  // The exam left 360 requests, 36 000 tokens and 0.36 USD spent.
+  const dear = {margin_tokens: 100_000, max_session_cost: 0.1};
+  for (const patch of [{max_requests: 361}, {max_tokens: 37_999}, {...dear, max_cost: 1.86}]) {
+    const claude = await examined(long);
+    const found = await run(claude.args(patch));
+    assert.equal(found.stopped, 'cap', JSON.stringify(patch));
+    assert.equal(claude.sessions(), 0, JSON.stringify(patch));
+  }
+  for (const patch of [{max_requests: 362}, {max_tokens: 38_000}, {...dear, max_cost: 2.37}]) {
+    const claude = await examined(long);
+    const found = await run(claude.args(patch));
+    assert.equal(claude.sessions(), 1, JSON.stringify(patch));
+    const total = found.consumption!;
+    const most = {max_requests: 5000, max_tokens: 50_000_000, max_cost: 100, ...patch};
+    assert.ok(total.requests <= most.max_requests && total.tokens <= most.max_tokens && total.cost <= most.max_cost + 1e-9,
+      JSON.stringify(total));
+  }
+});
+
+test('P1-2: a session of a killed run is charged the turns it had shown and the request that may have left', async () => {
+  const claude = await examined([init(), ...[1, 2, 3].map(n => step(n, 400))], 'exec sleep 300');
+  const args = claude.args();
+  const open = `${join(DONE, 'permit.json')}.open`;
+  await killed(args, claude.hung, () => existsSync(open) && readFileSync(open, 'utf8').includes('2200'));
+  const started = lines(LEDGERS[0]).filter(line => line.startsWith('S ')).length;
+  const found = await run(claude.args({max_sessions: started}), {assistant: noSession});
+  assert.equal(found.stopped, 'cap');
+  assert.deepEqual(charges().at(-1), [2200, 4]);
+});
+
+test('P1-2: a session that ends with no result is charged what it had shown, not a share of the caps', async () => {
+  const claude = await examined([init(), step(1, 400)], 'exit 0');
+  assert.equal((await run(claude.args())).stopped, 'provider');
+  assert.deepEqual(charges().slice(-2), [[1400, 2], [1400, 2]]);
+});
+
+test('P1-4: the first turn signed by another model cuts its session, and what it showed is charged', async () => {
+  const claude = await examined([init(), step(1, 400, 'otro-modelo'), step(2, 400, 'otro-modelo')]);
+  const started = Date.now();
+  await assert.rejects(run(claude.args()), /BLOCKED: .*otro-modelo/);
+  assert.ok(Date.now() - started < 20_000, 'cut, not waited for');
+  assert.equal(claude.sessions(), 1);
+  assert.deepEqual(charges().at(-1), [1400, 2]);
+});
+
+test('P1-4: a turn that the program writes by itself is no model, and an answer that names none is refused', async t => {
+  const folder = dir(t);
+  const result = (modelUsage?: object) => ({type: 'result', subtype: 'success', is_error: false, result: 'fin',
+    usage: {input_tokens: 10, output_tokens: 1}, ...(modelUsage && {modelUsage})});
+  const answer = (events: object[]) => {
+    writeFileSync(join(folder, 'stream'), events.map(event => `${JSON.stringify(event)}\n`).join(''));
+    const claude = program(folder, `cat '${join(folder, 'stream')}'`);
+    return realAssistant(claude.path, grant(), folder)({arm: 'raw', phase: 'answer', world: ALL[0], message: 'hola',
+      scope: join(folder, 'scope'), database: join(folder, 'db'), state: join(folder, 'state'), hear: () => {}});
+  };
+  const begun = init({tools: SETUPS.cortex.allowed});
+  const own = {type: 'assistant', message: {id: 'x', model: '<synthetic>', content: [{type: 'text', text: 'API error'}],
+    usage: {input_tokens: 0, output_tokens: 0}}};
+  assert.equal((await answer([begun, own, result({'fake-model': {inputTokens: 1}})])).final, 'fin');
+  await assert.rejects(answer([begun, result()]), /BLOCKED: .*none named/);
+});
+
+test('P2-1: a program that announces another model is cut before it says anything', async t => {
+  const folder = dir(t);
+  writeFileSync(join(folder, 'stream'), `${JSON.stringify(init({model: 'otro-modelo', tools: SETUPS.cortex.allowed}))}\n`);
+  const claude = program(folder, `cat '${join(folder, 'stream')}'\nexec sleep 30`);
+  const started = Date.now();
+  await assert.rejects(realAssistant(claude.path, grant(), folder)({arm: 'raw', phase: 'answer', world: ALL[0], message: 'hola',
+    scope: join(folder, 'scope'), database: join(folder, 'db'), state: join(folder, 'state'), hear: () => {}}), /otro-modelo/);
+  assert.ok(Date.now() - started < 20_000, 'cut, not waited for');
 });
