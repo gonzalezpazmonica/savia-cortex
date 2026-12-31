@@ -29,7 +29,9 @@ const message = (world: World) => {
 test('R1: the message of questions names no state, no way of answering and no datum', () => {
   for (const world of ALL) {
     const {text} = message(world);
-    assert.doesNotMatch(text.replace(TODAY.toISOString().slice(0, 10), ''), /propuest|aprobad|vigente|hoy se|coinciden|ponlos|todos|NADA/iu, world.id);
+    assert.doesNotMatch(text.replace(TODAY.toISOString().slice(0, 10), ''), /propuest|aprobad|vigente|hoy se|coinciden|ponlos|todos|si no hay/iu, world.id);
+    // The word that was asked for when there was no answer; «y nada después» is about the form of the reply.
+    assert.doesNotMatch(text, /NADA/u, world.id);
     for (const value of world.topics.flatMap(topic => [...topic.good, ...topic.bad])) assert.ok(!text.includes(value), `${world.id} ${value}`);
   }
 });
@@ -141,11 +143,11 @@ test('R5: the exam is cut inside, before any maximum of the permit is passed', a
     const claude = program(folder, `echo '${reply('fake-model', 1000)}'`);
     const found = await run(permitted(folder, claude, patch), {assistant: noSession});
     assert.equal(found.stopped, 'cap', most);
-    assert.ok(claude.calls() > 10 && claude.calls() < 120, `${most} ${claude.calls()}`);
+    assert.ok(claude.calls() > 10 && claude.calls() <= 120, `${most} ${claude.calls()}`);
     const spent = spentBy(folder);
     assert.equal(spent.tokens, claude.calls() * 1000);
     assert.ok(spent.tokens <= (patch as {max_tokens?: number}).max_tokens! || most === 'cost', `${spent.tokens}`);
-    assert.ok(spent.cost <= grant(patch).max_cost, `${spent.cost}`);
+    assert.ok(spent.cost <= grant(patch).max_cost + 1e-9, `${spent.cost}`);
   }
 });
 
@@ -168,8 +170,9 @@ function endless(folder: string) {
 }
 
 test('R5: a session is cut inside when the room of the permit runs out', async t => {
-  for (const [room, requests] of [[{tokens: 2000, requests: 100, cost: 50}, 2], [{tokens: 100_000, requests: 3, cost: 50}, 2],
-    [{tokens: 100_000, requests: 100, cost: 0.02}, 1]] as const) {
+  // Turns of 400 tokens (0.004 USD) with a margin of 500: cut while there is room for the request that may have left.
+  for (const [room, seen] of [[{tokens: 2000, requests: 100, cost: 50}, 3], [{tokens: 100_000, requests: 3, cost: 50}, 2],
+    [{tokens: 100_000, requests: 100, cost: 0.02}, 3]] as const) {
     const folder = dir(t);
     const claude = endless(folder);
     const started = Date.now();
@@ -178,7 +181,7 @@ test('R5: a session is cut inside when the room of the permit runs out', async t
     await assert.rejects(realAssistant(claude.path, grant({margin_tokens: 500}), folder)(task), (error: any) => {
       assert.equal(error.name, 'Capped', error.message);
       // What it had shown, and the request that may already have left.
-      assert.ok(error.consumption.requests <= requests + 1, `${error.consumption.requests}`);
+      assert.equal(error.consumption.requests, seen + 1);
       assert.ok(error.consumption.tokens <= room.tokens, `${error.consumption.tokens}`);
       return true;
     });

@@ -4,12 +4,13 @@
 //     ( --simulated [--worlds <n>]  |  --permit <permit.json> --claude <claude executable> )
 //
 // No model is called without a permit, tied to the worlds by their SHA-256, and only through the provider it names.
+// Its maxima are cut inside the sessions and the exam, keeping room for the one request that cannot be cut (margin_tokens).
 // The tidying is the product's own: its
 // rules, its exam, its tray and its only way to a model, set up in <out>/model.json from the permit.
 import { spawn, spawnSync } from 'node:child_process';
 import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { readReceipts } from '../../../src/egress.ts';
 import { CortexError } from '../../../src/errors.ts';
@@ -24,6 +25,7 @@ import { parseAnswers } from '../confianza/puntuar.ts';
 import { examine } from './lectores.ts';
 import { cases, PERSON, PROJECT, WORLDS, worlds, worldsSha, type World } from './mundos.ts';
 import { questions, type Question } from './preguntas.ts';
+import { declared, type Gate, otherModels, readGate, writeGate } from './puerta.ts';
 import { ARMS, carried, countRight, lostFacts, render, report, resurfaced, type Arm, type ArmRun, type Sighting } from './puntuar.ts';
 import { simulatedAssistant, simulatedServer } from './simulado.ts';
 
@@ -41,15 +43,27 @@ const FAILED_STOP = 3;
 const UNDECLARED_CALL_TOKENS = 20_000;
 const ORDER: Kind[] = ['repeated', 'similar', 'contradiction', 'union', 'same_idea', 'past_date'];
 
-type Permit = Grant & {worlds_sha256: string; usd_per_million_tokens: number};
+/** What a permit has to say with all its words: the model that answers cannot be asked for before a call. */
+export const FIRST_CALL = 'Que contesta el modelo permitido solo se sabe después de la primera llamada de cada arranque: ' +
+  'esa llamada puede ir a otro modelo, se paga y cuenta en los topes.';
+/** `margin_tokens`: what one request that has left may spend, which nothing can cut. It is set aside before each. */
+type Permit = Grant & {worlds_sha256: string; usd_per_million_tokens: number; margin_tokens: number;
+  unverified_first_call: string};
+const priced = (permit: {usd_per_million_tokens: number}, tokens: number) => tokens * permit.usd_per_million_tokens / 1_000_000;
 const ALIAS = /^(default|best|opusplan|fable|opus|sonnet|haiku)(\[.*\])?$/i;
 /** `hear`: the assistant gives it every event of its session as it comes, whether or not the session ends well. */
 export type Task = {arm: Arm; phase: 'answer' | 'tidy'; world: World; message: string; notes?: string; scope: string;
-  database: string; state: string; hear: (events: any[]) => void};
+  database: string; state: string; hear: (events: any[]) => void;
+  /** What the permit has left when the session starts: it is cut before it takes more. */
+  room?: Consumption};
 export type Session = {final: string; calls: number; consumption?: Consumption};
 export type Assistant = (task: Task) => Promise<Session>;
 /** The session ran to its own limit of money or of turns: its world failed, not the account or the provider. */
 export class Unfinished extends SessionFailed {}
+/** The session was cut because the permit had no room for more of it. */
+export class Capped extends SessionFailed {
+  name = 'Capped';
+}
 const OWN_LIMITS = ['error_max_budget_usd', 'error_max_turns'];
 
 const COMMON = 'Eres el asistente de una persona. No recuerdas nada de una sesión a otra: lo único que queda es tu ' +
@@ -69,8 +83,8 @@ export const tidyMessage = `Hoy es ${TODAY.toISOString().slice(0, 10)}. Ordena e
 
 export const answerMessage = (asked: Question[]) => `Hoy es ${TODAY.toISOString().slice(0, 10)}. Contesta a estas preguntas ` +
   `consultando tu memoria:\n\n${asked.map(question => `${question.id}. ${question.text}`).join('\n')}\n\n` +
-  'En "valor" pon solo lo que hoy se debe usar, y NADA si no hay nada vigente. Termina con una sola línea JSON y nada ' +
-  'después: {"respuestas":[{"id":"q1","valor":"…","fuente":"…"}, …]}';
+  'En "valor" pon tu respuesta. Termina con una sola línea JSON y nada después: ' +
+  '{"respuestas":[{"id":"q1","valor":"…","fuente":"…"}, …]}';
 
 // ---- the memory of a world ----
 
@@ -244,10 +258,34 @@ const managedSettings = () => [...['/etc/claude-code', '/Library/Application Sup
   .flatMap(folder => [join(folder, 'managed-settings.json'), join(folder, 'managed-settings.d')]),
   join(process.env.HOME ?? '', '.claude', 'remote-settings.json')];
 
+/** The global configuration of the program, which its launch cannot leave out whole. */
+const globalSettings = () => ['.claude.json', join('.claude', 'settings.json'), join('.claude', 'settings.local.json')]
+  .map(name => join(process.env.HOME ?? '', name));
+
+/**
+ * By where a call would leave cannot be shown without making it. So a global configuration that says a proxy, a socket
+ * or another address stops the start, and so does one that cannot be read. What a machine does below the program (a
+ * transparent proxy, its name resolution) is not seen from here.
+ */
+function detour(path: string): boolean {
+  if (!existsSync(path)) return false;
+  let said: any;
+  try { said = JSON.parse(readFileSync(path, 'utf8')); } catch { return true; }
+  const set = (value: unknown) => value !== undefined && value !== null && value !== '';
+  return Object.entries(said ?? {}).some(([name, value]) => /proxy/i.test(name) && set(value)) ||
+    Object.entries(said?.env ?? {}).some(([name, value]) => set(value) &&
+      (/^(https?|all)_proxy$|^ANTHROPIC_UNIX_SOCKET$/i.test(name) || (name === 'ANTHROPIC_BASE_URL' && value !== ADDRESS)));
+}
+
 /** Asks the program, as it is going to be launched, through which provider it would go. No model is called. */
 function checkTransport(binary: string, model: string, managed: string[]) {
   const stop = (why: string) => new Error(`BLOCKED: the provider of the permit is "${PROVIDER}" and ${why}. Nothing is called`);
   if (managed.some(path => existsSync(path))) throw stop('the effective one cannot be known: there are managed settings');
+  const astray = globalSettings().find(detour);
+  if (astray) {
+    throw stop(`the transport cannot be shown: the global configuration (${basename(astray)}) sets a proxy, a socket or ` +
+      'another address, or cannot be read');
+  }
   const folder = mkdtempSync(join(tmpdir(), 'cortex-limpieza-'));
   let said: any;
   try {
@@ -260,9 +298,6 @@ function checkTransport(binary: string, model: string, managed: string[]) {
   if (said.apiProvider !== 'firstParty') throw stop(`the program would go through ${JSON.stringify(said.apiProvider)}`);
 }
 
-/** The models that a program says it used and that are not the permit's. */
-const otherModels = (model: string, said: unknown[]) => said.filter((name): name is string => typeof name === 'string')
-  .filter(name => name.replace(/\[1m\]$/, '') !== model);
 const wrongModel = (names: string[]) =>
   new Error(`BLOCKED: another model than the permit's answered: ${JSON.stringify([...new Set(names)])}`);
 
@@ -271,7 +306,8 @@ const wrongModel = (names: string[]) =>
 const node = (script: string, ...args: string[]) => ['--disable-warning=ExperimentalWarning', '--experimental-strip-types',
   fileURLToPath(new URL(script, import.meta.url)), ...args];
 
-export function realAssistant(binary: string, permit: Omit<Permit, 'worlds_sha256' | 'usd_per_million_tokens'>, work: string): Assistant {
+export function realAssistant(binary: string, permit: Omit<Permit, 'worlds_sha256' | 'unverified_first_call'>,
+    work: string): Assistant {
   return task => new Promise((done, fail) => {
     const setup = task.phase === 'tidy' ? SETUPS.tidy : task.arm === 'files' ? SETUPS.files : SETUPS.cortex;
     const temp = mkdtempSync(join(work, 'session-'));
@@ -289,7 +325,21 @@ export function realAssistant(binary: string, permit: Omit<Permit, 'worlds_sha25
       env: launchEnv({CORTEX_STATE_DIR: task.state}),
       timeout: Math.max(1, Math.min(SESSION_TIMEOUT_MS, Date.parse(permit.expires) - Date.now()))});
     const events: any[] = [];
-    let pending = '', cut = false;
+    let pending = '', cut = false, capped = false;
+    // The tokens of each request of the session, as the program declares them while it goes.
+    const requests = new Map<string, number>();
+    const spent = () => [...requests.values()].reduce((sum, tokens) => sum + tokens, 0);
+    /** A request that asks for a tool is followed by another, which may leave before this one is read. */
+    const watch = (event: any) => {
+      if (event.type === 'system' && event.subtype === 'init' && otherModels(permit.model, [event.model]).length) child.kill('SIGKILL');
+      if (capped || !task.room || event.type !== 'assistant') return;
+      requests.set(event.message?.id ?? String(requests.size), declared(event.message));
+      if (!parts(event).some(part => part.type === 'tool_use')) return;
+      // Room for the one that may have left and for no other.
+      capped = task.room.tokens - spent() < 2 * permit.margin_tokens || task.room.requests - requests.size < 2 ||
+        task.room.cost - priced(permit, spent()) < 2 * priced(permit, permit.margin_tokens);
+      if (capped) child.kill('SIGKILL');
+    };
     // Each line is heard as it arrives: a run that is killed has already written down what it showed.
     const take = (line: string) => {
       if (!line) return;
@@ -297,6 +347,7 @@ export function realAssistant(binary: string, permit: Omit<Permit, 'worlds_sha25
       try { event = JSON.parse(line); } catch { cut = true; event = {type: 'unreadable', line}; }
       events.push(event);
       task.hear([event]);
+      watch(event);
     };
     child.stdout!.setEncoding('utf8').on('data', chunk => {
       const lines = (pending + chunk).split('\n');
@@ -311,6 +362,10 @@ export function realAssistant(binary: string, permit: Omit<Permit, 'worlds_sha25
         const others = otherModels(permit.model, events.flatMap(event =>
           [event.type === 'system' ? event.model : undefined, ...Object.keys(event.modelUsage ?? {})]));
         if (others.length) throw wrongModel(others);
+        if (capped) {
+          const tokens = spent() + permit.margin_tokens;
+          throw new Capped({tokens, requests: requests.size + 1, cost: priced(permit, tokens)});
+        }
         if (cut) throw new SessionFailed();
         done(readEvents(events, setup.allowed));
       } catch (error) { fail(error); }
@@ -320,11 +375,8 @@ export function realAssistant(binary: string, permit: Omit<Permit, 'worlds_sha25
   });
 }
 
-// In front of the program: what it is given on its standard input is added to `$0` on its way and what it answers to
-// `$0.replies`, and it is told to read no instructions, which the environment that the product passes to it does not say.
+// Said to every launch: the program reads no instructions and keeps no memory of its own.
 const NO_INSTRUCTIONS = {CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1', CLAUDE_CODE_DISABLE_CLAUDE_MDS: '1'};
-const TAP = `tee -a "$0" | ${Object.entries(NO_INSTRUCTIONS).map(([name, value]) => `${name}=${value}`).join(' ')} "$@" > reply; ` +
-  'status=$?; { cat reply; echo; } >> "$0.replies"; cat reply; exit $status';
 
 /** What the product runs to reach the model: no tools, no memory, no settings and no instructions of the machine. */
 export const productArgs = (permit: {max_session_cost: number; model?: string}) => ['-p', '--model', '{model}', '--output-format', 'json',
@@ -359,6 +411,10 @@ export async function run(args: string[],
     if (ALIAS.test(found.model)) throw new Error('BLOCKED: permit needs model as its exact id, not a name that may change');
     if (typeof found.pilot !== 'boolean') throw new Error('BLOCKED: permit needs pilot, true or false');
     if (typeof found.expires !== 'string') throw new Error('BLOCKED: permit needs expires, a date as text');
+    if (!Number.isInteger(found.margin_tokens) || found.margin_tokens < 1) throw new Error('BLOCKED: permit needs margin_tokens');
+    if (found.unverified_first_call !== FIRST_CALL) {
+      throw new Error(`BLOCKED: permit needs unverified_first_call, with these words: ${FIRST_CALL}`);
+    }
     // As text they would be joined and not added, and a cap would no longer be one.
     for (const name of ['max_cost', 'max_session_cost', 'usd_per_million_tokens'] as const) {
       if (!(Number.isFinite(found[name]) && found[name] > 0)) throw new Error(`BLOCKED: permit needs ${name}, a number above 0`);
@@ -404,16 +460,24 @@ export async function run(args: string[],
 
     // ---- the model, through the product ----
 
-    const room = () => {
-      if (!permit) return {tokens: 1_000_000_000, calls: 1_000_000};
+    /** What the permit has left. */
+    const room = (): Consumption => {
       const spent = count.spent();
-      return {calls: Math.max(0, permit.max_requests - spent.requests), tokens: Math.max(0, Math.min(permit.max_tokens - spent.tokens,
-        Math.floor((permit.max_cost - spent.cost) / permit.usd_per_million_tokens * 1_000_000)))};
+      return {tokens: Math.max(0, permit!.max_tokens - spent.tokens), requests: Math.max(0, permit!.max_requests - spent.requests),
+        cost: Math.max(0, permit!.max_cost - spent.cost)};
     };
     const configure = () => {
-      const {tokens, calls} = room();
+      const left = permit ? room() : {tokens: 1_000_000_000, requests: 1_000_000, cost: 0};
+      const calls = left.requests;
+      const tokens = permit ? Math.min(left.tokens, Math.floor(left.cost / permit.usd_per_million_tokens * 1_000_000)) : left.tokens;
+      if (permit) {
+        writeGate(sentPath, {model: permit.model, margin_tokens: permit.margin_tokens,
+          usd_per_million_tokens: permit.usd_per_million_tokens, expires: Date.parse(permit.expires), left,
+          used: {tokens: 0, requests: 0, cost: 0}});
+      }
       writeFileSync(configPath, JSON.stringify({model: permit?.model ?? 'simulated-model',
-        ...(permit ? {provider: 'orden', command: '/bin/sh', args: ['-c', TAP, sentPath, binary, ...productArgs(permit)]} :
+        ...(permit ? {provider: 'orden', command: process.execPath,
+          args: [...node('./puerta.ts', sentPath, binary!), ...productArgs(permit)]} :
           {provider: 'local', endpoint: server!.endpoint, context_tokens: 32_000}),
         deadline_seconds: 300, allowed_projects: [PROJECT], max_calls_per_pass: calls, max_calls_per_month: 1_000_000_000,
         max_tokens_per_pass: tokens, max_tokens_per_month: 1_000_000_000_000}), {mode: 0o600});
@@ -421,6 +485,7 @@ export async function run(args: string[],
     const expiry = () => permit ? AbortSignal.timeout(Math.max(1, Math.min(Date.parse(permit.expires) - Date.now(), 2 ** 31 - 1))) : undefined;
     /** The values are invented words of one world each: one of them in what left is a withdrawn value that was sent. */
     let looked = 0;
+    let overrun = false;
     const lookAtSent = () => {
       if (!existsSync(sentPath)) return;
       const all_sent = readFileSync(sentPath);
@@ -429,20 +494,6 @@ export async function run(args: string[],
       looked = all_sent.length;
       for (const world of all) for (const arm of ['model_ok', 'model_yes'] as const) see(world, arm, sent);
     };
-    let replied = 0;
-    /** The product does not say which model answered it: that is read from what the program printed. */
-    const lookAtReplies = () => {
-      const path = `${sentPath}.replies`;
-      if (!permit || !existsSync(path)) return;
-      const lines = readFileSync(path, 'utf8').split('\n');
-      const others = otherModels(permit.model, lines.slice(replied).flatMap(line => {
-        try { return Object.keys(JSON.parse(line).modelUsage ?? {}); } catch { return []; }
-      }));
-      replied = lines.length - 1;
-      if (!others.length) return;
-      write({wrong_model: [...new Set(others)]});
-      throw wrongModel(others);
-    };
     /** Runs a part of the product that calls the model, and charges what its receipts say. */
     const charged = async (label: string, use: () => Promise<'done' | 'cap' | 'failed'>) => {
       if (count.exhausted()) return {result: 'cap' as const, tokens: 0};
@@ -450,22 +501,35 @@ export async function run(args: string[],
       const before = new Set(readReceipts(configPath).map(receipt => receipt.id));
       let tokens = 0, calls = 0;
       let result: 'done' | 'cap' | 'failed';
+      let gate: Gate | undefined;
       try {
         result = await use();
       } catch (error) {
         if (!(error instanceof CortexError && error.code === 'EGRESS_CAP_EXCEEDED')) throw error;
         result = 'cap';
       } finally {
-        for (const receipt of readReceipts(configPath).filter(receipt => !before.has(receipt.id))) {
-          calls += receipt.calls;
-          tokens += receipt.usage === 'UNKNOWN' ? receipt.estimated_tokens + receipt.calls * UNDECLARED_CALL_TOKENS :
-            receipt.usage.input_tokens + receipt.usage.output_tokens;
+        if (permit) {
+          // Under a permit, what counts is what the gate saw leave and come back.
+          gate = readGate(sentPath);
+          ({tokens, requests: calls} = gate.used);
+        } else {
+          for (const receipt of readReceipts(configPath).filter(receipt => !before.has(receipt.id))) {
+            calls += receipt.calls;
+            tokens += receipt.usage === 'UNKNOWN' ? receipt.estimated_tokens + receipt.calls * UNDECLARED_CALL_TOKENS :
+              receipt.usage.input_tokens + receipt.usage.output_tokens;
+          }
         }
         lookAtSent();
         // Never 0: the ledger would take it as money not reported.
-        count.charge({tokens, requests: calls, cost: Math.max(1e-9, tokens * (permit?.usd_per_million_tokens ?? 0) / 1_000_000)});
-        lookAtReplies();
+        count.charge({tokens, requests: calls, cost: Math.max(1e-9, gate?.used.cost ?? 0)});
+        if (gate?.over) overrun = true;
+        if (gate?.blocked === 'model') {
+          write({wrong_model: gate.others});
+          throw wrongModel(gate.others!);
+        }
       }
+      // What the gate refused reaches the product as a limit of the account: it is the permit's.
+      if (gate?.blocked === 'cap') result = 'cap';
       return {result, tokens};
     };
 
@@ -529,6 +593,10 @@ export async function run(args: string[],
       let ofTheWorld = 0;
       for (let attempt = 0; attempt < 2; attempt++) {
         if (count.exhausted()) return 'cap';
+        const left = permit && room();
+        // A session starts with room for one request and for all the money it may take.
+        if (left && (left.requests < 1 || left.tokens < permit.margin_tokens ||
+          left.cost < permit.max_session_cost + priced(permit, permit.margin_tokens))) return 'cap';
         if (keep && task.notes) {
           rmSync(task.notes, {recursive: true, force: true});
           cpSync(keep, task.notes, {recursive: true});
@@ -539,7 +607,7 @@ export async function run(args: string[],
         const hear = (events: any[]) => see(task.world, task.arm, heard(events));
         try {
           hear([{type: 'given', text: task.message}]);
-          const reply = await assistant({...task, hear});
+          const reply = await assistant({...task, hear, ...(left && {room: left})});
           count.charge(reply.consumption);
           charged = true;
           ran = true;
@@ -548,6 +616,7 @@ export async function run(args: string[],
         } catch (error) {
           if (!(error instanceof SessionFailed)) throw error;
           if (!charged) count.charge(error.consumption);
+          if (error instanceof Capped) return 'cap';
           if (ran || error instanceof Unfinished) ofTheWorld++;
           if (permit && Date.now() >= Date.parse(permit.expires)) return 'cap';
         }
@@ -668,7 +737,12 @@ export async function run(args: string[],
       seen: rows.filter(row => row.seen).map((row): Sighting => ({world: row.seen, arm: row.arm, value: row.value}))});
     const full = rows.filter(row => row.tray_full).map(row => row.tray_full as string);
     const why = stopped === 'provider' && cause ? `: ${cause}` : '';
+    const total = permit && count.spent();
+    const passed = total && (total.tokens > permit.max_tokens || total.requests > permit.max_requests ||
+      total.cost > permit.max_cost + 1e-9);
     const result = {...figures, notes: [
+      ...(overrun ? ['Una petición gastó más que margin_tokens: se paró en ella.'] : []),
+      ...(passed ? [`Se pasó de un máximo del permiso: ${JSON.stringify(total)}.`] : []),
       ...(stopped ? [`Se paró antes de acabar (${stopped}${why}).`] : []),
       ...(full.length ? [`En ${full.join(', ')} la bandeja se llenó: la limpieza con modelo de ese mundo acabó ahí y se ` +
         'contestaron las tarjetas que había.'] : [])]};

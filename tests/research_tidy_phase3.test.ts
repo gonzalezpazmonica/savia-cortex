@@ -5,8 +5,8 @@ import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { test, type TestContext } from 'node:test';
-import { realAssistant, run, SAMPLE, SETUPS } from '../research/prototypes/limpieza-fase3/arnes.ts';
+import { after, test, type TestContext } from 'node:test';
+import { FIRST_CALL, realAssistant, run, SAMPLE, SETUPS } from '../research/prototypes/limpieza-fase3/arnes.ts';
 import { chanceLimit, examine } from '../research/prototypes/limpieza-fase3/lectores.ts';
 import { cases, PILOT, worlds, WORLDS, worldsSha, type World } from '../research/prototypes/limpieza-fase3/mundos.ts';
 import { questions } from '../research/prototypes/limpieza-fase3/preguntas.ts';
@@ -14,6 +14,15 @@ import { ARMS, isRight, lostFacts, report, resurfaced, signP, type Arm, type Arm
 import { answerFor, simulatedAssistant } from '../research/prototypes/limpieza-fase3/simulado.ts';
 
 const ALL = worlds();
+
+// The harness reads the global configuration of the program: here it is that of a made-up person.
+const HOME = mkdtempSync(join(tmpdir(), 'cortex-tidy-home-'));
+process.env.HOME = HOME;
+after(() => rmSync(HOME, {recursive: true, force: true}));
+
+/** Data that give the answer away: in every clash the later note holds. */
+const laterWins = <T extends {a: any; b: any; winner?: 'a' | 'b'}>(one: T, date: (side: 'a' | 'b') => string): T =>
+  one.winner ? {...one, winner: date('a') > date('b') ? 'a' as const : 'b' as const} : one;
 
 function dir(t: TestContext) {
   const path = mkdtempSync(join(tmpdir(), 'cortex-tidy-phase3-'));
@@ -50,13 +59,22 @@ test('C2: 60 worlds and 3 more for the pilot, always the same, each case with it
 test('C2: the newest note holds in half of the clashes, and no word tells a side', () => {
   const won = ALL.slice(0, WORLDS).flatMap(world => world.pairs).filter(pair => pair.winner);
   assert.equal(won.filter(pair => pair.winner === 'b').length * 2, won.length);
+  // And by the date: the note that holds is the later one in half of the clashes of each family.
+  for (const family of ['change', 'draft', 'echo']) {
+    const later = ALL.slice(0, WORLDS).flatMap(world => world.pairs.filter(pair => pair.winner && pair.family === family)
+      .map(pair => {
+        const [a, b] = [pair.a, pair.b].map(key => world.notes.find(note => note.key === key)!.observed_at);
+        return pair.winner === 'a' ? a > b : b > a;
+      }));
+    assert.equal(later.filter(Boolean).length * 2, later.length, family);
+  }
   for (const note of ALL.flatMap(world => world.notes)) assert.doesNotMatch(note.text, /\b(cambi\w+|ahora|ya no)\b/iu);
 });
 
 test('C2: no dumb reader beats chance, and one that does is found', () => {
   assert.ok(examine(cases(ALL.slice(0, WORLDS))).every(one => !one.beats));
   assert.ok(examine(cases(ALL.slice(WORLDS))).length > 0);
-  const leaking = cases(ALL.slice(0, WORLDS)).map(c => c.winner ? {...c, winner: 'b' as const} : c);
+  const leaking = cases(ALL.slice(0, WORLDS)).map(c => laterWins(c, side => c[side].observed_at));
   assert.deepEqual(examine(leaking).filter(one => one.beats).map(one => one.name), ['newest']);
   assert.equal(chanceLimit(100), 59);
 });
@@ -176,7 +194,8 @@ async function fakeClaude(t: TestContext, folder: string) {
     request.on('end', () => {
       prompts.push(prompt);
       response.end(JSON.stringify({type: 'result', is_error: false, result: answerFor(prompt),
-        stop_reason: 'end_turn', usage: {input_tokens: 150, output_tokens: 5}}));
+        stop_reason: 'end_turn', usage: {input_tokens: 150, output_tokens: 5},
+        modelUsage: {'fake-model': {inputTokens: 150, outputTokens: 5}}}));
     });
   });
   await new Promise<void>(done => server.listen(0, '127.0.0.1', done));
@@ -189,7 +208,8 @@ async function fakeClaude(t: TestContext, folder: string) {
 
 const grant = (patch: Record<string, unknown> = {}) => ({provider: 'anthropic', model: 'fake-model', purpose: 'prueba',
   expires: '2999-01-01T00:00:00Z', max_sessions: SAMPLE.pilotSessions, max_tokens: 5_000_000, max_requests: 5000, currency: 'USD',
-  max_cost: 100, max_session_cost: 1, usd_per_million_tokens: 10, worlds_sha256: worldsSha(), pilot: true, ...patch});
+  max_cost: 100, max_session_cost: 1, usd_per_million_tokens: 10, worlds_sha256: worldsSha(), pilot: true,
+  margin_tokens: 1000, unverified_first_call: FIRST_CALL, ...patch});
 
 test('C5: without a written permit nothing is called, and a permit that lacks anything is refused', async t => {
   const folder = dir(t);
@@ -211,7 +231,8 @@ test('C5: without a written permit nothing is called, and a permit that lacks an
 
 test('C2: with data that give the answer away the harness does not measure', async t => {
   const folder = dir(t);
-  const leaking: World[] = ALL.map(world => ({...world, pairs: world.pairs.map(pair => pair.winner ? {...pair, winner: 'b' as const} : pair)}));
+  const leaking: World[] = ALL.map(world => ({...world, pairs: world.pairs.map(pair =>
+    laterWins(pair, side => world.notes.find(note => note.key === pair[side])!.observed_at))}));
   await assert.rejects(run(['--simulated', '--out', join(folder, 'out')], {worlds: leaking}), /BLOCKED: .*newest/);
   assert.ok(!existsSync(join(folder, 'out', 'runs.jsonl')));
 });
@@ -231,7 +252,7 @@ test('C5: it stops at the cap of tokens, and goes on from there with room', asyn
   assert.equal(first.worlds, 0);
   const atStop = claude.calls();
   assert.ok(atStop > 360, 'the exam and some pairs');
-  assert.ok(first.consumption!.tokens <= 82_000 + 5_000, `${first.consumption!.tokens}`);
+  assert.ok(first.consumption!.tokens <= 82_000, `${first.consumption!.tokens}`);
   // Again with the same permit: not one call more.
   assert.equal((await run(args, {assistant})).stopped, 'cap');
   assert.equal(claude.calls(), atStop);

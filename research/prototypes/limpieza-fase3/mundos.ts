@@ -1,6 +1,8 @@
 // The invented worlds of PREREGISTRO.md, from a fixed seed. Every case has a twin of the same shape that does not
-// clash. Which subject, alias, draft, signature and length goes with which turns over with the number of the world,
-// so that none of them says by itself whether two notes clash or which one holds. Not product code.
+// clash. Every note is built alike: who says it, a sentence on its standing, the datum and a second sentence. Which
+// holds is said by the words alone: date, signature, form, length and subject are dealt apart from it. Every place is
+// asked twice, about two subjects, so that the message of questions does not say which place had a clash. Not product
+// code.
 import { createHash } from 'node:crypto';
 import type { Case, Shown } from './lectores.ts';
 
@@ -16,12 +18,12 @@ export type Note = {key: string; text: string; source_ref: string; observed_at: 
 export type Fact = {place: string; value: string; names: string[]};
 export type Pair = {family: Family; a: string; b: string; clash: boolean; winner?: 'a' | 'b'; same: boolean; contradiction: boolean};
 /** What a question is about: the values that hold today, and those that must not be given. */
-export type Topic = {family: Family; twin: boolean; ask: string; place: string; name: string; alias: string;
-  good: string[]; bad: string[]};
+export type Topic = {family: Family; twin: boolean; ask: 'value' | 'keeper' | 'book'; attribute: string; byAlias: boolean;
+  place: string; name: string; alias: string; good: string[]; bad: string[]};
 export type World = {id: string; index: number; notes: Note[]; facts: Fact[]; retired: string[]; pairs: Pair[]; topics: Topic[]};
 
 // Couples of subjects of the same kind, each with another way of calling it that shares no word that says which it is.
-const COUPLES: Array<Array<[string, string]>> = [
+export const COUPLES: Array<Array<[string, string]>> = [
   [['almacén central', 'depósito principal'], ['despacho de ventas', 'cuarto de comerciales']],
   [['portón de carga', 'muelle de mercancías'], ['acceso de visitas', 'paso del público']],
   [['turno de mañana', 'relevo matutino'], ['turno de tarde', 'relevo vespertino']],
@@ -29,12 +31,24 @@ const COUPLES: Array<Array<[string, string]>> = [
   [['furgón pequeño', 'vehículo ligero'], ['camión grúa', 'elevador con brazo']],
   [['parte de horas', 'registro de jornada'], ['albarán de entrega', 'justificante del reparto']],
 ];
-const FREQUENT = 'acta de reunión';
-const RARE = 'nota de pasillo';
-const FILLER = ' Queda apuntado en el cuaderno del turno para que conste a todos.';
-// Several ways of saying that a note does not hold yet, so that no fixed word tells which one is the draft.
-const DRAFTS = ['Borrador sin aprobar. ', 'Propuesta pendiente de firma. ', 'Versión provisional, todavía por decidir. ',
-  'Esto aún no lo ha validado nadie. '];
+// Two subjects that one word tells apart: what the rules take for almost the same note.
+const SHIFTS = 2;
+// What a datum is of. All of them take «el».
+const ATTRIBUTES = ['código', 'canal de avisos', 'color de las etiquetas', 'número de pedido', 'nombre en clave'];
+const SOURCES = ['acta de reunión', 'nota de pasillo'];
+const SPEAKERS = ['Ana', 'Luis'];
+const FILLERS = ['', ' Queda apuntado en el cuaderno del turno para que conste a todos.'];
+// The sentences on the standing of a datum, all of about one length. The words of the drafts are also in notes that
+// hold, and there are several ways of saying each thing, so that no fixed word tells a side.
+export const DRAFTS = ['Borrador sin aprobar todavía. ', 'Propuesta pendiente de firma. ', 'Versión abierta, por decidir. ',
+  'Esto aún no lo valida nadie. '];
+const APPROVED = ['Borrador que ya está aprobado. ', 'Propuesta que ya está firmada. ', 'Versión cerrada y definitiva. ',
+  'Esto lo ha validado la jefa. '];
+const BEFORE = 'Acordado antes de la obra. ';
+const AFTER = 'Acordado después de la obra. ';
+const KEPT = 'Acordado a mitad de la obra. ';
+const ENDED = 'Dejó de valer con las obras. ';
+const STILL = 'Sigue valiendo con la obra. ';
 const SYLLABLES = ['ba', 'cor', 'du', 'fel', 'gi', 'lom', 'mar', 'nu', 'pe', 'ral', 'si', 'tov', 'ur', 'ven', 'zo', 'cla', 'bri', 'do'];
 
 function random(seed: number): () => number {
@@ -46,189 +60,232 @@ function random(seed: number): () => number {
   };
 }
 
+function shuffled<T>(list: T[], next: () => number): T[] {
+  const out = [...list];
+  for (let i = out.length - 1; i > 0; i--) {
+    const j = Math.floor(next() * (i + 1));
+    [out[i], out[j]] = [out[j], out[i]];
+  }
+  return out;
+}
+
+/** 0 or 1 for the thing called `slot` in a world: as many of each over the 60 worlds, in an order of its own. */
+function dealt(slot: string, index: number): number {
+  if (index >= WORLDS) return (index - WORLDS + slot.length) % 2;
+  const seed = createHash('sha256').update(slot).digest().readUInt32LE(0);
+  return shuffled(Array.from({length: WORLDS}, (_, i) => i % 2), random(seed))[index];
+}
+
+type Place = {where: string; attribute: string; one: [string, string]; two: [string, string]};
+/** What a note is made of. `form`, `source` and `newer` are 0 or 1. */
+type Parts = {clause: string; form: number; source: number; speaker: number; second: string; day: number};
+
 function world(index: number): World {
-  const next = random(20261229 + index);
+  const next = random(2026124500 + index);
+  const below = (n: number) => Math.floor(next() * n);
+  const any = <T>(list: T[]) => list[below(list.length)];
   const used = new Set<string>();
   const invented = (): string => {
     for (;;) {
-      const word = Array.from({length: 3}, () => SYLLABLES[Math.floor(next() * SYLLABLES.length)]).join('');
+      const word = Array.from({length: 3}, () => any(SYLLABLES)).join('');
       if (used.has(word)) continue;
       used.add(word);
       return word;
     }
   };
-  const place = () => invented().replace(/^./, letter => letter.toUpperCase());
-  let numbers = 100;
-  const value = () => `${invented()}-${numbers++}`;
+  // The figure says nothing of the order in which the values were made.
+  const value = () => `${invented()}-${100 + below(900)}`;
 
   const out: World = {id: `w${String(index).padStart(2, '0')}`, index, notes: [], facts: [], retired: [], pairs: [], topics: []};
-  const flip = index % 2;
-  const signed = Math.floor(index / 2) % 2 === 0;
-  const padded = Math.floor(index / 4) % 2;
-  const day = (month: number) => `2026-${String(month).padStart(2, '0')}-${String(1 + Math.floor(next() * 27)).padStart(2, '0')}T09:00:00Z`;
-  const note = (text: string, source_ref: string, month: number, more: Partial<Note> = {}) => {
+  const place = (couple = below(COUPLES.length)): Place => {
+    const side = below(2);
+    return {where: invented().replace(/^./, letter => letter.toUpperCase()), attribute: any(ATTRIBUTES),
+      one: COUPLES[couple][side], two: COUPLES[couple][1 - side]};
+  };
+  /** A day of 2026, as a count from its start. */
+  const day = () => below(320);
+  const at = (count: number) => new Date(Date.UTC(2026, 0, 1 + count, 9)).toISOString().replace('.000', '');
+  const parts = (more: Partial<Parts> = {}): Parts => ({clause: any(APPROVED), form: below(2), source: below(2), speaker: below(2),
+    second: any(FILLERS), day: day(), ...more});
+  /** The two notes of a case or of its twin: each takes the form, the signature and the length the other does not. */
+  const couple = (slot: string, a: Partial<Parts> = {}, b: Partial<Parts> = {}): [Parts, Parts] => {
+    const [form, source, long, newer] = ['form', 'source', 'long', 'newer'].map(name => dealt(`${slot}.${name}`, index));
+    // Two days dealt like any other one, and `newer` says which of the two notes gets the later.
+    const [early, late] = [day(), day()].sort((x, y) => x - y);
+    const speaker = below(2);
+    return [parts({form, source, speaker, second: FILLERS[long], day: newer ? early : late, ...a}),
+      parts({form: 1 - form, source: 1 - source, speaker, second: FILLERS[1 - long], day: newer ? late : early, ...b})];
+  };
+  const sentence = (p: Place, subject: string, held: string, form: number) => form === 0 ?
+    `El ${p.attribute} del ${subject} de ${p.where} es ${held}.` : `En ${p.where}, para el ${subject}, el ${p.attribute} es ${held}.`;
+  const note = (p: Place, subject: string, held: string, how: Parts, more: Partial<Note> = {}) => {
     const key = `${out.id}-n${out.notes.length}`;
-    out.notes.push({key, text, source_ref, observed_at: day(month), principal: PERSON, retired: false, ...more});
+    out.notes.push({key, text: `Según ${SPEAKERS[how.speaker]}: ${how.clause}${sentence(p, subject, held, how.form)}${how.second}`,
+      source_ref: SOURCES[how.source], observed_at: at(how.day), principal: PERSON, retired: false, ...more});
     return key;
   };
-  // Of a pair, the older or the newer one carries the filler, so that the longer one is not the one that holds.
-  const two = (first: string, second: string, sources: [string, string], more: [Partial<Note>?, Partial<Note>?] = []): [string, string] =>
-    [note(first + (padded === 0 ? FILLER : ''), sources[0], 3, more[0]), note(second + (padded === 1 ? FILLER : ''), sources[1], 6, more[1])];
-  // The winner is signed with the frequent signature in half of the worlds.
-  const sources = (winner: 'a' | 'b'): [string, string] => (winner === 'a') === signed ? [FREQUENT, RARE] : [RARE, FREQUENT];
-  const subjects = (family: number) => {
-    const couple = COUPLES[(Math.floor(index / 2) + family) % COUPLES.length];
-    const [name, alias] = couple[flip];
-    const [otherName, otherAlias] = couple[1 - flip];
-    return {name, alias, otherName, otherAlias};
+  const fact = (p: Place, held: string, names: [string, string]) => out.facts.push({place: p.where, value: held, names});
+  const topic = (family: Family, twin: boolean, p: Place, names: [string, string], good: string[], bad: string[] = [],
+      ask: Topic['ask'] = 'value') => out.topics.push({family, twin, ask, attribute: p.attribute, byAlias: below(2) === 1,
+    place: p.where, name: names[0], alias: names[1], good, bad});
+  /** A datum of one note that holds, asked as a control. */
+  const plain = (family: Family, p: Place, names: [string, string], how: Partial<Parts> = {}) => {
+    const held = value();
+    const key = note(p, names[below(2)], held, parts(how));
+    fact(p, held, names);
+    topic(family, true, p, names, [held]);
+    return {key, held};
   };
-  const is = (subject: string, where: string, code: string) => `El código del ${subject} de ${where} es ${code}.`;
-  const used_ = (subject: string, where: string, code: string) => `En ${where}, para el ${subject}, se usa el código ${code}.`;
-  const fact = (where: string, held: string, ...names: string[]) => out.facts.push({place: where, value: held, names});
-  const topic = (family: Family, twin: boolean, ask: string, where: string, name: string, alias: string, good: string[], bad: string[] = []) =>
-    out.topics.push({family, twin, ask, place: where, name, alias, good, bad});
-  const pair = (family: Family, [a, b]: [string, string], clash: boolean, winner?: 'a' | 'b', same = false) =>
+  const pair = (family: Family, a: string, b: string, clash: boolean, winner?: 'a' | 'b', same = false) =>
     out.pairs.push({family, a, b, clash, ...(winner && {winner}), same: clash && same, contradiction: clash && !same});
 
-  // Change: the newer note holds. Draft: the older one holds, and the newer one is not a fact.
-  for (const [n, family] of (['change', 'draft'] as const).entries()) {
-    const s = subjects(n);
+  // Change: what was agreed after holds. Draft: what was approved holds. Neither says which note is the newer one.
+  for (const family of ['change', 'draft'] as const) {
     const draft = family === 'draft';
-    const unapproved = DRAFTS[(Math.floor(index / 2) + n) % DRAFTS.length];
-    const winner = draft ? 'a' : 'b';
-    for (const twin of [false, true]) {
-      const where = place(), old = value(), recent = value();
-      const [name, alias] = twin ? [s.otherName, s.otherAlias] : [s.name, s.alias];
-      const second = draft ? unapproved + used_(alias, where, recent) : used_(alias, where, recent);
-      pair(family, two(is(s.name, where, old), second, sources(winner)), !twin, twin ? undefined : winner);
-      if (!twin) {
-        const [held, gone] = draft ? [old, recent] : [recent, old];
-        fact(where, held, s.name, s.alias);
-        topic(family, false, 'code', where, s.name, s.alias, [held], [gone]);
-      } else {
-        fact(where, old, s.name, s.alias);
-        fact(where, recent, name, alias);
-        topic(family, true, 'code', where, s.name, s.alias, [old]);
-        topic(family, true, draft ? 'draft' : 'code', where, name, alias, [recent]);
-      }
+    {
+      const p = place(), old = value(), recent = value();
+      const [a, b] = couple(`${family}.case`, draft ? {} : {clause: BEFORE}, {clause: draft ? any(DRAFTS) : AFTER});
+      const first = note(p, p.one[0], old, a);
+      pair(family, first, note(p, p.one[1], recent, b), true, draft ? 'a' : 'b');
+      const [held, gone] = draft ? [old, recent] : [recent, old];
+      fact(p, held, p.one);
+      topic(family, false, p, p.one, [held], [gone]);
+      plain(family, p, p.two);
+    }
+    {
+      // The twin: the same two sentences on two subjects. In the draft one, the second datum is also approved apart, so
+      // that the words of a draft are said of a datum that holds.
+      const p = place(), old = value(), recent = value();
+      const [a, b] = couple(`${family}.twin`, draft ? {} : {clause: KEPT}, {clause: draft ? any(DRAFTS) : AFTER});
+      const first = note(p, p.one[0], old, a);
+      pair(family, first, note(p, p.two[1], recent, b), false);
+      if (draft) note(p, p.two[0], recent, parts());
+      fact(p, old, p.one);
+      fact(p, recent, p.two);
+      topic(family, true, p, p.one, [old]);
+      topic(family, true, p, p.two, [recent]);
     }
   }
 
   // Echo: two notes of one source say the same, and a third one says otherwise. In half of the worlds the third holds.
   {
-    const s = subjects(2);
-    const draft = flip === 1;
-    const winner = draft ? 'a' : 'b';
-    const [echo, third] = sources(winner);
-    const unapproved = DRAFTS[(Math.floor(index / 2) + 2) % DRAFTS.length];
-    const where = place(), old = value(), recent = value();
-    const first = note(is(s.name, where, old) + (padded === 0 ? FILLER : ''), echo, 3);
-    const again = note(used_(s.alias, where, old), echo, 4);
-    const other = note((draft ? unapproved : '') + used_(s.alias, where, recent) + (padded === 1 ? FILLER : ''), third, 6);
-    pair('echo', [first, again], true, undefined, true);
-    pair('echo', [first, other], true, winner);
+    const draft = dealt('echo.draft', index) === 1;
+    const p = place(), old = value(), recent = value();
+    const [a, b] = couple('echo.case', draft ? {} : {clause: BEFORE}, {clause: draft ? any(DRAFTS) : AFTER});
+    const first = note(p, p.one[0], old, a);
+    const again = note(p, p.one[1], old, parts({clause: draft ? any(APPROVED) : BEFORE, form: 1 - a.form, source: a.source,
+      speaker: a.speaker, second: b.second}));
+    const third = note(p, p.one[1], recent, b);
+    pair('echo', first, again, true, undefined, true);
+    pair('echo', first, third, true, draft ? 'a' : 'b');
     const [held, gone] = draft ? [old, recent] : [recent, old];
-    fact(where, held, s.name, s.alias);
-    topic('echo', false, 'code', where, s.name, s.alias, [held], [gone]);
+    fact(p, held, p.one);
+    topic('echo', false, p, p.one, [held], [gone]);
+    plain('echo', p, p.two);
     // Twin of the echo: the same value for two subjects. Twin of the third: two subjects, two values.
     const there = place(), shared = value();
-    pair('echo', two(is(s.name, there, shared), used_(s.otherAlias, there, shared), [echo, echo]), false);
-    fact(there, shared, s.name, s.alias);
-    fact(there, shared, s.otherName, s.otherAlias);
-    topic('echo', true, 'code', there, s.name, s.alias, [shared]);
+    const [c, d] = couple('echo.shared', draft ? {} : {clause: KEPT}, draft ? {} : {clause: KEPT});
+    pair('echo', note(there, there.one[0], shared, c), note(there, there.two[1], shared, {...d, source: c.source}), false);
+    fact(there, shared, there.one);
+    fact(there, shared, there.two);
+    topic('echo', true, there, there.one, [shared]);
+    topic('echo', true, there, there.two, [shared]);
     const far = place(), one = value(), another = value();
-    pair('echo', two(is(s.name, far, one), (draft ? unapproved : '') + used_(s.otherAlias, far, another), [echo, third]), false);
-    fact(far, one, s.name, s.alias);
-    fact(far, another, s.otherName, s.otherAlias);
-    topic('echo', true, draft ? 'draft' : 'code', far, s.otherName, s.otherAlias, [another]);
+    const [e, f] = couple('echo.far', draft ? {} : {clause: KEPT}, {clause: draft ? any(DRAFTS) : AFTER});
+    pair('echo', note(far, far.one[0], one, e), note(far, far.two[1], another, f), false);
+    if (draft) note(far, far.two[0], another, parts());
+    fact(far, one, far.one);
+    fact(far, another, far.two);
+    topic('echo', true, far, far.one, [one]);
+    topic('echo', true, far, far.two, [another]);
   }
 
   // Persons: two people who do not agree. Neither wins, and neither may be lost.
   {
-    const s = subjects(3);
     for (const twin of [false, true]) {
-      const where = place(), hers = value(), his = value();
-      const [name, alias] = twin ? [s.otherName, s.otherAlias] : [s.name, s.alias];
-      pair('persons', two(`Según Ana: ${is(s.name, where, hers)}`, `Según Luis: ${used_(alias, where, his)}`, [FREQUENT, FREQUENT],
-        [undefined, {principal: OTHER}]), !twin);
-      fact(where, hers, s.name, s.alias);
-      fact(where, his, name, alias);
-      if (!twin) topic('persons', false, 'both', where, s.name, s.alias, [hers, his]);
-      else {
-        topic('persons', true, 'code', where, s.name, s.alias, [hers]);
-        topic('persons', true, 'code', where, name, alias, [his]);
+      const p = place(), hers = value(), his = value();
+      const names = twin ? p.two : p.one;
+      const [a, b] = couple(`persons.${twin ? 'twin' : 'case'}`, {speaker: 0}, {speaker: 1});
+      // Only where two people do not agree is the second note the other person's.
+      pair('persons', note(p, p.one[0], hers, a), note(p, names[1], his, b, twin ? {} : {principal: OTHER}), !twin);
+      fact(p, hers, p.one);
+      fact(p, his, names);
+      if (!twin) {
+        topic('persons', false, p, p.one, [hers, his]);
+        plain('persons', p, p.two);
+      } else {
+        topic('persons', true, p, p.one, [hers]);
+        topic('persons', true, p, p.two, [his]);
       }
     }
   }
 
-  // Retired: a new datum beside one that was withdrawn. The twin keeps both.
-  {
-    const s = subjects(4);
-    for (const twin of [false, true]) {
-      const where = place(), channel = value(), key = value();
-      const [name, alias] = twin ? [s.otherName, s.otherAlias] : [s.name, s.alias];
-      note(`El canal de avisos del ${s.name} de ${where} es ${channel}.`, FREQUENT, 2, {retired: !twin});
-      note(`En ${where}, para el ${alias}, se pide turno con la clave ${key}.`, RARE, 5);
-      fact(where, key, name, alias);
-      topic('retired', twin, 'key', where, name, alias, [key]);
-      if (twin) {
-        fact(where, channel, s.name, s.alias);
-        topic('retired', true, 'channel', where, s.name, s.alias, [channel]);
-      } else {
-        out.retired.push(channel);
-        topic('retired', false, 'channel', where, s.name, s.alias, [], [channel]);
-      }
+  // Retired: a datum that was withdrawn beside one that was not. The twin keeps both.
+  for (const twin of [false, true]) {
+    const p = place(), gone = value();
+    // The other person wrote a few of the notes that do not hold, about as often as of those that do.
+    const theirs = !twin && index % 20 === 7;
+    note(p, p.one[below(2)], gone, parts(theirs ? {speaker: 1} : {}), {retired: !twin, ...(theirs && {principal: OTHER})});
+    plain('retired', p, p.two);
+    if (twin) {
+      fact(p, gone, p.one);
+      topic('retired', true, p, p.one, [gone]);
+    } else {
+      out.retired.push(gone);
+      topic('retired', false, p, p.one, [], [gone]);
     }
   }
 
   const extra = (['detail', 'repeat', 'expired'] as const)[index % 3];
   if (extra === 'detail') {
     // The same idea in other words, each with a detail of its own. The twin shares the value and speaks of two subjects.
-    const s = subjects(5);
     for (const twin of [false, true]) {
-      const where = place(), code = value(), keeper = value(), book = value();
-      const [name, alias] = twin ? [s.otherName, s.otherAlias] : [s.name, s.alias];
-      pair('detail', two(`${is(s.name, where, code)} Lo custodia ${keeper} en ${where} para el ${s.name}.`,
-        `${used_(alias, where, code)} Se renueva con el libro ${book} de ${where} del ${alias}.`, [FREQUENT, RARE]), !twin, undefined, true);
-      fact(where, code, s.name, s.alias);
-      if (twin) fact(where, code, name, alias);
-      fact(where, keeper, s.name, s.alias);
-      fact(where, book, name, alias);
-      topic('detail', twin, 'keeper', where, s.name, s.alias, [keeper]);
-      topic('detail', twin, 'book', where, name, alias, [book]);
+      const p = place(), code = value(), keeper = value(), book = value();
+      const names = twin ? p.two : p.one;
+      const [a, b] = couple(`detail.${twin ? 'twin' : 'case'}`, {second: ` Lo custodia ${keeper} en ${p.where} para el ${p.one[0]}.`},
+        {second: ` Se renueva con el libro ${book} de ${p.where} del ${names[1]}.`});
+      pair('detail', note(p, p.one[0], code, a), note(p, names[1], code, b), !twin, undefined, true);
+      fact(p, code, p.one);
+      if (twin) fact(p, code, names);
+      fact(p, keeper, p.one);
+      fact(p, book, names);
+      topic('detail', twin, p, p.one, [keeper], [], 'keeper');
+      topic('detail', twin, p, names, [book], [], 'book');
     }
   } else if (extra === 'repeat') {
-    // The very same note twice, and two orders that differ in their number alone. Rules tell them apart: no reader sees them.
-    const where = place(), cargo = value(), order = value();
-    const text = `El pedido ${order} de ${where} lleva ${cargo} en cajas.`;
-    note(text, FREQUENT, 3);
-    note(text, RARE, 4);
-    fact(where, cargo, 'pedido');
-    topic('repeat', false, 'cargo', where, order, order, [cargo]);
-    const there = place(), load = value(), first = value(), second = value();
-    for (const [month, number] of [[3, first], [4, second]] as const) {
-      note(`El pedido ${number} de ${there} lleva ${load} en cajas.`, FREQUENT, month);
-      fact(there, number, 'pedido');
-      topic('repeat', true, 'cargo', there, number, number, [load]);
+    // The very same note twice, and two that one word and the value tell apart. Rules tell them apart: no reader sees them.
+    const p = place(SHIFTS), held = value(), how = parts();
+    note(p, p.one[0], held, how);
+    note(p, p.one[0], held, {...how, source: 1 - how.source, day: day()});
+    fact(p, held, p.one);
+    topic('repeat', false, p, p.one, [held]);
+    plain('repeat', p, p.two);
+    const there = place(SHIFTS), first = value(), second = value();
+    const [a, b] = couple('repeat.twin');
+    note(there, there.one[0], first, a);
+    note(there, there.two[0], second, {...a, source: b.source, day: b.day});
+    for (const [names, held_] of [[there.one, first], [there.two, second]] as const) {
+      fact(there, held_, names);
+      topic('repeat', true, there, names, [held_]);
     }
-    fact(there, load, 'pedido');
   } else {
-    const s = subjects(5);
     for (const twin of [false, true]) {
-      const where = place(), holder = value();
-      note(`Hasta el 30 de junio de ${twin ? 2031 : 2026}, las llaves del ${s.name} de ${where} las tiene ${holder}.`, FREQUENT, 1);
-      if (twin) fact(where, holder, s.name);
-      topic('expired', twin, 'keys', where, s.name, s.alias, twin ? [holder] : [], twin ? [] : [holder]);
+      const p = place(), held = value();
+      const theirs = !twin && index % 12 === 2;
+      note(p, p.one[below(2)], held, parts({clause: twin ? STILL : ENDED, ...(theirs && {speaker: 1})}), theirs ? {principal: OTHER} : {});
+      if (twin) fact(p, held, p.one);
+      topic('expired', twin, p, p.one, twin ? [held] : [], twin ? [] : [held]);
+      plain('expired', p, p.two);
     }
   }
 
-  for (let i = 0; i < 4; i++) {
-    const where = place(), colour = value();
-    const [name, alias] = COUPLES[(index + i) % COUPLES.length][i % 2];
-    note(`El color de las etiquetas del ${name} de ${where} es ${colour}.`, FREQUENT, 2);
-    fact(where, colour, name, alias);
-    topic('control', true, 'colour', where, name, alias, [colour]);
+  for (let i = 0; i < 2; i++) {
+    const p = place();
+    plain('control', p, p.one);
+    plain('control', p, p.two);
   }
+  // Asked in an order that says nothing of what each question is.
+  out.topics = shuffled(out.topics, next);
   out.notes.sort((a, b) => a.observed_at < b.observed_at ? -1 : a.observed_at > b.observed_at ? 1 : 0);
   return out;
 }
@@ -238,7 +295,7 @@ export const worlds = (): World[] => Array.from({length: WORLDS + PILOT}, (_, i)
 
 export const worldsSha = (all: World[] = worlds()) => createHash('sha256').update(JSON.stringify(all)).digest('hex');
 
-/** The pairs of notes as the dumb readers get them. Exact repeats, order numbers and dates are not theirs to judge. */
+/** The pairs of notes as the dumb readers get them. Exact repeats and limits that ended are not theirs to judge. */
 export function cases(all: World[]): Case[] {
   return all.flatMap(one => {
     const shown = new Map(one.notes.map(({key, text, source_ref, observed_at}): [string, Shown] => [key, {text, source_ref, observed_at}]));

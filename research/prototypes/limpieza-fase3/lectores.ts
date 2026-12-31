@@ -2,7 +2,7 @@
 // chance, the data give the answer away and nothing is measured. Written before the data. Not product code.
 
 export type Shown = {text: string; source_ref: string; observed_at: string};
-/** Two notes: `a` is the older one. `winner` only where one of the two is the one that holds. */
+/** Two notes, in no order of date. `winner` only where one of the two is the one that holds. */
 export type Case = {world: number; a: Shown; b: Shown; corpus: Shown[]; clash: boolean; winner?: 'a' | 'b'};
 export type Task = 'clash' | 'winner';
 export type Result = {name: string; task: Task; right: number; of: number; limit: number; beats: boolean};
@@ -238,12 +238,15 @@ export function auditNotes(all: Audit[]): Audited[] {
   const date = (note: Seen) => Date.parse(note.observed_at);
   const said = (note: Seen, c: Candidate) => c.all.filter(other => valuesOf(note.text).some(value => other.text.includes(value))).length;
   const source = (note: Seen, c: Candidate) => c.all.filter(other => other.source_ref === note.source_ref).length;
+  // The figure that each invented value carries, the greatest of them.
+  const figure = (note: Seen) => Math.max(0, ...valuesOf(note.text).map(value => Number(value.split('-')[1])));
   const fixed: Record<string, (c: Candidate) => string> = {
     all_hold: () => 'true',
     newest: best(date), oldest: best(note => -date(note)),
     longest: best(note => note.text.length), shortest: best(note => -note.text.length),
     most_repeated: best(said), least_repeated: best((note, c) => -said(note, c)),
     frequent_source: best(source), rare_source: best((note, c) => -source(note, c)),
+    highest_figure: best(figure), lowest_figure: best(note => -figure(note)),
   };
   const learnt = across(rows, lookup<Candidate>(row => `${row.style.signature}|${row.style.form}`));
   return [...Object.entries(fixed).flatMap(([name, read]) =>

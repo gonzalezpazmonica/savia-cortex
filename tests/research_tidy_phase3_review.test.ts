@@ -6,12 +6,17 @@ import http from 'node:http';
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { test, type TestContext } from 'node:test';
-import { productArgs, readEvents, realAssistant, run, SAMPLE, SETUPS, type Assistant } from '../research/prototypes/limpieza-fase3/arnes.ts';
+import { after, test, type TestContext } from 'node:test';
+import { FIRST_CALL, productArgs, readEvents, realAssistant, run, SAMPLE, SETUPS, type Assistant } from '../research/prototypes/limpieza-fase3/arnes.ts';
 import { answerFor, simulatedAssistant } from '../research/prototypes/limpieza-fase3/simulado.ts';
-import { worlds, worldsSha } from '../research/prototypes/limpieza-fase3/mundos.ts';
+import { DRAFTS, worlds, worldsSha } from '../research/prototypes/limpieza-fase3/mundos.ts';
 import { ARMS, report, type Arm, type ArmRun } from '../research/prototypes/limpieza-fase3/puntuar.ts';
 import { SessionFailed } from '../research/prototypes/comun/permiso.ts';
+
+// The harness reads the global configuration of the program: here it is that of a made-up person.
+const HOME = mkdtempSync(join(tmpdir(), 'cortex-tidy-home-'));
+process.env.HOME = HOME;
+after(() => rmSync(HOME, {recursive: true, force: true}));
 
 function dir(t: TestContext) {
   const path = mkdtempSync(join(tmpdir(), 'cortex-tidy-review-'));
@@ -153,9 +158,9 @@ test('P1-3: a withdrawn value that goes out to the model inside a question is fo
 // ── P2-1: no fixed word tells which note is the draft ──────────────────────
 
 test('P2-1: the drafts are worded in several ways, and no word is in more than half of them', () => {
-  // What a note says before the datum, where it is not one of the plain forms.
+  // The sentence on the standing of each note that is worded as a draft, after who says it.
   const openings = worlds().flatMap(world => world.notes)
-    .filter(note => !/^(El |En |Según |Hasta )/.test(note.text)).map(note => note.text.slice(0, note.text.indexOf('En ')));
+    .flatMap(note => DRAFTS.filter(draft => note.text.replace(/^Según \p{L}+: /u, '').startsWith(draft)));
   assert.ok(openings.length > 100, `${openings.length}`);
   const words = openings.map(text => new Set(text.toLowerCase().match(/\p{L}+/gu) ?? []));
   for (const word of new Set(words.flatMap(set => [...set]))) {
@@ -271,7 +276,8 @@ function program(folder: string, lines: string[]) {
 
 const permit = {provider: 'anthropic', model: 'fake-model', purpose: 'prueba', expires: '2999-01-01T00:00:00Z',
   max_sessions: SAMPLE.pilotSessions, max_tokens: 5_000_000, max_requests: 5000, currency: 'USD', max_cost: 100,
-  max_session_cost: 1, usd_per_million_tokens: 10, worlds_sha256: worldsSha(), pilot: true};
+  max_session_cost: 1, usd_per_million_tokens: 10, worlds_sha256: worldsSha(), pilot: true,
+  margin_tokens: 1000, unverified_first_call: FIRST_CALL};
 
 const without = (args: string[]) => {
   assert.equal(args[args.indexOf('--setting-sources') + 1], '', 'no settings of the person, of the project or local');
