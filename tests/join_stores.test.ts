@@ -1092,6 +1092,14 @@ const NOT_YET: Array<[string, (b: Base) => void]> = [
     const db = new DatabaseSync(b.database);
     try { record(db, b.scope.namespace, id, {valid_until: '2041-06-30'}, 'terminal'); } finally { db.close(); } }],
 ];
+// How the guide names each of them.
+const IN_THE_GUIDE: Record<string, string> = {set_aside: 'set aside', unions: 'unions', criteria: 'criteria', conditions: 'conditions between notes',
+  sources: 'registered sources', agenda: 'intentions of the agenda', inquiries: 'research inquiries', names: 'things with a name',
+  reviews: 'notes with a review date'};
+test('the guide names each thing that stops a join', () => {
+  const said = readFileSync(join(ROOT, 'docs/guides/join-stores.md'), 'utf8').split('\n').find(line => line.startsWith('Some things cannot be joined yet'))!;
+  for (const [name] of NOT_YET) assert.ok(said.includes(IN_THE_GUIDE[name]!), name);
+});
 const inDays = (days: number) => new Date(Date.now() + days * 86_400_000).toISOString();
 const intend = (b: Base, store: Store, text: string) => (runAgenda(store, b.scope, 'add', {source_ref: 'invented:agenda', observed_at: '2026-12-20T09:00:00Z', text,
   type: 'intention', match: 'all', conditions: [{on: 'date', at: inDays(10)}], expires_at: inDays(20), idempotency_key: text}) as Json).agenda_id as string;
@@ -1114,7 +1122,10 @@ test('what a join cannot take yet is said, and it stops before it writes or copi
     const before = [to.bytes(), from.bytes()];
     const said = w.summary(to, from);
     assert.deepEqual([name, said.cannot_join_yet], [name, {source: {[name]: 1}, destination: []}]);
-    assert.match(w.run(w.argv('summary', to, from).filter(flag => flag !== '--json')).stdout, /No se puede juntar todavía[^]*No se ha escrito nada/);
+    const told = w.run(w.argv('summary', to, from).filter(flag => flag !== '--json')).stdout;
+    assert.match(told, /No se puede juntar todavía[^]*No se ha escrito nada/);
+    // The person reads what stops it, in words.
+    assert.match(told, /\n  en el origen, (?!undefined)[^:\n]+: 1\n/, name);
     const refused = w.apply(to, from, said.fingerprint);
     assert.deepEqual([refused.status, refused.stdout, JSON.parse(refused.stderr).error], [1, '', 'JOIN_NOT_YET'], name);
     assert.deepEqual([[to.bytes(), from.bytes()], readdirSync(w.backups)], [before, []], name);
