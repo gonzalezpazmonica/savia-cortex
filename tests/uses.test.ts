@@ -13,6 +13,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { Store } from '../src/store.ts';
 import { HANG_MS, measured } from './support/hang.ts';
+import { playing } from './support/terminal.ts';
 
 type Json = Record<string, any>;
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -272,9 +273,11 @@ test('C7: the counts are shown by reference and set to zero only after a written
   const said: string[] = [];
   const io = (answer: string) => ({out: (text: string) => { said.push(text); }, err: (text: string) => { said.push(text); },
     ask: async (question: string) => { said.push(question); return answer; }});
-  await usesCommand(args.slice(1), io('no'));
+  await playing(io('no'),
+      () => usesCommand(args.slice(1)));
   assert.deepEqual(times(w), {[mine]: 2, [other]: 4});
-  await usesCommand(args.slice(1), io('borrar'));
+  await playing(io('borrar'),
+      () => usesCommand(args.slice(1)));
   assert.deepEqual(times(w), {[other]: 4});
   assert.match(said.join(''), /taller/);
   process.exitCode = 0;

@@ -295,7 +295,6 @@ export async function perceive(where: Where, yes: string, signal?: AbortSignal):
     const room = where.max - before.filter(proposal => proposal.state === 'PENDING' && proposal.key.startsWith(`perceive:${short(name)}:`)).length;
     const seen = new Set<string>();
     const ids: string[] = [];
-    let latest = '';
     // Some note withdrawn since the texts were read, and not among them: what it said cannot be compared.
     let blind = false;
     const main = new Store(where.database, true);
@@ -326,15 +325,15 @@ export async function perceive(where: Where, yes: string, signal?: AbortSignal):
               // One that ran out unanswered may be proposed again.
               idempotency_key: mine.length === 0 ? key : `${key}:${mine.length}`});
             ids.push(proposal.proposal_id);
-            if (proposal.proposed_at > latest) latest = proposal.proposed_at;
+            // One at a time: the next one opens the store to the same sweep. If it cannot be written the proposal stays:
+            // only a clock set back or ahead would need it.
+            try { rememberProposed(where.database, proposal.proposed_at, made.namespace, proposal.proposal_id); } catch { /* as above */ }
           } catch (error) {
             if (!(error instanceof CortexError) || error.code !== 'LIMIT_EXCEEDED') throw error;
             out.no_room++;
           }
         }
       }
-      // If it cannot be written the proposals stay: only a clock set back would need it.
-      if (latest !== '') try { rememberProposed(where.database, latest); } catch { /* as above */ }
     }); } finally {
       main.close();
     }

@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { backup, DatabaseSync } from 'node:sqlite';
 import * as agenda from './agenda.ts';
 import { backupStatus, type BackupStatus, checkRestored, exportBundle, canJoin, JOIN_NOT_YET, type JoinAnswers, type JoinSide, planJoin, type JoinPlan, planRestore, readBundle, readSide, sayUnchecked } from './bundle.ts';
-import { exportSet, openSet, restoreSet, type SetStep } from './bundle_set.ts';
+import { exportSet, openSet, restoreSet } from './bundle_set.ts';
 import type { BatchNote, Replacing } from './batch.ts';
 import * as claims from './claims.ts';
 import * as criteria from './criteria.ts';
@@ -174,23 +174,15 @@ export type StoreOptions = {
   // Longest wait for a restore that holds the lock; default RESTORE_WAIT_MS (READ_ for a
   // read-only store). Past it the open fails with RESTORE_IN_PROGRESS.
   restoreWaitMs?: number;
-  // Test seam: called inside a restore while the lock is held and its transaction is open.
-  pauseWhileLocked?: () => void;
   // SC-014 rule 6: the operator states by name that this command does not check for withdrawn text.
   skipWithdrawalCheck?: boolean;
   // SC-019 annex A1: the proposal store with the tidy tray, for `search` and `find` to say what is in a pending contradiction.
   tray?: string;
   // SC-014: the records a `restore` keeps although their text was withdrawn under another identifier.
   keep?: string[];
-  // Test seam (SC-014 criterion 10): a ledger file is being parsed.
-  onLedgerParse?: (file: string) => void;
-  // Test seam: called by an open between its wait for a restore and its look at the database file.
-  beforeFileCheck?: () => void;
-  // Test seams of the SC-007 A1 slice. `afterWithdrawalRecorded` runs between the committed
-  // withdrawal and its recomputation: a throw there is a deterministic interruption.
+  // Test seam of the SC-007 A1 slice: it runs between the committed withdrawal and its recomputation, with no lock of
+  // the database held. A throw there is a deterministic interruption.
   afterWithdrawalRecorded?: () => void;
-  // Test seam (SC-013): how far `export-set` or `restore-set` has got.
-  onSetStep?: (step: SetStep) => void;
   // May lower how many derived records a withdrawal walks, never raise it.
   traversalBound?: number;
   // SC-031: order as if no note had been delivered (`--no-uses`).
@@ -210,7 +202,6 @@ export class Store {
   private readonly compared: Compared = new Map();
   private readonly path: string;
   private readonly waitMs: number;
-  private readonly pause?: () => void;
   private lock?: RestoreLock;
   private restoring = false;
   // What this store knows of its withdrawal ledger, its pending lines included.
@@ -248,15 +239,13 @@ export class Store {
     this.options = options;
     this.path = path;
     this.waitMs = options.restoreWaitMs ?? (readOnly ? READ_RESTORE_WAIT_MS : RESTORE_WAIT_MS);
-    this.pause = options.pauseWhileLocked;
-    this.ledger = ledgers.openLedger(path, options.onLedgerParse);
+    this.ledger = ledgers.openLedger(path);
     const opening: Opening = {path, readOnly, exclusive: options.exclusive === true,
       ledgersBefore: this.ledger.before, waitMs: this.waitMs};
     // Before the file is opened: wait for a running restore, or become the one.
     if (options.exclusive && !readOnly) this.lock = acquireRestoreLock(path, this.waitMs);
     else waitForRestore(path, this.waitMs);
     try {
-      options.beforeFileCheck?.();
       beforeOpen(opening);
       this.db = new DatabaseSync(path, {readOnly});
     } catch (error) {
@@ -2159,7 +2148,7 @@ export class Store {
         return exportBundle(this.db, this.ledger, namespace, this.readOnly, this.hidden(namespace), data.history === true);
       case 'export-set':
         return exportSet({db: this.db, ledger: this.ledger, path: this.path, namespace, hidden: this.hidden(namespace),
-          transaction: apply => this.transaction(apply), onStep: this.options.onSetStep}, data);
+          transaction: apply => this.transaction(apply)}, data);
       case 'restore': {
         const bundle = readBundle(namespace, data);
         return this.locked(() => {
@@ -2207,14 +2196,13 @@ export class Store {
   private endRestore() {
     // SC-008 A1 (G7): in the same transaction as the records, so no proposal store can miss the restore.
     this.db.prepare("INSERT OR REPLACE INTO cortex_meta VALUES('restore_mark', ?)").run(randomUUID());
-    this.pause?.();
   }
 
   private restoreSetLocked(namespace: string, set: ReturnType<typeof openSet>) {
     return this.transaction(() => {
       const named = this.beginRestore(namespace, set.manifest.watermark);
       const reply = restoreSet({db: this.db, ledger: this.ledger, namespace, named, insert: (row, place) => { this.insert(namespace, row, place); },
-        answers: this.options, onStep: this.options.onSetStep}, set);
+        answers: this.options}, set);
       this.syncLedgers();
       this.endRestore();
       return reply;

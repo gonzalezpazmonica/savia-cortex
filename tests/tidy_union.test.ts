@@ -19,6 +19,7 @@ import { joinable, split, unionOf } from '../src/tidy_union.ts';
 import { modelServer } from './support/model_server.ts';
 import { NODE_FLAGS, proposalsFixture, root, scope, type Json } from './support/proposals.ts';
 import { measured, HANG_MS } from './support/hang.ts';
+import { atEndOfRestore } from './support/restore_pause.ts';
 
 const PROJECT = 'Taller';
 const MODEL = 'modelo-inventado-1';
@@ -117,12 +118,14 @@ function fixture(t: TestContext) {
     copyFileSync(`${f.database}.withdrawn`, `${path}.withdrawn`);
     const known = process.env.CORTEX_WITHDRAWAL_WATERMARK;
     process.env.CORTEX_WITHDRAWAL_WATERMARK = f.main(store => store.watermark(scope.namespace));
-    const store = new Store(path, false, undefined, undefined, {exclusive: true, ...(pauseWhileLocked && {pauseWhileLocked})});
+    const store = new Store(path, false, undefined, undefined, {exclusive: true});
+    const stop = pauseWhileLocked && atEndOfRestore(pauseWhileLocked);
     try {
       if (pauseWhileLocked) assert.throws(() => store.execute(scope, 'restore', bundle), /made up/);
       else store.execute(scope, 'restore', bundle);
       return {path, warnings: store.warnings.map(warning => ({...warning}))};
     } finally {
+      stop?.();
       store.close();
       if (known === undefined) delete process.env.CORTEX_WITHDRAWAL_WATERMARK; else process.env.CORTEX_WITHDRAWAL_WATERMARK = known;
     }

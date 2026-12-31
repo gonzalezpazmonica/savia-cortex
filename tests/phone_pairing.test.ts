@@ -12,7 +12,10 @@ import { startPairedPhone } from '../src/phone.ts';
 import { PhoneState } from '../src/phone_state.ts';
 import { newPhone, send, sha } from './support/phone_client.ts';
 import { phoneDir } from './support/phone_tls.ts';
+import { loopbackAsPrivate } from './support/loopback.ts';
 
+// The pages of these tests listen on this computer only.
+loopbackAsPrivate();
 const root = fileURLToPath(new URL('..', import.meta.url));
 const MINUTE = 60_000, HOUR = 60 * MINUTE, DAY = 24 * HOUR;
 
@@ -23,7 +26,7 @@ async function setup(t: TestContext) {
   const state = new PhoneState(made.dir);
   t.after(() => state.close());
   const code = state.createCode();
-  const server = await startPairedPhone(made.dir, {loopbackForTests: true});
+  const server = await startPairedPhone(made.dir);
   t.after(() => server.close());
   const phone = () => newPhone(server.origin, made.pem);
   return {...made, state, code, server, clock, phone};
@@ -295,7 +298,7 @@ test('the computer side from the command line: pair, devices, confirm, history, 
   const paired = cli('pair', '--dir', dir);
   assert.equal(paired.status, 0, paired.stderr);
   const [code] = /\b[A-Z2-9]{8}\b/.exec(paired.stdout)!;
-  const server = await startPairedPhone(dir, {loopbackForTests: true});
+  const server = await startPairedPhone(dir);
   t.after(() => server.close());
   const phone = await newPhone(server.origin, pem);
   assert.equal((await phone.pair(code, 'Móvil azul')).status, 200);
