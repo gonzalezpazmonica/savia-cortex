@@ -507,3 +507,36 @@ test('a union of notes of two scopes is not proposed', t => {
   assert.equal(said(a, b).added.length, 1);
   assert.equal(said(a, c).not_joinable, 1);
 });
+
+// ── What the view of a link promises ───────────────────────────────────────
+
+const setAsideNow = (w: ReturnType<typeof world>, id: string) =>
+  assert.equal(w.run(['set-aside', w.scopePath, w.database, id, '--version', '1', '--yes']).status, 0);
+
+test('C4: a link that a yes would not make is not proposed: a circle, or a note set aside', async t => {
+  const w = world(t);
+  const a = w.note(SPEC_A), b = w.note(RULE_A), c = w.note(SPEC_B);
+  w.rests(b, a);
+  setAsideNow(w, c);
+  const mcp = await connect(t, w);
+  const link = (record_id: string, condition_id: string) => ({record_id, expected_version: 1, condition_id, condition_version: 1});
+  await assert.rejects(mcp.raw('cortex_propose_link', link(a, b)), (error: any) => error.data?.code === 'INVALID_INPUT' && /circle/.test(error.message));
+  assert.equal((await mcp.raw('cortex_propose_link', link(b, c))).structuredContent.error, 'STALE_VERSION');
+});
+
+test('C4: a proposed link that became a circle, or whose condition was set aside, says that a yes will not link, and a yes ends it', async t => {
+  for (const [name, later] of [['circle', (w: ReturnType<typeof world>, rule: string, spec: string) => void w.rests(spec, rule)],
+    ['set aside', (w: ReturnType<typeof world>, _: string, spec: string) => setAsideNow(w, spec)]] as const) {
+    const w = world(t);
+    const spec = w.note(SPEC_A), rule = w.note(RULE_A);
+    const mcp = await connect(t, w);
+    const proposed = await mcp.call('cortex_propose_link', {record_id: rule, expected_version: 1, condition_id: spec, condition_version: 1});
+    later(w, rule, spec);
+    const shown = JSON.parse(w.cli('show', [proposed.proposal_id, '--json']).stdout).proposal as Json;
+    assert.notEqual(shown.effect.code, 'links', name);
+    assert.match(shown.effects.if_accepted, /^No se enlazará nada/, name);
+    assert.equal(w.cli('accept', [proposed.proposal_id, '--hash', shown.payload_hash]).status, 1, name);
+    assert.equal((await mcp.call('cortex_proposal_status', {proposal_id: proposed.proposal_id})).state, 'FAILED', name);
+    assert.equal(w.sql('SELECT 1 FROM dependencies WHERE dependent_id=?', rule).length, 0, name);
+  }
+});
