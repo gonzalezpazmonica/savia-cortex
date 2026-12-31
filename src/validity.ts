@@ -20,6 +20,26 @@ export const KEY = /^[a-z][a-z0-9_]{0,31}$/;
 // No space fits, so no sentence does.
 export const VALUE = /^[A-Za-z0-9._:-]{1,64}$/;
 
+// What is told, and copied, in the place of a key or a value that is the text of a withdrawn note. It fits no pair that can
+// be given or asked, so the condition stays and nothing meets it. A table may hold it: a copy brings it back.
+export const HIDDEN = '(hidden)';
+// The code, in the detail of an error, of a write refused because a word of its scope is a withdrawn text.
+export const WITHDRAWN_WORD = 'SCOPE_WITHDRAWN';
+export const HIDDEN_KEY = /^\(hidden( [2-8])?\)$/;
+// Whether a word is the text of a withdrawn note.
+export type Gone = (word: string) => boolean;
+// Every word of the person in the conditions of a note. A `use` is one of a closed list, and none of theirs.
+export const words = ({scope}: Validity): string[] => Object.entries(scope ?? {}).flat();
+export const hasHidden = (held: Validity) => words(held).some(word => word === HIDDEN || HIDDEN_KEY.test(word));
+
+// The conditions as they may be told. Whoever gives a scope to a reader, a card or a copy takes it through here.
+export function unsaid<T extends Validity>(held: T, gone: Gone): T {
+  if (!held.scope) return held;
+  let keys = 0;
+  return {...held, scope: Object.fromEntries(Object.entries(held.scope).map(([key, value]) =>
+    [gone(key) ? (keys++ === 0 ? HIDDEN : `(hidden ${keys})`) : key, gone(value) ? HIDDEN : value]))};
+}
+
 export const SCHEMA = `
   CREATE TABLE IF NOT EXISTS note_validity (
     namespace TEXT NOT NULL, id TEXT NOT NULL, scope TEXT,
@@ -37,11 +57,13 @@ export const GUARDS = [`
 const invalid = () => new CortexError('INVALID_INPUT');
 
 // The pairs in the order of their keys, so that the same scope is always written alike.
-export function pairsFrom(value: unknown): Pairs {
+// `stored`: of a table or of a copy, where a word may be hidden. What is given or asked may not.
+export function pairsFrom(value: unknown, stored = false): Pairs {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw invalid();
   const pairs = Object.entries(value);
   if (pairs.length < 1 || pairs.length > MAX_PAIRS ||
-      pairs.some(([key, held]) => !KEY.test(key) || typeof held !== 'string' || !VALUE.test(held))) throw invalid();
+      pairs.some(([key, held]) => !(KEY.test(key) || (stored && HIDDEN_KEY.test(key))) || typeof held !== 'string' ||
+        !(VALUE.test(held) || (stored && held === HIDDEN)))) throw invalid();
   return Object.fromEntries(pairs.sort(([a], [b]) => a < b ? -1 : 1)) as Pairs;
 }
 
@@ -60,7 +82,8 @@ export function saidFrom(data: Record<string, unknown>, nulls = false): Said {
 export const present = (said: Said): Validity => ({...(said.scope && {scope: said.scope}), ...(said.use && {use: said.use})});
 
 const written = (scope?: Pairs) => scope === undefined ? null : JSON.stringify(scope);
-export const same = (a: Validity, b: Validity) => written(a.scope) === written(b.scope) && a.use === b.use;
+// A hidden word is not known to be any other one: conditions that have it are the same as none.
+export const same = (a: Validity, b: Validity) => !hasHidden(a) && !hasHidden(b) && written(a.scope) === written(b.scope) && a.use === b.use;
 
 // What a note that replaces these is left with: what the write says, and of the rest what all of them share. Where they
 // differ and nothing is said, nothing is written: the new note would lose a condition of one of them.
@@ -85,7 +108,7 @@ export function read(db: DatabaseSync, namespace: string, id: string): Validity 
   const row = db.prepare('SELECT scope, allowed_use FROM note_validity WHERE namespace=? AND id=?').get(namespace, id);
   if (!row) return {};
   try {
-    return {...(row.scope !== null && {scope: pairsFrom(JSON.parse(String(row.scope)))}),
+    return {...(row.scope !== null && {scope: pairsFrom(JSON.parse(String(row.scope)), true)}),
       ...(row.allowed_use !== null && {use: useFrom(row.allowed_use)})};
   } catch (error) {
     // A value written from outside is not read as no condition.

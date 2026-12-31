@@ -4,7 +4,7 @@
 // nowhere. docs/contracts/tidy-v0.md describes it.
 import type { Scope } from './schema.ts';
 import { loose, type Store, type TidyNote } from './store.ts';
-import { same as sameValidity, type Validity } from './validity.ts';
+import { hasHidden, same as sameValidity, type Validity } from './validity.ts';
 import type { Card } from './tidy_apply.ts';
 import type { Candidate, Kind, Pass, Summary, TidyStore } from './tidy_store.ts';
 
@@ -290,12 +290,13 @@ function find(notes: Note[], now: Date, clean: (note: Note) => boolean) {
 
 // Looks at every note in force and leaves in the tray what it finds. It changes no note.
 export function searchNotes(tray: TidyStore, main: Store, scope: Scope, now: Date = new Date()): Report {
-  const notes = currentNotes(main, scope).map((note): Note => ({...note, ...main.validityOf(scope.namespace, note.record_id)}));
+  const told = main.teller(scope.namespace);
+  const notes = currentNotes(main, scope).map((note): Note => ({...note, ...told(note.record_id)}));
   // A note that holds a withdrawn text is left as it is: a card would show it again.
   const known = new Map<string, boolean>();
   const clean = (note: Note) => {
     let is = known.get(note.record_id);
-    if (is === undefined) known.set(note.record_id, is = main.withdrawnBefore(scope.namespace, note.text, true).length === 0);
+    if (is === undefined) known.set(note.record_id, is = !hasHidden(note) && main.withdrawnBefore(scope.namespace, note.text, true).length === 0);
     return is;
   };
   const {candidates, compared, apart, otherKind, stays} = find(notes, now, clean);

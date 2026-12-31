@@ -7,7 +7,7 @@ import type { ShownVersion as Version } from './reads.ts';
 import { type Door, type Scope, sha } from './schema.ts';
 import { bounded, integer, object, scopeFrom, type Standing, type Store, type TidyNote, type TidyUndone } from './store.ts';
 import { type Joined, unionOf } from './tidy_union.ts';
-import { same as sameValidity } from './validity.ts';
+import { hasHidden, same as sameValidity, WITHDRAWN_WORD } from './validity.ts';
 import { batchIdOf, type Kind, kindFrom, type LessonShown, notesOf, only, type Reason, type TidyRow, type TidyStore } from './tidy_store.ts';
 
 export const MAX_CARDS = 10;
@@ -55,7 +55,9 @@ const idsOf = (row: TidyRow) => row.notes.map(note => note.record_id);
 // The union, copied now from its notes. One that cannot be made any more, or with a text withdrawn since, is not shown.
 function joinedOf(main: Store, scope: Scope, row: TidyRow, notes: TidyNote[]): Joined {
   const union = unionOf(notes, row.sentences ?? []);
-  if (union === undefined || [union, ...notes].some(({text}) => main.withdrawnBefore(scope.namespace, text, true).length > 0)) throw new NotApplied('NOT_JOINABLE');
+  if (union === undefined || notes.some(hasHidden) || [union, ...notes].some(({text}) => main.withdrawnBefore(scope.namespace, text, true).length > 0)) {
+    throw new NotApplied('NOT_JOINABLE');
+  }
   return union;
 }
 
@@ -202,7 +204,10 @@ function answerCard(tray: TidyStore, main: Store, scope: Scope, {proposal_id, ca
         return card.union!;
       }, door));
     } catch (error) {
-      if (error instanceof CortexError && ['WITHDRAWN_BEFORE', 'SET_ASIDE'].includes(error.code)) throw new NotApplied('NOT_JOINABLE');
+      // The write looks again: a text may be withdrawn between the card and it.
+      if (error instanceof CortexError && (['WITHDRAWN_BEFORE', 'SET_ASIDE'].includes(error.code) || error.detail?.startsWith(WITHDRAWN_WORD))) {
+        throw new NotApplied('NOT_JOINABLE');
+      }
       throw error;
     }
     return 'applied';

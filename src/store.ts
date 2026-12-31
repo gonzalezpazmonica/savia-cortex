@@ -306,7 +306,7 @@ export class Store {
   reader(scope: Scope): Reader {
     const namespace = scope.namespace;
     return saying(reader({db: this.db, namespace, readOnly: this.readOnly, compared: this.compared,
-      ...this.hidden(namespace), repeats: this.repeats(namespace), warnWithheld: ids => ledgers.warnWithheld(this.ledger, ids), transaction: apply => this.transaction(apply),
+      ...this.hidden(namespace), validityOf: id => this.validityOf(namespace, id), repeats: this.repeats(namespace), warnWithheld: ids => ledgers.warnWithheld(this.ledger, ids), transaction: apply => this.transaction(apply),
       clock: this.clock}));
   }
 
@@ -573,7 +573,7 @@ export class Store {
     for (const {id} of olds) if (unkept.has(id)) this.withdrawRecord(namespace, id, why, false);
     const receipt = save();
     // One that was there already keeps what it says, so it has to say the same.
-    if (!receipt.existing) validity.write(this.db, namespace, receipt.record_id, held);
+    if (!receipt.existing) this.keepValidity(namespace, receipt.record_id, held);
     else if (!validity.same(validity.read(this.db, namespace, receipt.record_id), held)) validity.inherited([held, validity.read(this.db, namespace, receipt.record_id)]);
     if (olds.length === 1) agenda.follow(this.db, namespace, olds[0].id, receipt);
     this.made.add(receipt.record_id);
@@ -624,7 +624,7 @@ export class Store {
       WHERE namespace=? AND ${kept.sql}${facts.sql} ORDER BY recorded_at, id`).iterate(namespace, ...kept.bind, ...facts.bind)) {
       if (leaving.has(String(row.id))) continue;
       if (String(row.text).normalize('NFC') === exact && row.kind === labels.kind && row.project === labels.project &&
-          validity.same(validity.read(this.db, namespace, String(row.id)), held)) found.identical.push(String(row.id));
+          validity.same(this.validityOf(namespace, String(row.id)), held)) found.identical.push(String(row.id));
       else if (loose(String(row.text)) === near) found.similar.push(String(row.id));
     }
     return found;
@@ -1015,7 +1015,7 @@ export class Store {
       const aside = this.asideWith(scope.namespace, text);
       if (aside.some(id => !despiteAside.includes(id))) throw new CortexError('SET_ASIDE', setAsideDetail(aside));
       const id = this.addNote(scope.namespace, {source_ref, observed_at, text, ...labels, entered_via: door, principal: scope.principal});
-      validity.write(this.db, scope.namespace, id, held);
+      this.keepValidity(scope.namespace, id, held);
       if (replacing) this.written.set(id, {text, despite: new Set(despite), waits});
       ledgers.recordAnswer(this.db, scope.namespace, id, operation, answer);
       return {record_id: id, version: 1, receipt: randomUUID()};
@@ -1025,11 +1025,19 @@ export class Store {
       replacing ? () => this.replaceItem(scope.namespace, replacing, door, create, held) : create] as const;
   }
 
-  // SC-036 and SC-014: a text that was withdrawn is not kept as a value of a scope either. The value is not repeated.
-  private refuseWithdrawnValues(namespace: string, {scope}: validity.Validity) {
-    if (Object.values(scope ?? {}).some(value => this.withdrawnBefore(namespace, value).length > 0)) {
-      throw new CortexError('INVALID_INPUT', 'SCOPE_WITHDRAWN: a value of the scope is a text that was withdrawn. Nothing was written');
+  // SC-036 and SC-014: a text that was withdrawn is not written as a word of a scope either, neither given nor kept from the
+  // notes that are replaced. The word is not repeated.
+  private refuseWithdrawnValues(namespace: string, held: validity.Validity) {
+    if (validity.words(held).some(word => this.withdrawnBefore(namespace, word).length > 0)) {
+      throw new CortexError('INVALID_INPUT', `${validity.WITHDRAWN_WORD}: a key or a value of the scope is a text that was withdrawn. ` +
+        'Nothing was written. Give another "scope", or none');
     }
+  }
+
+  // The one way a write of this store gives a note its conditions.
+  private keepValidity(namespace: string, id: string, held: validity.Validity) {
+    this.refuseWithdrawnValues(namespace, held);
+    validity.write(this.db, namespace, id, held);
   }
 
   // Writes a new note, in force and in both indexes, and gives its identifier.
@@ -1229,9 +1237,44 @@ export class Store {
     return linkRefusal(this.db, namespace, new Set(this.hiddenByLedger(namespace)), payload);
   }
 
-  // SC-036: where a note holds and what for.
+  // SC-036: where a note holds and what for, as it may be told. `validity.read` gives it as it is kept, for writes only.
   validityOf(namespace: string, id: string): validity.Validity {
-    return validity.read(this.db, namespace, id);
+    return this.teller(namespace)(id);
+  }
+
+  // `validityOf` for one note after another: the marks and the key are read once, at the first word.
+  teller(namespace: string, closed = true): (id: string) => validity.Validity {
+    const gone = this.goneWords(namespace, closed);
+    return id => validity.unsaid(validity.read(this.db, namespace, id), gone(id));
+  }
+
+  // The same for the words that somebody proposes.
+  wordsToTell<T extends validity.Validity>(namespace: string, held: T): T {
+    return validity.unsaid(held, this.goneWords(namespace)());
+  }
+
+  // Whether a word is the text of a withdrawn note; of the note `id`, less those that the person said yes to for it. Without
+  // the key it cannot be told: `closed` hides the word, and a copy stops instead, so that none loses it for good.
+  private goneWords(namespace: string, closed = true): (id?: string) => validity.Gone {
+    let find: ((text: string) => string[]) | undefined;
+    return id => {
+      let answered: Set<string> | undefined;
+      return word => {
+        try {
+          if (find === undefined) {
+            this.ledger.marks = undefined;
+            find = ledgers.matcher(this.ledger, namespace);
+          }
+          const found = find(word);
+          if (found.length === 0) return false;
+          answered ??= id === undefined ? new Set() : this.answeredFor(namespace, id);
+          return found.some(other => !answered!.has(other));
+        } catch (error) {
+          if (closed && error instanceof CortexError && error.detail?.startsWith('WITHDRAWAL_KEY_')) return true;
+          throw error;
+        }
+      };
+    };
   }
 
   // The notes of a card, whole. Only for ones that `tidyStandings` has as current.
@@ -1241,7 +1284,7 @@ export class Store {
     return ids.map(id => {
       const row = read.get(namespace, id);
       if (!row) throw new CortexError('STALE_VERSION');
-      return {...row, ...validity.read(this.db, namespace, id),
+      return {...row, ...this.validityOf(namespace, id),
         depend_on_it: this.derivedFrom(namespace, [id]).filter(name => this.erasable(namespace, name)).sort(),
         conclusions: claims.restingOn(this.db, namespace, [id])} as TidyNote;
     });
@@ -2137,6 +2180,7 @@ export class Store {
         return exportBundle(this.db, this.ledger, namespace, this.readOnly, this.hidden(namespace), data.history === true);
       case 'export-set':
         return exportSet({db: this.db, ledger: this.ledger, path: this.path, namespace, hidden: this.hidden(namespace),
+          told: this.teller(namespace, false),
           transaction: apply => this.transaction(apply), lockMs: this.options.setLockMs, onStep: this.options.onSetStep}, data);
       case 'restore': {
         const bundle = readBundle(namespace, data);

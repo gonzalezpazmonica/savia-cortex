@@ -28,6 +28,8 @@ export type ReadContext = {
   namespace: string;
   readOnly: boolean;
   compared: Compared;
+  // SC-036: where a note holds and what for, without the words that are withdrawn texts.
+  validityOf: (id: string) => validity.Validity;
   // The ids the ledger hides in this database (SC-014 rule 8). Every read of records has to leave them out.
   hiddenByLedger: () => Set<string>;
   // The notes known as withdrawn, with every one they replaced, although this database may still hold their text.
@@ -295,7 +297,7 @@ function getStep(context: ReadContext, {lapsed}: Conditions, asked: string[], ta
       const fallen = lapsed.get(id);
       const {record_id, ...fields} = row;
       const before = history.replacedBy(db, namespace, [id]);
-      return take(step, {record_id, status: fallen ? 'condition_not_met' : 'current', ...fields, ...validity.read(db, namespace, id), replaces: history.replacedDirectly(db, namespace, id),
+      return take(step, {record_id, status: fallen ? 'condition_not_met' : 'current', ...fields, ...context.validityOf(id), replaces: history.replacedDirectly(db, namespace, id),
         earlier_versions: before.filter(old => left(held.get(namespace, old) as Held).at(-1)?.how === 'replaced').length,
         ...(fallen && {conditions_not_met: explanation.missing(context, named, fallen)})});
     }

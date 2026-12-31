@@ -119,6 +119,9 @@ function run(args: Args): number {
           throw error;
         }
       };
+      // SC-036: the words of a proposed scope are not repeated when they are a withdrawn text. The hash is that of what was proposed.
+      const tellable = <T extends ProposalView>(view: T): T => !view.payload?.scope ? view :
+        {...view, payload: {...view.payload, scope: main.wordsToTell(view.namespace, view.payload as Validity).scope}};
       // What the proposed text meets in the database: the notes that hold it and, if none does, whether it was
       // withdrawn before. What a yes would do depends on both.
       const check = (view: ProposalView) => {
@@ -175,7 +178,7 @@ function run(args: Args): number {
           // Withheld by the clock: nothing of it can be checked.
           if ('withheld' in item) return {...item, effect: {code: 'unknown'}};
           const {withdrawn, problem, same, together, refused} = check(item);
-          return describe(item, target, withdrawn, problem, same, together, refused).data;
+          return describe(tellable(item), target, withdrawn, problem, same, together, refused).data;
         });
         print({proposals: data},
           () => describeList(views, (verb, id) => commandFor(args, verb, [id]), process.stdout.columns));
@@ -184,7 +187,7 @@ function run(args: Args): number {
       if (args.verb === 'show') {
         const view = proposals.show(args.id, scope);
         const {withdrawn, problem, same, together, refused} = check(view);
-        const described = describe(view, target, withdrawn, problem, same, together, refused);
+        const described = describe(tellable(view), target, withdrawn, problem, same, together, refused);
         const answer = [...withdrawn.flatMap(entry => ['--despite-withdrawal', entry.record_id]),
           ...(same.identical.length === 0 && same.similar.length > 0 ? ['--keep-both'] : [])];
         print({proposal: described.data}, () => described.text({

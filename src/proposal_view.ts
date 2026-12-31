@@ -2,7 +2,7 @@
 // it comes from and what each answer does. Everything a client wrote is data: hidden characters are
 // escaped and said so, and every line of it is marked so it cannot pass for a line of this program.
 import { CortexError } from './errors.ts';
-import { inherited, type Pairs, present, same as same_, type Use, type Validity } from './validity.ts';
+import { hasHidden, inherited, type Pairs, present, same as same_, type Use, type Validity } from './validity.ts';
 import type { Rested } from './dependencies.ts';
 import type { ReasonCode } from './history.ts';
 import type { AcceptOutcome, ProposalView } from './proposal_store.ts';
@@ -193,7 +193,7 @@ export type Commands = {accept: string; reject: string};
 
 // What a yes would do, as data: whatever has to decide something reads the code, never the sentence.
 export type EffectCode = 'saves' | 'erases' | 'replaces' | 'already_saved' | 'similar_exists' | 'withdrawn_before' |
-  'nothing_changed' | 'nothing_gone' | 'nothing_same' | 'target_set_aside' | 'unknown' | 'links' | 'scopes_differ';
+  'nothing_changed' | 'nothing_gone' | 'nothing_same' | 'target_set_aside' | 'unknown' | 'links' | 'scopes_differ' | 'scope_withdrawn';
 
 // What the sentence of a code may name.
 type Told = {operation: ProposalView['operation']; held: string | undefined; similar: boolean; derived: string;
@@ -228,6 +228,8 @@ export const EFFECT_PHRASES: Record<EffectCode, (told: Told) => string> = {
   already_saved: told => copy(told.held!),
   links: () => 'El primero solo se presentará como vigente mientras valga el segundo. No se borra ni se retira nada.',
   scopes_differ: told => nothing(told, 'los recuerdos que se sustituyen no dicen lo mismo de dónde valen, y la propuesta no lo dice.'),
+  scope_withdrawn: () => 'No se cambiará nada: una clave o un valor del ámbito es un texto que se retiró y no se escribe de nuevo. ' +
+    'La propuesta seguirá pendiente: di que no, y que se proponga con otro ámbito o sin él.',
   similar_exists: told => told.operation === 'correct' ? swapped(told) : added(true),
   // A plain yes is refused: what follows happens only with the express answer.
   withdrawn_before: told => 'Ese texto se retiró antes y un sí corriente no cambia nada. Con un sí que lo diga ' +
@@ -353,6 +355,7 @@ export function describe(view: ProposalView, target: (id: unknown) => Target | u
     if (revoke) return 'erases';
     if (aside) return 'target_set_aside';
     if (correct && validity === undefined) return 'scopes_differ';
+    if (validity !== undefined && hasHidden(validity)) return 'scope_withdrawn';
     if (unchanged) return 'nothing_same';
     // A text already kept is pointed to without asking the ledger, unless it is to take the place of others (annex A6).
     if (held !== undefined && !(correct && (withdrawn.length > 0 || checkProblem !== undefined))) return correct ? 'replaces' : 'already_saved';

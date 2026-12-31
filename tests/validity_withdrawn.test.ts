@@ -58,10 +58,10 @@ async function connect(t: TestContext, w: World, flags: string[] = []) {
   return {names: new Set(tools.map(tool => tool.name)), call};
 }
 
-function tidied<T>(w: World, use: (tidy: TidyStore, main: Store) => T): T {
-  const tidy = new TidyStore(w.proposals, {mainPath: w.database});
+function tidied<T>(w: World, use: (tidy: TidyStore, main: Store) => T, database = w.database, queue = w.proposals): T {
+  const tidy = new TidyStore(queue, {mainPath: database});
   try {
-    const main = new Store(w.database);
+    const main = new Store(database);
     try { return use(tidy, main); } finally { main.close(); }
   } finally { tidy.close(); }
 }
@@ -89,7 +89,33 @@ test('a yes to a union does not keep a withdrawn word as a scope: that card is n
   const reply = tidied(w, (tidy, main) => applyBatch(tidy, main, scope, {schema_version: 1, kind: 'union', batch_hash: shown.batch_hash,
     cards: shown.cards.map(card => ({proposal_id: card.proposal_id, card_hash: card.card_hash, answer: 'join'}))}));
   assert.deepEqual(reply.cards.map(card => card.code ?? card.outcome), ['NOT_JOINABLE', 'applied']);
+  assert.deepEqual([reply.applied, reply.not_applied], [1, 1]);
   assert.equal(w.holding(), before);
+});
+
+// The one case where a card shows such a word: the person kept those notes by name. A new note has no such yes.
+test('a union of notes that were kept by name does not write their withdrawn word into a new note', t => {
+  const w = world(t);
+  const note = (second: string) => w.note(`La nave inventada abre a las ocho. ${second}`, {project: 'faro', scope: {origin: SECRET}});
+  const a = note('Cierra a las tres.'), b = note('Los sábados no abre.');
+  const secret = w.note(SECRET);
+  const directory = join(w.dir, 'copy');
+  const watermark = w.command('export-set', {directory}).watermark as string;
+  w.revoke(secret);
+  const target = join(w.dir, 'back.sqlite');
+  copyFileSync(`${w.database}.withdrawn`, `${target}.withdrawn`);
+  const back = w.run(['restore-set', w.scopePath, target, '--keep', a, '--keep', b], {directory}, 'src/cli.ts', {CORTEX_WITHDRAWAL_WATERMARK: watermark});
+  assert.equal(back.status, 0, back.stderr);
+  const before = w.holding(target);
+  const reply = tidied(w, (tidy, main) => {
+    tidy.propose(main, scope, {model: 'inventado'}, [union(a, b)]);
+    const shown = showBatch(tidy, main, scope, 'union');
+    assert.deepEqual(shown.cards[0]!.notes.map(entry => entry.scope), [{origin: SECRET}, {origin: SECRET}]);
+    return applyBatch(tidy, main, scope, {schema_version: 1, kind: 'union', batch_hash: shown.batch_hash,
+      cards: shown.cards.map(card => ({proposal_id: card.proposal_id, card_hash: card.card_hash, answer: 'join'}))});
+  }, target, join(w.dir, 'other-queue.sqlite'));
+  assert.deepEqual(reply.cards.map(card => card.code ?? card.outcome), ['NOT_JOINABLE']);
+  assert.equal(w.holding(target), before);
 });
 
 test('a note that replaces others does not inherit a withdrawn word: it says another scope or none', t => {
@@ -187,8 +213,8 @@ test('no way in writes a withdrawn word of a scope or a use, and no way out give
     'restore-set': none('tried above'), 'check-set': none('tried above'), proposals: none('tried above'),
     usable: none('tried above'), read: none('tried above'),
     restore: none('one file holds no scope'),
-    search: [cortex(['search', w.scopePath, w.database], {query: 'ruta'})],
-    find: [cortex(['find', w.scopePath, w.database], {query: 'ruta'})],
+    search: [cortex(['search', w.scopePath, w.database], {query: 'ruta', limit: 10})],
+    find: [cortex(['find', w.scopePath, w.database], {query: 'ruta', limit: 10})],
     status: [cortex(['status', w.scopePath, w.database], {})],
     export: [cortex(['export', w.scopePath, w.database], {})],
     revoke: none('answers with a receipt of identifiers'),
@@ -268,4 +294,29 @@ test('no way in writes a withdrawn word of a scope or a use, and no way out give
   const done = w.cli('accept', [freed, '--hash', w.shownJson(freed).payload_hash]);
   assert.equal(done.status, 0, done.stderr);
   unsaid();
+});
+
+// The table as it is kept holds words that may be withdrawn texts since. Each place that reaches it is counted here: one
+// more says whether it writes through `keepValidity` of src/store.ts or gives its words through `unsaid` of src/validity.ts.
+test('who reaches the table of conditions as it is kept', () => {
+  const found: Record<string, number> = {};
+  for (const folder of ['src', 'scripts']) {
+    for (const file of readdirSync(join(root, folder), {recursive: true, encoding: 'utf8'}).filter(name => name.endsWith('.ts'))) {
+      const path = `${folder}/${file}`;
+      if (path === 'src/validity.ts') continue;
+      for (const [, site] of readFileSync(join(root, path), 'utf8').matchAll(/(note_validity|validity\.read\(|validity\.write\()/g)) {
+        found[`${path} ${site}`] = (found[`${path} ${site}`] ?? 0) + 1;
+      }
+    }
+  }
+  assert.deepEqual(found, {
+    // Which notes have conditions, for a join to stop at them.
+    'src/bundle.ts note_validity': 3,
+    // The copy in parts: its section, its snapshot with the words hidden, and its restore, which looks at each word.
+    'src/bundle_set.ts note_validity': 8,
+    // Identifiers only.
+    'src/check.ts note_validity': 1, 'src/check.ts validity.read(': 1,
+    // `teller`, and four reads that compare or carry what is kept into a write, which looks at it.
+    'src/store.ts validity.read(': 5, 'src/store.ts validity.write(': 1,
+  });
 });

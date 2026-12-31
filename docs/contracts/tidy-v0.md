@@ -179,7 +179,7 @@ The order is refused whole, before any card, with `INVALID_INPUT` (shape, an ans
 | `HASH_MISMATCH` | What was shown is not what there is now. Show it again |
 | `HAS_DEPENDENTS` | Another note derives from the one that would leave and would be erased with it, with no way back. Keep that one, or set it aside |
 | `JOIN_NOT_AVAILABLE` | The card does not say with which sentences: only one of kind `union` does. It goes on waiting |
-| `NOT_JOINABLE` | Of a `union`: it can no longer be made of its notes, or holds a text withdrawn or set aside since. The proposal leaves the tray |
+| `NOT_JOINABLE` | Of a `union`: it can no longer be made of its notes, or holds a text withdrawn or set aside since, also as a key or a value of a scope. The proposal leaves the tray |
 | `ANSWERED_BEFORE` | It has another answer already |
 | `SCOPES_DIFFER` | The notes do not say the same of where they hold or what they may be used for ([SC-036](../specs/SC-036-conditions-of-use.md)): keeping one would lose what the other says. Set one aside, or keep both. It goes on waiting |
 | `NOT_FOUND` | It is not in the tray: a note changed before, or it is of somebody else |

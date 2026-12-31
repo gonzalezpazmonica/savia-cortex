@@ -22,7 +22,7 @@ import * as relevance from './relevance.ts';
 import { ROLES, SAYS } from './research.ts';
 import { ABANDON_CODES, AGENDA_TYPES, bounded, type Dict, integer, object, type RecordRow, type Scope, markUnchecked, sha, SOURCE_STATES, timestamp } from './schema.ts';
 import { IMPORT_REASONS, withdrawnForm } from './sources.ts';
-import { pairsFrom, useFrom } from './validity.ts';
+import * as validity from './validity.ts';
 
 const FORMAT = 5;
 const MAX_PARTS = 32_768;
@@ -50,6 +50,8 @@ type Source = {
 
 type Section = {
   name: string;
+  // Made after the first copies: one made before has no such section, neither in its manifest nor among its parts.
+  optional?: true;
   // The table it comes from, its columns that the copy carries, and those that it leaves out and why.
   table: string;
   columns: string[];
@@ -276,13 +278,13 @@ export const SECTIONS: Section[] = [
         seen: JSON.stringify(listOf(JSON.parse(String(data.seen)), mark => matches(mark, SEEN))), recorded_at: timestamp(data.recorded_at)};
     }},
   // SC-036: where each note holds and what it may be used for. None of a withdrawn one: see `takeSnapshot`.
-  {name: 'validity', table: 'note_validity', columns: ['id', 'scope', 'allowed_use'],
+  {name: 'validity', table: 'note_validity', columns: ['id', 'scope', 'allowed_use'], optional: true,
     items: source => rows(source, 'id AS record_id, scope, allowed_use', 'note_validity', 'rowid'),
     read(value) {
       const data = object(value);
       if (data.scope === null && data.allowed_use === null) throw new CortexError('INVALID_BUNDLE');
-      return {record_id: id(data.record_id), scope: data.scope === null ? null : JSON.stringify(pairsFrom(JSON.parse(String(data.scope)))),
-        allowed_use: data.allowed_use === null ? null : useFrom(data.allowed_use)};
+      return {record_id: id(data.record_id), scope: data.scope === null ? null : JSON.stringify(validity.pairsFrom(JSON.parse(String(data.scope)), true)),
+        allowed_use: data.allowed_use === null ? null : validity.useFrom(data.allowed_use)};
     }},
   {name: 'research', table: 'research', columns: ['id', 'question_id', 'version', 'recorded_at'],
     items: source => rows(source, 'id AS research_id, question_id, version, recorded_at', 'research', 'rowid'),
@@ -459,9 +461,11 @@ function openSnapshot(file: string, partial: string): DatabaseSync {
 }
 
 // What is not to be given, as the database and its ledger say it now: with the write lock no withdrawal is half way.
-type Kept = {hidden: Set<string>; away: Set<string>; withheld: Set<string>; named: Set<string>; owed: Set<string>; barred: Set<string>};
+type Kept = {hidden: Set<string>; away: Set<string>; withheld: Set<string>; named: Set<string>; owed: Set<string>; barred: Set<string>;
+  // SC-036: the scopes that have a word that is now a withdrawn text, as they may be copied.
+  reworded: Array<[string, string]>};
 
-function keptBack(db: DatabaseSync, ledger: Ledger, namespace: string, {hiddenByLedger, gone}: Hidden): Kept {
+function keptBack(db: DatabaseSync, ledger: Ledger, namespace: string, {hiddenByLedger, gone}: Hidden, told: Exporting['told']): Kept {
   // What derives from a note that only the ledger knows as withdrawn is as hidden as if the database knew.
   const named = hiddenByLedger();
   const below = claims.descendants(db, namespace, [...named], Infinity)!;
@@ -474,7 +478,11 @@ function keptBack(db: DatabaseSync, ledger: Ledger, namespace: string, {hiddenBy
     .filter(row => hidden.has(String(row.record_id)) || held.get(namespace, String(row.record_id)) === undefined).map(row => String(row.claim_id)));
   const given = new Set(criteriaIn(db, ledger, namespace).map(row => row.criterion_id));
   const barred = new Set(criteria.stored(db, namespace).map(row => row.criterion_id).filter(name => !given.has(name)));
-  return {named, away, hidden, withheld, owed: unionsOwed(db, namespace), barred};
+  const reworded = !validity.ready(db) ? [] : db.prepare('SELECT id FROM note_validity WHERE namespace=?').all(namespace).flatMap(row => {
+    const held = told(String(row.id));
+    return validity.hasHidden(held) ? [[String(row.id), JSON.stringify(held.scope)] as [string, string]] : [];
+  });
+  return {named, away, hidden, withheld, owed: unionsOwed(db, namespace), barred, reworded};
 }
 
 // How long the others may be kept from saving: well under what a save waits (BUSY_TIMEOUT_MS of src/store.ts). A snapshot
@@ -486,7 +494,7 @@ class TooSlow extends Error {}
 
 // The rows of the namespace go to the snapshot, without what is not to be given. SQLite copies them from one file to the
 // other, which takes a fraction of what bringing each row here would; nothing is indexed until the others can go on.
-function takeSnapshot(to: DatabaseSync, path: string, namespace: string, {hidden, away, withheld, barred}: Kept, withHistory: boolean,
+function takeSnapshot(to: DatabaseSync, path: string, namespace: string, {hidden, away, withheld, barred, reworded}: Kept, withHistory: boolean,
     until: number, onStep: Exporting['onStep']) {
   to.prepare('ATTACH ? AS src').run(path);
   // Withdrawn, and its text is still there: the copy stops, as `export` does.
@@ -508,9 +516,13 @@ function takeSnapshot(to: DatabaseSync, path: string, namespace: string, {hidden
     form.run(String(hash), withdrawnForm(ring, namespace, String(hash)));
   }
   const known = 'EXISTS (SELECT 1 FROM temp.forms WHERE hash=content_hash';
+  to.exec('CREATE TEMP TABLE reworded (id TEXT PRIMARY KEY, scope TEXT NOT NULL) WITHOUT ROWID');
+  const word = to.prepare('INSERT INTO reworded VALUES(?,?)');
+  for (const [id, scope] of reworded) word.run(id, scope);
   // The columns that may hold something that does not go, and what is copied of them.
   const change: Record<string, Record<string, string>> = {
     records: {text: `CASE WHEN ${among('hidden')} THEN NULL ELSE text END`},
+    note_validity: {scope: 'coalesce((SELECT w.scope FROM temp.reworded w WHERE w.id=note_validity.id), scope)'},
     supersessions: {reason: 'NULL'},
     // That there is an old text says how the note left, also when the text itself does not go.
     superseded_texts: {text: withHistory ? `CASE WHEN ${among('away')} THEN '' ELSE text END` : "''"},
@@ -621,6 +633,8 @@ export type SetStep = 'taking' | 'snapshot' | 'part' | 'publish' | 'read';
 // What the store gives to `export-set`: its connection, its ledger and its write transaction.
 export type Exporting = {
   db: DatabaseSync; ledger: Ledger; path: string; namespace: string; hidden: Hidden;
+  // SC-036: the conditions of a note as they may be copied.
+  told: (id: string) => validity.Validity;
   transaction: <T>(apply: () => T) => T;
   // Longest time that the others are kept from saving; LOCK_MS unless a test says another.
   lockMs?: number;
@@ -654,7 +668,7 @@ function inTurn<T>(db: DatabaseSync, take: () => T): T {
   } finally { db.exec(`PRAGMA busy_timeout=${usual}`); }
 }
 
-export function exportSet({db, ledger, path, namespace, hidden, transaction, lockMs = LOCK_MS, onStep}: Exporting, input: unknown) {
+export function exportSet({db, ledger, path, namespace, hidden, told, transaction, lockMs = LOCK_MS, onStep}: Exporting, input: unknown) {
   const {directory, withHistory} = setRequest(input, true);
   const set_id = randomUUID();
   const name = randomUUID();
@@ -676,7 +690,7 @@ export function exportSet({db, ledger, path, namespace, hidden, transaction, loc
       removeLeftovers(beside);
       checkDestination(directory);
       completeLedger(db, ledger);
-      const kept = keptBack(db, ledger, namespace, hidden);
+      const kept = keptBack(db, ledger, namespace, hidden, told);
       snapshot = openSnapshot(file, partial);
       try { takeSnapshot(snapshot, beside, namespace, kept, withHistory, until, onStep); } catch (error) { discard(); throw error; }
       return {kept, watermark: currentWatermark(db, ledger, namespace)};
@@ -763,9 +777,8 @@ export function readManifest(directory: string): Manifest {
     const sections = object(data.sections);
     if (!Array.isArray(data.parts) || data.parts.length > MAX_PARTS) throw altered;
     manifest = {schema_version: FORMAT, kind: 'set', set_id: matches(data.set_id, UUID), namespace: id(data.namespace),
-      exported_at: timestamp(data.exported_at), sections: Object.fromEntries(SECTIONS.map(({name}) => [name,
-        // A copy made before SC-036 has no section of scopes.
-        count(name === 'validity' ? sections[name] ?? 0 : sections[name])])),
+      exported_at: timestamp(data.exported_at), sections: Object.fromEntries(SECTIONS.map(({name, optional}) => [name,
+        count(optional ? sections[name] ?? 0 : sections[name])])),
       history_left_out: count(data.history_left_out),
       parts: data.parts.map((value, at) => {
         const part = object(value);
@@ -773,8 +786,11 @@ export function readManifest(directory: string): Manifest {
           bytes: count(part.bytes, 1, MAX_BUNDLE_BYTES - 1), sha256: matches(part.sha256, /^[0-9a-f]{64}$/)};
       }), watermark: matches(data.watermark, WATERMARK)};
   } catch { throw altered; }
-  // Written again from what was understood of it: any other byte is a change.
-  if (manifestText(manifest) !== read.text) throw altered;
+  // Written again from what was understood of it, without the sections that it never had: any other byte is a change.
+  const had = object(read.data.sections);
+  const as = {...manifest, sections: Object.fromEntries(SECTIONS.filter(({name, optional}) => !optional || name in had)
+    .map(({name}) => [name, manifest.sections[name]]))};
+  if (manifestText(as) !== read.text) throw altered;
   const order = manifest.parts.map(part => SECTIONS.findIndex(({name}) => name === part.section));
   if (order.some((place, at) => at > 0 && place < order[at - 1]) || SECTIONS.some(({name}) => manifest.sections[name] !==
       manifest.parts.reduce((sum, part) => sum + (part.section === name ? part.items : 0), 0))) {
@@ -1099,7 +1115,7 @@ export function restoreSet({db, ledger, namespace, named, insert, answers, onSte
   // SC-036: a note that is withdrawn by now gets neither back, and a value is looked at as any other words of the person.
   const withdrawnNow = db.prepare("SELECT 1 FROM departures WHERE namespace=? AND id=? AND how='withdrawn'");
   write('validity', 'note_validity', row => {
-    for (const value of Object.values(row.scope === null ? {} : pairsFrom(JSON.parse(row.scope)))) look(row.record_id, value);
+    for (const word of validity.words(row.scope === null ? {} : {scope: validity.pairsFrom(JSON.parse(row.scope), true)})) look(row.record_id, word);
     return [namespace, row.record_id, row.scope, row.allowed_use];
   }, [...items('validity')].filter(row => withdrawnNow.get(namespace, row.record_id) === undefined));
   write('research', 'research', row => [namespace, row.research_id, row.question_id, row.version, row.recorded_at]);

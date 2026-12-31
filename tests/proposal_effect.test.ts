@@ -293,6 +293,7 @@ test('the sentence of every code is the one chosen by it', t => {
     unknown: () => describe(view.observe, at(1), [], 'WITHDRAWAL_KEY_MISSING'),
     // SC-036: a link is described apart and its sentence is its own; here only the choice of each code is asked.
     links: () => describe(view.link, at(1)),
+    scope_withdrawn: () => describe({...view.observe, payload: {...view.observe.payload as Json, scope: {origin: '(hidden)'}}}, at(1)),
     // Two notes to be replaced that hold in different places, and a proposal that does not say where the new one holds.
     scopes_differ: () => describe({...view.correct, payload: {...view.correct.payload as Json,
       replaces: ['a', 'b'].map(record_id => ({record_id, expected_version: 1}))}}, record => ({...at(1)(), scope: {origin: String(record)}})),

@@ -2,7 +2,7 @@ import { ErrorCode, McpError, type CallToolResult, type Tool } from '@modelconte
 import { parseRequest } from './context.ts';
 import { CONTEXT_DATA, CONTEXT_INPUT, EXPLAIN_DATA } from './mcp_brain.ts';
 import * as relevance from './relevance.ts';
-import { KEY, MAX_PAIRS, pairsFrom, REASONS as UNUSABLE, USES, VALUE } from './validity.ts';
+import { HIDDEN, HIDDEN_KEY, KEY, MAX_PAIRS, pairsFrom, REASONS as UNUSABLE, USES, VALUE } from './validity.ts';
 import { DOORS } from './schema.ts';
 import { CortexError, timestamp } from './store.ts';
 import { KIND_NAMES } from './tidy_store.ts';
@@ -381,6 +381,9 @@ export const SCOPE_SHAPE = {
   type: 'object', minProperties: 1, maxProperties: MAX_PAIRS,
   patternProperties: {[KEY.source]: {type: 'string', pattern: VALUE.source}}, additionalProperties: false,
 };
+// What a reply gives: the same, where a word that is a withdrawn text comes hidden.
+const TOLD_SCOPE_SHAPE = {type: 'object', minProperties: 1, maxProperties: MAX_PAIRS, additionalProperties: false,
+  patternProperties: Object.fromEntries([KEY, HIDDEN_KEY].map(key => [key.source, {anyOf: [{type: 'string', pattern: VALUE.source}, {const: HIDDEN}]}]))};
 export const SCOPE_SCHEMA = {...SCOPE_SHAPE, description: 'Where it holds: short pairs, e.g. {"origin":"A"}.'};
 
 export const TOOLS: Tool[] = [
@@ -510,7 +513,7 @@ export const TOOLS: Tool[] = [
         source_ref: {type: 'string'}, observed_at: {type: 'string'}, recorded_at: {type: 'string'},
         text: {type: ['string', 'null']}, withdrawn_at: {type: ['string', 'null']},
         ...LABELS, entered_via: {type: 'string', enum: [...DOORS]}, principal: {type: ['string', 'null']},
-        scope: SCOPE_SHAPE, use: {type: 'string', enum: [...USES]},
+        scope: TOLD_SCOPE_SHAPE, use: {type: 'string', enum: [...USES]},
         status: {type: 'string', enum: ['current', 'condition_not_met', 'withdrawn', 'replaced', 'set_aside']},
       },
       required: ['record_id', 'version', 'source_ref', 'observed_at', 'recorded_at', 'text', 'withdrawn_at',
