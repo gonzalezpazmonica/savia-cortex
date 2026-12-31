@@ -81,8 +81,9 @@ test('R3: a mark of style on the withdrawn notes is found', () => {
 
 // ── The permit: R4, R5 and R6 ──────────────────────────────────────────────
 
-const FIRST_CALL = 'Que contesta el modelo permitido solo se sabe después de la primera llamada de cada arranque: esa llamada ' +
-  'puede ir a otro modelo, se paga y cuenta en los topes.';
+const FIRST_CALL = 'Qué modelo contesta solo se sabe después de cada llamada: la primera que conteste otro, y en una sesión ' +
+  'también la que puede haber salido antes de leerla, pueden ir a otro modelo, se pagan y cuentan en los topes; después no sale ' +
+  'ninguna más.';
 
 const grant = (patch: Record<string, unknown> = {}) => ({provider: 'anthropic', model: 'fake-model', purpose: 'prueba',
   expires: '2999-01-01T00:00:00Z', max_sessions: SAMPLE.pilotSessions, max_tokens: 5_000_000, max_requests: 5000, currency: 'USD',
@@ -242,6 +243,26 @@ test('P2-4: the preregistration and the budget say what the data and the permit 
   assert.ok(prereg.includes(`Mundos de ${Math.min(...counts)} a ${Math.max(...counts)} notas`));
   assert.ok(prereg.lastIndexOf('### Correcciones') < prereg.indexOf('## Potencia'), 'corrections under what was seen');
   assert.equal(/"unverified_first_call": "([^"]+)"/.exec(read('PRESUPUESTO.md'))?.[1], FIRST_CALL);
+});
+
+// The audit of style passed with one seed and failed with most: these were in how the notes were built.
+test('R3: how long a note is, or what its subject is, does not come from the family it was built for', () => {
+  const notes = MEASURED.flatMap(world => world.notes.map(note => ({length: note.text.length,
+    sentences: note.text.split(/(?<=\.) /).length, held: !note.retired &&
+      (note.text.match(/[a-z]+-\d+/g) ?? []).every(value => world.facts.some(fact => fact.value === value))})));
+  // With no second sentence in some, the notes with a detail, which all hold, were the long ones.
+  assert.deepEqual([...new Set(notes.map(note => note.sentences))], [3]);
+  const mean = (held: boolean) => {
+    const mine = notes.filter(note => note.held === held);
+    return mine.reduce((sum, note) => sum + note.length, 0) / mine.length;
+  };
+  assert.ok(Math.abs(mean(true) - mean(false)) < 1, `${mean(true)} ${mean(false)}`);
+  // One family was always about the same two subjects, and all its notes hold.
+  for (const family of new Set(MEASURED.flatMap(world => world.topics.map(topic => topic.family)))) {
+    const couples = new Set(MEASURED.flatMap(world => world.topics.filter(topic => topic.family === family)
+      .map(topic => COUPLES.findIndex(couple => couple.some(([name]) => name === topic.name)))));
+    assert.ok(couples.size > 2, `${family} ${[...couples]}`);
+  }
 });
 
 const lines = (path: string) => existsSync(path) ? readFileSync(path, 'utf8').split('\n').filter(Boolean) : [];
