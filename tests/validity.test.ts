@@ -9,6 +9,11 @@ import { test, type TestContext } from 'node:test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { type Json, NODE_FLAGS, proposalsFixture, root, scope } from './support/proposals.ts';
+import { resolution } from '../src/criteria_tray.ts';
+import type { Criterion } from '../src/criteria.ts';
+import { Store } from '../src/store.ts';
+import { applyBatch, showBatch } from '../src/tidy_apply.ts';
+import { type Candidate, TidyStore } from '../src/tidy_store.ts';
 
 const SPEC_A = 'Especificación inventada del origen A, formato v1';
 const SPEC_B = 'Especificación inventada del origen B, formato v1';
@@ -436,4 +441,58 @@ test('C6: a join says before it replaces a note of the destination that says whe
   assert.equal(choice.kind, 'replaced_in_source');
   assert.deepEqual(summary({[choice.choice]: 'replace'}).cannot_join_yet.destination, [old]);
   assert.deepEqual(summary({[choice.choice]: 'keep'}).cannot_join_yet.destination, []);
+});
+
+// ── The tidy tray ──────────────────────────────────────────────────────────
+
+// The tray and the database open for `use`.
+function tidied<T>(w: ReturnType<typeof world>, use: (tidy: TidyStore, main: Store) => T): T {
+  const tidy = new TidyStore(w.proposals, {mainPath: w.database});
+  try {
+    const main = new Store(w.database);
+    try { return use(tidy, main); } finally { main.close(); }
+  } finally { tidy.close(); }
+}
+const alike = (a: string, b: string): Candidate => ({kind: 'similar', reason: 'spacing_or_accents', notes: [a, b].map(record_id => ({record_id, version: 1}))});
+
+test('the tidy rules propose no card of two notes that do not say the same of where they hold or what for', t => {
+  const w = world(t);
+  const a = w.note(RULE_A, {scope: A1});
+  w.note(RULE_A, {scope: B1});
+  const copy = w.note(RULE_A, {scope: A1});
+  w.note('El taller inventado abre los lunes por la tarde', {use: 'person'});
+  w.note('el taller inventado abre los lunes por la tarde.');
+  w.ok(['ordenar', 'buscar', w.scopePath, w.database, w.proposals, '--json']);
+  const cards = (kind: string) => w.ok(['ordenar', 'ver', w.scopePath, w.database, w.proposals, kind, '--json']).cards as Json[];
+  assert.deepEqual(cards('repeated').map(card => card.notes.map((note: Json) => note.record_id)), [[a, copy]]);
+  assert.deepEqual(cards('similar'), []);
+});
+
+test('a yes that would merge notes of two scopes does not apply that card, the others are applied, and the card shows both', t => {
+  const w = world(t);
+  const pairs = [['La ruta inventada uno', A1, A1], ['La ruta inventada dos', A1, B1], ['La ruta inventada tres', B1, B1]] as const;
+  const ids = pairs.map(([text, one, other]) => [w.note(text, {scope: one, use: 'person'}), w.note(`${text}.`, {scope: other, use: 'person'})]);
+  const shown = tidied(w, (tidy, main) => {
+    tidy.propose(main, scope, 'rule', ids.map(([a, b]) => alike(a!, b!)));
+    return showBatch(tidy, main, scope, 'similar');
+  });
+  assert.deepEqual(shown.cards.map(card => card.notes.map(note => note.scope)), pairs.map(([, one, other]) => [one, other]));
+  const text = w.run(['ordenar', 'ver', w.scopePath, w.database, w.proposals, 'similar']).stdout;
+  assert.match(text, /Ámbito: format=v1, origin=B/);
+  assert.match(text, /Uso permitido: en cualquier proyecto tuyo/);
+  const reply = tidied(w, (tidy, main) => applyBatch(tidy, main, scope, {schema_version: 1, kind: 'similar', batch_hash: shown.batch_hash,
+    cards: shown.cards.map(card => ({proposal_id: card.proposal_id, card_hash: card.card_hash, answer: 'keep', record_id: card.notes[0]!.record_id}))}));
+  assert.deepEqual(reply.cards.map(card => card.code ?? card.outcome), ['applied', 'SCOPES_DIFFER', 'applied']);
+  assert.equal(w.why(ids[1]![0]!, {scope: A1}), null);
+  assert.equal(w.why(ids[1]![1]!, {scope: B1}), null);
+});
+
+test('a criterion of the person does not cover a pair of two scopes', t => {
+  const w = world(t);
+  const same = [w.note('La ruta inventada cuatro', {scope: A1}), w.note('la ruta inventada cuatro', {scope: A1})];
+  const other = [w.note('La ruta inventada cinco', {scope: A1}), w.note('la ruta inventada cinco', {scope: B1})];
+  const held = [{criterion_id: 'c', via: 'terminal', rule: {kind: 'similar', action: 'keep_oldest'}} as Criterion];
+  const asked = ([a, b]: string[]) => tidied(w, (_, main) => resolution(main, scope, held, {...alike(a!, b!), said_by: {source: 'rule', model: null}}));
+  assert.equal(asked(same).change?.kept, same[0]);
+  assert.deepEqual(asked(other), {criteria: []});
 });
