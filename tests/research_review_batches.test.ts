@@ -230,6 +230,14 @@ test('C2: no measure of a note or relation of the two, however it is read, gives
   assert.deepEqual(found, []);
 });
 
+// The readers above measure these fields and no other: a new one has to be given its readers before it goes in a card.
+test('C2: a card holds nothing that no reader measures', () => {
+  for (const card of cards()) {
+    assert.deepEqual(Object.keys(card).sort(), ['correctas', 'id', 'mala', 'motivo', 'notas', 'tipo'], card.id);
+    for (const note of card.notas) assert.deepEqual(Object.keys(note).sort(), ['observada', 'origen', 'texto'], card.id);
+  }
+});
+
 // The lot of almost equal notes says of each card that one or a few words change: it holds what the tray would put there, by
 // its own rule (two words changed at most, and at least three the same and twice as many as changed).
 test('C2: the notes of a card of almost equal ones are almost equal, bad or good', () => {
