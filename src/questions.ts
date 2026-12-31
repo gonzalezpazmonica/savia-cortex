@@ -11,6 +11,7 @@ import * as relevance from './relevance.ts';
 import { type Dict, type Scope, sha } from './schema.ts';
 import { secretIn } from './secrets.ts';
 import type { Store } from './store.ts';
+import { COLUMNS, wordsIn as fieldsOfWords } from './words.ts';
 
 export const MAX_QUESTIONS = 200;
 export const MAX_QUESTION_BYTES = 65536;
@@ -40,8 +41,8 @@ function memoryOf(database: string, namespace: string): string {
 }
 
 // The fields of a question that hold words of the person. Whatever looks at what was typed goes through these two, on
-// noting and on reading: a new field of words is named here, and nowhere else.
-const WORDS = ['question', 'kind', 'project'] as const;
+// noting and on reading: a new field of words is declared in src/words.ts, and nowhere else.
+const WORDS = fieldsOfWords(COLUMNS.asked).map(({field}) => field as keyof Ask);
 const wordsIn = (one: Ask | Entry) => WORDS.map(field => one[field]).filter(text => typeof text === 'string');
 // The one place that says whether something withdrawn is in a question. Without the key to tell, it fails.
 const holdsWithdrawn = (store: Store, namespace: string, one: Ask | Entry) =>

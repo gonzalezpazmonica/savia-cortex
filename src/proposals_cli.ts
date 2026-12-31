@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { warnBackup } from './backup_warning.ts';
 import { CortexError, SimilarExists, WithdrawnBefore } from './errors.ts';
 import { withdrawn } from './control.ts';
+import { PAYLOADS, wordsIn } from './words.ts';
 import { isExpired, loadIdentity } from './identity.ts';
 import { describeName } from './names_view.ts';
 import { ProposalStore, type ProposalView } from './proposal_store.ts';
@@ -28,7 +29,7 @@ type Verb = typeof VERBS[number];
 type Args = {verb: Verb; scopePath: string; database: string; proposalStore: string; id: string; hash: string; json: boolean; all: boolean;
   despite: string[]; skip: boolean; keepBoth: boolean; withText: boolean};
 
-const WITHHELD_NAME = '(retenido: dice algo que se retiró; rechaza la propuesta)';
+const WITHHELD = '(retenido: dice algo que se retiró; rechaza la propuesta)';
 
 function parse(argv: string[]): Args | undefined {
   const positional: string[] = [];
@@ -154,14 +155,20 @@ function run(args: Args): number {
         const ids = view.state === 'PENDING' ? several(view) : undefined;
         return {withdrawn, problem, same, together: ids && main.replacing(scope.namespace, ids)};
       };
-      // SC-032: a name or a class that says something withdrawn is not shown, also while its proposal waits.
+      // SC-032 and SC-034: no words of their proposals that say something withdrawn are shown, also while they wait
+      // (src/words.ts). Of a provenance, each of what it says.
       const unsaid = (view: ProposalView): ProposalView => {
         const payload = view.payload;
-        if (view.operation !== 'entity' || payload === null) return view;
-        const fields = (['name', 'class'] as const).filter(field => typeof payload[field] === 'string');
-        const barred = withdrawn(main, scope.namespace, [], fields.map(field => payload[field] as string)).texts;
-        return {...view, payload: {...payload,
-          ...Object.fromEntries(fields.filter(field => barred.has(payload[field] as string)).map(field => [field, WITHHELD_NAME]))}};
+        if (payload === null) return view;
+        const fields = wordsIn(PAYLOADS[view.operation]).map(({field}) => field).filter(field => payload[field] !== undefined);
+        const texts = fields.flatMap(field => Object.values(Object(payload[field]) === payload[field] ? payload[field] as object : [payload[field]]));
+        if (texts.length === 0) return view;
+        const barred = withdrawn(main, scope.namespace, [], texts.map(String)).texts;
+        const kept = (value: unknown) => barred.has(String(value)) ? WITHHELD : value;
+        return {...view, payload: {...payload, ...Object.fromEntries(fields.map(field => {
+          const value = payload[field];
+          return [field, Object(value) === value ? Object.fromEntries(Object.entries(value as object).map(([name, said]) => [name, kept(said)])) : kept(value)];
+        }))}};
       };
       const named = (view: ProposalView) => describeName(unsaid(view), main.things(scope.namespace));
       if (args.verb === 'list') {
@@ -181,7 +188,7 @@ function run(args: Args): number {
           if ('withheld' in item) return {...item, effect: {code: 'unknown'}};
           if (item.operation === 'entity') return named(item).data;
           const {withdrawn, problem, same, together} = check(item);
-          return describe(item, target, withdrawn, problem, same, together).data;
+          return describe(unsaid(item), target, withdrawn, problem, same, together).data;
         });
         print({proposals: data},
           () => describeList(views.map(unsaid), (verb, id) => commandFor(args, verb, [id]), process.stdout.columns));
@@ -198,7 +205,7 @@ function run(args: Args): number {
           return 0;
         }
         const {withdrawn, problem, same, together} = check(view);
-        const described = describe(view, target, withdrawn, problem, same, together);
+        const described = describe(unsaid(view), target, withdrawn, problem, same, together);
         const answer = [...withdrawn.flatMap(entry => ['--despite-withdrawal', entry.record_id]),
           ...(same.identical.length === 0 && same.similar.length > 0 ? ['--keep-both'] : [])];
         print({proposal: described.data}, () => described.text({

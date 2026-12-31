@@ -25,6 +25,7 @@ import { folded, MAX_CLASS_BYTES, nameFrom } from './names.ts';
 import { ROLES, SAYS } from './research.ts';
 import { DOORS, ABANDON_CODES, AGENDA_TYPES, bounded, type Dict, integer, object, type RecordRow, type Scope, markUnchecked, sha, SOURCE_STATES, timestamp } from './schema.ts';
 import { IMPORT_REASONS, withdrawnForm } from './sources.ts';
+import { COLUMNS, type Words, wordsIn } from './words.ts';
 
 const FORMAT = 5;
 const MAX_PARTS = 32_768;
@@ -335,7 +336,7 @@ export const SECTIONS: Section[] = [
       const data = object(value);
       return {entity_id: id(data.entity_id), record_id: id(data.record_id), recorded_at: timestamp(data.recorded_at)};
     }},
-  // SC-035. One whose text holds a withdrawn one is not in the snapshot: see `keptBack`.
+  // SC-035.
   {name: 'control_questions', table: 'control_questions', columns: control.COLUMNS, optional: true,
     items: source => rows(source, 'id, question, read, expected, absent, principal, recorded_at', 'control_questions', 'rowid'),
     read(value) {
@@ -502,7 +503,17 @@ function openSnapshot(file: string, partial: string): DatabaseSync {
 }
 
 // What is not to be given, as the database and its ledger say it now: with the write lock no withdrawal is half way.
-type Kept = {hidden: Set<string>; away: Set<string>; withheld: Set<string>; named: Set<string>; owed: Set<string>; barred: Set<string>; unnamed: Set<string>};
+type Kept = {hidden: Set<string>; away: Set<string>; withheld: Set<string>; named: Set<string>; owed: Set<string>; barred: Set<string>;
+  quoting: Quoting[]};
+// The rows of a section, by their place in the file, whose words say something withdrawn, and what is done with them.
+type Quoting = Words & {table: string; places: number[]};
+
+// Every field of words that a section carries (src/words.ts), with what the copy may not take of it as it is.
+function quotingRows(db: DatabaseSync, ledger: Ledger, namespace: string): Quoting[] {
+  return TABLES.flatMap(({table}) => wordsIn(COLUMNS[table]).map(words => ({...words, table,
+    places: db.prepare(`SELECT rowid AS place, ${words.field} AS said FROM ${table} WHERE namespace=?`).all(namespace)
+      .filter(row => within(ledger, namespace, String(row.said)).length > 0).map(row => Number(row.place))})));
+}
 
 function keptBack(db: DatabaseSync, ledger: Ledger, namespace: string, {hiddenByLedger, gone}: Hidden, withQuestions: boolean): Kept {
   // What derives from a note that only the ledger knows as withdrawn is as hidden as if the database knew.
@@ -517,11 +528,8 @@ function keptBack(db: DatabaseSync, ledger: Ledger, namespace: string, {hiddenBy
     .filter(row => hidden.has(String(row.record_id)) || held.get(namespace, String(row.record_id)) === undefined).map(row => String(row.claim_id)));
   const given = new Set(criteriaIn(db, ledger, namespace).map(row => row.criterion_id));
   const barred = new Set(criteria.stored(db, namespace).map(row => row.criterion_id).filter(name => !given.has(name)));
-  // SC-032: nor a name that holds a withdrawn text.
-  const unnamed = new Set(db.prepare('SELECT entity_id, folded, name FROM entity_names WHERE namespace=?').all(namespace)
-    .filter(row => within(ledger, namespace, String(row.name)).length > 0).map(row => `${row.entity_id} ${row.folded}`));
-  for (const held of control.stored(db, namespace)) if (!withQuestions || within(ledger, namespace, held.question).length > 0) barred.add(held.id);
-  return {named, away, hidden, withheld, owed: unionsOwed(db, namespace), barred, unnamed};
+  if (!withQuestions) for (const held of control.stored(db, namespace)) barred.add(held.id);
+  return {named, away, hidden, withheld, owed: unionsOwed(db, namespace), barred, quoting: quotingRows(db, ledger, namespace)};
 }
 
 // How long the others may be kept from saving: well under what a save waits (BUSY_TIMEOUT_MS of src/store.ts). A snapshot
@@ -533,14 +541,14 @@ class TooSlow extends Error {}
 
 // The rows of the namespace go to the snapshot, without what is not to be given. SQLite copies them from one file to the
 // other, which takes a fraction of what bringing each row here would; nothing is indexed until the others can go on.
-function takeSnapshot(to: DatabaseSync, path: string, namespace: string, {hidden, away, withheld, barred, unnamed}: Kept, withHistory: boolean,
+function takeSnapshot(to: DatabaseSync, path: string, namespace: string, {hidden, away, withheld, barred, quoting}: Kept, withHistory: boolean,
     late: () => boolean) {
   to.prepare('ATTACH ? AS src').run(path);
   // Withdrawn, and its text is still there: the copy stops, as `export` does.
   if (to.prepare(`SELECT 1 FROM src.records WHERE namespace=? AND (${claims.WITHDRAWN_ROW}) AND version<>1 AND text IS NOT NULL`).get(namespace)) {
     throw new CortexError('INVALID_BUNDLE');
   }
-  for (const [name, ids] of Object.entries({hidden, away, withheld, barred, unnamed})) {
+  for (const [name, ids] of Object.entries({hidden, away, withheld, barred})) {
     to.exec(`CREATE TEMP TABLE ${name} (id TEXT PRIMARY KEY) WITHOUT ROWID`);
     to.prepare(`INSERT INTO ${name} SELECT value FROM json_each(?)`).run(JSON.stringify([...ids]));
   }
@@ -566,8 +574,15 @@ function takeSnapshot(to: DatabaseSync, path: string, namespace: string, {hidden
       erased: `CASE WHEN ${known} AND form IS NULL) THEN 1 ELSE erased END`},
   };
   // A rule that names a withdrawn text would be its text again.
-  const only: Record<string, string> = {criteria: ` AND NOT ${among('barred')}`, control_questions: ` AND NOT ${among('barred')}`,
-    entity_names: " AND (entity_id||' '||folded) NOT IN (SELECT id FROM temp.unnamed)"};
+  const only: Record<string, string> = {criteria: ` AND NOT ${among('barred')}`, control_questions: ` AND NOT ${among('barred')}`};
+  // Nor the words of what SC-032 and SC-035 keep: the row is left out, or goes with the plain word in their place.
+  quoting.forEach(({table, field, rule, places}, at) => {
+    to.exec(`CREATE TEMP TABLE quoting_${at} (place INTEGER PRIMARY KEY)`);
+    to.prepare(`INSERT INTO quoting_${at} SELECT value FROM json_each(?)`).run(JSON.stringify(places));
+    const among = `rowid IN (SELECT place FROM temp.quoting_${at})`;
+    if (rule === 'drop') only[table] = `${only[table] ?? ''} AND NOT ${among}`;
+    else if (rule !== 'held') (change[table] ??= {})[field] = `CASE WHEN ${among} THEN '${rule.instead}' ELSE ${field} END`;
+  });
   for (const {table, columns, omitted} of TABLES) {
     const all = ['namespace', ...columns, ...Object.keys(omitted ?? {})];
     to.exec(`CREATE TABLE ${table} AS SELECT ${all.join()} FROM src.${table} WHERE 0`);
@@ -936,10 +951,24 @@ export function restoreSet({db, ledger, namespace, named, insert, answers}: Rest
   const items = (section: string) => itemsOf(set, section);
   const now = new Date().toISOString();
   const holds = (sql: string, ...values: string[]) => db.prepare(`SELECT 1 WHERE EXISTS (${sql})`).get(...values) !== undefined;
+  // As with a criterion, no words that say something withdrawn since are written, in a copy made before that too
+  // (src/words.ts). An item names each field of words as its column does.
+  function* given(table: string, from: Iterable<any>) {
+    const words = wordsIn(COLUMNS[table]);
+    next: for (const item of from) {
+      let kept = item;
+      for (const {field, rule} of words) {
+        if (within(ledger, namespace, item[field]).length === 0) continue;
+        if (rule === 'drop') continue next;
+        if (rule !== 'held') kept = {...kept, [field]: rule.instead};
+      }
+      yield kept;
+    }
+  }
   const write = (section: string, table: string, values: (item: any) => Array<string | number | null>,
       from: Iterable<any> = items(section)) => {
     let add: ReturnType<DatabaseSync['prepare']> | undefined;
-    for (const item of from) {
+    for (const item of given(table, from)) {
       const row = values(item);
       add ??= db.prepare(`INSERT INTO ${table} VALUES(${row.map(() => '?').join()})`);
       try { add.run(...row); } catch (error) {
@@ -1088,8 +1117,7 @@ export function restoreSet({db, ledger, namespace, named, insert, answers}: Rest
   // SC-029: as with `restore`, one that names a text withdrawn since is left out.
   write('criteria', 'criteria', row => [namespace, row.criterion_id, row.principal, row.text, JSON.stringify(row.rule), row.hash, row.state, row.via,
     row.approved_at, row.changed_at, 0], [...items('criteria')].filter(row => criteria.wordsOf(row.rule).every(name => within(ledger, namespace, name).length === 0)));
-  write('control_questions', 'control_questions', row => [namespace, row.id, row.question, row.read, row.expected, row.absent, row.principal, row.recorded_at],
-    [...items('control_questions')].filter(row => within(ledger, namespace, row.question).length === 0));
+  write('control_questions', 'control_questions', row => [namespace, row.id, row.question, row.read, row.expected, row.absent, row.principal, row.recorded_at]);
 
   const claim = claims.restorer(db, namespace, check.look);
   // There are never more than claims.MAX_CLAIMS, so they are put in their order here.
@@ -1144,9 +1172,7 @@ export function restoreSet({db, ledger, namespace, named, insert, answers}: Rest
     row.test_id, row.after_id, row.recorded_at]);
   write('research_reopenings', 'research_reopenings', row => [namespace, row.research_id, row.position, row.claim_id, row.record_id, row.version, row.recorded_at]);
   write('entities', 'entities', row => [namespace, row.entity_id, row.class, row.merged_into, row.recorded_at]);
-  // As with a criterion, a name that holds a text withdrawn since is left out.
-  write('entity_names', 'entity_names', row => [namespace, row.entity_id, folded(row.name), row.name, row.recorded_at],
-    [...items('entity_names')].filter(row => within(ledger, namespace, row.name).length === 0));
+  write('entity_names', 'entity_names', row => [namespace, row.entity_id, folded(row.name), row.name, row.recorded_at]);
   write('entity_exclusions', 'entity_exclusions', row => [namespace, row.entity_id, row.record_id, row.recorded_at]);
   checkLinks(db, namespace);
   // Every source has a revision, from when it was written down.

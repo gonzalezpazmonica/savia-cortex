@@ -1,7 +1,8 @@
 // What SC-032 to SC-035 keep as text, field by field: the one list. A field of `words` holds what a person or their
 // assistant wrote, and nothing that says a withdrawn text leaves Cortex from it. The others hold what the program writes
 // itself or checks against a closed form. A new column or payload field is declared here, or tests/union_four.test.ts
-// fails; one of `words` is filled there with a withdrawn text and looked for in every way out.
+// fails; one of `words` is filled there with a withdrawn text and looked for in every way out. The copy and the restore
+// (src/bundle_set.ts), the proposals that wait (src/proposals_cli.ts) and the questions (src/questions.ts) go by it.
 //
 // `words` says what a copy and a restore do with a value that says something withdrawn: leave out its row ('drop') or
 // keep the row with a fixed word in its place (`instead`). 'held': no copy carries it, and whoever reads it holds it back.
