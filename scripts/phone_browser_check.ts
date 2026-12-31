@@ -15,6 +15,7 @@ import { join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { startPairedPhone, startPhone } from '../src/phone.ts';
+import { loopbackAsPrivate } from '../tests/support/loopback.ts';
 import { PhoneState } from '../src/phone_state.ts';
 
 const [binary, out] = process.argv.slice(2);
@@ -248,7 +249,7 @@ async function paired(scheme: 'light' | 'dark') {
     clients: ['127.0.0.0/8'], cert: 'server.crt', key: 'server.key'}));
   const state = new PhoneState(dir);
   const code = state.createCode();
-  const server = await startPairedPhone(dir, {loopbackForTests: true});
+  const server = await (loopbackAsPrivate(), startPairedPhone(dir));
   // Pages of another site: one tries what it can against ours, one request at a time, and another
   // frames it. Apart and in turn, so that the browser stays under the connection limit of its address.
   const foreign = createServer({cert: foreignCert, key: readFileSync(join(foreignDir, 'server.key'))}, (req, res) => {

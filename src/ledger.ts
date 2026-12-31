@@ -50,8 +50,6 @@ export type Ledger = {
   readonly warnings: StoreWarning[];
   // Parsed ledger files, kept while the file does not change: a command parses each one once.
   readonly parsed: Map<string, {stamp: string; entries: Entry[]; broken: string[]; unfinished: string[]}>;
-  // Test seam (SC-014 criterion 10): a ledger file is being parsed.
-  readonly onParse?: (file: string) => void;
   // Set when a write to the mirror was refused because the mirror is a link.
   mirrorLinked: boolean;
   // Ids withdrawn inside the open transaction; written to the side ledger just before COMMIT.
@@ -67,8 +65,8 @@ export type Ledger = {
   warnedDamaged: boolean;
 };
 
-export function openLedger(path: string, onParse?: (file: string) => void): Ledger {
-  return {path, before: ledgerPaths(path).filter(file => onDisk(file)), warnings: [], parsed: new Map(), onParse,
+export function openLedger(path: string): Ledger {
+  return {path, before: ledgerPaths(path).filter(file => onDisk(file)), warnings: [], parsed: new Map(),
     mirrorLinked: false, pending: [], superseded: [], announced: false, warnedByLedger: false, warnedDamaged: false};
 }
 
@@ -219,7 +217,6 @@ function cachedLedger(ledger: Ledger, file: string) {
   const stamp = `${ino}:${size}:${mtimeNs}:${ctimeNs}`;
   let cached = ledger.parsed.get(file);
   if (cached?.stamp !== stamp) {
-    ledger.onParse?.(file);
     cached = {stamp, ...parseLedger(readFileSync(file, 'utf8'))};
     ledger.parsed.set(file, cached);
   }

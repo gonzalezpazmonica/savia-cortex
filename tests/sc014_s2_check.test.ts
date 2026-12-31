@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
@@ -124,7 +126,15 @@ test('criterion 10: a command reads each ledger once, whatever the number of ite
   withdrawn(first, 'r', saved(first, 'a', 'gone'));
   first.close();
   const reads = new Map<string, number>();
-  const store = w.open(w.db, {onLedgerParse: (file: string) => reads.set(file, (reads.get(file) ?? 0) + 1)});
+  // A ledger is read whole only to be parsed.
+  const read = fs.readFileSync;
+  t.mock.method(fs, 'readFileSync', (file: fs.PathOrFileDescriptor, ...rest: []) => {
+    if (/\.(withdrawn|jsonl)$/.test(String(file))) reads.set(String(file), (reads.get(String(file)) ?? 0) + 1);
+    return read(file, ...rest);
+  });
+  syncBuiltinESMExports();
+  t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
+  const store = w.open();
   runBatch(store, scope, batchOf(Array.from({length: 100}, (_, i) => item(i))));
   assert.equal(reads.size, 2);
   assert.deepEqual([...reads.values()], [1, 1]);

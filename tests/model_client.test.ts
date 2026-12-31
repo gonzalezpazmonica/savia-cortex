@@ -1,4 +1,4 @@
-import { HANG_MS } from './support/hang.ts';
+import { HANG_MS, until } from './support/hang.ts';
 // SC-022: what reaches a model. The model is made up and does what each test needs, also the worst; every condition is
 // tried with the two providers. No test uses a network outside 127.0.0.1, a key or a real model. Invented data only.
 import assert from 'node:assert/strict';
@@ -293,7 +293,8 @@ both('C4: a call can be cancelled, and what was started ends with it', async (t,
 
 const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 async function gone(pid: number) {
-  for (let i = 0; i < 500 && alive(pid); i++) await new Promise(resolve => setTimeout(resolve, 20));
+  // It never ends by itself, so this waits for the kill and for nothing else.
+  await until(() => !alive(pid), 'the program to end');
   assert.equal(alive(pid), false, 'the program is still running');
 }
 

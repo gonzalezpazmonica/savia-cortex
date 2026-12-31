@@ -7,7 +7,10 @@ import { startPairedPhone } from '../src/phone.ts';
 import { PhoneState } from '../src/phone_state.ts';
 import { openScreen, type Browser } from './support/phone_screen.ts';
 import { phoneDir } from './support/phone_tls.ts';
+import { loopbackAsPrivate } from './support/loopback.ts';
 
+// The pages of these tests listen on this computer only.
+loopbackAsPrivate();
 const HUERTO = 'La reunión del huerto pasa a los jueves a las 18:00';
 
 async function setup(t: TestContext) {
@@ -17,7 +20,7 @@ async function setup(t: TestContext) {
   const state = new PhoneState(made.dir);
   t.after(() => state.close());
   const code = state.createCode();
-  const server = await startPairedPhone(made.dir, {loopbackForTests: true});
+  const server = await startPairedPhone(made.dir);
   t.after(() => server.close());
   const browser: Browser = {ca: made.pem, stored: new Map(), cookies: new Map()};
   const open = () => openScreen(server.origin, undefined, browser);

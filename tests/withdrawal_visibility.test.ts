@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Store } from '../src/store.ts';
+import { atEndOfRestore } from './support/restore_pause.ts';
 
 // Independent coverage of withdrawal and restore, written by Codex (2026-12-23). Each restore
 // supplies the watermark the source reported, as SC-007 A5 requires.
@@ -99,10 +100,11 @@ test('a restore interrupted halfway leaves no record and the export of the targe
   const target = new Store(targetDb);
   try {
     const before = target.execute(scope, 'export', {});
-    const broken = new Store(targetDb, false, undefined, undefined, {pauseWhileLocked: () => { throw new Error('corte-inventado'); }});
+    const broken = new Store(targetDb);
+    const stop = atEndOfRestore(() => { throw new Error('corte-inventado'); });
     try {
       assert.throws(() => broken.execute(scope, 'restore', bundle), /corte-inventado/);
-    } finally { broken.close(); }
+    } finally { stop(); broken.close(); }
     assert.deepEqual(target.execute(scope, 'export', {}), before);
     assert.deepEqual((target.execute(scope, 'search', {query: 'cobre', limit: 10}) as any).hits, []);
   } finally { target.close(); }

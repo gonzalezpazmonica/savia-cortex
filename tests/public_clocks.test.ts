@@ -17,7 +17,10 @@ import { Store } from '../src/store.ts';
 import { phoneDir } from './support/phone_tls.ts';
 import { observeInput, proposalsFixture, root, NODE_FLAGS, scope as proposer } from './support/proposals.ts';
 import { saved, scope, workspace, type Workspace } from './support/sc014.ts';
+import { loopbackAsPrivate } from './support/loopback.ts';
 
+// The pages of these tests listen on this computer only.
+loopbackAsPrivate();
 const DAY = 86_400_000;
 const realNow = Date.now.bind(Date);
 // What a program that is not typed could pass.
@@ -171,6 +174,6 @@ test('a paired phone takes no clock: a pairing code that has expired is refused'
   state.createCode();
   later(t, 6 * 60_000);
   assert.equal(state.usable(), false);
-  await assert.rejects(startPairedPhone(dir, options({loopbackForTests: true, now: () => then}))
+  await assert.rejects(startPairedPhone(dir, options({now: () => then}))
     .then(server => server.close()), {code: 'INVALID_INPUT', detail: /pair/});
 });
