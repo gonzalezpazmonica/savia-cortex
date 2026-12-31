@@ -1,3 +1,4 @@
+import { proposalStore } from './support/clock.ts';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { mkdtempSync, writeFileSync, chmodSync, symlinkSync, linkSync, rmSync } from 'node:fs';
@@ -7,7 +8,6 @@ import { Worker } from 'node:worker_threads';
 import { test } from 'node:test';
 import { ProposalStore } from '../src/proposal_store.ts';
 import { Store } from '../src/store.ts';
-import { proposalStore } from './support/clock.ts';
 
 const scope = { principal: 'codex-test', namespace: 'test-space' };
 const input = (key = 'key-1') => ({

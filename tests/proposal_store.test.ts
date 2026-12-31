@@ -1,3 +1,4 @@
+import { proposalStore } from './support/clock.ts';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { chmodSync, linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync, existsSync, readdirSync } from 'node:fs';
@@ -10,7 +11,6 @@ import {
   DEFAULT_TTL_MS, MAX_PENDING_PER_PRINCIPAL, MAX_STORE_BYTES, ProposalStore, proposalTtlFromEnv,
 } from '../src/proposal_store.ts';
 import { CortexError, Store } from '../src/store.ts';
-import { proposalStore } from './support/clock.ts';
 import { carryLedger } from './support/restore_gate.ts';
 
 const alice = {principal: 'alice', namespace: 'one'};
