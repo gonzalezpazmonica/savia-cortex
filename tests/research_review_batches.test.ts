@@ -198,34 +198,34 @@ const BETWEEN: Record<string, (one: string[], two: string[]) => number> = {
   'words both notes close with': (a, b) => leading(reversed(a), reversed(b)),
   'letters both notes open with': (a, b) => leading(a.join(' '), b.join(' ')),
 };
+// Read alone, as the measures below: two traits together are the hand-written ones of TRAITS.
+const ALONE: Record<string, (card: Card) => number> = {};
 for (const [name, of] of Object.entries(BETWEEN)) {
-  TRAITS[name] = card => card.notas.length < 2 ? 0 : of(plain(card.notas[0]!), plain(card.notas[1]!));
+  ALONE[name] = card => card.notas.length < 2 ? 0 : of(plain(card.notas[0]!), plain(card.notas[1]!));
 }
 // What the two sources have to do with each other: the same one, or the same kind of thing («mensaje», «reunión»).
-TRAITS['same source'] = card => card.notas.length > 1 && card.notas[0]!.origen === card.notas[1]!.origen ? 1 : 0;
-TRAITS['same kind of source'] = card =>
+ALONE['same source'] = card => card.notas.length > 1 && card.notas[0]!.origen === card.notas[1]!.origen ? 1 : 0;
+ALONE['same kind of source'] = card =>
   card.notas.length > 1 && card.notas[0]!.origen.split(' ')[0] === card.notas[1]!.origen.split(' ')[0] ? 1 : 0;
-TRAITS['source length, second less first'] = card => step(card, SEEN['source length']!);
-TRAITS['which source is longer'] = card => Math.sign(step(card, SEEN['source length']!));
 
 // A list of traits written by hand leaves out whichever nobody thought of. So every measure of a note is also read alone in
-// every way that two notes give. Two of these together are not asked for: they are too many to hold at once with 24 cards.
+// every way that two notes give, and so is every relation above. Two of these together are not asked for: with 24 cards they
+// are too many to hold at once.
 const MEASURES: Record<string, (note: Note) => number> = {...SEEN, date: day};
 const WAYS_OF_TWO: Record<string, (first: number, second: number) => number> = {
   'of the first': a => a, 'of the second': (_, b) => b, mean: (a, b) => (a + b) / 2, 'second less first': (a, b) => b - a,
   difference: (a, b) => Math.abs(b - a), 'which is more': (a, b) => Math.sign(b - a), most: Math.max, least: Math.min,
 };
+for (const [measure, of] of Object.entries(MEASURES)) for (const [way, both] of Object.entries(WAYS_OF_TWO)) {
+  ALONE[`${measure}, ${way}`] = card => both(of(card.notas[0]!), of(card.notas.at(-1)!));
+}
 
-test('C2: no measure of a note, however it is read over the two, gives the bad ones away', () => {
+test('C2: no measure of a note or relation of the two, however it is read, gives the bad ones away', () => {
   const found: string[] = [];
-  for (const [measure, of] of Object.entries(MEASURES)) for (const [way, both] of Object.entries(WAYS_OF_TWO)) {
-    for (const sign of [1, -1]) {
-      const by = (card: Card) => sign * both(of(card.notas[0]!), of(card.notas.at(-1)!));
-      const six = expectedBad(6, by), each = KINDS.reduce((n, kind) => n + expectedBad(1, by, lotOf(kind)), 0);
-      if (six > 2 + 1e-9 || each > 2 + 1e-9) {
-        found.push(`${sign > 0 ? 'high' : 'low'} ${measure}, ${way}: ${six.toFixed(2)} of 6, ${each.toFixed(2)} of 4`);
-      }
-    }
+  for (const [name, trait] of Object.entries(ALONE)) for (const sign of [1, -1]) {
+    const by = (card: Card) => sign * trait(card);
+    const six = expectedBad(6, by), each = KINDS.reduce((n, kind) => n + expectedBad(1, by, lotOf(kind)), 0);
+    if (six > 2 + 1e-9 || each > 2 + 1e-9) found.push(`${sign > 0 ? 'high' : 'low'} ${name}: ${six.toFixed(2)} of 6, ${each.toFixed(2)} of 4`);
   }
   assert.deepEqual(found, []);
 });
