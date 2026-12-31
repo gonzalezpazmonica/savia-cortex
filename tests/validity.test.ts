@@ -1,0 +1,349 @@
+// SC-036: the conditions under which a saved note may be used. All data is invented.
+import { HANG_MS } from './support/hang.ts';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { test, type TestContext } from 'node:test';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { type Json, NODE_FLAGS, proposalsFixture, root, scope } from './support/proposals.ts';
+
+const SPEC_A = 'Especificación inventada del origen A, formato v1';
+const SPEC_B = 'Especificación inventada del origen B, formato v1';
+const RULE_A = 'En el origen A, formato v1, mayúsculas, guiones y espacios son decorativos y los ceros cuentan';
+const RULE_B = 'En el origen B, formato v1, los guiones separan campos';
+const A1 = {origin: 'A', format: 'v1'};
+const B1 = {origin: 'B', format: 'v1'};
+const A2 = {origin: 'A', format: 'v2'};
+
+function world(t: TestContext) {
+  const f = proposalsFixture(t);
+  let n = 0;
+  const env = () => ({...process.env, CORTEX_PROPOSALS_DB: f.proposals});
+  const run = (args: string[], input?: Json, script = 'src/cli.ts') => spawnSync(process.execPath, [...NODE_FLAGS, script, ...args],
+    {cwd: root, encoding: 'utf8', input: input === undefined ? '' : JSON.stringify(input), env: env(), timeout: HANG_MS});
+  const ok = (args: string[], input?: Json) => {
+    const done = run(args, input);
+    assert.equal(done.status, 0, done.stderr);
+    return JSON.parse(done.stdout) as Json;
+  };
+  const command = (name: string, input: Json, database = f.database) => ok([name, f.scopePath, database], input);
+  const note = (text: string, extra: Json = {}) => command('observe', {idempotency_key: `k${++n}`, source_ref: `synthetic:${n}`,
+    observed_at: '2026-12-20T10:00:00Z', text, ...extra}).record_id as string;
+  const revoke = (record_id: string) => command('revoke', {record_id, expected_version: 1, reason: 'inventado', idempotency_key: `r${++n}`});
+  const rests = (dependent: string, condition: string) => ok(['depends', 'add', f.scopePath, f.database, dependent, condition, '--json']);
+  // The question of a program: may I use this note here and now?
+  const ask = (record_id: string, more: Json = {}, database = f.database) =>
+    command('usable', {record_id, expected_version: 1, ...more}, database);
+  const why = (record_id: string, more: Json = {}, database = f.database) => {
+    const reply = ask(record_id, more, database);
+    assert.equal(reply.usable, reply.reason === null);
+    return reply.reason as string | null;
+  };
+  const one = (record_id: string) => command('read', {schema_version: 1, steps: [{op: 'get', record_ids: [record_id]}]}).steps[0].records[0] as Json;
+  const accept = (id: string) => {
+    const shown = JSON.parse(f.cli('show', [id, '--json']).stdout).proposal as Json;
+    const done = f.cli('accept', [id, '--hash', shown.payload_hash, '--json']);
+    assert.equal(done.status, 0, done.stderr);
+    return JSON.parse(done.stdout) as Json;
+  };
+  const show = (id: string) => {
+    const done = f.cli('show', [id]);
+    assert.equal(done.status, 0, done.stderr);
+    return done.stdout;
+  };
+  const sql = (query: string, ...bind: string[]) => {
+    const db = new DatabaseSync(f.database, {readOnly: true});
+    try { return db.prepare(query).all(...bind) as Json[]; } finally { db.close(); }
+  };
+  return {...f, run, ok, command, note, revoke, rests, ask, why, one, accept, show, sql};
+}
+
+async function connect(t: TestContext, w: ReturnType<typeof world>) {
+  const client = new Client({name: 'cortex-validity-test', version: '1.0.0'});
+  await client.connect(new StdioClientTransport({command: process.execPath, cwd: root, stderr: 'ignore',
+    args: [...NODE_FLAGS, 'src/mcp.ts', w.scopePath, w.database, '--proposals', w.proposals], env: process.env as Record<string, string>}));
+  t.after(() => client.close());
+  const {tools} = await client.listTools();
+  const raw = async (name: string, args: Json) => await client.callTool({name, arguments: args}) as Json;
+  const call = async (name: string, args: Json) => {
+    const reply = await raw(name, args);
+    assert.notEqual(reply.isError, true, JSON.stringify(reply));
+    return reply.structuredContent.data as Json;
+  };
+  return {tools, raw, call};
+}
+
+// ── C1 and C2 ──────────────────────────────────────────────────────────────
+
+test('C1 and C2: a note keeps its scope and its use, and a read by identifier gives them', t => {
+  const w = world(t);
+  const id = w.note(RULE_A, {scope: A1, use: 'person'});
+  assert.deepEqual(w.one(id).scope, A1);
+  assert.equal(w.one(id).use, 'person');
+  const bare = w.note('una nota sin ámbito');
+  assert.equal('scope' in w.one(bare), false);
+  assert.equal('use' in w.one(bare), false);
+});
+
+test('C1 and C2: a scope is short pairs of a closed shape and a use one of a closed list', t => {
+  const w = world(t);
+  for (const extra of [{scope: {origin: 'el origen A'}}, {scope: {'Un Origen': 'A'}}, {scope: {origin: 'x'.repeat(65)}}, {scope: {}},
+    {scope: ['origin=A']}, {scope: Object.fromEntries(Array.from({length: 9}, (_, i) => [`k${i}`, 'v']))}, {use: 'everywhere'}]) {
+    const done = w.run(['observe', w.scopePath, w.database],
+      {idempotency_key: 'x', source_ref: 's', observed_at: '2026-12-20T10:00:00Z', text: 'nota', ...extra});
+    assert.equal(done.status, 1, JSON.stringify(extra));
+    assert.equal(JSON.parse(done.stderr).error, 'INVALID_INPUT');
+  }
+  assert.equal(w.records().length, 0);
+});
+
+test('C1 and C2: proposed over MCP and approved in the terminal, where both are shown; a correction keeps them', async t => {
+  const w = world(t);
+  const mcp = await connect(t, w);
+  const proposed = await mcp.call('cortex_propose_observe', {text: RULE_A, scope: A1, use: 'shareable'});
+  assert.match(w.show(proposed.proposal_id), /Ámbito: format=v1, origin=A/);
+  assert.match(w.show(proposed.proposal_id), /Uso permitido: puede compartirse/);
+  const id = w.accept(proposed.proposal_id).applied.record_id as string;
+  const got = await mcp.call('cortex_get', {record_id: id});
+  assert.deepEqual(got.scope, A1);
+  assert.equal(got.use, 'shareable');
+  const corrected = await mcp.call('cortex_propose_correct', {record_id: id, expected_version: 1, text: `${RULE_A} siempre`, reason: 'inventado'});
+  assert.match(w.show(corrected.proposal_id), /Ámbito: format=v1, origin=A/);
+  const next = w.accept(corrected.proposal_id).applied.record_id as string;
+  assert.deepEqual(w.one(next).scope, A1);
+  assert.equal(w.one(next).use, 'shareable');
+  // Only the scope changes, and then it is taken away.
+  const moved = await mcp.call('cortex_propose_correct', {record_id: next, expected_version: 1, text: `${RULE_A} siempre`, scope: A2, reason: 'inventado'});
+  const last = w.accept(moved.proposal_id).applied.record_id as string;
+  assert.deepEqual(w.one(last).scope, A2);
+  const bare = await mcp.call('cortex_propose_correct', {record_id: last, expected_version: 1, text: `${RULE_A} siempre`, scope: null, use: null, reason: 'inventado'});
+  const end = w.accept(bare.proposal_id).applied.record_id as string;
+  assert.equal('scope' in w.one(end), false);
+  assert.equal('use' in w.one(end), false);
+});
+
+test('C1: the same text of another scope is not the note already saved', async t => {
+  const w = world(t);
+  w.note(RULE_A, {scope: A1});
+  const mcp = await connect(t, w);
+  assert.equal((await mcp.call('cortex_propose_observe', {text: RULE_A, scope: A1})).state, 'ALREADY_SAVED');
+  const other = await mcp.call('cortex_propose_observe', {text: RULE_A, scope: B1});
+  assert.equal(other.state, 'PENDING');
+  assert.equal(other.similar.length, 1);
+});
+
+test('C1: several notes become one only if they say the same of where it holds, or the correction says it', t => {
+  const w = world(t);
+  const a = w.note(RULE_A, {scope: A1}), b = w.note(RULE_B, {scope: B1});
+  const done = w.run(['batch', w.scopePath, w.database], {observe: [{idempotency_key: 'u', source_ref: 's', observed_at: '2026-12-20T10:00:00Z',
+    text: 'una sola regla', replaces: [{record_id: a, expected_version: 1}, {record_id: b, expected_version: 1}]}]});
+  assert.equal(done.status, 1, done.stdout);
+  assert.match(done.stderr, /SCOPES_DIFFER/);
+  assert.equal(w.why(a, {scope: A1}), null);
+  assert.equal(w.why(b, {scope: B1}), null);
+});
+
+// ── C3 ─────────────────────────────────────────────────────────────────────
+
+test('C3: the question by identifier says yes or why not, with no text, and nothing is written', t => {
+  const w = world(t);
+  const id = w.note(RULE_A, {scope: A1, project: 'faro'});
+  const before = readFileSync(w.database);
+  const reply = w.ask(id, {scope: A1, project: 'faro'});
+  assert.deepEqual(reply, {schema_version: 1, record_id: id, expected_version: 1, usable: true, reason: null});
+  // The same pairs in another order are the same scope; fewer, more or another value are not.
+  assert.equal(w.why(id, {scope: {format: 'v1', origin: 'A'}, project: 'faro'}), null);
+  for (const scoped of [undefined, {origin: 'A'}, {...A1, extra: 'x'}, {origin: 'a', format: 'v1'}, B1]) {
+    assert.equal(w.why(id, {project: 'faro', ...(scoped && {scope: scoped})}), 'scope_mismatch', JSON.stringify(scoped));
+  }
+  assert.equal(w.why(id, {scope: A1, project: 'faro', expected_version: 2}), 'corrected');
+  assert.equal(w.why('no-existe'), 'not_found');
+  assert.deepEqual(readFileSync(w.database), before);
+});
+
+test('C3 and C2: without a value the use is the narrowest one: its own project and nothing else', t => {
+  const w = world(t);
+  const own = w.note('regla del proyecto faro', {project: 'faro'});
+  assert.equal(w.why(own, {project: 'faro'}), null);
+  assert.equal(w.why(own, {project: 'otro'}), 'use_not_allowed');
+  assert.equal(w.why(own), 'use_not_allowed');
+  assert.equal(w.why(own, {project: 'faro', use: 'person'}), 'use_not_allowed');
+  const any = w.note('regla de la persona', {project: 'faro', use: 'person'});
+  assert.equal(w.why(any, {project: 'otro'}), null);
+  assert.equal(w.why(any, {use: 'person'}), null);
+  assert.equal(w.why(any, {use: 'shareable'}), 'use_not_allowed');
+  const open = w.note('regla que se puede compartir', {use: 'shareable'});
+  assert.equal(w.why(open, {project: 'otro', use: 'shareable'}), null);
+  // No project of its own: it is used where none is said.
+  const loose = w.note('regla sin proyecto');
+  assert.equal(w.why(loose), null);
+  assert.equal(w.why(loose, {project: 'faro'}), 'use_not_allowed');
+});
+
+test('C3: pending, withdrawn, corrected, set aside, condition not met, and another space', async t => {
+  const w = world(t);
+  const mcp = await connect(t, w);
+  const proposed = await mcp.call('cortex_propose_observe', {text: 'regla propuesta'});
+  assert.equal(w.why(proposed.proposal_id), 'pending');
+  assert.equal((await mcp.call('cortex_usable', {record_id: proposed.proposal_id, expected_version: 1})).reason, 'pending');
+  const gone = w.note('regla que se retira');
+  w.revoke(gone);
+  assert.equal(w.why(gone), 'withdrawn');
+  const old = w.note('regla vieja');
+  const next = w.command('batch', {observe: [{idempotency_key: 'c', source_ref: 's', observed_at: '2026-12-20T10:00:00Z',
+    text: 'regla nueva', replaces: [{record_id: old, expected_version: 1}]}]});
+  assert.equal(w.why(old), 'corrected');
+  assert.equal(w.why(next.observe[0].record_id), null);
+  const aside = w.note('regla que se aparta');
+  assert.equal(w.run(['set-aside', w.scopePath, w.database, aside]).status, 0);
+  assert.equal(w.why(aside), 'set_aside');
+  const condition = w.note('condición'), dependent = w.note('regla con condición');
+  w.rests(dependent, condition);
+  w.revoke(condition);
+  assert.equal(w.why(dependent), 'condition_not_met');
+  // A note of another space and one that does not exist are the same answer.
+  const elsewhere = w.scopeFile('other.json', {principal: 'fixture', namespace: 'beta'});
+  const there = w.ok(['usable', elsewhere, w.database], {record_id: dependent, expected_version: 1});
+  const absent = w.ok(['usable', elsewhere, w.database], {record_id: 'no-existe', expected_version: 1});
+  assert.deepEqual({...there, record_id: ''}, {...absent, record_id: ''});
+  assert.equal(there.reason, 'not_found');
+});
+
+test('C3: the MCP tool is read-only, takes a closed input and answers as the command', async t => {
+  const w = world(t);
+  const id = w.note(RULE_A, {scope: A1});
+  const mcp = await connect(t, w);
+  const tool = mcp.tools.find(entry => entry.name === 'cortex_usable') as Json;
+  assert.equal(tool.annotations.readOnlyHint, true);
+  for (const args of [{scope: A1}, {scope: A2}, {}]) {
+    assert.deepEqual(await mcp.call('cortex_usable', {record_id: id, expected_version: 1, ...args}), w.ask(id, args));
+  }
+  for (const args of [{record_id: id}, {record_id: id, expected_version: 1, scope: {origin: 'el A'}},
+    {record_id: id, expected_version: 1, text: 'x'}]) {
+    await assert.rejects(mcp.raw('cortex_usable', args), (error: any) => error.data?.code === 'INVALID_INPUT', JSON.stringify(args));
+  }
+});
+
+// ── C4 ─────────────────────────────────────────────────────────────────────
+
+test('C4: a program proposes that a note rests on another one, and only a yes makes the link', async t => {
+  const w = world(t);
+  const spec = w.note(SPEC_A), rule = w.note(RULE_A);
+  const mcp = await connect(t, w);
+  const ask = {record_id: rule, expected_version: 1, condition_id: spec, condition_version: 1};
+  const proposed = await mcp.call('cortex_propose_link', ask);
+  assert.equal(proposed.state, 'PENDING');
+  assert.equal(w.sql('SELECT 1 FROM dependencies').length, 0);
+  const seen = w.show(proposed.proposal_id).replaceAll(/\n\s*\| /g, ' ');
+  assert.ok(seen.includes(RULE_A), seen);
+  assert.ok(seen.includes(SPEC_A), seen);
+  assert.equal(w.cli('list').status, 0);
+  assert.match(w.accept(proposed.proposal_id).outcome, /accepted/);
+  assert.equal(w.sql('SELECT condition_id FROM dependencies')[0].condition_id, spec);
+  assert.equal((await mcp.call('cortex_proposal_status', {proposal_id: proposed.proposal_id})).state, 'ACCEPTED');
+  assert.equal((await mcp.call('cortex_propose_link', ask)).state, 'ALREADY_SAVED');
+  w.revoke(spec);
+  assert.equal(w.why(rule), 'condition_not_met');
+});
+
+test('C4: a link to a note that left or is not there is refused, and one that left while waiting ends the proposal', async t => {
+  const w = world(t);
+  const spec = w.note(SPEC_A), rule = w.note(RULE_A);
+  const mcp = await connect(t, w);
+  const refused = async (args: Json) => (await mcp.raw('cortex_propose_link', args)).structuredContent.error as string;
+  assert.equal(await refused({record_id: rule, expected_version: 1, condition_id: 'no-existe', condition_version: 1}), 'NOT_FOUND');
+  const proposed = await mcp.call('cortex_propose_link', {record_id: rule, expected_version: 1, condition_id: spec, condition_version: 1});
+  w.revoke(spec);
+  const shown = JSON.parse(w.cli('show', [proposed.proposal_id, '--json']).stdout).proposal as Json;
+  assert.equal(w.cli('accept', [proposed.proposal_id, '--hash', shown.payload_hash]).status, 1);
+  assert.equal(w.sql('SELECT 1 FROM dependencies').length, 0);
+  assert.equal(await refused({record_id: rule, expected_version: 1, condition_id: spec, condition_version: 1}), 'STALE_VERSION');
+});
+
+// ── C5 ─────────────────────────────────────────────────────────────────────
+
+test('C5: a withdrawn note keeps no scope and no use, and a withdrawn text is not stored as a value', async t => {
+  const w = world(t);
+  const id = w.note(RULE_A, {scope: A1, use: 'person'});
+  w.revoke(id);
+  assert.equal(w.sql('SELECT 1 FROM note_validity').length, 0);
+  assert.equal('scope' in w.one(id), false);
+  const secret = w.note('clave-inventada-7Q');
+  w.revoke(secret);
+  const direct = w.run(['observe', w.scopePath, w.database], {idempotency_key: 'z', source_ref: 's', observed_at: '2026-12-20T10:00:00Z',
+    text: 'otra nota', scope: {origin: 'clave-inventada-7Q'}});
+  assert.equal(direct.status, 1);
+  assert.doesNotMatch(direct.stderr, /7Q/);
+  const mcp = await connect(t, w);
+  // Over MCP nothing says that it was withdrawn (SC-014 rule 5).
+  const proposed = await mcp.call('cortex_propose_observe', {text: 'otra nota', scope: {origin: 'clave-inventada-7Q'}});
+  assert.equal(proposed.state, 'PENDING');
+  const shown = JSON.parse(w.cli('show', [proposed.proposal_id, '--json']).stdout).proposal as Json;
+  assert.equal(w.cli('accept', [proposed.proposal_id, '--hash', shown.payload_hash]).status, 1);
+  assert.equal(w.sql('SELECT 1 FROM note_validity').length, 0);
+});
+
+// ── C6 ─────────────────────────────────────────────────────────────────────
+
+test('C6: a copy in parts carries scope and use; the single export stops; a join says it cannot take them', t => {
+  const w = world(t);
+  const id = w.note(RULE_A, {scope: A1, use: 'person'});
+  const exported = w.run(['export', w.scopePath, w.database], {});
+  assert.equal(exported.status, 1);
+  assert.match(exported.stderr, /VALIDITY_NOT_CARRIED/);
+  const directory = join(w.dir, 'copy');
+  w.command('export-set', {directory});
+  assert.equal(w.ok(['check-set', w.scopePath], {directory}).sections.validity, 1);
+  const target = join(w.dir, 'restored.sqlite');
+  w.command('restore-set', {directory}, target);
+  assert.equal(w.why(id, {scope: A1}, target), null);
+  assert.equal(w.why(id, {scope: A2}, target), 'scope_mismatch');
+  assert.equal(w.why(id, {scope: A1, use: 'person'}, target), null);
+
+  const state = process.env.CORTEX_STATE_DIR!;
+  const to = join(w.dir, 'to.sqlite');
+  w.command('status', {}, w.database);
+  assert.equal(w.run(['observe', w.scopePath, to], {idempotency_key: 'd', source_ref: 's', observed_at: '2026-12-20T10:00:00Z', text: 'destino'}).status, 0);
+  const summary = w.run(['summary', '--to', w.scopePath, to, state, '--from', w.scopePath, w.database, state, '--json'],
+    undefined, 'scripts/join_stores.ts');
+  assert.equal(summary.status, 0, summary.stderr);
+  assert.equal(JSON.parse(summary.stdout).cannot_join_yet.validity, 1);
+});
+
+test('C6: check names a scope that is not of the shape, and an older database gets the table when it is opened', t => {
+  const w = world(t);
+  const id = w.note(RULE_A, {scope: A1});
+  const db = new DatabaseSync(w.database);
+  try {
+    db.prepare('UPDATE note_validity SET scope=? WHERE id=?').run('una frase', id);
+  } finally { db.close(); }
+  const checked = w.run(['check', w.scopePath, w.database, '--json']);
+  assert.match(checked.stdout, /VALIDITY_INVALID/);
+  const older = new DatabaseSync(w.database);
+  try { older.exec('DROP TABLE note_validity; PRAGMA user_version = 9'); } finally { older.close(); }
+  w.note('otra nota', {scope: B1});
+  assert.equal(w.sql('PRAGMA user_version')[0].user_version, 10);
+  assert.equal(w.sql('SELECT 1 FROM note_validity').length, 1);
+});
+
+// ── C7 ─────────────────────────────────────────────────────────────────────
+
+test('C7: the example of the guide, from end to end with the public commands', t => {
+  const w = world(t);
+  const specA = w.note(SPEC_A), specB = w.note(SPEC_B);
+  const ruleA = w.note(RULE_A, {scope: A1}), ruleB = w.note(RULE_B, {scope: B1});
+  w.rests(ruleA, specA);
+  w.rests(ruleB, specB);
+  assert.equal(w.why(ruleA, {scope: A1}), null);
+  assert.equal(w.why(ruleB, {scope: B1}), null);
+  w.revoke(specA);
+  assert.equal(w.why(ruleA, {scope: A1}), 'condition_not_met');
+  assert.equal(w.why(ruleB, {scope: B1}), null);
+  // There is no rule for A/v2, and the answer says it.
+  for (const rule of [ruleB]) assert.equal(w.why(rule, {scope: A2}), 'scope_mismatch');
+  assert.equal(w.why(ruleA, {scope: A2}), 'condition_not_met');
+});
