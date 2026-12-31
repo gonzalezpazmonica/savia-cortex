@@ -166,6 +166,61 @@ const TRAITS: Record<string, (card: Card) => number> = {
   'notes opening with a name': card => mean(card, SEEN['opening name']!),
 };
 
+// A list of traits written by hand leaves out whichever nobody thought of. So every measure of a note is also read in every way
+// that two notes give, and so is every way of setting the words of one note against those of the other.
+const MEASURES: Record<string, (note: Note) => number> = {...SEEN, date: day};
+const WAYS_OF_TWO: Record<string, (first: number, second: number) => number> = {
+  'of the first': a => a, 'of the second': (_, b) => b, mean: (a, b) => (a + b) / 2, 'second less first': (a, b) => b - a,
+  difference: (a, b) => Math.abs(b - a), 'which is more': (a, b) => Math.sign(b - a), most: Math.max, least: Math.min,
+};
+for (const [measure, of] of Object.entries(MEASURES)) for (const [way, both] of Object.entries(WAYS_OF_TWO)) {
+  TRAITS[`${measure}, ${way}`] = card => both(of(card.notas[0]!), of(card.notas.at(-1)!));
+}
+// Words as the product compares them: without the punctuation around them, capitals or accents (src/tidy_rules.ts of the tray).
+const plain = (note: Note) => note.texto.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().split(/\s+/u)
+  .map(word => word.replace(/^[.,;:!?¡¿"'«»()…]+|[.,;:!?¡¿"'«»()…]+$/gu, '')).filter(Boolean);
+// The fewest words to change, add or take out to go from one to the other, and how many stay as they are on the way.
+function between(a: string[], b: string[]) {
+  let row = b.map((_, j) => ({changed: j + 1, common: 0}));
+  row.unshift({changed: 0, common: 0});
+  for (let i = 1; i <= a.length; i++) {
+    const next = [{changed: i, common: 0}];
+    for (let j = 1; j <= b.length; j++) {
+      const same = a[i - 1] === b[j - 1];
+      next.push([{changed: row[j - 1]!.changed + (same ? 0 : 1), common: row[j - 1]!.common + (same ? 1 : 0)},
+        {changed: row[j]!.changed + 1, common: row[j]!.common}, {changed: next[j - 1]!.changed + 1, common: next[j - 1]!.common}]
+        .sort((x, y) => x.changed - y.changed || y.common - x.common)[0]!);
+    }
+    row = next;
+  }
+  return row[b.length]!;
+}
+const leading = (a: ArrayLike<string>, b: ArrayLike<string>) => {
+  let n = 0;
+  while (n < a.length && a[n] === b[n]) n++;
+  return n;
+};
+const reversed = <T>(list: T[]) => [...list].reverse();
+const BETWEEN: Record<string, (one: string[], two: string[]) => number> = {
+  'words changed': (a, b) => between(a, b).changed,
+  'words kept in order': (a, b) => between(a, b).common,
+  'share of words changed': (a, b) => between(a, b).changed / Math.max(a.length, b.length),
+  'words both notes close with': (a, b) => leading(reversed(a), reversed(b)),
+  'letters both notes open with': (a, b) => leading(a.join(' '), b.join(' ')),
+};
+for (const [name, of] of Object.entries(BETWEEN)) {
+  TRAITS[name] = card => card.notas.length < 2 ? 0 : of(plain(card.notas[0]!), plain(card.notas[1]!));
+}
+
+// The lot of almost equal notes says of each card that one or a few words change: it holds what the tray would put there, by
+// its own rule (two words changed at most, and at least three the same and twice as many as changed).
+test('C2: the notes of a card of almost equal ones are almost equal, bad or good', () => {
+  const far = lotOf('similar').map(card => ({id: card.id, ...between(plain(card.notas[0]!), plain(card.notas[1]!))}))
+    .filter(({changed, common}) => changed < 1 || changed > 2 || common < Math.max(3, 2 * changed))
+    .map(({id, changed, common}) => `${id}: ${changed} changed, ${common} the same`);
+  assert.deepEqual(far, []);
+});
+
 test('C2: no trait but the meaning, alone or with another, gives the bad ones away', () => {
   const all = cards();
   // Where each card stands in each trait, ties in the middle, so that two traits of different units can be added up.
