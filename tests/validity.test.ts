@@ -496,3 +496,14 @@ test('a criterion of the person does not cover a pair of two scopes', t => {
   assert.equal(asked(same).change?.kept, same[0]);
   assert.deepEqual(asked(other), {criteria: []});
 });
+
+test('a union of notes of two scopes is not proposed', t => {
+  const w = world(t);
+  const note = (second: string, held: Json) => w.note(`La nave inventada abre a las ocho. ${second}`, {project: 'faro', scope: held});
+  const a = note('Cierra a las tres.', A1), b = note('Los sábados no abre.', A1), c = note('Los lunes no abre.', B1);
+  const union = (one: string, other: string): Candidate => ({kind: 'union', reason: 'each_adds', notes: [one, other].map(record_id => ({record_id, version: 1})),
+    sentences: [{record_id: one, sentence: 1}, {record_id: one, sentence: 2}, {record_id: other, sentence: 2}]});
+  const said = (one: string, other: string) => tidied(w, (tidy, main) => tidy.propose(main, scope, {model: 'inventado'}, [union(one, other)]));
+  assert.equal(said(a, b).added.length, 1);
+  assert.equal(said(a, c).not_joinable, 1);
+});
