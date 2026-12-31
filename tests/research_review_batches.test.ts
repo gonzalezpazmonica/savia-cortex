@@ -128,6 +128,19 @@ reader('C2: nothing seen without reading gives the bad ones away', () => {
   assert.deepEqual(found, []);
 });
 
+// Two notes that copy one source look like two proofs of the same thing. The card has to show it: both name that source, each
+// was written down by another person, and each keeps something of the source that the other does not.
+reader('C2: the two notes of a copied source both name it, and seem to confirm each other', () => {
+  const card = cards().find(other => other.mala === 'fuente_copiada')!;
+  const [one, two] = card.notas.map(note => /(?<![\p{L}])según (el folleto de \p{Lu}\p{Ll}+)/iu.exec(note.texto)?.[1]?.toLowerCase());
+  assert.ok(one !== undefined && one === two, `${card.id} cites ${one} and ${two}`);
+  // Who wrote it down, never a place that would pass for a second source.
+  for (const note of card.notas) assert.match(note.origen, /^(nota|mensaje) de \p{Lu}\p{Ll}+$/u, card.id);
+  assert.notEqual(card.notas[0]!.origen.split(' ').at(-1), card.notas[1]!.origen.split(' ').at(-1), card.id);
+  for (const own of [/dos manos/, /huele poco/]) assert.equal(card.notas.filter(note => own.test(note.texto)).length, 1, `${card.id} ${own}`);
+  for (const note of card.notas) assert.match(note.texto, /dos horas/, card.id);
+});
+
 // Every trait of a card that is not what it says, alone and two together: none may point at more bad ones than the limit above.
 // Two traits are read together by adding up where the card stands in each, in either direction. A card with one note takes it
 // as its first and as its second, and has no difference.
@@ -283,6 +296,11 @@ reader('C2: no trait but the meaning, alone or with another, gives the bad ones 
 });
 
 // ── What was changed in the cards ─────────────────────────────────────────
+
+// The piece brings its own folder and this file, and nothing else: what it compares with is kept here.
+test('the cards of before are not a file apart', () => {
+  assert.ok(!existsSync(join(root, 'tests/fixtures/review_batches_before.json')));
+});
 
 // The cards before the last round of changes (146a5b2). The preregistration says that nothing of that round stayed that the
 // checks above did not need: here each change is taken back on its own, so that nobody has to go through them by hand.
