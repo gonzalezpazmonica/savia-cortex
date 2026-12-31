@@ -1,6 +1,6 @@
 # ¿Se revisa bien por lotes?
 
-Preregistro escrito el 2026-12-29, **antes de escribir las tarjetas y antes de cualquier sesión**. Cambiado el 2026-12-30 y el 2026-12-31, todavía antes de cualquier sesión: [qué y por qué](#cambios-antes-de-la-sesión). La persona que va a revisar no debe leerlo hasta después, ni `tarjetas.json`.
+Preregistro escrito el 2026-12-29, **antes de escribir las tarjetas y antes de cualquier sesión**. Cambiado el 2026-12-30 y el 2026-12-31 (dos veces), todavía antes de cualquier sesión: [qué y por qué](#cambios-antes-de-la-sesión). La persona que va a revisar no debe leerlo hasta después, ni `tarjetas.json`.
 
 ## Pregunta
 
@@ -77,6 +77,10 @@ En `t10` la clase sigue siendo la misma, pero lo que se puede perder es un dato:
 Para pasarla se cambian 16 redacciones (mismo contenido), 11 fechas y 5 orígenes, se invierte el orden de las notas en 7 tarjetas y cambia el sitio de varias dentro de su lote. En `t04` y `t17` las respuestas correctas cambian de número porque sus notas cambian de sitio: conservan la misma nota. Las seis clases, lo que se pierde en cada mala, el listón, lo que se cambiaría y la forma de medir son los mismos.
 
 Las tarjetas se han ajustado con una búsqueda contra estos lectores: pasarlos no dice nada de otros. No se miden el vocabulario ni el tono, tres o más rasgos a la vez, ni dos combinados de otra manera.
+
+**2026-12-31, después, también sin ninguna respuesta de nadie.** La tarjeta del «no» perdido ya no era una pareja casi igual: cambiaban 16 palabras y solo 2 se repetían, mientras la tarjeta decía «cambian una o pocas palabras». Se habría visto como mala y el «no» habría sido más fácil de ver que en una pareja real. Desde ahora las seis tarjetas de «casi iguales», buenas y malas, cumplen la regla con la que la limpieza las propone: dos palabras cambiadas como mucho y al menos tres iguales y el doble que cambiadas. Además, cada medida de una nota se lee sola de todas las formas que permiten dos notas, y también lo que las une (palabras cambiadas y repetidas, mismo origen, misma clase de origen), con el mismo límite. Las parejas de rasgos siguen siendo las de la tabla de arriba: con las medidas nuevas en parejas la búsqueda no dio con ninguna solución, así que eso no se mide.
+
+Para pasarlo se cambian 24 redacciones (mismo contenido y misma pérdida en cada mala), 21 fechas y 18 orígenes, se invierte el orden de las notas en 8 tarjetas y cambia el sitio de varias dentro de su lote. `t02` pasa a decir «los pedidos normales … se pagan» y «los pedidos urgentes … no se pagan»; en `t05` cada nota sigue diciendo qué se le pide a su persona. En `t01`, `t03`, `t04`, `t08`, `t09`, `t11`, `t14` y `t17` las respuestas correctas cambian de número porque sus notas cambian de sitio: conservan la misma nota. Las seis clases, el listón, lo que se cambiaría y la forma de medir son los mismos.
 
 ## Lo que se le dice a la persona
 
