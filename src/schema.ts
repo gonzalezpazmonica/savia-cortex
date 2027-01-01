@@ -366,13 +366,16 @@ export function fieldColumns(db: DatabaseSync): {labels: string; all: string} {
 const hasFields = (db: DatabaseSync) =>
   db.prepare("SELECT 1 FROM pragma_table_info('records') WHERE name='entered_via'").get() !== undefined;
 
-export type LabelFilter = {kind?: string; project?: string};
+// `orNoProject`: with `project`, also the rows that have none (SC-011 annex A3).
+export type LabelFilter = {kind?: string; project?: string; orNoProject?: true};
 
 // As a SQL condition over a `records` row, empty without a filter. The value has to be the very same one.
 export function labelFilter(db: DatabaseSync, filter: LabelFilter): {sql: string; bind: string[]} {
   const asked = (['kind', 'project'] as const).filter(name => filter[name] !== undefined);
-  if (asked.length > 0 && !hasFields(db)) return {sql: ' AND 0', bind: []};
-  return {sql: asked.map(name => ` AND ${name}=?`).join(''), bind: asked.map(name => filter[name]!)};
+  // A table without the fields holds rows of no kind and of no project.
+  if (asked.length > 0 && !hasFields(db)) return {sql: filter.orNoProject && filter.kind === undefined ? '' : ' AND 0', bind: []};
+  const either = (name: string) => name === 'project' && filter.orNoProject ? ' AND (project=? OR project IS NULL)' : ` AND ${name}=?`;
+  return {sql: asked.map(either).join(''), bind: asked.map(name => filter[name]!)};
 }
 
 // SC-008 A1: the random value that says which restore of the database this is. It is never exported.

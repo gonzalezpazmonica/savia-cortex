@@ -674,6 +674,10 @@ test('C6: a phrase withdrawn after the copy comes out of nothing, nor is in the 
   const {agenda_id} = runAgenda(store, scope, 'add', {...observation('task', `comprar la ${PHRASE}`), project: 'faro', type: 'intention', match: 'all',
     conditions: [{on: 'date', at: day(1)}], expires_at: day(200)}) as {agenda_id: string};
   const question = saved(store, 'q', `¿dónde está la ${PHRASE}?`, {project: 'faro'});
+  // SC-011 annex A3: notes without a project, one that is withdrawn and one that stays and is given with the project's.
+  const common = saved(store, 'common', `en el desván compartido consta que ${NOTE}`);
+  const kept = saved(store, 'kept', 'el desván compartido inventado se barre');
+  const WIDE = {intent: `desván compartido ${PHRASE}`, project: 'faro', include_projectless: true};
   const {research_id} = runResearch(store, scope, 'open', {question_record_id: question, idempotency_key: 'o'}) as {research_id: string};
   // Another inquiry, whose question stays, that names the claim, the intention and the note.
   const {research_id: other} = runResearch(store, scope, 'open', {question_record_id: plain, idempotency_key: 'o2'}) as {research_id: string};
@@ -694,7 +698,7 @@ test('C6: a phrase withdrawn after the copy comes out of nothing, nor is in the 
   const copied = readdirSync(set).map(name => readFileSync(join(set, name), 'utf8')).join('\n');
   for (const inside of [NOTE, `consta que ${NOTE}`, `comprar la ${PHRASE}`, `¿dónde está la ${PHRASE}?`, sha(PHRASE), sha(NOTE)]) assert.ok(copied.includes(inside), inside);
 
-  for (const id of [note, agenda_id, question]) store.execute(scope, 'revoke', revocation(`r-${id}`, id));
+  for (const id of [note, agenda_id, question, common]) store.execute(scope, 'revoke', revocation(`r-${id}`, id));
   const {watermark} = store.execute(scope, 'status', {}) as {watermark: string};
   store.close();
   const path = restored(w, set, watermark, DAY);
@@ -706,7 +710,7 @@ test('C6: a phrase withdrawn after the copy comes out of nothing, nor is in the 
   const keep = (name: string, answer: () => unknown) => {
     try { said[name] = JSON.stringify(answer()); } catch (error) { said[name] = `${(error as {code?: string}).code} ${(error as {detail?: string}).detail ?? ''} ${String(error)}`; }
   };
-  const all = [note, agenda_id, question, claim_id];
+  const all = [note, agenda_id, question, claim_id, common];
   const step = (steps: object[]) => readRequest(back, scope, {schema_version: 1, steps});
   const reads: Record<keyof typeof READS, () => unknown> = {
     search: () => reader.search({query: 'zarzaparrilla', limit: 10}),
@@ -714,7 +718,8 @@ test('C6: a phrase withdrawn after the copy comes out of nothing, nor is in the 
     batch: () => reader.batch({schema_version: 1, steps: [{op: 'list', limit: 10, text: true}, {op: 'get', record_ids: [note, agenda_id, question]},
       {op: 'search', query: 'zarzaparrilla', limit: 10}, {op: 'find', query: PHRASE, limit: 10}]}),
     withStart: () => step([{op: 'start', project: 'faro', kinds: ['dato'], max_bytes: 50_000, attention: {max_bytes: 30_000}}]),
-    context: () => ['card', 'summary'].flatMap(layer => ['faro', undefined].map(project => reader.context({intent: PHRASE, project, layer}))),
+    context: () => ['card', 'summary'].flatMap(layer => [...['faro', undefined].map(project => reader.context({intent: PHRASE, project, layer})),
+      reader.context({...WIDE, layer})]),
     claims: () => [reader.claims({}), ...all.map(record_id => reader.claims({record_id}))],
     explain: () => reader.explain({claim_id}),
     usage: () => [reader.usage({}), reader.usage({project: 'faro'})],
@@ -759,6 +764,9 @@ test('C6: a phrase withdrawn after the copy comes out of nothing, nor is in the 
     command(['claims', 'explain', w.scope, path, claim_id, ...json]);
     command(['depends', 'list', w.scope, path, claim_id, ...json]);
     command(['context', w.scope, path, ...json], {intent: PHRASE, project: 'faro'});
+    const wide = cli(w, ['context', w.scope, path, ...json], WIDE);
+    said[`context projectless ${json.join('')}`] = wide.stdout + wide.stderr;
+    assert.ok(wide.stdout.includes(kept), 'what has no project and stays is given');
   }
   command(['sources', 'list', w.scope, path], {});
   command(['sources', 'show', w.scope, path], {source_id});
@@ -770,7 +778,7 @@ test('C6: a phrase withdrawn after the copy comes out of nothing, nor is in the 
     args: ['--disable-warning=ExperimentalWarning', '--experimental-strip-types', 'src/mcp.ts', w.scope, path], env: {...process.env as Record<string, string>}}));
   t.after(() => client.close());
   const calls: Record<string, object[]> = {cortex_status: [{}], cortex_search: [{query: 'zarzaparrilla'}], cortex_find: [{query: PHRASE}],
-    cortex_context: [{intent: PHRASE, project: 'faro'}], cortex_explain: [{claim_id}], cortex_get: all.map(record_id => ({record_id})),
+    cortex_context: [{intent: PHRASE, project: 'faro'}, WIDE], cortex_explain: [{claim_id}], cortex_get: all.map(record_id => ({record_id})),
     cortex_history: all.map(record_id => ({record_id}))};
   assert.deepEqual((await client.listTools()).tools.map(tool => tool.name).sort(), Object.keys(calls).sort());
   for (const [name, list] of Object.entries(calls)) for (const [i, args] of list.entries()) {

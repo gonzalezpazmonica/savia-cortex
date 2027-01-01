@@ -12,6 +12,7 @@ import { Store } from './store.ts';
 
 export const CONTEXT_USAGE = `Usage: cortex context <scope.json> <database> [--json] < request.json
        {"intent": "…", "project": "…", "kinds": ["…"], "layer": "summary" | "card", "max_bytes": 8192}
+       {"intent": "…", "project": "…", "include_projectless": true}: also what has no project
        {"layer": "source", "record_id": "…", "version": 1}
        --no-uses: the order without the counts of use
 `;
@@ -50,16 +51,21 @@ const OUTCOMES = {
 
 const aviso = (conflict: Item['conflict']) => conflict ? [`  ${conflict.message} Propuesta: ${conflict.proposal_ids.map(shown).join(', ')}`] : [];
 
+// Only with `include_projectless`.
+const FROM = {project: 'el proyecto pedido', projectless: 'sin proyecto'};
+const of = (from: Item['from']) => from === undefined ? '' : ` (${FROM[from]})`;
+
 function describeItem(item: Item): string[] {
   const line = (item.fragments ?? []).flatMap(part => [`  bytes ${part.start_byte} a ${part.end_byte} de ${item.text_bytes}:`, data(part.text)]);
-  return [`- ${shown(item.id)}, versión ${item.version}, fecha ${shown(item.observed_at)}`, '  origen:', data(item.source_ref),
+  return [`- ${shown(item.id)}, versión ${item.version}, fecha ${shown(item.observed_at)}`,
+    ...(item.from === undefined ? [] : [`  de: ${FROM[item.from]}`]), '  origen:', data(item.source_ref),
     ...(item.first_line ? [data(item.first_line)] : []), ...line, ...aviso(item.conflict),
     ...(item.disputes ?? []).map(id => `  en contra de ${shown(id)}`),
     ...(item.objections ?? []).map(id => `  tiene en contra ${shown(id)}`),
     ...(item.support_groups === undefined ? [] : [`  orígenes que la apoyan: ${item.support_groups} de ${item.threshold}`]),
-    ...(item.support ?? []).flatMap(group => [`  apoyo: ${group.sources.map(source => shown(source.id)).join(', ')}, grupo:`, data(group.group ?? 'unknown')]),
-    ...(item.same_origin_count ? [`  del mismo origen hay ${item.same_origin_count} más${(item.same_origin ?? []).map(source => ` ${shown(source.id)}`).join('')}`] : []),
-    ...(item.rests_on ?? []).map(link => `  solo vale mientras valga ${shown(link.id)}: ${link.met ? 'se cumple' : 'no se cumple'}`)];
+    ...(item.support ?? []).flatMap(group => [`  apoyo: ${group.sources.map(source => shown(source.id) + of(source.from)).join(', ')}, grupo:`, data(group.group ?? 'unknown')]),
+    ...(item.same_origin_count ? [`  del mismo origen hay ${item.same_origin_count} más${(item.same_origin ?? []).map(source => ` ${shown(source.id)}${of(source.from)}`).join('')}`] : []),
+    ...(item.rests_on ?? []).map(link => `  solo vale mientras valga ${shown(link.id)}${of(link.from)}: ${link.met ? 'se cumple' : 'no se cumple'}`)];
 }
 
 function describe(reply: Packet | SourceReply): string {
@@ -78,6 +84,8 @@ function describe(reply: Packet | SourceReply): string {
     ...(missing.length === 0 ? [] : [`Ninguna nota pertinente habla de: ${missing.join(', ')}.`]),
     ...(coverage.terms_not_searched === 0 ? [] : [`Palabras de más, que no se han buscado: ${coverage.terms_not_searched}.`]),
     ...(coverage.left_out === 0 ? [] : [`Pertinente y sin sitio: ${coverage.left_out}. Repite la orden con un max_bytes mayor o una intención más concreta.`]),
+    ...(coverage.from === undefined ? [] : [`Del proyecto: ${coverage.from.project.included} dentro y ${coverage.from.project.left_out} sin sitio. ` +
+      `Sin proyecto: ${coverage.from.projectless.included} dentro y ${coverage.from.projectless.left_out} sin sitio.`]),
   ].join('\n') + '\n';
 }
 

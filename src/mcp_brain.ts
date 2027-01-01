@@ -36,21 +36,24 @@ export const CONFLICT = {
 };
 // SC-034: there only when the date of the note came.
 export const DATE_WARNING = closed({code: {type: 'string', enum: Object.keys(NOTICES)}, date: TEXT, notice: TEXT});
+// SC-011 annex A3: there only with `include_projectless`.
+const FROM = {type: 'string', enum: ['project', 'projectless']};
 const SOURCE = {id: TEXT, version: COUNT, source_ref: TEXT, observed_at: TEXT};
 const HEAD = {...SOURCE, recorded_at: TEXT};
 // What an element has depends on its layer and its list (docs/contracts/context-v0.md); only the head is in all.
 const PARTS = {
-  date_warning: DATE_WARNING,
+  from: FROM, date_warning: DATE_WARNING,
   kind: {type: 'string', enum: ['note', 'claim', 'intention']}, first_line: MAYBE_TEXT, text_bytes: COUNT,
   fragments: list(closed({text: TEXT, start_byte: COUNT, end_byte: COUNT})), same_origin_count: COUNT,
-  same_origin: list(closed(SOURCE)), disputes: list(TEXT), group: MAYBE_TEXT, objections: list(TEXT), support_groups: COUNT,
-  threshold: COUNT, support: list(closed({group: MAYBE_TEXT, sources: list(closed(SOURCE))})),
+  same_origin: list(closed({...SOURCE, from: FROM}, ['from'])), disputes: list(TEXT), group: MAYBE_TEXT, objections: list(TEXT), support_groups: COUNT,
+  threshold: COUNT, support: list(closed({group: MAYBE_TEXT, sources: list(closed({...SOURCE, from: FROM}, ['from']))})),
   rests_on: list(closed({id: TEXT, kind: {type: 'string', enum: ['note', 'claim']}, version: COUNT, group: MAYBE_TEXT,
-    met: {type: 'boolean'}})),
+    met: {type: 'boolean'}, from: FROM}, ['from'])),
   conflict: CONFLICT,
 };
 const ITEMS = list(closed({...HEAD, state: {type: 'string', enum: ['current', 'stale', 'abstain', 'condition_not_met', 'due']}, ...PARTS},
   Object.keys(PARTS)));
+const PER_ORIGIN = closed({included: COUNT, left_out: COUNT});
 const COMMON = {schema_version: {const: 1}, content_role: {const: 'untrusted_data'}, grants: {const: 'none'}, snapshot: TEXT};
 
 export const CONTEXT_DATA = either(
@@ -60,7 +63,7 @@ export const CONTEXT_DATA = either(
       'did_not_fit']}),
     claims: ITEMS, notes: ITEMS, objections: ITEMS, pending: ITEMS, gaps: ITEMS,
     coverage: closed({terms: list(closed({term: TEXT, found: {type: 'boolean'}})), terms_not_searched: COUNT, included: COUNT,
-      left_out: COUNT})}),
+      left_out: COUNT, from: closed({project: PER_ORIGIN, projectless: PER_ORIGIN})}, ['from'])}),
   closed({...COMMON, layer: {const: 'source'},
     outcome: {type: 'string', enum: ['given', 'not_current', 'condition_not_met', 'too_large', 'not_found']},
     record: nullable(closed({...HEAD, text: TEXT, date_warning: DATE_WARNING, conflict: CONFLICT}, ['date_warning', 'conflict'])), current: nullable(closed({id: TEXT, version: COUNT})),
@@ -78,6 +81,7 @@ export const CONTEXT_INPUT = {
       description: `Cap of the data. card and summary: up to ${MAX_BYTES}, ${DEFAULT_BYTES} if missing.`},
     record_id: {type: 'string', minLength: 1, maxLength: 128},
     version: {type: 'integer', minimum: 1},
+    include_projectless: {type: 'boolean', description: 'Only with project. true: also what has no project, placed after.'},
   },
   additionalProperties: false,
 };

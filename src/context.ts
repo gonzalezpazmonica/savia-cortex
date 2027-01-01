@@ -1,4 +1,4 @@
-// SC-011 annex A1, docs/contracts/context-v0.md: what somebody who starts a task needs, in one call. Code only: it
+// SC-011 annexes A1 and A3, docs/contracts/context-v0.md: what somebody who starts a task needs, in one call. Code only: it
 // copies and cites, it writes no sentence of its own and it changes nothing. Each reply comes from one snapshot.
 //
 // - What is relevant is what `find` gives (SC-009), all of it. Its order is not used: it counts the notes that a newer
@@ -7,6 +7,8 @@
 //   claim that needs it to be told whole is not there either.
 // - An intention of the asked project that is due is told as such. It is something to do, and not a permission to do it.
 // - A claim with objections, those objections and every other text that takes part in it are one unit: all or none.
+// - With `include_projectless`, what has no project is there too, through the same sight, and is placed after what is of
+//   the project. Each element and reference says which of the two it is.
 import type { DatabaseSync } from 'node:sqlite';
 import { noteRows } from './agenda.ts';
 import * as claims from './claims.ts';
@@ -32,25 +34,27 @@ const FRAGMENT_BYTES = 600;
 const MAX_MISSES = 32;
 
 const LAYERS = ['card', 'summary', 'source'] as const;
-type Request = {layer: 'card' | 'summary'; intent: string; project?: string; kinds?: string[]; max_bytes: number} |
+type Request = {layer: 'card' | 'summary'; intent: string; project?: string; kinds?: string[]; include_projectless?: true; max_bytes: number} |
   {layer: 'source'; record_id: string; version: number; max_bytes: number};
 
 // Every shape and limit, before the database is opened.
 export function parseRequest(data: Dict): Request {
   const layer = data.layer === undefined ? 'summary' : LAYERS.find(name => name === data.layer);
-  const keys = layer === 'source' ? ['record_id', 'version'] : ['intent', 'project', 'kinds'];
+  const keys = layer === 'source' ? ['record_id', 'version'] : ['intent', 'project', 'kinds', 'include_projectless'];
   if (!layer || Object.keys(data).some(key => !['namespace', 'layer', 'max_bytes', ...keys].includes(key))) throw new CortexError('INVALID_INPUT');
   const cap = (factory: number, max: number) => data.max_bytes === undefined ? factory : integer(data.max_bytes, MIN_BYTES, max);
   if (layer === 'source') {
     return {layer, record_id: bounded(data.record_id, 128), version: integer(data.version, 1, Number.MAX_SAFE_INTEGER),
       max_bytes: cap(MAX_SOURCE_BYTES, MAX_SOURCE_BYTES)};
   }
-  const {kinds} = data;
+  const {kinds, include_projectless: shared} = data;
+  if (shared !== undefined && (typeof shared !== 'boolean' || data.project === undefined)) throw new CortexError('INVALID_INPUT');
   if (kinds !== undefined && (!Array.isArray(kinds) || kinds.length < 1 || kinds.length > MAX_KINDS || new Set(kinds).size !== kinds.length)) {
     throw new CortexError('INVALID_INPUT');
   }
   return {layer, intent: bounded(data.intent, 1024), ...(data.project !== undefined && {project: labelsFrom({project: data.project}).project!}),
-    ...(kinds !== undefined && {kinds: kinds.map(kind => labelsFrom({kind: kind ?? ''}).kind!)}), max_bytes: cap(DEFAULT_BYTES, MAX_BYTES)};
+    ...(kinds !== undefined && {kinds: kinds.map(kind => labelsFrom({kind: kind ?? ''}).kind!)}), // False is not kept: the request is then the one without the field, and the reply the same bytes.
+    ...(shared && {include_projectless: shared}), max_bytes: cap(DEFAULT_BYTES, MAX_BYTES)};
 }
 
 // How a reply is written, and what the cap measures: direction and invisible characters are escaped, so that the value
@@ -61,10 +65,12 @@ export function serialize(reply: unknown): string {
 }
 const size = (value: unknown) => Buffer.byteLength(serialize(value));
 
-export type Source = {id: string; version: number; source_ref: string; observed_at: string};
+// Only with `include_projectless`: whether it is of the asked project or has none.
+export type From = 'project' | 'projectless';
+export type Source = {id: string; version: number; source_ref: string; observed_at: string; from?: From};
 type Head = Source & {recorded_at: string};
 export type Fragment = {text: string; start_byte: number; end_byte: number};
-export type Rests = {id: string; kind: 'note' | 'claim'; version: number; group: string | null; met: boolean};
+export type Rests = {id: string; kind: 'note' | 'claim'; version: number; group: string | null; met: boolean; from?: From};
 export type Group = {group: string | null; sources: Source[]};
 type State = 'current' | 'stale' | 'abstain' | 'condition_not_met' | 'due';
 // What a card and a summary say of an element: a field that is optional here is always there in its layer and place.
@@ -75,7 +81,8 @@ type Section = 'claims' | 'notes' | 'objections' | 'pending' | 'gaps';
 type Reason = 'objection_in_force' | 'no_searchable_terms' | 'nothing_relevant' | 'only_unmet_conditions' | 'did_not_fit';
 export type Packet = {schema_version: 1; layer: 'card' | 'summary'; content_role: 'untrusted_data'; grants: 'none'; snapshot: string;
   state: 'sufficient' | 'insufficient' | 'disputed'; reasons: Reason[]} & Record<Section, Item[]> &
-  {coverage: {terms: Array<{term: string; found: boolean}>; terms_not_searched: number; included: number; left_out: number}};
+  {coverage: {terms: Array<{term: string; found: boolean}>; terms_not_searched: number; included: number; left_out: number;
+    from?: Record<From, {included: number; left_out: number}>}};
 export type SourceReply = {schema_version: 1; layer: 'source'; content_role: 'untrusted_data'; grants: 'none'; snapshot: string;
   outcome: 'given' | 'not_current' | 'condition_not_met' | 'too_large' | 'not_found';
   record: (Head & {text: string; conflict?: Conflict}) | null; current: {id: string; version: number} | null; needed_bytes: number | null};
@@ -89,10 +96,11 @@ type Row = {position: number; id: string; version: number; source_ref: string; o
   kind: string | null; held: number};
 // A claim as this reader may be told of it.
 type View = {id: string; position: number; section: 'claims' | 'gaps' | 'pending'; state: State; statement: string; threshold: number;
-  support: Array<{group: string | null; ids: string[]}>; against: Array<{group: string | null; ids: string[]}>; origins: Map<string, string>};
+  support: Array<{group: string | null; ids: string[]}>; against: Array<{group: string | null; ids: string[]}>; origins: Map<string, string>; from?: From};
 
-// What this reader may know of the namespace, in one snapshot. With `project`, a note of any other one is not there.
-function sight(context: ReadContext, project: string | undefined, tally?: Tally) {
+// What this reader may know of the namespace, in one snapshot. With `project`, a note of any other one is not there;
+// one without a project is there only with `shared`.
+function sight(context: ReadContext, project: string | undefined, tally?: Tally, shared?: true) {
   const {db, namespace} = context;
   const named = context.hiddenByLedger();
   const known = claims.hasClaims(db);
@@ -109,7 +117,8 @@ function sight(context: ReadContext, project: string | undefined, tally?: Tally)
     return rows.get(id);
   };
   const kept = (id: string) => row(id)?.version === 1 && row(id)!.held === 1 && !left.has(id);
-  const seen = (id: string) => kept(id) && (project === undefined || row(id)!.project === project);
+  const seen = (id: string) => kept(id) && (project === undefined || row(id)!.project === project || (shared === true && row(id)!.project === null));
+  const fromOf = (id: string): From => row(id)!.project === project ? 'project' : 'projectless';
   const texts = db.prepare('SELECT text FROM records WHERE namespace=? AND id=?');
   const text = (id: string) => String(texts.get(namespace, id)!.text);
 
@@ -131,7 +140,12 @@ function sight(context: ReadContext, project: string | undefined, tally?: Tally)
       ref => claims.groupOf(facts.refs, ref) ?? `\0${ref.record_id}`).values()]
       .map(refs => ({group: claims.groupOf(facts.refs, refs[0]), ids: refs.map(ref => ref.record_id)}));
     const lapsed = judged.lapsed.has(claim.id) || facts.taken;
-    return {id: claim.id, position: claim.position, statement: claim.statement, threshold: claim.threshold,
+    // A claim is of the project when a note that it stands on is: one of its sentence or of its support, or of its
+    // objections when it has neither.
+    const standing = [...claims.statementSources(db, namespace, claim.id), ...facts.valid.filter(ref => ref.kind === 'support').map(ref => ref.record_id)];
+    const from = shared && {from: (standing.length > 0 ? standing : facts.valid.map(ref => ref.record_id))
+      .some(id => fromOf(id) === 'project') ? 'project' as const : 'projectless' as const};
+    return {...from, id: claim.id, position: claim.position, statement: claim.statement, threshold: claim.threshold,
       section: lapsed ? 'pending' : facts.state === 'current' ? 'claims' : 'gaps', state: lapsed ? 'condition_not_met' : facts.state,
       support: grouped('support'), against: grouped('contradiction'), origins};
   };
@@ -153,9 +167,10 @@ function sight(context: ReadContext, project: string | undefined, tally?: Tally)
     const target = reason === 'left' && how(link.condition_id) === 'replaced' ? history.lastOf(db, namespace, link.condition_id) : link.condition_id;
     const claim = judged.claims.has(target);
     if (claim ? view(target) === undefined : !seen(target)) return [];
-    return [{id: target, kind: claim ? 'claim' as const : 'note' as const, version: claim ? 1 : row(target)!.version, group: link.group_id, met: reason === null}];
+    return [{id: target, kind: claim ? 'claim' as const : 'note' as const, version: claim ? 1 : row(target)!.version, group: link.group_id, met: reason === null,
+      ...(shared && {from: claim ? view(target)!.from! : fromOf(target)})}];
   });
-  return {row, kept, seen, text, view, claimsOf, restsOn, how, lapsed: judged.lapsed, claimIds: judged.claims};
+  return {row, kept, seen, fromOf, text, view, claimsOf, restsOn, how, lapsed: judged.lapsed, claimIds: judged.claims};
 }
 
 // The name of an origin: its group, or the first note that it says it comes from. No identifier holds a NUL.
@@ -291,9 +306,9 @@ function source(context: ReadContext, asked: Extract<Request, {layer: 'source'}>
 function packet(context: ReadContext, asked: Exclude<Request, {layer: 'source'}>, find: Find, due: Due, marks: Marks, inTime: () => void,
     tally?: Tally): Packet {
   const {db, namespace} = context;
-  const {layer, intent, project, kinds, max_bytes} = asked;
+  const {layer, intent, project, kinds, include_projectless: shared, max_bytes} = asked;
   const full = layer === 'summary';
-  const {row, seen, text, view, claimsOf, restsOn, lapsed, claimIds} = sight(context, project, tally);
+  const {row, seen, fromOf, text, view, claimsOf, restsOn, lapsed, claimIds} = sight(context, project, tally, shared);
   const {searched, ignored} = relevance.queryTerms(intent);
   const terms = searched.slice(0, relevance.RULES.maxTerms);
   const required = relevance.requiredMatches(terms.length);
@@ -302,7 +317,7 @@ function packet(context: ReadContext, asked: Exclude<Request, {layer: 'source'}>
   // The notes in force that `find` gives, all of them, with the terms each one holds.
   const hits = new Map<string, relevance.Matched[]>();
   for (const kind of kinds ?? [undefined]) {
-    const found = find(context, {searched: terms, ignored}, {project, kind}, Number.MAX_SAFE_INTEGER, inTime, tally);
+    const found = find(context, {searched: terms, ignored}, {project, kind, orNoProject: shared}, Number.MAX_SAFE_INTEGER, inTime, tally);
     if (found === undefined) throw new CortexError('UNAVAILABLE');
     for (const hit of found.hits) hits.set(String(hit.record_id), hit.matched_terms as relevance.Matched[]);
   }
@@ -318,6 +333,8 @@ function packet(context: ReadContext, asked: Exclude<Request, {layer: 'source'}>
   const later = (a: Pick<Row, 'observed_at' | 'position'>, b: typeof a) =>
     a.observed_at === b.observed_at ? b.position - a.position : a.observed_at < b.observed_at ? 1 : -1;
   const ranked = [...hits.keys()].sort(byWorth);
+  // Of several notes that say one thing, the one of the project is told before a shared one.
+  const ownFirst = (a: string, b: string) => (shared ? Number(fromOf(a) !== 'project') - Number(fromOf(b) !== 'project') : 0) || byWorth(a, b);
   inTime();
 
   // The notes that some claim says to be of one origin, together. The best of each is the one that is told.
@@ -334,7 +351,7 @@ function packet(context: ReadContext, asked: Exclude<Request, {layer: 'source'}>
     member.set(id, joined);
     for (const name of names) origins.set(name, joined);
   }
-  const told = new Set([...new Set(member.values())].map(group => [...group].sort(byWorth)[0]));
+  const told = new Set([...new Set(member.values())].map(group => [...group].sort(ownFirst)[0]));
   inTime();
 
   // The claims in force whose sentence is about it, and every one that a note given by `find` takes part in.
@@ -383,12 +400,12 @@ function packet(context: ReadContext, asked: Exclude<Request, {layer: 'source'}>
 
   const cite = (id: string): Source => {
     const {version, source_ref, observed_at} = row(id)!;
-    return {id, version, source_ref, observed_at};
+    return {id, version, source_ref, observed_at, ...(shared && {from: fromOf(id)})};
   };
   const head = (id: string): Head => ({...cite(id), recorded_at: row(id)!.recorded_at});
   const mark = review.marker(context);
   // Of the notes that object for one origin, the one that is told.
-  const best = (ids: string[]) => ids.toSorted(byWorth)[0];
+  const best = (ids: string[]) => ids.toSorted(ownFirst)[0];
   const objectionsOf = (claim: View) => claim.against.map(group => best(group.ids));
   const disputed = (id: string) => claimsOf(id).filter(claim => claim.against.length > 0);
   // What was kept back of an element that is in the reply, for when there is room.
@@ -409,7 +426,7 @@ function packet(context: ReadContext, asked: Exclude<Request, {layer: 'source'}>
   // A claim has no origin or date of its own: those of the latest note that supports it, or that objects if none does.
   const claimHead = (claim: View): Head => {
     const [latest] = (claim.support.length > 0 ? claim.support : claim.against).flatMap(group => group.ids).sort((a, b) => later(row(a)!, row(b)!));
-    return {...head(latest), id: claim.id, version: 1};
+    return {...head(latest), id: claim.id, version: 1, ...(shared && {from: claim.from})};
   };
   const claimItem = (claim: View): [Section, Item] => {
     const {section, state, statement, threshold} = claim;
@@ -433,9 +450,12 @@ function packet(context: ReadContext, asked: Exclude<Request, {layer: 'source'}>
   const reply: Packet = {...HEAD, layer, snapshot: SNAPSHOT, state: 'insufficient', reasons: [], claims: [], notes: [], objections: [], pending: [], gaps: [],
     coverage: {terms: found, terms_not_searched: searched.length - terms.length, included: 0, left_out: 0}};
   const most = Number.MAX_SAFE_INTEGER;
+  // Said per origin, at its longest while the room is worked out.
+  const counted = (count: number) => ({included: count, left_out: count});
+  const perOrigin = shared && {from: {project: counted(most), projectless: counted(most)}};
   // The rest of the reply at its longest, and the end of the line.
   let room = max_bytes - 1 - size({...reply, reasons: ['objection_in_force', 'no_searchable_terms', 'nothing_relevant', 'only_unmet_conditions', 'did_not_fit'],
-    coverage: {...reply.coverage, included: most, left_out: most}});
+    coverage: {...reply.coverage, included: most, left_out: most, ...perOrigin}});
   const given = new Map<string, Item>();
   // One element with everything it cannot be told without.
   const give = (start: string, limit = room): boolean => {
@@ -468,16 +488,22 @@ function packet(context: ReadContext, asked: Exclude<Request, {layer: 'source'}>
   const order = [...Array(Math.max(standing.length, toldNotes.length)).keys()].flatMap(i => [standing[i], toldNotes[i]])
     .filter(id => id !== undefined).concat(short);
   const relevant = [...order, ...pending];
-  // Up to a quarter of the room for what is due, so that it is told and does not leave out what was asked. The rest of it
-  // goes last, in what is left.
-  const share = room - Math.floor(room / 4);
-  const late = asking.findIndex(id => !give(id, room - share));
-  let misses = 0;
-  for (const id of relevant) {
-    if (misses === MAX_MISSES) break;
-    misses = give(id) ? 0 : misses + 1;
+  // With `include_projectless`, all of the project is placed before anything without one.
+  const originOfElement = (id: string): From => row(id) ? fromOf(id) : view(id)!.from!;
+  for (const origin of shared ? ['project', 'projectless'] as const : [undefined]) {
+    const ofIt = (id: string) => origin === undefined || originOfElement(id) === origin;
+    const due = asking.filter(ofIt);
+    // Up to a quarter of the room for what is due, so that it is told and does not leave out what was asked. The rest of it
+    // goes last, in what is left.
+    const share = room - Math.floor(room / 4);
+    const late = due.findIndex(id => !give(id, room - share));
+    let misses = 0;
+    for (const id of relevant.filter(ofIt)) {
+      if (misses === MAX_MISSES) break;
+      misses = give(id) ? 0 : misses + 1;
+    }
+    for (const id of late < 0 ? [] : due.slice(late)) if (!give(id)) break;
   }
-  for (const id of late < 0 ? [] : asking.slice(late)) if (!give(id)) break;
   const extra = <T>(list: T[], value: T) => {
     const used = size(value) + 1;
     if (used > room) return;
@@ -496,7 +522,10 @@ function packet(context: ReadContext, asked: Exclude<Request, {layer: 'source'}>
     ...(terms.length === 0 ? ['no_searchable_terms' as const] : relevant.length === 0 ? ['nothing_relevant' as const] : []),
     ...(order.length === 0 && pending.length > 0 ? ['only_unmet_conditions' as const] : []), ...(left_out > 0 ? ['did_not_fit' as const] : [])];
   reply.state = objected ? 'disputed' : reply.reasons.length > 0 ? 'insufficient' : 'sufficient';
-  reply.coverage = {...reply.coverage, included: given.size, left_out};
+  const tallied = (origin: From) => ({included: [...given.values()].filter(item => item.from === origin).length,
+    left_out: [...asking, ...relevant].filter(id => !given.has(id) && originOfElement(id) === origin).length});
+  reply.coverage = {...reply.coverage, included: given.size, left_out,
+    ...(shared && {from: {project: tallied('project'), projectless: tallied('projectless')}})};
   reply.snapshot = snapshotOf(db, [asked, reply.state, reply.reasons, reply.coverage, (['claims', 'notes', 'objections', 'pending', 'gaps'] as const)
     .map(section => reply[section].map(item => [item.id, item.version, item.state, item.objections, item.disputes, item.support_groups, item.rests_on,
       item.support?.map(group => group.sources.map(ref => ref.id)), item.same_origin_count, item.same_origin?.map(ref => ref.id),
@@ -505,7 +534,7 @@ function packet(context: ReadContext, asked: Exclude<Request, {layer: 'source'}>
   // notes that are worth the same, the most delivered takes the first of their places.
   const counts = context.uses?.();
   for (const list of counts?.size ? [reply.notes, reply.objections, reply.pending] : []) {
-    for (const places of Map.groupBy([...list.keys()].filter(at => scores.has(list[at].id)), at => scores.get(list[at].id)!).values()) {
+    for (const places of Map.groupBy([...list.keys()].filter(at => scores.has(list[at].id)), at => `${list[at].from} ${scores.get(list[at].id)!}`).values()) {
       const items = places.map(at => list[at]).sort((a, b) => (counts!.get(b.id)?.times ?? 0) - (counts!.get(a.id)?.times ?? 0));
       places.forEach((at, i) => { list[at] = items[i]; });
     }

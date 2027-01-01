@@ -150,12 +150,14 @@ test('A3 C1, C2: with the field, what is of the project and what has none, and n
 
 test('A3 C1: a note of another project of the same origin does not lift one over the floor', t => {
   const w = world(t);
+  // With seven words, a note needs two of its own and three among all of its origin.
+  const ask = () => ids(checked(w.wide('alfa bravo carta delta eco faro golf')));
   const at = {source_ref: 'synthetic:hoja-unica'};
-  const half = w.note('Apunte sobre el horno', undefined, at);
-  w.note('Apunte sobre el Arce', 'muelle', at);
-  assert.deepEqual(ids(checked(w.wide('horno Arce'))), []);
-  const other = w.note('Apunte sobre el Arce', 'faro', at);
-  assert.deepEqual(ids(checked(w.wide('horno Arce'))), [half, other].sort());
+  const half = w.note('Apunte alfa y bravo', undefined, at);
+  w.note('Apunte carta', 'muelle', at);
+  assert.deepEqual(ask(), []);
+  w.note('Apunte delta', 'faro', at);
+  assert.deepEqual(ask(), [half]);
 });
 
 // ── C2: what does not fit ──────────────────────────────────────────────────
@@ -164,25 +166,23 @@ test('A3 C2: what is of the project is placed first, however much better the sha
   const w = world(t);
   const mine = Array.from({length: 6}, (_, i) => w.note(`El horno, apunte ${i}. ${'Se mira cada día. '.repeat(20)}`, 'faro'));
   for (let i = 0; i < 30; i++) w.note(`El horno Arce rojo, apunte ${i}. ${'Se mira cada día. '.repeat(20)}`);
-  for (const max_bytes of [4096, 6000, 9000, 14_000]) {
-    const reply = checked(w.wide('horno Arce rojo', {max_bytes}));
-    assert.ok(Buffer.byteLength(serialize(reply)) + 1 <= max_bytes, String(max_bytes));
-    const {project, projectless} = reply.coverage.from;
-    assert.deepEqual([project.included + project.left_out, projectless.included + projectless.left_out], [0, 30], String(max_bytes));
-    assert.equal(reply.reasons.includes('did_not_fit'), projectless.left_out > 0);
+  // The same for the words that only the shared notes hold in full, and for words that both hold.
+  for (const intent of ['horno Arce rojo', 'horno apunte']) {
+    for (const max_bytes of [4096, 6000, 9000]) {
+      const reply = checked(w.wide(intent, {max_bytes}));
+      assert.ok(Buffer.byteLength(serialize(reply)) + 1 <= max_bytes, String(max_bytes));
+      const {project, projectless} = reply.coverage.from;
+      assert.deepEqual([project.included + project.left_out, projectless.included + projectless.left_out], [6, 30], String(max_bytes));
+      // Nothing shared is in while something of the project, all of one size, is not.
+      assert.ok(project.left_out === 0 || projectless.included === 0, `${max_bytes}: ${JSON.stringify(reply.coverage.from)}`);
+      assert.ok(project.included > 0);
+      assert.deepEqual(reply.notes.slice(0, project.included).map((item: Dict) => item.from), Array(project.included).fill('project'));
+      assert.ok(reply.reasons.includes('did_not_fit'));
+      assert.deepEqual(w.wide(intent, {max_bytes}), reply);
+    }
   }
-  // The same words, so that both are relevant.
-  for (const max_bytes of [4096, 6000, 9000]) {
-    const reply = checked(w.wide('horno apunte', {max_bytes}));
-    const {project, projectless} = reply.coverage.from;
-    assert.deepEqual([project.included + project.left_out, projectless.included + projectless.left_out], [6, 30], String(max_bytes));
-    // Nothing shared is in while something of the project, all of one size, is not.
-    assert.ok(project.left_out === 0 || projectless.included === 0, `${max_bytes}: ${JSON.stringify(reply.coverage.from)}`);
-    assert.ok(project.included > 0);
-    assert.deepEqual(reply.notes.slice(0, project.included).map((item: Dict) => item.from), Array(project.included).fill('project'));
-    assert.deepEqual(w.wide('horno apunte', {max_bytes}), reply);
-  }
-  assert.equal(mine.length, 6);
+  const all = checked(w.wide('horno apunte', {max_bytes: 32_768}));
+  assert.deepEqual(all.notes.slice(0, 6).map((item: Dict) => item.id).sort(), mine.sort());
 });
 
 test('A3 C2: a shared copy of the same origin does not take the place of the note of the project', t => {
