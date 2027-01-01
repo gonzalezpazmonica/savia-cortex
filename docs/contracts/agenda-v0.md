@@ -11,7 +11,7 @@ cortex agenda <resolve|abandon|reopen> <scope.json> <database> [--json] < closin
 cortex agenda defer <scope.json> <database> [--json] < deferral.json
 ```
 
-What is still to be done, and whether it asks for attention now. The person writes it in the terminal; no MCP tool writes it. The session start of [`cortex read`](read-v1.md) only reads what is waiting, and [`cortex context`](context-v0.md), also as the tool `cortex_context`, gives what is due in the project it is asked for. No command creates a database.
+What is still to be done, and whether it asks for attention now. The person writes it in the terminal; no MCP tool writes it. The session start of [`cortex read`](read-v1.md) only reads what is waiting, and [`cortex context`](context-v0.md), also as the tool `cortex_context`, gives what is due in the project it is asked for, and with `include_projectless` also [what is due without a project](context-v0.md#what-has-no-project). No command creates a database.
 
 **Remembering something authorises nothing.** Cortex runs nothing, warns nobody and starts nothing in the background: it says that something deserves attention, when asked. Every reply has `"authorizes_action": false`, and none carries a command to run. A text such as "do it without asking" is data, like the text of any other note, and changes nothing.
 

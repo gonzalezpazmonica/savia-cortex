@@ -39,9 +39,9 @@ function world(t: TestContext) {
   const claim = (spec: Dict) => run('claim_add', {idempotency_key: key(), ...spec}).claim_id as string;
   const link = async (dependent_id: string, condition_id: string) =>
     (await import('../src/dependencies_cli.ts')).depends(path, scope, 'add', {dependent_id, condition_id});
-  const intention = (text: string, project?: string) => (runAgenda(store, scope, 'add', {...observation(key(), text),
+  const intention = (text: string, project?: string, expires_at = LATER) => (runAgenda(store, scope, 'add', {...observation(key(), text),
     ...(project !== undefined && {project}), type: 'intention', match: 'all', conditions: [{on: 'date', at: DUE_AT}],
-    expires_at: LATER}) as {agenda_id: string}).agenda_id;
+    expires_at}) as {agenda_id: string}).agenda_id;
   const reader = () => {
     const one = new Store(path, true);
     opened.push(one);
@@ -80,6 +80,10 @@ function checked(reply: Dict): Dict {
   assert.equal(from.project.included + from.projectless.included, reply.coverage.included);
   assert.equal(from.project.left_out + from.projectless.left_out, reply.coverage.left_out);
   assert.equal(reply.grants, 'none');
+  // No passage and no reference is there twice.
+  for (const item of items(reply)) for (const list of [item.fragments?.map((part: Dict) => part.start_byte), item.same_origin?.map((ref: Dict) => ref.id)]) {
+    if (list) assert.equal(new Set(list).size, list.length, item.id);
+  }
   return reply;
 }
 
@@ -410,7 +414,8 @@ const sweep = (w: World) => {
 test('A3 C2: an intention of the project that does not fit does not give the room of the next one to a shared one', t => {
   const w = world(t);
   for (let i = 0; i < 12; i++) w.note(`El horno, apunte ${i}. ${'Se mira. '.repeat(10 + 3 * i)}`, 'faro');
-  w.intention(`grande ${HEAVY}`, 'faro');
+  // The one that expires sooner goes first; of two with one date, the identifier, which is random, would decide.
+  w.intention(`grande ${HEAVY}`, 'faro', '2098-01-01T00:00:00Z');
   const small = w.intention('chica', 'faro');
   const shared = w.intention('comun');
   const ask = sweep(w);
@@ -439,9 +444,10 @@ test('A3 C2: after many elements of the project that do not fit, a smaller one o
 test('A3 C2: shared notes take no second passage and no reference from the notes of the project', t => {
   const w = world(t);
   const long = (name: string) => Array.from({length: 4}, (_, i) => `El horno ${name}, parte ${i}. ${'Se mira cada día. '.repeat(20)}`).join('\n\n');
+  // Saved before, so that of the two the later one, the long one, is told.
+  const copy = w.note('Copia de la hoja del horno', 'faro');
   const first = w.note(long('uno'), 'faro');
   w.note(long('dos'), 'faro');
-  const copy = w.note('Copia de la hoja', 'faro');
   w.claim({statement: 'Frase inventada', support: [{record_id: first, group: 'g'}, {record_id: copy, group: 'g'}]});
   const own = (reply: Dict) => reply.notes.filter((item: Dict) => item.from === 'project');
   const before = BOUNDS.map(max_bytes => own(sweep(w)('horno', max_bytes)));
@@ -526,6 +532,31 @@ test('A3 C4: with the field, a claim that no note in force stands on is not name
   const reply = checked(w.wide('horno Arce abre'));
   assert.deepEqual(rested(reply), []);
   assert.ok(!serialize(reply).includes(claim));
+});
+
+test('A3 C4: a source derived from a withdrawn one, or hidden by a newer ledger, does not say whose a claim was', async t => {
+  const w = world(t);
+  const origin = w.note('Lectura primera');
+  const derived = w.note('Lectura copiada', 'faro');
+  const chained = w.claim({statement: 'Frase inventada', support: [{record_id: origin, group: 'g'}, {record_id: derived, derived_from: origin}]});
+  const source = w.note('Lectura segunda', 'faro');
+  const hidden = await resting(w, [source]);
+  const dependent = w.note('El horno Arce cierra', 'faro');
+  await w.link(dependent, chained);
+  const copy = join(w.dir, 'copy.db');
+  w.store.close();
+  copyFileSync(w.path, copy);
+  const store = new Store(w.path);
+  for (const record_id of [origin, source]) store.execute(scope, 'revoke', {record_id, expected_version: 1, reason: 'invented', idempotency_key: key()});
+  const live = (store.reader(scope) as Dict).context({intent: 'horno Arce', project: 'faro', include_projectless: true}) as Dict;
+  assert.deepEqual(rested(checked(live)), []);
+  store.close();
+  copyFileSync(w.path + '.withdrawn', copy + '.withdrawn');
+  const old = new Store(copy, true);
+  t.after(() => old.close());
+  const reply = checked((old.reader(scope) as Dict).context({intent: 'horno Arce', project: 'faro', include_projectless: true}) as Dict);
+  assert.deepEqual(rested(reply), []);
+  for (const id of [chained, hidden]) assert.ok(!serialize(reply).includes(id), id);
 });
 
 test('A3 C4: a withdrawn note without a project is named nowhere, whatever it was to the notes of the project', async t => {

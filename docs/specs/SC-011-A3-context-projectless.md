@@ -15,6 +15,8 @@ An optional field `include_projectless` of `card` and `summary`, only with `proj
 - Due intentions without a project are given with the field, as `cortex agenda due --project` gives them. The other reading is that the agenda of the packet stays that of the project only.
 - All of the project goes before anything shared, so a shared note that matches better may be left out while a weaker one of the project is in.
 - A claim is of the project when a note that it stands on is, although others of its sources may have none.
+- Every element of the project is tried before anything shared, without the cut of 32 that do not fit, and it has its passages and references first. It costs more time when the project has many relevant notes.
+- With the field, a source that waits for a condition or is set aside counts to say whose a claim is. Without the field it does not, so a claim with such a source of another project is still shown there, or named in `rests_on`. That was so before this annex and is not changed by it, to keep the bytes; whether to change it is to be decided.
 
 ## Acceptance cases
 

@@ -53,7 +53,8 @@ export function parseRequest(data: Dict): Request {
     throw new CortexError('INVALID_INPUT');
   }
   return {layer, intent: bounded(data.intent, 1024), ...(data.project !== undefined && {project: labelsFrom({project: data.project}).project!}),
-    ...(kinds !== undefined && {kinds: kinds.map(kind => labelsFrom({kind: kind ?? ''}).kind!)}), // False is not kept: the request is then the one without the field, and the reply the same bytes.
+    ...(kinds !== undefined && {kinds: kinds.map(kind => labelsFrom({kind: kind ?? ''}).kind!)}),
+    // False is not kept: the request is then the one without the field, and the reply the same bytes.
     ...(shared && {include_projectless: shared}), max_bytes: cap(DEFAULT_BYTES, MAX_BYTES)};
 }
 
@@ -104,9 +105,12 @@ function sight(context: ReadContext, project: string | undefined, tally?: Tally,
   const {db, namespace} = context;
   const named = context.hiddenByLedger();
   const known = claims.hasClaims(db);
-  const left = new Set([...(known ? claims.derivedFromWithdrawn(db, namespace) : []), ...claims.setAsideIds(db, namespace), ...named]);
+  const derived = known ? [...claims.derivedFromWithdrawn(db, namespace)] : [];
+  const left = new Set([...derived, ...claims.setAsideIds(db, namespace), ...named]);
   const judged = claims.conditions(db, namespace, named);
   const away = new Set([...left, ...judged.lapsed.keys()]);
+  // What counts for nothing, whoever asks; a note that is only set aside or waits is still kept.
+  const gone = shared && new Set([...derived, ...named]);
   const how = departure(context, named);
 
   const read = db.prepare(`SELECT rowid AS position, id, version, source_ref, observed_at, recorded_at, ${fieldColumns(db).labels},
@@ -130,7 +134,9 @@ function sight(context: ReadContext, project: string | undefined, tally?: Tally,
   // Undefined for one that waits to be recomputed, one whose sentence was taken from what left, and one with something of
   // another project: it is there whole or it is not there.
   const look = (claim: claims.ClaimRow | undefined): View | undefined => {
-    if (!claim || claim.pending === 1 || !claims.statementSources(db, namespace, claim.id).every(seen)) return undefined;
+    if (!claim || claim.pending === 1) return undefined;
+    const sentence = claims.statementSources(db, namespace, claim.id);
+    if (!sentence.every(seen)) return undefined;
     const facts = claims.facts(db, namespace, away, claim);
     // The ones that stand: a count of those that left would tell of them.
     spend(tally, facts.valid.length);
@@ -140,14 +146,26 @@ function sight(context: ReadContext, project: string | undefined, tally?: Tally,
       ref => claims.groupOf(facts.refs, ref) ?? `\0${ref.record_id}`).values()]
       .map(refs => ({group: claims.groupOf(facts.refs, refs[0]), ids: refs.map(ref => ref.record_id)}));
     const lapsed = judged.lapsed.has(claim.id) || facts.taken;
-    // A claim is of the project when a note that it stands on is: one of its sentence or of its support, or of its
-    // objections when it has neither.
-    const standing = [...claims.statementSources(db, namespace, claim.id), ...facts.valid.filter(ref => ref.kind === 'support').map(ref => ref.record_id)];
-    const from = shared && {from: (standing.length > 0 ? standing : facts.valid.map(ref => ref.record_id))
-      .some(id => fromOf(id) === 'project') ? 'project' as const : 'projectless' as const};
-    return {...from, id: claim.id, position: claim.position, statement: claim.statement, threshold: claim.threshold,
+    const from = shared && whose(claim.id, sentence, facts.valid.map(ref => ref.record_id));
+    if (from === null) return undefined;
+    return {...(from && {from}), id: claim.id, position: claim.position, statement: claim.statement, threshold: claim.threshold,
       section: lapsed ? 'pending' : facts.state === 'current' ? 'claims' : 'gaps', state: lapsed ? 'condition_not_met' : facts.state,
       support: grouped('support'), against: grouped('contradiction'), origins};
+  };
+
+  // Only with `shared`. A claim is of the project when a note that it stands on is: one of its sentence or of its
+  // support, or of its objections when it has neither. Here a source that waits or is set aside counts, as it is still
+  // kept: with one of another project the claim is not there, unless all that stands in it is of the asked one, and the
+  // reply without the field has it too. Null too when no note is left to say whose it is.
+  const whose = (claim: string, sentence: string[], standing: string[]): From | null => {
+    const refs = claims.refsOf(db, namespace, claim, gone!);
+    const held = refs.filter(ref => !claims.cut(refs, ref));
+    const ids = held.map(ref => ref.record_id);
+    const stands = [...sentence, ...standing];
+    const own = stands.length > 0 && stands.every(id => fromOf(id) === 'project');
+    if (ids.length === 0 || (!own && ids.some(id => row(id)!.project !== null && row(id)!.project !== project))) return null;
+    const rests = [...sentence, ...held.filter(ref => ref.kind === 'support').map(ref => ref.record_id)];
+    return (rests.length > 0 ? rests : ids).some(id => fromOf(id) === 'project') ? 'project' : 'projectless';
   };
 
   const using = known ? db.prepare('SELECT claim_id FROM claim_refs WHERE namespace=? AND record_id=?') : undefined;
@@ -387,7 +405,8 @@ function packet(context: ReadContext, asked: Exclude<Request, {layer: 'source'}>
   }
   const pending = waiting.filter(id => scores.has(id)).sort(byWorth);
 
-  // What is due of this very project, whatever the words: a note without one is of any and is not told as of this.
+  // What is due of this very project, whatever the words: a note without one is of any and is not told as of this,
+  // unless `include_projectless` asks for it too.
   const asking = project === undefined || agenda.size === 0 ? [] : due(context, project).filter(seen);
   const isDue = new Set(asking);
   spend(tally, asking.length);
@@ -488,7 +507,22 @@ function packet(context: ReadContext, asked: Exclude<Request, {layer: 'source'}>
   const order = [...Array(Math.max(standing.length, toldNotes.length)).keys()].flatMap(i => [standing[i], toldNotes[i]])
     .filter(id => id !== undefined).concat(short);
   const relevant = [...order, ...pending];
-  // With `include_projectless`, all of the project is placed before anything without one.
+  const extra = <T>(list: T[], value: T) => {
+    const used = size(value) + 1;
+    if (used > room) return;
+    room -= used;
+    list.push(value);
+  };
+  const filled = new Set<string>();
+  // The references of the same origin and then the second passages of what has been placed since the last time.
+  const fill = () => {
+    const kept = [...more].filter(([id]) => given.has(id) && !filled.has(id));
+    for (const [id, {copies}] of kept) for (const copy of copies) extra(given.get(id)!.same_origin!, copy);
+    for (const [id, {second}] of kept) if (second) extra(given.get(id)!.fragments!, second);
+    for (const [id] of kept) filled.add(id);
+  };
+  // With `include_projectless`, all of the project is placed before anything without one: every element of it is tried,
+  // and it has its passages and references before the shared ones take any room.
   const originOfElement = (id: string): From => row(id) ? fromOf(id) : view(id)!.from!;
   for (const origin of shared ? ['project', 'projectless'] as const : [undefined]) {
     const ofIt = (id: string) => origin === undefined || originOfElement(id) === origin;
@@ -499,20 +533,11 @@ function packet(context: ReadContext, asked: Exclude<Request, {layer: 'source'}>
     const late = due.findIndex(id => !give(id, room - share));
     let misses = 0;
     for (const id of relevant.filter(ofIt)) {
-      if (misses === MAX_MISSES) break;
+      if (origin !== 'project' && misses === MAX_MISSES) break;
       misses = give(id) ? 0 : misses + 1;
     }
-    for (const id of late < 0 ? [] : due.slice(late)) if (!give(id)) break;
-  }
-  const extra = <T>(list: T[], value: T) => {
-    const used = size(value) + 1;
-    if (used > room) return;
-    room -= used;
-    list.push(value);
-  };
-  if (full) {
-    for (const [id, {copies}] of more) if (given.has(id)) for (const copy of copies) extra(given.get(id)!.same_origin!, copy);
-    for (const [id, {second}] of more) if (given.has(id) && second) extra(given.get(id)!.fragments!, second);
+    for (const id of late < 0 ? [] : due.slice(late)) if (!give(id) && origin !== 'project') break;
+    if (full) fill();
   }
 
   // The table of the contract.
