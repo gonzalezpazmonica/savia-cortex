@@ -504,8 +504,12 @@ function packet(context: ReadContext, asked: Exclude<Request, {layer: 'source'}>
     .sort((a, b) => b.score - a.score || later(a.at, b.at)).map(({id}) => id);
   const [standing, short] = [true, false].map(stands => ranks.filter(id => (view(id)!.section === 'claims') === stands));
   const toldNotes = ranked.filter(id => told.has(id));
-  const order = [...Array(Math.max(standing.length, toldNotes.length)).keys()].flatMap(i => [standing[i], toldNotes[i]])
-    .filter(id => id !== undefined).concat(short);
+  const inTurns = (ofIt: (id: string) => boolean) => {
+    const [claimed, noted, rest] = [standing, toldNotes, short].map(list => list.filter(ofIt));
+    return [...Array(Math.max(claimed.length, noted.length)).keys()].flatMap(i => [claimed[i], noted[i]])
+      .filter(id => id !== undefined).concat(rest);
+  };
+  const order = inTurns(() => true);
   const relevant = [...order, ...pending];
   const extra = <T>(list: T[], value: T) => {
     const used = size(value) + 1;
@@ -514,15 +518,18 @@ function packet(context: ReadContext, asked: Exclude<Request, {layer: 'source'}>
     list.push(value);
   };
   const filled = new Set<string>();
-  // The references of the same origin and then the second passages of what has been placed since the last time.
+  // The references of the same origin and then the second passages of what has been placed since the last time. With
+  // `include_projectless`, those of the project first, whatever element they hang from.
   const fill = () => {
     const kept = [...more].filter(([id]) => given.has(id) && !filled.has(id));
-    for (const [id, {copies}] of kept) for (const copy of copies) extra(given.get(id)!.same_origin!, copy);
-    for (const [id, {second}] of kept) if (second) extra(given.get(id)!.fragments!, second);
+    for (const origin of shared ? ['project', 'projectless'] as const : [undefined]) {
+      for (const [id, {copies}] of kept) for (const copy of copies) if (copy.from === origin) extra(given.get(id)!.same_origin!, copy);
+      for (const [id, {second}] of kept) if (second && given.get(id)!.from === origin) extra(given.get(id)!.fragments!, second);
+    }
     for (const [id] of kept) filled.add(id);
   };
-  // With `include_projectless`, all of the project is placed before anything without one: every element of it is tried,
-  // and it has its passages and references before the shared ones take any room.
+  // With `include_projectless`, what starts from the project is placed before what does not: every element of it is
+  // tried, in its own turns, and it has its passages and references before the other elements take any room.
   const originOfElement = (id: string): From => row(id) ? fromOf(id) : view(id)!.from!;
   for (const origin of shared ? ['project', 'projectless'] as const : [undefined]) {
     const ofIt = (id: string) => origin === undefined || originOfElement(id) === origin;
@@ -532,7 +539,7 @@ function packet(context: ReadContext, asked: Exclude<Request, {layer: 'source'}>
     const share = room - Math.floor(room / 4);
     const late = due.findIndex(id => !give(id, room - share));
     let misses = 0;
-    for (const id of relevant.filter(ofIt)) {
+    for (const id of [...inTurns(ofIt), ...pending.filter(ofIt)]) {
       if (origin !== 'project' && misses === MAX_MISSES) break;
       misses = give(id) ? 0 : misses + 1;
     }
