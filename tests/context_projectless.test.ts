@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { copyFileSync, mkdtempSync, rmSync } from 'node:fs';
+import { copyFileSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -101,7 +101,7 @@ async function everything(w: World) {
   w.revoke(base);
   w.note('El horno Arce es compartido por todos');
   w.note('El horno Arce es de otro obrador', 'muelle');
-  w.claim({statement: 'El horno Arce puede usarse', threshold: 2, support: [{record_id: a, group: 'g'}, {record_id: b, group: 'g'}],
+  w.claim({statement: `El horno Arce puede usarse. ${'Y así sigue. '.repeat(30)}`, threshold: 2, support: [{record_id: a, group: 'g'}, {record_id: b, group: 'g'}],
     contradiction: [{record_id: against, group: 'h'}]});
   w.intention('revisar la puerta del taller', 'faro');
   w.intention('revisar la llave compartida');
@@ -576,5 +576,172 @@ test('A3 C4: a withdrawn note without a project is named nowhere, whatever it wa
   for (const id of [condition, copy, support, against]) {
     w.revoke(id);
     for (const layer of ['card', 'summary']) assert.ok(!serialize(w.wide('horno Arce', {layer, max_bytes: 32_768})).includes(id), `${layer}: ${id}`);
+  }
+});
+
+// ── within a turn, what is of the project goes before what is shared ────────
+
+// Four passages of about `size` times 18 bytes, each with the word searched.
+const pages = (name: string, size: number) => Array.from({length: 4}, (_, i) => `El horno ${name}, parte ${i}. ${'Se mira cada día. '.repeat(size)}`).join('\n\n');
+// What hangs from the elements of a reply, each with whose it is and the bytes it takes.
+const extras = (reply: Dict) => items(reply).flatMap(item => [
+  ...(item.same_origin ?? []).map((ref: Dict) => ({key: `${item.id} ref ${ref.id}`, from: ref.from, bytes: Buffer.byteLength(serialize(ref)) + 1})),
+  ...(item.fragments ?? []).slice(1).map((part: Dict) => ({key: `${item.id} passage`, from: item.from, bytes: Buffer.byteLength(serialize(part)) + 1}))]);
+
+// A reference or a passage of the project is left out only when the shared ones did not take the room it needed: they are
+// smaller together than it is.
+function noSharedExtraBeforeTheProject(w: World, intent: string) {
+  const ask = sweep(w);
+  const all = extras(ask(intent, 32_768));
+  let shared = 0, missed = 0;
+  for (const max_bytes of BOUNDS) {
+    const reply = ask(intent, max_bytes);
+    const given = extras(reply);
+    const taken = given.filter(one => one.from === 'projectless').reduce((sum, one) => sum + one.bytes, 0);
+    if (taken > 0) shared++;
+    for (const one of all.filter(one => one.from === 'project' && items(reply).some(item => one.key.startsWith(item.id)))) {
+      if (given.some(other => other.key === one.key)) continue;
+      missed++;
+      assert.ok(one.bytes > taken, `${max_bytes}: ${one.key} takes ${one.bytes} and the shared ones ${taken}`);
+    }
+  }
+  assert.ok(shared > 0 && missed > 0, `${shared} ${missed}`);
+}
+
+test('A3 C2: the shared copies that hang from a note of the project take no room from its references and passages', t => {
+  const w = world(t);
+  const own = w.note('Copia de la hoja del horno', 'faro');
+  const first = w.note(pages('uno', 12), 'faro');
+  w.note(pages('dos', 12), 'faro');
+  const copies = Array.from({length: 12}, (_, i) => w.note(`horno copia ${i}`));
+  w.claim({statement: 'Frase inventada', support: [first, own, ...copies].map(record_id => ({record_id, group: 'g'}))});
+  noSharedExtraBeforeTheProject(w, 'horno');
+});
+
+test('A3 C2: the second passage of a shared objection comes after the passages of the project', t => {
+  const w = world(t);
+  const mine = w.note('Lectura a favor', 'faro');
+  const against = w.note(pages('en contra', 28));
+  w.claim({statement: 'El horno está caliente', support: [{record_id: mine, group: 'g'}], contradiction: [{record_id: against, group: 'h'}]});
+  for (const name of ['uno', 'dos', 'tres']) w.note(pages(name, 8), 'faro');
+  noSharedExtraBeforeTheProject(w, 'horno');
+});
+
+// ── what the contract says that it may change, and nothing else ─────────────
+
+// What a reply holds of the project: its elements, and the references and passages of the project that they have.
+const held = (reply: Dict) => [...items(reply).filter(item => item.from === 'project').map(item => String(item.id)),
+  ...extras(reply).filter(one => one.from === 'project').map(one => one.key)];
+
+// Over many bounds and both layers: what the reply of the project had before `add` and has not after it.
+async function lost(w: World, intent: string, add: () => void | Promise<void>): Promise<string[]> {
+  const take = () => {
+    const ask = sweep(w);
+    return ['card', 'summary'].flatMap(layer => BOUNDS.map(max_bytes => ({layer, max_bytes, has: held(ask(intent, max_bytes, {layer}))})));
+  };
+  const before = take();
+  await add();
+  const after = take();
+  return before.flatMap(({layer, max_bytes, has}, i) => has.filter(one => !after[i].has.includes(one)).map(one => `${layer} ${max_bytes}: ${one}`));
+}
+
+// A project with claims and notes of several sizes, copies of one origin and intentions.
+function ofTheProject(w: World) {
+  const notes = [1, 9, 3, 14, 5, 2, 11].map((size, i) => w.note(pages(`nota ${i}`, size), 'faro'));
+  const copy = w.note('Copia de la hoja del horno', 'faro');
+  w.claim({statement: `El horno Arce puede usarse. ${'Y así sigue. '.repeat(30)}`, support: [{record_id: notes[3], group: 'g'}, {record_id: copy, group: 'g'}]});
+  w.claim({statement: `El horno Arce está limpio. ${'Y así sigue. '.repeat(55)}`, support: [{record_id: notes[1], group: 'h'}]});
+  w.claim({statement: `El horno Arce tira bien. ${'Y así sigue. '.repeat(80)}`, threshold: 2, support: [{record_id: notes[5], group: 'i'}]});
+  w.intention('revisar la puerta', 'faro');
+  return notes;
+}
+
+test('A3 C2: shared notes, claims, disputes, waiting notes and intentions of their own take nothing from the project', async t => {
+  const w = world(t);
+  ofTheProject(w);
+  // A term of the project alone: the `found` of one that only a shared note holds would move what fits by a byte.
+  assert.deepEqual(await lost(w, 'horno', async () => {
+    const shared = Array.from({length: 12}, (_, i) => w.note(`El horno Arce de todos, ${i}. ${'Se mira. '.repeat(i * 4)}`));
+    for (let i = 0; i < 6; i++) w.claim({statement: `El horno Arce es de leña ${i}`, support: [{record_id: shared[i], group: `s${i}`}]});
+    w.claim({statement: 'El horno Arce es de ladrillo', support: [{record_id: shared[6], group: 'a'}],
+      contradiction: [{record_id: shared[7], group: 'b'}]});
+    const base = w.note('El gas está abierto');
+    const waits = w.note('El horno Arce se enciende solo');
+    await w.link(waits, base);
+    w.revoke(base);
+    for (let i = 0; i < 8; i++) w.intention(`tarea común ${i}`);
+  }), []);
+});
+
+test('A3 C2: shared notes do not change the turns between the claims and the notes of the project', async t => {
+  const w = world(t);
+  const support = w.note('Lectura a favor', 'faro');
+  for (const name of ['uno', 'dos', 'tres']) {
+    w.claim({statement: `El horno ${name}. ${'Y así sigue. '.repeat(40)}`, support: [{record_id: support, group: 'g'}]});
+    w.note(pages(name, 12), 'faro');
+  }
+  assert.deepEqual(await lost(w, 'horno', () => { for (let i = 0; i < 8; i++) w.note(`El horno de todos ${i}.`); }), []);
+});
+
+// Each way in which the field may leave the project with less, with the words of the contract that say it.
+const NAMED: Array<[string, RegExp, (w: World, notes: string[]) => void | Promise<void>]> = [
+  ['a shared objection in the unit', /A unit is whole/, (w, notes) => {
+    const against = w.note(pages('en contra', 20));
+    w.claim({statement: 'El horno Arce está caliente', support: [{record_id: notes[0], group: 'u'}], contradiction: [{record_id: against, group: 'v'}]});
+  }],
+  ['shared sources cited in `support`', /cites in `support` every one of its sources, those without a project too/, (w, notes) => {
+    const copies = Array.from({length: 12}, (_, i) => w.note(`copia ${i}`));
+    w.claim({statement: 'Frase inventada', support: [notes[2], ...copies].map(record_id => ({record_id, group: 'c'}))});
+  }],
+  ['shared conditions named in `rests_on`', /`rests_on` names the conditions without a project/, async (w, notes) => {
+    for (let i = 0; i < 12; i++) await w.link(notes[0], w.note(`condición ${i}`));
+  }],
+  ['two of the project of one origin through a shared one', /count as one origin/, (w, notes) => {
+    const common = w.note('hoja común');
+    w.claim({statement: 'Frase inventada', support: [notes[0], common, notes[4]].map(record_id => ({record_id, group: 'o'}))});
+  }],
+];
+
+for (const [name, words, add] of NAMED) {
+  test(`A3 C2: the contract names what the project may lose: ${name}`, async t => {
+    const w = world(t);
+    const notes = ofTheProject(w);
+    assert.ok((await lost(w, 'horno Arce', () => add(w, notes))).length > 0);
+    assert.match(readFileSync(new URL('../docs/contracts/context-v0.md', import.meta.url), 'utf8'), words);
+  });
+}
+
+test('A3 C2: two notes of the project that a shared one makes of one origin are told as one, in `card` and `summary`', t => {
+  const w = world(t);
+  const first = w.note('El horno Arce calienta', 'faro');
+  const second = w.note('El horno Arce enfría', 'faro');
+  const common = w.note('Hoja común');
+  w.claim({statement: 'Frase inventada', support: [first, second, common].map(record_id => ({record_id, group: 'g'}))});
+  const at = {max_bytes: 32_768};
+  assert.deepEqual(w.ask('horno Arce', at).notes.map((item: Dict) => item.id), [second, first]);
+  for (const layer of ['card', 'summary']) {
+    const reply = checked(w.wide('horno Arce', {...at, layer}));
+    assert.deepEqual([reply.notes.map((item: Dict) => item.id), reply.notes[0].same_origin_count, reply.coverage.from.project.left_out],
+      [[second], 1, 0], layer);
+    if (layer === 'summary') assert.ok(reply.notes[0].same_origin.some((ref: Dict) => ref.id === first && ref.from === 'project'));
+    else assert.ok(!serialize(reply).includes(first));
+  }
+});
+
+// ── what waits of another project is never seen ─────────────────────────────
+
+test('A3 C1: with the field, a note of another project that waits is not seen, nor is what rests on it', async t => {
+  const w = world(t);
+  const base = w.note('El gas está abierto');
+  const waits = w.note('El horno Arce del muelle se enciende solo', 'muelle');
+  const condition = w.note('Hay carbón en el muelle', 'muelle');
+  const mine = w.note('El horno Arce abre pronto', 'faro');
+  await w.link(waits, base);
+  await w.link(mine, condition);
+  w.revoke(base);
+  for (const layer of ['card', 'summary']) {
+    const reply = checked(w.wide('horno Arce', {layer, max_bytes: 32_768}));
+    assert.deepEqual(ids(reply), [mine], layer);
+    for (const id of [waits, condition]) assert.ok(!serialize(reply).includes(id), `${layer}: ${id}`);
   }
 });
