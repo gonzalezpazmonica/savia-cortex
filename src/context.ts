@@ -448,21 +448,27 @@ function packet(context: ReadContext, asked: Exclude<Request, {layer: 'source'}>
   let room = max_bytes - 1 - size({...reply, reasons: ['objection_in_force', 'no_searchable_terms', 'nothing_relevant', 'only_unmet_conditions', 'did_not_fit'],
     coverage: {...reply.coverage, included: most, left_out: most, ...(asked.expand && {expansion: {added: most, left_out: most, other_project: most}})}});
   const given = new Map<string, Item>();
-  // One element with everything it cannot be told without. With `by`, it is brought by reference from that element.
-  const give = (start: string, limit = room, by?: {from: string; fits: (ids: string[]) => boolean}): boolean => {
-    const unit = new Map<string, [Section, Item]>();
+  // One element and everything it cannot be told without, of what is not in the reply yet.
+  function* unitOf(start: string): Generator<[string, View | undefined]> {
     const next = new Set([start]);
-    let used = 0;
     for (const id of next) {
       if (given.has(id)) continue;
       inTime();
       const claim = row(id) ? undefined : view(id);
+      yield [id, claim];
+      for (const other of claim ? objectionsOf(claim) : disputed(id).map(one => one.id)) next.add(other);
+    }
+  }
+  // Its whole unit or nothing. With `by`, it is brought by reference from that element.
+  const give = (start: string, limit = room, by?: {from: string; fits: (ids: string[]) => boolean}): boolean => {
+    const unit = new Map<string, [Section, Item]>();
+    let used = 0;
+    for (const [id, claim] of unitOf(start)) {
       const [section, item] = claim ? claimItem(claim) : isDue.has(id) ? dueItem(id) : lapsed.has(id) ? waitingItem(id) : noteItem(id);
       if (by) item.expanded_from = by.from;
       used += size(item) + 1;
       if (used > limit) return false;
       unit.set(id, [section, item]);
-      for (const other of claim ? objectionsOf(claim) : disputed(id).map(one => one.id)) next.add(other);
     }
     if (by && !by.fits([...unit.keys()])) return false;
     room -= used;
@@ -505,7 +511,10 @@ function packet(context: ReadContext, asked: Exclude<Request, {layer: 'source'}>
       const support = claim && claim.section !== 'pending' ? claim.support.flatMap(group => group.ids) : [];
       for (const id of [...known.restsOn(from).map(link => link.id), ...support]) if (!given.has(id) && !references.has(id)) references.set(id, from);
     }
+    // It does not come without an objection in force against it, and one that the project hides cannot come with it.
+    const unseen = (id: string) => row(id) !== undefined && known.claimsOf(id).some(said => said.against.length > 0 && !view(said.id));
     const initial = given.size;
+    const fits = (ids: string[]) => given.size - initial + ids.filter(id => !given.has(id)).length <= MAX_ADDED;
     const waited: string[] = [];
     let misses = 0;
     for (const [id, from] of references) {
@@ -517,20 +526,13 @@ function packet(context: ReadContext, asked: Exclude<Request, {layer: 'source'}>
       if (note ? agenda.has(note.position) : claim!.support.length + claim!.against.length === 0) continue;
       spend(tally, 1);
       if (given.has(id)) continue;
-      if (note ? !seen(id) : !view(id)) {
+      // What the project leaves out is settled before there is any question of room: more room would not bring it.
+      if ((note ? !seen(id) : !view(id)) || (known !== here && [...unitOf(id)].some(([other]) => unseen(other)))) {
         expansion.other_project++;
         continue;
       }
-      let elsewhere = false;
-      // It does not come without an objection in force against it, and one that the project hides cannot come with it.
-      const fits = (ids: string[]) => {
-        elsewhere = known !== here && ids.some(other => row(other) !== undefined &&
-          known.claimsOf(other).some(said => said.against.length > 0 && !view(said.id)));
-        return !elsewhere && given.size - initial + ids.filter(other => !given.has(other)).length <= MAX_ADDED;
-      };
       const full = misses === MAX_MISSES || given.size - initial === MAX_ADDED;
       if (!full && give(id, room, {from, fits})) misses = 0;
-      else if (elsewhere) expansion.other_project++;
       else {
         waited.push(id);
         if (!full) misses++;

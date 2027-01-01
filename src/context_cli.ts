@@ -53,7 +53,7 @@ const aviso = (conflict: Item['conflict']) => conflict ? [`  ${conflict.message}
 function describeItem(item: Item): string[] {
   const line = (item.fragments ?? []).flatMap(part => [`  bytes ${part.start_byte} a ${part.end_byte} de ${item.text_bytes}:`, data(part.text)]);
   return [`- ${shown(item.id)}, versión ${item.version}, fecha ${shown(item.observed_at)}`,
-    ...(item.expanded_from === undefined ? [] : [`  traído por ampliación desde ${shown(item.expanded_from)}, no por las palabras`]),
+    ...(item.expanded_from === undefined ? [] : [`  traído por ampliación desde ${shown(item.expanded_from)}`]),
     '  origen:', data(item.source_ref),
     ...(item.first_line ? [data(item.first_line)] : []), ...line, ...aviso(item.conflict),
     ...(item.disputes ?? []).map(id => `  en contra de ${shown(id)}`),
