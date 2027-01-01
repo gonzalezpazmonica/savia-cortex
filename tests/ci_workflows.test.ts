@@ -2,8 +2,9 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
-// The runtime suite must run in CI on its own job. When `npm test` shared a job
-// with the PR preflight, a preflight failure stopped the job before the tests ran.
+// The runtime suite must run in CI on jobs of its own. When `npm test` shared a job
+// with the PR preflight, a preflight failure stopped the job before the tests ran. It is split into
+// parts that run side by side (scripts/test_shards.ts), and another job checks that nothing was lost.
 
 const WORKFLOWS = ['.github/workflows/pull-request.yml', '.github/workflows/default-branch.yml'];
 const REFERENCE = '22.23.3';
@@ -31,22 +32,52 @@ test('package.json declares the Node floor as >=X.Y.Z, the form CI extracts', ()
   assert.match(engines, /^>=\d+\.\d+\.\d+$/);
 });
 
+const suite = (path: string) => [...jobs(path)].filter(([, job]) => /\bnpm (?:test\b|run test:shard )/.test(job));
+const runs = (job: string) => [...job.matchAll(/^\s+(?:- )?run: (.+)$/gm)].map(match => match[1].trim());
+
 for (const path of WORKFLOWS) {
-  test(`${path} runs the full suite in a job that nothing else can stop`, () => {
-    const runners = [...jobs(path)].filter(([, job]) => /\bnpm test\b/.test(job));
-    assert.equal(runners.length, 1, 'exactly one job runs npm test');
+  test(`${path} runs the full suite, in parts, in a job that nothing else can stop`, () => {
+    const runners = suite(path);
+    assert.equal(runners.length, 1, 'exactly one job runs the suite');
     const [name, job] = runners[0];
     assert.doesNotMatch(job, /^\s+(?:- )?run:\s*[|>]/m, `${name} must use one-line run steps`);
-    const runs = [...job.matchAll(/^\s+(?:- )?run: (.+)$/gm)].map(match => match[1].trim());
-    assert.deepEqual(runs, [FLOOR_STEP.slice('run: '.length), 'npm ci --ignore-scripts --no-audit --no-fund', 'npm test'],
-      `${name} must only read the floor, install and test`);
+    const parts = /^\s+shard: \[([\d, ]+)\]$/m.exec(job)?.[1].split(', ').map(Number) ?? [];
+    assert.ok(parts.length > 1, `${name} runs in parts`);
+    assert.deepEqual(parts, parts.map((_, i) => i + 1), 'every part, from the first to the last');
+    assert.deepEqual(runs(job), [FLOOR_STEP.slice('run: '.length), 'npm ci --ignore-scripts --no-audit --no-fund',
+      `npm run test:shard -- \${{ matrix.shard }}/${parts.length} --report shard-report.json`],
+    `${name} must only read the floor, install and test`);
     assert.doesNotMatch(job, /^\s+(?:- )?needs:/m, `${name} must not wait on another job`);
     assert.doesNotMatch(job, /^\s+(?:- )?if:/m, `${name} must not skip the job or a step`);
+    assert.doesNotMatch(job, /^\s+(?:exclude|include):/m, `${name} must run every part with every runtime`);
     assert.doesNotMatch(job, /continue-on-error|\|\| true/, `${name} must not hide failures`);
+    assert.match(job, /^\s+name: shard-\$\{\{ matrix\.runtime \}\}-\$\{\{ matrix\.shard \}\}\n\s+path: shard-report\.json$/m,
+      'what ran is kept for the check');
+  });
+
+  // The limit of a job only cuts a hang (docs/specs/test-deadlines.md): a part takes about half of it at most.
+  test(`${path} cuts a job of the suite at 30 minutes at most`, () => {
+    for (const [name, job] of suite(path)) {
+      const minutes = Number(/^\s+timeout-minutes: (\d+)$/m.exec(job)?.[1]);
+      assert.ok(minutes > 0 && minutes <= 30, `${name}: ${minutes}`);
+    }
+  });
+
+  test(`${path} fails if a test file or a test was lost among the parts`, () => {
+    const [[suiteName]] = suite(path);
+    const checks = [...jobs(path)].filter(([, job]) => job.includes('test:shards-check'));
+    assert.equal(checks.length, 1, 'exactly one job checks the parts');
+    const [name, job] = checks[0];
+    assert.match(job, new RegExp(`^    needs: ${suiteName}$`, 'm'));
+    // Also when a part fails: a job that is skipped is not a red one.
+    assert.match(job, /^    if: always\(\)$/m);
+    assert.match(job, /^\s+pattern: shard-\*\n\s+path: shards$/m);
+    assert.deepEqual(runs(job), ['npm run test:shards-check -- shards --runtimes 2'], name);
+    assert.doesNotMatch(job, /^\s+- if:|^\s{8}if:|continue-on-error|\|\| true/m);
   });
 
   test(`${path} tests the engines.node floor and the pinned reference`, () => {
-    const [, job] = [...jobs(path)].find(([, body]) => /\bnpm test\b/.test(body)) ?? [];
+    const [, job] = suite(path)[0] ?? [];
     assert.ok(job);
     assert.match(job, /^\s+runtime: \[floor, reference\]$/m);
     assert.match(job, /^\s+id: floor$/m);

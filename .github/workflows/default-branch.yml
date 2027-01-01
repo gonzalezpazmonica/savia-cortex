@@ -22,14 +22,16 @@ jobs:
   # Separate job: a repository validation failure must not skip the suite.
   cortex-tests:
     runs-on: ubuntu-latest
-    # A guard against a hung run, not a quality threshold: the account is in CHANGELOG.md.
-    timeout-minutes: 75
+    # A guard against a hung run, not a quality threshold (docs/specs/test-deadlines.md): a part takes about 15 minutes at most.
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
         # floor: the minimum declared by engines.node in package.json (FTS5 verified there, ADR-003 amendment); reference: the pinned 22.23.3.
         runtime: [floor, reference]
-    name: cortex-tests (node ${{ matrix.runtime }})
+        # The test files are dealt among the parts by scripts/test_shards.ts: a new file enters one by itself.
+        shard: [1, 2, 3, 4]
+    name: cortex-tests (node ${{ matrix.runtime }}, part ${{ matrix.shard }})
     steps:
       - name: Check out source
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -44,5 +46,34 @@ jobs:
           node-version: ${{ matrix.runtime == 'floor' && steps.floor.outputs.version || '22.23.3' }}
       - name: Install locked runtime dependencies
         run: npm ci --ignore-scripts --no-audit --no-fund
-      - name: Run the full test suite
-        run: npm test
+      - name: Run this part of the test suite
+        run: npm run test:shard -- ${{ matrix.shard }}/4 --report shard-report.json
+      - name: Keep what ran
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: shard-${{ matrix.runtime }}-${{ matrix.shard }}
+          path: shard-report.json
+          overwrite: true
+
+  # Every test file ran in exactly one part, and with both runtimes the parts ran the same tests.
+  cortex-tests-complete:
+    runs-on: ubuntu-latest
+    needs: cortex-tests
+    if: always()
+    timeout-minutes: 5
+    steps:
+      - name: Check out source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Set up Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22.23.3
+      - name: Fetch what each part ran
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: shard-*
+          path: shards
+      - name: Check that nothing was lost
+        run: npm run test:shards-check -- shards --runtimes 2
