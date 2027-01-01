@@ -40,6 +40,7 @@ The reply is `{"schema_version": 1, "record_id": "…", "expected_version": 1, "
 | Origin A with format v2, for which no rule was saved | `scope_mismatch`, or `condition_not_met` if the rule asked about has also lost its condition |
 | The rule was corrected | `corrected` |
 | The rule was withdrawn | `withdrawn` |
+| The date of the rule, or of a note it rests on, came ([review dates](review-dates.md)) | `review_date_passed` |
 | It still waits for your yes (the identifier is that of the proposal) | `pending` |
 
 `pending` is told only when Cortex knows your proposal store: with `--default`, with the variable `CORTEX_PROPOSALS_DB`, or in an MCP server launched with `--proposals`.

@@ -612,7 +612,11 @@ function usable(context: ReadContext, data: Dict): validity.Answer {
   const question = validity.questionFrom(data);
   const [step] = batch(context, {schema_version: 1, steps: [{op: 'get', record_ids: [question.record_id]}]}).steps;
   const note = (step as {records: validity.Held[]}).records[0]!;
-  return validity.answered(question, validity.reasonOf(question, note, isIntention(context.db, context.namespace, question.record_id)));
+  const resting = () => {
+    const due = review.cameDue(context);
+    return due.size > 0 && claims.conditions(context.db, context.namespace, context.hiddenByLedger(), false, due).lapsed.has(question.record_id);
+  };
+  return validity.answered(question, validity.reasonOf(question, note, isIntention(context.db, context.namespace, question.record_id), resting));
 }
 
 // SC-031: the notes in force of a project, or of all of the space, by reference and with their counts.

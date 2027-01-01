@@ -129,7 +129,7 @@ export const any = (db: DatabaseSync, namespace: string) =>
 
 // Why a note cannot be used. Closed, so that no answer holds a text.
 export const REASONS = ['not_found', 'pending', 'withdrawn', 'corrected', 'set_aside', 'not_a_fact', 'condition_not_met',
-  'scope_mismatch', 'use_not_allowed'] as const;
+  'scope_mismatch', 'use_not_allowed', 'review_date_passed'] as const;
 export type Reason = typeof REASONS[number];
 export type Question = {record_id: string; expected_version: number; scope?: Pairs; project?: string; use: Use};
 export type Answer = {schema_version: 1; record_id: string; expected_version: number; usable: boolean; reason: Reason | null};
@@ -154,9 +154,11 @@ export const answered = ({record_id, expected_version}: Question, reason: Reason
   ({schema_version: 1, record_id, expected_version, usable: reason === null, reason});
 
 // What `get` of `cortex read` says of the note, as far as the question needs it.
-export type Held = Validity & {status: string; version?: number; project?: string | null};
+export type Held = Validity & {status: string; version?: number; project?: string | null; date_warning?: unknown};
 
-export function reasonOf(question: Question, note: Held, isIntention: boolean): Reason | null {
+// `resting`: whether it would stop being in force if the notes whose date came were not (SC-034). Asked last, and only of
+// a note that nothing else refuses.
+export function reasonOf(question: Question, note: Held, isIntention: boolean, resting: () => boolean): Reason | null {
   if (note.status === 'not_found' || note.status === 'withdrawn' || note.status === 'set_aside') return note.status;
   if (note.status === 'replaced') return 'corrected';
   if (isIntention) return 'not_a_fact';
@@ -167,6 +169,8 @@ export function reasonOf(question: Question, note: Held, isIntention: boolean): 
   // Only for its own project: a note of none is used where none is said.
   if (USES.indexOf(question.use) > USES.indexOf(allowed)) return 'use_not_allowed';
   if (allowed === 'project' && (note.project ?? undefined) !== question.project) return 'use_not_allowed';
+  // A date hides nothing from a read, which says it; here the answer is yes or no, and it is not yes.
+  if (note.date_warning !== undefined || resting()) return 'review_date_passed';
   return null;
 }
 

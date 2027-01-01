@@ -247,6 +247,28 @@ test('C3 and C4: what the two new tools add to the descriptions is bounded', {ti
 
 // ── C4 ─────────────────────────────────────────────────────────────────────
 
+test('C4: a proposal store made before SC-036, which admits no link, takes one', async t => {
+  const w = world(t);
+  const spec = w.note(SPEC_A), rule = w.note(RULE_A);
+  // The store as it is left by the program before: number 4, and a table that admits the other changes.
+  assert.equal(w.cli('list').status, 0);
+  await (await connect(t, w)).call('cortex_propose_observe', {text: 'una nota que espera'});
+  const queue = new DatabaseSync(w.proposals);
+  try {
+    const sql = (type: string) => queue.prepare("SELECT sql FROM sqlite_schema WHERE tbl_name='proposals' AND type=? AND sql IS NOT NULL")
+      .all(type).map(row => String(row.sql));
+    const [table] = sql('table'), others = [...sql('index'), ...sql('trigger')];
+    assert.ok(table!.includes(",'link'"));
+    queue.exec(`ALTER TABLE proposals RENAME TO proposals_after; ${table!.replace(",'link'", '')};
+      INSERT INTO proposals SELECT * FROM proposals_after; DROP TABLE proposals_after; ${others.join(';')}; PRAGMA user_version = 4`);
+  } finally { queue.close(); }
+  const proposed = await (await connect(t, w)).call('cortex_propose_link',
+    {record_id: rule, expected_version: 1, condition_id: spec, condition_version: 1});
+  assert.equal(proposed.state, 'PENDING');
+  assert.match(w.accept(proposed.proposal_id).outcome, /accepted/);
+  assert.equal(w.sql('SELECT 1 FROM dependencies').length, 1);
+});
+
 test('C4: a program proposes that a note rests on another one, and only a yes makes the link', async t => {
   const w = world(t);
   const spec = w.note(SPEC_A), rule = w.note(RULE_A);
