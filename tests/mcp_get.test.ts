@@ -121,7 +121,7 @@ const NOT_FOUND_TEXT = {isError: true, content: [{type: 'text', text: 'NOT_FOUND
 test('own record: the envelope carries the record, closed, and the text content mirrors it', {timeout: HANG_MS}, async t => {
   const {rpc, own} = await server(t);
   const {frame} = await rpc.get(2, own);
-  assert.deepEqual(frame.result.structuredContent, {schema_version: '5', status: 'ok', warnings: [], data: {
+  assert.deepEqual(frame.result.structuredContent, {schema_version: '6', status: 'ok', warnings: [], data: {
     record_id: own, version: 1, source_ref: 'fixture:own', observed_at: '2026-12-01T10:00:00.000Z',
     recorded_at: frame.result.structuredContent.data.recorded_at, text: OWN_TEXT, withdrawn_at: null,
     kind: null, project: null, entered_via: 'direct', principal: 'fixture', status: 'current'}});
@@ -273,7 +273,7 @@ test('the published tool is closed, read-only and versioned, and its bounds are 
   assert.deepEqual(tools.map(tool => tool.name).sort(), ['cortex_context', 'cortex_explain', 'cortex_find', 'cortex_get', 'cortex_history', 'cortex_search', 'cortex_status', 'cortex_usable']);
   const get = tools.find(tool => tool.name === 'cortex_get')!;
   assert.equal(get.annotations.readOnlyHint, true);
-  assert.deepEqual(get._meta, {schema_version: '5'});
+  assert.deepEqual(get._meta, {schema_version: '6'});
   assert.equal(get.inputSchema.additionalProperties, false);
   assert.deepEqual(Object.keys(get.inputSchema.properties), ['record_id']);
   assert.deepEqual(get.inputSchema.required, ['record_id']);
@@ -287,7 +287,7 @@ test('the published tool is closed, read-only and versioned, and its bounds are 
   assert.doesNotMatch(Object.keys(get.inputSchema.properties).join(' '), /namespace|principal/i);
   const out = get.outputSchema;
   assert.equal(out.additionalProperties, false);
-  assert.deepEqual(out.properties.schema_version, {const: '5'});
+  assert.deepEqual(out.properties.schema_version, {const: '6'});
   const data = out.properties.data;
   assert.equal(data.additionalProperties, false);
   assert.deepEqual([...data.required].sort(), ['entered_via', 'kind', 'observed_at', 'principal', 'project', 'record_id', 'recorded_at',

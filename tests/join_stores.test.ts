@@ -1097,7 +1097,7 @@ const NOT_YET: Array<[string, (b: Base) => void]> = [
 // How the guide names each of them.
 const IN_THE_GUIDE: Record<string, string> = {set_aside: 'set aside', unions: 'unions', criteria: 'criteria', conditions: 'conditions between notes',
   sources: 'registered sources', agenda: 'intentions of the agenda', inquiries: 'research inquiries', names: 'things with a name',
-  reviews: 'notes with a review date'};
+  reviews: 'notes with a review date', validity: 'notes that say where they hold or what they may be used for'};
 test('the guide names each thing that stops a join', () => {
   const said = readFileSync(join(ROOT, 'docs/guides/join-stores.md'), 'utf8').split('\n').find(line => line.startsWith('Some things cannot be joined yet'))!;
   for (const [name] of NOT_YET) assert.ok(said.includes(IN_THE_GUIDE[name]!), name);
