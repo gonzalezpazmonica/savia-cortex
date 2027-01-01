@@ -42,6 +42,7 @@ A repair holds the write lock while it runs. Another write waits 10 seconds and 
 | `RECEIPT_UNREADABLE` | A stored receipt is not JSON. |
 | `LINK_MISSING` | A condition, a source, an intention, an inquiry, a note set aside or a union speaks of something that is not in the database. A copy in parts of it cannot be brought back. |
 | `UNION_SENTENCES_WRONG` | A note that joined others does not say rightly where each sentence came from. Read it before you trust that a withdrawal reaches it. |
+| `VALIDITY_INVALID` | Where a note holds, or what it may be used for ([SC-036](../specs/SC-036-conditions-of-use.md)), is not well formed. The note cannot be read and a copy in parts stops at it. With its text at hand, withdraw it and save it again. |
 | `REVIEW_DATE_INVALID` | The review date of a note is not a day. A copy in parts stops at it. |
 | `CONTROL_QUESTION_INVALID` | A control question is not well formed, so it is not asked. A copy in parts stops at it. |
 | `CRITERION_INVALID` | A criterion is not as it was approved, so it does not act. |

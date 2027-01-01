@@ -49,6 +49,9 @@ const ACTIONS = {
     'and a copy in parts (export-set) of it cannot be brought back. Cortex does not repair it and has deleted nothing. ' + RECOVERY,
   UNION_SENTENCES_WRONG: 'this note joined others and does not say rightly which sentence came from which one, so withdrawing one of them may ' +
     'leave its words here. Read it, and withdraw it if it holds what you withdrew. ' + RECOVERY,
+  VALIDITY_INVALID: 'the scope or the use of this note is not well formed, so it cannot be read and a copy in parts (export-set) stops ' +
+    'at it. Cortex does not repair it and has deleted nothing. If you have its text, retire it with `cortex revoke` (expected_version 1, ' +
+    'which erases the text) and save it again. ' + RECOVERY,
   REVIEW_DATE_INVALID: 'the review date of this note is not a day, so its notice can be wrong and a copy in parts (export-set) stops at it. ' +
     'Cortex does not repair it and has deleted nothing. ' + RECOVERY,
   CONTROL_QUESTION_INVALID: 'a control question is not well formed, so it is not asked and a copy in parts (export-set) stops at it. ' +
