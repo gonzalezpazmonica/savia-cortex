@@ -60,28 +60,7 @@ const code = (use: () => unknown) => {
 const RULE = 'Los pedidos del almacén Enebro salen siempre por la mañana';
 const EXCEPTION = 'Con helada se espera al mediodía';
 
-// ── C6: acceptance ─────────────────────────────────────────────────────────
-
-test('A2 C6: without the field the exception is not there; with it, it is whole and says where it came from', async t => {
-  const w = world(t);
-  const rule = w.note(RULE);
-  const exception = w.note(EXCEPTION);
-  await w.link(rule, exception);
-  const plain = w.ask('pedidos del almacén Enebro');
-  assert.deepEqual(everyId(plain), [rule]);
-  assert.ok(!JSON.stringify(plain).includes(EXCEPTION));
-  assert.equal(plain.coverage.expansion, undefined);
-  const reply = w.wide('pedidos del almacén Enebro');
-  assert.deepEqual(added(reply), [['notes', exception, rule]]);
-  assert.deepEqual(reply.notes[1].fragments, [{text: EXCEPTION, start_byte: 0, end_byte: Buffer.byteLength(EXCEPTION)}]);
-  assert.deepEqual([reply.notes[1].version, reply.notes[1].state, reply.grants], [1, 'current', 'none']);
-  assert.deepEqual(reply.coverage.expansion, {added: 1, left_out: 0, other_project: 0});
-  assert.deepEqual([reply.coverage.included, reply.coverage.left_out, reply.state], [2, 0, 'sufficient']);
-  // A card names it too, with its first line.
-  const card = w.wide('pedidos del almacén Enebro', {layer: 'card'});
-  assert.deepEqual(card.notes.map((item: Dict) => [item.id, item.first_line, item.expanded_from]),
-    [[rule, RULE, undefined], [exception, EXCEPTION, rule]]);
-});
+// ── C1 and C2 (the acceptance cases of C6 are in tests/context.test.ts) ─────
 
 test('A2 C1: without the field, or with it false, the bytes are the same', async t => {
   const w = world(t);
@@ -122,27 +101,6 @@ test('A2 C2: one round only', async t => {
   const reply = w.wide('almacén Enebro');
   assert.deepEqual(added(reply), [['notes', second, rule]]);
   assert.ok(!JSON.stringify(reply).includes('cuarto azul'));
-});
-
-test('A2 C2/C6: more conditions than fit: a fixed number, in a fixed order, and the rest is counted', async t => {
-  const w = world(t);
-  const rule = w.note(RULE);
-  const conditions = Array.from({length: MAX_ADDED + 5}, (_, i) => w.note(`Condición inventada ${i}`));
-  for (const id of conditions) await w.link(rule, id);
-  const reply = w.wide('almacén Enebro', {max_bytes: MAX});
-  assert.deepEqual(added(reply).map(([, id]) => id), conditions.slice(0, MAX_ADDED));
-  assert.deepEqual(reply.coverage.expansion, {added: MAX_ADDED, left_out: 5, other_project: 0});
-  assert.deepEqual([reply.state, reply.reasons], ['insufficient', ['did_not_fit']]);
-  assert.equal(JSON.stringify(w.wide('almacén Enebro', {max_bytes: MAX})), JSON.stringify(reply));
-  // By bytes: never over the cap, and what did not fit is counted.
-  for (let max_bytes = MIN; max_bytes <= 9000; max_bytes += 197) {
-    const small = w.wide('almacén Enebro', {max_bytes});
-    const {serialize} = await import('../src/context.ts');
-    assert.ok(Buffer.byteLength(serialize(small)) + 1 <= max_bytes, String(max_bytes));
-    assert.equal(small.coverage.expansion.added, added(small).length);
-    assert.equal(small.coverage.expansion.added + small.coverage.expansion.left_out, conditions.length);
-    assert.equal(small.coverage.included, everyId(small).length);
-  }
 });
 
 test('A2 C2: elements that only come together do not go over the most that is added', async t => {
