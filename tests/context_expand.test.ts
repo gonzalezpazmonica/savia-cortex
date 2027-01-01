@@ -318,6 +318,19 @@ test('A2 C2: what the project leaves out is counted as such at every cap, never 
   }
 });
 
+test('A2 C2: the hidden objection may be against what only comes along, and it counts the same', async t => {
+  const w = world(t);
+  const uno = (text: string) => w.note(text, {project: 'uno'});
+  const [rule, exception, against] = [uno(RULE), uno(EXCEPTION), uno('Nunca se espera')];
+  w.claim({statement: 'Se espera si hiela', support: [{record_id: exception, group: 'a'}], contradiction: [{record_id: against, group: 'b'}]});
+  // The objection of the exception is itself disputed, from the other project.
+  w.claim({statement: 'El acta de la espera vale', support: [{record_id: against, group: 'c'}],
+    contradiction: [{record_id: w.note('No vale', {project: 'dos'}), group: 'd'}]});
+  await w.link(rule, exception);
+  const reply = w.wide('almacén Enebro', {project: 'uno', max_bytes: MAX});
+  assert.deepEqual([everyId(reply), reply.coverage.expansion], [[rule], {added: 0, left_out: 0, other_project: 1}]);
+});
+
 test('A2 C2: with the most already added, what the project leaves out is still counted as such', async t => {
   const w = world(t);
   const uno = (text: string) => w.note(text, {project: 'uno'});
