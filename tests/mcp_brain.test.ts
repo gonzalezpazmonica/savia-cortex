@@ -126,7 +126,8 @@ test('C1: cortex_context gives the same data as the terminal for the same input'
   const {w, first} = scene(t);
   const s = await connect(t, w);
   const intent = 'speed up the lantern pipeline with the shared cache, warm-up and runner';
-  const inputs: Json[] = [{intent}, {intent, layer: 'card'}, {intent, project: 'demo'}, {intent, kinds: ['finding'], max_bytes: 4096},
+  const inputs: Json[] = [{intent}, {intent, layer: 'card'}, {intent, project: 'demo'},
+    {intent, project: 'demo', include_projectless: true}, {intent, project: 'demo', include_projectless: true, layer: 'card'}, {intent, kinds: ['finding'], max_bytes: 4096},
     {intent: 'the of and'}, {layer: 'source', record_id: first, version: 1}, {layer: 'source', record_id: first, version: 2},
     {layer: 'source', record_id: 'absent', version: 1}];
   for (const input of inputs) assert.deepEqual(await s.call('cortex_context', input), context(w, input), JSON.stringify(input));

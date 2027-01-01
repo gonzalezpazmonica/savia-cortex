@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { copyFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { test, type TestContext } from 'node:test';
 import { runAgenda } from '../src/agenda.ts';
 import { serialize } from '../src/context.ts';
@@ -344,6 +345,31 @@ test('A3 C5: shared intentions take no room from what the project has', t => {
   const alone = checked(w.wide('horno', {max_bytes: 6000, layer: 'card'}));
   assert.equal(alone.notes.length, mine.length);
   assert.ok(alone.coverage.from.projectless.left_out > 0 && alone.coverage.from.projectless.included > 0);
+});
+
+test('A3 C2: the counts of use do not put a shared note before one of the project', t => {
+  const w = world(t);
+  const mine = w.note('El horno Arce calienta', 'faro');
+  const shared = w.note('El horno Arce calienta');
+  for (let i = 0; i < 3; i++) w.store.delivered(scope, {hits: [{record_id: shared}]});
+  assert.deepEqual(checked(w.wide('horno Arce calienta')).notes.map((item: Dict) => item.id), [mine, shared]);
+});
+
+// ── a database of before kind and project ──────────────────────────────────
+
+test('A3 C2: in a database of before projects, every note is one without a project', t => {
+  const w = world(t);
+  const old = w.note('El horno Arce antiguo');
+  w.store.close();
+  const db = new DatabaseSync(w.path);
+  for (const {name} of db.prepare("SELECT name FROM sqlite_schema WHERE type='trigger' AND name LIKE 'guard_%'").all()) db.exec(`DROP TRIGGER ${name}`);
+  const columns = db.prepare("SELECT name FROM pragma_table_info('records')").all().map(row => String(row.name));
+  for (const name of ['kind', 'project', 'entered_via', 'principal'].filter(field => columns.includes(field))) db.exec(`ALTER TABLE records DROP COLUMN ${name}`);
+  db.exec('DROP TABLE departures; PRAGMA user_version = 1');
+  db.close();
+  assert.deepEqual(ids(w.ask('horno Arce')), []);
+  assert.deepEqual(checked(w.wide('horno Arce')).notes.map((item: Dict) => [item.id, item.from]), [[old, 'projectless']]);
+  assert.deepEqual(ids(checked(w.wide('horno Arce', {kinds: ['medida']}))), []);
 });
 
 // ── C6: the command says the same ──────────────────────────────────────────
