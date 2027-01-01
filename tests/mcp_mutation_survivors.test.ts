@@ -127,9 +127,9 @@ test('published tool schemas are closed, read-only and match the bounds the serv
     assertClosed(tool.inputSchema as Schema, `${tool.name}.input`, ['cortex_search', 'cortex_find'].includes(tool.name) ? ['limit', 'kind', 'project'] :
       context ? ['intent', 'project', 'kinds', 'layer', 'max_bytes', 'record_id', 'version'] : []);
     // What an element of a context packet has depends on its layer and its list; a claim lists unmet conditions only if it has them.
-    assertClosed(tool.outputSchema as Schema, `${tool.name}.output`, [], context ? ['kind', 'first_line', 'text_bytes', 'fragments',
+    assertClosed(tool.outputSchema as Schema, `${tool.name}.output`, [], context ? ['date_warning', 'kind', 'first_line', 'text_bytes', 'fragments',
       'same_origin_count', 'same_origin', 'disputes', 'group', 'objections', 'support_groups', 'threshold', 'support', 'rests_on'] :
-      tool.name === 'cortex_explain' ? ['conditions_not_met'] : []);
+      tool.name === 'cortex_explain' ? ['conditions_not_met'] : ['cortex_search', 'cortex_find', 'cortex_get'].includes(tool.name) ? ['date_warning'] : []);
   }
 
   // The status input is closed because the server denies any argument.
@@ -234,7 +234,7 @@ test('a wrong command line prints usage on stderr, nothing on stdout, and exits 
     const {code, signal, stdout, stderr} = await launch(t, args);
     assert.deepEqual({code, signal}, {code: 2, signal: null}, label);
     assert.equal(stdout, '', `${label}: stdout is reserved for protocol messages`);
-    assert.match(stderr, /^Usage: node --experimental-strip-types src\/mcp\.ts <scope\.json> <database> \[--proposals <proposal-store> \[--form\] \[--tidy\] \[--criteria\]\]$/m, label);
+    assert.match(stderr, /^Usage: node --experimental-strip-types src\/mcp\.ts <scope\.json> <database> \[--proposals <proposal-store> \[--form\] \[--tidy\] \[--criteria\] \[--names\]\]$/m, label);
     assert.deepEqual(diagnostics(stderr), [], label);
   }
 });

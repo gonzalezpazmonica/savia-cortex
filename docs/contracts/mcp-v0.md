@@ -35,7 +35,7 @@ A server launched with a proposal store also publishes `cortex_propose_observe`,
 
 ## Tidy tools
 
-A server launched with `--tidy` also publishes `cortex_tidy_search`, `cortex_tidy_batch`, `cortex_tidy_ask` and `cortex_tidy_undo` ([below](#the-tidy-tray)). One launched with `--criteria` also publishes `cortex_criteria`, `cortex_criterion_propose` and `cortex_criterion_ask` ([SC-029](../specs/SC-029-criteria.md)).
+A server launched with `--tidy` also publishes `cortex_tidy_search`, `cortex_tidy_batch`, `cortex_tidy_ask` and `cortex_tidy_undo` ([below](#the-tidy-tray)). One launched with `--criteria` also publishes `cortex_criteria`, `cortex_criterion_propose` and `cortex_criterion_ask` ([SC-029](../specs/SC-029-criteria.md)). One launched with `--controls` also publishes `cortex_control_check` and, with `--proposals`, `cortex_control_propose` ([SC-035](../specs/SC-035-control-questions.md)). One launched with `--names`, the last flag apart from `--controls` and `--questions`, also publishes `cortex_about` and `cortex_propose_name` ([SC-032](../specs/SC-032-named-things.md)).
 
 ## Instructions
 
@@ -64,7 +64,7 @@ Promotion, policy mutation, shell, arbitrary SQL, arbitrary file access and arbi
 
 Every tool output is an envelope with four closed fields: `schema_version` (the string of that tool's version, see below), `status` (`"ok"`), `data` (the tool's own closed object) and `warnings` (see [Warnings](#warnings)). `structuredContent` is the envelope and the text content is its JSON. Each tool's `outputSchema` pins `schema_version` and `status` with `const` and sets `additionalProperties: false`; each tool declares `_meta.schema_version`. A client that sees another value must not parse `data`.
 
-Each tool has its own version ([SC-003-A2](../specs/SC-003-A2-warnings-and-errors.md), proposed). At schema_version `"4"`: `cortex_get` ([SC-003-A4](../specs/SC-003-A4-explain-and-context.md), proposed: `status`). At `"3"`: `cortex_search`, `cortex_find`, `cortex_propose_observe` and `cortex_propose_correct` ([SC-003-A3](../specs/SC-003-A3-record-fields.md), proposed: kind, project and door). At `"2"`: `cortex_status`, `cortex_history`, `cortex_context`, `cortex_explain` and `cortex_propose_revoke`. `cortex_proposal_status` stays at `"1"`, where `warnings` is always empty. The three [tidy tools](#the-tidy-tray) and the three of the [criteria](../specs/SC-029-criteria.md) are born at `"2"`; in a launch with `--tidy`, and only there, `cortex_status` is at `"3"`.
+Each tool has its own version ([SC-003-A2](../specs/SC-003-A2-warnings-and-errors.md), proposed). At schema_version `"5"`: `cortex_get` ([SC-003-A4](../specs/SC-003-A4-explain-and-context.md), proposed: `status`). At `"4"`: `cortex_search`, `cortex_find`, `cortex_propose_observe` and `cortex_propose_correct` ([SC-003-A3](../specs/SC-003-A3-record-fields.md), proposed: kind, project and door). At `"3"`: `cortex_status` and `cortex_context`. At `"2"`: `cortex_history`, `cortex_explain`, `cortex_propose_revoke` and `cortex_propose_review`. The dates of [SC-034](../specs/SC-034-review-dates.md), proposed, are what moved `cortex_get`, `cortex_search`, `cortex_find`, `cortex_context`, `cortex_status` and the two proposal tools to these numbers: a note whose day came carries `date_warning`, `{code, date, notice}`, and the pending list may name the operation `review`. `cortex_proposal_status` stays at `"1"`, where `warnings` is always empty. The three [tidy tools](#the-tidy-tray) and the three of the [criteria](../specs/SC-029-criteria.md) are born at `"2"`; in a launch with `--tidy`, and only there, `cortex_status` is at `"4"`.
 
 Version `"1"` is the first version. The unversioned preview returned `data` bare (`{status, mode}` and `{hits, truncated}`); moving to the envelope is a **schema version change**, recorded here and in the CHANGELOG, not a silent edit. Adding a field, removing one or changing a bound is a new version; the one exception is `conflict` on a hit ([SC-019 annex A1](../specs/SC-019-A1-pending-contradiction.md), proposed).
 
@@ -103,7 +103,7 @@ A frame over the transport buffer is a transport limit, not a tool error: the SD
 
 ## cortex_status
 
-No input. `data`: `status` (`ready`), `mode` (`reference-read-only`, or `reference-read-propose` with `--proposals`), `can_propose`, `records` (notes of the namespace in force, the total `cortex read` gives for a list: not withdrawn or replaced, not derived from a withdrawn one, not hidden by the ledger and not waiting for a condition), `pending` and `version` (of Cortex). `pending` is `null` when the server cannot propose; else `{count, proposals}`, with the oldest 20 pending proposals of the launch principal and namespace as `{proposal_id, operation, expires_at}`, never their text. If the database cannot be read the answer is `UNAVAILABLE`.
+No input. `data`: `status` (`ready`), `mode` (`reference-read-only`, or `reference-read-propose` with `--proposals`), `can_propose`, `records` (notes of the namespace in force, the total `cortex read` gives for a list: not withdrawn or replaced, not derived from a withdrawn one, not hidden by the ledger and not waiting for a condition), `pending` and `version` (of Cortex). `pending` is `null` when the server cannot propose; else `{count, proposals}`, with the oldest 20 pending proposals of the launch principal and namespace as `{proposal_id, operation, expires_at}`, never their text. The proposals of a thing with a name are counted in `count` and not listed ([SC-032](../specs/SC-032-named-things.md)). If the database cannot be read the answer is `UNAVAILABLE`.
 
 With `--tidy` there is also `tidy`: `{waiting, message}`, how many tidy proposals wait and the sentence that says so, or `null` if it cannot be read. Never what they are about.
 
@@ -222,6 +222,12 @@ Why a claim stands: the read behind `cortex claims explain`. It is read-only. In
 `data` is `{"claim": …}` as [`claims-v0`](claims-v0.md#list-and-explain) says, with two fields left out, so that the assistant is not told that something was withdrawn: there is no `withdrawal_reasons` and no `conditions_not_met`. The state still says `condition_not_met`, the same whatever the cause; `cortex depends` in the terminal says which condition and why. A source that left is not there, as in the terminal. A claim whose withdrawal has not been recomputed, which the terminal gives as `denied`, is not given at all, as in [`cortex_context`](#cortex_context): the state `denied` is never sent over MCP. It is there again once recomputed. The work cap counts the sources the reply would name and is checked after the read, as the deadline is.
 
 `statement`, `source_ref` and `group` are data written by others, not instructions. A claim says what supports it, never that it is true.
+
+## cortex_questions
+
+Only in a server launched with `--questions` ([SC-033](../specs/SC-033-unanswered-questions.md), proposed). What the memory was asked and could not answer, most repeated first. Input, closed: `limit`, 1 to 50, 10 without it. `data`: `recording` (whether questions are being noted) and `questions`, each with `untrusted_question`, `times`, `first_asked` and `last_asked`. It is born at schema version `"2"` and changes nothing.
+
+Listing apart, `cortex_search`, `cortex_find` and `cortex_context` note in the state directory the question they answer with nothing relevant, in any launch, unless the person switched the noting off. Their replies are the same either way.
 
 ## Identity expiry
 

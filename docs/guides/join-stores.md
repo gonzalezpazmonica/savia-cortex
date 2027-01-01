@@ -13,7 +13,7 @@ Join one source at a time. The first join decides nothing about the next one.
 
 ## What stops a join
 
-Some things cannot be joined yet. If the source has notes set aside, unions made with sentences, criteria, conditions between notes, registered sources, intentions of the agenda or research inquiries, the summary counts them under `cannot_join_yet` and gives no fingerprint; `apply` answers `JOIN_NOT_YET`. It is the same if a note of the source is already in the destination but is not in use there, because it is set aside, belongs to its agenda or has a condition that is not met, or if it would stop being in use because your answers withdraw or replace its condition. In that last case another answer may let the join go on. Nothing is copied or written: go on using the two memories apart.
+Some things cannot be joined yet. If the source has notes set aside, unions made with sentences, criteria, conditions between notes, registered sources, intentions of the agenda, research inquiries, things with a name or notes with a review date, the summary counts them under `cannot_join_yet` and gives no fingerprint; `apply` answers `JOIN_NOT_YET`. It is the same if a note of the source is already in the destination but is not in use there, because it is set aside, belongs to its agenda or has a condition that is not met, or if it would stop being in use because your answers withdraw or replace its condition. In that last case another answer may let the join go on. Nothing is copied or written: go on using the two memories apart.
 
 ## 1. Read the summary
 
@@ -75,6 +75,10 @@ cp copies/before-join-<date>/cortex.sqlite main/cortex.sqlite
 Notes saved after the copy are lost, and so is the joined content until you join again. A note withdrawn since then is hidden but its text is in the file again: the commands warn `WITHDRAWN_BY_LEDGER`, and `revoke` erases it.
 
 The copy holds the texts of that day, also those you withdraw later. Once you are sure, delete it, and the old source with it.
+
+## Control questions
+
+Those of the source are joined too. After joining, a line says how all of them [answer](control-questions.md) compared with before.
 
 ## What does not come
 

@@ -335,7 +335,7 @@ cortex ordenar aplicar  <scope.json> <database> <proposal-store> [--json] < orde
 cortex ordenar deshacer <scope.json> <database> <proposal-store> <batch_id|proposal_id|criterion_id> [--yes] [--json]
 ```
 
-`buscar --con-modelo` searches with the rules and then shows the notice of the model, without sending anything; with `--huella` and its fingerprint it asks. `--json` adds `model` with the objects of that section. With `--unir` it asks which sentences to join instead, and `--json` adds `unions`. Without `--con-modelo`, `buscar` neither reads the configuration of the model nor calls it.
+`buscar --con-modelo` searches with the rules and then shows the notice of the model, without sending anything; with `--huella` and its fingerprint it asks. `--json` adds `model` with the objects of that section. With `--unir` it asks which sentences to join instead, and `--json` adds `unions`. When the search also proposes dates written in the notes ([SC-034](../specs/SC-034-review-dates.md)), which wait in the queue of proposals and are not cards, `--json` adds `dates_proposed`, how many. Without `--con-modelo`, `buscar` neither reads the configuration of the model nor calls it.
 
 `--json` prints the objects above, with hidden characters escaped as `\uXXXX`. That of `lista` adds `criteria`: what they resolved since the last time (`resolved`), those that stopped (`stopped`), the cards on which two clash (`clashes`) and how many rules wait for a yes (`suggested`). Without it the output is plain Spanish, with every text behind a `|` margin. `ver` with a batch or a card already applied shows what undoing it would do, as `deshacer` without `--yes`.
 

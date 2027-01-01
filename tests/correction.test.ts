@@ -324,7 +324,7 @@ test('C6: a database and a proposal store made before this change open, keep the
   readOnly.close();
   assert.deepEqual(reply(f.cli('list', ['--json'])).proposals.map((p: Json) => p.proposal_id),
     [waiting.proposal_id, leaving.proposal_id]);
-  assert.equal(version(f.proposals), 2);
+  assert.equal(version(f.proposals), 4);
   reply(accept(f, waiting));
   reply(accept(f, leaving));
   reply(accept(f, f.propose('correct', correction(old))));
@@ -339,7 +339,7 @@ test('C6: the migration of the proposal store, killed at each step, is finished 
     const run = await f.launch('list', [], {hook: true, env: {CORTEX_KILL_AT: String(n)}});
     if (run.signal !== 'SIGKILL') { assert.ok(n > 3, run.stderr); break; }
     assert.equal(f.shown(waiting.proposal_id).state, 'PENDING', `step ${n}`);
-    assert.equal(version(f.proposals), 2, `step ${n}`);
+    assert.equal(version(f.proposals), 4, `step ${n}`);
   }
 });
 

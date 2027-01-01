@@ -6,6 +6,7 @@ import { type Item, type Packet, parseRequest, serialize, type SourceReply } fro
 import { CortexError } from './errors.ts';
 import { isExpired, loadIdentity } from './identity.ts';
 import { visible } from './proposal_view.ts';
+import { noteRead } from './questions.ts';
 import { type Dict, object } from './schema.ts';
 import { Store } from './store.ts';
 
@@ -101,6 +102,7 @@ export async function runContext(argv: string[]) {
       const reply = store.reader(identity.scope).context(input);
       process.stdout.write(flags.includes('--json') ? serialize(reply) + '\n' : describe(reply));
       store.delivered(identity.scope, reply);
+      noteRead(store, database, identity.scope.namespace, 'context', input, reply);
     } finally {
       for (const warning of store.warnings) process.stderr.write(JSON.stringify(warning) + '\n');
       store.close();

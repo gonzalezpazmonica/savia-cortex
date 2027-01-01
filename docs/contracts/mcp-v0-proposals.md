@@ -5,7 +5,7 @@
 ## Launch
 
 ```text
-node --experimental-strip-types src/mcp.ts <scope.json> <database> [--proposals <proposal-store> [--form] [--tidy] [--criteria]]
+node --experimental-strip-types src/mcp.ts <scope.json> <database> [--proposals <proposal-store> [--form] [--tidy] [--criteria] [--names]]
 ```
 
 The proposal tools exist only when the launch names a proposal store with `--proposals`. Without it the server publishes the read tools alone, their names answer `UNKNOWN_TOOL`, and no file is created. No environment variable publishes them: `CORTEX_PROPOSALS_DB` is read by the command line only: by `restore`, and by `search`, `find` and `read` to [mark disputed hits](../specs/SC-019-A1-pending-contradiction.md).
@@ -24,11 +24,13 @@ The proposal store is a SQLite file of its own, created with mode 0600. The serv
 
 **A text that is already kept.** `cortex_propose_observe` answers `state` `ALREADY_SAVED` with `record_id` and `message`, and stores no proposal; so does `cortex_propose_correct` when the note already says that. A call with an `idempotency_key` used before is a replay and returns its receipt. If a note differs only in spaces, capitals, accents, kind or project, the proposal is stored and `data` carries `similar` (up to 10 record ids) and `message`; the person chooses. A correction to a text that another note holds is stored too, with `already_saved` and `message`: accepting it leaves that note in force and moves the corrected one to the history. These fields are read at the time of the call, as the warnings are, also in a replay. None of them says that a text was withdrawn before (rule 5 of [SC-014](../specs/SC-014-withdrawn-content-seen-again.md)).
 
+**Dates** ([SC-034](../specs/SC-034-review-dates.md), proposed). A note and a correction take `valid_until` or `review_on`, optional, `YYYY-MM-DD`. `cortex_propose_review` takes `record_id`, `expected_version` and one of: a date (with `still_valid: true` if the person checked it), `set_aside: true` or `no_date: true`; `provenance` and `idempotency_key` as in the others. It is decided in the terminal. A client that does not send them works as before.
+
 <a id="kind-and-project"></a>**Kind and project** ([SC-003-A3](../specs/SC-003-A3-record-fields.md), proposed). Up to 128 UTF-8 bytes each, kept as sent, never read from the text. A correction that does not give them keeps those of the old note; a value changes them and `null` takes them away, also when the text stays the same. The form shows them with the exact text: in the line under the question when there is one text, and before each text when there are several. If all of it does not fit uncut, or a name has the quotes `«»` that set the texts apart, nobody is asked and the proposal waits for the terminal. A note saved by a yes in the form says `form` in `entered_via`; one accepted by the local command, `terminal`.
 
 Each `outputSchema` declares closed forms, the success envelope (two, where `ALREADY_SAVED` exists) and the refusal `{"error": "<CODE>"}`, because the SDK client validates `structuredContent` on refusals too.
 
-A successful output is the envelope of the [schema version](mcp-v0.md#schema-version) of its tool (`"3"` for a note and a correction, `"2"` for a revocation, `"1"` for `cortex_proposal_status`), with the SC-008 proposal receipt as `data` and the [warnings](mcp-v0.md#warnings) of the database. `request_id`, `provenance` and `receipt_ref` of the common response are not shipped: `data.receipt` identifies the receipt, and a replay has to answer the same receipt. A receipt reports the creation only; its `state` is always `PENDING`, also in a replay of a proposal that has since ended.
+A successful output is the envelope of the [schema version](mcp-v0.md#schema-version) of its tool (`"4"` for a note and a correction, `"2"` for a revocation and a review, `"1"` for `cortex_proposal_status`), with the SC-008 proposal receipt as `data` and the [warnings](mcp-v0.md#warnings) of the database. `request_id`, `provenance` and `receipt_ref` of the common response are not shipped: `data.receipt` identifies the receipt, and a replay has to answer the same receipt. A receipt reports the creation only; its `state` is always `PENDING`, also in a replay of a proposal that has since ended.
 
 The server stores, apart from the client's claimed `provenance`, the launch principal, the time it received the call and the client name and version declared at initialization, which are untrusted. A name or version the store cannot hold is left out.
 

@@ -8,8 +8,10 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { type Answers, completeLedger, criteriaIn, type Hidden, leaving, MAX_BUNDLE_BYTES, MAX_BUNDLE_RECORDS, readAside, readLeft, readText, readUnion, restoredCheck, sayUnchecked, unionsOwed, unionsRight, validateNote } from './bundle.ts';
 import { condition, MATCHES, MAX_CONDITIONS } from './agenda.ts';
+import { ANSWERS, FIELDS, isDay } from './review.ts';
 import { SEEN } from './attention.ts';
 import * as claims from './claims.ts';
+import * as control from './control.ts';
 import * as criteria from './criteria.ts';
 import { GROUP } from './dependencies.ts';
 import { CortexError } from './errors.ts';
@@ -19,9 +21,11 @@ import { currentWatermark, type Ledger, ledgerPaths, type Named, WATERMARK, with
 import { readKeyring } from './marks.ts';
 import { redact } from './reads.ts';
 import * as relevance from './relevance.ts';
+import { folded, MAX_CLASS_BYTES, nameFrom } from './names.ts';
 import { ROLES, SAYS } from './research.ts';
-import { ABANDON_CODES, AGENDA_TYPES, bounded, type Dict, integer, object, type RecordRow, type Scope, markUnchecked, sha, SOURCE_STATES, timestamp } from './schema.ts';
+import { DOORS, ABANDON_CODES, AGENDA_TYPES, bounded, type Dict, integer, object, type RecordRow, type Scope, markUnchecked, sha, SOURCE_STATES, timestamp } from './schema.ts';
 import { IMPORT_REASONS, withdrawnForm } from './sources.ts';
+import { COLUMNS, type Words, wordsIn } from './words.ts';
 
 const FORMAT = 5;
 const MAX_PARTS = 32_768;
@@ -58,6 +62,9 @@ type Section = {
   read: (value: unknown) => object;
   // What the items are ordered by, each greater than the one before. Without it they go in the order they were written.
   key?: (item: any) => string[];
+  // Named in the manifest only when the copy has any: a copy without it is read as it always was, and a version of Cortex
+  // that does not know the section refuses one that has it.
+  optional?: true;
 };
 
 const id = (value: unknown) => bounded(value, 128);
@@ -274,6 +281,18 @@ export const SECTIONS: Section[] = [
       return {of: oneOf(data.of, ['intention', 'claim']), id: id(data.id), position: count(data.position, 1), until: timestamp(data.until),
         seen: JSON.stringify(listOf(JSON.parse(String(data.seen)), mark => matches(mark, SEEN))), recorded_at: timestamp(data.recorded_at)};
     }},
+  // SC-034: what was answered about the date of each note.
+  // Optional: a copy made before SC-034 has no section of dates, and one without dates is the very one it was.
+  {name: 'reviews', optional: true, table: 'note_reviews', columns: ['record_id', 'position', 'answer', 'kind', 'date', 'via', 'recorded_at'],
+    items: source => rows(source, 'record_id, position, answer, kind, date, via, recorded_at', 'note_reviews', 'rowid'),
+    read(value) {
+      const data = object(value);
+      const answer = oneOf(data.answer, ANSWERS);
+      const dated = answer === 'dated' || answer === 'still_valid';
+      if (dated && !isDay(data.date)) throw new CortexError('INVALID_BUNDLE');
+      return {record_id: id(data.record_id), position: count(data.position, 1), answer, kind: dated ? oneOf(data.kind, FIELDS) : null,
+        date: dated ? String(data.date) : null, via: oneOf(data.via, DOORS), recorded_at: timestamp(data.recorded_at)};
+    }},
   {name: 'research', table: 'research', columns: ['id', 'question_id', 'version', 'recorded_at'],
     items: source => rows(source, 'id AS research_id, question_id, version, recorded_at', 'research', 'rowid'),
     read(value) {
@@ -295,6 +314,35 @@ export const SECTIONS: Section[] = [
       const data = object(value);
       return {research_id: id(data.research_id), position: count(data.position, 1), claim_id: id(data.claim_id), record_id: id(data.record_id),
         version: count(data.version, 1), recorded_at: timestamp(data.recorded_at)};
+    }},
+  // SC-032. Optional: a copy without things is the very one it was.
+  {name: 'entities', optional: true, table: 'entities', columns: ['id', 'class', 'merged_into', 'recorded_at'],
+    items: source => rows(source, 'id AS entity_id, class, merged_into, recorded_at', 'entities', 'rowid'),
+    read(value) {
+      const data = object(value);
+      return {entity_id: id(data.entity_id), class: bounded(data.class, MAX_CLASS_BYTES), merged_into: label(data.merged_into),
+        recorded_at: timestamp(data.recorded_at)};
+    }},
+  {name: 'entity_names', optional: true, table: 'entity_names', columns: ['entity_id', 'name', 'recorded_at'],
+    omitted: {folded: 'worked out from the name'},
+    items: source => rows(source, 'entity_id, name, recorded_at', 'entity_names', 'rowid'),
+    read(value) {
+      const data = object(value);
+      return {entity_id: id(data.entity_id), name: nameFrom(data.name), recorded_at: timestamp(data.recorded_at)};
+    }},
+  {name: 'entity_exclusions', optional: true, table: 'entity_exclusions', columns: ['entity_id', 'record_id', 'recorded_at'],
+    items: source => rows(source, 'entity_id, record_id, recorded_at', 'entity_exclusions', 'rowid'),
+    read(value) {
+      const data = object(value);
+      return {entity_id: id(data.entity_id), record_id: id(data.record_id), recorded_at: timestamp(data.recorded_at)};
+    }},
+  // SC-035.
+  {name: 'control_questions', table: 'control_questions', columns: control.COLUMNS, optional: true,
+    items: source => rows(source, 'id, question, read, expected, absent, principal, recorded_at', 'control_questions', 'rowid'),
+    read(value) {
+      const data = object(value);
+      const {expected, absent, ...held} = control.questionFrom({...data, expected: JSON.parse(String(data.expected)), absent: JSON.parse(String(data.absent))});
+      return {...held, expected: JSON.stringify(expected), absent: JSON.stringify(absent), recorded_at: timestamp(held.recorded_at)};
     }},
 ];
 
@@ -319,9 +367,9 @@ const work = (name: keyof typeof WORK) => `temp.restoring_${name}`;
 // its text. `where` is for a column that speaks of one thing or another, and `rows` for what is inside a column.
 type Link = {table: string; column: string; to: Array<keyof typeof HELD>; where?: string; rows?: string};
 const heldIn = (table: string) => (column: string) => `SELECT 1 FROM ${table} WHERE namespace=:ns AND id=t.${column}`;
-const HELD = {note: heldIn('records'), claim: heldIn('claims'), source: heldIn('sources'), intention: heldIn('agenda'), inquiry: heldIn('research'),
+const HELD = {note: heldIn('records'), claim: heldIn('claims'), source: heldIn('sources'), intention: heldIn('agenda'), inquiry: heldIn('research'), thing: heldIn('entities'),
   revision: (column: string) => `SELECT 1 FROM source_revisions WHERE namespace=:ns AND source_id=t.${column} AND revision=t.revision`};
-const HOLDS: Record<keyof typeof HELD, string> = {note: 'records', claim: 'claims', source: 'sources', intention: 'agenda', inquiry: 'research', revision: 'source_revisions'};
+const HOLDS: Record<keyof typeof HELD, string> = {note: 'records', claim: 'claims', source: 'sources', intention: 'agenda', inquiry: 'research', thing: 'entities', revision: 'source_revisions'};
 const LINKS: Link[] = [
   {table: 'dependencies', column: 'dependent_id', to: ['note', 'claim']},
   {table: 'dependencies', column: 'condition_id', to: ['note', 'claim']},
@@ -336,6 +384,7 @@ const LINKS: Link[] = [
   {table: 'agenda_outcomes', column: 'proof_id', to: ['note']},
   {table: 'agenda_deferrals', column: 'id', to: ['intention'], where: "of='intention'"},
   {table: 'agenda_deferrals', column: 'id', to: ['claim'], where: "of='claim'"},
+  {table: 'note_reviews', column: 'record_id', to: ['note']},
   {table: 'research', column: 'question_id', to: ['note']},
   ...['research_links', 'research_reopenings'].map((table): Link => ({table, column: 'research_id', to: ['inquiry']})),
   {table: 'research_links', column: 'ref_id', to: ['claim'], where: "role IN ('hypothesis','conclusion')"},
@@ -345,6 +394,10 @@ const LINKS: Link[] = [
   ...['test_id', 'after_id'].map((column): Link => ({table: 'research_links', column, to: ['note']})),
   {table: 'research_reopenings', column: 'claim_id', to: ['claim']},
   {table: 'research_reopenings', column: 'record_id', to: ['note']},
+  {table: 'entities', column: 'merged_into', to: ['thing']},
+  {table: 'entity_names', column: 'entity_id', to: ['thing']},
+  {table: 'entity_exclusions', column: 'entity_id', to: ['thing']},
+  {table: 'entity_exclusions', column: 'record_id', to: ['note']},
 ];
 
 // Those of the notes set aside: of a copy, before they are written as the rest is going to stay.
@@ -394,13 +447,15 @@ export function uncovered(db: DatabaseSync): string[] {
 }
 
 // The request of both commands. `history` is only of the export.
-export function setRequest(input: unknown, exporting: boolean): {directory: string; withHistory: boolean} {
+export function setRequest(input: unknown, exporting: boolean): {directory: string; withHistory: boolean; withQuestions: boolean} {
   const data = object(input);
-  const keys = ['directory', 'namespace', ...(exporting ? ['history'] : [])];
-  if (Object.keys(data).some(key => !keys.includes(key)) || (data.history !== undefined && typeof data.history !== 'boolean')) {
+  // SC-035: the control questions are text of the person, and can be left out of a copy that is for somebody else.
+  const keys = ['directory', 'namespace', ...(exporting ? ['history', 'control_questions'] : [])];
+  if (Object.keys(data).some(key => !keys.includes(key)) || (data.history !== undefined && typeof data.history !== 'boolean') ||
+      (data.control_questions !== undefined && typeof data.control_questions !== 'boolean')) {
     throw new CortexError('INVALID_INPUT');
   }
-  return {directory: resolve(bounded(data.directory, 4096)), withHistory: data.history === true};
+  return {directory: resolve(bounded(data.directory, 4096)), withHistory: data.history === true, withQuestions: data.control_questions !== false};
 }
 
 // The snapshot: a private database file with what the copy is going to carry, taken in one go under the write lock, so
@@ -448,9 +503,19 @@ function openSnapshot(file: string, partial: string): DatabaseSync {
 }
 
 // What is not to be given, as the database and its ledger say it now: with the write lock no withdrawal is half way.
-type Kept = {hidden: Set<string>; away: Set<string>; withheld: Set<string>; named: Set<string>; owed: Set<string>; barred: Set<string>};
+type Kept = {hidden: Set<string>; away: Set<string>; withheld: Set<string>; named: Set<string>; owed: Set<string>; barred: Set<string>;
+  quoting: Quoting[]};
+// The rows of a section, by their place in the file, whose words say something withdrawn, and what is done with them.
+type Quoting = Words & {table: string; places: number[]};
 
-function keptBack(db: DatabaseSync, ledger: Ledger, namespace: string, {hiddenByLedger, gone}: Hidden): Kept {
+// Every field of words that a section carries (src/words.ts), with what the copy may not take of it as it is.
+function quotingRows(db: DatabaseSync, ledger: Ledger, namespace: string): Quoting[] {
+  return TABLES.flatMap(({table}) => wordsIn(COLUMNS[table]).map(words => ({...words, table,
+    places: db.prepare(`SELECT rowid AS place, ${words.field} AS said FROM ${table} WHERE namespace=?`).all(namespace)
+      .filter(row => within(ledger, namespace, String(row.said)).length > 0).map(row => Number(row.place))})));
+}
+
+function keptBack(db: DatabaseSync, ledger: Ledger, namespace: string, {hiddenByLedger, gone}: Hidden, withQuestions: boolean): Kept {
   // What derives from a note that only the ledger knows as withdrawn is as hidden as if the database knew.
   const named = hiddenByLedger();
   const below = claims.descendants(db, namespace, [...named], Infinity)!;
@@ -463,7 +528,8 @@ function keptBack(db: DatabaseSync, ledger: Ledger, namespace: string, {hiddenBy
     .filter(row => hidden.has(String(row.record_id)) || held.get(namespace, String(row.record_id)) === undefined).map(row => String(row.claim_id)));
   const given = new Set(criteriaIn(db, ledger, namespace).map(row => row.criterion_id));
   const barred = new Set(criteria.stored(db, namespace).map(row => row.criterion_id).filter(name => !given.has(name)));
-  return {named, away, hidden, withheld, owed: unionsOwed(db, namespace), barred};
+  if (!withQuestions) for (const held of control.stored(db, namespace)) barred.add(held.id);
+  return {named, away, hidden, withheld, owed: unionsOwed(db, namespace), barred, quoting: quotingRows(db, ledger, namespace)};
 }
 
 // How long the others may be kept from saving: well under what a save waits (BUSY_TIMEOUT_MS of src/store.ts). A snapshot
@@ -475,7 +541,7 @@ class TooSlow extends Error {}
 
 // The rows of the namespace go to the snapshot, without what is not to be given. SQLite copies them from one file to the
 // other, which takes a fraction of what bringing each row here would; nothing is indexed until the others can go on.
-function takeSnapshot(to: DatabaseSync, path: string, namespace: string, {hidden, away, withheld, barred}: Kept, withHistory: boolean,
+function takeSnapshot(to: DatabaseSync, path: string, namespace: string, {hidden, away, withheld, barred, quoting}: Kept, withHistory: boolean,
     late: () => boolean) {
   to.prepare('ATTACH ? AS src').run(path);
   // Withdrawn, and its text is still there: the copy stops, as `export` does.
@@ -508,7 +574,15 @@ function takeSnapshot(to: DatabaseSync, path: string, namespace: string, {hidden
       erased: `CASE WHEN ${known} AND form IS NULL) THEN 1 ELSE erased END`},
   };
   // A rule that names a withdrawn text would be its text again.
-  const only: Record<string, string> = {criteria: ` AND NOT ${among('barred')}`};
+  const only: Record<string, string> = {criteria: ` AND NOT ${among('barred')}`, control_questions: ` AND NOT ${among('barred')}`};
+  // Nor the words of what SC-032 and SC-035 keep: the row is left out, or goes with the plain word in their place.
+  quoting.forEach(({table, field, rule, places}, at) => {
+    to.exec(`CREATE TEMP TABLE quoting_${at} (place INTEGER PRIMARY KEY)`);
+    to.prepare(`INSERT INTO quoting_${at} SELECT value FROM json_each(?)`).run(JSON.stringify(places));
+    const among = `rowid IN (SELECT place FROM temp.quoting_${at})`;
+    if (rule === 'drop') only[table] = `${only[table] ?? ''} AND NOT ${among}`;
+    else if (rule !== 'held') (change[table] ??= {})[field] = `CASE WHEN ${among} THEN '${rule.instead}' ELSE ${field} END`;
+  });
   for (const {table, columns, omitted} of TABLES) {
     const all = ['namespace', ...columns, ...Object.keys(omitted ?? {})];
     to.exec(`CREATE TABLE ${table} AS SELECT ${all.join()} FROM src.${table} WHERE 0`);
@@ -638,7 +712,7 @@ function inTurn<T>(db: DatabaseSync, take: () => T): T {
 }
 
 export function exportSet({db, ledger, path, namespace, hidden, transaction}: Exporting, input: unknown) {
-  const {directory, withHistory} = setRequest(input, true);
+  const {directory, withHistory, withQuestions} = setRequest(input, true);
   const set_id = randomUUID();
   const name = randomUUID();
   const partial = join(dirname(directory), partialName(name));
@@ -659,7 +733,7 @@ export function exportSet({db, ledger, path, namespace, hidden, transaction}: Ex
       removeLeftovers(beside);
       checkDestination(directory);
       completeLedger(db, ledger);
-      const kept = keptBack(db, ledger, namespace, hidden);
+      const kept = keptBack(db, ledger, namespace, hidden, withQuestions);
       snapshot = openSnapshot(file, partial);
       try { takeSnapshot(snapshot, beside, namespace, kept, withHistory, () => lockClock() > until); } catch (error) { discard(); throw error; }
       return {kept, watermark: currentWatermark(db, ledger, namespace)};
@@ -680,12 +754,16 @@ export function exportSet({db, ledger, path, namespace, hidden, transaction}: Ex
     }
     for (const found of ways(source)) if (isHistory(found)) manifest.history_left_out++;
     manifest.history_left_out -= manifest.sections.history;
+    for (const {name, optional} of SECTIONS) if (optional && manifest.sections[name] === 0) delete manifest.sections[name];
     writeNew(join(partial, MANIFEST), Buffer.from(manifestText(manifest), 'utf8'));
     flushFolder(partial);
     publish(partial, directory);
     // The copy is there already: a folder that cannot be flushed does not undo it.
     try { flushFolder(dirname(directory)); } catch { /* see above */ }
-    return {set_id, parts: manifest.parts.length, records: manifest.sections.notes, history_left_out: manifest.history_left_out, watermark};
+    const questions = manifest.sections.control_questions;
+    // SC-035: they are the person's own words, so the answer says when the copy carries them.
+    return {set_id, parts: manifest.parts.length, records: manifest.sections.notes, history_left_out: manifest.history_left_out, watermark,
+      ...(questions && {control_questions: questions})};
   } catch (error) {
     rmSync(partial, {recursive: true, force: true});
     const {syscall, code, errcode} = error as {syscall?: string; code?: string; errcode?: number};
@@ -743,7 +821,8 @@ export function readManifest(directory: string): Manifest {
     const sections = object(data.sections);
     if (!Array.isArray(data.parts) || data.parts.length > MAX_PARTS) throw altered;
     manifest = {schema_version: FORMAT, kind: 'set', set_id: matches(data.set_id, UUID), namespace: id(data.namespace),
-      exported_at: timestamp(data.exported_at), sections: Object.fromEntries(SECTIONS.map(({name}) => [name, count(sections[name])])),
+      exported_at: timestamp(data.exported_at), sections: Object.fromEntries(SECTIONS.filter(({name, optional}) => !optional || sections[name] !== undefined)
+        .map(({name, optional}) => [name, count(sections[name], optional ? 1 : 0)])),
       history_left_out: count(data.history_left_out),
       parts: data.parts.map((value, at) => {
         const part = object(value);
@@ -754,7 +833,7 @@ export function readManifest(directory: string): Manifest {
   // Written again from what was understood of it: any other byte is a change.
   if (manifestText(manifest) !== read.text) throw altered;
   const order = manifest.parts.map(part => SECTIONS.findIndex(({name}) => name === part.section));
-  if (order.some((place, at) => at > 0 && place < order[at - 1]) || SECTIONS.some(({name}) => manifest.sections[name] !==
+  if (order.some((place, at) => at > 0 && place < order[at - 1]) || SECTIONS.some(({name}) => (manifest.sections[name] ?? 0) !==
       manifest.parts.reduce((sum, part) => sum + (part.section === name ? part.items : 0), 0))) {
     throw invalid('SET_MANIFEST_ALTERED', 'what the manifest says of its parts does not add up');
   }
@@ -872,10 +951,24 @@ export function restoreSet({db, ledger, namespace, named, insert, answers}: Rest
   const items = (section: string) => itemsOf(set, section);
   const now = new Date().toISOString();
   const holds = (sql: string, ...values: string[]) => db.prepare(`SELECT 1 WHERE EXISTS (${sql})`).get(...values) !== undefined;
+  // As with a criterion, no words that say something withdrawn since are written, in a copy made before that too
+  // (src/words.ts). An item names each field of words as its column does.
+  function* given(table: string, from: Iterable<any>) {
+    const words = wordsIn(COLUMNS[table]);
+    next: for (const item of from) {
+      let kept = item;
+      for (const {field, rule} of words) {
+        if (within(ledger, namespace, item[field]).length === 0) continue;
+        if (rule === 'drop') continue next;
+        if (rule !== 'held') kept = {...kept, [field]: rule.instead};
+      }
+      yield kept;
+    }
+  }
   const write = (section: string, table: string, values: (item: any) => Array<string | number | null>,
       from: Iterable<any> = items(section)) => {
     let add: ReturnType<DatabaseSync['prepare']> | undefined;
-    for (const item of from) {
+    for (const item of given(table, from)) {
       const row = values(item);
       add ??= db.prepare(`INSERT INTO ${table} VALUES(${row.map(() => '?').join()})`);
       try { add.run(...row); } catch (error) {
@@ -1024,6 +1117,7 @@ export function restoreSet({db, ledger, namespace, named, insert, answers}: Rest
   // SC-029: as with `restore`, one that names a text withdrawn since is left out.
   write('criteria', 'criteria', row => [namespace, row.criterion_id, row.principal, row.text, JSON.stringify(row.rule), row.hash, row.state, row.via,
     row.approved_at, row.changed_at, 0], [...items('criteria')].filter(row => criteria.wordsOf(row.rule).every(name => within(ledger, namespace, name).length === 0)));
+  write('control_questions', 'control_questions', row => [namespace, row.id, row.question, row.read, row.expected, row.absent, row.principal, row.recorded_at]);
 
   const claim = claims.restorer(db, namespace, check.look);
   // There are never more than claims.MAX_CLAIMS, so they are put in their order here.
@@ -1072,10 +1166,14 @@ export function restoreSet({db, ledger, namespace, named, insert, answers}: Rest
   });
   write('agenda_outcomes', 'agenda_outcomes', row => [namespace, row.agenda_id, row.position, row.how, row.proof_id, row.reason_code, row.recorded_at]);
   write('agenda_deferrals', 'agenda_deferrals', row => [namespace, row.of, row.id, row.position, row.until, row.seen, row.recorded_at]);
+  write('reviews', 'note_reviews', row => [namespace, row.record_id, row.position, row.answer, row.kind, row.date, row.via, row.recorded_at]);
   write('research', 'research', row => [namespace, row.research_id, row.question_id, row.version, row.recorded_at]);
   write('research_links', 'research_links', row => [namespace, row.research_id, row.position, row.role, row.ref_id, row.version, row.about, row.says,
     row.test_id, row.after_id, row.recorded_at]);
   write('research_reopenings', 'research_reopenings', row => [namespace, row.research_id, row.position, row.claim_id, row.record_id, row.version, row.recorded_at]);
+  write('entities', 'entities', row => [namespace, row.entity_id, row.class, row.merged_into, row.recorded_at]);
+  write('entity_names', 'entity_names', row => [namespace, row.entity_id, folded(row.name), row.name, row.recorded_at]);
+  write('entity_exclusions', 'entity_exclusions', row => [namespace, row.entity_id, row.record_id, row.recorded_at]);
   checkLinks(db, namespace);
   // Every source has a revision, from when it was written down.
   if (holds('SELECT 1 FROM sources s WHERE NOT EXISTS (SELECT 1 FROM source_revisions WHERE namespace=s.namespace AND source_id=s.id)')) throw disagree();

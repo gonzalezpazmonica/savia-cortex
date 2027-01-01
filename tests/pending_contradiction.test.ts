@@ -272,7 +272,7 @@ test('C7: over MCP the mark is an optional field of the published schema, in the
     assert.ok(!hit.required.includes('conflict'));
     // The client validates the reply against the schema it was given.
     const reply = await withTray.callTool({name, arguments: {query, limit: 5}}) as Json;
-    assert.equal(reply.structuredContent.schema_version, '3');
+    assert.equal(reply.structuredContent.schema_version, '4');
     assert.deepEqual(flags(reply.structuredContent.data)[f.a], flagged(f.proposal));
   }
   const without = await connect([]);

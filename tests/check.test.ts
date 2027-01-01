@@ -602,3 +602,18 @@ test('a database made before those tables is checked without them', t => {
   db.close();
   assert.equal(check(w).healthy, true);
 });
+
+// A problem without `action` tells the person that something is wrong and not what to do.
+test('every code of the check says what to do and is in the guide', () => {
+  const root = fileURLToPath(new URL('..', import.meta.url));
+  const source = readFileSync(join(root, 'src/check.ts'), 'utf8');
+  const table = /const ACTIONS = \{\n([^]*?)\n\};/.exec(source)![1]!;
+  const known = [...table.matchAll(/^ {2}([A-Z][A-Z_0-9]+):/gm)].map(found => found[1]!);
+  const given = [...source.matchAll(/problem\('([A-Z][A-Z_0-9]+)'/g)].map(found => found[1]!);
+  assert.deepEqual(given.filter(code => !known.includes(code)), []);
+  const guide = readFileSync(join(root, 'docs/guides/check-memory.md'), 'utf8').split('\n').filter(line => line.startsWith('|')).join('\n');
+  // The row of the relevance index writes its first code whole and the others by their ending.
+  const written = (code: string) => guide.includes(`\`${code}\``) ||
+    code.startsWith('RELEVANCE_INDEX_ENTRY_') && guide.includes(`\`..._${code.split('_').at(-1)}\``);
+  assert.deepEqual(known.filter(code => !written(code)), []);
+});

@@ -1,5 +1,6 @@
 // SC-019: `cortex ordenar`, the tidy tray from the terminal: buscar (SC-020, and SC-023 with a model), lista, ver, aplicar and deshacer. The order of `aplicar` comes on
 // standard input, with the hashes that `ver` gave. docs/contracts/tidy-v0.md describes it.
+import { suggestDates } from './review_suggest.ts';
 import { existsSync } from 'node:fs';
 import { configPathFromEnv } from './egress_config.ts';
 import { calls, describeDestination } from './egress_cli.ts';
@@ -195,13 +196,17 @@ function listText({waiting, max, kinds, left_out, out_of_reach, batches}: Summar
   return lines.join('\n') + '\n';
 }
 
-function searchText({notes, compared, possible, added, waiting, kinds, left_out, apart, other_kind}: Report, withModel = false): string {
+// SC-034: besides the cards of the tray, the search may leave dates proposed in the queue.
+type Searching = Report & {dates_proposed?: number};
+
+function searchText({notes, compared, possible, added, waiting, kinds, left_out, apart, other_kind, dates_proposed = 0}: Searching, withModel = false): string {
   const lines = [`He mirado ${count(notes, 'nota vigente', 'notas vigentes')} y comparado ${compared} parejas de ${possible} posibles.`,
     `Propuestas nuevas: ${added}. Esperan tu respuesta: ${waiting}.`];
   for (const kind of KIND_NAMES) if ((kinds[kind] ?? 0) > 0) lines.push(`  ${kind}: ${kinds[kind]} (${TITLES[kind]})`);
   if (apart > 0) lines.push(`${count(apart, 'pareja no se propone', 'parejas no se proponen')} porque vienen de personas o proyectos distintos y no consta la relación.`);
   if (other_kind > 0) lines.push(`${count(other_kind, 'pareja no se propone', 'parejas no se proponen')} porque sus notas son de tipos distintos.`);
   if (left_out > 0) lines.push(`${count(left_out, 'propuesta queda', 'propuestas quedan')} fuera por no haber sitio (caben ${MAX_WAITING}). Vuelve a buscar cuando respondas a estas.`);
+  if (dates_proposed > 0) lines.push(`${count(dates_proposed, 'fecha escrita en una nota queda propuesta', 'fechas escritas en notas quedan propuestas')} como «vale hasta»: «cortex proposals list».`);
   if (!withModel) lines.push('Sin modelo: no se han buscado contradicciones.');
   if (waiting > 0) lines.push('Nada ha cambiado. Para verlas: «cortex ordenar ver» con uno de esos nombres.');
   return lines.join('\n') + '\n';
@@ -390,7 +395,7 @@ export async function tidyCommand(argv: string[]) {
   // The episodes are only loaded by this command, never by what imports this file.
   const {lessonReader} = await import('./lessons.ts');
   const tray = openTray(args.proposals, args.database, lessonReader(args.database));
-  let found: Report | undefined;
+  let found: Searching | undefined;
   try {
     if (args.verb === 'lista' || args.verb === 'ver') applyCovered(tray, args.database, scope);
     // The search only reads the database, unless a criterion of the person may apply something of what it finds.
@@ -398,6 +403,12 @@ export async function tidyCommand(argv: string[]) {
     try {
       if (args.verb === 'buscar') {
         found = searchNotes(tray, main, scope);
+        // SC-034: a date written in a note is proposed as the day it holds until. It waits for its own yes.
+        const dates = suggestDates(main, scope, args.proposals);
+        if (dates > 0) {
+          process.stderr.write(JSON.stringify({notice: 'VALIDITY_DATES_PROPOSED', count: dates}) + '\n');
+          found = {...found, dates_proposed: dates};
+        }
         if (args.model === undefined) print({schema_version: 1, ...found}, searchText(found));
       } else if (args.verb === 'lista') {
         const summary = tray.summary(main, scope);

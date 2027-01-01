@@ -6,6 +6,7 @@ import type { Explanation } from './explain.ts';
 import { MAX_NAMED } from './pending.ts';
 import type { Budget } from './mcp_budget.ts';
 import type { Reader } from './reads.ts';
+import { NOTICES } from './review.ts';
 import { CortexError } from './store.ts';
 
 const TEXT = {type: 'string'};
@@ -33,10 +34,13 @@ export const CONFLICT = {
   required: ['code', 'message', 'proposal_ids'],
   additionalProperties: false,
 };
+// SC-034: there only when the date of the note came.
+export const DATE_WARNING = closed({code: {type: 'string', enum: Object.keys(NOTICES)}, date: TEXT, notice: TEXT});
 const SOURCE = {id: TEXT, version: COUNT, source_ref: TEXT, observed_at: TEXT};
 const HEAD = {...SOURCE, recorded_at: TEXT};
 // What an element has depends on its layer and its list (docs/contracts/context-v0.md); only the head is in all.
 const PARTS = {
+  date_warning: DATE_WARNING,
   kind: {type: 'string', enum: ['note', 'claim', 'intention']}, first_line: MAYBE_TEXT, text_bytes: COUNT,
   fragments: list(closed({text: TEXT, start_byte: COUNT, end_byte: COUNT})), same_origin_count: COUNT,
   same_origin: list(closed(SOURCE)), disputes: list(TEXT), group: MAYBE_TEXT, objections: list(TEXT), support_groups: COUNT,
@@ -59,7 +63,7 @@ export const CONTEXT_DATA = either(
       left_out: COUNT})}),
   closed({...COMMON, layer: {const: 'source'},
     outcome: {type: 'string', enum: ['given', 'not_current', 'condition_not_met', 'too_large', 'not_found']},
-    record: nullable(closed({...HEAD, text: TEXT, conflict: CONFLICT}, ['conflict'])), current: nullable(closed({id: TEXT, version: COUNT})),
+    record: nullable(closed({...HEAD, text: TEXT, date_warning: DATE_WARNING, conflict: CONFLICT}, ['date_warning', 'conflict'])), current: nullable(closed({id: TEXT, version: COUNT})),
     needed_bytes: {type: ['integer', 'null']}}));
 
 export const CONTEXT_INPUT = {
@@ -109,7 +113,8 @@ const NOTE_FIELDS = ['record_id', 'version', 'source_ref', 'observed_at', 'recor
  * text; one that left has none, also when it left between the two looks that `note` takes.
  */
 export function getData(note: Record<string, unknown>): Record<string, unknown> {
-  const data = Object.fromEntries(NOTE_FIELDS.map(field => [field, note[field]]));
+  const data = {...Object.fromEntries(NOTE_FIELDS.map(field => [field, note[field]])),
+    ...(note.date_warning !== undefined && note.status === 'current' && {date_warning: note.date_warning})} as Record<string, unknown>;
   if (note.status !== 'withdrawn' && note.status !== 'replaced') return data;
   return {...data, version: 2, text: null, withdrawn_at: note.withdrawn_at ?? note.at ?? new Date().toISOString()};
 }

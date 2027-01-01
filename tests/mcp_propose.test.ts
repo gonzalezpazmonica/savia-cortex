@@ -26,7 +26,7 @@ import {advice} from '../src/mcp_schema.ts';
 const root = fileURLToPath(new URL('..', import.meta.url));
 const NODE_FLAGS = ['--disable-warning=ExperimentalWarning', '--experimental-strip-types'];
 const READ_TOOLS = ['cortex_context', 'cortex_explain', 'cortex_find', 'cortex_get', 'cortex_history', 'cortex_search', 'cortex_status'];
-const PROPOSE = ['cortex_propose_correct', 'cortex_propose_observe', 'cortex_propose_revoke'];
+const PROPOSE = ['cortex_propose_correct', 'cortex_propose_observe', 'cortex_propose_review', 'cortex_propose_revoke'];
 // S7 adds the status tool; it proposes nothing and decides nothing (tests/sc008_s7_mcp.test.ts).
 const ALL_TOOLS = [...READ_TOOLS, ...PROPOSE, 'cortex_proposal_status'].sort();
 const scope = {principal: 'fixture', namespace: 'alpha'};
@@ -191,7 +191,8 @@ test('discovery: closed and versioned schemas, no identity or decision argument,
     assert.equal(tool.inputSchema.properties.provenance.additionalProperties, false, tool.name);
     assert.deepEqual(tool.inputSchema.required,
       {cortex_propose_observe: ['text'], cortex_propose_correct: ['record_id', 'expected_version', 'text', 'reason'],
-        cortex_propose_revoke: ['record_id', 'expected_version', 'reason']}[tool.name as string], tool.name);
+        cortex_propose_revoke: ['record_id', 'expected_version', 'reason'],
+        cortex_propose_review: ['record_id', 'expected_version']}[tool.name as string], tool.name);
     assert.doesNotMatch(Object.keys(tool.inputSchema.properties).join(' '),
       /namespace|principal|state|accept|reject|approv|decid|ttl|expires|proposal_id|path/i, tool.name);
     // Two closed forms: the envelope with the receipt, and the SC-008 refusal.
@@ -203,7 +204,7 @@ test('discovery: closed and versioned schemas, no identity or decision argument,
     assert.deepEqual(Object.keys(refused.properties), ['error'], tool.name);
     assert.equal(tool.annotations.readOnlyHint, false, tool.name);
     assert.equal(tool.annotations.destructiveHint, false, tool.name);
-    assert.equal(tool._meta.schema_version, tool.name === 'cortex_propose_revoke' ? '2' : '3', tool.name);
+    assert.equal(tool._meta.schema_version, ['cortex_propose_revoke', 'cortex_propose_review'].includes(tool.name) ? '2' : '4', tool.name);
   }
   for (const name of ['cortex_accept_proposal', 'cortex_reject_proposal', 'cortex_proposals_accept',
     'cortex_proposals_list', 'cortex_observe', 'cortex_revoke']) {

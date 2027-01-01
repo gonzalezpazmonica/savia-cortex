@@ -1,5 +1,6 @@
 // SC-006 annex A6: joining databases that already exist into one. Invented data only; every base has its own state
 // directory, and the one of the environment must stay empty.
+import { record } from '../src/review.ts';
 import { HANG_MS } from './support/hang.ts';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
@@ -1085,7 +1086,20 @@ const NOT_YET: Array<[string, (b: Base) => void]> = [
   ['agenda', b => void b.use(store => intend(b, store, 'una tarea inventada'))],
   ['inquiries', b => { const question = b.save('¿por qué gotea el depósito inventado?');
     b.use(store => runResearch(store, b.scope, 'open', {question_record_id: question, idempotency_key: 'o'})); }],
+  ['names', b => void b.use(store => store.acceptProposal(b.scope, 'thing-1', {operation: 'entity', action: 'create', name: 'el molino inventado', class: 'sitio'},
+    () => {}))],
+  ['reviews', b => { const id = b.save('un precio inventado con fecha');
+    const db = new DatabaseSync(b.database);
+    try { record(db, b.scope.namespace, id, {valid_until: '2041-06-30'}, 'terminal'); } finally { db.close(); } }],
 ];
+// How the guide names each of them.
+const IN_THE_GUIDE: Record<string, string> = {set_aside: 'set aside', unions: 'unions', criteria: 'criteria', conditions: 'conditions between notes',
+  sources: 'registered sources', agenda: 'intentions of the agenda', inquiries: 'research inquiries', names: 'things with a name',
+  reviews: 'notes with a review date'};
+test('the guide names each thing that stops a join', () => {
+  const said = readFileSync(join(ROOT, 'docs/guides/join-stores.md'), 'utf8').split('\n').find(line => line.startsWith('Some things cannot be joined yet'))!;
+  for (const [name] of NOT_YET) assert.ok(said.includes(IN_THE_GUIDE[name]!), name);
+});
 const inDays = (days: number) => new Date(Date.now() + days * 86_400_000).toISOString();
 const intend = (b: Base, store: Store, text: string) => (runAgenda(store, b.scope, 'add', {source_ref: 'invented:agenda', observed_at: '2026-12-20T09:00:00Z', text,
   type: 'intention', match: 'all', conditions: [{on: 'date', at: inDays(10)}], expires_at: inDays(20), idempotency_key: text}) as Json).agenda_id as string;
@@ -1108,7 +1122,10 @@ test('what a join cannot take yet is said, and it stops before it writes or copi
     const before = [to.bytes(), from.bytes()];
     const said = w.summary(to, from);
     assert.deepEqual([name, said.cannot_join_yet], [name, {source: {[name]: 1}, destination: []}]);
-    assert.match(w.run(w.argv('summary', to, from).filter(flag => flag !== '--json')).stdout, /No se puede juntar todavía[^]*No se ha escrito nada/);
+    const told = w.run(w.argv('summary', to, from).filter(flag => flag !== '--json')).stdout;
+    assert.match(told, /No se puede juntar todavía[^]*No se ha escrito nada/);
+    // The person reads what stops it, in words.
+    assert.match(told, /\n  en el origen, (?!undefined)[^:\n]+: 1\n/, name);
     const refused = w.apply(to, from, said.fingerprint);
     assert.deepEqual([refused.status, refused.stdout, JSON.parse(refused.stderr).error], [1, '', 'JOIN_NOT_YET'], name);
     assert.deepEqual([[to.bytes(), from.bytes()], readdirSync(w.backups)], [before, []], name);
@@ -1222,8 +1239,9 @@ test('a note that the join replaces together with its condition is said, because
 test('every table of the database is known to the join, by the copy it makes first too', () => {
   const declared = [...TABLES.join('\n').matchAll(/CREATE TABLE IF NOT EXISTS (\w+)/g)].map(found => found[1]);
   const taken = ['cortex_meta', 'records', 'receipts', 'proposal_outcomes', 'supersessions', 'superseded_texts', 'departures', 'withdrawal_overrides', 'claims', 'claim_refs',
-    'statement_sources', 'withdrawals', 'withdrawal_sources'];
-  const parts = ['agenda_outcomes', 'agenda_deferrals', 'source_revisions', 'source_notes', 'source_reasons', 'source_seals', 'research_links', 'research_reopenings'];
+    'statement_sources', 'withdrawals', 'withdrawal_sources', 'control_questions'];
+  const parts = ['agenda_outcomes', 'agenda_deferrals', 'source_revisions', 'source_notes', 'source_reasons', 'source_seals', 'research_links', 'research_reopenings',
+    'entity_names', 'entity_exclusions'];
   assert.deepEqual(declared.filter(name => !taken.includes(name) && !parts.includes(name)).sort(), Object.values((bundle as Json).NOT_JOINED).sort());
   // One that is not in this list has to be put in one of the two: joined, or said by name.
   assert.deepEqual(Object.keys((bundle as Json).NOT_JOINED).sort(), NOT_YET.map(([name]) => name).sort());

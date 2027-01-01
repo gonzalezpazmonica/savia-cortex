@@ -239,14 +239,14 @@ test('C2: without a filter the reply is the one of before, byte for byte, but fo
       const before = main(f, store => store.execute(scope, operation, {query, limit: 3}));
       const reply = await s.raw(name, {query, limit: 3});
       const now = JSON.parse(reply.content[0].text);
-      assert.equal(now.schema_version, '3');
+      assert.equal(now.schema_version, '4');
       for (const hit of now.data.hits) {
         for (const field of ['kind', 'project', 'untrusted_first_line']) {
           assert.ok(field in hit, field);
           delete hit[field];
         }
       }
-      assert.equal(JSON.stringify(now), JSON.stringify({schema_version: '3', status: 'ok', data: before, warnings: []}), `${name} ${query}`);
+      assert.equal(JSON.stringify(now), JSON.stringify({schema_version: '4', status: 'ok', data: before, warnings: []}), `${name} ${query}`);
     }
   }
 });
@@ -470,8 +470,8 @@ test('C4: cortex_history takes one id and nothing else, and refuses an expired i
 
 test('C5: only the tools that change move their version', () => {
   assert.deepEqual(TOOL_VERSIONS, {
-    cortex_status: '2', cortex_search: '3', cortex_find: '3', cortex_get: '4', cortex_history: '2', cortex_context: '2', cortex_explain: '2',
-    cortex_propose_observe: '3', cortex_propose_correct: '3', cortex_propose_revoke: '2', cortex_proposal_status: '1',
+    cortex_status: '3', cortex_search: '4', cortex_find: '4', cortex_get: '5', cortex_history: '2', cortex_context: '3', cortex_explain: '2',
+    cortex_propose_observe: '4', cortex_propose_correct: '4', cortex_propose_review: '2', cortex_propose_revoke: '2', cortex_proposal_status: '1',
     cortex_tidy_search: '2', cortex_tidy_batch: '2', cortex_tidy_ask: '2', cortex_tidy_undo: '2',
     cortex_criteria: '2', cortex_criterion_propose: '2', cortex_criterion_ask: '2',
   });
