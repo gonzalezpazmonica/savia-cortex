@@ -8,6 +8,7 @@ import { test, type TestContext } from 'node:test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { MAX_ADDED } from '../src/context.ts';
+import { record } from '../src/review.ts';
 import { Store } from '../src/store.ts';
 import { NODE_FLAGS, root } from './support/proposals.ts';
 
@@ -423,4 +424,42 @@ test('A2 C5: the command and cortex_context give the same, and the input stays c
   assert.deepEqual(reply.structuredContent.data, JSON.parse(json.stdout));
   assert.deepEqual(added(reply.structuredContent.data), [['notes', exception, rule]]);
   await assert.rejects(client.callTool({name: 'cortex_context', arguments: {intent: 'x', expand: 'yes'}}));
+});
+
+// ── SC-036: a note that says where it holds and what for ───────────────────
+
+test('A2 C3: a note that cannot be used here is brought as it is when the words match it', async t => {
+  const w = world(t);
+  const rule = w.note(RULE, {project: 'uno'});
+  const limits = {project: 'uno', scope: {origin: 'enebro-norte'}, use: 'project'};
+  const [exception, gone] = [w.note(EXCEPTION, limits), w.note('El termómetro funciona', {project: 'uno'})];
+  await w.link(rule, exception);
+  const db = new DatabaseSync(w.path);
+  record(db, scope.namespace, exception, {review_on: '2026-01-01'}, 'terminal');
+  db.close();
+  const usable = () => (w.store.reader(scope) as Dict).usable({record_id: exception, expected_version: 1,
+    scope: {origin: 'enebro-sur'}, project: 'uno'});
+  const both = () => {
+    const kept = [];
+    for (const layer of ['card', 'summary']) {
+      const brought = w.wide('almacén Enebro', {layer});
+      const matched = w.ask('helada mediodía', {layer});
+      const find = (reply: Dict) => SECTIONS.flatMap(name => reply[name].map((item: Dict) => ({name, item})))
+        .find(one => one.item.id === exception)!;
+      const {expanded_from, ...item} = find(brought).item;
+      assert.equal(expanded_from, rule, layer);
+      assert.deepEqual({name: find(brought).name, item}, find(matched), layer);
+      // Neither way tells the conditions: they are what cortex_usable is asked with.
+      for (const reply of [brought, matched]) assert.ok(!JSON.stringify(reply).includes('enebro-norte'), layer);
+      kept.push({name: find(brought).name, item});
+    }
+    return kept;
+  };
+  assert.equal(usable().reason, 'scope_mismatch');
+  for (const {name, item} of both()) assert.deepEqual([name, item.date_warning !== undefined], ['notes', true]);
+  // One that rests on what was withdrawn waits, by either way.
+  await w.link(exception, gone);
+  w.revoke(gone);
+  assert.equal(usable().reason, 'condition_not_met');
+  for (const {name, item} of both()) assert.deepEqual([name, item.state], ['pending', 'condition_not_met']);
 });
