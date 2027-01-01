@@ -470,8 +470,8 @@ test('C4: cortex_history takes one id and nothing else, and refuses an expired i
 
 test('C5: only the tools that change move their version', () => {
   assert.deepEqual(TOOL_VERSIONS, {
-    cortex_status: '3', cortex_search: '4', cortex_find: '4', cortex_get: '5', cortex_history: '2', cortex_context: '3', cortex_explain: '2',
-    cortex_propose_observe: '4', cortex_propose_correct: '4', cortex_propose_review: '2', cortex_propose_revoke: '2', cortex_proposal_status: '1',
+    cortex_status: '3', cortex_search: '4', cortex_find: '4', cortex_get: '6', cortex_history: '2', cortex_usable: '2', cortex_propose_link: '2', cortex_context: '3', cortex_explain: '2',
+    cortex_propose_observe: '5', cortex_propose_correct: '5', cortex_propose_review: '2', cortex_propose_revoke: '2', cortex_proposal_status: '1',
     cortex_tidy_search: '2', cortex_tidy_batch: '2', cortex_tidy_ask: '2', cortex_tidy_undo: '2',
     cortex_criteria: '2', cortex_criterion_propose: '2', cortex_criterion_ask: '2',
   });
@@ -487,8 +487,9 @@ test('C5: the descriptions grow at most 25 %, the new tool included', {timeout: 
   const f = fixture(t);
   for (const [mode, flags] of [['read', []], ['proposals', ['--proposals', f.proposals]], ['form', ['--proposals', f.proposals, '--form']]] as const) {
     const {tools} = await connect(t, f, {flags: [...flags]});
-    // cortex_context and cortex_explain are a later change, bounded in tests/mcp_brain.test.ts.
-    const measured = tools.filter(tool => !['cortex_context', 'cortex_explain'].includes(tool.name));
+    // cortex_context and cortex_explain are a later change, bounded in tests/mcp_brain.test.ts; the two tools of SC-036 in
+    // tests/validity.test.ts.
+    const measured = tools.filter(tool => !['cortex_context', 'cortex_explain', 'cortex_usable', 'cortex_propose_link'].includes(tool.name));
     const now = [size(measured.map(tool => tool.description)), size(all(measured))];
     t.diagnostic(`${mode}: ${now} (was ${BEFORE[mode]})`);
     for (const [index, value] of now.entries()) assert.ok(value <= BEFORE[mode][index]! * 1.25, `${mode}: ${value}`);

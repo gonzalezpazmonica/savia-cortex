@@ -270,6 +270,8 @@ test('the sentence of every code is the one chosen by it', t => {
     observe: f.shown(f.propose('observe', observeInput('k1', NEW)).proposal_id),
     revoke: f.shown(f.propose('revoke', revokeInput(id)).proposal_id),
     correct: f.shown(f.propose('correct', correction(id)).proposal_id),
+    link: f.shown(f.propose('link', {record_id: id, expected_version: 1, condition_id: f.seed('spec', 'una especificación inventada'),
+      condition_version: 1, provenance: observeInput('link').provenance, idempotency_key: 'link-1'}).proposal_id),
     review: f.shown(f.propose('review', {record_id: id, expected_version: 1, valid_until: '2041-06-30',
       provenance: {source_ref: 'fixture:review', observed_at: '2026-01-01T00:00:00Z'}, idempotency_key: 'k-review'}).proposal_id),
   };
@@ -292,6 +294,12 @@ test('the sentence of every code is the one chosen by it', t => {
     nothing_same: () => describe(view.correct, at(1, NEW)),
     target_set_aside: () => describe(view.correct, () => ({...at(1)(), aside: true})),
     unknown: () => describe(view.observe, at(1), [], 'WITHDRAWAL_KEY_MISSING'),
+    // SC-036: a link is described apart and its sentence is its own; here only the choice of each code is asked.
+    links: () => describe(view.link, at(1)),
+    scope_withdrawn: () => describe({...view.observe, payload: {...view.observe.payload as Json, scope: {origin: '(hidden)'}}}, at(1)),
+    // Two notes to be replaced that hold in different places, and a proposal that does not say where the new one holds.
+    scopes_differ: () => describe({...view.correct, payload: {...view.correct.payload as Json,
+      replaces: ['a', 'b'].map(record_id => ({record_id, expected_version: 1}))}}, record => ({...at(1)(), scope: {origin: String(record)}})),
   };
   assert.deepEqual(Object.keys(EFFECT_PHRASES).sort(), Object.keys(cases).sort());
   const phrases = {...EFFECT_PHRASES};

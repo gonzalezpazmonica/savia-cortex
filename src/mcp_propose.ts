@@ -9,6 +9,8 @@ import { APPROVAL_SCHEMA, formApproval, type Approval, type FormClient } from '.
 import { checkProposal, ProposalStore, refuseMainDatabase } from './proposal_store.ts';
 import { correctedLabels, type Labels, NO_FIELDS } from './schema.ts';
 import { bounded, CortexError, Store } from './store.ts';
+import { SCOPE_SCHEMA, SCOPE_SHAPE } from './mcp_schema.ts';
+import { inherited, present, saidFrom, same, USES, type Validity } from './validity.ts';
 
 // G2 slices S6 and S7: the proposal tools of SC-008 over MCP (contract: docs/contracts/mcp-v0-proposals.md).
 // Three create PENDING proposals and one reports the state of the caller's own. Nothing here accepts,
@@ -28,6 +30,7 @@ export const PROPOSAL_ERRORS: readonly string[] = ['INVALID_INPUT', 'UNKNOWN_TOO
 
 const OPERATIONS = {
   cortex_propose_observe: 'observe', cortex_propose_correct: 'correct', cortex_propose_revoke: 'revoke',
+  cortex_propose_link: 'link',
   cortex_propose_review: 'review',
 } as const;
 type ToolName = keyof typeof OPERATIONS;
@@ -73,6 +76,8 @@ const ONLY_TRUE = (what: string) => ({type: 'boolean', const: true, description:
 const KIND = label('Optional, such as decision or rule. Not in the text.');
 const PROJECT = label('Optional, the project it is about.');
 const kept = (what: string) => ({...label(what), type: ['string', 'null']});
+// SC-036.
+const USE = {type: 'string', enum: [...USES], description: 'Default: project.'};
 
 // SC-008 refusals carry structuredContent, and the SDK client validates it on errors too: the
 // published schema declares both closed forms.
@@ -114,9 +119,9 @@ function tool(name: ToolName, description: string, required: string[], propertie
       properties: {
         schema_version: {const: 1}, proposal_id: {type: 'string'}, operation: {const: operation}, state: {const: 'PENDING'},
         payload_hash: {type: 'string'}, proposed_at: {type: 'string'}, expires_at: {type: 'string'}, receipt: {type: 'string'},
-        ...(operation === 'revoke' || operation === 'review' ? {} : {similar: {type: 'array', minItems: 1, maxItems: MAX_SIMILAR, items: {type: 'string'}}}),
+        ...(operation === 'revoke' || operation === 'link' || operation === 'review' ? {} : {similar: {type: 'array', minItems: 1, maxItems: MAX_SIMILAR, items: {type: 'string'}}}),
         ...(operation === 'correct' ? {already_saved: {type: 'string'}} : {}),
-        ...(operation === 'revoke' || operation === 'review' ? {} : {message: {type: 'string'}}),
+        ...(operation === 'revoke' || operation === 'link' || operation === 'review' ? {} : {message: {type: 'string'}}),
       },
       required: ['schema_version', 'proposal_id', 'operation', 'state', 'payload_hash', 'proposed_at', 'expires_at', 'receipt'],
       additionalProperties: false,
@@ -132,6 +137,8 @@ export const PROPOSAL_TOOLS: Tool[] = [
     text: text(65536, 'Observation text.'),
     kind: KIND,
     project: PROJECT,
+    scope: SCOPE_SCHEMA,
+    use: USE,
     ...SAID_DATES,
     provenance: PROVENANCE,
     idempotency_key: KEY,
@@ -145,6 +152,8 @@ export const PROPOSAL_TOOLS: Tool[] = [
     text: text(65536, 'The whole new text.'),
     kind: kept('Kept if missing; null removes it.'),
     project: kept('As kind.'),
+    scope: {...SCOPE_SHAPE, type: ['object', 'null']},
+    use: {type: ['string', 'null'], enum: [...USES, null]},
     reason: text(1024, 'Why it changes.'),
     ...DATES,
     provenance: PROVENANCE,
@@ -155,6 +164,16 @@ export const PROPOSAL_TOOLS: Tool[] = [
     record_id: text(128, 'Record to revoke.'),
     expected_version: {type: 'integer', minimum: 1, maximum: Number.MAX_SAFE_INTEGER},
     reason: text(1024, 'Why it should be revoked.'),
+    provenance: PROVENANCE,
+    idempotency_key: KEY,
+  }),
+  tool('cortex_propose_link', 'Use when a note only holds while another one does, such as a rule taken from a specification. ' +
+    'A yes stops giving the first one as current once the second is corrected or withdrawn.',
+  ['record_id', 'expected_version', 'condition_id', 'condition_version'], {
+    record_id: text(128, 'The note that depends.'),
+    expected_version: {type: 'integer', minimum: 1, maximum: Number.MAX_SAFE_INTEGER},
+    condition_id: text(128, 'The note it rests on.'),
+    condition_version: {type: 'integer', minimum: 1, maximum: Number.MAX_SAFE_INTEGER},
     provenance: PROVENANCE,
     idempotency_key: KEY,
   }),
@@ -192,7 +211,7 @@ PROPOSAL_TOOLS.push(PROPOSAL_STATUS);
 
 // With --form the propose tools say that the person is asked, and their receipt may carry what came of it.
 function withForm(entry: Tool): Tool {
-  if (!(entry.name in OPERATIONS)) return entry;
+  if (!(entry.name in OPERATIONS) || entry.name === 'cortex_propose_link') return entry;
   const schema = structuredClone(entry.outputSchema) as unknown as {oneOf: [{properties: {data: {properties: Record<string, object>}}}]};
   schema.oneOf[0].properties.data.properties.approval = APPROVAL_SCHEMA;
   return {
@@ -207,7 +226,7 @@ type Call = Record<string, unknown>;
 type ClientInfo = {name?: unknown; version?: unknown} | undefined;
 export type ProposalDependencies = {
   identity: Identity;
-  records: Pick<Store, 'execute' | 'note' | 'sameText'>;
+  records: Pick<Store, 'execute' | 'note' | 'sameText' | 'reader'>;
   proposals: Pick<ProposalStore, 'create' | 'status' | 'list' | 'keyed'>;
   clientInfo: () => ClientInfo;
   diagnostic: (code: string) => void;
@@ -225,6 +244,12 @@ function refusal(code: string, error?: unknown): CallToolResult {
 // The declared client name and version are untrusted and optional: one the store cannot hold is left out.
 function declared(value: unknown): string | undefined {
   try { return bounded(value, 256); } catch { return undefined; }
+}
+
+// SC-036: whether a correction leaves where the note holds and what it is for as they are.
+function keptAsItIs(record: Validity, input: Record<string, unknown>): boolean {
+  const before = present(record);
+  return same(inherited([before], saidFrom(input, true)), before);
 }
 
 export function proposalHandler(deps: ProposalDependencies): (call: Call, signal?: AbortSignal) => CallToolResult | Promise<CallToolResult> {
@@ -255,6 +280,8 @@ export function proposalHandler(deps: ProposalDependencies): (call: Call, signal
   // Whether a proposal made by an earlier, equal call still stands for it: it waits, or what it asked is done.
   const stands = (operation: Operation, id: string): boolean => {
     const {state, record_id} = proposals.status(id, scope);
+    // A link may be taken away later: only one that waits stands, and `admit` says when it is there.
+    if (operation === 'link') return state === 'PENDING';
     if (state !== 'ACCEPTED' || operation === 'revoke') return state === 'PENDING' || state === 'ACCEPTED';
     // A note saved and withdrawn or gone since is proposed anew, and so answers like any text never saved.
     try {
@@ -268,7 +295,7 @@ export function proposalHandler(deps: ProposalDependencies): (call: Call, signal
   // The notes a reader is served that already hold the text of this call, or almost. A text withdrawn before is
   // not among them, and nothing here says so (SC-014 rule 5).
   const notesLike = (operation: Operation, input: Record<string, unknown>) => {
-    if (operation === 'revoke' || operation === 'review') return undefined;
+    if (operation === 'revoke' || operation === 'link' || operation === 'review') return undefined;
     const replaced = operation === 'correct' ? input.record_id as string : undefined;
     let before: Labels = NO_FIELDS;
     // A note that is not there is refused later, in the order of SC-008.
@@ -277,7 +304,11 @@ export function proposalHandler(deps: ProposalDependencies): (call: Call, signal
         if (!(error instanceof CortexError && error.code === 'NOT_FOUND')) throw error;
       }
     }
-    return records.sameText(scope.namespace, input.text as string, replaced, correctedLabels(input, before));
+    let held: Validity = {};
+    try { held = inherited([present(before as Validity)], saidFrom(input, true)); } catch (error) {
+      if (!(error instanceof CortexError)) throw error;
+    }
+    return records.sameText(scope.namespace, input.text as string, replaced, correctedLabels(input, before), held);
   };
 
   // Creates the proposal of one call, filling in what the caller did not say.
@@ -285,10 +316,13 @@ export function proposalHandler(deps: ProposalDependencies): (call: Call, signal
     const origin = (input.provenance ?? {}) as {source_ref?: string; observed_at?: string};
     const source_ref = origin.source_ref ?? UNDECLARED;
     // Only what was given, so that a call without kind and project is the one it always was.
-    const labels = Object.fromEntries(['kind', 'project', 'valid_until', 'review_on'].filter(key => input[key] !== undefined)
+    const labels = Object.fromEntries(['kind', 'project', 'scope', 'use', 'valid_until', 'review_on'].filter(key => input[key] !== undefined)
       .map(key => [key, input[key]]));
     const change = operation === 'review' ? Object.fromEntries(['record_id', 'expected_version', 'valid_until', 'review_on', 'still_valid',
-      'set_aside', 'no_date'].filter(key => input[key] !== undefined).map(key => [key, input[key]])) : operation === 'observe' ? {text: input.text, expected_version: 0, ...labels} :
+      'set_aside', 'no_date'].filter(key => input[key] !== undefined).map(key => [key, input[key]])) :
+      operation === 'observe' ? {text: input.text, expected_version: 0, ...labels} :
+      operation === 'link' ? {record_id: input.record_id, expected_version: input.expected_version,
+        condition_id: input.condition_id, condition_version: input.condition_version} :
       {record_id: input.record_id, expected_version: input.expected_version,
         ...(operation === 'correct' ? {text: input.text, ...labels} : {}), reason: input.reason};
     // 5: advisory, read-only, in the launch namespace. Acceptance rechecks it.
@@ -299,13 +333,26 @@ export function proposalHandler(deps: ProposalDependencies): (call: Call, signal
       }
       const record = records.note(scope, input.record_id as string);
       if (record.version !== input.expected_version) throw new CortexError('STALE_VERSION');
+      if (operation === 'link') {
+        const condition = records.note(scope, input.condition_id as string);
+        if (condition.version !== input.condition_version) throw new CortexError('STALE_VERSION');
+        const {conditions} = records.reader(scope).depends({id: input.record_id});
+        if (conditions.some(link => link.condition_id === input.condition_id && link.version === input.condition_version)) {
+          throw new AlreadySaved(input.record_id as string);
+        }
+        // A circle, a note set aside or no room: a yes would not link, so the person is not asked.
+        const refused = records.linkRefusal(scope.namespace, input);
+        // Set aside: it has its version and is not in use, which these tools say as a note that changed.
+        if (refused) throw refused.code === 'ALREADY_REVOKED' ? new CortexError('STALE_VERSION') : refused;
+        return;
+      }
       if (operation === 'review') {
         if (record.status !== 'current') throw new CortexError('NOT_FOUND');
         return;
       }
       const after = correctedLabels(input, record);
       if (operation === 'correct' && record.text?.normalize('NFC') === (input.text as string).normalize('NFC') &&
-          after.kind === record.kind && after.project === record.project) {
+          after.kind === record.kind && after.project === record.project && keptAsItIs(record as Validity, input)) {
         throw new AlreadySaved(input.record_id as string);
       }
     };
@@ -387,11 +434,16 @@ export function proposalHandler(deps: ProposalDependencies): (call: Call, signal
         return answer(name, receipt);
       });
     } catch (error) {
+      // A circle is refused as arguments that cannot be; said out here, past the store that would hide it.
+      if (error instanceof CortexError && error.detail?.startsWith('CIRCLE')) {
+        throw invalidInput('condition_id', 'already rests on record_id: the link would be a circle');
+      }
       if (!(error instanceof AlreadySaved)) return failure(error);
       const dated = input.valid_until !== undefined || input.review_on !== undefined ?
         ' La fecha tampoco: propónla con cortex_propose_review.' : '';
       return answer(name, {schema_version: 1, operation, state: 'ALREADY_SAVED', record_id: error.recordId,
-        message: `Ese texto ya está guardado en el recuerdo ${error.recordId}: no se ha propuesto nada.${dated}`});
+        message: operation === 'link' ? 'Ese enlace ya está puesto: no se ha propuesto nada.' :
+          `Ese texto ya está guardado en el recuerdo ${error.recordId}: no se ha propuesto nada.${dated}`});
     }
   };
 }

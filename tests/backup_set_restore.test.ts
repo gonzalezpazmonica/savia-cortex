@@ -1,3 +1,4 @@
+import * as validity from '../src/validity.ts';
 import { record } from '../src/review.ts';
 import { HANG_MS } from './support/hang.ts';
 // SC-013 annex A1: coming back from a copy in parts, whole or not at all. Invented data only; the format and what the
@@ -141,6 +142,7 @@ function scene(store: Store, w: Workspace): Ids {
 function linked(database: string, ids: Ids) {
   const db = new DatabaseSync(database);
   try {
+    validity.write(db, scope.namespace, ids.kept, {scope: {origin: 'A'}, use: 'person'});
     record(db, scope.namespace, ids.kept, {valid_until: '2041-06-30'}, 'terminal');
     recordImport(db, scope.namespace, 'import:notas', [{resource: 'a.md', hash: sha('contenido inventado'), state: 'partial', reason: 'secret',
       notes: [ids.kept], content: 'contenido inventado', told: {secrets: [{line: 1, kind: 'contraseña en una dirección'}], flags: ['secret'], recognised: []}}]);
@@ -668,6 +670,10 @@ test('C7: restore goes on refusing a part and a manifest, and the refusal of exp
   assert.deepEqual(count(path), EMPTY);
   const store = w.open();
   fill(store, 4100);
+  // A memory with a scope is refused by export before its size is looked at (SC-036): here it is the size that is asked.
+  const unscoped = new DatabaseSync(w.db);
+  unscoped.exec('DELETE FROM note_validity');
+  unscoped.close();
   const {detail} = refused(() => store.execute(scope, 'export', {}), 'LIMIT_EXCEEDED');
   assert.match(detail!, /restore-set/);
   assert.doesNotMatch(detail!, /cannot restore/);

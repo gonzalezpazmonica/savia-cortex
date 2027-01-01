@@ -467,14 +467,14 @@ test('C5: without --form nothing changes, also for a client that could show one'
   // `form` is also one of the doors that cortex_get can name, with or without the flag.
   const tools = JSON.stringify((await s.client.listTools()).tools).replace('"enum":["form","terminal","direct","unknown"]', '');
   assert.doesNotMatch(tools, /approval|form/);
-  // The published surface without the flag is the recorded one of SC-003-A2, SC-008-A4 and SC-003-A3, but for the descriptions (SC-003-A1).
+  // The published surface without the flag is the recorded one of SC-003-A2, SC-008-A4, SC-003-A3 and SC-036, but for the descriptions (SC-003-A1).
   const bare = (value: unknown): unknown => Array.isArray(value) ? value.map(bare) : !value || typeof value !== 'object' ? value :
     Object.fromEntries(Object.entries(value).filter(([key, entry]) => !(key === 'description' && typeof entry === 'string'))
       .map(([key, entry]) => [key, bare(entry)]));
   const propose = (await s.client.listTools()).tools.filter(tool => tool.name.startsWith('cortex_propos'));
   assert.equal(createHash('sha256').update(JSON.stringify(bare(propose))).digest('hex'), MAIN_TOOLS_SHA);
 });
-const MAIN_TOOLS_SHA = '5f532653a6112c45579dfebc6a88bcbe399f026fe4afd62854f4cbc2d70ebda2';
+const MAIN_TOOLS_SHA = '1f44a0872825222aa7d088df750109e3384323ca5e0c74c0ee26f3649da392a3';
 
 test('C5: --form without --proposals does not start', () => {
   const run = spawnSync(process.execPath, [...FLAGS, 'src/mcp.ts', 'a', 'b', '--form'], {cwd: root, encoding: 'utf8'});

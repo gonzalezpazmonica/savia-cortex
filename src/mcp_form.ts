@@ -3,6 +3,7 @@
 // `cortex proposals` commands they would type, run as a child process (a yes, by src/mcp_accept.ts, which only adds that
 // it was given in the form). This process never opens the main
 // database for writing. Off unless the launch says --form.
+import { scopeSaid } from './proposal_view.ts';
 import { execFile } from 'node:child_process';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -97,7 +98,7 @@ export function runCommand(args: string[], input?: string, {timeout = COMMAND_TI
   });
 }
 
-type Operation = 'observe' | 'revoke' | 'correct' | 'review';
+type Operation = 'observe' | 'revoke' | 'correct' | 'link' | 'review';
 type Label = {shown: string} | null | undefined;
 type Labelled = {kind?: Label; project?: Label};
 // What this server reads of `cortex proposals show --json`.
@@ -108,6 +109,7 @@ type Shown = Labelled & {
   date?: string;
   already_saved?: {identical: string[]; similar: Array<Labelled & {record_id: string; text: string}>};
   dependents: number | null; previous_versions?: number; hidden_characters: number;
+  scope?: Record<string, string>; use?: string;
 };
 
 // What a yes would do, by its code (EffectCode in proposal_view.ts), decides whether to ask; its sentence is for
@@ -115,8 +117,9 @@ type Shown = Labelled & {
 // a missing form would give it away, `accept` refuses that yes, and `proposals show` tells the person why.
 // `unknown` too: it is the same check when it cannot be made, and it ends the same way.
 const NEW_TEXT = ['similar_exists', 'withdrawn_before', 'unknown'];
-// The answer to a review (SC-034) is decided in the terminal.
-const ASKED: Record<Exclude<Operation, 'review'>, string[]> = {
+// A link between two notes shows both whole (SC-036), which no form holds, and the answer to a review (SC-034) is decided
+// in the terminal.
+const ASKED: Record<Exclude<Operation, 'link' | 'review'>, string[]> = {
   observe: ['saves', ...NEW_TEXT], correct: ['replaces', ...NEW_TEXT], revoke: ['erases'],
 };
 const NOT_ASKED: Record<string, string> = {
@@ -133,6 +136,7 @@ const NAMES = [['kind', 'tipo'], ['project', 'proyecto']] as const;
 // too, where no line of the text can pass for them; of several, before each one.
 function form(shown: Shown): Form | string {
   const code = shown.effect?.code;
+  if (shown.operation === 'link') return 'Un enlace entre dos recuerdos se decide en la terminal, donde se ven los dos enteros.';
   if (shown.operation === 'review') return 'La respuesta a un repaso se decide en la terminal.';
   if (typeof code !== 'string' || !ASKED[shown.operation]?.includes(code)) {
     return typeof code === 'string' && Object.hasOwn(NOT_ASKED, code) ? NOT_ASKED[code]! : 'No se sabe qué haría un sí.';
@@ -178,9 +182,10 @@ function form(shown: Shown): Form | string {
       ['Se borra su texto. No se puede deshacer.', ...derived]],
   }[shown.operation] as [string, string, string, string[]];
   const own = texts.length > 1 ? [] : used.map(([key, name]) => `${name[0]!.toUpperCase()}${name.slice(1)}: «${shown[key]!.shown}».`);
-  // SC-034: the date that a yes would give the note is part of what is said yes to.
+  // SC-036: where it would hold and what for is part of what is said yes to, and SC-034: so is the date it would get.
+  const where = [...(shown.scope ? [`Ámbito: ${scopeSaid(shown.scope)}.`] : []), ...(shown.use ? [`Uso: ${shown.use}.`] : [])];
   const dated = shown.date === undefined ? [] : [`Fecha: ${shown.date}.`];
-  const said = [...(shown.hidden_characters > 0 ? ['Ojo: signos ocultos \\u{…}.'] : []), ...own, ...dated, ...effect].join(' ');
+  const said = [...(shown.hidden_characters > 0 ? ['Ojo: signos ocultos \\u{…}.'] : []), ...own, ...where, ...dated, ...effect].join(' ');
   if (title.length > FIELD_ROW || width(said) > FIELD_ROW) {
     return own.length > 0 ? 'El tipo y el proyecto no caben enteros en el formulario.' : 'Lo que haría un sí no cabe entero en el formulario.';
   }

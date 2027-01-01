@@ -490,7 +490,7 @@ test('C5: no tool, method or message of the client but the answer to the form gi
   };
   await t.test('the published tools', () => {
     assert.deepEqual(s.tools.map(tool => tool.name).filter(name => name.startsWith('cortex_prop')).sort(),
-      ['cortex_proposal_status', 'cortex_propose_correct', 'cortex_propose_observe', 'cortex_propose_review', 'cortex_propose_revoke']);
+      ['cortex_proposal_status', 'cortex_propose_correct', 'cortex_propose_link', 'cortex_propose_observe', 'cortex_propose_review', 'cortex_propose_revoke']);
   });
   for (const name of ['cortex_correct', 'cortex_accept_proposal', 'cortex_approve', 'elicitation/create']) {
     await t.test(`the tool name ${name}`, async () => {

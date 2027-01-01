@@ -8,6 +8,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import * as validity from '../src/validity.ts';
 import { record } from '../src/review.ts';
 import { runAgenda } from '../src/agenda.ts';
 import { depends } from '../src/dependencies_cli.ts';
@@ -430,6 +431,7 @@ test('C3: no published read that looks for notes gives, names or counts one whos
     set_aside: () => reader.set_aside({}),
     about: () => reader.about({name: 'zumaque'}), name_candidates: () => reader.name_candidates({}), name_count: () => reader.name_count({name: 'zumaque'}),
     review: () => reader.review({all: true}),
+    usable: () => [],
   };
   assert.deepEqual(Object.keys(reads).sort(), Object.keys(READS).sort(), 'a read that nobody said here how it treats them');
   for (const [name, answer] of Object.entries(reads)) {
@@ -477,6 +479,7 @@ test('C3: no published read that looks for notes gives, names or counts one whos
     cortex_context: async () => ({...await call('cortex_context', {intent: 'zumaque inventado', project: 'faro'}), pending: []}),
     cortex_explain: () => call('cortex_explain', {claim_id}),
     cortex_get: async () => [], cortex_history: async () => [],
+    cortex_usable: () => call('cortex_usable', {record_id: 'absent', expected_version: 1}),
   };
   assert.deepEqual((await client.listTools()).tools.map(tool => tool.name).sort(), Object.keys(tools).sort());
   for (const [name, answer] of Object.entries(tools)) {
@@ -725,6 +728,7 @@ test('C6: a phrase withdrawn after the copy comes out of nothing, nor is in the 
     agenda: () => ['list', 'due'].map(op => runAgenda(back, scope, op as 'list', {})),
     retired: () => reader.retired({source_prefix: 'fixture:', key_prefix: 'import'}),
     set_aside: () => reader.set_aside({}),
+    usable: () => reader.usable({record_id: note, expected_version: 1}),
     about: () => reader.about({name: PHRASE}), name_candidates: () => reader.name_candidates({}), name_count: () => reader.name_count({name: PHRASE}),
     review: () => reader.review({all: true}),
   };
@@ -771,7 +775,8 @@ test('C6: a phrase withdrawn after the copy comes out of nothing, nor is in the 
   t.after(() => client.close());
   const calls: Record<string, object[]> = {cortex_status: [{}], cortex_search: [{query: 'zarzaparrilla'}], cortex_find: [{query: PHRASE}],
     cortex_context: [{intent: PHRASE, project: 'faro'}], cortex_explain: [{claim_id}], cortex_get: all.map(record_id => ({record_id})),
-    cortex_history: all.map(record_id => ({record_id}))};
+    cortex_history: all.map(record_id => ({record_id})),
+    cortex_usable: all.map(record_id => ({record_id, expected_version: 1}))};
   assert.deepEqual((await client.listTools()).tools.map(tool => tool.name).sort(), Object.keys(calls).sort());
   for (const [name, list] of Object.entries(calls)) for (const [i, args] of list.entries()) {
     said[`${name} ${i}`] = JSON.stringify(await client.callTool({name, arguments: args as Record<string, unknown>}));
@@ -803,8 +808,9 @@ const AGENDA = ['agenda', 'agenda_outcomes'], DEFERRED = ['agenda_deferrals'];
 const TIDY = ['set_aside', 'union_sentences', 'criteria'];
 const NAMED = ['entities', 'entity_names', 'entity_exclusions'];
 const REVIEWS = ['note_reviews'];
+const VALIDITY = ['note_validity'];
 // SC-035: empty here; tests/control_questions.test.ts fills it.
-const NEW_TABLES = [...TIDY, ...LINKED, ...REGISTRY, ...IMPORTED, ...AGENDA, ...DEFERRED, ...RESEARCH, ...NAMED, ...REVIEWS, 'control_questions'];
+const NEW_TABLES = [...TIDY, ...LINKED, ...REGISTRY, ...IMPORTED, ...AGENDA, ...DEFERRED, ...RESEARCH, ...NAMED, ...REVIEWS, ...VALIDITY, 'control_questions'];
 
 test('C7: a database of main, and one of each line of work with its own number and tables, comes up to date and loses nothing', async t => {
   const {SCHEMA_VERSION, TABLES} = await import('../src/schema.ts');
@@ -824,6 +830,7 @@ test('C7: a database of main, and one of each line of work with its own number a
   named(store, support);
   store.close();
   const db = new DatabaseSync(w.db);
+  validity.write(db, scope.namespace, support, {scope: {origin: 'A'}});
   record(db, scope.namespace, support, {review_on: '2041-06-30'}, 'terminal');
   recordImport(db, scope.namespace, 'import:notas', [{resource: 'a.md', hash: sha('y'), state: 'partial', reason: 'secret', notes: [support],
     content: 'y', told: {secrets: [{line: 3, kind: 'contraseña en una dirección'}], flags: ['secret'], recognised: []}}]);
@@ -852,7 +859,8 @@ test('C7: a database of main, and one of each line of work with its own number a
   for (const [line, version, own] of [['main', 3, []], ['dependencies', 4, LINKED], ['sources', 4, REGISTRY], ['sources, used by an import', 4, [...REGISTRY, ...IMPORTED]],
     ['agenda', 4, AGENDA], ['agenda, with something put off', 4, [...AGENDA, ...DEFERRED]], ['inquiries', 5, [...AGENDA, ...DEFERRED, ...RESEARCH]],
     ['notes set aside', 5, ['set_aside']], ['unions of sentences', 6, ['set_aside', 'union_sentences']],
-    ['criteria', 7, ['set_aside', 'criteria']], ['the tidy, together', 8, TIDY], ['all of them', SCHEMA_VERSION, NEW_TABLES]] as const) {
+    ['criteria', 7, ['set_aside', 'criteria']], ['the tidy, together', 8, TIDY], ['names, dates and control questions', 11, NEW_TABLES.filter(name => !VALIDITY.includes(name))],
+    ['all of them', SCHEMA_VERSION, NEW_TABLES]] as const) {
     const path = join(w.dir, `${line.replaceAll(/\W+/g, '-')}.sqlite`);
     copyFileSync(w.db, path);
     copyFileSync(w.db + '.withdrawn', path + '.withdrawn');

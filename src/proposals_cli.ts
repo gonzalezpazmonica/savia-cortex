@@ -14,6 +14,7 @@ import { commandLine, describe, describeHistory, describeList, describeOutcome, 
   type Same } from './proposal_view.ts';
 import { correctedLabels, NO_FIELDS, sharedLabels, type Target } from './schema.ts';
 import { Store } from './store.ts';
+import { inherited, present, saidFrom, type Validity } from './validity.ts';
 
 export const PROPOSALS_USAGE = `Usage: cortex proposals list <scope.json> <database> <proposal-store> [--all] [--json]
        cortex proposals show <scope.json> <database> <proposal-store> <id> [--json]
@@ -125,19 +126,30 @@ function run(args: Args): number {
           throw error;
         }
       };
+      // SC-036: the words of a proposed scope are not repeated when they are a withdrawn text. The hash is that of what was proposed.
+      const tellable = <T extends ProposalView>(view: T): T => !view.payload?.scope ? view :
+        {...view, payload: {...view.payload, scope: main.wordsToTell(view.namespace, view.payload as Validity).scope}};
       // What the proposed text meets in the database: the notes that hold it and, if none does, whether it was
       // withdrawn before. What a yes would do depends on both.
       const check = (view: ProposalView) => {
         // SC-014 rule 5: the person is told before deciding. A key problem does not hide the proposal.
         let withdrawn: ReturnType<Store['withdrawnBefore']> = [];
         let problem: string | undefined;
-        const text = view.state !== 'PENDING' || view.operation === 'revoke' || view.operation === 'review' ? undefined : view.payload?.text;
+        const text = view.state !== 'PENDING' || view.operation === 'revoke' || view.operation === 'link' || view.operation === 'review' ? undefined : view.payload?.text;
         // The note being corrected is not a duplicate of its own replacement.
         const same: Same = {identical: [], similar: []};
         if (typeof text === 'string') {
           const except = view.operation === 'correct' ? several(view) ?? [String(view.payload!.record_id)] : [];
           const labels = correctedLabels(view.payload!, except.length === 0 ? NO_FIELDS : sharedLabels(except.map(id => target(id) ?? NO_FIELDS)));
-          const found = main.sameText(view.namespace, text, except, labels);
+          // SC-036: of notes that differ and a correction that does not say, no copy is looked for: the yes would be refused.
+          let held: Validity = {};
+          try {
+            const before = except.map(id => present(target(id) ?? {}));
+            held = inherited(before.length === 0 ? [{}] : before, saidFrom(view.payload!, true));
+          } catch (error) {
+            if (!(error instanceof CortexError)) throw error;
+          }
+          const found = main.sameText(view.namespace, text, except, labels, held);
           same.identical = found.identical;
           same.similar = found.similar.map(record_id => {
             const {text, kind, project} = main.note(scope, record_id);
@@ -153,7 +165,9 @@ function run(args: Args): number {
           }
         }
         const ids = view.state === 'PENDING' ? several(view) : undefined;
-        return {withdrawn, problem, same, together: ids && main.replacing(scope.namespace, ids)};
+        const refused = view.state === 'PENDING' && view.operation === 'link' && view.payload ?
+          main.linkRefusal(view.namespace, view.payload) : undefined;
+        return {withdrawn, problem, same, together: ids && main.replacing(scope.namespace, ids), refused};
       };
       // SC-032 and SC-034: no words of their proposals that say something withdrawn are shown, also while they wait
       // (src/words.ts). Of a provenance, each of what it says.
@@ -187,8 +201,8 @@ function run(args: Args): number {
           // Withheld by the clock: nothing of it can be checked.
           if ('withheld' in item) return {...item, effect: {code: 'unknown'}};
           if (item.operation === 'entity') return named(item).data;
-          const {withdrawn, problem, same, together} = check(item);
-          return describe(unsaid(item), target, withdrawn, problem, same, together).data;
+          const {withdrawn, problem, same, together, refused} = check(item);
+          return describe(unsaid(tellable(item)), target, withdrawn, problem, same, together, refused).data;
         });
         print({proposals: data},
           () => describeList(views.map(unsaid), (verb, id) => commandFor(args, verb, [id]), process.stdout.columns));
@@ -204,8 +218,8 @@ function run(args: Args): number {
           }));
           return 0;
         }
-        const {withdrawn, problem, same, together} = check(view);
-        const described = describe(unsaid(view), target, withdrawn, problem, same, together);
+        const {withdrawn, problem, same, together, refused} = check(view);
+        const described = describe(unsaid(tellable(view)), target, withdrawn, problem, same, together, refused);
         const answer = [...withdrawn.flatMap(entry => ['--despite-withdrawal', entry.record_id]),
           ...(same.identical.length === 0 && same.similar.length > 0 ? ['--keep-both'] : [])];
         print({proposal: described.data}, () => described.text({
