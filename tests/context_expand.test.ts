@@ -145,6 +145,20 @@ test('A2 C2/C6: more conditions than fit: a fixed number, in a fixed order, and 
   }
 });
 
+test('A2 C2: elements that only come together do not go over the most that is added', async t => {
+  const w = world(t);
+  const rule = w.note(RULE);
+  const conditions = Array.from({length: MAX_ADDED - 1}, (_, i) => w.note(`Condición inventada ${i}`));
+  for (const id of conditions) await w.link(rule, id);
+  // The last condition is disputed: it brings a claim and its objection with it, and there is one place left.
+  const [disputed, against] = [w.note('Con viento se espera a la noche'), w.note('Nunca se espera')];
+  w.claim({statement: 'Se espera si hay viento', support: [{record_id: disputed, group: 'a'}], contradiction: [{record_id: against, group: 'b'}]});
+  await w.link(rule, disputed);
+  const reply = w.wide('almacén Enebro', {max_bytes: MAX});
+  assert.deepEqual(added(reply).map(([, id]) => id), conditions);
+  assert.deepEqual([reply.coverage.expansion, reply.objections], [{added: MAX_ADDED - 1, left_out: 1, other_project: 0}, []]);
+});
+
 test('A2 C2: what is added counts in the work cap, and the deadline holds', async t => {
   const w = world(t);
   const rule = w.note(RULE);
@@ -329,6 +343,21 @@ test('A2 C4: the snapshot moves with what the packet shows and with nothing else
   assert.equal(JSON.stringify(card()), JSON.stringify(carded), 'a second round is not shown');
   await w.link(rule, extra);
   assert.notEqual(card().snapshot, carded.snapshot);
+});
+
+test('A2 C4: the snapshot moves when only the element that something came from changes', async t => {
+  const w = world(t);
+  const second = w.note('El almacén Enebro tiene dos puertas');
+  const first = w.note(RULE);
+  const exception = w.note(EXCEPTION);
+  await w.link(second, exception);
+  const card = () => w.wide('almacén Enebro', {layer: 'card'});
+  const before = card();
+  assert.deepEqual(added(before), [['notes', exception, second]]);
+  await w.link(first, exception);
+  const after = card();
+  assert.deepEqual(added(after), [['notes', exception, first]]);
+  assert.notEqual(after.snapshot, before.snapshot);
 });
 
 // ── C5: the command and MCP ────────────────────────────────────────────────
