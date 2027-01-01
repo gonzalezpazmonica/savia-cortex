@@ -8,6 +8,7 @@ import { payloadFrom as namePayload } from './names.ts';
 import { answerFrom, datesFrom } from './review.ts';
 import { type Door, labelsFrom, reasonCode, targetsFrom } from './schema.ts';
 import { bounded, integer, object, scopeFrom, Store, timestamp } from './store.ts';
+import { saidFrom } from './validity.ts';
 
 // SC-008 decision 1 (option A): proposals live in a database of their own, so the process that
 // writes them never needs a write handle on the main database. This module writes only its own
@@ -16,7 +17,7 @@ import { bounded, integer, object, scopeFrom, Store, timestamp } from './store.t
 // tools create and read through it (src/mcp_propose.ts); src/proposals_cli.ts accepts and rejects.
 
 type Scope = {principal: string; namespace: string};
-type Tool = 'observe' | 'revoke' | 'correct' | 'entity' | 'review';
+type Tool = 'observe' | 'revoke' | 'correct' | 'link' | 'entity' | 'review';
 export type ProposalState = 'PENDING' | 'ACCEPTED' | 'REJECTED' | 'EXPIRED' | 'FAILED';
 
 // Ceilings fixed by SC-008 "Limits". Configuration may lower them, never raise them.
@@ -185,9 +186,9 @@ function closedReason(data: Record<string, unknown>) {
 export function checkProposal(tool: unknown, input: unknown): {payload: Record<string, unknown>; key: string} {
   const data = object(input);
   if (tool === 'observe') {
-    only(data, ['text', 'kind', 'project', 'provenance', 'idempotency_key', 'expected_version', 'valid_until', 'review_on']);
+    only(data, ['text', 'kind', 'project', 'provenance', 'idempotency_key', 'expected_version', 'scope', 'use', 'valid_until', 'review_on']);
     const payload = {operation: 'observe', text: bounded(data.text, 65536), provenance: provenance(data.provenance),
-      expected_version: integer(data.expected_version, 0, 0), ...labelsFrom(data), ...datesFrom(data)};
+      expected_version: integer(data.expected_version, 0, 0), ...labelsFrom(data), ...saidFrom(data), ...datesFrom(data)};
     return {payload, key: bounded(data.idempotency_key, 256)};
   }
   if (tool === 'revoke') {
@@ -202,7 +203,7 @@ export function checkProposal(tool: unknown, input: unknown): {payload: Record<s
   // names from 1 to 20 notes instead of one; a list of one is the same request as naming it.
   if (tool === 'correct') {
     only(data, ['record_id', 'expected_version', 'replaces', 'reason_code', 'text', 'kind', 'project', 'reason', 'provenance', 'idempotency_key',
-      'valid_until', 'review_on']);
+      'scope', 'use', 'valid_until', 'review_on']);
     const without = (['kind', 'project'] as const).filter(name => data[name] === null);
     if (data.replaces !== undefined && (data.record_id !== undefined || data.expected_version !== undefined)) {
       throw new CortexError('INVALID_INPUT');
@@ -211,7 +212,17 @@ export function checkProposal(tool: unknown, input: unknown): {payload: Record<s
     const payload = {operation: 'correct', ...(targets.length === 1 ? targets[0] : {replaces: targets}), text: bounded(data.text, 65536),
       change_reason: bounded(data.reason, 1024), provenance: provenance(data.provenance),
       ...labelsFrom({...data, ...Object.fromEntries(without.map(name => [name, undefined]))}),
-      ...Object.fromEntries(without.map(name => [name, null])), ...closedReason(data), ...datesFrom(data)};
+      ...Object.fromEntries(without.map(name => [name, null])), ...closedReason(data), ...saidFrom(data, true), ...datesFrom(data)};
+    return {payload, key: bounded(data.idempotency_key, 256)};
+  }
+  // SC-036: «this note holds only while that one does», each at the version its author saw. No text of either. It has no
+  // field called `reason`: a version that does not know it reads an unknown proposal as a withdrawal, and refuses one without.
+  if (tool === 'link') {
+    only(data, ['record_id', 'expected_version', 'condition_id', 'condition_version', 'provenance', 'idempotency_key']);
+    const payload = {operation: 'link', record_id: bounded(data.record_id, 128),
+      expected_version: integer(data.expected_version, 1, Number.MAX_SAFE_INTEGER), condition_id: bounded(data.condition_id, 128),
+      condition_version: integer(data.condition_version, 1, Number.MAX_SAFE_INTEGER), provenance: provenance(data.provenance)};
+    if (payload.record_id === payload.condition_id) throw new CortexError('INVALID_INPUT');
     return {payload, key: bounded(data.idempotency_key, 256)};
   }
   // SC-034: what a person answers about the date of one note. It has no field called `reason`: a version that does not know
@@ -740,7 +751,8 @@ export class ProposalStore {
         if (error.code === 'PROPOSAL_EXPIRED') this.expire();
         // It has ended already; the database takes note, as of any refusal that ends one.
         else if (error.code === 'SOURCE_WITHDRAWN') options.main.recordOutcome(scope, wanted, 'FAILED', error.code);
-        else if (FINAL_REFUSALS.includes(error.code)) end(error.code);
+        // A link that would close a circle is refused by what the two notes already rest on: it ends too (SC-036).
+        else if (FINAL_REFUSALS.includes(error.code) || (payload.operation === 'link' && error.detail?.startsWith('CIRCLE'))) end(error.code);
         else throw error;
         return done(false);
       }
@@ -767,7 +779,7 @@ export class ProposalStore {
 const table = (results: string) => `
   CREATE TABLE IF NOT EXISTS proposals (
     id TEXT PRIMARY KEY, principal TEXT NOT NULL, namespace TEXT NOT NULL,
-    operation TEXT NOT NULL CHECK (operation IN ('observe','revoke','correct','entity','review')),
+    operation TEXT NOT NULL CHECK (operation IN ('observe','revoke','correct','link','entity','review')),
     idempotency_key TEXT NOT NULL,
     state TEXT NOT NULL CHECK (state IN ('PENDING','ACCEPTED','REJECTED','EXPIRED','FAILED')),
     payload_hash TEXT NOT NULL, payload TEXT,
@@ -792,8 +804,8 @@ const SCHEMA = `
 `;
 
 // Raised by the first write of a new store and by the migration of an older one: 1 is S7, 2 annex A3, 4 SC-032 and SC-034
-// together: each of them alone was 3, with a table that does not admit the other.
-const SCHEMA_VERSION = 4;
+// together: each of them alone was 3, with a table that does not admit the other. 5 adds the links of SC-036.
+const SCHEMA_VERSION = 5;
 
 // A proposal changes only on its way out of PENDING, and no final state keeps the text.
 const TRIGGER = `

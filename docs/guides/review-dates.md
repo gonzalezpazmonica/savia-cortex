@@ -2,7 +2,7 @@
 
 A price or a timetable written a year ago weighs as much as one from yesterday. A note can say until when it holds (`valid_until`, «vale hasta») or when to look at it again (`review_on`, «repasar el»). The date is a whole year-month-day of a day that exists. A note has one of the two, not both. Contract and limits: [SC-034](../specs/SC-034-review-dates.md) (proposed).
 
-When the day comes, nothing is hidden, erased or set aside. The note is given as before, in the same order, with a fixed notice and the date, and the reads at the start of a session and of what waits for attention say how many notes wait and which. Cortex sends no message: it works it out when it is asked. `valid_until` includes its last day; `review_on` is reached on its day. The day is the local one of the computer.
+When the day comes, nothing is hidden, erased or set aside. The note is given as before, in the same order, with a fixed notice and the date, and the reads at the start of a session and of what waits for attention say how many notes wait and which. Cortex sends no message: it works it out when it is asked. A program that asks whether it may apply such a note, or one that rests on it, is told no ([conditions of use](conditions-of-use.md)). `valid_until` includes its last day; `review_on` is reached on its day. The day is the local one of the computer.
 
 ## Give a date
 

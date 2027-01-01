@@ -116,6 +116,8 @@ const NOTE_FIELDS = ['record_id', 'version', 'source_ref', 'observed_at', 'recor
 export function getData(note: Record<string, unknown>): Record<string, unknown> {
   const data = {...Object.fromEntries(NOTE_FIELDS.map(field => [field, note[field]])),
     ...(note.date_warning !== undefined && note.status === 'current' && {date_warning: note.date_warning})} as Record<string, unknown>;
+  // SC-036: only of a note that says them, which is never one that left.
+  for (const field of ['scope', 'use']) if (note[field] !== undefined) data[field] = note[field];
   if (note.status !== 'withdrawn' && note.status !== 'replaced') return data;
   return {...data, version: 2, text: null, withdrawn_at: note.withdrawn_at ?? note.at ?? new Date().toISOString()};
 }

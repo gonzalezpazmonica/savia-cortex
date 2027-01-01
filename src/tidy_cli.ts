@@ -1,5 +1,7 @@
 // SC-019: `cortex ordenar`, the tidy tray from the terminal: buscar (SC-020, and SC-023 with a model), lista, ver, aplicar and deshacer. The order of `aplicar` comes on
 // standard input, with the hashes that `ver` gave. docs/contracts/tidy-v0.md describes it.
+import { scopeSaid, USE_SAID } from './proposal_view.ts';
+import type { Validity } from './validity.ts';
 import { suggestDates } from './review_suggest.ts';
 import { existsSync } from 'node:fs';
 import { configPathFromEnv } from './egress_config.ts';
@@ -123,7 +125,9 @@ const CODES: Record<NonNullable<Applied['code']>, string> = {
   NOT_FOUND: 'ya no está en la bandeja: sus notas cambiaron, o no es de este permiso',
   ALREADY_SAVED: 'ya hay una nota que dice lo mismo. Sigue en la bandeja',
   SIMILAR_NOTE: 'ya hay una nota casi igual. Sigue en la bandeja',
-  NOTE_SET_ASIDE: 'ese texto es el de una nota apartada. Para volver a usarla, recupérala con «cortex recover». Sigue en la bandeja'};
+  NOTE_SET_ASIDE: 'ese texto es el de una nota apartada. Para volver a usarla, recupérala con «cortex recover». Sigue en la bandeja',
+  SCOPES_DIFFER: 'no dicen lo mismo de dónde valen o para qué pueden usarse, y al quedarte con una se perdería lo de la otra. '
+    + 'Puedes apartar una, o dejar las dos. Sigue en la bandeja'};
 const UNDONE: Record<NonNullable<UndoneCard['code']>, string> = {
   NOT_IN_DATABASE: 'ya no se puede deshacer: la base se restauró desde una copia y no sabe qué hizo esta limpieza',
   WITHDRAWN: 'no se puede deshacer: una nota de esta tarjeta fue retirada, y lo retirado no vuelve',
@@ -133,9 +137,11 @@ const UNDONE: Record<NonNullable<UndoneCard['code']>, string> = {
 export const count = (n: number, single: string, many: string) => `${n} ${n === 1 ? single : many}`;
 const day = (iso: string) => iso.slice(0, 10);
 
-function noteText(note: Omit<Before, 'state'>, title: string, more: string[] = []): string {
+function noteText(note: Omit<Before, 'state'> & Validity, title: string, more: string[] = []): string {
+  // SC-036.
+  const where = [...(note.scope ? [`  Ámbito: ${scopeSaid(note.scope)}`] : []), ...(note.use ? [`  Uso permitido: ${USE_SAID[note.use]}`] : [])];
   return [`  ${title} ${one(note.record_id)}`, `  Del ${day(note.observed_at)}, guardada el ${day(note.recorded_at)}, ${DOORS[note.entered_via]}. Origen, proyecto y texto:`,
-    quote(note.source_ref), quote(note.project ?? '(sin proyecto)'), MARGIN, quote(note.text ?? '(su texto no está)'), ...more].join('\n');
+    quote(note.source_ref), quote(note.project ?? '(sin proyecto)'), MARGIN, quote(note.text ?? '(su texto no está)'), ...where, ...more].join('\n');
 }
 
 const RESOLVED: Record<Class, [string, string]> = {repeated: ['repetida resuelta', 'repetidas resueltas'], similar: ['casi igual resuelta', 'casi iguales resueltas'],

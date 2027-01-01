@@ -10,6 +10,7 @@ import * as fts from './fts.ts';
 import * as history from './history.ts';
 import * as names from './names.ts';
 import * as relevance from './relevance.ts';
+import * as validity from './validity.ts';
 import * as review from './review.ts';
 
 export type Dict = Record<string, unknown>;
@@ -211,6 +212,7 @@ export const TABLES = [
         PRIMARY KEY(namespace, research_id, position)
       ) STRICT;
   `,
+  validity.SCHEMA,
   review.SCHEMA,
   CONTROL_QUESTIONS,
 ];
@@ -283,6 +285,7 @@ export const GUARDS = [
       BEGIN SELECT RAISE(ABORT, 'impossible change of a criterion'); END;
   `,
   ...dependencies.GUARDS,
+  ...validity.GUARDS,
   ...names.GUARDS,
   ...review.GUARDS,
   // SC-027: how an intention was closed is not rewritten.
@@ -300,15 +303,16 @@ export const GUARDS = [
 // A5: an older program would withdraw a replaced note without saying so, and copy no reason and no link; 4 to 7 were given by
 // several changes made at the same time, each to its own tables, so two databases with one of them may differ; 8 joined those
 // that tidy the memory (SC-008 annex A6, SC-017, SC-019, SC-024 and SC-029 criteria); 9 joined them with what is known and what is
-// pending (SC-007 annex A7, SC-025, SC-027 and SC-028); 10 adds SC-031, the counts of use. An older program would serve the notes set aside
-// or whose condition is not met, would withdraw a note and leave its text inside a union or the plain hash of the document it
-// came from, would copy the database without saying what it leaves out, and would withdraw a note and leave the count of its
-// deliveries, which is in a file of its own (src/uses.ts). No table is created only when the number is
-// lower: every open for writing runs TABLES, so a database with any of those numbers gets the tables it lacks.
-// 11 joins to it those that add tables to the database, which an older program would not copy: SC-032, the things with a name,
-// SC-034, the dates, without which it would also serve a note past its date without saying so; and SC-035, the control
-// questions, which it would not join either.
-export const SCHEMA_VERSION = 11;
+// pending (SC-007 annex A7, SC-025, SC-027 and SC-028); 10 added SC-031, the counts of use. An older program would serve the
+// notes set aside or whose condition is not met, would withdraw a note and leave its text inside a union or the plain hash of
+// the document it came from, would copy the database without saying what it leaves out, and would withdraw a note and leave
+// the count of its deliveries, which is in a file of its own (src/uses.ts). 11 joins to it those that add tables to the
+// database, which an older program would not copy: SC-032, the things with a name, SC-034, the dates, without which it would
+// also serve a note past its date without saying so; and SC-035, the control questions, which it would not join either. 12
+// adds SC-036, where a note holds and what for: an older program would give a note as usable anywhere and copy the database
+// without it. No table is created only when the number is lower: every open for writing runs TABLES, so a database with any
+// of those numbers gets the tables it lacks.
+export const SCHEMA_VERSION = 12;
 // Their condition changed with number 4, and that of the first one with 6: an older database has them as they were.
 const CHANGED_GUARDS = ['guard_records_update', 'guard_replacement_delete', 'guard_departure_delete'];
 const SQLITE_READONLY = 8;
@@ -460,7 +464,7 @@ export function timestamp(value: unknown): string {
 
 // The input of one `observe`, alone or in a batch. It has no way to say its door or its principal.
 export const OBSERVE_KEYS = ['source_ref', 'observed_at', 'text', 'kind', 'project', 'idempotency_key', 'despite_withdrawal',
-  'despite_set_aside'];
+  'despite_set_aside', 'scope', 'use'];
 
 // `kind` and `project` of an input, only those it gives.
 export function labelsFrom(data: Dict): LabelFilter {

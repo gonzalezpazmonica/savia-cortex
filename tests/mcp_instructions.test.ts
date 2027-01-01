@@ -18,8 +18,8 @@ import { ERROR_TABLE, TOOL_VERSIONS } from '../src/mcp_schema.ts';
 import { Store } from '../src/store.ts';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
-const READ = ['cortex_context', 'cortex_explain', 'cortex_find', 'cortex_get', 'cortex_history', 'cortex_search', 'cortex_status'];
-const PROPOSE = ['cortex_propose_review', 'cortex_proposal_status', 'cortex_propose_correct', 'cortex_propose_observe', 'cortex_propose_revoke'];
+const READ = ['cortex_context', 'cortex_explain', 'cortex_find', 'cortex_get', 'cortex_history', 'cortex_search', 'cortex_status', 'cortex_usable'];
+const PROPOSE = ['cortex_propose_review', 'cortex_proposal_status', 'cortex_propose_correct', 'cortex_propose_link', 'cortex_propose_observe', 'cortex_propose_revoke'];
 type Mode = 'read' | 'proposals' | 'form';
 const MODES: Mode[] = ['read', 'proposals', 'form'];
 
@@ -136,7 +136,8 @@ test('C4: no description carries exam figures, and the total is at most 15 % ove
     // The merge had no tool to correct and none for the history: the limit holds for the tools it measured. The first has its
     // own here, what the second adds is counted in tests/mcp_fields.test.ts and what cortex_context and cortex_explain add in
     // tests/mcp_brain.test.ts.
-    const older = tools.filter(tool => !['cortex_history', 'cortex_context', 'cortex_explain', 'cortex_propose_review'].includes(tool.name));
+    // The two tools of SC-036 are counted in tests/validity.test.ts.
+    const older = tools.filter(tool => !['cortex_history', 'cortex_context', 'cortex_explain', 'cortex_propose_review', 'cortex_usable', 'cortex_propose_link'].includes(tool.name));
     // SC-034: the tool of the dates came later; its own words are bounded here, apart from the common ending of a proposal tool.
     if (mode !== 'read') assert.ok(description('cortex_propose_review').length <= description('cortex_propose_revoke').length, mode);
     const measured = older.filter(tool => tool.name !== 'cortex_propose_correct');
@@ -157,11 +158,12 @@ test('C4: no description carries exam figures, and the total is at most 15 % ove
 // SHA-256 of tools/list without its descriptions, recorded with SC-003-A2 (warnings, optional inputs, state) and SC-008-A4
 // (the correction, texts already kept), and again with SC-003-A3 (kind, project, door, history) and SC-003-A4 (context, explain, status of a note),
 // and with SC-013-A2 (`intention` and `due` in what cortex_context has pending) and SC-017 (`set_aside`, one more status of a note).
-// And with SC-034 (the dates of a note), and with SC-011-A2 (`expand` of cortex_context, `expanded_from` and `coverage.expansion`).
+// And with SC-034 (the dates of a note).
+// and with SC-036 (cortex_usable, cortex_propose_link, `scope` and `use`, and the hidden word a reply of cortex_get may give), and with SC-011-A2 (`expand` of cortex_context, `expanded_from` and `coverage.expansion`).
 const SCHEMAS: Record<Mode, string> = {
-  read: 'ff0c97f42b7f8abdf221e758f49895b9fc3d80a2f051f98c9b210619fd7cce89',
-  proposals: '5b2508dc5d5858cb58aca02765e6245f1bac0e65c6166d8518be9e22b59ec73b',
-  form: '80272d7779e52f8d0a6a5d9b23c9cc1bf047801428e3b958793d4adb6e0eb70d',
+  read: '6e330212651fe44167bf4a2bf5975d793bfc354b200618f41f87cd4ad994cd5b',
+  proposals: '132dc4a9306137573ff94db9f05e10ad57c8ecaed3e6df962ba6f9efe336275c',
+  form: '28a88075022f1e9c003fa39a448581bb5d1554e78adadc5793cc80656c0723d2',
 };
 const ERRORS = 'e95ee8a3fb33d1e347f6259001cc349ce62ae1be4abd8fc1627bed4743262440';
 

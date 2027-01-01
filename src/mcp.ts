@@ -20,6 +20,7 @@ import { openTidy } from './mcp_tidy.ts';
 import { noteRead } from './questions.ts';
 import { refuseInsideModelCall } from './runtime.ts';
 import { CortexError, Store } from './store.ts';
+import { isPending, type Answer } from './validity.ts';
 
 // Accept any tools/call params so that every malformed call reaches the handler
 // and gets the same typed Cortex denial. The handler validates name, task and arguments.
@@ -28,7 +29,7 @@ type Params = Record<string, unknown> | undefined;
 type Scope = {principal: string, namespace: string};
 
 type ReadTool = 'cortex_status' | 'cortex_search' | 'cortex_find' | 'cortex_get' | 'cortex_history' | 'cortex_context' |
-  'cortex_explain';
+  'cortex_explain' | 'cortex_usable';
 
 // The store says a warning once in its life, and this server lives long: each call asks a store of its own.
 // It is asked after the read, and never waits long for a lock: the reply already has its data.
@@ -285,6 +286,12 @@ async function main() {
           const note = getData(store.note(scope, args.record_id as string));
           store.delivered(scope, note);
           return note;
+        }, warnings);
+      case 'cortex_usable':
+        return read(name, () => {
+          const reply = store.reader(scope).usable(args) as Answer;
+          const waits = reply.reason === 'not_found' && proposing && isPending(proposalsPath!, scope, reply.record_id, store.restoreMark());
+          return waits ? {...reply, reason: 'pending'} : reply;
         }, warnings);
       case 'cortex_history':
         return read(name, () => {

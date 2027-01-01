@@ -21,9 +21,11 @@ import { waitingContradictions } from './pending.ts';
 import { type Compared, currentNotes, keptNotes, reader, type Reader, shown, type ShownVersion } from './reads.ts';
 import * as relevance from './relevance.ts';
 import * as research from './research.ts';
+import { linkNotes, linkRefusal } from './link.ts';
 import * as review from './review.ts';
 import { acquireRestoreLock, READ_RESTORE_WAIT_MS, RESTORE_WAIT_MS, type RestoreLock, waitForRestore } from './restore_lock.ts';
 import { fts5Problem } from './runtime.ts';
+import * as validity from './validity.ts';
 import { forgetProposed } from './perceived.ts';
 import * as uses from './uses.ts';
 import { bounded, checkVersion, clearUnchecked, correctedLabels, createTables, type Dict, type Door, ensureRestoreMark, fieldColumns, integer, type LabelFilter, labelFilter, type Labels, labelsFrom, markUnchecked, NO_FIELDS, type NoteFields, object, OBSERVE_KEYS, reasonCode, type RecordRow, restoreMark, type Scope, sha, sharedLabels, type Target, targetsFrom, timestamp, uncheckedUnions, updateIndexes } from './schema.ts';
@@ -71,6 +73,7 @@ export function observeFields(data: Dict) {
   if (Object.keys(data).some(key => key !== 'namespace' && !OBSERVE_KEYS.includes(key))) throw new CortexError('INVALID_INPUT');
   return {source_ref: bounded(data.source_ref, 1024), observed_at: timestamp(data.observed_at),
     text: bounded(data.text, 65536), idempotency_key: bounded(data.idempotency_key, 256), labels: bothLabels(labelsFrom(data)),
+    validity: validity.present(validity.saidFrom(data)),
     despite: despiteFrom(data.despite_withdrawal), despiteAside: despiteFrom(data.despite_set_aside)};
 }
 
@@ -129,7 +132,7 @@ export type Standing = 'current' | 'replaced' | 'withdrawn' | 'set_aside' | 'not
   'condition_not_met' | 'agenda';
 // A note of a card as the person is shown it. `depend_on_it` are the notes derived from it, and `conclusions` those that rest on it.
 export type TidyNote = {record_id: string; version: number; text: string; source_ref: string; observed_at: string; recorded_at: string} &
-  NoteFields & {depend_on_it: string[]; conclusions: string[]};
+  NoteFields & {depend_on_it: string[]; conclusions: string[]} & validity.Validity;
 // What one answer does: `left` goes to the history of `kept`, or is set aside when there is none. `batch_id`, `position` in it and `answer`
 // are for the tray to know, from the receipt alone, what a cut did not let it write.
 // `criterion`: the one that gave the answer (SC-029), when it was not the person.
@@ -313,7 +316,7 @@ export class Store {
   reader(scope: Scope): Reader {
     const namespace = scope.namespace;
     return saying(reader({db: this.db, namespace, readOnly: this.readOnly, compared: this.compared,
-      ...this.hidden(namespace), repeats: this.repeats(namespace), holdsWithdrawn: this.holdsWithdrawn(namespace), warnWithheld: ids => ledgers.warnWithheld(this.ledger, ids), transaction: apply => this.transaction(apply),
+      ...this.hidden(namespace), validityOf: id => this.validityOf(namespace, id), repeats: this.repeats(namespace), holdsWithdrawn: this.holdsWithdrawn(namespace), warnWithheld: ids => ledgers.warnWithheld(this.ledger, ids), transaction: apply => this.transaction(apply),
       clock: this.clock, ...(!this.options.noUses && {uses: () => uses.read(this.path, namespace)}),
       contradictions: () => this.options.tray ? waitingContradictions(this.options.tray, scope) : []}));
   }
@@ -568,12 +571,12 @@ export class Store {
     const provenance = payload.operation === 'entity' ? {} : object(payload.provenance);
     // A note that already holds this very text, kind and project is pointed to, and no other one is created.
     // `replaced` are the notes that a correction is about to replace.
-    const save = (labels: Labels, replaced: string[] = []): Receipt => {
+    const save = (labels: Labels, replaced: string[] = [], held = validity.present(validity.saidFrom(payload))): Receipt => {
       const item = {...observeFields({...provenance, text: payload.text, idempotency_key: proposalId,
-        ...(despite.length > 0 ? {despite_withdrawal: despite} : {})}), labels};
+        ...(despite.length > 0 ? {despite_withdrawal: despite} : {})}), labels, validity: held};
       if (keepBoth) item.despiteAside = this.asideWith(scope.namespace, item.text);
       if (replaced.length > 0) this.checkWithdrawn(scope.namespace, item.text, item.despite, true);
-      const {identical, similar} = this.sameText(scope.namespace, item.text, replaced, labels);
+      const {identical, similar} = this.sameText(scope.namespace, item.text, replaced, labels, held);
       if (identical.length > 0) return {record_id: identical[0], version: 1, receipt: randomUUID(), existing: true};
       if (similar.length > 0 && !keepBoth) {
         throw new SimilarExists(similar, 'a note differs from this one only in spaces, capitals, accents, kind or ' +
@@ -583,6 +586,8 @@ export class Store {
     };
     const change = payload.operation === 'entity' ? () => ({record_id: names.apply(this.db, scope.namespace, payload), version: 1, receipt: randomUUID()}) :
       payload.operation === 'observe' ? () => save(bothLabels(labelsFrom(payload))) :
+      // SC-036: the yes to «this note holds only while that one does».
+      payload.operation === 'link' ? () => linkNotes(this.db, scope.namespace, new Set(this.hiddenByLedger(scope.namespace)), payload) :
       payload.operation === 'review' ? () => this.answerReview(scope.namespace, payload, door) :
       payload.operation === 'correct' ? () => this.telling(scope.namespace,
         targetsFrom(payload.replaces ?? [{record_id: payload.record_id, expected_version: payload.expected_version}]).map(old => old.record_id),
@@ -631,7 +636,7 @@ export class Store {
   // The reason is not called `reason` in the payload on purpose: a version that does not know corrections reads every
   // unknown proposal as a withdrawal, and refuses one without it.
   private correct(scope: Scope, proposalId: string, payload: Record<string, unknown>, door: Door,
-                  save: (labels: Labels, replaced: string[]) => Receipt): Receipt {
+                  save: (labels: Labels, replaced: string[], held: validity.Validity) => Receipt): Receipt {
     const namespace = scope.namespace;
     bounded(payload.change_reason, 1024);
     const targets = targetsFrom(payload.replaces ?? [{record_id: payload.record_id, expected_version: payload.expected_version}]);
@@ -639,10 +644,13 @@ export class Store {
     const olds = this.replaceable(namespace, targets);
     const before = sharedLabels(targets.map(target => this.fieldsOf(namespace, target.record_id)));
     const labels = correctedLabels(payload, before);
+    const said = validity.saidFrom(payload, true);
+    const conditions = targets.map(target => validity.read(this.db, namespace, target.record_id));
+    const held = validity.inherited(conditions, said);
     if (olds.length === 1 && olds[0].text.normalize('NFC') === text.normalize('NFC') &&
-        labels.kind === before.kind && labels.project === before.project) throw new CortexError('SAME_TEXT');
+        labels.kind === before.kind && labels.project === before.project && validity.same(held, conditions[0]!)) throw new CortexError('SAME_TEXT');
     const why = leaving(reasonCode(payload), door);
-    const receipt = this.replace(namespace, olds, why, () => save(labels, olds.map(old => old.id)));
+    const receipt = this.replace(namespace, olds, why, () => save(labels, olds.map(old => old.id), held), said);
     this.settleDerived(namespace, why);
     return receipt;
   }
@@ -663,11 +671,17 @@ export class Store {
 
   // Annexes A3 and A5: `save` writes the new note and these become its history. It is not a withdrawal: an old text gets
   // no mark, and its ledger line is written after COMMIT. What derives from an old note is for the caller to settle.
-  private replace(namespace: string, olds: Array<{id: string; text: string}>, why: Leaving, save: () => Receipt): Receipt {
+  private replace(namespace: string, olds: Array<{id: string; text: string}>, why: Leaving, save: () => Receipt,
+                  said: validity.Said = {}): Receipt {
     agenda.checkReplaced(this.db, namespace, olds.map(old => old.id));
+    // SC-036: what replaces a note holds where it held. Read before any of them leaves.
+    const held = validity.inherited(olds.map(old => validity.read(this.db, namespace, old.id)), said);
     const unkept = new Set(this.unkept(namespace, olds.map(old => old.id)));
     for (const {id} of olds) if (unkept.has(id)) this.withdrawRecord(namespace, id, why, false);
     const receipt = save();
+    // One that was there already keeps what it says, so it has to say the same.
+    if (!receipt.existing) this.keepValidity(namespace, receipt.record_id, held);
+    else if (!validity.same(validity.read(this.db, namespace, receipt.record_id), held)) validity.inherited([held, validity.read(this.db, namespace, receipt.record_id)]);
     if (olds.length === 1) agenda.follow(this.db, namespace, olds[0].id, receipt);
     this.made.add(receipt.record_id);
     // What derives from them goes, and one that this note had replaced before goes alone, as if all had been named at once
@@ -702,7 +716,8 @@ export class Store {
   // The notes kept that hold this text, in force or not, oldest first. The same text under another kind or project is
   // another note, and as similar as one that differs in capitals. The text of an intention (SC-027) is not a note that
   // holds it, and one that corrects an intention is not compared with any. Reads only.
-  sameText(namespace: string, text: string, except: string | string[] = [], labels: Labels = {kind: null, project: null}): SameText {
+  sameText(namespace: string, text: string, except: string | string[] = [], labels: Labels = {kind: null, project: null},
+           held: validity.Validity = {}): SameText {
     const kept = keptNotes(this.db, namespace, this.hiddenByLedger(namespace));
     const facts = agenda.notAgenda(this.db, namespace);
     const exact = text.normalize('NFC');
@@ -715,7 +730,8 @@ export class Store {
     for (const row of this.db.prepare(`SELECT id, text, ${fieldColumns(this.db).labels} FROM records
       WHERE namespace=? AND ${kept.sql}${facts.sql} ORDER BY recorded_at, id`).iterate(namespace, ...kept.bind, ...facts.bind)) {
       if (leaving.has(String(row.id))) continue;
-      if (String(row.text).normalize('NFC') === exact && row.kind === labels.kind && row.project === labels.project) found.identical.push(String(row.id));
+      if (String(row.text).normalize('NFC') === exact && row.kind === labels.kind && row.project === labels.project &&
+          validity.same(this.validityOf(namespace, String(row.id)), held)) found.identical.push(String(row.id));
       else if (loose(String(row.text)) === near) found.similar.push(String(row.id));
     }
     return found;
@@ -1108,21 +1124,40 @@ export class Store {
 
   private observeItem(scope: Scope, item: BatchNote, operation = 'observe', door: Door = 'direct', replaces = item.replacing !== undefined) {
     const {source_ref, observed_at, text, idempotency_key, despite, despiteAside, labels, replacing} = item;
+    const held = item.validity;
     // Without kind and project the payload is the one it always was, so that keys used before them still answer.
     const labelled = labels.kind === null && labels.project === null ? [] : [labels.kind, labels.project];
     const create = (): Receipt => {
+      this.refuseWithdrawnValues(scope.namespace, held);
       const waits: string[] = [];
       const answer = this.checkWithdrawn(scope.namespace, text, despite, replaces, replacing && waits);
       // SC-017: the text of a note set aside is not stored again without saying so.
       const aside = this.asideWith(scope.namespace, text);
       if (aside.some(id => !despiteAside.includes(id))) throw new CortexError('SET_ASIDE', setAsideDetail(aside));
       const id = this.addNote(scope.namespace, {source_ref, observed_at, text, ...labels, entered_via: door, principal: scope.principal});
+      this.keepValidity(scope.namespace, id, held);
       if (replacing) this.written.set(id, {text, despite: new Set(despite), waits});
       ledgers.recordAnswer(this.db, scope.namespace, id, operation, answer);
       return {record_id: id, version: 1, receipt: randomUUID()};
     };
-    return [scope, 'observe', idempotency_key, [source_ref, observed_at, text, ...labelled, ...(replacing ? [replacing] : [])],
-      replacing ? () => this.replaceItem(scope.namespace, replacing, door, create) : create] as const;
+    return [scope, 'observe', idempotency_key, [source_ref, observed_at, text, ...labelled, ...(replacing ? [replacing] : []),
+      ...(Object.keys(held).length > 0 ? [held] : [])],
+      replacing ? () => this.replaceItem(scope.namespace, replacing, door, create, held) : create] as const;
+  }
+
+  // SC-036 and SC-014: a text that was withdrawn is not written as a word of a scope either, neither given nor kept from the
+  // notes that are replaced. The word is not repeated.
+  private refuseWithdrawnValues(namespace: string, held: validity.Validity) {
+    if (validity.words(held).some(word => this.withdrawnBefore(namespace, word).length > 0)) {
+      throw new CortexError('INVALID_INPUT', `${validity.WITHDRAWN_WORD}: a key or a value of the scope is a text that was withdrawn. ` +
+        'Nothing was written. Give another "scope", or none');
+    }
+  }
+
+  // The one way a write of this store gives a note its conditions.
+  private keepValidity(namespace: string, id: string, held: validity.Validity) {
+    this.refuseWithdrawnValues(namespace, held);
+    validity.write(this.db, namespace, id, held);
   }
 
   // Writes a new note, in force and in both indexes, and gives its identifier.
@@ -1136,8 +1171,8 @@ export class Store {
   }
 
   // The item of a batch that replaces notes. What derives from them is settled with the rest of the batch.
-  private replaceItem(namespace: string, {targets, reason_code}: Replacing, door: Door, create: () => Receipt): Receipt {
-    return this.replace(namespace, this.replaceable(namespace, targets), leaving(reason_code, door), create);
+  private replaceItem(namespace: string, {targets, reason_code}: Replacing, door: Door, create: () => Receipt, said: validity.Said): Receipt {
+    return this.replace(namespace, this.replaceable(namespace, targets), leaving(reason_code, door), create, said);
   }
 
   // `after` runs only when this call retires the record, not on a replay.
@@ -1317,6 +1352,51 @@ export class Store {
       [id, how !== 'current' ? how : lapsed.has(id) ? 'condition_not_met' : agenda.isIntention(this.db, namespace, id) ? 'agenda' : how])));
   }
 
+  // SC-036: why a yes to this proposed link would not link, if it would not.
+  linkRefusal(namespace: string, payload: Record<string, unknown>): CortexError | undefined {
+    return linkRefusal(this.db, namespace, new Set(this.hiddenByLedger(namespace)), payload);
+  }
+
+  // SC-036: where a note holds and what for, as it may be told. `validity.read` gives it as it is kept, for writes only.
+  validityOf(namespace: string, id: string): validity.Validity {
+    return this.teller(namespace)(id);
+  }
+
+  // `validityOf` for one note after another: the marks and the key are read once, at the first word.
+  teller(namespace: string, closed = true): (id: string) => validity.Validity {
+    const gone = this.goneWords(namespace, closed);
+    return id => validity.unsaid(validity.read(this.db, namespace, id), gone(id));
+  }
+
+  // The same for the words that somebody proposes.
+  wordsToTell<T extends validity.Validity>(namespace: string, held: T): T {
+    return validity.unsaid(held, this.goneWords(namespace)());
+  }
+
+  // Whether a word is the text of a withdrawn note; of the note `id`, less those that the person said yes to for it. Without
+  // the key it cannot be told: `closed` hides the word, and a copy stops instead, so that none loses it for good.
+  private goneWords(namespace: string, closed = true): (id?: string) => validity.Gone {
+    let find: ((text: string) => string[]) | undefined;
+    return id => {
+      let answered: Set<string> | undefined;
+      return word => {
+        try {
+          if (find === undefined) {
+            this.ledger.marks = undefined;
+            find = ledgers.matcher(this.ledger, namespace);
+          }
+          const found = find(word);
+          if (found.length === 0) return false;
+          answered ??= id === undefined ? new Set() : this.answeredFor(namespace, id);
+          return found.some(other => !answered!.has(other));
+        } catch (error) {
+          if (closed && error instanceof CortexError && error.detail?.startsWith('WITHDRAWAL_KEY_')) return true;
+          throw error;
+        }
+      };
+    };
+  }
+
   // The notes of a card, whole. Only for ones that `tidyStandings` has as current.
   tidyNotes(namespace: string, ids: string[]): TidyNote[] {
     const read = this.db.prepare(`SELECT id AS record_id, version, text, source_ref, observed_at, recorded_at, ${fieldColumns(this.db).all}
@@ -1324,7 +1404,8 @@ export class Store {
     return ids.map(id => {
       const row = read.get(namespace, id);
       if (!row) throw new CortexError('STALE_VERSION');
-      return {...row, depend_on_it: this.derivedFrom(namespace, [id]).filter(name => this.erasable(namespace, name)).sort(),
+      return {...row, ...this.validityOf(namespace, id),
+        depend_on_it: this.derivedFrom(namespace, [id]).filter(name => this.erasable(namespace, name)).sort(),
         conclusions: claims.restingOn(this.db, namespace, [id])} as TidyNote;
     });
   }
@@ -2209,11 +2290,17 @@ export class Store {
       case 'claim_add': case 'claim_group': case 'claim_view': case 'withdraw': case 'recompute':
         return this.claimCommand(scope, operation, data);
       case 'export':
+        // SC-036: one file does not carry where a note holds, and a note without it would be used where it must not.
+        if (validity.any(this.db, namespace)) {
+          throw new CortexError('UNAVAILABLE', 'VALIDITY_NOT_CARRIED: some notes say where they hold or what they may be used ' +
+            'for, and this copy would leave that out. Nothing was copied. Use cortex export-set');
+        }
         // SC-008 annex A5: the replaced texts go only when asked for by name.
         if (data.history !== undefined && typeof data.history !== 'boolean') throw new CortexError('INVALID_INPUT');
         return exportBundle(this.db, this.ledger, namespace, this.readOnly, this.hidden(namespace), data.history === true);
       case 'export-set':
         return exportSet({db: this.db, ledger: this.ledger, path: this.path, namespace, hidden: this.hidden(namespace),
+          told: this.teller(namespace, false),
           transaction: apply => this.transaction(apply)}, data);
       case 'restore': {
         const bundle = readBundle(namespace, data);

@@ -715,7 +715,7 @@ test('C8: the number goes up, also from a 4 that another program wrote, and it c
     for (let i = 0; i < 2; i++) {
       new Store(w.path).close();
       const found = state(w.path);
-      assert.deepEqual([found.number, found.statements], [11, ['', SENTENCE]]);
+      assert.deepEqual([found.number, found.statements], [12, ['', SENTENCE]]);
       assert.match(found.names, /^dependencies dependencies_by_condition dependencies_follow/);
     }
     assert.deepEqual(sql(w.path, 'SELECT rowid AS at, * FROM records'), records);
@@ -759,7 +759,7 @@ test('C8: cut at each step, the database is the one of before or the whole new o
   const log = join(w.dir, 'steps');
   writeFileSync(log, '');
   const whole = state((await run(0, log)).path);
-  assert.deepEqual([whole.number, whole.statements], [11, ['', SENTENCE]]);
+  assert.deepEqual([whole.number, whole.statements], [12, ['', SENTENCE]]);
   const commit = readFileSync(log, 'utf8').trim().split('\n').indexOf('exec COMMIT') + 1;
   assert.ok(commit > 5);
   const seen = {before: 0, after: 0};

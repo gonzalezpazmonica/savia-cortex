@@ -113,6 +113,7 @@ const TERMINAL: Orders = {
   'export-set': x => [[['export-set', ...two(x)], {directory: x.copy}]],
   'check-set': x => [[['check-set', x.w.scope], {directory: x.copy}]],
   status: x => [[['status', ...two(x)]]],
+  usable: x => [x.gone, x.kept].map(id => [['usable', ...two(x)], {record_id: id, expected_version: 1}]),
 };
 // What says yes or no to all that waits, and what is read after it.
 const ANSWERS: Orders = {
@@ -158,6 +159,8 @@ const MCP: Record<string, (x: Scene) => Json[]> = {
   cortex_criteria: () => [{}],
   cortex_criterion_propose: () => [{}],
   cortex_criterion_ask: () => [{draft_id: 'none'}],
+  cortex_usable: x => [{record_id: x.gone, expected_version: 1}, {record_id: x.kept, expected_version: 1}],
+  cortex_propose_link: x => [{record_id: x.kept, expected_version: 1, condition_id: x.gone, condition_version: 1, idempotency_key: 'm7', ...from}],
   cortex_proposal_status: x => x.pending().map(one => ({proposal_id: one.proposal_id})),
 };
 // Tools of the server and orders of the four that the lists above leave out, each with its reason. None today.
@@ -390,14 +393,14 @@ function joined(s: ReturnType<typeof world>, said: Array<[string, string]>, scri
 // only knows the three changes of a note.
 function asBefore(database: string, tray: string) {
   const db = new DatabaseSync(database);
-  db.exec('DROP TABLE entity_exclusions; DROP TABLE entity_names; DROP TABLE entities; DROP TABLE note_reviews; DROP TABLE control_questions; PRAGMA user_version = 10');
+  db.exec('DROP TRIGGER guard_validity_leaves; DROP TABLE note_validity; DROP TABLE entity_exclusions; DROP TABLE entity_names; DROP TABLE entities; DROP TABLE note_reviews; DROP TABLE control_questions; PRAGMA user_version = 10');
   db.close();
   const queue = new DatabaseSync(tray);
   const sql = (type: string) => queue.prepare('SELECT sql FROM sqlite_schema WHERE tbl_name=\'proposals\' AND type=? AND sql IS NOT NULL').all(type)
     .map(row => String(row.sql));
   const [table] = sql('table'), others = [...sql('index'), ...sql('trigger')];
-  assert.match(table!, /'observe','revoke','correct','entity','review'/);
-  queue.exec(`ALTER TABLE proposals RENAME TO proposals_after; ${table!.replace(",'entity','review'", '')};
+  assert.match(table!, /'observe','revoke','correct','link','entity','review'/);
+  queue.exec(`ALTER TABLE proposals RENAME TO proposals_after; ${table!.replace(",'link','entity','review'", '')};
     INSERT INTO proposals SELECT * FROM proposals_after; DROP TABLE proposals_after; ${others.join(';')}; PRAGMA user_version = 2`);
   queue.close();
 }
@@ -428,7 +431,7 @@ test('a database made before the four comes up to date, loses nothing, and takes
   // A copy of a database with nothing of the four is the one that was made before them: it names none of their sections.
   const old = join(w.dir, 'old-copy');
   const {watermark} = done(['export-set', w.scope, w.db], {directory: old});
-  assert.deepEqual(['entities', 'entity_names', 'entity_exclusions', 'reviews', 'control_questions']
+  assert.deepEqual(['entities', 'entity_names', 'entity_exclusions', 'reviews', 'control_questions', 'validity']
     .filter(name => name in JSON.parse(readFileSync(join(old, 'manifest.json'), 'utf8')).sections), []);
   // A restore into a new path needs the withdrawal ledger of the source beside it.
   copyFileSync(`${w.db}.withdrawn`, join(w.dir, 'old.sqlite.withdrawn'));

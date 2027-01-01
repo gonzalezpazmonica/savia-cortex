@@ -7,6 +7,7 @@ import type { ShownVersion as Version } from './reads.ts';
 import { type Door, type Scope, sha } from './schema.ts';
 import { bounded, integer, object, scopeFrom, type Standing, type Store, type TidyNote, type TidyUndone } from './store.ts';
 import { type Joined, unionOf } from './tidy_union.ts';
+import { hasHidden, same as sameValidity, WITHDRAWN_WORD } from './validity.ts';
 import { batchIdOf, type Kind, kindFrom, type LessonShown, notesOf, only, type Reason, type TidyRow, type TidyStore } from './tidy_store.ts';
 
 export const MAX_CARDS = 10;
@@ -35,7 +36,7 @@ export type Card = {proposal_id: string; kind: Kind; reason: Reason; said_by: Ti
 export type BatchView = {schema_version: 1; kind: Kind; total: number; next: number | null; cards: Card[]; batch_hash: string};
 
 export type CardCode = 'CHANGED' | 'HASH_MISMATCH' | 'HAS_DEPENDENTS' | 'JOIN_NOT_AVAILABLE' | 'NOT_JOINABLE' | 'ANSWERED_BEFORE' | 'NOT_FOUND' |
-  'ALREADY_SAVED' | 'SIMILAR_NOTE' | 'NOTE_SET_ASIDE';
+  'ALREADY_SAVED' | 'SIMILAR_NOTE' | 'NOTE_SET_ASIDE' | 'SCOPES_DIFFER';
 export type Applied = {proposal_id: string; answer: AnswerName; outcome: 'applied' | 'recorded' | 'waiting' | 'already' | 'not_applied';
   code?: CardCode; changed?: Array<{record_id: string; now: Standing}>};
 export type ApplyReply = {schema_version: 1; batch_id: string; kind: Kind; applied: number; not_applied: number; cards: Applied[]};
@@ -54,7 +55,9 @@ const idsOf = (row: TidyRow) => row.notes.map(note => note.record_id);
 // The union, copied now from its notes. One that cannot be made any more, or with a text withdrawn since, is not shown.
 function joinedOf(main: Store, scope: Scope, row: TidyRow, notes: TidyNote[]): Joined {
   const union = unionOf(notes, row.sentences ?? []);
-  if (union === undefined || [union, ...notes].some(({text}) => main.withdrawnBefore(scope.namespace, text, true).length > 0)) throw new NotApplied('NOT_JOINABLE');
+  if (union === undefined || notes.some(hasHidden) || [union, ...notes].some(({text}) => main.withdrawnBefore(scope.namespace, text, true).length > 0)) {
+    throw new NotApplied('NOT_JOINABLE');
+  }
   return union;
 }
 
@@ -182,7 +185,12 @@ function answerCard(tray: TidyStore, main: Store, scope: Scope, {proposal_id, ca
   if (answer === 'later') return 'waiting';
   if (answer === 'join' && row.kind !== 'union') throw new NotApplied('JOIN_NOT_AVAILABLE');
   if (row.kind === 'lesson') return answerLesson(tray, main, scope, row, card_hash, answer, batchId, position, door);
-  const check = () => { if (cardOf(main, scope, row).card_hash !== card_hash) throw new NotApplied('HASH_MISMATCH'); };
+  const check = () => {
+    const card = cardOf(main, scope, row);
+    if (card.card_hash !== card_hash) throw new NotApplied('HASH_MISMATCH');
+    // SC-036: the note that stays would not say of where it holds what the one that leaves says.
+    if (answer === 'keep' && card.notes.some(note => !sameValidity(note, card.notes[0]!))) throw new NotApplied('SCOPES_DIFFER');
+  };
   if (answer === 'both' || answer === 'reject') {
     check();
     tray.answered(proposal_id, answer === 'both' ? 'both' : 'rejected', answer, null, batchId, position);
@@ -197,7 +205,10 @@ function answerCard(tray: TidyStore, main: Store, scope: Scope, {proposal_id, ca
         return card.union!;
       }, door));
     } catch (error) {
-      if (error instanceof CortexError && ['WITHDRAWN_BEFORE', 'SET_ASIDE'].includes(error.code)) throw new NotApplied('NOT_JOINABLE');
+      // The write looks again: a text may be withdrawn between the card and it.
+      if (error instanceof CortexError && (['WITHDRAWN_BEFORE', 'SET_ASIDE'].includes(error.code) || error.detail?.startsWith(WITHDRAWN_WORD))) {
+        throw new NotApplied('NOT_JOINABLE');
+      }
       throw error;
     }
     return 'applied';

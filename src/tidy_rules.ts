@@ -4,10 +4,11 @@
 // nowhere. docs/contracts/tidy-v0.md describes it.
 import type { Scope } from './schema.ts';
 import { loose, type Store, type TidyNote } from './store.ts';
+import { hasHidden, same as sameValidity, type Validity } from './validity.ts';
 import type { Card } from './tidy_apply.ts';
 import type { Candidate, Kind, Pass, Summary, TidyStore } from './tidy_store.ts';
 
-type Note = Pick<TidyNote, 'record_id' | 'version' | 'text' | 'source_ref' | 'recorded_at' | 'kind' | 'project' | 'entered_via' | 'principal'>;
+type Note = Pick<TidyNote, 'record_id' | 'version' | 'text' | 'source_ref' | 'recorded_at' | 'kind' | 'project' | 'entered_via' | 'principal'> & Validity;
 
 export type Report = {notes: number; compared: number; possible: number; added: number; waiting: number; kinds: Summary['kinds'];
   left_out: number; apart: number; other_kind: number; contradictions: 'not_searched'};
@@ -209,10 +210,10 @@ function nearness(a: Entry, b: Entry): Omit<Near, 'older' | 'newer'> | undefined
 
 // What the rules propose, the clearest first: the very same, then spaces and accents, then passed dates, then a few words.
 function find(notes: Note[], now: Date, clean: (note: Note) => boolean) {
-  // The very same note: text, kind, project and identity. Without an identity nothing says that two are of one person.
+  // The very same note: text, kind, project, identity, and where it holds and what for. Without an identity nothing says that two are of one person.
   const same = new Map<string, number[]>();
   notes.forEach((note, i) => {
-    const key = note.principal === null ? String(i) : JSON.stringify([note.text.normalize('NFC'), note.kind, note.project, note.principal]);
+    const key = note.principal === null ? String(i) : JSON.stringify([note.text.normalize('NFC'), note.kind, note.project, note.principal, note.scope, note.use]);
     const held = same.get(key);
     if (held) held.push(i); else same.set(key, [i]);
   });
@@ -260,6 +261,8 @@ function find(notes: Note[], now: Date, clean: (note: Note) => boolean) {
       const near = nearness(other, entry);
       if (!near) continue;
       const [a, b] = [other.note, entry.note];
+      // SC-036: what holds in one place, or for one use, does not take the place of what holds in another.
+      if (!sameValidity(a, b)) continue;
       // Keeping one of two persons or projects would need to know how they are related, and nothing says it.
       const unrelated = a.principal === null || a.principal !== b.principal || a.project !== b.project;
       if (!unrelated && a.kind === b.kind) (near.reason === 'few_words' ? few : spacing).push({older: j, newer: i, ...near});
@@ -299,12 +302,13 @@ function find(notes: Note[], now: Date, clean: (note: Note) => boolean) {
 
 // Looks at every note in force and leaves in the tray what it finds. It changes no note.
 export function searchNotes(tray: TidyStore, main: Store, scope: Scope, now: Date = new Date()): Report {
-  const notes = currentNotes(main, scope);
+  const told = main.teller(scope.namespace);
+  const notes = currentNotes(main, scope).map((note): Note => ({...note, ...told(note.record_id)}));
   // A note that holds a withdrawn text is left as it is: a card would show it again.
   const known = new Map<string, boolean>();
   const clean = (note: Note) => {
     let is = known.get(note.record_id);
-    if (is === undefined) known.set(note.record_id, is = main.withdrawnBefore(scope.namespace, note.text, true).length === 0);
+    if (is === undefined) known.set(note.record_id, is = !hasHidden(note) && main.withdrawnBefore(scope.namespace, note.text, true).length === 0);
     return is;
   };
   const {candidates, compared, apart, otherKind, stays} = find(notes, now, clean);

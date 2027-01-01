@@ -97,6 +97,8 @@ async function main() {
   // SC-035: the control questions of the person, with arguments of their own.
   if (args[0] === 'controles') return (await import('./control_cli.ts')).controlCommand(args.slice(1));
   if (args[0] === 'claims') return (await import('./claims_cli.ts')).runClaims(args.slice(1));
+  // SC-036: whether a note can be used here and now.
+  if (args[0] === 'usable') return (await import('./usable_cli.ts')).usableCommand(args.slice(1), given[1] === '--default', await readInput());
   if (args[0] === 'depends') return (await import('./dependencies_cli.ts')).runDepends(args.slice(1));
   if (args[0] === 'context') return (await import('./context_cli.ts')).runContext(args.slice(1));
   // SC-033: what was asked and not known.
