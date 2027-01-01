@@ -93,6 +93,17 @@ test('A2 C1: the support of a claim and of a gap is followed, every note of it',
   assert.ok(!JSON.stringify(reply).includes('abre los domingos'), 'the sentence of a claim that does not stand');
 });
 
+test('A2 C1: of a claim that waits for a condition the support is not followed', async t => {
+  const w = world(t);
+  const [held, other, gone] = [w.note('El almacén Enebro tiene un acta'), w.note('Acta del cuarto azul'), w.note('El termómetro funciona')];
+  const said = w.claim({statement: 'Frase inventada', support: [{record_id: held, group: 'a'}, {record_id: other, group: 'b'}]});
+  await w.link(said, gone);
+  w.revoke(gone);
+  const reply = w.wide('almacén Enebro');
+  assert.deepEqual([ids(reply.pending), added(reply), reply.coverage.expansion], [[said], [], {added: 0, left_out: 0, other_project: 0}]);
+  assert.ok(!everyId(reply).includes(other) && !JSON.stringify(reply).includes('cuarto azul'));
+});
+
 test('A2 C2: one round only', async t => {
   const w = world(t);
   const [rule, second, third] = [w.note(RULE), w.note(EXCEPTION), w.note('La sal está en el cuarto azul')];
@@ -280,6 +291,62 @@ test('A2 C3: what matched the words is not marked, and is not brought twice', as
   await w.link(rule, second);
   const reply = w.wide('almacén Enebro');
   assert.deepEqual([everyId(reply).sort(), added(reply), reply.coverage.expansion], [[rule, second].sort(), [], {added: 0, left_out: 0, other_project: 0}]);
+});
+
+// A rule of the project `uno` and an exception of its own that a claim declares disputed from `dos`.
+async function disputedElsewhere(w: ReturnType<typeof world>, long: Dict = {}) {
+  const uno = (text: string, extra: Dict = {}) => w.note(text, {project: 'uno', ...extra});
+  const rule = uno(RULE, long.rule);
+  const exception = uno(`${EXCEPTION}. ${long.filler ?? ''}`, long.exception);
+  w.claim({statement: 'Se espera si hiela', support: [{record_id: exception, group: 'a'}, {record_id: uno('Acta inventada'), group: 'c'}],
+    contradiction: [{record_id: w.note('Nunca se espera', {project: 'dos'}), group: 'b'}]});
+  await w.link(rule, exception);
+  return {uno, rule, exception};
+}
+
+test('A2 C2: what the project leaves out is counted as such at every cap, never as left without room', async t => {
+  const w = world(t);
+  const {rule, exception} = await disputedElsewhere(w, {filler: 'relleno inventado '.repeat(40),
+    rule: {source_ref: `ref ${'r'.repeat(900)}`}, exception: {source_ref: `ref ${'\u200b'.repeat(300)}`}});
+  // Without the project it is there for the reader, and at the smallest cap there is no room for it.
+  assert.equal(w.wide('almacén Enebro', {max_bytes: MIN}).coverage.expansion.left_out, 1);
+  const read = w.reader();
+  for (let max_bytes = MIN; max_bytes <= 3 * MIN; max_bytes += 128) {
+    const reply = read({intent: 'almacén Enebro', expand: true, project: 'uno', max_bytes});
+    assert.deepEqual([ids(reply.notes), reply.coverage.expansion, reply.reasons], [[rule], {added: 0, left_out: 0, other_project: 1}, []], `${max_bytes}`);
+    assert.ok(!everyId(reply).includes(exception), `${max_bytes}`);
+  }
+});
+
+test('A2 C2: with the most already added, what the project leaves out is still counted as such', async t => {
+  const w = world(t);
+  const uno = (text: string) => w.note(text, {project: 'uno'});
+  const rule = uno(RULE);
+  const conditions = Array.from({length: MAX_ADDED}, (_, i) => uno(`Condición inventada ${i}`));
+  for (const id of conditions) await w.link(rule, id);
+  const exception = uno(EXCEPTION);
+  w.claim({statement: 'Se espera si hiela', support: [{record_id: exception, group: 'a'}, {record_id: uno('Acta inventada'), group: 'c'}],
+    contradiction: [{record_id: w.note('Nunca se espera', {project: 'dos'}), group: 'b'}]});
+  await w.link(rule, exception);
+  const reply = w.wide('almacén Enebro', {project: 'uno', max_bytes: MAX});
+  assert.deepEqual(added(reply).map(([, id]) => id), conditions);
+  assert.deepEqual([reply.coverage.expansion, reply.reasons, reply.state], [{added: MAX_ADDED, left_out: 0, other_project: 1}, [], 'sufficient']);
+});
+
+test('A2 C2: a copy that matched the words and is added is not told as one that did not', t => {
+  const w = world(t);
+  const [a, copy] = [w.note('El almacén Enebro, primera'), w.note('El almacén Enebro, reenviada')];
+  const said = w.claim({statement: 'Frase inventada', support: [{record_id: a, group: 'a'}, {record_id: copy, derived_from: a}]});
+  const brought = added(w.wide('almacén Enebro'));
+  assert.equal(brought.length, 1);
+  assert.deepEqual([brought[0][0], brought[0][2], [a, copy].includes(brought[0][1])], ['notes', said, true]);
+  const file = join(w.dir, 'scope.json');
+  writeFileSync(file, JSON.stringify(scope));
+  const shown = spawnSync(process.execPath, [...NODE_FLAGS, 'src/cli.ts', 'context', file, w.path],
+    {cwd: root, encoding: 'utf8', env: process.env, input: JSON.stringify({intent: 'almacén Enebro', expand: true})});
+  assert.equal(shown.status, 0, shown.stderr);
+  assert.ok(shown.stdout.includes(`traído por ampliación desde ${said}`), shown.stdout);
+  assert.ok(!shown.stdout.includes('no por las palabras'), shown.stdout);
 });
 
 // ── C4 ─────────────────────────────────────────────────────────────────────
