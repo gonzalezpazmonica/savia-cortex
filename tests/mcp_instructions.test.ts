@@ -157,11 +157,11 @@ test('C4: no description carries exam figures, and the total is at most 15 % ove
 // SHA-256 of tools/list without its descriptions, recorded with SC-003-A2 (warnings, optional inputs, state) and SC-008-A4
 // (the correction, texts already kept), and again with SC-003-A3 (kind, project, door, history) and SC-003-A4 (context, explain, status of a note),
 // and with SC-013-A2 (`intention` and `due` in what cortex_context has pending) and SC-017 (`set_aside`, one more status of a note).
-// And with SC-034 (the dates of a note).
+// And with SC-034 (the dates of a note), and with SC-011-A2 (`expand` of cortex_context, `expanded_from` and `coverage.expansion`).
 const SCHEMAS: Record<Mode, string> = {
-  read: 'ec5e0b921faf9daac7e2096d3768df9e091bcd4ba1e636ff13a0f9704832ac54',
-  proposals: '372226f3bdc85dddff63aa1146afe1ca0070efd5809a15e433d53c133a7b89a5',
-  form: '9c73b2c17544fbfda4fd10a70bc435c19bb728cc3e8d82660c4370b0c292bd0a',
+  read: 'ff0c97f42b7f8abdf221e758f49895b9fc3d80a2f051f98c9b210619fd7cce89',
+  proposals: '5b2508dc5d5858cb58aca02765e6245f1bac0e65c6166d8518be9e22b59ec73b',
+  form: '80272d7779e52f8d0a6a5d9b23c9cc1bf047801428e3b958793d4adb6e0eb70d',
 };
 const ERRORS = 'e95ee8a3fb33d1e347f6259001cc349ce62ae1be4abd8fc1627bed4743262440';
 
