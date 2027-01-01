@@ -8,6 +8,7 @@ import { test, type TestContext } from 'node:test';
 import { runAgenda } from '../src/agenda.ts';
 import { serialize } from '../src/context.ts';
 import { Store } from '../src/store.ts';
+import { setAside } from './support/tidied.ts';
 import { cli, observation, saved, scope, workspace } from './support/sc014.ts';
 
 // SC-011 annex A3, docs/contracts/context-v0.md#what-has-no-project: with `include_projectless`, what has no project
@@ -391,4 +392,158 @@ test('A3 C6: the command takes the field, says where each one is from, and refus
   assert.doesNotMatch(cli(w, ['context', w.scope, w.db], {intent: 'horno Arce', project: 'faro'}).stdout, /de: |sin proyecto/i);
   const refused = cli(w, ['context', w.scope, w.db], {intent: 'horno Arce', include_projectless: true});
   assert.deepEqual([refused.status, JSON.parse(refused.stderr).error], [1, 'INVALID_INPUT']);
+});
+
+// ── what is of the project loses no room to what is shared ─────────────────
+
+const BOUNDS = Array.from({length: 197}, (_, i) => 4096 + i * 25);
+// Invisible characters are escaped, six bytes each: a first line that takes far more room than another.
+const HEAVY = '\u200b'.repeat(150);
+
+// One reader for a sweep of many bounds.
+const sweep = (w: World) => {
+  const context = w.reader();
+  return (intent: string, max_bytes: number, extra: Dict = {}) =>
+    checked(context({intent, project: 'faro', include_projectless: true, max_bytes, ...extra}));
+};
+
+test('A3 C2: an intention of the project that does not fit does not give the room of the next one to a shared one', t => {
+  const w = world(t);
+  for (let i = 0; i < 12; i++) w.note(`El horno, apunte ${i}. ${'Se mira. '.repeat(10 + 3 * i)}`, 'faro');
+  w.intention(`grande ${HEAVY}`, 'faro');
+  const small = w.intention('chica', 'faro');
+  const shared = w.intention('comun');
+  const ask = sweep(w);
+  let together = 0;
+  for (const max_bytes of BOUNDS) {
+    const got = ids(ask('horno', max_bytes));
+    if (got.includes(shared)) { together++; assert.ok(got.includes(small), String(max_bytes)); }
+  }
+  assert.ok(together > 0);
+});
+
+test('A3 C2: after many elements of the project that do not fit, a smaller one of it still goes before anything shared', t => {
+  const w = world(t);
+  const small = w.note('horno', 'faro');
+  for (let i = 0; i < 45; i++) w.note(`El horno, apunte ${i}. ${'Se mira cada día. '.repeat(40)}`, 'faro');
+  const shared = w.note('horno');
+  const ask = sweep(w);
+  let together = 0;
+  for (const max_bytes of BOUNDS.filter((_, i) => i % 3 === 0)) {
+    const got = ids(ask('horno', max_bytes));
+    if (got.includes(shared)) { together++; assert.ok(got.includes(small), String(max_bytes)); }
+  }
+  assert.ok(together > 0);
+});
+
+test('A3 C2: shared notes take no second passage and no reference from the notes of the project', t => {
+  const w = world(t);
+  const long = (name: string) => Array.from({length: 4}, (_, i) => `El horno ${name}, parte ${i}. ${'Se mira cada día. '.repeat(20)}`).join('\n\n');
+  const first = w.note(long('uno'), 'faro');
+  w.note(long('dos'), 'faro');
+  const copy = w.note('Copia de la hoja', 'faro');
+  w.claim({statement: 'Frase inventada', support: [{record_id: first, group: 'g'}, {record_id: copy, group: 'g'}]});
+  const own = (reply: Dict) => reply.notes.filter((item: Dict) => item.from === 'project');
+  const before = BOUNDS.map(max_bytes => own(sweep(w)('horno', max_bytes)));
+  assert.ok(before.some(notes => notes.some((item: Dict) => item.fragments.length === 2)));
+  assert.ok(before.some(notes => notes.some((item: Dict) => item.same_origin.length === 1)));
+  for (let i = 0; i < 20; i++) w.note(`El horno compartido ${i}.`);
+  const ask = sweep(w);
+  BOUNDS.forEach((max_bytes, i) => assert.deepEqual(own(ask('horno', max_bytes)), before[i], String(max_bytes)));
+});
+
+test('A3 C2: the reply with the counts of both origins stays within `max_bytes`', t => {
+  const w = world(t);
+  const mine = w.note('horno de a favor', 'faro');
+  const against = w.note('horno en contra', 'faro');
+  w.claim({statement: 'El horno está caliente', support: [{record_id: mine, group: 'g'}], contradiction: [{record_id: against, group: 'h'}]});
+  for (let i = 0; i < 60; i++) w.note(`horno ${'x'.repeat(i)}`);
+  const ask = sweep(w);
+  for (let max_bytes = 5000; max_bytes <= 6000; max_bytes++) {
+    const reply = ask('horno', max_bytes, {layer: 'card'});
+    assert.ok(Buffer.byteLength(serialize(reply)) + 1 <= max_bytes, String(max_bytes));
+  }
+});
+
+// ── whose a claim is, when what it stands on waits or left ─────────────────
+
+// A note of the project that rests on a claim, and the claim on the given notes.
+async function resting(w: World, sources: string[]) {
+  const claim = w.claim({statement: `Frase inventada ${++counter}`,
+    support: sources.map((record_id, i) => ({record_id, group: `g${i}`}))});
+  const dependent = w.note('El horno Arce abre', 'faro');
+  await w.link(dependent, claim);
+  return claim;
+}
+const rested = (reply: Dict) => items(reply).flatMap(item => item.rests_on ?? []).map((ref: Dict) => [ref.id, ref.from]);
+
+for (const [name, project, from] of [['of the project', 'faro', 'project'], ['without a project', undefined, 'projectless'],
+  ['of another project', 'muelle', undefined]] as const) {
+  test(`A3 C2, C3: a claim ${name} whose source waits for a condition is told as what it is`, async t => {
+    const w = world(t);
+    const base = w.note('El gas está abierto');
+    const source = w.note('Lectura primera', project);
+    await w.link(source, base);
+    const claim = await resting(w, [source]);
+    w.revoke(base);
+    const reply = checked(w.wide('horno Arce abre'));
+    assert.deepEqual(rested(reply), from ? [[claim, from]] : []);
+    if (!from) assert.ok(!serialize(reply).includes(claim));
+  });
+}
+
+test('A3 C3: a claim with a waiting source of another project is not brought by the field', async t => {
+  const w = world(t);
+  const base = w.note('El gas está abierto');
+  const shared = w.note('Lectura compartida');
+  const mine = w.note('Lectura propia', 'faro');
+  const foreign = w.note('Lectura ajena', 'muelle');
+  await w.link(foreign, base);
+  const claim = (statement: string, own: string) => w.claim({statement, support: [{record_id: own, group: 'g'}, {record_id: foreign, group: 'h'}]});
+  const brought = claim('El horno Arce es de leña', shared);
+  const had = claim('El horno Arce está caliente', mine);
+  w.revoke(base);
+  assert.deepEqual(w.ask('horno Arce').claims.map((item: Dict) => item.id), [had]);
+  const reply = checked(w.wide('horno Arce'));
+  // What the project had without the field it keeps.
+  assert.deepEqual(reply.claims.map((item: Dict) => [item.id, item.from]), [[had, 'project']]);
+  assert.ok(!serialize(reply).includes(brought));
+});
+
+test('A3 C3: a claim with a set aside source of another project is not brought by the field', async t => {
+  const w = world(t);
+  const foreign = w.note('Lectura ajena', 'muelle');
+  const claim = await resting(w, [foreign]);
+  setAside(w.store, foreign);
+  assert.ok(!serialize(checked(w.wide('horno Arce abre'))).includes(claim));
+});
+
+test('A3 C4: with the field, a claim that no note in force stands on is not named: nothing says whose it was', async t => {
+  const w = world(t);
+  const foreign = w.note('Lectura ajena', 'muelle');
+  const claim = await resting(w, [foreign]);
+  w.revoke(foreign);
+  const reply = checked(w.wide('horno Arce abre'));
+  assert.deepEqual(rested(reply), []);
+  assert.ok(!serialize(reply).includes(claim));
+});
+
+test('A3 C4: a withdrawn note without a project is named nowhere, whatever it was to the notes of the project', async t => {
+  const w = world(t);
+  const mine = w.note('El horno Arce calienta', 'faro');
+  const ruled = w.note('El horno Arce abre pronto', 'faro');
+  const condition = w.note('Hay leña');
+  const copy = w.note('Copia de la lectura');
+  const support = w.note('Segunda lectura');
+  const against = w.note('Lectura en contra');
+  await w.link(ruled, condition);
+  w.claim({statement: 'Frase inventada', support: [{record_id: mine, group: 'g'}, {record_id: copy, group: 'g'}]});
+  w.claim({statement: 'El horno Arce está caliente', support: [{record_id: mine, group: 'g'}, {record_id: support, group: 'h'}],
+    contradiction: [{record_id: against, group: 'i'}]});
+  const before = serialize(w.wide('horno Arce', {max_bytes: 32_768}));
+  for (const id of [condition, copy, support, against]) assert.ok(before.includes(id), id);
+  for (const id of [condition, copy, support, against]) {
+    w.revoke(id);
+    for (const layer of ['card', 'summary']) assert.ok(!serialize(w.wide('horno Arce', {layer, max_bytes: 32_768})).includes(id), `${layer}: ${id}`);
+  }
 });

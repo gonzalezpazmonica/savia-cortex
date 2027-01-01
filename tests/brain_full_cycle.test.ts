@@ -693,6 +693,8 @@ test('C6: a phrase withdrawn after the copy comes out of nothing, nor is in the 
   for (const id of [source_id, second]) runSources(store, scope, 'link', {source_id: id, revision: 1, notes: [{record_id: note, expected_version: 1}],
     idempotency_key: `l-${id}`});
   depends(w.db, scope, 'add', {dependent_id: claim_id, condition_id: plain});
+  // The shared note that stays rests on the one that is withdrawn: no reply may name it as its condition.
+  depends(w.db, scope, 'add', {dependent_id: kept, condition_id: common});
   const set = join(w.dir, 'set');
   exported(store, set);
   const copied = readdirSync(set).map(name => readFileSync(join(set, name), 'utf8')).join('\n');
@@ -767,6 +769,7 @@ test('C6: a phrase withdrawn after the copy comes out of nothing, nor is in the 
     const wide = cli(w, ['context', w.scope, path, ...json], WIDE);
     said[`context projectless ${json.join('')}`] = wide.stdout + wide.stderr;
     assert.ok(wide.stdout.includes(kept), 'what has no project and stays is given');
+    assert.ok(!wide.stdout.includes(common), 'a withdrawn shared condition is not named');
   }
   command(['sources', 'list', w.scope, path], {});
   command(['sources', 'show', w.scope, path], {source_id});
@@ -784,6 +787,8 @@ test('C6: a phrase withdrawn after the copy comes out of nothing, nor is in the 
   for (const [name, list] of Object.entries(calls)) for (const [i, args] of list.entries()) {
     said[`${name} ${i}`] = JSON.stringify(await client.callTool({name, arguments: args as Record<string, unknown>}));
   }
+
+  for (const name of ['context', 'cortex_context 0', 'cortex_context 1']) assert.ok(!said[name].includes(common), name);
 
   // The words that were asked for come back in some replies, one by one: what may not is the phrase, or a text that held it.
   for (const [name, text] of Object.entries(said)) {
