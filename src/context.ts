@@ -17,6 +17,7 @@ import * as history from './history.ts';
 import { type Budget, spend, type Tally } from './mcp_budget.ts';
 import type { Conflict, ReadContext } from './reads.ts';
 import * as relevance from './relevance.ts';
+import * as review from './review.ts';
 import { bounded, type Dict, fieldColumns, integer, type LabelFilter, labelsFrom, restoreMark, sha } from './schema.ts';
 
 export const MIN_BYTES = 4096;
@@ -67,7 +68,7 @@ export type Rests = {id: string; kind: 'note' | 'claim'; version: number; group:
 export type Group = {group: string | null; sources: Source[]};
 type State = 'current' | 'stale' | 'abstain' | 'condition_not_met' | 'due';
 // What a card and a summary say of an element: a field that is optional here is always there in its layer and place.
-export type Item = Head & {kind?: 'note' | 'claim' | 'intention'; state: State; first_line?: string | null; text_bytes?: number; fragments?: Fragment[];
+export type Item = Head & {date_warning?: review.DateWarning; kind?: 'note' | 'claim' | 'intention'; state: State; first_line?: string | null; text_bytes?: number; fragments?: Fragment[];
   same_origin_count?: number; same_origin?: Source[]; disputes?: string[]; group?: string | null; objections?: string[];
   support_groups?: number; threshold?: number; support?: Group[]; rests_on?: Rests[]; conflict?: Conflict};
 type Section = 'claims' | 'notes' | 'objections' | 'pending' | 'gaps';
@@ -282,7 +283,7 @@ function source(context: ReadContext, asked: Extract<Request, {layer: 'source'}>
   if (held !== version) return answer('not_current', {current: {id, version: held}});
   if (lapsed.has(id)) return answer('condition_not_met');
   const conflict = marks(context).get(id);
-  const given = answer('given', {record: {id, version, source_ref, observed_at, recorded_at, text: text(id), ...(conflict && {conflict})}});
+  const given = answer('given', {record: {id, version, source_ref, observed_at, recorded_at, ...review.marker(context)(id), text: text(id), ...(conflict && {conflict})}});
   const needed_bytes = size(given) + 1;
   return needed_bytes <= max_bytes ? given : answer('too_large', {needed_bytes});
 }
@@ -385,6 +386,7 @@ function packet(context: ReadContext, asked: Exclude<Request, {layer: 'source'}>
     return {id, version, source_ref, observed_at};
   };
   const head = (id: string): Head => ({...cite(id), recorded_at: row(id)!.recorded_at});
+  const mark = review.marker(context);
   // Of the notes that object for one origin, the one that is told.
   const best = (ids: string[]) => ids.toSorted(byWorth)[0];
   const objectionsOf = (claim: View) => claim.against.map(group => best(group.ids));
@@ -399,7 +401,7 @@ function packet(context: ReadContext, asked: Exclude<Request, {layer: 'source'}>
     const body = text(id);
     const [first, second] = full ? passages(body, held) : [];
     more.set(id, {copies: full ? [...same].sort(byWorth).map(cite) : [], second});
-    return [against.length > 0 ? 'objections' : 'notes', {...head(id), state: 'current',
+    return [against.length > 0 ? 'objections' : 'notes', {...head(id), ...mark(id), state: 'current',
       ...(full ? {text_bytes: Buffer.byteLength(body), fragments: [first]} : {first_line: firstLine(body)}), same_origin_count: same.size,
       ...(against.length > 0 && {disputes: [...new Set(against.map(group => group.claim))], group: against[0].group}),
       ...(full && {same_origin: [], rests_on: restsOn(id)}), ...(conflicts.has(id) && {conflict: conflicts.get(id)})}];
@@ -419,10 +421,10 @@ function packet(context: ReadContext, asked: Exclude<Request, {layer: 'source'}>
       ...(full && {support_groups: claim.support.filter(group => group.group !== null).length, threshold,
         support: claim.support.map(({group, ids}) => ({group, sources: ids.map(cite)})), rests_on: restsOn(claim.id)})}];
   };
-  const waitingItem = (id: string): [Section, Item] => ['pending', {...head(id), kind: 'note', state: 'condition_not_met', first_line: firstLine(text(id)),
+  const waitingItem = (id: string): [Section, Item] => ['pending', {...head(id), ...mark(id), kind: 'note', state: 'condition_not_met', first_line: firstLine(text(id)),
     objections: [], ...(full && {rests_on: restsOn(id)})}];
 
-  const dueItem = (id: string): [Section, Item] => ['pending', {...head(id), kind: 'intention', state: 'due', first_line: firstLine(text(id)),
+  const dueItem = (id: string): [Section, Item] => ['pending', {...head(id), ...mark(id), kind: 'intention', state: 'due', first_line: firstLine(text(id)),
     objections: [], ...(full && {rests_on: restsOn(id)})}];
 
   // ── what fits ──

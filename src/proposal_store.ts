@@ -4,6 +4,8 @@ import { closeSync, constants, existsSync, fchmodSync, fstatSync, lstatSync, ope
 import { basename, dirname, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { CortexError } from './errors.ts';
+import { payloadFrom as namePayload } from './names.ts';
+import { answerFrom, datesFrom } from './review.ts';
 import { type Door, labelsFrom, reasonCode, targetsFrom } from './schema.ts';
 import { bounded, integer, object, scopeFrom, Store, timestamp } from './store.ts';
 import { saidFrom } from './validity.ts';
@@ -15,7 +17,7 @@ import { saidFrom } from './validity.ts';
 // tools create and read through it (src/mcp_propose.ts); src/proposals_cli.ts accepts and rejects.
 
 type Scope = {principal: string; namespace: string};
-type Tool = 'observe' | 'revoke' | 'correct' | 'link';
+type Tool = 'observe' | 'revoke' | 'correct' | 'link' | 'entity' | 'review';
 export type ProposalState = 'PENDING' | 'ACCEPTED' | 'REJECTED' | 'EXPIRED' | 'FAILED';
 
 // Ceilings fixed by SC-008 "Limits". Configuration may lower them, never raise them.
@@ -184,9 +186,9 @@ function closedReason(data: Record<string, unknown>) {
 export function checkProposal(tool: unknown, input: unknown): {payload: Record<string, unknown>; key: string} {
   const data = object(input);
   if (tool === 'observe') {
-    only(data, ['text', 'kind', 'project', 'provenance', 'idempotency_key', 'expected_version', 'scope', 'use']);
+    only(data, ['text', 'kind', 'project', 'provenance', 'idempotency_key', 'expected_version', 'scope', 'use', 'valid_until', 'review_on']);
     const payload = {operation: 'observe', text: bounded(data.text, 65536), provenance: provenance(data.provenance),
-      expected_version: integer(data.expected_version, 0, 0), ...labelsFrom(data), ...saidFrom(data)};
+      expected_version: integer(data.expected_version, 0, 0), ...labelsFrom(data), ...saidFrom(data), ...datesFrom(data)};
     return {payload, key: bounded(data.idempotency_key, 256)};
   }
   if (tool === 'revoke') {
@@ -201,7 +203,7 @@ export function checkProposal(tool: unknown, input: unknown): {payload: Record<s
   // names from 1 to 20 notes instead of one; a list of one is the same request as naming it.
   if (tool === 'correct') {
     only(data, ['record_id', 'expected_version', 'replaces', 'reason_code', 'text', 'kind', 'project', 'reason', 'provenance', 'idempotency_key',
-      'scope', 'use']);
+      'scope', 'use', 'valid_until', 'review_on']);
     const without = (['kind', 'project'] as const).filter(name => data[name] === null);
     if (data.replaces !== undefined && (data.record_id !== undefined || data.expected_version !== undefined)) {
       throw new CortexError('INVALID_INPUT');
@@ -210,7 +212,7 @@ export function checkProposal(tool: unknown, input: unknown): {payload: Record<s
     const payload = {operation: 'correct', ...(targets.length === 1 ? targets[0] : {replaces: targets}), text: bounded(data.text, 65536),
       change_reason: bounded(data.reason, 1024), provenance: provenance(data.provenance),
       ...labelsFrom({...data, ...Object.fromEntries(without.map(name => [name, undefined]))}),
-      ...Object.fromEntries(without.map(name => [name, null])), ...closedReason(data), ...saidFrom(data, true)};
+      ...Object.fromEntries(without.map(name => [name, null])), ...closedReason(data), ...saidFrom(data, true), ...datesFrom(data)};
     return {payload, key: bounded(data.idempotency_key, 256)};
   }
   // SC-036: «this note holds only while that one does», each at the version its author saw. No text of either. It has no
@@ -222,6 +224,18 @@ export function checkProposal(tool: unknown, input: unknown): {payload: Record<s
       condition_version: integer(data.condition_version, 1, Number.MAX_SAFE_INTEGER), provenance: provenance(data.provenance)};
     if (payload.record_id === payload.condition_id) throw new CortexError('INVALID_INPUT');
     return {payload, key: bounded(data.idempotency_key, 256)};
+  }
+  // SC-034: what a person answers about the date of one note. It has no field called `reason`: a version that does not know
+  // it reads an unknown proposal as a withdrawal, and refuses one without that.
+  if (tool === 'review') {
+    only(data, ['record_id', 'expected_version', 'valid_until', 'review_on', 'still_valid', 'set_aside', 'no_date', 'provenance', 'idempotency_key']);
+    const payload = {operation: 'review', record_id: bounded(data.record_id, 128),
+      expected_version: integer(data.expected_version, 1, Number.MAX_SAFE_INTEGER), ...answerFrom(data), provenance: provenance(data.provenance)};
+    return {payload, key: bounded(data.idempotency_key, 256)};
+  }
+  // SC-032: a thing with a name, another name of one, or two that are one.
+  if (tool === 'entity') {
+    return {payload: namePayload(data), key: bounded(data.idempotency_key, 256)};
   }
   throw new CortexError('INVALID_INPUT');
 }
@@ -471,15 +485,32 @@ export class ProposalStore {
         }
         // A missing mark is as much a replaced database as a different one.
         const mark = main.restoreMark() ?? '';
-        if (mark === binding.restore_mark) return;
-        this.db.prepare(`UPDATE proposals SET state='FAILED', failure_code='NAMESPACE_RESTORED', payload=NULL,
-          decided_at=? WHERE state='PENDING'`).run(this.iso());
-        this.db.prepare('UPDATE binding SET restore_mark=?').run(mark);
+        if (mark !== binding.restore_mark) {
+          this.db.prepare(`UPDATE proposals SET state='FAILED', failure_code='NAMESPACE_RESTORED', payload=NULL,
+            decided_at=? WHERE state='PENDING'`).run(this.iso());
+          this.db.prepare('UPDATE binding SET restore_mark=?').run(mark);
+        }
+        // Last: it looks only at what still waits.
+        this.dropSuggestions(main);
       });
     }
     this.expire();
     // SC-030: those that say what was withdrawn since.
     endWithdrawn(this.db, this.mainPath, this.iso());
+  }
+
+  // SC-032: a name that Cortex proposed from the notes goes, with its count, once fewer notes in use hold it: neither
+  // tells that there were more.
+  private dropSuggestions(main: Store) {
+    const rows = this.db.prepare(`SELECT id, principal, namespace, payload FROM proposals WHERE state='PENDING' AND operation='entity'
+      AND json_extract(payload,'$.suggested_from') IS NOT NULL`).all();
+    const owners = Map.groupBy(rows, row => JSON.stringify([row.principal, row.namespace]));
+    for (const own of owners.values()) {
+      const asked = own.map(row => JSON.parse(String(row.payload)));
+      const {counts} = main.reader({principal: String(own[0].principal), namespace: String(own[0].namespace)})
+        .name_count({names: asked.map(one => one.name)}) as {counts: number[]};
+      own.forEach((row, i) => { if (counts[i] < asked[i].suggested_from) this.failed(String(row.id), 'NOTES_CHANGED'); });
+    }
   }
 
   private accepted(id: string, receipt: ApplyReceipt) {
@@ -748,7 +779,7 @@ export class ProposalStore {
 const table = (results: string) => `
   CREATE TABLE IF NOT EXISTS proposals (
     id TEXT PRIMARY KEY, principal TEXT NOT NULL, namespace TEXT NOT NULL,
-    operation TEXT NOT NULL CHECK (operation IN ('observe','revoke','correct','link')),
+    operation TEXT NOT NULL CHECK (operation IN ('observe','revoke','correct','link','entity','review')),
     idempotency_key TEXT NOT NULL,
     state TEXT NOT NULL CHECK (state IN ('PENDING','ACCEPTED','REJECTED','EXPIRED','FAILED')),
     payload_hash TEXT NOT NULL, payload TEXT,
@@ -772,8 +803,9 @@ const SCHEMA = `
   ) STRICT;
 `;
 
-// Raised by the first write of a new store and by the migration of an older one: 1 is S7, 2 annex A3, 3 SC-036.
-const SCHEMA_VERSION = 3;
+// Raised by the first write of a new store and by the migration of an older one: 1 is S7, 2 annex A3, 4 SC-032 and SC-034
+// together: each of them alone was 3, with a table that does not admit the other. 5 adds the links of SC-036.
+const SCHEMA_VERSION = 5;
 
 // A proposal changes only on its way out of PENDING, and no final state keeps the text.
 const TRIGGER = `

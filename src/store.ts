@@ -5,6 +5,7 @@ import { backupStatus, type BackupStatus, checkRestored, exportBundle, canJoin, 
 import { exportSet, openSet, restoreSet } from './bundle_set.ts';
 import type { BatchNote, Replacing } from './batch.ts';
 import * as claims from './claims.ts';
+import * as control from './control.ts';
 import * as criteria from './criteria.ts';
 import { rested, type Rested } from './dependencies.ts';
 import { CortexError, saying, SimilarExists, WithdrawnBefore } from './errors.ts';
@@ -13,6 +14,7 @@ import * as history from './history.ts';
 import * as ledgers from './ledger.ts';
 import { gateError, keyError, type Ledger, reaches, WATERMARK } from './ledger.ts';
 import { addKeys, keyedHash, loose, normalise, readKeyring } from './marks.ts';
+import * as names from './names.ts';
 import type { Budget } from './mcp_budget.ts';
 import { afterOpen, beforeOpen, checkRuntime, type Opening } from './open.ts';
 import { waitingContradictions } from './pending.ts';
@@ -20,12 +22,13 @@ import { type Compared, currentNotes, keptNotes, reader, type Reader, shown, typ
 import * as relevance from './relevance.ts';
 import * as research from './research.ts';
 import { linkNotes, linkRefusal } from './link.ts';
+import * as review from './review.ts';
 import { acquireRestoreLock, READ_RESTORE_WAIT_MS, RESTORE_WAIT_MS, type RestoreLock, waitForRestore } from './restore_lock.ts';
 import { fts5Problem } from './runtime.ts';
 import * as validity from './validity.ts';
 import { forgetProposed } from './perceived.ts';
 import * as uses from './uses.ts';
-import { bounded, clearUnchecked, correctedLabels, createTables, type Dict, type Door, ensureRestoreMark, fieldColumns, integer, type LabelFilter, labelFilter, type Labels, labelsFrom, markUnchecked, NO_FIELDS, type NoteFields, object, OBSERVE_KEYS, reasonCode, type RecordRow, restoreMark, type Scope, sha, sharedLabels, type Target, targetsFrom, timestamp, uncheckedUnions, updateIndexes } from './schema.ts';
+import { bounded, checkVersion, clearUnchecked, correctedLabels, createTables, type Dict, type Door, ensureRestoreMark, fieldColumns, integer, type LabelFilter, labelFilter, type Labels, labelsFrom, markUnchecked, NO_FIELDS, type NoteFields, object, OBSERVE_KEYS, reasonCode, type RecordRow, restoreMark, type Scope, sha, sharedLabels, type Target, targetsFrom, timestamp, uncheckedUnions, updateIndexes } from './schema.ts';
 import { forgetWithdrawnSources, type SourceWrite } from './sources.ts';
 
 // What the other files of the store give is imported from here.
@@ -271,7 +274,10 @@ export class Store {
     // before COMMIT, so that readers wait for the whole write: a large batch (SC-010) and any write that
     // builds the relevance index again (SC-009). The price is memory: every changed page until COMMIT.
     this.db.exec('PRAGMA cache_spill=OFF');
+    // SC-035: a database that is about to be brought up to date is asked its control questions before and after.
+    let migrated: ((done: boolean) => void) | undefined;
     try {
+      migrated = options.exclusive ? undefined : control.aroundMigration(this.db, checkVersion(this.db), () => new Store(path, true));
       createTables(this.db);
       ensureRestoreMark(this.db);
       // Every withdrawal the base, its ledger or the state-dir mirror knows is written to all of
@@ -285,12 +291,17 @@ export class Store {
         uses.forgetWithdrawn(this.db, path);
       }
       updateIndexes(this.db, apply => this.transaction(apply));
+      migrated?.(true);
     } catch (error) {
+      migrated?.(false);
       this.db.close();
       this.lock?.release();
       throw error instanceof CortexError ? error : new CortexError('UNAVAILABLE', undefined, error);
     }
   }
+
+  // The database this store was opened on.
+  get file(): string { return this.path; }
 
   // Set when a write to the mirror was refused because the mirror is a link.
   get mirrorLinked(): boolean { return this.ledger.mirrorLinked; }
@@ -305,7 +316,7 @@ export class Store {
   reader(scope: Scope): Reader {
     const namespace = scope.namespace;
     return saying(reader({db: this.db, namespace, readOnly: this.readOnly, compared: this.compared,
-      ...this.hidden(namespace), validityOf: id => this.validityOf(namespace, id), repeats: this.repeats(namespace), warnWithheld: ids => ledgers.warnWithheld(this.ledger, ids), transaction: apply => this.transaction(apply),
+      ...this.hidden(namespace), validityOf: id => this.validityOf(namespace, id), repeats: this.repeats(namespace), holdsWithdrawn: this.holdsWithdrawn(namespace), warnWithheld: ids => ledgers.warnWithheld(this.ledger, ids), transaction: apply => this.transaction(apply),
       clock: this.clock, ...(!this.options.noUses && {uses: () => uses.read(this.path, namespace)}),
       contradictions: () => this.options.tray ? waitingContradictions(this.options.tray, scope) : []}));
   }
@@ -324,6 +335,20 @@ export class Store {
   private get traversalBound(): number {
     const {traversalBound: asked} = this.options;
     return Number.isInteger(asked) ? Math.min(asked!, claims.DEFAULT_TRAVERSAL_BOUND) : claims.DEFAULT_TRAVERSAL_BOUND;
+  }
+
+  // SC-032: the things of a namespace, without any name that was withdrawn.
+  things(namespace: string): names.Thing[] {
+    return names.things(this.db, namespace, this.holdsWithdrawn(namespace));
+  }
+
+  private holdsWithdrawn(namespace: string): (text: string) => boolean {
+    return text => this.withdrawnBefore(namespace, text, true).length > 0;
+  }
+
+  // SC-032: what a person does to a thing with a name without a proposal (src/names.ts).
+  editName(scope: Scope, asked: names.Edit): void {
+    this.transaction(() => names.edit(this.db, scope.namespace, asked));
   }
 
   // SC-027: one write of the agenda (src/agenda.ts), in one transaction and with its receipt.
@@ -543,7 +568,7 @@ export class Store {
   // person was asked, as the caller says it.
   acceptProposal(scope: Scope, proposalId: string, payload: Record<string, unknown>, check: (mark: string | undefined) => void,
                  despite: string[] = [], keepBoth = false, door: Door = 'unknown') {
-    const provenance = object(payload.provenance);
+    const provenance = payload.operation === 'entity' ? {} : object(payload.provenance);
     // A note that already holds this very text, kind and project is pointed to, and no other one is created.
     // `replaced` are the notes that a correction is about to replace.
     const save = (labels: Labels, replaced: string[] = [], held = validity.present(validity.saidFrom(payload))): Receipt => {
@@ -559,16 +584,52 @@ export class Store {
       }
       return this.observeItem(scope, item, 'accept', door, replaced.length > 0)[4]();
     };
-    const change = payload.operation === 'observe' ? () => save(bothLabels(labelsFrom(payload))) :
+    const change = payload.operation === 'entity' ? () => ({record_id: names.apply(this.db, scope.namespace, payload), version: 1, receipt: randomUUID()}) :
+      payload.operation === 'observe' ? () => save(bothLabels(labelsFrom(payload))) :
       // SC-036: the yes to «this note holds only while that one does».
       payload.operation === 'link' ? () => linkNotes(this.db, scope.namespace, new Set(this.hiddenByLedger(scope.namespace)), payload) :
+      payload.operation === 'review' ? () => this.answerReview(scope.namespace, payload, door) :
       payload.operation === 'correct' ? () => this.telling(scope.namespace,
         targetsFrom(payload.replaces ?? [{record_id: payload.record_id, expected_version: payload.expected_version}]).map(old => old.record_id),
         () => this.correct(scope, proposalId, payload, door, save)) :
       () => this.telling(scope.namespace, [String(payload.record_id)],
         this.revokeItem(scope, revokeFields({...payload, idempotency_key: proposalId}),
           why => this.settleDerived(scope.namespace, why), door)[4]);
-    return this.write(scope, 'accept', proposalId, payload, () => { check(this.restoreMark()); return change(); });
+    return this.write(scope, 'accept', proposalId, payload, () => {
+      check(this.restoreMark());
+      const receipt = change();
+      // SC-034: the date of a new or corrected note is written with it. Without the field nothing is, so it never passes on by itself.
+      if (payload.operation === 'observe' || payload.operation === 'correct') {
+        review.record(this.db, scope.namespace, receipt.record_id, review.datesFrom(payload), door);
+      }
+      return receipt;
+    });
+  }
+
+  // SC-034: the notes whose date a person has said, a day or none.
+  saidOfDates(namespace: string): Set<string> {
+    return review.settled(this.db, namespace);
+  }
+
+  // SC-034: the yes to what a person answered about the date of a note that is still in force, at the version they saw.
+  // Setting it aside is that of SC-017.
+  private answerReview(namespace: string, payload: Record<string, unknown>, door: Door): Receipt {
+    const id = bounded(payload.record_id, 128);
+    const version = integer(payload.expected_version, 1, Number.MAX_SAFE_INTEGER);
+    const answer = review.ANSWERS.find(name => name === payload.answer);
+    if (answer === undefined) throw new CortexError('INVALID_INPUT');
+    const current = currentNotes(this.db, namespace, this.hiddenByLedger(namespace));
+    const held = this.db.prepare('SELECT version FROM records WHERE namespace=? AND id=?').get(namespace, id);
+    if (held && held.version !== version) throw new CortexError('STALE_VERSION');
+    if (!this.db.prepare(`SELECT 1 FROM records WHERE namespace=? AND id=? AND ${current.sql}`).get(namespace, id, ...current.bind)) {
+      throw new CortexError('NOT_FOUND');
+    }
+    if (answer === 'set_aside') {
+      this.aside(namespace, 'set_aside', id, version);
+      this.db.prepare('INSERT INTO set_aside VALUES(?,?,?,?,?)').run(namespace, id, id, door, new Date().toISOString());
+    }
+    review.record(this.db, namespace, id, {answer, ...review.datesFrom(payload)}, door);
+    return {record_id: id, version, receipt: randomUUID()};
   }
 
   // SC-008 annex A3: replaces notes by a new one, inside the caller's transaction, so that all of it happens or nothing.
@@ -861,6 +922,7 @@ export class Store {
       for (const {id, note} of work.update) {
         update.run(note.source_ref, note.observed_at, note.recorded_at, note.kind, note.project, note.entered_via, note.principal, namespace, id);
       }
+      for (const held of work.questions) control.save(this.db, namespace, held);
       for (const {id, withdrawn} of work.kept) ledgers.recordAnswer(this.db, namespace, id, 'join', withdrawn.map(name => [name, 'kept']));
       const remember = this.db.prepare('INSERT OR REPLACE INTO cortex_meta VALUES(?,?)');
       for (const [choice, answer] of work.answered) remember.run(`join:${choice}`, answer);
@@ -875,6 +937,10 @@ export class Store {
       return summary;
     });
   }
+
+  // SC-035: the control questions (src/control.ts) and one write of them, in one transaction.
+  controlQuestions(namespace: string): control.Question[] { return control.stored(this.db, namespace); }
+  inControls(write: (db: DatabaseSync) => void): void { this.transaction(() => write(this.db)); }
 
   // SC-025: one idempotent write of the registry of sources. What it is and what it writes is in src/sources.ts.
   inSources(scope: Scope, write: SourceWrite): object {
@@ -2274,9 +2340,11 @@ export class Store {
 
   // How every restore begins: over an empty target and past the gate. Gives what the ledgers say of each note.
   private beginRestore(namespace: string, carried: string | undefined): ledgers.Named {
-    if (['records', 'receipts', 'claims', 'sources', 'criteria'].some(table => this.db.prepare(`SELECT 1 FROM ${table} LIMIT 1`).get())) {
+    if (['records', 'receipts', 'claims', 'sources', 'criteria', 'control_questions'].some(table => this.db.prepare(`SELECT 1 FROM ${table} LIMIT 1`).get())) {
       throw new CortexError('TARGET_NOT_EMPTY');
     }
+    // SC-032
+    if (this.db.prepare('SELECT 1 FROM entities LIMIT 1').get()) throw new CortexError('TARGET_NOT_EMPTY');
     return this.gate(namespace, carried);
   }
 

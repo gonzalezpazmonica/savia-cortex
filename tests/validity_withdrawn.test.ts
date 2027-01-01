@@ -232,6 +232,11 @@ test('no way in writes a withdrawn word of a scope or a use, and no way out give
     research: none('no scope is read'),
     perceive: none('proposes text and project only, and needs a model to say anything'),
     uses: [cortex(['uses', w.scopePath, w.database])],
+    // What SC-032 to SC-035 read of a note.
+    nombres: [cortex(['nombres', 'que', w.scopePath, w.database, 'ruta']), cortex(['nombres', 'sugerir', w.scopePath, w.database, w.proposals])],
+    review: [cortex(['review', 'list', w.scopePath, w.database, '--all']), cortex(['review', 'suggest', w.scopePath, w.database, w.proposals])],
+    controles: [cortex(['controles', 'lista', w.scopePath, w.database]), cortex(['controles', 'pasar', w.scopePath, w.database, '--json'])],
+    preguntas: [cortex(['preguntas', w.scopePath, w.database, '--json'])],
   };
   const cli = readFileSync(join(root, 'src/cli.ts'), 'utf8');
   const commands = new Set([...cli.matchAll(/(?:args|given)\[0\] === '([a-z-]+)'/g)].map(match => match[1]!)
@@ -261,7 +266,8 @@ test('no way in writes a withdrawn word of a scope or a use, and no way out give
 
   // ── The tools ──
   const note = {record_id: a, expected_version: 1};
-  const TOOLS: Record<keyof typeof TOOL_VERSIONS, Json> = {
+  // Every tool that any of these servers lists, and every one that has a version.
+  const TOOLS: Record<string, Json> = {
     cortex_status: {}, cortex_search: {query: 'ruta'}, cortex_find: {query: 'ruta'}, cortex_get: {record_id: a},
     cortex_history: {record_id: a}, cortex_usable: {...note, project: 'faro'}, cortex_context: {intent: 'ruta inventada'},
     cortex_explain: {claim_id: 'no-existe'}, cortex_propose_observe: {text: 'La ruta inventada uno', project: 'faro', scope: word, use: 'person'},
@@ -269,12 +275,15 @@ test('no way in writes a withdrawn word of a scope or a use, and no way out give
     cortex_propose_revoke: {...note, reason: 'inventado'}, cortex_propose_link: {...note, condition_id: keyed, condition_version: 1},
     cortex_proposal_status: {proposal_id: waiting}, cortex_tidy_search: {}, cortex_tidy_batch: {kind: 'similar'},
     cortex_tidy_ask: {kind: 'similar', skip: 0, batch_hash: '0'.repeat(64)}, cortex_tidy_undo: {id: 'no-existe'},
+    cortex_about: {name: 'ruta'}, cortex_questions: {}, cortex_control_check: {}, cortex_control_propose: {search: 'ruta'},
+    cortex_propose_name: {action: 'create', name: 'la ruta inventada', class: 'cosa'}, cortex_propose_review: {...note, review_on: '2098-01-01'},
     cortex_criteria: {}, cortex_criterion_propose: {kind: 'similar', action: 'keep_oldest'}, cortex_criterion_ask: {id: 'no-existe', action: 'approve'},
   };
-  assert.deepEqual(Object.keys(TOOLS).sort(), Object.keys(TOOL_VERSIONS).sort());
+  assert.deepEqual(Object.keys(TOOL_VERSIONS).filter(name => !(name in TOOLS)), []);
   const called = new Set<string>();
-  for (const flags of [[], ['--tidy'], ['--criteria']]) {
+  for (const flags of [[], ['--tidy'], ['--criteria'], ['--names', '--questions', '--controls']]) {
     const server = flags.length === 0 ? mcp : await connect(t, w, flags);
+    assert.deepEqual([...server.names].filter(name => !(name in TOOLS)), [], 'tools that are not asked');
     for (const [name, args] of Object.entries(TOOLS)) {
       if (!server.names.has(name)) continue;
       called.add(name);
@@ -286,7 +295,7 @@ test('no way in writes a withdrawn word of a scope or a use, and no way out give
       clean(JSON.stringify(reply), name);
     }
   }
-  assert.deepEqual([...called].sort(), Object.keys(TOOL_VERSIONS).sort());
+  assert.deepEqual([...called].sort(), Object.keys(TOOLS).sort());
   // The proposals made by these calls are shown with no word of them either.
   clean(w.cli('list').stdout + w.cli('list', ['--json']).stdout, 'proposals list after the tools');
   unsaid();
@@ -317,6 +326,8 @@ test('who reaches the table of conditions as it is kept', () => {
     // The copy in parts: its section, its snapshot with the words hidden, and its restore, which looks at each word.
     'src/bundle_set.ts note_validity': 8,
     // Identifiers only.
+    // The declaration of its columns: 'pairs', words hidden by `unsaid`.
+    'src/words.ts note_validity': 1,
     'src/check.ts note_validity': 1, 'src/check.ts validity.read(': 1,
     // `teller`, and four reads that compare or carry what is kept into a write, which looks at it.
     'src/store.ts validity.read(': 5, 'src/store.ts validity.write(': 1,

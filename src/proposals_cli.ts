@@ -5,7 +5,10 @@ import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { warnBackup } from './backup_warning.ts';
 import { CortexError, SimilarExists, WithdrawnBefore } from './errors.ts';
+import { withdrawn } from './control.ts';
+import { PAYLOADS, wordsIn } from './words.ts';
 import { isExpired, loadIdentity } from './identity.ts';
+import { describeName } from './names_view.ts';
 import { ProposalStore, type ProposalView } from './proposal_store.ts';
 import { commandLine, describe, describeHistory, describeList, describeOutcome, describeRejection, describeRested, describeVersions, explain,
   type Same } from './proposal_view.ts';
@@ -26,6 +29,8 @@ const VERBS = ['list', 'show', 'accept', 'reject', 'history'] as const;
 type Verb = typeof VERBS[number];
 type Args = {verb: Verb; scopePath: string; database: string; proposalStore: string; id: string; hash: string; json: boolean; all: boolean;
   despite: string[]; skip: boolean; keepBoth: boolean; withText: boolean};
+
+const WITHHELD = '(retenido: dice algo que se retiró; rechaza la propuesta)';
 
 function parse(argv: string[]): Args | undefined {
   const positional: string[] = [];
@@ -111,7 +116,9 @@ function run(args: Args): number {
           // Hidden by the ledger alone (SC-014 rule 8): still live here, so accepting would erase it.
           // SC-017: the person decides seeing the text, also of a note set aside.
           const aside = record.status === 'set_aside' ? {aside: true, text: main.asideText(scope.namespace, String(id)) ?? null} : {};
-          return {...record, ...aside, ...(byLedger.has(String(id)) ? {version: 1} : {}), dependents: main.dependents(scope.namespace, String(id)),
+          const [dated] = (main.reader(scope).review({all: true}) as {items: Array<{record_id: string; date: string}>}).items
+            .filter(item => item.record_id === String(id));
+          return {...record, ...aside, ...(dated && {date: dated.date}), ...(byLedger.has(String(id)) ? {version: 1} : {}), dependents: main.dependents(scope.namespace, String(id)),
             replaced: main.isReplaced(scope.namespace, String(id)), textHere: main.isHistory(scope.namespace, String(id)), keepsText: main.keepsText(scope.namespace, String(id)),
             earlier: main.earlierVersions(scope.namespace, String(id)), union: joined(String(id))};
         } catch (error) {
@@ -128,7 +135,7 @@ function run(args: Args): number {
         // SC-014 rule 5: the person is told before deciding. A key problem does not hide the proposal.
         let withdrawn: ReturnType<Store['withdrawnBefore']> = [];
         let problem: string | undefined;
-        const text = view.state !== 'PENDING' || view.operation === 'revoke' || view.operation === 'link' ? undefined : view.payload?.text;
+        const text = view.state !== 'PENDING' || view.operation === 'revoke' || view.operation === 'link' || view.operation === 'review' ? undefined : view.payload?.text;
         // The note being corrected is not a duplicate of its own replacement.
         const same: Same = {identical: [], similar: []};
         if (typeof text === 'string') {
@@ -162,6 +169,22 @@ function run(args: Args): number {
           main.linkRefusal(view.namespace, view.payload) : undefined;
         return {withdrawn, problem, same, together: ids && main.replacing(scope.namespace, ids), refused};
       };
+      // SC-032 and SC-034: no words of their proposals that say something withdrawn are shown, also while they wait
+      // (src/words.ts). Of a provenance, each of what it says.
+      const unsaid = (view: ProposalView): ProposalView => {
+        const payload = view.payload;
+        if (payload === null) return view;
+        const fields = wordsIn(PAYLOADS[view.operation]).map(({field}) => field).filter(field => payload[field] !== undefined);
+        const texts = fields.flatMap(field => Object.values(Object(payload[field]) === payload[field] ? payload[field] as object : [payload[field]]));
+        if (texts.length === 0) return view;
+        const barred = withdrawn(main, scope.namespace, [], texts.map(String)).texts;
+        const kept = (value: unknown) => barred.has(String(value)) ? WITHHELD : value;
+        return {...view, payload: {...payload, ...Object.fromEntries(fields.map(field => {
+          const value = payload[field];
+          return [field, Object(value) === value ? Object.fromEntries(Object.entries(value as object).map(([name, said]) => [name, kept(said)])) : kept(value)];
+        }))}};
+      };
+      const named = (view: ProposalView) => describeName(unsaid(view), main.things(scope.namespace));
       if (args.verb === 'list') {
         const listed = proposals.list(args.all ? {} : {state: 'PENDING'}, scope);
         // One proposal the clock cannot judge does not hide the others: it is named without its text.
@@ -177,17 +200,26 @@ function run(args: Args): number {
         const data = !args.json ? [] : views.map(item => {
           // Withheld by the clock: nothing of it can be checked.
           if ('withheld' in item) return {...item, effect: {code: 'unknown'}};
+          if (item.operation === 'entity') return named(item).data;
           const {withdrawn, problem, same, together, refused} = check(item);
-          return describe(tellable(item), target, withdrawn, problem, same, together, refused).data;
+          return describe(unsaid(tellable(item)), target, withdrawn, problem, same, together, refused).data;
         });
         print({proposals: data},
-          () => describeList(views, (verb, id) => commandFor(args, verb, [id]), process.stdout.columns));
+          () => describeList(views.map(unsaid), (verb, id) => commandFor(args, verb, [id]), process.stdout.columns));
         return 0;
       }
       if (args.verb === 'show') {
         const view = proposals.show(args.id, scope);
+        if (view.operation === 'entity') {
+          const described = named(view);
+          print({proposal: described.data}, () => described.text({
+            accept: commandFor(args, 'accept', [view.proposal_id, '--hash', view.payload_hash]),
+            reject: commandFor(args, 'reject', [view.proposal_id]),
+          }));
+          return 0;
+        }
         const {withdrawn, problem, same, together, refused} = check(view);
-        const described = describe(tellable(view), target, withdrawn, problem, same, together, refused);
+        const described = describe(unsaid(tellable(view)), target, withdrawn, problem, same, together, refused);
         const answer = [...withdrawn.flatMap(entry => ['--despite-withdrawal', entry.record_id]),
           ...(same.identical.length === 0 && same.similar.length > 0 ? ['--keep-both'] : [])];
         print({proposal: described.data}, () => described.text({
@@ -233,7 +265,7 @@ function run(args: Args): number {
       }
       const accepted = outcome.state === 'ACCEPTED';
       // SC-007 annex A7: kept with the receipt, so that a repeated yes says the same.
-      const rested = !accepted || outcome.proposal.operation === 'observe' ? undefined :
+      const rested = !accepted || !['revoke', 'correct'].includes(outcome.proposal.operation) ? undefined :
         main.acceptances([{...scope, id: args.id}])[0]?.[1].rested_on_it;
       const corrected = outcome.proposal.operation !== 'correct' ? [] :
         several(outcome.proposal) ?? [outcome.proposal.payload?.record_id].filter(id => typeof id === 'string');

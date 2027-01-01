@@ -1,6 +1,7 @@
 import { ErrorCode, McpError, type CallToolResult, type Tool } from '@modelcontextprotocol/sdk/types.js';
 import { parseRequest } from './context.ts';
-import { CONFLICT, CONTEXT_DATA, CONTEXT_INPUT, EXPLAIN_DATA } from './mcp_brain.ts';
+import { CONFLICT, CONTEXT_DATA, CONTEXT_INPUT, DATE_WARNING, EXPLAIN_DATA } from './mcp_brain.ts';
+import { DAY_RULE, isDay } from './review.ts';
 import * as relevance from './relevance.ts';
 import { HIDDEN, HIDDEN_KEY, KEY, MAX_PAIRS, pairsFrom, REASONS as UNUSABLE, USES, VALUE } from './validity.ts';
 import { DOORS } from './schema.ts';
@@ -17,15 +18,15 @@ import { KIND_NAMES } from './tidy_store.ts';
  * "1" has no warnings, so a tool made since then starts at "2".
  */
 export const TOOL_VERSIONS = {
-  cortex_status: '2', cortex_search: '3', cortex_find: '3', cortex_get: '5', cortex_history: '2',
+  cortex_status: '3', cortex_search: '4', cortex_find: '4', cortex_get: '6', cortex_history: '2',
   cortex_usable: '2',
-  cortex_context: '2', cortex_explain: '2',
-  cortex_propose_observe: '4', cortex_propose_correct: '4', cortex_propose_revoke: '2', cortex_propose_link: '2', cortex_proposal_status: '1',
+  cortex_context: '3', cortex_explain: '2',
+  cortex_propose_observe: '5', cortex_propose_correct: '5', cortex_propose_review: '2', cortex_propose_revoke: '2', cortex_propose_link: '2', cortex_proposal_status: '1',
   cortex_tidy_search: '2', cortex_tidy_batch: '2', cortex_tidy_ask: '2', cortex_tidy_undo: '2',
   cortex_criteria: '2', cortex_criterion_propose: '2', cortex_criterion_ask: '2',
 } as const;
 /** The version of the read tool that changes in a launch with `--tidy`, and only there (docs/specs/SC-021-tidy-in-conversation.md). */
-export const TIDY_VERSIONS = {cortex_status: '3'} as const;
+export const TIDY_VERSIONS = {cortex_status: '4'} as const;
 
 /** The version of Cortex itself: the one of package.json. */
 export const VERSION = '0.1.0-preview';
@@ -190,8 +191,12 @@ const FIELDS: Record<keyof typeof TOOL_VERSIONS, string[]> = {
   cortex_find: ['query', 'limit', 'kind', 'project'], cortex_get: ['record_id'], cortex_history: ['record_id'],
   cortex_context: ['intent', 'project', 'kinds', 'layer', 'max_bytes', 'record_id', 'version'], cortex_explain: ['claim_id'],
   cortex_usable: ['record_id', 'expected_version', 'scope', 'project', 'use'],
-  cortex_propose_observe: ['text', 'kind', 'project', 'provenance', 'idempotency_key', 'expected_version', 'scope', 'use'],
-  cortex_propose_correct: ['record_id', 'expected_version', 'text', 'kind', 'project', 'reason', 'provenance', 'idempotency_key', 'scope', 'use'],
+  cortex_propose_observe: ['text', 'kind', 'project', 'provenance', 'idempotency_key', 'expected_version', 'scope', 'use', 'valid_until',
+    'review_on'],
+  cortex_propose_review: ['record_id', 'expected_version', 'valid_until', 'review_on', 'still_valid', 'set_aside', 'no_date',
+    'provenance', 'idempotency_key'],
+  cortex_propose_correct: ['record_id', 'expected_version', 'text', 'kind', 'project', 'reason', 'provenance', 'idempotency_key', 'scope',
+    'use', 'valid_until', 'review_on'],
   cortex_propose_link: ['record_id', 'expected_version', 'condition_id', 'condition_version', 'provenance', 'idempotency_key'],
   cortex_propose_revoke: ['record_id', 'expected_version', 'reason', 'provenance', 'idempotency_key'],
   cortex_proposal_status: ['proposal_id'],
@@ -291,11 +296,22 @@ export function checkArguments(tool: keyof typeof TOOL_VERSIONS, value: unknown)
       break;
     case 'cortex_propose_observe':
     case 'cortex_propose_correct':
+    case 'cortex_propose_review':
     case 'cortex_propose_revoke': {
-      if (tool !== 'cortex_propose_revoke') text('text', input.text, 65536);
+      for (const key of ['valid_until', 'review_on']) if (has(key) && !isDay(input[key])) throw invalidInput(key, DAY_RULE);
+      if (has('valid_until') && has('review_on')) throw invalidInput('review_on', 'goes without valid_until');
+      for (const key of ['still_valid', 'set_aside', 'no_date']) if (has(key) && input[key] !== true) throw invalidInput(key, 'must be true or be missing');
+      if (tool === 'cortex_propose_review') {
+        const dated = has('valid_until') || has('review_on');
+        if ((has('set_aside') ? 1 : 0) + (has('no_date') ? 1 : 0) + (dated ? 1 : 0) !== 1 || (has('still_valid') && !dated)) {
+          throw invalidInput('arguments', 'say one thing: valid_until or review_on (with still_valid if it was checked), set_aside or no_date');
+        }
+        text('record_id', input.record_id, 128);
+        integer('expected_version', input.expected_version, 1, Number.MAX_SAFE_INTEGER);
+      } else if (tool !== 'cortex_propose_revoke') text('text', input.text, 65536);
       if (tool === 'cortex_propose_observe') {
         if (has('expected_version')) integer('expected_version', input.expected_version, 0, 0);
-      } else {
+      } else if (tool !== 'cortex_propose_review') {
         text('record_id', input.record_id, 128);
         integer('expected_version', input.expected_version, 1, Number.MAX_SAFE_INTEGER);
         text('reason', input.reason, 1024);
@@ -329,7 +345,7 @@ const PENDING = {
       type: 'array', maxItems: MAX_LISTED_PENDING,
       items: {
         type: 'object',
-        properties: {proposal_id: {type: 'string'}, operation: {type: 'string', enum: ['observe', 'correct', 'revoke']},
+        properties: {proposal_id: {type: 'string'}, operation: {type: 'string', enum: ['observe', 'correct', 'revoke', 'review']},
           expires_at: {type: 'string'}},
         required: ['proposal_id', 'operation', 'expires_at'],
         additionalProperties: false,
@@ -370,6 +386,8 @@ function statusTool(data: typeof STATUS, proposing: boolean, tidy = false): Tool
 const LABELS = {kind: {type: ['string', 'null']}, project: {type: ['string', 'null']}};
 // Its name says what it is wherever the reply goes.
 const HIT_FIELDS = {...LABELS, untrusted_first_line: {type: 'string', maxLength: MAX_LINE}};
+// What a hit has besides, only when the date of its note came (SC-034).
+const HIT_EXTRA = {date_warning: DATE_WARNING};
 const LABEL_FILTER = {
   kind: {type: 'string', minLength: 1, maxLength: MAX_LABEL_BYTES}, project: {type: 'string', minLength: 1, maxLength: MAX_LABEL_BYTES},
 };
@@ -384,7 +402,7 @@ export const SCOPE_SHAPE = {
 // What a reply gives: the same, where a word that is a withdrawn text comes hidden.
 const TOLD_SCOPE_SHAPE = {type: 'object', minProperties: 1, maxProperties: MAX_PAIRS, additionalProperties: false,
   patternProperties: Object.fromEntries([KEY, HIDDEN_KEY].map(key => [key.source, {anyOf: [{type: 'string', pattern: VALUE.source}, {const: HIDDEN}]}]))};
-export const SCOPE_SCHEMA = {...SCOPE_SHAPE, description: 'Where it holds: short pairs, e.g. {"origin":"A"}.'};
+export const SCOPE_SCHEMA = {...SCOPE_SHAPE, description: 'Where it holds, e.g. {"origin":"A"}.'};
 
 export const TOOLS: Tool[] = [
   statusTool(STATUS, false),
@@ -415,7 +433,7 @@ export const TOOLS: Tool[] = [
             type: 'object',
             properties: {
               record_id: {type: 'string'}, version: {type: 'integer'},
-              source_ref: {type: 'string'}, observed_at: {type: 'string'}, ...HIT_FIELDS, conflict: CONFLICT,
+              source_ref: {type: 'string'}, observed_at: {type: 'string'}, ...HIT_FIELDS, ...HIT_EXTRA, conflict: CONFLICT,
             },
             required: ['record_id', 'version', 'source_ref', 'observed_at', ...Object.keys(HIT_FIELDS)],
             additionalProperties: false,
@@ -476,7 +494,7 @@ export const TOOLS: Tool[] = [
                   additionalProperties: false,
                 },
               },
-              ...HIT_FIELDS,
+              ...HIT_FIELDS, ...HIT_EXTRA,
             },
             required: ['record_id', 'version', 'source_ref', 'observed_at', 'matched_terms', ...Object.keys(HIT_FIELDS)],
             additionalProperties: false,
@@ -514,6 +532,7 @@ export const TOOLS: Tool[] = [
         text: {type: ['string', 'null']}, withdrawn_at: {type: ['string', 'null']},
         ...LABELS, entered_via: {type: 'string', enum: [...DOORS]}, principal: {type: ['string', 'null']},
         scope: TOLD_SCOPE_SHAPE, use: {type: 'string', enum: [...USES]},
+        date_warning: DATE_WARNING,
         status: {type: 'string', enum: ['current', 'condition_not_met', 'withdrawn', 'replaced', 'set_aside']},
       },
       required: ['record_id', 'version', 'source_ref', 'observed_at', 'recorded_at', 'text', 'withdrawn_at',

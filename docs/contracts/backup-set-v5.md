@@ -12,7 +12,7 @@ echo '{"directory": "/backups/cortex-2027-01-01"}' | CORTEX_WITHDRAWAL_WATERMARK
 
 ## Commands
 
-**`export-set`** takes `directory`, a path where there is nothing, in a folder that exists, and optionally `history: true` to include the replaced texts. It answers `{"set_id", "parts", "records", "history_left_out", "watermark"}`. Retain the watermark and the ledger as with `export`.
+**`export-set`** takes `directory`, a path where there is nothing, in a folder that exists, and optionally `history: true` to include the replaced texts and `control_questions: false` to leave the control questions out. It answers `{"set_id", "parts", "records", "history_left_out", "watermark"}`, and `"control_questions"`, how many it carries, when it carries any. Retain the watermark and the ledger as with `export`.
 
 - What it copies is one namespace at one instant. Other processes go on saving; they wait only while a private snapshot is taken, and 5 seconds at most: a snapshot that takes longer is left and tried again, three times in all, and then it is `SET_TOO_SLOW`. The copy itself waits up to a minute for its turn, and past that it is `DATABASE_BUSY`.
 - The snapshot is `<database>.snapshot-<uuid>`, mode 0600, and holds only what the copy will carry, so nothing withdrawn before it. Parts are written into `.cortex-<uuid>.partial` beside the destination and take its name when the manifest is written. Both are removed at the end and on failure; if the process is killed, by the next `export-set` of the same database.
@@ -89,10 +89,15 @@ Each file is one JSON object in UTF-8, with its fields in the order given here a
 | `agenda` | `{agenda_id, record_id, version, type, match_by, conditions, expires_at, recorded_at}`: an intention, whose text is its note. `conditions` is the JSON that the table holds | When it was written |
 | `agenda_outcomes` | `{agenda_id, position, how, proof_id, reason_code, recorded_at}`: how it was closed or opened again | When it was written |
 | `agenda_deferrals` | `{of, id, position, until, seen, recorded_at}`: what was put off, `seen` being marks of what was asking then | When it was written |
+| `reviews` | `{record_id, position, answer, kind, date, via, recorded_at}`: what was answered about the date of a note (SC-034). A copy made before has no such section and is still read | When it was written |
 | `validity` | `{record_id, scope, allowed_use}`: where a note holds and what it may be used for ([SC-036](../specs/SC-036-conditions-of-use.md)). `scope` is the text of its JSON pairs; either may be `null`, not both; a key or a value that is a withdrawn text is copied as `(hidden)`. A copy made before has no such section, neither in its manifest nor among its parts, and is whole without it | When it was written |
 | `research` | `{research_id, question_id, version, recorded_at}`: the file of an inquiry, whose question is a note | When it was written |
 | `research_links` | `{research_id, position, role, ref_id, version, about, says, test_id, after_id, recorded_at}`: what the file points at | When it was written |
 | `research_reopenings` | `{research_id, position, claim_id, record_id, version, recorded_at}` | When it was written |
+| `entities` | `{entity_id, class, merged_into, recorded_at}`: a thing with a name ([SC-032](../specs/SC-032-named-things.md)). This section and the two below are in the manifest only when they have something. A class that says a withdrawn text goes as `cosa` | When it was written |
+| `entity_names` | `{entity_id, name, recorded_at}`. One that holds a withdrawn text is left out | When it was written |
+| `entity_exclusions` | `{entity_id, record_id, recorded_at}`: the notes that are not about a thing | When it was written |
+| `control_questions` | `{id, question, read, expected, absent, principal, recorded_at}` (SC-035): `expected` and `absent` are JSON lists of identifiers. Optional: it is in the manifest only when it has something. One that says a text that was withdrawn is not in the copy | When it was written |
 
 Where it names a field, order is that of the UTF-8 bytes, strictly increasing across the parts of a section. Not carried: the free reason of old corrections, the `state` and `pending` of a claim, which are worked out from the rest, and how many applications of a criterion were undone (`forgiven`), which goes with the receipts.
 
@@ -109,7 +114,7 @@ A withdrawn note, what derives from it at any depth, the old versions of both an
 
 1. Every part is read once, and what is written comes from the very bytes that were checked. Memory does not grow with the number of parts, except for the claims and the revisions of the sources, which are held until all have been read: changed pages go to the file as they come, and the journal of SQLite takes them back if it fails or is cut.
 2. Notes that the ledger names as withdrawn, those they replaced and those that derive from any note no longer in force come back withdrawn, whatever the set says. It is known before the first text is written, so none of theirs reaches the file. A note that the ledger names only as replaced comes back as replaced, without text. What the set does not state of them is `null` or `unknown`.
-   A note set aside comes back set aside, and what derives from one withdrawn since comes back withdrawn. The notes of a union that the ledger says was undone come back in force if the copy has their text (`history: true`), set aside if the union was; without it they stay as replaced. A union that does not say, or says wrongly, where its sentences come from comes back set aside, with the warning `UNION_NOT_CHECKED`. A criterion that names a text withdrawn since is left out.
+   A note set aside comes back set aside, and what derives from one withdrawn since comes back withdrawn. The notes of a union that the ledger says was undone come back in force if the copy has their text (`history: true`), set aside if the union was; without it they stay as replaced. A union that does not say, or says wrongly, where its sentences come from comes back set aside, with the warning `UNION_NOT_CHECKED`. A criterion that names a text withdrawn since is left out, as is a name of a thing or a control question that says one; a class that says one is written as `cosa`.
 3. A statement that came out of a note no longer in force is not written. A `null` statement stays withheld; if all of its sources are in force the set is not valid.
 4. The state of every claim is worked out from its references, once the notes are as they are going to stay.
 5. The hash of a content that a withdrawn note came from is not written: it takes the keyed form, in every source that has it, so that the content is still known as withdrawn. Without a key it is left out.

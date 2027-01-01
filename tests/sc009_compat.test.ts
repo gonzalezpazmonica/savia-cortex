@@ -8,12 +8,13 @@ import { TOOLS } from '../src/mcp_schema.ts';
 // cortex_search and cortex_get as of 993ff37, where main added the untrusted-data sentence. Recorded again with
 // SC-003-A2, which moves the three to schema version "2" (warnings, optional limit, the state in cortex_status),
 // and cortex_search and cortex_get with SC-003-A3, which moves them to "3" (kind, project, first line, door).
-// cortex_get again as "4", which adds `status`: its list has the values of SC-003-A4 and those of SC-021; and as "5", which
-// adds `scope` and `use` (SC-036), where a word of the scope that is a withdrawn text comes as "(hidden)".
+// cortex_get again as "4", which adds `status`: its list has the values of SC-003-A4 and those of SC-021.
+// Recorded again with SC-034, which adds `date_warning` to the outputs and `review` to the pending operations.
+// Then as "6": SC-036 adds `scope` and `use`, where a word of the scope that is a withdrawn text comes as "(hidden)".
 const BEFORE: Record<string, string> = {
-  cortex_status: 'ea9bd5e9c199089669b9cba12e82119c486f1114338f6a6aeb73994790aa4877',
-  cortex_search: '6484e414218076a738d8000864727c1d52407478f33a8e7bdb449783ef687ac8',
-  cortex_get: 'fa1f0fa5fe6abbb071411097ac73c214e8ce16179a70f24ae7ef1736ecac591e',
+  cortex_status: '63a27cfdebce902bb642c7744dc0481ee6824874f23744a2b78b9f31b7ebda2f',
+  cortex_search: '8cce9524876c345d278f161326da8fd6573c97acfac69e07daeee8571513db02',
+  cortex_get: '45e6cdd16addd31cce3886b954cce98e8f8a9cc778999101a1e71e1921ef4f17',
 };
 
 // The descriptions of cortex_search (2026-12-24) and of cortex_get (2026-12-25, SC-009-A1) changed. Their

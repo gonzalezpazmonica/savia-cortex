@@ -53,7 +53,10 @@ async function hold(t: TestContext, port: number, from: string[], expected: numb
   // The handshake limit of the server is 10 s: nothing else closes these before that.
   await until(() => dropped >= expected, `${expected} dropped connections`);
   await sleep(200);
-  return dropped;
+  const seen = dropped;
+  // The ones the server kept are let go here: its close, which runs first of the two, waits for them.
+  sockets.forEach(socket => socket.destroy());
+  return seen;
 }
 
 test('one address holds at most 8 connections', async t => {

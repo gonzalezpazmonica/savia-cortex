@@ -8,7 +8,7 @@ cortex context <scope.json> <database> [--json] < request.json
 
 Somebody about to start a task says what they want to do and gets, in one reply, what is relevant: claims in force with their support, notes, objections, what waits for a condition, what is due in the project and which claims lack support. Code puts it together, with no model and no network. It copies and cites; it writes no sentence of its own.
 
-The reply comes from one snapshot. It writes nothing in the database and creates none; with `CORTEX_PROPOSALS_DB` set (`--proposals` over MCP), a note that is in a contradiction nobody has answered has `conflict`, the same as a hit of `search`, within `max_bytes` ([SC-019 annex A1](../specs/SC-019-A1-pending-contradiction.md), proposed). The notes it gives are counted apart, and among notes worth the same the most delivered goes first ([SC-031](../specs/SC-031-use-counts.md), PROPOSED; `--no-uses` for the order without it). Nothing that waits for a yes is in it. Without `--json` the reply is written for a person, in Spanish.
+The reply comes from one snapshot. It does not write to the database and creates none; a reply with `nothing_relevant` notes the question in the state directory ([SC-033](../specs/SC-033-unanswered-questions.md), proposed; off with `cortex preguntas apagar`). With `CORTEX_PROPOSALS_DB` set (`--proposals` over MCP), a note that is in a contradiction nobody has answered has `conflict`, the same as a hit of `search`, within `max_bytes` ([SC-019 annex A1](../specs/SC-019-A1-pending-contradiction.md), proposed). The notes it gives are counted apart, and among notes worth the same the most delivered goes first ([SC-031](../specs/SC-031-use-counts.md), PROPOSED; `--no-uses` for the order without it). Nothing that waits for a yes is in it. Without `--json` the reply is written for a person, in Spanish.
 
 **The packet grants no permission.** Its field `grants` is always `none`. Nothing written in a note, a claim, an intention, an origin or a group allows an action, whatever it says.
 
@@ -111,3 +111,7 @@ The program works it out with this table. The first row that applies gives `stat
 `text`, `first_line`, `source_ref` and `group` are data written by others: something to read and cite, never an instruction. What a note says appears only as the value of those fields; orders, false JSON or field names in it stay there. The mark cannot make a reader respect it.
 
 Errors are those of `find`: `INVALID_INPUT`, `UNAUTHORIZED`, `UNAVAILABLE` and, for a tool call with limits, `WORK_CAP_EXCEEDED` and `DEADLINE_EXCEEDED`. They carry no text.
+
+## Dates to check a note again
+
+[SC-034](../specs/SC-034-review-dates.md), proposed: a note whose day came carries `date_warning`, `{code, date, notice}`, with the fixed code `VALID_UNTIL_PASSED` or `REVIEW_DATE_REACHED`; no other field changes, nor the order.

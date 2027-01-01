@@ -3,6 +3,7 @@
 import { resolve } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import * as claims from './claims.ts';
+import * as control from './control.ts';
 import * as criteria from './criteria.ts';
 import { CortexError, WithdrawnBefore } from './errors.ts';
 import * as history from './history.ts';
@@ -617,13 +618,16 @@ export type JoinSide = {
   idle: (leaving: Iterable<string>) => Set<string>;
   // SC-036: the notes that say where they hold or what they may be used for.
   scoped: Set<string>;
+  // SC-035: the control questions, and those whose text holds a withdrawn one, which no join takes.
+  questions: control.Question[]; quoting: Set<string>;
 };
 
 // The tables of the namespace that a join does not take yet, each by the one that has a row for each thing. A source with any is
 // not joined: without them it would lose what the person tidied, wrote down or was waiting for, and nothing would say so.
 export const NOT_JOINED = {set_aside: 'set_aside', unions: 'union_sentences', criteria: 'criteria', conditions: 'dependencies', sources: 'sources',
-  agenda: 'agenda', inquiries: 'research', validity: 'note_validity'} as const;
-const EACH: Partial<Record<keyof typeof NOT_JOINED, string>> = {set_aside: 'DISTINCT root', unions: 'DISTINCT union_id'};
+  agenda: 'agenda', inquiries: 'research', names: 'entities', reviews: 'note_reviews', validity: 'note_validity'} as const;
+const EACH: Partial<Record<keyof typeof NOT_JOINED, string>> = {set_aside: 'DISTINCT root', unions: 'DISTINCT union_id',
+  reviews: 'DISTINCT record_id'};
 
 export function readSide(db: DatabaseSync, ledger: Ledger, namespace: string, hidden: Hidden): JoinSide {
   const named = hidden.hiddenByLedger();
@@ -650,7 +654,9 @@ export function readSide(db: DatabaseSync, ledger: Ledger, namespace: string, hi
   const count = (sql: string) => Number(db.prepare(sql).get(namespace)!.n);
   const away = [...claims.setAsideIds(db, namespace), ...has('agenda') ? db.prepare('SELECT record_id AS id FROM agenda WHERE namespace=?').all(namespace)
     .map(row => String(row.id)) : []];
+  const questions = control.stored(db, namespace);
   return {
+    questions, quoting: new Set(questions.filter(held => within(ledger, namespace, held.question).length > 0).map(held => held.id)),
     namespace, path: ledger.path, notes, links: history.supersessions(db, namespace).map(row => row.old_id),
     withdrawn: [...new Set([...notes.filter(note => note.state === 'withdrawn').map(note => note.id), ...gone])].sort(),
     marks, ...recognise(marks), unfinished,
@@ -823,17 +829,18 @@ function planFrom(from: JoinSide, to: JoinSide, known: JoinSide, given: JoinAnsw
   ];
   const seen = ({namespace, path, notes, links, unfinished, derived}: JoinSide) => ({namespace, path: resolve(path), notes, links, unfinished, derived});
   const fingerprint = sha([
-    {...seen(from), withdrawn: from.withdrawn, marks: from.marks.map(mark => JSON.stringify(mark)).sort()},
+    {...seen(from), withdrawn: from.withdrawn, marks: from.marks.map(mark => JSON.stringify(mark)).sort(),
+      ...(from.questions.length > 0 && {questions: from.questions})},
     {...seen(to), withdrawn: [...goneThere], marks: marksThere.map(mark => JSON.stringify(mark)).sort(), answers: [...to.answers]},
     [...answered].sort(([a], [b]) => a < b ? -1 : 1),
   ]);
-  const {enter, versions, update, withdraw, finish} = written;
+  const {enter, versions, update, withdraw, finish, questions} = written;
   return {
     leaving,
     // What is written, for src/store.ts.
     work: {...written, lines, answered, keys: from.keys},
     summary: {
-      fingerprint, changes: enter.length + versions.length + update.length + withdraw.length + finish.length + lines.length + answered.size,
+      fingerprint, changes: enter.length + versions.length + update.length + withdraw.length + finish.length + lines.length + answered.size + questions.length,
       ...summary, not_replaced: [...barred], answers_not_needed: spare,
     },
   };
@@ -1066,8 +1073,30 @@ function decide(from: JoinSide, to: JoinSide, given: JoinAnswers, replacing: Rea
   // SC-036: nor is a note of the destination replaced by one of the source, which says nothing of where it holds.
   for (const {id, there} of versions) if (there && (to.scoped.has(id) || to.idle(out.filter(other => other !== id)).has(id))) idle.add(id);
   const marked = new Set(from.marks.map(({id}) => id));
+  // SC-035: the control questions that the destination does not ask, with the identifiers their notes have there. A note
+  // of the source that stayed out for having the identifier of another one is not that other one.
+  const referred = (id: string) => {
+    const [mine, held] = [here.get(id)?.text, there.get(id)?.text];
+    return place.get(id) ?? (mine && held && nfc(mine) !== nfc(held) ? apart(from, here.get(id)!) : id);
+  };
+  const asks = new Map(to.questions.map(held => [control.keyOf(held), held]));
+  const taken = new Set(to.questions.map(held => held.id));
+  const questions: control.Question[] = [];
+  // Each one that does not enter is named, unless the destination asks the same and expects the same: nothing is lost.
+  const questionsLeft: Array<{id: string; why: 'asked_with_other_notes' | 'says_withdrawn'; kept?: string}> = [];
+  const listed = (ids: string[]) => JSON.stringify([...ids].sort());
+  for (const held of from.questions) {
+    const expected = [...new Set(held.expected.map(referred))], absent = [...new Set(held.absent.map(referred))];
+    const mine = asks.get(control.keyOf(held));
+    if (mine) {
+      if (listed(mine.expected) !== listed(expected) || listed(mine.absent) !== listed(absent)) {
+        questionsLeft.push({id: held.id, why: 'asked_with_other_notes', kept: mine.id});
+      }
+    } else if (from.quoting.has(held.id) || withdrawnThere(held.question)) questionsLeft.push({id: held.id, why: 'says_withdrawn'});
+    else questions.push({...held, id: taken.has(held.id) ? asideOf(from, held.id) : held.id, expected, absent});
+  }
   return {
-    enter, versions, update, withdraw, finish, kept, answered, goneThere, marksThere, leaving,
+    enter, versions, update, withdraw, finish, questions, kept, answered, goneThere, marksThere, leaving,
     stays: (id: string) => there.has(id) && there.get(id)!.state !== 'withdrawn' && !leaving.has(id),
     summary: {
       needs_choice: choices.filter(choice => choice.answer === null).length,
@@ -1076,6 +1105,8 @@ function decide(from: JoinSide, to: JoinSide, given: JoinAnswers, replacing: Rea
       already, already_replaced: replacedThere,
       left_out: {withdrawn_in_source: from.withdrawn, withdrawn_text_or_id: leftOut, old_versions: leftOutVersions, by_choice: setAside, corrected_since: correctedSince},
       choices, similar, old_in_destination, finish_withdrawals: finish,
+      ...(questions.length > 0 && {control_questions: questions.length}),
+      ...(questionsLeft.length > 0 && {control_questions_left_out: questionsLeft}),
       cannot_join_yet: {source: from.notYet, destination: [...idle].sort()},
       not_joined: {claims: from.claims, notes_of_other_namespaces: from.elsewhere, old_versions_without_replacement: loose_ends,
         old_texts_missing_in_destination: notFilled, withdrawn_without_mark: from.withdrawn.filter(id => !marked.has(id)).length},

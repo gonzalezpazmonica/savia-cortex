@@ -2,7 +2,7 @@
 //
 //   copia_diaria.ts copiar <scope.json> <database> --destino DIR
 //   copia_diaria.ts estado <database> --destino DIR
-//   copia_diaria.ts recuperar <scope.json> <new-database> --destino DIR [--keep RECORD_ID]...
+//   copia_diaria.ts recuperar <scope.json> <new-database> --destino DIR [--keep RECORD_ID]... [--compare-with DATABASE]
 //   copia_diaria.ts confirmar-clave
 //
 // A copy is a copy in parts of all that the memory has (`export-set`, with the history), the withdrawal ledger and the
@@ -17,6 +17,7 @@ import { basename, dirname, join, relative, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { readBundle, validateNote } from '../src/bundle.ts';
 import { readManifest, readPart, SECTIONS } from '../src/bundle_set.ts';
+import { aroundRestore, report } from '../src/control.ts';
 import { WithdrawnBefore } from '../src/errors.ts';
 import { isExpired, loadIdentity } from '../src/identity.ts';
 import { readKeyring, stateDir } from '../src/marks.ts';
@@ -35,7 +36,7 @@ const KEY = 'withdrawal.key';
 const CONFIRMED = 'withdrawal.key.guardada';
 const USAGE = 'Uso: copia_diaria.ts copiar <scope.json> <base> --destino DIR\n' +
   '     copia_diaria.ts estado <base> --destino DIR\n' +
-  '     copia_diaria.ts recuperar <scope.json> <base-nueva> --destino DIR [--keep <record_id>]...\n' +
+  '     copia_diaria.ts recuperar <scope.json> <base-nueva> --destino DIR [--keep <record_id>]... [--compare-with <base-anterior>]\n' +
   '     copia_diaria.ts confirmar-clave\n';
 
 type Scope = {principal: string; namespace: string};
@@ -490,7 +491,7 @@ function status(database: string, destination: string) {
   process.stdout.write(`copia buena de hace ${Math.floor(hours)} horas: ${name}\n`);
 }
 
-function comeBack(scopePath: string, database: string, destination: string, keep: string[]) {
+function comeBack(scopePath: string, database: string, destination: string, keep: string[], previous?: string) {
   const identity = loadIdentity(scopePath);
   if (isExpired(identity)) throw new CortexError('IDENTITY_EXPIRED');
   const all = copiesIn(destination);
@@ -514,6 +515,9 @@ function comeBack(scopePath: string, database: string, destination: string, keep
       target.close();
     }
   }
+  // SC-035: the control questions, of the database to compare with before and of the recovered one after.
+  const copied = existsSync(join(path, PARTS)) ? readManifest(join(path, PARTS)).sections.control_questions : 0;
+  const compared = aroundRestore('restore-set', identity.scope, previous, () => new Store(database, true), other => new Store(other, true), copied);
   let later: Later;
   let unchecked: string[];
   let count: number;
@@ -523,6 +527,8 @@ function comeBack(scopePath: string, database: string, destination: string, keep
     count = found.restored.notes.size;
     unchecked = found.unchecked;
   } catch (error) {
+    const unsaid = compared(false);
+    if (unsaid) report(unsaid);
     if (!(error instanceof WithdrawnBefore)) throw error;
     throw new Error(`${error.recordIds.length} recuerdos tienen un texto que se retiró con otro identificador. No se ha ` +
       `recuperado nada todavía. Para conservarlos, repite la orden añadiendo ${keepFlags([...new Set([...keep, ...error.recordIds])])}`);
@@ -535,6 +541,8 @@ function comeBack(scopePath: string, database: string, destination: string, keep
     (later.tied > 0 ? `${later.tied} datos ligados a esos recuerdos (conclusiones, uniones, criterios y demás) no vuelven o vuelven sin ellos\n` : '') +
     `la copia es del ${localTime(name)} (${name}): lo guardado después de esa hora se ha perdido\n`);
   if (unchecked.length > 0) warn(notChecked(unchecked));
+  const unsaid = compared(true);
+  if (unsaid) report(unsaid);
 }
 
 function main() {
@@ -542,13 +550,15 @@ function main() {
   const args = process.argv.slice(2);
   const at = args.indexOf('--destino');
   const destination = at < 0 ? undefined : args.splice(at, 2)[1];
+  const beside = args.indexOf('--compare-with');
+  const previous = beside < 0 ? undefined : args.splice(beside, 2)[1];
   const [command, first, second, ...flags] = args;
   if (destination && command === 'copiar' && args.length === 3) return copy(first, second, destination);
   if (destination && command === 'estado' && args.length === 2) return status(first, destination);
   if (command === 'confirmar-clave' && args.length === 1 && at < 0) return confirmKey();
   const keep = flags.filter((_, i) => i % 2 === 1);
   if (destination && command === 'recuperar' && second && flags.length % 2 === 0 &&
-      flags.every((flag, i) => i % 2 === 1 || flag === '--keep')) return comeBack(first, second, destination, keep);
+      flags.every((flag, i) => i % 2 === 1 || flag === '--keep')) return comeBack(first, second, destination, keep, previous);
   process.stderr.write(USAGE);
   process.exitCode = 2;
 }

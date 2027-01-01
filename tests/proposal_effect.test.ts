@@ -272,6 +272,8 @@ test('the sentence of every code is the one chosen by it', t => {
     correct: f.shown(f.propose('correct', correction(id)).proposal_id),
     link: f.shown(f.propose('link', {record_id: id, expected_version: 1, condition_id: f.seed('spec', 'una especificación inventada'),
       condition_version: 1, provenance: observeInput('link').provenance, idempotency_key: 'link-1'}).proposal_id),
+    review: f.shown(f.propose('review', {record_id: id, expected_version: 1, valid_until: '2041-06-30',
+      provenance: {source_ref: 'fixture:review', observed_at: '2026-01-01T00:00:00Z'}, idempotency_key: 'k-review'}).proposal_id),
   };
   const at = (version: number, text = OLD) => () => ({version, text, source_ref: 'fixture:old', dependents: 0});
   const none = {identical: [], similar: []};
@@ -281,6 +283,7 @@ test('the sentence of every code is the one chosen by it', t => {
   const late = {...view.revoke, payload: {...view.revoke.payload as Json, expected_version: expected}};
   const cases = {
     saves: () => describe(view.observe, at(1)),
+    dates: () => describe(view.review, at(1)),
     erases: () => describe(view.revoke, at(1)),
     replaces: () => describe(view.correct, at(1)),
     already_saved: () => describe(view.observe, at(1), [], undefined, {identical: ['n'], similar: []}),

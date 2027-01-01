@@ -37,7 +37,8 @@ test('a copy in parts made before SC-036 is checked as whole', t => {
   const reply = JSON.parse(w.ok(w.run('src/cli.ts', ['check-set', w.scopePath], JSON.stringify({directory: w.parts})))) as Json;
   assert.equal(reply.complete, true);
   assert.equal(reply.records, 3);
-  assert.equal(reply.sections.validity, 0);
+  // A section that a copy does not have is not named in what it says of itself.
+  assert.equal('validity' in reply.sections, false);
 });
 
 test('a copy in parts made before SC-036 is restored', t => {

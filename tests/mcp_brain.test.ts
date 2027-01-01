@@ -112,7 +112,7 @@ test('C1: the two tools are read only, closed and carry the envelope', {timeout:
     assert.equal(tool.annotations.readOnlyHint, true);
     assert.equal(tool.inputSchema.additionalProperties, false);
     assert.equal(tool.outputSchema.additionalProperties, false);
-    assert.equal(tool._meta.schema_version, '2');
+    assert.equal(tool._meta.schema_version, (tool.name === 'cortex_context' ? '3' : '2'));
     for (const key of ['namespace', 'principal', 'scope', 'identity']) assert.ok(!(key in tool.inputSchema.properties), `${name} ${key}`);
   }
   // Every object of the two output schemas is closed.
@@ -426,9 +426,9 @@ test('C5: the descriptions say when to use each tool and what a reply does not m
 
 test('C6: only cortex_get moves its version, and the two new ones start at 2; SC-036 moves three more', () => {
   assert.deepEqual(TOOL_VERSIONS, {
-    cortex_status: '2', cortex_search: '3', cortex_find: '3', cortex_get: '5', cortex_history: '2', cortex_usable: '2', cortex_propose_link: '2',
-    cortex_context: '2', cortex_explain: '2',
-    cortex_propose_observe: '4', cortex_propose_correct: '4', cortex_propose_revoke: '2', cortex_proposal_status: '1',
+    cortex_status: '3', cortex_search: '4', cortex_find: '4', cortex_get: '6', cortex_history: '2', cortex_usable: '2', cortex_propose_link: '2',
+    cortex_context: '3', cortex_explain: '2',
+    cortex_propose_observe: '5', cortex_propose_correct: '5', cortex_propose_review: '2', cortex_propose_revoke: '2', cortex_proposal_status: '1',
     cortex_tidy_search: '2', cortex_tidy_batch: '2', cortex_tidy_ask: '2', cortex_tidy_undo: '2',
     cortex_criteria: '2', cortex_criterion_propose: '2', cortex_criterion_ask: '2',
   });

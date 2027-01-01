@@ -299,7 +299,7 @@ test('S2: the same client gets the unchanged answer under default limits and und
 
 // G2 slice S3: the envelope and the typed errors as a third-party client sees them. No network is involved:
 // the client launches the server on stdio (scripts/test_mcp_real_client_offline.sh runs this file in a network namespace).
-const VERSIONS: Record<string, string> = {cortex_status: '2', cortex_search: '3', cortex_find: '3', cortex_get: '5', cortex_history: '2', cortex_usable: '2', cortex_context: '2', cortex_explain: '2'};
+const VERSIONS: Record<string, string> = {cortex_status: '3', cortex_search: '4', cortex_find: '4', cortex_get: '6', cortex_history: '2', cortex_usable: '2', cortex_context: '3', cortex_explain: '2'};
 test('S3: the third-party client reads the versioned envelope and the published output schemas', {timeout: HANG_MS}, async t => {
   const {scopePath, database, own} = fixture(t);
   const list = json(await client(scopePath, database, '--method', 'tools/list')) as {tools: Array<{name: string, outputSchema: Json, _meta?: Json}>};
@@ -308,10 +308,10 @@ test('S3: the third-party client reads the versioned envelope and the published 
     assert.equal(tool._meta?.schema_version, VERSIONS[tool.name], tool.name);
   }
   const status = json(await client(scopePath, database, ...call('cortex_status', {}))) as {structuredContent: Json};
-  assert.deepEqual(status.structuredContent, {schema_version: '2', status: 'ok', warnings: [], data: {status: 'ready', mode: 'reference-read-only',
+  assert.deepEqual(status.structuredContent, {schema_version: '3', status: 'ok', warnings: [], data: {status: 'ready', mode: 'reference-read-only',
     can_propose: false, records: 1, pending: null, version: '0.1.0-preview'}});
   const search = json(await client(scopePath, database, ...call('cortex_search', {query: PHRASE, limit: 5}))) as {structuredContent: Json};
-  assert.equal(search.structuredContent.schema_version, '3');
+  assert.equal(search.structuredContent.schema_version, '4');
   assert.deepEqual((search.structuredContent.data as {hits: Array<{record_id: string}>}).hits.map(hit => hit.record_id), [own]);
 });
 
@@ -350,7 +350,7 @@ test('S4: through the third-party client cortex_get returns the own record, in t
   const {scopePath, database, own} = fixture(t);
   const run = json(await client(scopePath, database, ...call('cortex_get', {record_id: own}))) as {structuredContent: Json};
   const body = run.structuredContent as {schema_version: string, status: string, warnings: unknown[], data: Json};
-  assert.equal(body.schema_version, '5');
+  assert.equal(body.schema_version, '6');
   assert.equal(body.status, 'ok');
   assert.deepEqual(Object.keys(body.data).sort(), ['entered_via', 'kind', 'observed_at', 'principal', 'project', 'record_id', 'recorded_at',
     'source_ref', 'status', 'text', 'version', 'withdrawn_at']);
@@ -396,7 +396,7 @@ test('SC-009: through the third-party client cortex_find ranks the own record on
   const {scopePath, database, own, foreign} = fixture(t);
   const run = json(await client(scopePath, database, ...call('cortex_find', {query: `where is ${PHRASE}?`, limit: 5}))) as
     {structuredContent: {schema_version: string, data: {outcome: string, hits: Array<{record_id: string}>}}};
-  assert.equal(run.structuredContent.schema_version, '3');
+  assert.equal(run.structuredContent.schema_version, '4');
   assert.equal(run.structuredContent.data.outcome, 'matches');
   assert.deepEqual(run.structuredContent.data.hits.map(hit => hit.record_id), [own]);
   assert.ok(!JSON.stringify(run).includes(foreign), 'a record of another namespace must not appear');

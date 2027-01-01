@@ -1,4 +1,5 @@
 import * as validity from '../src/validity.ts';
+import { record } from '../src/review.ts';
 import { HANG_MS } from './support/hang.ts';
 // SC-013 annex A1: coming back from a copy in parts, whole or not at all. Invented data only; the format and what the
 // restore has to keep to are in docs/contracts/backup-set-v5.md.
@@ -12,11 +13,13 @@ import { test, type TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { insert, runAgenda } from '../src/agenda.ts';
 import { SECTIONS } from '../src/bundle_set.ts';
+import { save } from '../src/control.ts';
 import { depends } from '../src/dependencies_cli.ts';
 import { ProposalStore } from '../src/proposal_store.ts';
 import { runResearch } from '../src/research.ts';
 import { recordImport } from '../src/sources.ts';
 import { observeFields, type Store, type StoreOptions, WithdrawnBefore } from '../src/store.ts';
+import { named } from './support/named.ts';
 import { cli, lines, observation, proposal, refused, revocation, saved, scope, type Workspace, workspace } from './support/sc014.ts';
 import { tidied } from './support/tidied.ts';
 import { watching } from './support/steps.ts';
@@ -127,7 +130,11 @@ function scene(store: Store, w: Workspace): Ids {
   linked(w.db, ids);
   asked(store, w.db, ids.reason);
   inquired(store, w.db, ids);
+  // SC-035.
+  store.inControls(db => save(db, scope.namespace, {id: 'control-1', question: 'una pregunta de control inventada', read: 'find',
+    expected: [ids.kept], absent: [], principal: scope.principal, recorded_at: new Date().toISOString()}));
   Object.assign(ids, tidied(store));
+  named(store, ids.kept);
   return ids;
 }
 
@@ -136,6 +143,7 @@ function linked(database: string, ids: Ids) {
   const db = new DatabaseSync(database);
   try {
     validity.write(db, scope.namespace, ids.kept, {scope: {origin: 'A'}, use: 'person'});
+    record(db, scope.namespace, ids.kept, {valid_until: '2041-06-30'}, 'terminal');
     recordImport(db, scope.namespace, 'import:notas', [{resource: 'a.md', hash: sha('contenido inventado'), state: 'partial', reason: 'secret',
       notes: [ids.kept], content: 'contenido inventado', told: {secrets: [{line: 1, kind: 'contraseña en una dirección'}], flags: ['secret'], recognised: []}}]);
   } finally { db.close(); }
@@ -289,7 +297,9 @@ test('C1: the command asks for what restore asks, ends the pending proposals and
   const made = queue.create(scope, 'observe', proposal('p', 'una propuesta inventada'));
   queue.close();
   const done = run(set, {...env, CORTEX_PROPOSALS_DB: w.proposals});
-  assert.deepEqual([done.status, done.stderr], [0, '']);
+  // SC-035: the copy has a control question, and the restore says how it answers.
+  const {warning, compared, changed} = JSON.parse(done.stderr);
+  assert.deepEqual([done.status, warning, compared, changed], [0, 'CONTROL_QUESTIONS', true, 0], done.stderr);
   assert.deepEqual(contents(path), before);
   const after = new ProposalStore(w.proposals, {mainPath: path});
   t.after(() => after.close());

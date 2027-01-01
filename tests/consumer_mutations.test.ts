@@ -15,7 +15,7 @@ const SUITE = 'tests/consumer_contract.test.ts';
 const COPIED = ['package.json', 'src', 'docs/contracts/consumers.md', SUITE, 'tests/support/consumer.ts', 'tests/support/hang.ts'];
 
 type Mutation = [promise: string, breaks: string, file: string, from: string, to: string];
-const RESTORE_TARGET = `if (['records', 'receipts', 'claims', 'sources', 'criteria'].some(table => this.db.prepare(\`SELECT 1 FROM \${table} LIMIT 1\`).get())) {`;
+const RESTORE_TARGET = `if (['records', 'receipts', 'claims', 'sources', 'criteria', 'control_questions'].some(table => this.db.prepare(\`SELECT 1 FROM \${table} LIMIT 1\`).get())) {`;
 const RESTORE = 'return this.restoreLocked(namespace, bundle, bundle.version === 1 ? undefined : data.watermark as string);';
 const READ = 'return this.reader(scope)[operation](input, budget);';
 const STATUS_OPENS = 'new Store(databasePath, command === \'status\' || command === \'read\',';

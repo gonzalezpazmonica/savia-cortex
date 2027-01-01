@@ -134,17 +134,17 @@ export function gateError(code: keyof typeof RECOVERY): CortexError {
 
 // SC-014 rule 6: what happened to the key, that nothing was lost, and what to do. No path, no text.
 const WHERE = 'withdrawal.key in the state directory (CORTEX_STATE_DIR, else ~/.local/state/savia-cortex)';
-const SKIP = ' To write without the check, only for one command, add --skip-withdrawal-check';
+export const SKIP_ADVICE = ' To write without the check, only for one command, add --skip-withdrawal-check';
 const KEY_PROBLEMS = {
   WITHDRAWAL_KEY_MISSING: `the withdrawal ledger holds marks of withdrawn text and there is no ${WHERE}. ` +
     'Nothing was written and nothing was lost: notes and withdrawals are as they were. Copy the key file of the ' +
-    'instance that withdrew them to that place (owner only, chmod 600) and run the command again.' + SKIP,
+    'instance that withdrew them to that place (owner only, chmod 600) and run the command again.' + SKIP_ADVICE,
   WITHDRAWAL_KEY_UNREADABLE: `${WHERE} cannot be used: it is open to others, is not a file of 64 hex digits per ` +
     'line or cannot be read. Nothing was written and nothing was lost. Repair it (chmod 600, or put back a good ' +
-    'copy) and run the command again.' + SKIP,
+    'copy) and run the command again.' + SKIP_ADVICE,
   WITHDRAWAL_KEY_CHANGED: `${WHERE} did not make some marks of this ledger: it was replaced, or the ledger comes ` +
     'from another instance. Nothing was written and nothing was lost. Append the line of the other key to that ' +
-    'file, keeping the lines it has, and run the command again.' + SKIP,
+    'file, keeping the lines it has, and run the command again.' + SKIP_ADVICE,
 } as const;
 
 export function keyError(code: keyof typeof KEY_PROBLEMS): CortexError {

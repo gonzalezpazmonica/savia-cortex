@@ -10,6 +10,7 @@ import { closeSync, copyFileSync, existsSync, fsyncSync, mkdtempSync, openSync, 
   statSync } from 'node:fs';
 import { join } from 'node:path';
 import { canJoin, JOIN_NOT_YET, type JoinAnswers, type JoinPlan, NOT_JOINED } from '../src/bundle.ts';
+import { ask, type Asked, difference, keyOf, notCompared, report } from '../src/control.ts';
 import { isExpired, loadIdentity } from '../src/identity.ts';
 import { withStateDir } from '../src/marks.ts';
 import { lockPathFor } from '../src/restore_lock.ts';
@@ -129,7 +130,8 @@ const QUESTIONS = {
 } as const;
 
 const NAMES: Record<keyof typeof NOT_JOINED, string> = {set_aside: 'notas apartadas', unions: 'uniones hechas con frases', criteria: 'criterios',
-  conditions: 'condiciones entre notas', sources: 'fuentes registradas', agenda: 'intenciones de la agenda', inquiries: 'expedientes de investigación'};
+  conditions: 'condiciones entre notas', sources: 'fuentes registradas', agenda: 'intenciones de la agenda', inquiries: 'expedientes de investigación', names: 'cosas con nombre',
+  reviews: 'notas con fecha de repaso'};
 
 function view(summary: JoinPlan['summary'], texts?: Record<string, unknown>): string {
   const {left_out: out, not_joined: not} = summary;
@@ -146,6 +148,11 @@ function view(summary: JoinPlan['summary'], texts?: Record<string, unknown>): st
     `Parecidas (entran como notas distintas): ${summary.similar.length}`,
     ...summary.similar.map(({record_id, like, like_withdrawn}) => `  ${quoted(record_id)}${like.length ? ` se parece a ${like.map(quoted).join(', ')}` : ''}` +
       (like_withdrawn ? ' — sin sus etiquetas, su texto es el de una retirada' : '')),
+    ...(summary.control_questions ? [`Preguntas de control que entran: ${summary.control_questions}`] : []),
+    ...(summary.control_questions_left_out ? [`Preguntas de control del origen que no entran: ${summary.control_questions_left_out.length}`,
+      ...summary.control_questions_left_out.map(({id, why, kept}) => why === 'says_withdrawn' ?
+        `  ${quoted(id)}: su texto dice algo que se retiró` :
+        `  ${quoted(id)}: el destino pregunta lo mismo (${quoted(kept)}) esperando otras notas, y se queda la suya`)] : []),
     ...(summary.old_in_destination.length ? [`Entran con un texto que el destino ya sustituyó: ${summary.old_in_destination.length}`,
       ...summary.old_in_destination.map(({record_id, replaced}) => `  ${quoted(record_id)} dice lo que decía ${replaced.map(quoted).join(', ')}`)] : []),
     ...(summary.not_replaced.length ? [`No se sustituyen, porque su sustituta se iría con ellas: ${summary.not_replaced.length}`,
@@ -214,15 +221,37 @@ async function main() {
   }
   if (summary.needs_choice > 0) throw new CortexError('JOIN_NEEDS_CHOICE', 'some notes need a person to choose. Nothing was joined. The summary names them');
   const copy = await backUp(to, options.backup!);
+  // SC-035: the control questions of both, asked before, and those of the destination after.
+  const asked = (place: Place) => using(place, true, store => at(place, () => ask(store, place.scope)));
+  let before: Asked[] | undefined;
+  let carried = false;
+  try {
+    const [mine, theirs] = [asked(to), asked(from)];
+    const own = new Set(mine.map(({question}) => keyOf(question)));
+    before = [...mine, ...theirs.filter(({question}) => !own.has(keyOf(question)))];
+    carried = before.length > 0;
+  } catch { carried = true; }
   // The source is held as it is read until the destination has it.
-  const done = using(from, true, source => using(to, false, target => at(from, () => source.joining(from.scope, side => at(to, () => {
-    const joined = target.join(to.scope, side, answers, options.confirm!, join(copy, 'cortex.sqlite'));
-    for (const warning of target.warnings) process.stderr.write(JSON.stringify(warning) + '\n');
-    if (target.mirrorLinked) process.stderr.write(JSON.stringify({warning: 'WITHDRAWAL_MIRROR_NOT_WRITTEN'}) + '\n');
-    return joined;
-  })))));
+  let done: JoinPlan['summary'];
+  try {
+    done = using(from, true, source => using(to, false, target => at(from, () => source.joining(from.scope, side => at(to, () => {
+      const joined = target.join(to.scope, side, answers, options.confirm!, join(copy, 'cortex.sqlite'));
+      for (const warning of target.warnings) process.stderr.write(JSON.stringify(warning) + '\n');
+      if (target.mirrorLinked) process.stderr.write(JSON.stringify({warning: 'WITHDRAWAL_MIRROR_NOT_WRITTEN'}) + '\n');
+      return joined;
+    })))));
+  } catch (error) {
+    if (carried) report(notCompared('join'));
+    throw error;
+  }
   show({joined: true, backup: copy, ...done}, `Juntadas: entran ${done.enter.length} notas y ${done.enter_old_versions.length} versiones antiguas; ` +
     `${done.already.length} ya estaban.\nCopia del destino de antes de juntar: ${copy}\n`);
+  if (!carried) return;
+  const left = done.control_questions_left_out && {left_out: done.control_questions_left_out};
+  try {
+    if (before) return report({...difference('join', before, asked(to)), ...left});
+  } catch { /* said below */ }
+  report({...notCompared('join'), ...left});
 }
 
 main().catch(error => {

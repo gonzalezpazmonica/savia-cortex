@@ -45,7 +45,7 @@ test('envelope() wraps data with the schema version, status ok and no warnings',
 test('cortex_status answers in the envelope, and the text content mirrors it', async t => {
   const client = await connect(t);
   const reply = await client.callTool({name: 'cortex_status', arguments: {}}) as Json;
-  assert.deepEqual(reply.structuredContent, {schema_version: '2', status: 'ok', warnings: [],
+  assert.deepEqual(reply.structuredContent, {schema_version: '3', status: 'ok', warnings: [],
     data: {status: 'ready', mode: 'reference-read-only', can_propose: false, records: 3, pending: null, version: '0.1.0-preview'}});
   assert.deepEqual(reply.content, [{type: 'text', text: JSON.stringify(reply.structuredContent)}]);
 });
@@ -55,7 +55,7 @@ test('cortex_search answers in the envelope; hits and truncated move under data'
   const reply = await client.callTool({name: 'cortex_search', arguments: {query: 'harbor lantern', limit: 2}}) as Json;
   const body = reply.structuredContent;
   assert.deepEqual(Object.keys(body).sort(), ['data', 'schema_version', 'status', 'warnings']);
-  assert.equal(body.schema_version, '3');
+  assert.equal(body.schema_version, '4');
   assert.equal(body.status, 'ok');
   assert.deepEqual(body.warnings, []);
   assert.deepEqual(Object.keys(body.data).sort(), ['hits', 'truncated']);
@@ -64,7 +64,7 @@ test('cortex_search answers in the envelope; hits and truncated move under data'
   for (const hit of body.data.hits) assert.deepEqual(Object.keys(hit).sort(), ['kind', 'observed_at', 'project', 'record_id', 'source_ref', 'untrusted_first_line', 'version']);
   assert.deepEqual(reply.content, [{type: 'text', text: JSON.stringify(body)}]);
   const empty = await client.callTool({name: 'cortex_search', arguments: {query: 'nothingmatches', limit: 2}}) as Json;
-  assert.deepEqual(empty.structuredContent, {schema_version: '3', status: 'ok', warnings: [], data: {hits: [], truncated: false}});
+  assert.deepEqual(empty.structuredContent, {schema_version: '4', status: 'ok', warnings: [], data: {hits: [], truncated: false}});
 });
 
 test('published schemas are versioned and closed: output schemas require the envelope keys and pin the version', async t => {

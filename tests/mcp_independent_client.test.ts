@@ -207,7 +207,7 @@ test('an MCP stdio client written without the SDK completes initialize, discover
   assert.equal(search.error, undefined, JSON.stringify(search.error));
   const searchResult = search.result as {isError?: boolean, structuredContent: {schema_version: string, status: string, data: {hits: Json[], truncated: boolean}}, content: Array<{type: string, text: string}>};
   assert.notEqual(searchResult.isError, true, JSON.stringify(searchResult));
-  assert.equal(searchResult.structuredContent.schema_version, '3');
+  assert.equal(searchResult.structuredContent.schema_version, '4');
   assert.equal(searchResult.structuredContent.status, 'ok');
   const {hits, truncated} = searchResult.structuredContent.data;
   assert.equal(truncated, false);

@@ -1,5 +1,5 @@
-// SC-030: what looks like a password or a key, so that it neither leaves nor is proposed. The rules are those that the
-// import of a folder of notes uses, copied as they are, so that the two can become one.
+// What looks like a password or a key, by one line of a text, so that it neither leaves nor is proposed (SC-030), `cortex import`
+// leaves it out and names it by file and line, never printing it, and a question that holds it is not noted (SC-033).
 
 const KEY_SHAPES: Array<[RegExp, string]> = [
   [/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/, 'clave privada'],

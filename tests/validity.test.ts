@@ -9,6 +9,7 @@ import { test, type TestContext } from 'node:test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { type Json, NODE_FLAGS, proposalsFixture, root, scope } from './support/proposals.ts';
+import { SCHEMA_VERSION } from '../src/schema.ts';
 import { resolution } from '../src/criteria_tray.ts';
 import type { Criterion } from '../src/criteria.ts';
 import { Store } from '../src/store.ts';
@@ -341,12 +342,12 @@ test('C6: check names a scope that is not of the shape, and an older database ge
   } finally { db.close(); }
   const checked = w.run(['check', w.scopePath, w.database]);
   assert.match(checked.stdout, /VALIDITY_INVALID/);
-  // 10 is the number that a database without this table carries when SC-031 wrote it.
-  for (const [before, note] of [[9, 'otra nota'], [10, 'y otra más']] as const) {
+  // 10 and 11 are numbers that a database without this table carries: SC-031 wrote the first, SC-032 to SC-035 the second.
+  for (const [before, note] of [[9, 'otra nota'], [10, 'y otra más'], [11, 'y una última']] as const) {
     const older = new DatabaseSync(w.database);
     try { older.exec(`DROP TABLE note_validity; PRAGMA user_version = ${before}`); } finally { older.close(); }
     w.note(note, {scope: B1});
-    assert.equal(w.sql('PRAGMA user_version')[0].user_version, 11);
+    assert.equal(w.sql('PRAGMA user_version')[0].user_version, SCHEMA_VERSION);
     assert.equal(w.sql('SELECT 1 FROM note_validity').length, 1);
   }
 });
