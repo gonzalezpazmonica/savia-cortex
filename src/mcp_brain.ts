@@ -47,7 +47,7 @@ const PARTS = {
   threshold: COUNT, support: list(closed({group: MAYBE_TEXT, sources: list(closed(SOURCE))})),
   rests_on: list(closed({id: TEXT, kind: {type: 'string', enum: ['note', 'claim']}, version: COUNT, group: MAYBE_TEXT,
     met: {type: 'boolean'}})),
-  conflict: CONFLICT,
+  conflict: CONFLICT, expanded_from: TEXT,
 };
 const ITEMS = list(closed({...HEAD, state: {type: 'string', enum: ['current', 'stale', 'abstain', 'condition_not_met', 'due']}, ...PARTS},
   Object.keys(PARTS)));
@@ -60,7 +60,7 @@ export const CONTEXT_DATA = either(
       'did_not_fit']}),
     claims: ITEMS, notes: ITEMS, objections: ITEMS, pending: ITEMS, gaps: ITEMS,
     coverage: closed({terms: list(closed({term: TEXT, found: {type: 'boolean'}})), terms_not_searched: COUNT, included: COUNT,
-      left_out: COUNT})}),
+      left_out: COUNT, expansion: closed({added: COUNT, left_out: COUNT, other_project: COUNT})}, ['expansion'])}),
   closed({...COMMON, layer: {const: 'source'},
     outcome: {type: 'string', enum: ['given', 'not_current', 'condition_not_met', 'too_large', 'not_found']},
     record: nullable(closed({...HEAD, text: TEXT, date_warning: DATE_WARNING, conflict: CONFLICT}, ['date_warning', 'conflict'])), current: nullable(closed({id: TEXT, version: COUNT})),
@@ -78,6 +78,7 @@ export const CONTEXT_INPUT = {
       description: `Cap of the data. card and summary: up to ${MAX_BYTES}, ${DEFAULT_BYTES} if missing.`},
     record_id: {type: 'string', minLength: 1, maxLength: 128},
     version: {type: 'integer', minimum: 1},
+    expand: {type: 'boolean', description: 'true: also what the chosen elements rest on and what supports them, one round.'},
   },
   additionalProperties: false,
 };

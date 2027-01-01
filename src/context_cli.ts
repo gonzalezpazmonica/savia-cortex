@@ -11,7 +11,7 @@ import { type Dict, object } from './schema.ts';
 import { Store } from './store.ts';
 
 export const CONTEXT_USAGE = `Usage: cortex context <scope.json> <database> [--json] < request.json
-       {"intent": "…", "project": "…", "kinds": ["…"], "layer": "summary" | "card", "max_bytes": 8192}
+       {"intent": "…", "project": "…", "kinds": ["…"], "layer": "summary" | "card", "max_bytes": 8192, "expand": true}
        {"layer": "source", "record_id": "…", "version": 1}
        --no-uses: the order without the counts of use
 `;
@@ -52,7 +52,9 @@ const aviso = (conflict: Item['conflict']) => conflict ? [`  ${conflict.message}
 
 function describeItem(item: Item): string[] {
   const line = (item.fragments ?? []).flatMap(part => [`  bytes ${part.start_byte} a ${part.end_byte} de ${item.text_bytes}:`, data(part.text)]);
-  return [`- ${shown(item.id)}, versión ${item.version}, fecha ${shown(item.observed_at)}`, '  origen:', data(item.source_ref),
+  return [`- ${shown(item.id)}, versión ${item.version}, fecha ${shown(item.observed_at)}`,
+    ...(item.expanded_from === undefined ? [] : [`  traído por ampliación desde ${shown(item.expanded_from)}, no por las palabras`]),
+    '  origen:', data(item.source_ref),
     ...(item.first_line ? [data(item.first_line)] : []), ...line, ...aviso(item.conflict),
     ...(item.disputes ?? []).map(id => `  en contra de ${shown(id)}`),
     ...(item.objections ?? []).map(id => `  tiene en contra ${shown(id)}`),
@@ -78,6 +80,8 @@ function describe(reply: Packet | SourceReply): string {
     ...(missing.length === 0 ? [] : [`Ninguna nota pertinente habla de: ${missing.join(', ')}.`]),
     ...(coverage.terms_not_searched === 0 ? [] : [`Palabras de más, que no se han buscado: ${coverage.terms_not_searched}.`]),
     ...(coverage.left_out === 0 ? [] : [`Pertinente y sin sitio: ${coverage.left_out}. Repite la orden con un max_bytes mayor o una intención más concreta.`]),
+    ...(coverage.expansion?.left_out ? [`De la ampliación sin sitio: ${coverage.expansion.left_out}.`] : []),
+    ...(coverage.expansion?.other_project ? [`De la ampliación fuera del proyecto pedido: ${coverage.expansion.other_project}.`] : []),
   ].join('\n') + '\n';
 }
 
