@@ -1,6 +1,6 @@
 # `cortex context`, version 0
 
-**Status:** PROPOSED with [SC-011 annex A1](../specs/SC-011-A1-work-context.md). Implementation: `src/context.ts` (the read `context` of `src/reads.ts`), `src/context_cli.ts`.
+**Status:** PROPOSED with [SC-011 annex A1](../specs/SC-011-A1-work-context.md). The field `include_projectless` with [annex A3](../specs/SC-011-A3-context-projectless.md), PROPOSED too. Implementation: `src/context.ts` (the read `context` of `src/reads.ts`), `src/context_cli.ts`.
 
 ```
 cortex context <scope.json> <database> [--json] < request.json
@@ -20,6 +20,7 @@ One closed JSON object; an unknown key is `INVALID_INPUT`. The namespace comes o
 |---|---|
 | `intent` | What you want to do, 1 to 1024 bytes. The first 16 words that can be searched are used; `terms_not_searched` counts the rest |
 | `project` | Optional. Only what is of this very project |
+| `include_projectless` | Optional, `true` or `false` (default), only with `project`: without it, `INVALID_INPUT`. With `true`, also [what has no project](#what-has-no-project). `false` is the same request as without it, byte for byte |
 | `kinds` | Optional, 1 to 8. The notes looked for are of one of these kinds. What a claim brings comes whatever its kind |
 | `layer` | `card`, `summary` (default) or `source` |
 | `max_bytes` | `4096` to `32768`, default `8192` |
@@ -93,16 +94,28 @@ The program works it out with this table. The first row that applies gives `stat
 - Relevant notes are ordered by the terms they hold; a term counts for more the fewer of them hold it, and four times when it is in the title or the origin. Then the latest observed, then the last one saved. The best claim, the best note, the next claim and so on; then `gaps`, then `pending`.
 - An element that does not fit is left out and the next one is tried, until 32 in a row do not fit. Then, if there is room, references of the same origin and second passages.
 - **An objection travels with what it disputes.** A claim, all its objections, one for each origin, and every other claim with objections in which one of the notes given takes part are one unit. All of it comes out or none does, and then it counts in `left_out`. A note tied to many disputes may therefore never fit; `source` still gives it.
-- **What is due.** With `project`, every intention of that very project that [`cortex agenda due`](agenda-v0.md) gives as `due` is in `pending`, whatever the words of the intent and whatever `kinds`: it is there because its time has come, not because it is relevant. So it does not make up for `nothing_relevant` or `only_unmet_conditions`. It takes up to a quarter of the room before the rest, and what is left at the end. One that does not fit counts in `left_out`. One that is closed, put off, expired, without a project or waiting for a condition is not given, and without `project` none is. When the clock cannot decide (`intentions_checked` is `false` there) none is given either, and the reply does not say so.
+- **What is due.** With `project`, every intention of that very project that [`cortex agenda due`](agenda-v0.md) gives as `due` is in `pending`, whatever the words of the intent and whatever `kinds`: it is there because its time has come, not because it is relevant. So it does not make up for `nothing_relevant` or `only_unmet_conditions`. It takes up to a quarter of the room before the rest, and what is left at the end. One that does not fit counts in `left_out`. One that is closed, put off, expired, without a project (unless [`include_projectless`](#what-has-no-project)) or waiting for a condition is not given, and without `project` none is. When the clock cannot decide (`intentions_checked` is `false` there) none is given either, and the reply does not say so.
 - An intention in `pending` is a reminder, not an order: `grants` is `none` with it as without it.
 - Only objections declared in a claim are known. Nothing looks for one in a text.
+
+## What has no project
+
+A note without a project is one that belongs to all the projects of a person. With `"include_projectless": true` the packet holds what is of the asked project **and** what has none, never what is of another one.
+
+- **The same rules, in the same snapshot.** Namespace, withdrawal, what a newer ledger hides, conditions and objections apply to both alike. A claim of the project disputed by a note without one, and the other way round, come out together or not at all. A claim with a source of another project is still not there.
+- **Where it is from.** Every element, every reference of `support` and `same_origin` and every `rests_on` has `from`: `project` or `projectless`. A claim is `project` when a note that it stands on is: one of its sentence or of its support, or of its objections when it has neither. A claim that is `project` may therefore also stand on notes without one: its `support` says which.
+- **Counts.** `coverage.from` is `{"project": {"included", "left_out"}, "projectless": {"included", "left_out"}}`. Their sums are `included` and `left_out`.
+- **Order when not all fits.** First everything of the project, in the order [below](#what-comes-out-and-in-which-order): up to a quarter of the room for its due intentions, its relevant elements, its remaining intentions. Then the same for what has none, in what is left. So nothing shared takes the room of an element of the project, however well it matches. Of several notes of one origin the one of the project is told, and also of several that object for one origin.
+- **What it may still change for the project.** A unit is whole: an objection without a project travels with the element of the project that it disputes, and that unit is larger and may not fit. `from` and `coverage.from` take bytes of `max_bytes`. How much a term counts is worked out over all the relevant notes, both kinds, so the order among those of the project may differ from the one without the field.
+- **Intentions.** The due ones without a project are given too, as [`cortex agenda due --project`](agenda-v0.md) gives them, with `from` `projectless`.
+- It gives no permission: `grants` is `none`. It uses no model and no network.
 
 ## What is not there
 
 - A note that is withdrawn, derived from a withdrawn one or named by a ledger newer than the database gives nothing: no text, identifier, origin or count. A claim whose sentence was taken from one is not there either. The reply is the one of a database that never had them, except for identifiers and the dates of saving. What a withdrawal does change is what was declared to rest on that note: it waits in `pending`, with no word of the reason.
 - The old text of a corrected note is not given, nor a claim whose sentence was taken from it.
 - While a withdrawal is not recomputed, the claims that wait for it are not there, as if they had not been entered. An objection that only such a claim declares is not told meanwhile.
-- With `project`, what is of another project, or of none, is not there, and nothing says so. A claim with a source of another project is not there, even if that source is an objection: ask without `project` to see it.
+- With `project`, what is of another project, or of none (unless `include_projectless`), is not there, and nothing says so. A claim with a source of another project is not there, even if that source is an objection: ask without `project` to see it.
 - Nothing is said of another namespace.
 - With a database older than its ledger, the command writes the warning `WITHDRAWN_BY_LEDGER` on stderr for the operator, as every other one does. The reply says nothing.
 
