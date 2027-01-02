@@ -22,7 +22,8 @@ No other store, graph or table of repairs. An episode is still not a note: what 
 - The identifiers are compared exactly: `Op-1` and `op-1` are two operations, and two catalogues that use the same identifier are one.
 - The operations are not across projects, nor split by method or by step.
 - What an intent group has counted is not counted again by its operation, so an operation may have more failures than a group shows.
-- The tray does not keep why an episode was on a card: it is told from the lesson and the episodes there are. Once the cited ones are forgotten, what only shared an operation with them is listed again.
+- An answer is about one group. A card that cites one episode, or several of one intent, answers for the intent: to answer for the operation, cite it told in different words.
+- The tray does not keep which group a card was about: it is told from the lesson and the episodes there are. Once cited ones are forgotten, or the lesson is gone (a withdrawn note), a repetition of episodes with an operation may be listed again, even one that shared the intent.
 - The episode file is still outside `export`, `restore` and the copies: the fields travel only with the file.
 - A Cortex from before opens the file and ignores the fields ([version of the file](../contracts/episodes-v0.md#version-of-the-file)).
 
@@ -36,3 +37,4 @@ No other store, graph or table of repairs. An episode is still not a note: what 
 | A1-4 | A file written before is read and added to; a later one is refused untouched | `C4:` |
 | A1-5 | Withdrawn or forgotten, no way gives it back | `C5:` |
 | A1-6 | The same fields by the terminal and over MCP | `C6:` |
+| A1-7 | An answer is about one group, known by its whole key | `R2:` |
