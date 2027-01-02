@@ -199,12 +199,32 @@ function seenIn(rows: TidyRow[], views: Map<string, EpisodeView>, lessons: Array
 const isKnown = (episode: EpisodeView, {ids, episodes}: Seen) => ids.has(episode.episode_id) || episodes.some(other => sameProof(episode, other));
 const sameIntent = (a: EpisodeView, b: EpisodeView) => a.intent !== 'unknown' && a.project === b.project && loose(a.intent) === loose(b.intent);
 const sameOperation = (a: EpisodeView, b: EpisodeView) => a.operation_id !== undefined && a.project === b.project && a.operation_id === b.operation_id;
+// Whose intent a card was asked about: that of what it cites, and of what is there with no operation to have brought it.
+// What is on the card only for its operation does not speak for its intent: the card did not have all of that intent.
+const speakers = ({cited, episodes}: Seen) => [...cited, ...episodes.filter(other => other.operation_id === undefined)];
 // Something new about what was answered. A card has every episode there is of the intents and the operations of those it
-// cites, so another one of them came after the answer. One of something else says nothing of it nor when it came. What is on
-// the card only for its operation does not speak for its intent: the card did not have all of that intent.
+// cites, so another one of them came after the answer. One of something else says nothing of it nor when it came. A blocked
+// environment decides nothing, so it is something new only of a lesson that is about nothing but that.
 const isNewCase = (episode: EpisodeView, seen: Seen) => !isKnown(episode, seen) &&
-  ([...seen.cited, ...seen.episodes.filter(other => other.operation_id === undefined)].some(other => sameIntent(episode, other)) ||
-    seen.cited.some(other => sameOperation(episode, other)));
+  (!blocked(episode) || (seen.cited.length > 0 && seen.cited.every(blocked))) &&
+  (speakers(seen).some(other => sameIntent(episode, other)) || seen.cited.some(other => sameOperation(episode, other)));
+
+// One of those, or another account of the same proof.
+const among = (episode: EpisodeView, taken: EpisodeView[]) => taken.some(other => other === episode || sameProof(other, episode));
+
+// What the answers were about, card by card: a lesson that the person answered says nothing of what was beside it for another
+// reason. `intent` are the episodes whose intent was asked about; `operation`, those of the operation and class of a cited one.
+function answeredAbout(rows: TidyRow[], views: Map<string, EpisodeView>, lessons: Array<Lesson & {lesson_id: string}>) {
+  const about: {intent: EpisodeView[]; operation: EpisodeView[]} = {intent: [], operation: []};
+  for (const row of rows) {
+    const seen = seenIn([row], views, lessons);
+    const of = speakers(seen);
+    about.intent.push(...seen.episodes.filter(episode => of.includes(episode) || of.some(other => sameIntent(episode, other))));
+    about.operation.push(...seen.episodes.filter(episode => episode.result_class !== undefined &&
+      seen.cited.some(other => other.result_class === episode.result_class && sameOperation(episode, other))));
+  }
+  return about;
+}
 
 // Episodes by what they share.
 function grouped(episodes: EpisodeView[], by: (episode: EpisodeView) => unknown[] | undefined): EpisodeView[][] {
@@ -227,25 +247,26 @@ export function look(tray: TidyStore | undefined, main: Store, owner: Scope, pat
   const min = integer(least, 2, MAX_MIN);
   const [every, lessons] = withEpisodes(main, paths, store => [store.list(scope), store.lessons(scope).map(({lesson}) => lesson)]);
   const rows = tray ? tray.lessons(main, scope, held => held) : [];
-  const seen = seenIn(rows, new Map(every.map(episode => [episode.episode_id, episode])), lessons);
+  const answeredOf = answeredAbout(rows, new Map(every.map(episode => [episode.episode_id, episode])), lessons);
   const reply: LookReply = {schema_version: 1, min, repeated: [], answered: 0, short_of_proof: 0};
-  const among = (episode: EpisodeView, taken: EpisodeView[]) => taken.some(other => other === episode || sameProof(other, episode));
   const byIntent: EpisodeView[] = [], byOperation: EpisodeView[] = [];
   const short: {intents: EpisodeView[][]; operations: EpisodeView[][]} = {intents: [], operations: []};
 
   // Takes what is answered or listed; what only gets there with accounts waits for the end. Gives the counts of what is listed.
-  const take = (bad: EpisodeView[], taken: EpisodeView[], later: EpisodeView[][]) => {
+  // It is answered when all of it was in an answer about it (`spoken`).
+  const take = (bad: EpisodeView[], spoken: EpisodeView[], taken: EpisodeView[], later: EpisodeView[][]) => {
     const {cases, told} = counted(bad);
     if (cases + told < min) return undefined;
-    const answered = bad.every(episode => isKnown(episode, seen));
+    const answered = bad.every(episode => among(episode, spoken));
     if (!answered && cases < min) { later.push(bad); return undefined; }
     taken.push(...bad);
     if (!answered) return {cases, told};
     reply.answered++;
     return undefined;
   };
-  const about = (group: EpisodeView[]) => {
-    const cited = new Set(lessons.filter(lesson => lesson.episodes.some(id => group.some(episode => episode.episode_id === id)))
+  // `own` are those that a lesson has to cite for it to be a lesson of the group.
+  const about = (group: EpisodeView[], own: EpisodeView[] = group) => {
+    const cited = new Set(lessons.filter(lesson => lesson.episodes.some(id => own.some(episode => episode.episode_id === id)))
       .map(lesson => lesson.lesson_id));
     return {ended_otherwise: group.filter(episode => episode.verdict === 'good'), inconclusive: group.filter(episode => !decisive(episode)),
       waiting: rows.filter(row => row.state === 'waiting' && cited.has(row.lesson!.lesson_id)).map(row => row.proposal_id)};
@@ -253,16 +274,17 @@ export function look(tray: TidyStore | undefined, main: Store, owner: Scope, pat
 
   for (const group of grouped(every, episode => episode.intent === 'unknown' ? undefined : [loose(episode.intent), episode.project])) {
     const bad = group.filter(failed);
-    const found = take(bad, byIntent, short.intents);
+    const found = take(bad, answeredOf.intent, byIntent, short.intents);
     if (found) reply.repeated.push({intent: bad[0].intent, project: orNull(bad[0].project), ...found, episodes: bad, ...about(group)});
   }
   for (const group of grouped(every, episode => episode.operation_id === undefined ? undefined : [episode.operation_id, episode.project])) {
     for (const same of grouped(group.filter(failed), episode => episode.result_class === undefined ? undefined : [episode.result_class])) {
       const bad = same.filter(episode => !among(episode, byIntent) && !among(episode, byOperation));
-      const found = take(bad, byOperation, short.operations);
+      const found = take(bad, [...answeredOf.intent, ...answeredOf.operation], byOperation, short.operations);
       if (found) {
         (reply.repeated_operations ??= []).push({operation_id: bad[0].operation_id!, result_class: bad[0].result_class!,
-          project: orNull(bad[0].project), ...found, episodes: bad, ...about(group)});
+          project: orNull(bad[0].project), ...found, episodes: bad,
+          ...about(group, group.filter(episode => episode.result_class === bad[0].result_class))});
       }
     }
   }

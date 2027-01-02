@@ -22,6 +22,7 @@ No other store, graph or table of repairs. An episode is still not a note: what 
 - The identifiers are compared exactly: `Op-1` and `op-1` are two operations, and two catalogues that use the same identifier are one.
 - The operations are not across projects, nor split by method or by step.
 - What an intent group has counted is not counted again by its operation, so an operation may have more failures than a group shows.
+- The tray does not keep why an episode was on a card: it is told from the lesson and the episodes there are. Once the cited ones are forgotten, what only shared an operation with them is listed again.
 - The episode file is still outside `export`, `restore` and the copies: the fields travel only with the file.
 - A Cortex from before opens the file and ignores the fields ([version of the file](../contracts/episodes-v0.md#version-of-the-file)).
 

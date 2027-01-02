@@ -153,10 +153,12 @@ function written(key: string, episode: Episode): Array<[string, string]> {
     ...IDENTIFIER_FIELDS.flatMap((name): Array<[string, string]> => episode[name] === undefined ? [] : [[name, episode[name]]])];
 }
 
-// What an episode said that a lesson may be repeating. An identifier without a word in it, as the edition `2`, says nothing:
-// any lesson with that number would go with its episode.
+const MIN_NUMBER_IDENTIFIER = 6;
+// What an episode said that a lesson may be repeating. A very short identifier without a word in it, as the edition `2`, says
+// nothing: any lesson with that number would go with its episode.
 const saidBy = (key: string, episode: Episode) => written(key, episode).slice(1)
-  .filter(([field, value]) => !(IDENTIFIER_FIELDS as readonly string[]).includes(field) || /\p{L}{3}/u.test(value))
+  .filter(([field, value]) => !(IDENTIFIER_FIELDS as readonly string[]).includes(field) || /\p{L}{3}/u.test(value) ||
+    value.length >= MIN_NUMBER_IDENTIFIER)
   .map(([, text]) => text);
 
 // Whether a text says another one whole, word by word, whatever the spaces, capitals, accents and punctuation.
