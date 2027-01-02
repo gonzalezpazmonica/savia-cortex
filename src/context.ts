@@ -546,51 +546,39 @@ function packet(context: ReadContext, asked: Exclude<Request, {layer: 'source'}>
     }
     for (const [id] of kept) filled.add(id);
   };
-  // With `include_projectless`, what starts from the project is placed before what does not: every element of it is
-  // tried, in its own turns, and it has its passages and references before the other elements take any room.
   const originOfElement = (id: string): From => row(id) ? fromOf(id) : view(id)!.from!;
-  for (const origin of shared ? ['project', 'projectless'] as const : [undefined]) {
-    const ofIt = (id: string) => origin === undefined || originOfElement(id) === origin;
-    const due = asking.filter(ofIt);
-    // Up to a quarter of the room for what is due, so that it is told and does not leave out what was asked. The rest of it
-    // goes last, in what is left.
-    const share = room - Math.floor(room / 4);
-    const late = due.findIndex(id => !give(id, room - share));
-    let misses = 0;
-    for (const id of [...inTurns(ofIt), ...pending.filter(ofIt)]) {
-      if (origin !== 'project' && misses === MAX_MISSES) break;
-      misses = give(id) ? 0 : misses + 1;
-    }
-    for (const id of late < 0 ? [] : due.slice(late)) if (!give(id) && origin !== 'project') break;
-    if (full) fill();
-  }
 
   // Annex A2: one round over what the chosen elements rest on, and the support of the claims. What is brought here is not
   // followed in turn.
   const expansion: Expansion = {added: 0, left_out: 0, other_project: 0};
-  if (asked.expand) {
-    // Only to tell what the asked project leaves out from what is there for nobody: nothing of it is given.
-    const known = project === undefined ? here : sight(context, undefined, tally);
-    const references = new Map<string, string>();
+  // Only to tell what the asked project leaves out from what is there for nobody: nothing of it is given.
+  const known = !asked.expand || project === undefined ? here : sight(context, undefined, tally);
+  // What the chosen elements refer to, by whom it was first; what has been looked at, brought, or found no room.
+  const references = new Map<string, string>();
+  const looked = new Set<string>(), added = new Set<string>(), waited = new Set<string>();
+  // It does not come without an objection in force against it, and one that the project hides cannot come with it.
+  const unseen = (id: string) => row(id) !== undefined && known.claimsOf(id).some(said => said.against.length > 0 && !view(said.id));
+  const fits = (ids: string[]) => added.size + ids.filter(id => !given.has(id)).length <= MAX_ADDED;
+  // In the turn of the project, what has no project waits for its own, also when an element of the project refers to it.
+  const follow = (turn?: From) => {
     for (const from of given.keys()) {
+      if (added.has(from)) continue;
       inTime();
       const claim = row(from) ? undefined : view(from);
       const support = claim && claim.section !== 'pending' ? claim.support.flatMap(group => group.ids) : [];
       for (const id of [...known.restsOn(from).map(link => link.id), ...support]) if (!given.has(id) && !references.has(id)) references.set(id, from);
     }
-    // It does not come without an objection in force against it, and one that the project hides cannot come with it.
-    const unseen = (id: string) => row(id) !== undefined && known.claimsOf(id).some(said => said.against.length > 0 && !view(said.id));
-    const initial = given.size;
-    const fits = (ids: string[]) => given.size - initial + ids.filter(id => !given.has(id)).length <= MAX_ADDED;
-    const waited: string[] = [];
     let misses = 0;
     for (const [id, from] of references) {
+      if (looked.has(id)) continue;
       inTime();
       const note = known.row(id);
       const claim = note ? undefined : known.view(id)!;
       // The note of an intention is the agenda's to tell. A claim that no note stands for has no origin or date to be told
       // with, and to count it would tell that they left.
       if (note ? agenda.has(note.position) : claim!.support.length + claim!.against.length === 0) continue;
+      if (turn === 'project' && (note ? seen(id) : view(id) !== undefined) && originOfElement(id) === 'projectless') continue;
+      looked.add(id);
       spend(tally, 1);
       if (given.has(id)) continue;
       // What the project leaves out is settled before there is any question of room: more room would not bring it.
@@ -598,16 +586,39 @@ function packet(context: ReadContext, asked: Exclude<Request, {layer: 'source'}>
         expansion.other_project++;
         continue;
       }
-      const full = misses === MAX_MISSES || given.size - initial === MAX_ADDED;
-      if (!full && give(id, room, {from, fits})) misses = 0;
-      else {
-        waited.push(id);
+      const full = misses === MAX_MISSES || added.size === MAX_ADDED;
+      const before = given.size;
+      if (!full && give(id, room, {from, fits})) {
+        for (const other of [...given.keys()].slice(before)) added.add(other);
+        misses = 0;
+      } else {
+        waited.add(id);
         if (!full) misses++;
       }
     }
-    expansion.added = given.size - initial;
-    expansion.left_out = waited.filter(id => !given.has(id)).length;
+  };
+  // With `include_projectless`, what starts from the project is placed before what does not: every element of it is
+  // tried, in its own turns, and it has what it rests on, its passages and its references before the other elements take
+  // any room.
+  for (const turn of shared ? ['project', 'projectless'] as const : [undefined]) {
+    const ofIt = (id: string) => turn === undefined || originOfElement(id) === turn;
+    const due = asking.filter(ofIt);
+    // Up to a quarter of the room for what is due, so that it is told and does not leave out what was asked. The rest of it
+    // goes last, in what is left.
+    const share = room - Math.floor(room / 4);
+    const late = due.findIndex(id => !give(id, room - share));
+    let misses = 0;
+    for (const id of [...inTurns(ofIt), ...pending.filter(ofIt)]) {
+      if (turn !== 'project' && misses === MAX_MISSES) break;
+      misses = give(id) ? 0 : misses + 1;
+    }
+    for (const id of late < 0 ? [] : due.slice(late)) if (!give(id) && turn !== 'project') break;
+    if (asked.expand) follow(turn);
+    if (full) fill();
   }
+  expansion.added = added.size;
+  expansion.left_out = [...waited].filter(id => !given.has(id)).length;
+
   // The table of the contract.
   const left_out = [...asking, ...relevant].filter(id => !given.has(id)).length;
   const objected = reply.objections.length > 0;
