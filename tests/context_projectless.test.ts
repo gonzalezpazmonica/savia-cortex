@@ -6,7 +6,8 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test, type TestContext } from 'node:test';
 import { runAgenda } from '../src/agenda.ts';
-import { serialize } from '../src/context.ts';
+import { MAX_ADDED, serialize } from '../src/context.ts';
+import { record } from '../src/review.ts';
 import { Store } from '../src/store.ts';
 import { setAside } from './support/tidied.ts';
 import { cli, observation, saved, scope, workspace } from './support/sc014.ts';
@@ -744,4 +745,126 @@ test('A3 C1: with the field, a note of another project that waits is not seen, n
     assert.deepEqual(ids(reply), [mine], layer);
     for (const id of [waits, condition]) assert.ok(!serialize(reply).includes(id), `${layer}: ${id}`);
   }
+});
+
+// ── with `expand` (SC-011 annex A2) ─────────────────────────────────────────
+
+const followed = (w: World, intent: string, extra: Dict = {}) => {
+  const reply = checked(w.wide(intent, {expand: true, ...extra}));
+  assert.equal(reply.coverage.expansion.added, items(reply).filter(item => item.expanded_from !== undefined).length);
+  return reply;
+};
+const brought = (reply: Dict) => items(reply).filter(item => item.expanded_from !== undefined)
+  .map(item => [item.id, item.from, item.expanded_from]).sort();
+
+test('A3 with A2: what is followed from a note without a project keeps every filter, and says where it is from', async t => {
+  const w = world(t);
+  const rule = w.note('Los pedidos del almacén Enebro salen por la mañana');
+  const shared = w.note('Con helada se espera');
+  const mine = w.note('La sal está en el cuarto azul', 'faro');
+  const other = w.note('La llave del obrador', 'muelle');
+  const disputed = w.note('Con viento se espera');
+  const against = w.note('Nunca se espera');
+  const claim = w.claim({statement: 'Frase inventada', support: [{record_id: disputed, group: 'a'}], contradiction: [{record_id: against, group: 'b'}]});
+  const elsewhere = w.note('Con niebla se espera');
+  const theirs = w.note('Objeción del obrador', 'muelle');
+  w.claim({statement: 'Otra frase', support: [{record_id: elsewhere, group: 'c'}], contradiction: [{record_id: theirs, group: 'd'}]});
+  const second = w.note('El segundo escalón');
+  await w.link(shared, second);
+  for (const id of [shared, mine, other, disputed, elsewhere]) await w.link(rule, id);
+  const gone = w.note('El termómetro azul funciona');
+  const waits = w.note('El almacén Enebro abre de noche');
+  await w.link(waits, gone);
+  w.revoke(gone);
+
+  for (const layer of ['card', 'summary']) {
+    const reply = followed(w, 'almacén Enebro', {layer, max_bytes: 32_768});
+    assert.deepEqual(brought(reply), [[shared, 'projectless', rule], [mine, 'project', rule], [disputed, 'projectless', rule],
+      [against, 'projectless', rule], [claim, 'projectless', rule]].sort(), layer);
+    assert.deepEqual(reply.objections.map((item: Dict) => item.id), [against], layer);
+    assert.deepEqual(reply.coverage.expansion, {added: 5, left_out: 0, other_project: 2}, layer);
+    assert.deepEqual(reply.pending.map((item: Dict) => item.id), [waits], layer);
+    // One round only: the condition of a condition stays a reference.
+    assert.ok(!ids(reply).includes(second), layer);
+    for (const hidden of [other, elsewhere, theirs, gone, 'obrador', 'escalón', 'termómetro', 'niebla']) {
+      assert.ok(!serialize(reply).includes(hidden), `${layer}: ${hidden}`);
+    }
+  }
+});
+
+test('A3 with A2: what the project is followed to comes before what has none, and what has none after what matched', async t => {
+  const w = world(t);
+  const mine = w.note('El almacén Enebro abre', 'faro');
+  const matched = w.note('El almacén Enebro se barre');
+  const own = w.note('La sal está en el cuarto azul', 'faro');
+  const shared = w.note('Con helada se espera');
+  await w.link(mine, shared);
+  await w.link(mine, own);
+  assert.deepEqual(followed(w, 'almacén Enebro').notes.map((item: Dict) => item.id), [mine, own, matched, shared]);
+});
+
+test('A3 with A2: the condition of the project is not left out for a shared note, nor for a passage', async t => {
+  const w = world(t);
+  const long = (start: string) => `${start} ${'Se mira cada día. '.repeat(28)}`;
+  const mine = w.note(`${long('El almacén Enebro abre.')}\n\n${long('El almacén Enebro cierra.')}`, 'faro');
+  const own = w.note('La sal.', 'faro');
+  await w.link(mine, own);
+  for (let i = 0; i < 12; i++) w.note(long(`El almacén Enebro, apunte ${i}.`));
+  let shared = 0, passage = 0;
+  for (let max_bytes = 4096; max_bytes <= 9000; max_bytes += 64) {
+    const reply = followed(w, 'almacén Enebro', {max_bytes});
+    const second = items(reply).some(item => item.fragments?.length === 2);
+    shared += Number(reply.coverage.from.projectless.included > 0);
+    passage += Number(second);
+    if (second || reply.coverage.from.projectless.included > 0) {
+      assert.ok(ids(reply).includes(own), `${max_bytes}: ${JSON.stringify(reply.coverage)}`);
+    }
+  }
+  assert.ok(shared > 0 && passage > 0);
+});
+
+test('A3 with A2: the most that is added counts both origins, those of the project first, and both counts add up', async t => {
+  const w = world(t);
+  const rule = w.note('Los pedidos del almacén Enebro salen por la mañana', 'faro');
+  const mine: string[] = [], shared: string[] = [];
+  for (let i = 0; i < 9; i++) {
+    shared.push(w.note(`Condición común ${i}`));
+    mine.push(w.note(`Condición propia ${i}`, 'faro'));
+    await w.link(rule, shared[i]);
+    await w.link(rule, mine[i]);
+  }
+  const reply = followed(w, 'almacén Enebro', {max_bytes: 32_768});
+  assert.deepEqual(brought(reply).map(([id]) => id), [...mine, ...shared.slice(0, MAX_ADDED - 9)].sort());
+  assert.deepEqual(reply.coverage.expansion, {added: MAX_ADDED, left_out: 18 - MAX_ADDED, other_project: 0});
+  assert.deepEqual(reply.coverage.from, {project: {included: 10, left_out: 0}, projectless: {included: MAX_ADDED - 9, left_out: 0}});
+  assert.deepEqual([reply.coverage.included, reply.coverage.left_out, reply.reasons], [MAX_ADDED + 1, 0, ['did_not_fit']]);
+});
+
+test('A3 with A2: a note without a project whose date came, or that waits, is told as one of the project is', async t => {
+  const w = world(t);
+  const limits = {scope: {origin: 'enebro-sur'}, use: 'project'};
+  const dated = [undefined, 'faro'].map(project => w.note('Con helada se espera', project, limits));
+  const resting = [undefined, 'faro'].map(project => w.note('La sal está en el cuarto azul', project, limits));
+  const rules = [undefined, 'faro'].map(project => w.note('El almacén Enebro abre', project));
+  const gone = w.note('El termómetro funciona', 'faro');
+  for (const i of [0, 1]) {
+    await w.link(rules[i], dated[i]);
+    await w.link(resting[i], gone);
+  }
+  const db = new DatabaseSync(w.path);
+  for (const id of dated) record(db, scope.namespace, id, {review_on: '2026-01-01'}, 'terminal');
+  db.close();
+  w.revoke(gone);
+  const reply = followed(w, 'almacén Enebro sal', {max_bytes: 32_768});
+  const told = (id: string) => {
+    const {state, date_warning, from: _from, id: _id, ...rest} = items(reply).find(item => item.id === id)!;
+    return {state, date_warning, expanded: rest.expanded_from !== undefined};
+  };
+  assert.deepEqual(told(dated[0]), told(dated[1]));
+  assert.ok(told(dated[0]).date_warning && told(dated[0]).expanded);
+  assert.deepEqual(told(resting[0]), told(resting[1]));
+  assert.equal(told(resting[0]).state, 'condition_not_met');
+  const usable = (record_id: string, project?: string) => (w.store.reader(scope) as Dict).usable({record_id, expected_version: 1,
+    scope: limits.scope, ...(project && {project})}).reason;
+  assert.deepEqual([usable(dated[0]), usable(dated[1], 'faro')], ['review_date_passed', 'review_date_passed']);
 });
