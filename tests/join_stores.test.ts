@@ -1077,6 +1077,8 @@ test('the same file twice is refused, and the guide names the real script', t =>
 
 // One of each thing that a join does not take, and what the summary calls it.
 const NOT_YET: Array<[string, (b: Base) => void]> = [
+  ['validity', b => void b.use(store => store.execute(b.scope, 'observe', {source_ref: 'invented:scoped', observed_at: '2026-12-20T09:00:00Z',
+    text: 'una nota inventada con ámbito', idempotency_key: 'scoped', scope: {origin: 'A'}}))],
   ['set_aside', b => setAside(b, b.save('un aviso inventado que ya no se usa'))],
   ['unions', b => void unite(b)],
   ['criteria', b => b.use(store => store.addCriterion(b.scope, 'criterion-1', ruleFrom({kind: 'repeated', action: 'keep_newest'}), 'terminal', null))],
@@ -1095,7 +1097,7 @@ const NOT_YET: Array<[string, (b: Base) => void]> = [
 // How the guide names each of them.
 const IN_THE_GUIDE: Record<string, string> = {set_aside: 'set aside', unions: 'unions', criteria: 'criteria', conditions: 'conditions between notes',
   sources: 'registered sources', agenda: 'intentions of the agenda', inquiries: 'research inquiries', names: 'things with a name',
-  reviews: 'notes with a review date'};
+  reviews: 'notes with a review date', validity: 'notes that say where they hold or what they may be used for'};
 test('the guide names each thing that stops a join', () => {
   const said = readFileSync(join(ROOT, 'docs/guides/join-stores.md'), 'utf8').split('\n').find(line => line.startsWith('Some things cannot be joined yet'))!;
   for (const [name] of NOT_YET) assert.ok(said.includes(IN_THE_GUIDE[name]!), name);

@@ -8,6 +8,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { readBundle, wrongUnions } from './bundle.ts';
 import { lostLinks } from './bundle_set.ts';
 import * as claims from './claims.ts';
+import * as validity from './validity.ts';
 import * as control from './control.ts';
 import { criterionFrom } from './criteria.ts';
 import { isDay } from './review.ts';
@@ -48,6 +49,9 @@ const ACTIONS = {
     'and a copy in parts (export-set) of it cannot be brought back. Cortex does not repair it and has deleted nothing. ' + RECOVERY,
   UNION_SENTENCES_WRONG: 'this note joined others and does not say rightly which sentence came from which one, so withdrawing one of them may ' +
     'leave its words here. Read it, and withdraw it if it holds what you withdrew. ' + RECOVERY,
+  VALIDITY_INVALID: 'the scope or the use of this note is not well formed, so it cannot be read and a copy in parts (export-set) stops ' +
+    'at it. Cortex does not repair it and has deleted nothing. If you have its text, retire it with `cortex revoke` (expected_version 1, ' +
+    'which erases the text) and save it again. ' + RECOVERY,
   REVIEW_DATE_INVALID: 'the review date of this note is not a day, so its notice can be wrong and a copy in parts (export-set) stops at it. ' +
     'Cortex does not repair it and has deleted nothing. ' + RECOVERY,
   CONTROL_QUESTION_INVALID: 'a control question is not well formed, so it is not asked and a copy in parts (export-set) stops at it. ' +
@@ -233,6 +237,14 @@ function receiptProblems(db: DatabaseSync, namespace: string): Problem[] {
 function tableProblems(db: DatabaseSync, namespace: string): Problem[] {
   const problems = [...new Set(lostLinks(db, namespace).map(({id}) => id))].map(id => problem('LINK_MISSING', identifier(id)));
   if (fts.tableExists(db, 'union_sentences')) problems.push(...wrongUnions(db, namespace).map(id => problem('UNION_SENTENCES_WRONG', identifier(id))));
+  if (validity.ready(db)) {
+    for (const {id} of db.prepare('SELECT id FROM note_validity WHERE namespace=? ORDER BY rowid').all(namespace)) {
+      try { validity.read(db, namespace, String(id)); } catch (error) {
+        if (!(error instanceof CortexError)) throw error;
+        problems.push(problem('VALIDITY_INVALID', identifier(String(id))));
+      }
+    }
+  }
   if (fts.tableExists(db, 'note_reviews')) {
     const wrong = db.prepare('SELECT record_id, date FROM note_reviews WHERE namespace=? AND date IS NOT NULL ORDER BY rowid').all(namespace)
       .filter(row => !isDay(row.date));

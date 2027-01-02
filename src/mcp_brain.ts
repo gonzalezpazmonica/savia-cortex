@@ -49,7 +49,7 @@ const PARTS = {
   threshold: COUNT, support: list(closed({group: MAYBE_TEXT, sources: list(closed({...SOURCE, from: FROM}, ['from']))})),
   rests_on: list(closed({id: TEXT, kind: {type: 'string', enum: ['note', 'claim']}, version: COUNT, group: MAYBE_TEXT,
     met: {type: 'boolean'}, from: FROM}, ['from'])),
-  conflict: CONFLICT,
+  conflict: CONFLICT, expanded_from: TEXT,
 };
 const ITEMS = list(closed({...HEAD, state: {type: 'string', enum: ['current', 'stale', 'abstain', 'condition_not_met', 'due']}, ...PARTS},
   Object.keys(PARTS)));
@@ -63,7 +63,8 @@ export const CONTEXT_DATA = either(
       'did_not_fit']}),
     claims: ITEMS, notes: ITEMS, objections: ITEMS, pending: ITEMS, gaps: ITEMS,
     coverage: closed({terms: list(closed({term: TEXT, found: {type: 'boolean'}})), terms_not_searched: COUNT, included: COUNT,
-      left_out: COUNT, from: closed({project: PER_ORIGIN, projectless: PER_ORIGIN})}, ['from'])}),
+      left_out: COUNT, from: closed({project: PER_ORIGIN, projectless: PER_ORIGIN}), expansion: closed({added: COUNT, left_out: COUNT, other_project: COUNT})},
+      ['from', 'expansion'])}),
   closed({...COMMON, layer: {const: 'source'},
     outcome: {type: 'string', enum: ['given', 'not_current', 'condition_not_met', 'too_large', 'not_found']},
     record: nullable(closed({...HEAD, text: TEXT, date_warning: DATE_WARNING, conflict: CONFLICT}, ['date_warning', 'conflict'])), current: nullable(closed({id: TEXT, version: COUNT})),
@@ -82,6 +83,7 @@ export const CONTEXT_INPUT = {
     record_id: {type: 'string', minLength: 1, maxLength: 128},
     version: {type: 'integer', minimum: 1},
     include_projectless: {type: 'boolean', description: 'Only with project. true: also what has no project, placed after.'},
+    expand: {type: 'boolean', description: 'true: also what the chosen elements rest on and what supports them, one round.'},
   },
   additionalProperties: false,
 };
@@ -119,6 +121,8 @@ const NOTE_FIELDS = ['record_id', 'version', 'source_ref', 'observed_at', 'recor
 export function getData(note: Record<string, unknown>): Record<string, unknown> {
   const data = {...Object.fromEntries(NOTE_FIELDS.map(field => [field, note[field]])),
     ...(note.date_warning !== undefined && note.status === 'current' && {date_warning: note.date_warning})} as Record<string, unknown>;
+  // SC-036: only of a note that says them, which is never one that left.
+  for (const field of ['scope', 'use']) if (note[field] !== undefined) data[field] = note[field];
   if (note.status !== 'withdrawn' && note.status !== 'replaced') return data;
   return {...data, version: 2, text: null, withdrawn_at: note.withdrawn_at ?? note.at ?? new Date().toISOString()};
 }

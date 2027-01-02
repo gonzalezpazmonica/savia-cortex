@@ -306,12 +306,12 @@ test('C9: the number goes up, and a database of any earlier number is brought up
     const db = new DatabaseSync(w.database);
     try { return Number(db.prepare(sql).get()?.user_version ?? 0); } finally { db.close(); }
   };
-  assert.equal(number(), 11);
+  assert.equal(number(), 12);
   for (const before of [0, 6, 7, 9]) {
     number(`PRAGMA user_version = ${before}`);
     const id = w.note(`The invented number ${before} kiln.`);
     used(w, id, 1);
-    assert.equal(number(), 11);
+    assert.equal(number(), 12);
     assert.equal(times(w)[id], 1);
   }
 });

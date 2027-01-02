@@ -118,18 +118,20 @@ test('published tool schemas are closed, read-only and match the bounds the serv
   const {client} = await connect(t, scopePath, database);
   const {tools} = await client.listTools();
   const byName = Object.fromEntries(tools.map(tool => [tool.name, tool]));
-  assert.deepEqual(Object.keys(byName).sort(), ['cortex_context', 'cortex_explain', 'cortex_find', 'cortex_get', 'cortex_history', 'cortex_search', 'cortex_status']);
+  assert.deepEqual(Object.keys(byName).sort(), ['cortex_context', 'cortex_explain', 'cortex_find', 'cortex_get', 'cortex_history', 'cortex_search', 'cortex_status', 'cortex_usable']);
 
   for (const tool of tools) {
     assert.equal(tool.annotations?.readOnlyHint, true, `${tool.name} is published as read-only`);
     assert.ok(tool.outputSchema, `${tool.name} publishes an output schema`);
     const context = tool.name === 'cortex_context';
     assertClosed(tool.inputSchema as Schema, `${tool.name}.input`, ['cortex_search', 'cortex_find'].includes(tool.name) ? ['limit', 'kind', 'project'] :
-      context ? ['intent', 'project', 'kinds', 'layer', 'max_bytes', 'record_id', 'version', 'include_projectless'] : []);
+      context ? ['intent', 'project', 'kinds', 'layer', 'max_bytes', 'record_id', 'version', 'include_projectless', 'expand'] :
+      tool.name === 'cortex_usable' ? ['scope', 'project', 'use'] : []);
     // What an element of a context packet has depends on its layer and its list; a claim lists unmet conditions only if it has them.
     assertClosed(tool.outputSchema as Schema, `${tool.name}.output`, [], context ? ['date_warning', 'kind', 'first_line', 'text_bytes', 'fragments',
-      'same_origin_count', 'same_origin', 'disputes', 'group', 'objections', 'support_groups', 'threshold', 'support', 'rests_on', 'from'] :
-      tool.name === 'cortex_explain' ? ['conditions_not_met'] : ['cortex_search', 'cortex_find', 'cortex_get'].includes(tool.name) ? ['date_warning'] : []);
+      'same_origin_count', 'same_origin', 'disputes', 'group', 'objections', 'support_groups', 'threshold', 'support', 'rests_on', 'from', 'expanded_from', 'expansion'] :
+      tool.name === 'cortex_explain' ? ['conditions_not_met'] : tool.name === 'cortex_get' ? ['scope', 'use', 'date_warning'] :
+        ['cortex_search', 'cortex_find'].includes(tool.name) ? ['date_warning'] : []);
   }
 
   // The status input is closed because the server denies any argument.

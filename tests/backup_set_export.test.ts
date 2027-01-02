@@ -3,6 +3,7 @@ import { HANG_MS, measured } from './support/hang.ts';
 // format is docs/contracts/backup-set-v5.md.
 import assert from 'node:assert/strict';
 import {record} from '../src/review.ts';
+import * as validity from '../src/validity.ts';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { copyFileSync, cpSync, existsSync, linkSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -198,6 +199,8 @@ test('C2: every section carries what the database holds of it', t => {
   // SC-034: its section, like the two above, is named only when it has something.
   const dated = new DatabaseSync(w.db);
   record(dated, scope.namespace, ids.kept, {review_on: '2041-06-30'}, 'terminal');
+  // SC-036.
+  validity.write(dated, scope.namespace, ids.kept, {scope: {origin: 'A'}, use: 'person'});
   dated.close();
   saved(store, 'elsewhere', 'texto inventado de más');
   store.execute({...scope, namespace: 'other'}, 'observe', observation('foreign', 'texto inventado ajeno'));
@@ -222,12 +225,18 @@ test('C2: every section carries what the database holds of it', t => {
   assert.deepEqual(itemsOf(set, 'withdrawals').map(({withdrawal_id, reason_record_id}) => [withdrawal_id, reason_record_id]), [[ids.withdrawal, ids.reason]]);
   assert.deepEqual(itemsOf(set, 'withdrawal_sources'), [{withdrawal_id: ids.withdrawal, record_id: ids.gone}]);
   assert.deepEqual(itemsOf(set, 'history'), []);
+  assert.deepEqual(itemsOf(set, 'validity'), [{record_id: ids.kept, scope: '{"origin":"A"}', allowed_use: 'person'}]);
   assert.ok(!bytesOf(set).includes('texto inventado old') && !bytesOf(set).includes('ajeno'));
   const whole = join(w.dir, 'whole');
   assert.equal(exported(store, whole, {history: true}).history_left_out, 0);
   assert.deepEqual(itemsOf(whole, 'history'), [{record_id: ids.old, text: 'texto inventado old'}, {record_id: ids.middle, text: 'texto inventado middle'}]
     .sort((a, b) => a.record_id < b.record_id ? -1 : 1));
   // What the bundle of today says of the same notes, the set says too.
+  // The single file holds no scope and stops at one (SC-036): it is compared once the note says none.
+  assert.throws(() => store.execute(scope, 'export', {}), /UNAVAILABLE/);
+  const unscoped = new DatabaseSync(w.db);
+  validity.write(unscoped, scope.namespace, ids.kept, {});
+  unscoped.close();
   const bundle = store.execute(scope, 'export', {}) as unknown as {records: object[]; watermark: string};
   assert.deepEqual(itemsOf(set, 'notes'), bundle.records);
   assert.equal(manifest.watermark, bundle.watermark);

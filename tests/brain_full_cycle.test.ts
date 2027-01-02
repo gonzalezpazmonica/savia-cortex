@@ -8,6 +8,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import * as validity from '../src/validity.ts';
 import { record } from '../src/review.ts';
 import { runAgenda } from '../src/agenda.ts';
 import { depends } from '../src/dependencies_cli.ts';
@@ -430,6 +431,7 @@ test('C3: no published read that looks for notes gives, names or counts one whos
     set_aside: () => reader.set_aside({}),
     about: () => reader.about({name: 'zumaque'}), name_candidates: () => reader.name_candidates({}), name_count: () => reader.name_count({name: 'zumaque'}),
     review: () => reader.review({all: true}),
+    usable: () => [],
   };
   assert.deepEqual(Object.keys(reads).sort(), Object.keys(READS).sort(), 'a read that nobody said here how it treats them');
   for (const [name, answer] of Object.entries(reads)) {
@@ -477,6 +479,7 @@ test('C3: no published read that looks for notes gives, names or counts one whos
     cortex_context: async () => ({...await call('cortex_context', {intent: 'zumaque inventado', project: 'faro'}), pending: []}),
     cortex_explain: () => call('cortex_explain', {claim_id}),
     cortex_get: async () => [], cortex_history: async () => [],
+    cortex_usable: () => call('cortex_usable', {record_id: 'absent', expected_version: 1}),
   };
   assert.deepEqual((await client.listTools()).tools.map(tool => tool.name).sort(), Object.keys(tools).sort());
   for (const [name, answer] of Object.entries(tools)) {
@@ -669,6 +672,10 @@ test('C6: a phrase withdrawn after the copy comes out of nothing, nor is in the 
   const NOTE = `la ${PHRASE} se guarda en el sótano`;
   const note = saved(store, 'n', NOTE, {project: 'faro', kind: 'dato'});
   const plain = saved(store, 'plain', 'una nota inventada que se queda', {project: 'faro', kind: 'dato'});
+  // SC-011 annex A2: one that stays and was declared to rest on the one that is withdrawn, for the expansion to follow.
+  const leaning = saved(store, 'leaning', 'la chuleta inventada del desván', {project: 'faro', kind: 'dato'});
+  depends(w.db, scope, 'add', {dependent_id: leaning, condition_id: note});
+  const WIDE = {intent: 'chuleta inventada desván', expand: true};
   const {claim_id} = store.execute(scope, 'claim_add', {statement: `consta que ${NOTE}`, statement_from: [note], idempotency_key: 'c',
     support: [{record_id: note, group: 'g'}, {record_id: plain, group: 'h'}]}) as {claim_id: string};
   const {agenda_id} = runAgenda(store, scope, 'add', {...observation('task', `comprar la ${PHRASE}`), project: 'faro', type: 'intention', match: 'all',
@@ -677,7 +684,10 @@ test('C6: a phrase withdrawn after the copy comes out of nothing, nor is in the 
   // SC-011 annex A3: notes without a project, one that is withdrawn and one that stays and is given with the project's.
   const common = saved(store, 'common', `en el desván compartido consta que ${NOTE}`);
   const kept = saved(store, 'kept', 'el desván compartido inventado se barre');
-  const WIDE = {intent: `desván compartido ${PHRASE}`, project: 'faro', include_projectless: true};
+  const SHARED = {intent: `desván compartido ${PHRASE}`, project: 'faro', include_projectless: true};
+  // Both annexes at once: a note without a project that stays and is only there because one of them rests on it.
+  const shelf = saved(store, 'shelf', 'en el trastero hay un estante');
+  const BOTH = {...SHARED, intent: `chuleta desván compartido ${PHRASE}`, expand: true};
   const {research_id} = runResearch(store, scope, 'open', {question_record_id: question, idempotency_key: 'o'}) as {research_id: string};
   // Another inquiry, whose question stays, that names the claim, the intention and the note.
   const {research_id: other} = runResearch(store, scope, 'open', {question_record_id: plain, idempotency_key: 'o2'}) as {research_id: string};
@@ -695,6 +705,7 @@ test('C6: a phrase withdrawn after the copy comes out of nothing, nor is in the 
   depends(w.db, scope, 'add', {dependent_id: claim_id, condition_id: plain});
   // The shared note that stays rests on the one that is withdrawn: no reply may name it as its condition.
   depends(w.db, scope, 'add', {dependent_id: kept, condition_id: common});
+  depends(w.db, scope, 'add', {dependent_id: kept, condition_id: shelf});
   const set = join(w.dir, 'set');
   exported(store, set);
   const copied = readdirSync(set).map(name => readFileSync(join(set, name), 'utf8')).join('\n');
@@ -720,8 +731,8 @@ test('C6: a phrase withdrawn after the copy comes out of nothing, nor is in the 
     batch: () => reader.batch({schema_version: 1, steps: [{op: 'list', limit: 10, text: true}, {op: 'get', record_ids: [note, agenda_id, question]},
       {op: 'search', query: 'zarzaparrilla', limit: 10}, {op: 'find', query: PHRASE, limit: 10}]}),
     withStart: () => step([{op: 'start', project: 'faro', kinds: ['dato'], max_bytes: 50_000, attention: {max_bytes: 30_000}}]),
-    context: () => ['card', 'summary'].flatMap(layer => [...['faro', undefined].map(project => reader.context({intent: PHRASE, project, layer})),
-      reader.context({...WIDE, layer})]),
+    context: () => ['card', 'summary'].flatMap(layer => [...['faro', undefined].flatMap(project => [reader.context({intent: PHRASE, project, layer}),
+      reader.context({...WIDE, project, layer})]), reader.context({...SHARED, layer}), reader.context({...BOTH, layer})]),
     claims: () => [reader.claims({}), ...all.map(record_id => reader.claims({record_id}))],
     explain: () => reader.explain({claim_id}),
     usage: () => [reader.usage({}), reader.usage({project: 'faro'})],
@@ -732,6 +743,7 @@ test('C6: a phrase withdrawn after the copy comes out of nothing, nor is in the 
     agenda: () => ['list', 'due'].map(op => runAgenda(back, scope, op as 'list', {})),
     retired: () => reader.retired({source_prefix: 'fixture:', key_prefix: 'import'}),
     set_aside: () => reader.set_aside({}),
+    usable: () => reader.usable({record_id: note, expected_version: 1}),
     about: () => reader.about({name: PHRASE}), name_candidates: () => reader.name_candidates({}), name_count: () => reader.name_count({name: PHRASE}),
     review: () => reader.review({all: true}),
   };
@@ -767,9 +779,16 @@ test('C6: a phrase withdrawn after the copy comes out of nothing, nor is in the 
     command(['depends', 'list', w.scope, path, claim_id, ...json]);
     command(['context', w.scope, path, ...json], {intent: PHRASE, project: 'faro'});
     const wide = cli(w, ['context', w.scope, path, ...json], WIDE);
-    said[`context projectless ${json.join('')}`] = wide.stdout + wide.stderr;
-    assert.ok(wide.stdout.includes(kept), 'what has no project and stays is given');
-    assert.ok(!wide.stdout.includes(common), 'a withdrawn shared condition is not named');
+    said[`context expand ${json.join('')}`] = wide.stdout + wide.stderr;
+    assert.ok(wide.stdout.includes(leaning), 'the expansion had something to follow');
+    const shared = cli(w, ['context', w.scope, path, ...json], SHARED);
+    said[`context projectless ${json.join('')}`] = shared.stdout + shared.stderr;
+    assert.ok(shared.stdout.includes(kept), 'what has no project and stays is given');
+    assert.ok(!shared.stdout.includes(common), 'a withdrawn shared condition is not named');
+    const both = cli(w, ['context', w.scope, path, ...json], BOTH);
+    said[`context both ${json.join('')}`] = both.stdout + both.stderr;
+    assert.ok(both.stdout.includes(shelf), 'the expansion followed a note without a project');
+    assert.ok(!both.stdout.includes(common), 'nor with the expansion');
   }
   command(['sources', 'list', w.scope, path], {});
   command(['sources', 'show', w.scope, path], {source_id});
@@ -781,14 +800,15 @@ test('C6: a phrase withdrawn after the copy comes out of nothing, nor is in the 
     args: ['--disable-warning=ExperimentalWarning', '--experimental-strip-types', 'src/mcp.ts', w.scope, path], env: {...process.env as Record<string, string>}}));
   t.after(() => client.close());
   const calls: Record<string, object[]> = {cortex_status: [{}], cortex_search: [{query: 'zarzaparrilla'}], cortex_find: [{query: PHRASE}],
-    cortex_context: [{intent: PHRASE, project: 'faro'}, WIDE], cortex_explain: [{claim_id}], cortex_get: all.map(record_id => ({record_id})),
-    cortex_history: all.map(record_id => ({record_id}))};
+    cortex_context: [{intent: PHRASE, project: 'faro'}, WIDE, SHARED, BOTH], cortex_explain: [{claim_id}], cortex_get: all.map(record_id => ({record_id})),
+    cortex_history: all.map(record_id => ({record_id})),
+    cortex_usable: all.map(record_id => ({record_id, expected_version: 1}))};
   assert.deepEqual((await client.listTools()).tools.map(tool => tool.name).sort(), Object.keys(calls).sort());
   for (const [name, list] of Object.entries(calls)) for (const [i, args] of list.entries()) {
     said[`${name} ${i}`] = JSON.stringify(await client.callTool({name, arguments: args as Record<string, unknown>}));
   }
 
-  for (const name of ['context', 'cortex_context 0', 'cortex_context 1']) assert.ok(!said[name].includes(common), name);
+  for (const name of ['context', 'cortex_context 0', 'cortex_context 1', 'cortex_context 2', 'cortex_context 3']) assert.ok(!said[name].includes(common), name);
 
   // The words that were asked for come back in some replies, one by one: what may not is the phrase, or a text that held it.
   for (const [name, text] of Object.entries(said)) {
@@ -816,8 +836,9 @@ const AGENDA = ['agenda', 'agenda_outcomes'], DEFERRED = ['agenda_deferrals'];
 const TIDY = ['set_aside', 'union_sentences', 'criteria'];
 const NAMED = ['entities', 'entity_names', 'entity_exclusions'];
 const REVIEWS = ['note_reviews'];
+const VALIDITY = ['note_validity'];
 // SC-035: empty here; tests/control_questions.test.ts fills it.
-const NEW_TABLES = [...TIDY, ...LINKED, ...REGISTRY, ...IMPORTED, ...AGENDA, ...DEFERRED, ...RESEARCH, ...NAMED, ...REVIEWS, 'control_questions'];
+const NEW_TABLES = [...TIDY, ...LINKED, ...REGISTRY, ...IMPORTED, ...AGENDA, ...DEFERRED, ...RESEARCH, ...NAMED, ...REVIEWS, ...VALIDITY, 'control_questions'];
 
 test('C7: a database of main, and one of each line of work with its own number and tables, comes up to date and loses nothing', async t => {
   const {SCHEMA_VERSION, TABLES} = await import('../src/schema.ts');
@@ -837,6 +858,7 @@ test('C7: a database of main, and one of each line of work with its own number a
   named(store, support);
   store.close();
   const db = new DatabaseSync(w.db);
+  validity.write(db, scope.namespace, support, {scope: {origin: 'A'}});
   record(db, scope.namespace, support, {review_on: '2041-06-30'}, 'terminal');
   recordImport(db, scope.namespace, 'import:notas', [{resource: 'a.md', hash: sha('y'), state: 'partial', reason: 'secret', notes: [support],
     content: 'y', told: {secrets: [{line: 3, kind: 'contraseña en una dirección'}], flags: ['secret'], recognised: []}}]);
@@ -865,7 +887,8 @@ test('C7: a database of main, and one of each line of work with its own number a
   for (const [line, version, own] of [['main', 3, []], ['dependencies', 4, LINKED], ['sources', 4, REGISTRY], ['sources, used by an import', 4, [...REGISTRY, ...IMPORTED]],
     ['agenda', 4, AGENDA], ['agenda, with something put off', 4, [...AGENDA, ...DEFERRED]], ['inquiries', 5, [...AGENDA, ...DEFERRED, ...RESEARCH]],
     ['notes set aside', 5, ['set_aside']], ['unions of sentences', 6, ['set_aside', 'union_sentences']],
-    ['criteria', 7, ['set_aside', 'criteria']], ['the tidy, together', 8, TIDY], ['all of them', SCHEMA_VERSION, NEW_TABLES]] as const) {
+    ['criteria', 7, ['set_aside', 'criteria']], ['the tidy, together', 8, TIDY], ['names, dates and control questions', 11, NEW_TABLES.filter(name => !VALIDITY.includes(name))],
+    ['all of them', SCHEMA_VERSION, NEW_TABLES]] as const) {
     const path = join(w.dir, `${line.replaceAll(/\W+/g, '-')}.sqlite`);
     copyFileSync(w.db, path);
     copyFileSync(w.db + '.withdrawn', path + '.withdrawn');

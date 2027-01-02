@@ -1,6 +1,6 @@
 # `cortex context`, version 0
 
-**Status:** PROPOSED with [SC-011 annex A1](../specs/SC-011-A1-work-context.md). The field `include_projectless` with [annex A3](../specs/SC-011-A3-context-projectless.md), PROPOSED too. Implementation: `src/context.ts` (the read `context` of `src/reads.ts`), `src/context_cli.ts`.
+**Status:** PROPOSED with [SC-011 annex A1](../specs/SC-011-A1-work-context.md); the field `expand` with [annex A2](../specs/SC-011-A2-context-expansion.md) and the field `include_projectless` with [annex A3](../specs/SC-011-A3-context-projectless.md), PROPOSED too. Implementation: `src/context.ts` (the read `context` of `src/reads.ts`), `src/context_cli.ts`.
 
 ```
 cortex context <scope.json> <database> [--json] < request.json
@@ -22,6 +22,7 @@ One closed JSON object; an unknown key is `INVALID_INPUT`. The namespace comes o
 | `project` | Optional. Only what is of this very project |
 | `include_projectless` | Optional, `true` or `false` (default), only with `project`: without it, `INVALID_INPUT`. With `true`, also [what has no project](#what-has-no-project). `false` is the same request as without it, byte for byte |
 | `kinds` | Optional, 1 to 8. The notes looked for are of one of these kinds. What a claim brings comes whatever its kind |
+| `expand` | Optional, `true` or `false` (default). With `true`, also what the chosen elements rest on: see [expansion](#expansion). `false` is the same request as without it, byte for byte |
 | `layer` | `card`, `summary` (default) or `source` |
 | `max_bytes` | `4096` to `32768`, default `8192` |
 
@@ -57,7 +58,7 @@ Every element has `id`, `version`, `source_ref`, `observed_at`, `recorded_at` an
 - `objections` of a claim and `disputes` of an objection name each other.
 - `rests_on`: `{"id", "kind", "version", "group", "met"}`, what the element was declared to rest on. A condition that was corrected is named by the note in force now, with `met` false: it has to be linked again. A condition that cannot be named is left out, so an empty list in `pending` does not say why it waits.
 - The sentence of a claim that is not in force is never given, whatever the cause.
-- `coverage`: `terms`, each `{"term", "found"}`, where `found` false means that no relevant note in force holds it; `terms_not_searched`; `included`, the elements given; `left_out`, the relevant ones that were not.
+- `coverage`: `terms`, each `{"term", "found"}`, where `found` false means that no relevant note in force holds it; `terms_not_searched`; `included`, the elements given; `left_out`, the relevant ones that were not. Only with `expand`, `expansion`: `{"added", "left_out", "other_project"}`, and each added element has `expanded_from`, the `id` of the element that led to it.
 
 ### `source`
 
@@ -81,7 +82,7 @@ The program works it out with this table. The first row that applies gives `stat
 | `insufficient` | `no_searchable_terms` | The intent has no word to search |
 | `insufficient` | `nothing_relevant` | Nothing passes the floor of `find` |
 | `insufficient` | `only_unmet_conditions` | What is relevant only waits for a condition |
-| `insufficient` | `did_not_fit` | Something relevant is not in the reply: `left_out` is not 0 |
+| `insufficient` | `did_not_fit` | Something relevant or referred to is not in the reply: `left_out` or `expansion.left_out` is not 0 |
 | `sufficient` | none | None of the above |
 
 `disputed` goes before `insufficient`. A claim in `gaps` does not change the state.
@@ -115,13 +116,23 @@ A note without a project is one that belongs to all the projects of a person. Wi
   - **The order among those of the project.** How much a term counts is worked out over all the relevant notes, both kinds; a claim takes the place of the best of its notes and the date of the latest of its sources, which may be without a project. So the order may differ from the one without the field, and with it what fits.
 - **Intentions.** The due ones without a project are given too, as [`cortex agenda due --project`](agenda-v0.md) gives them, with `from` `projectless`.
 - It gives no permission: `grants` is `none`. It uses no model and no network.
+## Expansion
+
+An element brings the list of what it rests on by reference, and what it names is there only if it matched the words too. With `"expand": true`, after the elements are chosen, the ones that they refer to and that are not in the reply are added, in the same snapshot.
+
+- **One round.** For each chosen element, in the order it was chosen: what it was declared to rest on (notes and claims), in the order it was declared, and for a claim in `claims` or `gaps` the notes of its support. A `card` does not list them and follows them all the same. What is added is not followed in turn. Of a claim that waits for a condition only what it rests on is followed, not its support.
+- **Every note of a support is brought**, also two of one origin: they count once as support and may say different things.
+- **The same rules.** An added element goes where it would go if the words had found it (`claims`, `notes`, `objections`, `pending`, `gaps`), through the same sight: namespace, withdrawal, what a newer ledger hides, conditions and objections. A corrected condition brings the note in force. It comes with its objections or not at all, and then its objections count in `added` too. `kinds` does not apply: it chooses what is looked for, not what that brings. The note of an intention is never brought this way, and neither is a claim that no note stands for.
+- **With `project`**, what is of another project, or of none (unless [`include_projectless`](#what-has-no-project)), is not brought and is counted in `other_project`. So is one with an objection in force that the project hides, so that it does not arrive as undisputed. Both are counted there whether or not there was room for them, never in `left_out`: more room would not bring them. Nothing else is said of them. What is withdrawn, hidden or of another namespace is not counted.
+- **Bounds.** At most 16 elements are added, within `max_bytes`, after the relevant elements and what is due and before same origin references and second passages. In the order above; one that does not fit is counted in `expansion.left_out` and the next one is tried, until 32 in a row do not fit. Each element looked at counts in the work cap, and the deadline covers the whole call. The room that `expansion` takes may leave out something that fitted without the field.
+- `expanded_from` marks what the expansion added, by reference; the other elements are there for the words or because they are due. It does not say that an added one did not match the words: a copy of the same origin that matched and was not told as its own element is added this way. It says nothing about truth and gives no permission.
 
 ## What is not there
 
 - A note that is withdrawn, derived from a withdrawn one or named by a ledger newer than the database gives nothing: no text, identifier, origin or count. A claim whose sentence was taken from one is not there either. The reply is the one of a database that never had them, except for identifiers and the dates of saving. What a withdrawal does change is what was declared to rest on that note: it waits in `pending`, with no word of the reason.
 - The old text of a corrected note is not given, nor a claim whose sentence was taken from it.
 - While a withdrawal is not recomputed, the claims that wait for it are not there, as if they had not been entered. An objection that only such a claim declares is not told meanwhile.
-- With `project`, what is of another project, or of none (unless `include_projectless`), is not there, and nothing says so. A claim with a source of another project is not there, even if that source is an objection: ask without `project` to see it.
+- With `project`, what is of another project, or of none (unless `include_projectless`), is not there, and nothing says so (with `expand`, `other_project` says how many referred elements were not brought). A claim with a source of another project is not there, even if that source is an objection: ask without `project` to see it.
 - Nothing is said of another namespace.
 - With a database older than its ledger, the command writes the warning `WITHDRAWN_BY_LEDGER` on stderr for the operator, as every other one does. The reply says nothing.
 

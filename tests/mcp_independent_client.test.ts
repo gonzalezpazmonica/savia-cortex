@@ -198,7 +198,7 @@ test('an MCP stdio client written without the SDK completes initialize, discover
   ]);
   assert.equal(list.error, undefined, JSON.stringify(list.error));
   const tools = (list.result as {tools: Array<{name: string, inputSchema?: {type?: unknown}}>}).tools;
-  assert.deepEqual(tools.map(tool => tool.name).sort(), ['cortex_context', 'cortex_explain', 'cortex_find', 'cortex_get', 'cortex_history', 'cortex_search', 'cortex_status']);
+  assert.deepEqual(tools.map(tool => tool.name).sort(), ['cortex_context', 'cortex_explain', 'cortex_find', 'cortex_get', 'cortex_history', 'cortex_search', 'cortex_status', 'cortex_usable']);
   for (const tool of tools) assert.equal(tool.inputSchema?.type, 'object', `${tool.name} inputSchema`);
 
   // 3. cortex_search over the CLI-written store: only alpha, never the revoked record. Of the text, its first line.

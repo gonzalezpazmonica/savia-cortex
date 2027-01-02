@@ -425,11 +425,11 @@ test('C5: the descriptions say when to use each tool and what a reply does not m
   assert.match(s.instructions, /cortex_context/);
 });
 
-test('C6: only cortex_get moves its version, and the two new ones start at 2', () => {
+test('C6: only cortex_get moves its version, and the two new ones start at 2; SC-036 moves three more', () => {
   assert.deepEqual(TOOL_VERSIONS, {
-    cortex_status: '3', cortex_search: '4', cortex_find: '4', cortex_get: '5', cortex_history: '2',
+    cortex_status: '3', cortex_search: '4', cortex_find: '4', cortex_get: '6', cortex_history: '2', cortex_usable: '2', cortex_propose_link: '2',
     cortex_context: '4', cortex_explain: '2',
-    cortex_propose_observe: '4', cortex_propose_correct: '4', cortex_propose_review: '2', cortex_propose_revoke: '2', cortex_proposal_status: '1',
+    cortex_propose_observe: '5', cortex_propose_correct: '5', cortex_propose_review: '2', cortex_propose_revoke: '2', cortex_proposal_status: '1',
     cortex_tidy_search: '2', cortex_tidy_batch: '2', cortex_tidy_ask: '2', cortex_tidy_undo: '2',
     cortex_criteria: '2', cortex_criterion_propose: '2', cortex_criterion_ask: '2',
   });
@@ -442,8 +442,10 @@ test('C6: what the descriptions grow is bounded', {timeout: HANG_MS}, async t =>
   const all = (value: unknown): string[] => Array.isArray(value) ? value.flatMap(all) : !value || typeof value !== 'object' ? [] :
     Object.entries(value).flatMap(([key, entry]) => key === 'description' && typeof entry === 'string' ? [entry] : all(entry));
   const size = (tools: unknown[]) => all(tools).reduce((sum, text) => sum + text.length, 0);
-  const older = size(s.tools.filter(tool => !NEW.includes(tool.name)));
-  const now = size(s.tools);
+  // cortex_usable is a later change, bounded in tests/validity.test.ts.
+  const measured = s.tools.filter(tool => tool.name !== 'cortex_usable');
+  const older = size(measured.filter(tool => !NEW.includes(tool.name)));
+  const now = size(measured);
   t.diagnostic(`read: ${older} without the two new tools, ${now} with them`);
   // 1355 before this change.
   assert.ok(older <= 1355 * 1.25, `${older}`);

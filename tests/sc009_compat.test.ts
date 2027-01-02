@@ -10,10 +10,11 @@ import { TOOLS } from '../src/mcp_schema.ts';
 // and cortex_search and cortex_get with SC-003-A3, which moves them to "3" (kind, project, first line, door).
 // cortex_get again as "4", which adds `status`: its list has the values of SC-003-A4 and those of SC-021.
 // Recorded again with SC-034, which adds `date_warning` to the outputs and `review` to the pending operations.
+// Then as "6": SC-036 adds `scope` and `use`, where a word of the scope that is a withdrawn text comes as "(hidden)".
 const BEFORE: Record<string, string> = {
   cortex_status: '63a27cfdebce902bb642c7744dc0481ee6824874f23744a2b78b9f31b7ebda2f',
   cortex_search: '8cce9524876c345d278f161326da8fd6573c97acfac69e07daeee8571513db02',
-  cortex_get: '8a13beaef224c868b09ac6209b8b60a8a4e82c53becb5b059fda1e48e21b5723',
+  cortex_get: '45e6cdd16addd31cce3886b954cce98e8f8a9cc778999101a1e71e1921ef4f17',
 };
 
 // The descriptions of cortex_search (2026-12-24) and of cortex_get (2026-12-25, SC-009-A1) changed. Their
@@ -34,7 +35,7 @@ function asBefore(tool: typeof TOOLS[number]) {
 }
 
 test('R-9: the three earlier tools are published as recorded, beside cortex_find and cortex_history', () => {
-  const later = ['cortex_find', 'cortex_history', 'cortex_context', 'cortex_explain'];
+  const later = ['cortex_find', 'cortex_history', 'cortex_context', 'cortex_explain', 'cortex_usable'];
   assert.deepEqual(TOOLS.map(tool => tool.name).sort(), [...Object.keys(BEFORE), ...later].sort());
   for (const tool of TOOLS.filter(value => !later.includes(value.name))) {
     assert.equal(createHash('sha256').update(JSON.stringify(

@@ -55,6 +55,7 @@ A record of `list` has the fields of a current one without `status`, and `text` 
 - `entered_via`: `form` (a yes in the form), `terminal` (a yes in the terminal), `direct` (written without Cortex asking anyone) or `unknown` (saved before these fields, restored from a copy that does not say it, or not declared). It is what the program that saved it declared; it does not prove that a person was there.
 - `principal`: the identity of the scope file it was saved with, or `null` when unknown.
 - `replaces`: the notes this one replaced itself. `earlier_versions`: how many old versions are left behind it, those before them included and the withdrawn ones not.
+- `scope`, `use`: only in a record of `get` of a note that says where it holds or what it may be used for ([SC-036](../specs/SC-036-conditions-of-use.md)).
 - `conditions_not_met`: one `{"condition_id", "group", "reason"}` for each condition that fails. `reason` is `withdrawn`, `replaced` (it was corrected: the note has to be linked with the new version), `condition_not_met` (a note that is not in force for the same cause, or a claim that is not a conclusion now) or `not_accredited` (the chain is longer than 16 links). It never carries a text.
 - `reason_code`: `wrong`, `outdated`, `duplicate`, `private` or `other`; `null` when it is not stated. `via`: the door, with the values of `entered_via`. `at`: when it left, or `null`.
 - `replaced_by`: the next note. `current`: the one in force at the end of the replacements, or `null` when there is none.

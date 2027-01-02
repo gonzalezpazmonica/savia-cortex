@@ -369,8 +369,10 @@ export function facts(db: DatabaseSync, namespace: string, hidden: Set<string>, 
 }
 
 // Annex A7: what is not in force because of what it rests on. `named` are the ids of a newer ledger. `settled` looks past
-// the claims that wait to be recomputed, to say what a withdrawal leaves once it has finished.
-export function conditions(db: DatabaseSync, namespace: string, named: ReadonlySet<string>, settled = false): dependencies.Judged {
+// the claims that wait to be recomputed, to say what a withdrawal leaves once it has finished. `out` are notes that no
+// condition may rest on for this one question (SC-036: those whose date came); nothing is written about them.
+export function conditions(db: DatabaseSync, namespace: string, named: ReadonlySet<string>, settled = false,
+  out: ReadonlySet<string> = new Set()): dependencies.Judged {
   let left: Set<string> | undefined;
   const from = new Map<string, string[]>();
   return dependencies.judge(db, namespace, {
@@ -378,7 +380,7 @@ export function conditions(db: DatabaseSync, namespace: string, named: ReadonlyS
       const rule = hiddenRow(db, named);
       return new Map(db.prepare(`SELECT id, version FROM records WHERE namespace=? AND id IN (SELECT value FROM json_each(?))
         AND text IS NOT NULL AND NOT ${rule.sql}`).all(namespace, JSON.stringify(ids), ...rule.bind(namespace))
-        .map(row => [String(row.id), Number(row.version)]));
+        .filter(row => !out.has(String(row.id))).map(row => [String(row.id), Number(row.version)]));
     },
     claims: ids => new Set(db.prepare(`SELECT id FROM claims WHERE namespace=? AND id IN (SELECT value FROM json_each(?))
       AND NOT EXISTS (SELECT 1 FROM records r WHERE r.namespace=claims.namespace AND r.id=claims.id)`)
@@ -387,7 +389,7 @@ export function conditions(db: DatabaseSync, namespace: string, named: ReadonlyS
       const row = claimRow(db, namespace, id)!;
       if (row.pending === 1 && !settled) return false;
       left ??= new Set([...derivedFromWithdrawn(db, namespace), ...named, ...setAsideIds(db, namespace)]);
-      const {state, statement} = facts(db, namespace, new Set([...left, ...lapsed]), row);
+      const {state, statement} = facts(db, namespace, new Set([...left, ...out, ...lapsed]), row);
       return state === 'current' && statement !== null;
     },
     origins: id => {

@@ -111,6 +111,12 @@ export const NOTICES = {
 } as const;
 export type DateWarning = {code: keyof typeof NOTICES; date: string; notice: string};
 
+// The notes whose day has come.
+export function cameDue({db, namespace, clock}: Pick<ReadContext, 'db' | 'namespace' | 'clock'>): Set<string> {
+  const day = today(clock());
+  return new Set(day ? [...standing(db, namespace).dates].flatMap(([id, held]) => come(held, day) ? [id] : []) : []);
+}
+
 // What a read adds to a note it gives: nothing, or the fixed notice that its day came, with the day. Never a word of it.
 export function marker({db, namespace, clock}: Pick<ReadContext, 'db' | 'namespace' | 'clock'>): (id: unknown) => {date_warning?: DateWarning} {
   let dates: Map<string, Standing> | undefined;

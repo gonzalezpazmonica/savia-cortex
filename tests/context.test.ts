@@ -5,6 +5,7 @@ import { loadavg, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test, type TestContext } from 'node:test';
+import { MAX_ADDED } from '../src/context.ts';
 import { Store } from '../src/store.ts';
 import { NODE_FLAGS, observeInput, proposalsFixture, root } from './support/proposals.ts';
 import { measured } from './support/hang.ts';
@@ -771,4 +772,58 @@ test('cortex context reads the request from standard input and creates no databa
     assert.ok(!run.stderr.includes('SECRETO'));
   }
   assert.equal(existsSync(none), false);
+});
+
+// ── annex A2 C6: the expansion ─────────────────────────────────────────────
+
+// An expanded reply is a reply of the closed shape, with where each added element came from and what the expansion counts.
+function checkedWide(reply: Dict): Dict {
+  const plain = structuredClone(reply);
+  const {expansion, ...coverage} = plain.coverage;
+  assert.deepEqual(Object.keys(expansion), ['added', 'left_out', 'other_project']);
+  const items = SECTIONS.flatMap(name => plain[name] as Dict[]);
+  assert.equal(expansion.added, items.filter(item => item.expanded_from !== undefined).length);
+  for (const item of items) delete item.expanded_from;
+  checked({...plain, coverage});
+  return reply;
+}
+// The rule says the words of the question; the note that makes its exception does not.
+const RULE = 'Los pedidos del almacén Enebro salen siempre por la mañana';
+const EXCEPTION = 'Con helada se espera al mediodía';
+
+test('A2 C6: without `expand` the exception is not there; with it, it is whole and says where it came from', async t => {
+  const w = world(t);
+  const rule = w.note(RULE);
+  const exception = w.note(EXCEPTION);
+  await w.link(rule, exception);
+  const plain = checked(w.ask('pedidos del almacén Enebro'));
+  assert.deepEqual(everyId(plain), [rule]);
+  assert.ok(!JSON.stringify(plain).includes(EXCEPTION));
+  const reply = checkedWide(w.ask('pedidos del almacén Enebro', {expand: true}));
+  assert.deepEqual(ids(reply.notes), [rule, exception]);
+  assert.deepEqual([reply.notes[0].expanded_from, reply.notes[1].expanded_from], [undefined, rule]);
+  assert.deepEqual(reply.notes[1].fragments, [{text: EXCEPTION, start_byte: 0, end_byte: Buffer.byteLength(EXCEPTION)}]);
+  assert.deepEqual([reply.notes[1].version, reply.notes[1].state, reply.grants], [1, 'current', 'none']);
+  assert.deepEqual([reply.coverage.expansion, reply.state], [{added: 1, left_out: 0, other_project: 0}, 'sufficient']);
+  // A card names it too, with its first line.
+  const card = checkedWide(w.ask('pedidos del almacén Enebro', {expand: true, layer: 'card'}));
+  assert.deepEqual(card.notes.map((item: Dict) => [item.id, item.first_line, item.expanded_from]),
+    [[rule, RULE, undefined], [exception, EXCEPTION, rule]]);
+});
+
+test('A2 C6: more conditions than fit: a fixed number or what has room, in a fixed order, and the rest is counted', async t => {
+  const w = world(t);
+  const rule = w.note(RULE);
+  const conditions = Array.from({length: MAX_ADDED + 5}, (_, i) => w.note(`Condición inventada ${i}`));
+  for (const id of conditions) await w.link(rule, id);
+  const reply = checkedWide(w.ask('almacén Enebro', {expand: true, max_bytes: MAX}));
+  assert.deepEqual(ids(reply.notes), [rule, ...conditions.slice(0, MAX_ADDED)]);
+  assert.deepEqual(reply.coverage.expansion, {added: MAX_ADDED, left_out: 5, other_project: 0});
+  assert.deepEqual([reply.state, reply.reasons, reply.coverage.left_out], ['insufficient', ['did_not_fit'], 0]);
+  assert.deepEqual(w.ask('almacén Enebro', {expand: true, max_bytes: MAX}), reply);
+  for (let max_bytes = MIN; max_bytes <= 9000; max_bytes += 197) {
+    const small = checkedWide(w.ask('almacén Enebro', {expand: true, max_bytes}));
+    assert.ok(bytes(small) + 1 <= max_bytes, String(max_bytes));
+    assert.equal(small.coverage.expansion.added + small.coverage.expansion.left_out, conditions.length);
+  }
 });

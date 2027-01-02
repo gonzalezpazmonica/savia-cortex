@@ -395,7 +395,7 @@ test('C6: a version that does not know of notes set aside does not open the data
   t.after(() => rmSync(dir, {recursive: true, force: true}));
   cpSync(join(root, 'src'), join(dir, 'src'), {recursive: true});
   const path = join(dir, 'src', 'schema.ts');
-  writeFileSync(path, readFileSync(path, 'utf8').replace('export const SCHEMA_VERSION = 11;', 'export const SCHEMA_VERSION = 4;'));
+  writeFileSync(path, readFileSync(path, 'utf8').replace('export const SCHEMA_VERSION = 12;', 'export const SCHEMA_VERSION = 4;'));
   const earlier = await import(pathToFileURL(join(dir, 'src', 'store.ts')).href);
   for (const readOnly of [true, false]) assert.throws(() => new earlier.Store(f.database, readOnly), /UNAVAILABLE/);
 });

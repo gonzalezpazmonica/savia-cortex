@@ -20,6 +20,8 @@ import { readResearch } from './research.ts';
 import * as review from './review.ts';
 import { bounded, type Dict, fieldColumns, integer, type LabelFilter, labelFilter, labelsFrom, object, type RecordRow, restoreMark } from './schema.ts';
 import { readSources } from './sources.ts';
+import { isIntention } from './agenda.ts';
+import * as validity from './validity.ts';
 import type { Use } from './uses.ts';
 
 // Per namespace, how far its relevance index has been compared with the records, and at which data_version.
@@ -30,6 +32,8 @@ export type ReadContext = {
   namespace: string;
   readOnly: boolean;
   compared: Compared;
+  // SC-036: where a note holds and what for, without the words that are withdrawn texts.
+  validityOf: (id: string) => validity.Validity;
   // The ids the ledger hides in this database (SC-014 rule 8). Every read of records has to leave them out.
   hiddenByLedger: () => Set<string>;
   // The notes known as withdrawn, with every one they replaced, although this database may still hold their text.
@@ -347,7 +351,7 @@ function getStep(context: ReadContext, {lapsed}: Conditions, asked: string[], ta
       const fallen = lapsed.get(id);
       const {record_id, ...fields} = row;
       const before = history.replacedBy(db, namespace, [id]);
-      return take(step, {record_id, status: fallen ? 'condition_not_met' : 'current', ...fields, ...mark(id), replaces: history.replacedDirectly(db, namespace, id),
+      return take(step, {record_id, status: fallen ? 'condition_not_met' : 'current', ...fields, ...context.validityOf(id), ...mark(id), replaces: history.replacedDirectly(db, namespace, id),
         earlier_versions: before.filter(old => left(held.get(namespace, old) as Held).at(-1)?.how === 'replaced').length,
         ...(fallen && {conditions_not_met: explanation.missing(context, named, fallen)})});
     }
@@ -603,6 +607,18 @@ const research = (context: ReadContext, data: Dict) => readResearch(context, () 
   return {facts: currentNotes(context.db, context.namespace, named), asked: keptNotes(context.db, context.namespace, named)};
 }, data);
 
+// SC-036: whether a note can be used here and now, from the one `get` of a read (src/validity.ts). No text in the reply.
+function usable(context: ReadContext, data: Dict): validity.Answer {
+  const question = validity.questionFrom(data);
+  const [step] = batch(context, {schema_version: 1, steps: [{op: 'get', record_ids: [question.record_id]}]}).steps;
+  const note = (step as {records: validity.Held[]}).records[0]!;
+  const resting = () => {
+    const due = review.cameDue(context);
+    return due.size > 0 && claims.conditions(context.db, context.namespace, context.hiddenByLedger(), false, due).lapsed.has(question.record_id);
+  };
+  return validity.answered(question, validity.reasonOf(question, note, isIntention(context.db, context.namespace, question.record_id), resting));
+}
+
 // SC-031: the notes in force of a project, or of all of the space, by reference and with their counts.
 function usage(context: ReadContext, data: Dict) {
   const {db, namespace} = context;
@@ -655,6 +671,7 @@ export const READS = {
   retired,
   agenda,
   research,
+  usable,
   usage,
   about,
   name_candidates: nameCandidates,

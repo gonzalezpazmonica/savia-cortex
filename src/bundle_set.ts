@@ -25,6 +25,7 @@ import { folded, MAX_CLASS_BYTES, nameFrom } from './names.ts';
 import { ROLES, SAYS } from './research.ts';
 import { DOORS, ABANDON_CODES, AGENDA_TYPES, bounded, type Dict, integer, object, type RecordRow, type Scope, markUnchecked, sha, SOURCE_STATES, timestamp } from './schema.ts';
 import { IMPORT_REASONS, withdrawnForm } from './sources.ts';
+import * as validity from './validity.ts';
 import { COLUMNS, type Words, wordsIn } from './words.ts';
 
 const FORMAT = 5;
@@ -53,6 +54,8 @@ type Source = {
 
 type Section = {
   name: string;
+  // Made after the first copies: one made before has no such section, neither in its manifest nor among its parts.
+  optional?: true;
   // The table it comes from, its columns that the copy carries, and those that it leaves out and why.
   table: string;
   columns: string[];
@@ -281,6 +284,15 @@ export const SECTIONS: Section[] = [
       return {of: oneOf(data.of, ['intention', 'claim']), id: id(data.id), position: count(data.position, 1), until: timestamp(data.until),
         seen: JSON.stringify(listOf(JSON.parse(String(data.seen)), mark => matches(mark, SEEN))), recorded_at: timestamp(data.recorded_at)};
     }},
+  // SC-036: where each note holds and what it may be used for. None of a withdrawn one: see `takeSnapshot`.
+  {name: 'validity', table: 'note_validity', columns: ['id', 'scope', 'allowed_use'], optional: true,
+    items: source => rows(source, 'id AS record_id, scope, allowed_use', 'note_validity', 'rowid'),
+    read(value) {
+      const data = object(value);
+      if (data.scope === null && data.allowed_use === null) throw new CortexError('INVALID_BUNDLE');
+      return {record_id: id(data.record_id), scope: data.scope === null ? null : JSON.stringify(validity.pairsFrom(JSON.parse(String(data.scope)), true)),
+        allowed_use: data.allowed_use === null ? null : validity.useFrom(data.allowed_use)};
+    }},
   // SC-034: what was answered about the date of each note.
   // Optional: a copy made before SC-034 has no section of dates, and one without dates is the very one it was.
   {name: 'reviews', optional: true, table: 'note_reviews', columns: ['record_id', 'position', 'answer', 'kind', 'date', 'via', 'recorded_at'],
@@ -374,6 +386,7 @@ const LINKS: Link[] = [
   {table: 'dependencies', column: 'dependent_id', to: ['note', 'claim']},
   {table: 'dependencies', column: 'condition_id', to: ['note', 'claim']},
   {table: 'source_notes', column: 'record_id', to: ['note']},
+  {table: 'note_validity', column: 'id', to: ['note']},
   {table: 'source_revisions', column: 'source_id', to: ['source']},
   ...['source_notes', 'source_reasons', 'source_seals'].map((table): Link => ({table, column: 'source_id', to: ['revision']})),
   {table: 'agenda', column: 'id', to: ['note']},
@@ -504,7 +517,9 @@ function openSnapshot(file: string, partial: string): DatabaseSync {
 
 // What is not to be given, as the database and its ledger say it now: with the write lock no withdrawal is half way.
 type Kept = {hidden: Set<string>; away: Set<string>; withheld: Set<string>; named: Set<string>; owed: Set<string>; barred: Set<string>;
-  quoting: Quoting[]};
+  quoting: Quoting[];
+  // SC-036: the scopes that have a word that is now a withdrawn text, as they may be copied.
+  reworded: Array<[string, string]>};
 // The rows of a section, by their place in the file, whose words say something withdrawn, and what is done with them.
 type Quoting = Words & {table: string; places: number[]};
 
@@ -515,7 +530,8 @@ function quotingRows(db: DatabaseSync, ledger: Ledger, namespace: string): Quoti
       .filter(row => within(ledger, namespace, String(row.said)).length > 0).map(row => Number(row.place))})));
 }
 
-function keptBack(db: DatabaseSync, ledger: Ledger, namespace: string, {hiddenByLedger, gone}: Hidden, withQuestions: boolean): Kept {
+function keptBack(db: DatabaseSync, ledger: Ledger, namespace: string, {hiddenByLedger, gone}: Hidden, told: Exporting['told'],
+  withQuestions: boolean): Kept {
   // What derives from a note that only the ledger knows as withdrawn is as hidden as if the database knew.
   const named = hiddenByLedger();
   const below = claims.descendants(db, namespace, [...named], Infinity)!;
@@ -528,8 +544,12 @@ function keptBack(db: DatabaseSync, ledger: Ledger, namespace: string, {hiddenBy
     .filter(row => hidden.has(String(row.record_id)) || held.get(namespace, String(row.record_id)) === undefined).map(row => String(row.claim_id)));
   const given = new Set(criteriaIn(db, ledger, namespace).map(row => row.criterion_id));
   const barred = new Set(criteria.stored(db, namespace).map(row => row.criterion_id).filter(name => !given.has(name)));
+  const reworded = !validity.ready(db) ? [] : db.prepare('SELECT id FROM note_validity WHERE namespace=?').all(namespace).flatMap(row => {
+    const held = told(String(row.id));
+    return validity.hasHidden(held) ? [[String(row.id), JSON.stringify(held.scope)] as [string, string]] : [];
+  });
   if (!withQuestions) for (const held of control.stored(db, namespace)) barred.add(held.id);
-  return {named, away, hidden, withheld, owed: unionsOwed(db, namespace), barred, quoting: quotingRows(db, ledger, namespace)};
+  return {named, away, hidden, withheld, owed: unionsOwed(db, namespace), barred, reworded, quoting: quotingRows(db, ledger, namespace)};
 }
 
 // How long the others may be kept from saving: well under what a save waits (BUSY_TIMEOUT_MS of src/store.ts). A snapshot
@@ -541,7 +561,7 @@ class TooSlow extends Error {}
 
 // The rows of the namespace go to the snapshot, without what is not to be given. SQLite copies them from one file to the
 // other, which takes a fraction of what bringing each row here would; nothing is indexed until the others can go on.
-function takeSnapshot(to: DatabaseSync, path: string, namespace: string, {hidden, away, withheld, barred, quoting}: Kept, withHistory: boolean,
+function takeSnapshot(to: DatabaseSync, path: string, namespace: string, {hidden, away, withheld, barred, quoting, reworded}: Kept, withHistory: boolean,
     late: () => boolean) {
   to.prepare('ATTACH ? AS src').run(path);
   // Withdrawn, and its text is still there: the copy stops, as `export` does.
@@ -563,9 +583,13 @@ function takeSnapshot(to: DatabaseSync, path: string, namespace: string, {hidden
     form.run(String(hash), withdrawnForm(ring, namespace, String(hash)));
   }
   const known = 'EXISTS (SELECT 1 FROM temp.forms WHERE hash=content_hash';
+  to.exec('CREATE TEMP TABLE reworded (id TEXT PRIMARY KEY, scope TEXT NOT NULL) WITHOUT ROWID');
+  const word = to.prepare('INSERT INTO reworded VALUES(?,?)');
+  for (const [id, scope] of reworded) word.run(id, scope);
   // The columns that may hold something that does not go, and what is copied of them.
   const change: Record<string, Record<string, string>> = {
     records: {text: `CASE WHEN ${among('hidden')} THEN NULL ELSE text END`},
+    note_validity: {scope: 'coalesce((SELECT w.scope FROM temp.reworded w WHERE w.id=note_validity.id), scope)'},
     supersessions: {reason: 'NULL'},
     // That there is an old text says how the note left, also when the text itself does not go.
     superseded_texts: {text: withHistory ? `CASE WHEN ${among('away')} THEN '' ELSE text END` : "''"},
@@ -574,7 +598,8 @@ function takeSnapshot(to: DatabaseSync, path: string, namespace: string, {hidden
       erased: `CASE WHEN ${known} AND form IS NULL) THEN 1 ELSE erased END`},
   };
   // A rule that names a withdrawn text would be its text again.
-  const only: Record<string, string> = {criteria: ` AND NOT ${among('barred')}`, control_questions: ` AND NOT ${among('barred')}`};
+  const only: Record<string, string> = {criteria: ` AND NOT ${among('barred')}`, control_questions: ` AND NOT ${among('barred')}`,
+    note_validity: ` AND NOT ${among('away')} AND NOT ${among('hidden')}`};
   // Nor the words of what SC-032 and SC-035 keep: the row is left out, or goes with the plain word in their place.
   quoting.forEach(({table, field, rule, places}, at) => {
     to.exec(`CREATE TEMP TABLE quoting_${at} (place INTEGER PRIMARY KEY)`);
@@ -678,6 +703,8 @@ function publish(partial: string, directory: string) {
 // What the store gives to `export-set`: its connection, its ledger and its write transaction.
 export type Exporting = {
   db: DatabaseSync; ledger: Ledger; path: string; namespace: string; hidden: Hidden;
+  // SC-036: the conditions of a note as they may be copied.
+  told: (id: string) => validity.Validity;
   transaction: <T>(apply: () => T) => T;
 };
 
@@ -711,7 +738,7 @@ function inTurn<T>(db: DatabaseSync, take: () => T): T {
   } finally { db.exec(`PRAGMA busy_timeout=${usual}`); }
 }
 
-export function exportSet({db, ledger, path, namespace, hidden, transaction}: Exporting, input: unknown) {
+export function exportSet({db, ledger, path, namespace, hidden, told, transaction}: Exporting, input: unknown) {
   const {directory, withHistory, withQuestions} = setRequest(input, true);
   const set_id = randomUUID();
   const name = randomUUID();
@@ -733,7 +760,7 @@ export function exportSet({db, ledger, path, namespace, hidden, transaction}: Ex
       removeLeftovers(beside);
       checkDestination(directory);
       completeLedger(db, ledger);
-      const kept = keptBack(db, ledger, namespace, hidden, withQuestions);
+      const kept = keptBack(db, ledger, namespace, hidden, told, withQuestions);
       snapshot = openSnapshot(file, partial);
       try { takeSnapshot(snapshot, beside, namespace, kept, withHistory, () => lockClock() > until); } catch (error) { discard(); throw error; }
       return {kept, watermark: currentWatermark(db, ledger, namespace)};
@@ -830,8 +857,11 @@ export function readManifest(directory: string): Manifest {
           bytes: count(part.bytes, 1, MAX_BUNDLE_BYTES - 1), sha256: matches(part.sha256, /^[0-9a-f]{64}$/)};
       }), watermark: matches(data.watermark, WATERMARK)};
   } catch { throw altered; }
-  // Written again from what was understood of it: any other byte is a change.
-  if (manifestText(manifest) !== read.text) throw altered;
+  // Written again from what was understood of it, without the sections that it never had: any other byte is a change.
+  const had = object(read.data.sections);
+  const as = {...manifest, sections: Object.fromEntries(SECTIONS.filter(({name, optional}) => !optional || name in had)
+    .map(({name}) => [name, manifest.sections[name]]))};
+  if (manifestText(as) !== read.text) throw altered;
   const order = manifest.parts.map(part => SECTIONS.findIndex(({name}) => name === part.section));
   if (order.some((place, at) => at > 0 && place < order[at - 1]) || SECTIONS.some(({name}) => (manifest.sections[name] ?? 0) !==
       manifest.parts.reduce((sum, part) => sum + (part.section === name ? part.items : 0), 0))) {
@@ -1167,6 +1197,12 @@ export function restoreSet({db, ledger, namespace, named, insert, answers}: Rest
   write('agenda_outcomes', 'agenda_outcomes', row => [namespace, row.agenda_id, row.position, row.how, row.proof_id, row.reason_code, row.recorded_at]);
   write('agenda_deferrals', 'agenda_deferrals', row => [namespace, row.of, row.id, row.position, row.until, row.seen, row.recorded_at]);
   write('reviews', 'note_reviews', row => [namespace, row.record_id, row.position, row.answer, row.kind, row.date, row.via, row.recorded_at]);
+  // SC-036: a note that is withdrawn by now gets neither back, and a value is looked at as any other words of the person.
+  const withdrawnNow = db.prepare("SELECT 1 FROM departures WHERE namespace=? AND id=? AND how='withdrawn'");
+  write('validity', 'note_validity', row => {
+    for (const word of validity.words(row.scope === null ? {} : {scope: validity.pairsFrom(JSON.parse(row.scope), true)})) look(row.record_id, word);
+    return [namespace, row.record_id, row.scope, row.allowed_use];
+  }, [...items('validity')].filter(row => withdrawnNow.get(namespace, row.record_id) === undefined));
   write('research', 'research', row => [namespace, row.research_id, row.question_id, row.version, row.recorded_at]);
   write('research_links', 'research_links', row => [namespace, row.research_id, row.position, row.role, row.ref_id, row.version, row.about, row.says,
     row.test_id, row.after_id, row.recorded_at]);

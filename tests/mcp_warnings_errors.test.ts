@@ -342,8 +342,8 @@ test('C4: a note saved and then withdrawn is proposed again, like a new one', {t
 
 // --- C5 ---
 
-const VERSIONS = {cortex_status: '3', cortex_search: '4', cortex_find: '4', cortex_get: '5', cortex_history: '2', cortex_context: '4', cortex_explain: '2',
-  cortex_propose_observe: '4', cortex_propose_correct: '4', cortex_propose_review: '2', cortex_propose_revoke: '2', cortex_proposal_status: '1'};
+const VERSIONS = {cortex_status: '3', cortex_search: '4', cortex_find: '4', cortex_get: '6', cortex_history: '2', cortex_usable: '2', cortex_context: '4', cortex_explain: '2',
+  cortex_propose_observe: '5', cortex_propose_correct: '5', cortex_propose_link: '2', cortex_propose_review: '2', cortex_propose_revoke: '2', cortex_proposal_status: '1'};
 
 test('C5: each tool has its own schema version, and only the ones that changed moved', {timeout: HANG_MS}, async t => {
   const f = fixture(t);

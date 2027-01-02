@@ -7,6 +7,7 @@ import type { ReasonCode } from './history.ts';
 import { type Door, type Scope, sha } from './schema.ts';
 import { loose, scopeFrom, type Store, type TidyNote } from './store.ts';
 import type { Draft, TidyRow, TidyStore } from './tidy_store.ts';
+import { same as sameValidity } from './validity.ts';
 
 // What a criterion answers to one proposal, with the door by which the person approved it.
 export type Change = {kept: string | null; left: string[]; reason_code: ReasonCode; answer: 'keep' | 'set_aside'; door: Door};
@@ -63,7 +64,7 @@ export function resolution(main: Store, scope: Scope, held: Criterion[], asked: 
   if (notes.length === 2) {
     const [a, b] = notes;
     const same = asked.kind === 'repeated' ? (text: string) => text.normalize('NFC') : loose;
-    if (a.kind !== b.kind || a.project !== b.project || same(a.text) !== same(b.text)) return none;
+    if (a.kind !== b.kind || a.project !== b.project || !sameValidity(a, b) || same(a.text) !== same(b.text)) return none;
   }
   const found = mine.filter(one => fits(one.rule, notes)).flatMap(one => {
     const change = changeOf(one.rule, notes, one.via);
