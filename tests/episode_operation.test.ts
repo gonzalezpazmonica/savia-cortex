@@ -508,8 +508,8 @@ test('C5: a withdrawn text is not recorded in any of the new fields', t => {
 
 test('C5: a number as an edition does not take with it a lesson that says that number', t => {
   const f = space(t);
-  const ids = [f.failed({method_id: 'm', method_edition: '2'}), f.failed()];
-  f.suggest([f.claim(ids, {statement: 'Esperar 2 minutos antes de publicar'})]);
+  const ids = [f.failed({method_id: 'm', method_edition: '9'}), f.failed()];
+  f.suggest([f.claim(ids, {statement: 'Esperar 9 minutos antes de publicar'})]);
   ok(f.order('forget', [ids[0]!]));
   assert.equal(f.show().cards.length, 1);
 });
