@@ -251,6 +251,71 @@ test('C3: an older episode of the operation is on the card, so it does not bring
   assert.equal(f.suggest([f.claim([older])])[0]!.outcome, 'answered_before');
 });
 
+// A card shows, besides what its lesson cites, the rest of the intents and of the operations of those. The answer is about
+// a group only if the lesson is: what was there for another reason was not asked about.
+const WEB = 'publicar la web de muestra';
+const OTHER = 'Avisar al equipo antes de publicar la web';
+
+test('C3: an answer about one intent does not silence another that only shares its operation', t => {
+  const f = space(t);
+  const ids = [f.failed({intent: WEB}), f.failed({intent: WEB}), f.failed({intent: WEB})];
+  const one = f.failed({intent: 'subir las fotos de muestra'});
+  assert.deepEqual(f.look().repeated[0].episodes.map((item: Json) => item.episode_id), ids);
+  f.suggest([f.claim([one])]);
+  f.answer(f.show(), 'reject');
+  const reply = f.look();
+  assert.deepEqual([reply.answered, reply.repeated[0]?.episodes.map((item: Json) => item.episode_id)], [0, ids]);
+});
+
+test('C3: an answer about one class of result does not silence another of the same operation', t => {
+  const f = space(t);
+  const method = f.failed();
+  for (const _ of [1, 2, 3]) f.failed({result_class: 'execution_failure'});
+  f.suggest([f.claim([method])]);
+  f.answer(f.show(), 'reject');
+  const reply = f.look();
+  assert.deepEqual([reply.answered, reply.repeated_operations?.[0].result_class, reply.repeated_operations?.[0].cases],
+    [0, 'execution_failure', 3]);
+});
+
+test('C3: what one card showed for its operation is not spoken for by the intent of another card', t => {
+  const f = space(t);
+  const words = [f.failed({intent: WEB}), f.failed({intent: WEB}), f.failed({intent: WEB})];
+  f.suggest([f.claim(words)]);
+  f.answer(f.show(), 'reject');
+  // A new case of that intent, and then a card of something else that shows it only for its operation.
+  const later = f.failed({intent: WEB, operation_id: 'op-otra'});
+  const one = f.failed({intent: 'subir las fotos de muestra', operation_id: 'op-otra'});
+  f.suggest([f.claim([one], {statement: OTHER})]);
+  f.answer(f.show(), 'reject');
+  const reply = f.look();
+  assert.deepEqual([reply.answered, reply.repeated[0]?.episodes.map((item: Json) => item.episode_id)], [0, [...words, later]]);
+});
+
+test('C3: a lesson that waits is said on the group of its class, not on another of the same operation', t => {
+  const f = space(t);
+  const method = f.failed();
+  for (const _ of [1, 2, 3]) f.failed({result_class: 'execution_failure'});
+  f.suggest([f.claim([method])]);
+  assert.deepEqual(f.look().repeated_operations[0].waiting, []);
+});
+
+test('C2 C3: a blocked environment does not bring back a lesson, unless the lesson cites nothing but that', t => {
+  const f = space(t);
+  const ids = [f.failed(), f.failed(), f.failed()];
+  f.suggest([f.claim(ids)]);
+  f.answer(f.show(), 'reject');
+  const blocked = f.failed({result_class: 'environment_block'});
+  assert.equal(f.suggest([f.claim([...ids, blocked])])[0]!.outcome, 'answered_before');
+  // A lesson about the block itself is asked again when it is blocked again.
+  const g = space(t);
+  const first = g.failed({result_class: 'environment_block'});
+  g.suggest([g.claim([first])]);
+  g.answer(g.show(), 'reject');
+  const again = g.failed({result_class: 'environment_block'});
+  assert.equal(g.suggest([g.claim([first, again])])[0]!.outcome, 'added');
+});
+
 // ── C4: files made before ──────────────────────────────────────────────────
 
 // The file that main's code wrote, bound to the database of this test.
@@ -294,6 +359,22 @@ test('C4: a file written before takes an episode with the new fields and keeps t
   assert.equal(f.version(), 1);
   const episodes = JSON.parse(ok(f.order('list'))).episodes;
   assert.deepEqual(episodes.slice(0, f.inputs.length), JSON.parse(golden('list.json')).episodes);
+});
+
+// A Cortex from before opens a new file and reads it: nothing of the shape it knows changed, only the number of the file
+// and what is inside an episode.
+test('C4: a file with the new fields has the tables of one written before', t => {
+  const old = before(t);
+  const f = space(t);
+  f.failed(DONE);
+  const shape = (file: string) => {
+    const db = new DatabaseSync(file, {readOnly: true});
+    try {
+      return db.prepare('SELECT type, name, sql FROM sqlite_schema ORDER BY name').all()
+        .map(row => [row.type, row.name, String(row.sql).replace(/\s+/g, ' ')]);
+    } finally { db.close(); }
+  };
+  assert.deepEqual(shape(f.file), shape(old.file));
 });
 
 test('C4: a file of a later version is refused and left as it was', t => {
@@ -431,6 +512,14 @@ test('C5: a number as an edition does not take with it a lesson that says that n
   f.suggest([f.claim(ids, {statement: 'Esperar 2 minutos antes de publicar'})]);
   ok(f.order('forget', [ids[0]!]));
   assert.equal(f.show().cards.length, 1);
+});
+
+test('C5: an identifier without a word in it, if it is not very short, takes the lesson that says it', t => {
+  const f = space(t);
+  const ids = [f.failed({method_id: '7731-42'}), f.failed()];
+  f.suggest([f.claim(ids, {statement: 'No usar 7731-42 al publicar'})]);
+  ok(f.order('forget', [ids[0]!]));
+  assert.equal(f.show().cards.length, 0);
 });
 
 test('C5: a copy of the episode file has the fields, and no export of the memory has them', t => {
