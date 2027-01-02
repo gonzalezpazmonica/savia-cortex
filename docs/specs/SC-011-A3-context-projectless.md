@@ -20,6 +20,9 @@ An optional field `include_projectless` of `card` and `summary`, only with `proj
 - A note without a project can make two of the project count as one origin, as the rule of origins always did.
 - With the field, a source that waits for a condition or is set aside counts to say whose a claim is. Without the field it does not, so a claim with such a source of another project is still shown there, or named in `rests_on`. That was so before this annex and is not changed by it, to keep the bytes; whether to change it is to be decided.
 
+- With `expand` ([annex A2](SC-011-A2-context-expansion.md)) the expansion is done in each of the two turns, so that what the project rests on goes before anything shared. The other reading is one expansion after both turns, which leaves a condition of the project out for a shared note.
+- A note of the project that with the field only arrives by expansion is not followed, by the one round of annex A2.
+
 ## Acceptance cases
 
-In `tests/context_projectless.test.ts`: the bytes without the field, one test for each filter, the counts of both origins, the order when not all fits and the intentions. The sweep over withdrawn content of `tests/brain_full_cycle.test.ts` includes the request with the field.
+In `tests/context_projectless.test.ts`: the bytes without the field, one test for each filter, the counts of both origins, the order when not all fits, the intentions and the cross with `expand`. The sweep over withdrawn content of `tests/brain_full_cycle.test.ts` includes the request with the field, alone and with `expand`.

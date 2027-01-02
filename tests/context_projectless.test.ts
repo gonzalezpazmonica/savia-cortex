@@ -5,11 +5,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test, type TestContext } from 'node:test';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { runAgenda } from '../src/agenda.ts';
 import { MAX_ADDED, serialize } from '../src/context.ts';
 import { record } from '../src/review.ts';
 import { Store } from '../src/store.ts';
 import { setAside } from './support/tidied.ts';
+import { NODE_FLAGS, root } from './support/proposals.ts';
 import { cli, observation, saved, scope, workspace } from './support/sc014.ts';
 
 // SC-011 annex A3, docs/contracts/context-v0.md#what-has-no-project: with `include_projectless`, what has no project
@@ -867,4 +870,44 @@ test('A3 with A2: a note without a project whose date came, or that waits, is to
   const usable = (record_id: string, project?: string) => (w.store.reader(scope) as Dict).usable({record_id, expected_version: 1,
     scope: limits.scope, ...(project && {project})}).reason;
   assert.deepEqual([usable(dated[0]), usable(dated[1], 'faro')], ['review_date_passed', 'review_date_passed']);
+});
+
+// With both, one more thing the project may lose, by the rule of one round.
+test('A3 with A2: a note of the project that only arrives by expansion with the field is not followed, as the contract says', async t => {
+  const w = world(t);
+  const first = w.note('El horno Arce calienta', 'faro');
+  const second = w.note('El horno Arce enfría', 'faro');
+  const condition = w.note('La sal está en el cuarto azul', 'faro');
+  const common = w.note('Hoja común');
+  w.claim({statement: 'Frase inventada', support: [first, second, common].map(record_id => ({record_id, group: 'g'}))});
+  await w.link(first, condition);
+  const at = {expand: true, max_bytes: 32_768};
+  assert.ok(ids(w.ask('horno Arce', at)).includes(condition));
+  const reply = followed(w, 'horno Arce', {max_bytes: 32_768});
+  assert.ok(items(reply).some(item => item.id === first && item.expanded_from !== undefined));
+  assert.ok(!ids(reply).includes(condition));
+  assert.deepEqual([reply.coverage.left_out, reply.coverage.expansion.left_out], [0, 0]);
+  assert.match(readFileSync(new URL('../docs/contracts/context-v0.md', import.meta.url), 'utf8'), /so what it rests on is not followed/);
+});
+
+test('A3 with A2: the command and cortex_context give the same with both fields', async t => {
+  const w = workspace(t);
+  const store = w.open();
+  const rule = saved(store, 'a', 'El horno Arce del faro', {project: 'faro'});
+  const condition = saved(store, 'b', 'Hay leña seca');
+  (await import('../src/dependencies_cli.ts')).depends(w.db, scope, 'add', {dependent_id: rule, condition_id: condition});
+  store.close();
+  const request = {intent: 'horno Arce', project: 'faro', include_projectless: true, expand: true};
+  const json = cli(w, ['context', w.scope, w.db, '--json'], request);
+  assert.equal(json.status, 0, json.stderr);
+  const reply = checked(JSON.parse(json.stdout));
+  assert.deepEqual(brought(reply), [[condition, 'projectless', rule]]);
+  assert.ok(cli(w, ['context', w.scope, w.db], request).stdout.includes(`  de: sin proyecto\n  traído por ampliación desde ${rule}`));
+  const client = new Client({name: 'cortex-projectless-test', version: '1.0.0'});
+  await client.connect(new StdioClientTransport({command: process.execPath, stderr: 'ignore', cwd: root,
+    args: [...NODE_FLAGS, 'src/mcp.ts', w.scope, w.db], env: {...process.env as Record<string, string>}}));
+  t.after(() => client.close());
+  await client.listTools();
+  const served = await client.callTool({name: 'cortex_context', arguments: request}) as Dict;
+  assert.deepEqual(served.structuredContent.data, reply);
 });
