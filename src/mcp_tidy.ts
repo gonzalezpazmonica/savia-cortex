@@ -13,7 +13,7 @@ import { commandLine, visible } from './proposal_view.ts';
 import { CortexError, loose, Store, type TidyNote } from './store.ts';
 import { type AnswerName, type Applied, type ApplyReply, batchHash, type Card, showBatch, undo, type UndoneCard, type UndoReply } from './tidy_apply.ts';
 import { NOTHING, STOPPED } from './tidy_said.ts';
-import { KIND_NAMES, type Kind, type LessonEpisode, type LessonReader, type LessonShown, MAX_WAITING, type Reason, TidyStore } from './tidy_store.ts';
+import { blockedText, doneText, sharedBy, KIND_NAMES, type Kind, type LessonEpisode, type LessonReader, type LessonShown, MAX_WAITING, type Reason, TidyStore } from './tidy_store.ts';
 
 // As for the proposal tools: the server answers nothing else while SQLite waits.
 const BUSY_MS = 500;
@@ -160,8 +160,8 @@ function origin(note: Pick<TidyNote, 'observed_at' | 'project' | 'source_ref'> &
 }
 
 const VERDICTS: Record<string, string> = {good: 'acabó bien', bad: 'acabó mal', partial: 'a medias, no concluyente', unknown: 'no se sabe cómo acabó'};
-const HELD = {cited: 'Casos que la respaldan', ended_otherwise: 'Con la misma intención, acabaron al revés', inconclusive: 'Con la misma intención, no concluyentes',
-  ended_alike: 'Con la misma intención, acabaron igual y no se citan'} as const;
+const HELD = {cited: 'Casos que la respaldan', ended_otherwise: 'acabaron al revés', inconclusive: 'no concluyentes',
+  ended_alike: 'acabaron igual y no se citan'} as const;
 const episodesOf = (lesson: LessonShown) => ([['cited', lesson.episodes], ['ended_otherwise', lesson.ended_otherwise], ['inconclusive', lesson.inconclusive],
   ['ended_alike', lesson.ended_alike]] as Array<[keyof typeof HELD, LessonEpisode[]]>);
 
@@ -171,9 +171,12 @@ function casesText(lesson: LessonShown): string {
   const unknown = [...(lesson.applies_when === null ? ['cuándo se aplica'] : []), ...(lesson.not_when === null ? ['cuándo no se aplica'] : [])];
   return [...(unknown.length === 0 ? [] : [`Ojo: no se conoce ${unknown.join(' ni ')}.`]),
     `${count(lesson.cases, ['caso', 'casos'])} con prueba y ${count(lesson.told, ['relato', 'relatos'])} sin prueba.`,
-    ...episodesOf(lesson).flatMap(([held, episodes]) => episodes.length === 0 ? [] : [`${HELD[held]}:`, ...episodes.map(({verdict, basis, date, observed, uncertainty}) =>
-      `- ${VERDICTS[verdict]}, ${date === 'unknown' ? 'sin fecha' : `del ${date.slice(0, 10)}`}, ${basis === 'observed' ? 'nombra una prueba' : 'sin prueba'}` +
-      `${observed === 'unknown' ? '' : `: ${between(observed)}`}${uncertainty === 'unknown' ? '' : `. No se sabe: ${between(uncertainty)}`}`)]),
+    ...(lesson.blocked === undefined ? [] : [`Además, ${blockedText(lesson.blocked)}.`]),
+    ...episodesOf(lesson).flatMap(([held, episodes]) => episodes.length === 0 ? [] : [`${held === 'cited' ? HELD[held] : `${sharedBy(lesson)}, ${HELD[held]}`}:`, ...episodes.map(episode => {
+      const {verdict, basis, date, observed, uncertainty} = episode, done = doneText(episode, between);
+      return `- ${VERDICTS[verdict]}, ${date === 'unknown' ? 'sin fecha' : `del ${date.slice(0, 10)}`}, ${basis === 'observed' ? 'nombra una prueba' : 'sin prueba'}` +
+        `${done === '' ? '' : `; ${done}`}${observed === 'unknown' ? '' : `: ${between(observed)}`}${uncertainty === 'unknown' ? '' : `. No se sabe: ${between(uncertainty)}`}`;
+    })]),
     'Que haya pasado así no quiere decir que vuelva a pasar.'].join('\n');
 }
 
@@ -201,6 +204,9 @@ function onlyIn(note: TidyNote, others: TidyNote[]): string[] {
   return others.length === 0 ? [] : sentences(note.text).filter(part => !said.has(loose(part))).map(part => visible(part).shown);
 }
 
+// The identifiers of an episode, as its words: data written by others.
+const IDENTIFIER_NAMES = ['operation_id', 'step_id', 'method_id', 'method_edition'] as const;
+
 const cardData = (card: Card, i: number) => ({
   number: i + 1, proposal_id: card.proposal_id, reason: card.reason, why: REASONS[card.reason], said_by: card.said_by, card_hash: card.card_hash,
   notes: card.notes.map((note, n) => ({
@@ -215,8 +221,11 @@ const cardData = (card: Card, i: number) => ({
   lesson: card.lesson === undefined ? null : {untrusted_text: visible(card.lesson.text).shown, untrusted_source: inOneRow(card.lesson.source_ref),
     project: card.lesson.project === null ? null : inOneRow(card.lesson.project), cases: card.lesson.cases, told: card.lesson.told,
     knows_when: card.lesson.applies_when !== null, knows_when_not: card.lesson.not_when !== null,
-    episodes: episodesOf(card.lesson).flatMap(([held_as, episodes]) => episodes.map(({episode_id, verdict, basis, date, observed, uncertainty}) =>
-      ({held_as, episode_id: inOneRow(episode_id), verdict, basis, date, untrusted_observed: visible(observed).shown, untrusted_uncertainty: visible(uncertainty).shown})))},
+    ...(card.lesson.blocked !== undefined && {blocked: card.lesson.blocked}),
+    episodes: episodesOf(card.lesson).flatMap(([held_as, episodes]) => episodes.map(({episode_id, verdict, basis, date, observed, uncertainty, ...done}) =>
+      ({held_as, episode_id: inOneRow(episode_id), verdict, basis, date, untrusted_observed: visible(observed).shown, untrusted_uncertainty: visible(uncertainty).shown,
+        ...Object.fromEntries(IDENTIFIER_NAMES.flatMap(name => done[name] === undefined ? [] : [[`untrusted_${name}`, inOneRow(done[name])]])),
+        ...(done.result_class !== undefined && {result_class: done.result_class})})))},
   outcomes: choices(card).map(({label, stays, leaves}) => ({answer: label, stays: stays.map(n => n + 1), leaves: leaves.map(n => n + 1)})),
 });
 
@@ -234,9 +243,10 @@ const BATCH = orNull({
     notes: list(closed({number: integer, record_id: string, untrusted_text: string, untrusted_only_here: list(string), untrusted_source: string,
       kind: nullable, project: nullable, observed_at: string, recorded_at: string, entered_via: string, dependents: integer}), 2),
     union: orNull({untrusted_text: string, untrusted_source: string, same_source: boolean, lost: list(closed({note: integer, untrusted_text: string}))}),
-    lesson: orNull({untrusted_text: string, untrusted_source: string, project: nullable, cases: integer, told: integer, knows_when: boolean, knows_when_not: boolean,
-      episodes: list(closed({held_as: {enum: Object.keys(HELD)}, episode_id: string, verdict: string, basis: string, date: string, untrusted_observed: string,
-        untrusted_uncertainty: string}))}),
+    lesson: {...closed({untrusted_text: string, untrusted_source: string, project: nullable, cases: integer, told: integer, knows_when: boolean, knows_when_not: boolean,
+      blocked: integer, episodes: list(closed({held_as: {enum: Object.keys(HELD)}, episode_id: string, verdict: string, basis: string, date: string, untrusted_observed: string,
+        untrusted_uncertainty: string, result_class: string, ...Object.fromEntries(IDENTIFIER_NAMES.map(name => [`untrusted_${name}`, string]))},
+        ['result_class', ...IDENTIFIER_NAMES.map(name => `untrusted_${name}`)]))}, ['blocked']), type: ['object', 'null']},
     outcomes: list(closed({answer: string, stays: list(integer), leaves: list(integer)})),
   }), MAX_WAITING),
 });

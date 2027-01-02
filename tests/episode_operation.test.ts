@@ -11,7 +11,7 @@ import { look, lessonReader, propose } from '../src/lessons.ts';
 import { Store } from '../src/store.ts';
 import { applyBatch, showBatch } from '../src/tidy_apply.ts';
 import { TidyStore } from '../src/tidy_store.ts';
-import { conversation } from './support/conversation.ts';
+import { conversation, type Person } from './support/conversation.ts';
 import { HANG_MS } from './support/hang.ts';
 import { NODE_FLAGS, OBSERVED, proposalsFixture, root, scope, type Json } from './support/proposals.ts';
 
@@ -75,6 +75,14 @@ const refused = (run: () => unknown, detail?: RegExp) => assert.throws(run, (err
   return true;
 });
 const only = (episode: Json) => Object.fromEntries(Object.entries(episode).filter(([key]) => FIELDS.includes(key)));
+
+// A person who reads all that a form has to show, page by page, and then closes it: nothing is answered. The turns are bounded.
+const READS: Person = ({requestedSchema: {properties}}, turn) => {
+  if (turn > 40) return {action: 'cancel'};
+  if (properties.page) return {action: 'accept', content: {page: properties.page.enum[0]}};
+  const read = Object.entries(properties).flatMap(([name, field]) => field.enum[0].startsWith('leer') ? [[name, field.enum[0]]] : []);
+  return read.length === 0 ? {action: 'cancel'} : {action: 'accept', content: Object.fromEntries(read)};
+};
 
 // ── C1: closed and optional fields ─────────────────────────────────────────
 
@@ -335,6 +343,13 @@ const OUTPUTS: Record<string, (f: Space, talk: Awaited<ReturnType<typeof convers
   'ordenar ver': f => f.cli(['ordenar', 'ver', f.scopePath, f.database, f.proposals, 'lesson']).stdout,
   'ordenar ver --json': f => f.cli(['ordenar', 'ver', f.scopePath, f.database, f.proposals, 'lesson', '--json']).stdout,
   'cortex_tidy_batch': async (_f, talk) => JSON.stringify(await talk.raw('cortex_tidy_batch', {kind: 'lesson'})),
+  'the form of cortex_tidy_ask': async (_f, talk) => {
+    const {batch} = await talk.call('cortex_tidy_batch', {kind: 'lesson'});
+    if (batch === null) return '';
+    const {kind, skip, batch_hash} = batch;
+    const reply = await talk.raw('cortex_tidy_ask', {kind, skip, batch_hash});
+    return JSON.stringify([reply, talk.asked]);
+  },
   export: f => f.cli(['export', f.scopePath, f.database], {history: true}).stdout,
 };
 
@@ -342,20 +357,25 @@ for (const field of FREE_TEXT.filter(name => !['idempotency_key', 'intent', 'obs
   for (const how of ['withdrawn', 'forgotten'] as const) {
     test(`C5: an episode whose ${field} is ${how} comes out by no way`, {timeout: HANG_MS}, async t => {
       const f = space(t);
-      const note = f.seed('own', MARKER);
+      // Only a withdrawal needs the note: a forgotten episode leaves no other place with its words.
+      const note = how === 'withdrawn' ? f.seed('own', MARKER) : '';
       const held = {operation_id: 'op-publicar', step_id: 'paso-3', method_id: 'metodo-a', method_edition: '2',
         result_class: 'method_failure', [field]: MARKER};
       const ids = [f.episode(held), f.failed(), f.failed()];
       f.suggest([f.claim(ids)]);
-      const talk = await conversation(t, f, {flags: ['--tidy']});
+      // The person reads every form and answers none.
+      const talk = await conversation(t, f, {flags: ['--form', '--tidy'], person: READS});
       // It is there before: the walk would pass over an empty memory.
       assert.match(await OUTPUTS['episodes list']!(f, talk, ids[0]!), new RegExp(MARKER));
-      assert.match(await OUTPUTS['cortex_tidy_batch']!(f, talk, ids[0]!), new RegExp(MARKER));
+      // Who reports is not on the cards of the conversation.
+      if (field !== 'reporter') assert.match(await OUTPUTS['cortex_tidy_batch']!(f, talk, ids[0]!), new RegExp(MARKER));
       if (how === 'withdrawn') {
         f.main(store => store.execute(scope, 'revoke', {record_id: note, expected_version: 1, reason: 'inventado', idempotency_key: 'rv'}));
       } else {
         ok(f.order('forget', [ids[0]!]));
       }
+      // The forms asked before hold what was there then.
+      talk.asked.length = 0;
       for (const [name, output] of Object.entries(OUTPUTS)) {
         assert.ok(!(await output(f, talk, ids[how === 'forgotten' ? 1 : 0]!)).includes(MARKER), name);
       }
@@ -410,8 +430,11 @@ test('C6: the card of a lesson has the same fields in the terminal and over MCP'
   assert.deepEqual([given.cases, given.blocked], [terminal.cases, terminal.blocked]);
   assert.deepEqual([terminal.cases, terminal.blocked], [2, 1]);
   const text = ok(f.cli(['ordenar', 'ver', f.scopePath, f.database, f.proposals, 'lesson']));
+  const person = await conversation(t, f, {flags: ['--form', '--tidy'], person: READS});
+  await person.ask('lesson');
   for (const words of ['op-publicar', 'paso-3', 'metodo-a', 'bloqueo del entorno', 'fallo del método', 'no cuenta']) {
     assert.match(text, new RegExp(words), words);
+    assert.match(JSON.stringify(person.asked), new RegExp(words), words);
   }
 });
 

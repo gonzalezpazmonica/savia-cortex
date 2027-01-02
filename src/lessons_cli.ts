@@ -25,17 +25,26 @@ function parse([verb, ...argv]: string[]): Args | undefined {
   return paths.length === 4 ? {verb, paths, json, min: min ?? MIN_CASES} : undefined;
 }
 
-function lookText({min, repeated, answered, short_of_proof}: LookReply): string {
-  const lines = repeated.length === 0 ? [`Nada nuevo ha acabado mal ${min} veces o más con la misma intención y una prueba distinta cada vez.`] : [];
+const waitingText = (waiting: string[]) => waiting.length === 0 ? [] :
+  [`  Ya ${count(waiting.length, 'lección espera', 'lecciones esperan')} tu respuesta: «cortex ordenar ver» con lesson.`];
+
+function lookText({min, repeated, repeated_operations = [], answered, short_of_proof}: LookReply): string {
+  const lines = repeated.length + repeated_operations.length === 0 ? [`Nada nuevo ha acabado mal ${min} veces o más con la misma intención y una prueba distinta cada vez.`] : [];
   for (const {intent, project, cases, told, episodes, ended_otherwise, inconclusive, waiting} of repeated) {
     lines.push(`Esto se ha repetido: ${casesText(cases, told)} (los que tienen la misma prueba cuentan como uno). Intención y proyecto:`, quote(intent), quote(project ?? '(sin proyecto)'),
       ...episodesText('Acabaron mal:', episodes), ...episodesText('Con la misma intención, acabaron al revés:', ended_otherwise),
       ...episodesText('Con la misma intención, no concluyentes:', inconclusive),
-      ...(waiting.length === 0 ? [] : [`  Ya ${count(waiting.length, 'lección espera', 'lecciones esperan')} tu respuesta: «cortex ordenar ver» con lesson.`]), '');
+      ...waitingText(waiting), '');
+  }
+  for (const {operation_id, result_class, project, cases, told, episodes, ended_otherwise, inconclusive, waiting} of repeated_operations) {
+    lines.push(`En una misma operación se ha repetido la misma clase de resultado: ${casesText(cases, told)} (los que tienen la misma prueba cuentan como uno). Operación, clase y proyecto:`,
+      quote(operation_id), quote(result_class), quote(project ?? '(sin proyecto)'),
+      ...episodesText('Acabaron mal:', episodes), ...episodesText('En la misma operación, acabaron al revés:', ended_otherwise),
+      ...episodesText('En la misma operación, no concluyentes:', inconclusive), ...waitingText(waiting), '');
   }
   if (answered > 0) lines.push(`${count(answered, 'repetición más ya la respondiste', 'repeticiones más ya las respondiste')} y no hay nada nuevo.`);
   if (short_of_proof > 0) lines.push(`${count(short_of_proof, 'repetición más solo llega', 'repeticiones más solo llegan')} a ${min} contando relatos sin prueba.`);
-  if (repeated.length > 0) lines.push('Cortex no escribe la lección: si ves una, propónla tú o tu asistente con «cortex lessons propose».');
+  if (repeated.length + repeated_operations.length > 0) lines.push('Cortex no escribe la lección: si ves una, propónla tú o tu asistente con «cortex lessons propose».');
   return lines.join('\n') + '\n';
 }
 

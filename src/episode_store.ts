@@ -19,13 +19,25 @@ export type Evidence =
   | {kind: 'file'; name: string; sha256: string}
   | {kind: 'run'; id: string};
 export type NoteUsed = {record_id: string; version: number};
+// SC-026 annex A1: what kind the result was, when it was not good. A blocked environment is no failure of the method.
+export const RESULT_CLASSES = ['method_failure', 'environment_block', 'execution_failure', 'unknown'] as const;
+// Opaque: kept and given back, never interpreted nor resolved against anything.
+export const IDENTIFIER_FIELDS = ['operation_id', 'step_id', 'method_id', 'method_edition'] as const;
+const IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._:/@+-]*$/;
+// Which operation and step, with which method and edition. All optional: what was not given is not there at all, so
+// that an episode without them is kept and read as before them.
+export type Done = {operation_id?: string; step_id?: string; method_id?: string; method_edition?: string;
+  result_class?: typeof RESULT_CLASSES[number]};
+const DONE_FIELDS = [...IDENTIFIER_FIELDS, 'result_class'] as const;
+const doneOf = (episode: Done): Done =>
+  Object.fromEntries(DONE_FIELDS.flatMap(name => episode[name] === undefined ? [] : [[name, episode[name]]]));
 
 // What was not given is said as `unknown`, never filled in.
 type Unknown = 'unknown';
 export type Episode = {
   intent: string; reporter: string; observed: string; evidence: Evidence[] | Unknown;
   verdict: typeof VERDICTS[number]; uncertainty: string; date: string; project: string; notes: NoteUsed[] | Unknown;
-};
+} & Done;
 // `observed`: it came with a proof that can be named. `told`: the account of who reports, whatever it says.
 export type EpisodeView = Episode & {episode_id: string; basis: 'observed' | 'told'};
 export type EpisodeReceipt = {episode_id: string; basis: EpisodeView['basis']};
@@ -51,8 +63,8 @@ const when = (value: string) => value === 'unknown' ? 'no se conoce' : value;
 export const lessonText = ({statement, applies_when, not_when}: Lesson) =>
   `${statement}\nSe aplica cuando: ${when(applies_when)}\nNo se aplica cuando: ${when(not_when)}`;
 
-const INPUT_KEYS = ['idempotency_key', 'intent', 'reporter', 'observed', 'evidence', 'verdict', 'uncertainty', 'date',
-  'project', 'notes'];
+export const INPUT_KEYS = ['idempotency_key', 'intent', 'reporter', 'observed', 'evidence', 'verdict', 'uncertainty', 'date',
+  'project', 'notes', ...DONE_FIELDS];
 
 function only(data: Record<string, unknown>, keys: string[]) {
   for (const key of Object.keys(data)) if (!keys.includes(key)) throw new CortexError('INVALID_INPUT');
@@ -83,6 +95,29 @@ function proof(data: Record<string, unknown>): Evidence {
   throw new CortexError('INVALID_INPUT');
 }
 
+function done(data: Record<string, unknown>, verdict: Episode['verdict']): Done {
+  const found: Done = {};
+  for (const name of IDENTIFIER_FIELDS) {
+    if (data[name] === undefined) continue;
+    const value = bounded(data[name], MAX_NAME_BYTES);
+    // What is not known is left out: as an identifier, `unknown` would join everything that nobody named.
+    if (!IDENTIFIER.test(value) || value.toLowerCase() === 'unknown') {
+      throw new CortexError('INVALID_INPUT', `${name} is an identifier without spaces, or is left out`);
+    }
+    found[name] = value;
+  }
+  if (data.result_class !== undefined) {
+    found.result_class = RESULT_CLASSES.find(name => name === data.result_class);
+    if (found.result_class === undefined) throw new CortexError('INVALID_INPUT', `result_class is one of ${RESULT_CLASSES.join(', ')}`);
+    if (verdict === 'good') throw new CortexError('INVALID_INPUT', 'result_class is only of a result that was not good');
+  }
+  if (found.step_id !== undefined && found.operation_id === undefined) throw new CortexError('INVALID_INPUT', 'step_id needs operation_id');
+  if (found.method_edition !== undefined && found.method_id === undefined) {
+    throw new CortexError('INVALID_INPUT', 'method_edition needs method_id');
+  }
+  return found;
+}
+
 export function checkEpisode(input: unknown): {key: string; episode: Episode} {
   const data = object(input);
   only(data, INPUT_KEYS);
@@ -99,6 +134,7 @@ export function checkEpisode(input: unknown): {key: string; episode: Episode} {
       only(note, ['record_id', 'version']);
       return {record_id: bounded(note.record_id, MAX_NAME_BYTES), version: integer(note.version, 1, 2)};
     }),
+    ...done(data, verdict),
   }};
 }
 
@@ -113,12 +149,23 @@ function written(key: string, episode: Episode): Array<[string, string]> {
     ['observed', episode.observed], ['uncertainty', episode.uncertainty], ['project', episode.project]];
   // What was not given holds no text of anyone, even if a withdrawn note said just `unknown`.
   return [['idempotency_key', key], ...fields.filter(([, value]) => value !== 'unknown'),
-    ...proofs.map((value): [string, string] => ['evidence', value])];
+    ...proofs.map((value): [string, string] => ['evidence', value]),
+    ...IDENTIFIER_FIELDS.flatMap((name): Array<[string, string]> => episode[name] === undefined ? [] : [[name, episode[name]]])];
 }
+
+// What an episode said that a lesson may be repeating. An identifier without a word in it, as the edition `2`, says nothing:
+// any lesson with that number would go with its episode.
+const saidBy = (key: string, episode: Episode) => written(key, episode).slice(1)
+  .filter(([field, value]) => !(IDENTIFIER_FIELDS as readonly string[]).includes(field) || /\p{L}{3}/u.test(value))
+  .map(([, text]) => text);
 
 // Whether a text says another one whole, word by word, whatever the spaces, capitals, accents and punctuation.
 const words = (text: string) => ` ${loose(text).split(/[^\p{L}\p{N}]+/u).filter(Boolean).join(' ')} `;
 const says = (text: string, other: string) => words(other).trim() !== '' && words(text).includes(words(other));
+
+// The number of the file (`user_version`). It goes up with the first episode that has what the annex A1 added, so that a
+// file without it is left as it was. A greater one is of a later Cortex, and the file is refused untouched.
+const EPISODE_VERSION = 1;
 
 // SQLite keeps this number at byte 68 of its header: it tells an episode file from every other database.
 const APPLICATION_ID = 0x43584550;
@@ -234,6 +281,9 @@ export class EpisodeStore {
       if (now.dev !== seen.dev || now.ino !== seen.ino) throw new CortexError('INVALID_INPUT', 'the episode file changed while it was opened');
       // A deleted episode is overwritten in the file, not only unlinked from its table.
       this.db.exec(`PRAGMA busy_timeout = ${BUSY_MS}; PRAGMA secure_delete = ON`);
+      if (Number(this.db.prepare('PRAGMA user_version').get()!.user_version) > EPISODE_VERSION) {
+        throw new CortexError('UNAVAILABLE', 'EPISODE_STORE_NEWER: this episode file was written by a later Cortex. It was left as it was');
+      }
       if (this.db.prepare('SELECT main_path FROM binding').get()?.main_path !== mainPath) {
         throw new CortexError('UNAVAILABLE', 'EPISODE_STORE_MISMATCH: this episode file belongs to another database');
       }
@@ -283,7 +333,7 @@ export class EpisodeStore {
       const lesson = JSON.parse(row.payload) as Lesson;
       const cited = lesson.episodes.flatMap(id => kept.get(id) ?? []);
       const texts = (which: boolean) => cited.filter(episode => gone.has(episode.id) === which)
-        .flatMap(episode => written(episode.request_key, JSON.parse(episode.payload) as Episode).slice(1).map(([, text]) => text));
+        .flatMap(episode => saidBy(episode.request_key, JSON.parse(episode.payload) as Episode));
       const left = texts(false);
       return cited.every(episode => gone.has(episode.id)) ||
         texts(true).some(text => says(lessonText(lesson), text) && !left.some(other => says(other, text)));
@@ -377,6 +427,7 @@ export class EpisodeStore {
       }
       const id = randomUUID();
       this.db.prepare('INSERT INTO episodes VALUES(?,?,?,?,?,?)').run(id, principal, namespace, key, hash, JSON.stringify(episode));
+      if (DONE_FIELDS.some(name => episode[name] !== undefined)) this.db.exec(`PRAGMA user_version = ${EPISODE_VERSION}`);
       return {episode_id: id, basis: basisOf(episode)};
     });
   }
@@ -391,7 +442,7 @@ export class EpisodeStore {
       const episode = JSON.parse(row.payload) as Episode;
       return {episode_id: row.id, intent: episode.intent, reporter: episode.reporter, observed: episode.observed,
         basis: basisOf(episode), evidence: episode.evidence, verdict: episode.verdict, uncertainty: episode.uncertainty,
-        date: episode.date, project: episode.project, notes: episode.notes};
+        date: episode.date, project: episode.project, notes: episode.notes, ...doneOf(episode)};
     });
   }
 
@@ -400,8 +451,8 @@ export class EpisodeStore {
     return this.views('WHERE principal=? AND namespace=?', principal, namespace);
   }
 
-  // The lessons kept for this scope that may still be shown, each with its episodes and the others that wanted the same in
-  // the same project. With `ids`, only those, and nothing else is looked at.
+  // The lessons kept for this scope that may still be shown, each with its episodes and the others that wanted the same, or
+  // were of the same operation, in the same project. With `ids`, only those, and nothing else is looked at.
   lessons(scope: Scope, ids?: string[]): Array<{lesson: LessonView; episodes: EpisodeView[]}> {
     const {principal, namespace} = scopeFrom(scope);
     const lessons = this.lessonRows('WHERE principal=? AND namespace=?', principal, namespace)
@@ -413,8 +464,9 @@ export class EpisodeStore {
       const {episodes, project} = JSON.parse(payload) as Lesson;
       const wanted = new Set(every.filter(({row, episode}) => episodes.includes(row.id) && episode.intent !== 'unknown')
         .map(({episode}) => loose(episode.intent)));
-      return [id, new Set(every.filter(({row, episode}) => episodes.includes(row.id) ||
-        (episode.project === project && wanted.has(loose(episode.intent)))).map(({row}) => row.id))];
+      const operations = new Set(every.filter(({row}) => episodes.includes(row.id)).flatMap(({episode}) => episode.operation_id ?? []));
+      return [id, new Set(every.filter(({row, episode}) => episodes.includes(row.id) || (episode.project === project &&
+        (wanted.has(loose(episode.intent)) || operations.has(episode.operation_id!)))).map(({row}) => row.id))];
     }));
     const rows = every.map(({row}) => row).filter(row => [...near.values()].some(set => set.has(row.id)));
     const gone = this.withdrawn(rows, namespace);

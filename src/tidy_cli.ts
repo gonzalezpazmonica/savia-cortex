@@ -19,7 +19,7 @@ import { cardRemarks } from './tidy_candidates.ts';
 import type { Prepared, PreparedUnions, Searched, SearchedUnions, SearchNotice, UnionNotice } from './tidy_model.ts';
 import * as said from './tidy_said.ts';
 import { type Remark, remarks, type Report, searchNotes } from './tidy_rules.ts';
-import { type Kind, KIND_NAMES, type LessonEpisode, type LessonReader, type LessonShown, MAX_WAITING, type Reason, type Summary, TidyStore } from './tidy_store.ts';
+import { blockedText, doneText, sharedBy, type Kind, KIND_NAMES, type LessonEpisode, type LessonReader, type LessonShown, MAX_WAITING, type Reason, type Summary, TidyStore } from './tidy_store.ts';
 
 export const TIDY_USAGE = `Usage: cortex ordenar buscar <scope.json> <database> <proposal-store> [--con-modelo [--unir] [--without <record_id>]... [--huella <fingerprint>]] [--json]
        cortex ordenar lista <scope.json> <database> <proposal-store> [--json]
@@ -170,9 +170,13 @@ const VERDICTS: Record<string, string> = {good: 'acabó bien', bad: 'acabó mal'
 
 // Some episodes, each with how it ended and whether it came with a proof.
 export function episodesText(title: string, episodes: LessonEpisode[]): string[] {
-  return episodes.length === 0 ? [] : [`  ${title}`, ...episodes.flatMap(({episode_id, verdict, basis, date, observed, uncertainty}) => [
+  return episodes.length === 0 ? [] : [`  ${title}`, ...episodes.flatMap(episode => {
+    const {episode_id, verdict, basis, date, observed, uncertainty} = episode, done = doneText(episode, value => `«${one(value)}»`);
+    return [
     `  - ${one(episode_id)}: ${VERDICTS[verdict]}; ${date === 'unknown' ? 'sin fecha' : `del ${day(date)}`}; ${basis === 'observed' ? 'nombra una prueba' : 'relato sin prueba'}.`,
-    ...(observed === 'unknown' ? [] : [quote(observed)]), ...(uncertainty === 'unknown' ? [] : ['    Lo que no se sabe:', quote(uncertainty)])])];
+    ...(done === '' ? [] : [`    ${done[0]!.toUpperCase()}${done.slice(1)}.`]),
+    ...(observed === 'unknown' ? [] : [quote(observed)]), ...(uncertainty === 'unknown' ? [] : ['    Lo que no se sabe:', quote(uncertainty)])];
+  })];
 }
 export const casesText = (cases: number, told: number) => `${count(cases, 'caso', 'casos')} con prueba y ${count(told, 'relato', 'relatos')} sin prueba`;
 
@@ -181,9 +185,10 @@ function lessonLines(lesson: LessonShown): string[] {
   return ['  Texto que se guardaría, proyecto y origen:', quote(lesson.text), MARGIN, quote(lesson.project ?? '(sin proyecto)'), quote(lesson.source_ref),
     ...(unknown.length === 0 ? [] : [`  ATENCIÓN: no se conoce ${unknown.join(' ni ')}.`]),
     ...episodesText(`La respaldan ${casesText(lesson.cases, lesson.told)} (los que tienen la misma prueba cuentan como uno):`, lesson.episodes),
-    ...episodesText('Con la misma intención, acabaron al revés:', lesson.ended_otherwise),
-    ...episodesText('Con la misma intención, no concluyentes:', lesson.inconclusive),
-    ...episodesText('Con la misma intención, acabaron igual y no se citan:', lesson.ended_alike),
+    ...(lesson.blocked === undefined ? [] : [`  Además, ${blockedText(lesson.blocked)}.`]),
+    ...episodesText(`${sharedBy(lesson)}, acabaron al revés:`, lesson.ended_otherwise),
+    ...episodesText(`${sharedBy(lesson)}, no concluyentes:`, lesson.inconclusive),
+    ...episodesText(`${sharedBy(lesson)}, acabaron igual y no se citan:`, lesson.ended_alike),
     '  Es una propuesta: que haya pasado así no quiere decir que vuelva a pasar.'];
 }
 

@@ -40,12 +40,29 @@ export type Source = 'rule' | {model: string};
 export type LessonRef = {lesson_id: string; file: string; seen: string[]};
 // An episode as `cortex episodes` gives it.
 export type LessonEpisode = {episode_id: string; intent: string; reporter: string; observed: string; basis: string; evidence: unknown;
-  verdict: string; uncertainty: string; date: string; project: string; notes: unknown};
+  verdict: string; uncertainty: string; date: string; project: string; notes: unknown; operation_id?: string; step_id?: string;
+  method_id?: string; method_edition?: string; result_class?: string};
 // A lesson as the person is shown it; null is what is not known. `text` and `source_ref` are what a yes saves. `cases` are the
-// episodes that hold it, those with the same proof as one, and `told` the ones without a proof. The rest wanted the same.
+// episodes that hold it, those with the same proof as one, and `told` the ones without a proof; `blocked`, those that could not
+// be run, which are neither. The rest wanted the same or were of the same operation.
 export type LessonShown = {statement: string; applies_when: string | null; not_when: string | null; project: string | null; text: string;
-  source_ref: string; observed_at: string | null; cases: number; told: number; episodes: LessonEpisode[]; ended_otherwise: LessonEpisode[];
+  source_ref: string; observed_at: string | null; cases: number; told: number; blocked?: number; episodes: LessonEpisode[]; ended_otherwise: LessonEpisode[];
   inconclusive: LessonEpisode[]; ended_alike: LessonEpisode[]};
+const CLASSES: Record<string, string> = {method_failure: 'fallo del método', environment_block: 'bloqueo del entorno, no se pudo ejecutar (no cuenta como fallo del método)',
+  execution_failure: 'fallo de ejecución, se ejecutó mal', unknown: 'no se sabe'};
+// What an episode says of its operation and method, for a person, by the terminal and in the forms; `quoted` marks the words
+// of others. Nothing when it says nothing of them.
+export function doneText({operation_id, step_id, method_id, method_edition, result_class}: LessonEpisode, quoted: (text: string) => string): string {
+  const named = (name: string, value: string | undefined) => value === undefined ? [] : [`${name} ${quoted(value)}`];
+  return [...named('operación', operation_id), ...named('paso', step_id), ...named('método', method_id), ...named('edición', method_edition),
+    ...(result_class === undefined ? [] : [`clase: ${CLASSES[result_class]}`])].join(', ');
+}
+export const blockedText = (blocked: number) => blocked === 1 ? '1 bloqueo del entorno, que no cuenta como fallo del método' :
+  `${blocked} bloqueos del entorno, que no cuentan como fallo del método`;
+// What the other episodes of a card share with those it cites.
+export const sharedBy = ({episodes}: LessonShown) =>
+  episodes.some(episode => episode.operation_id !== undefined) ? 'Con la misma intención u operación' : 'Con la misma intención';
+
 // The lessons of one episode file, those that may still be shown.
 export type LessonsHeld = (scope: Scope, ids: string[]) => Map<string, LessonShown>;
 // Opens that file for as long as `use` runs; with `hold`, nobody else changes it meanwhile. The tray does not know how: who opens

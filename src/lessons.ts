@@ -21,7 +21,10 @@ export type Repeated = {intent: string; project: string | null; cases: number; t
   ended_otherwise: EpisodeView[]; inconclusive: EpisodeView[]; waiting: string[]};
 // `answered` and `short_of_proof` are how many more repeat: those that the person has answered with nothing new since, and those
 // that only get to `min` with accounts without a proof.
-export type LookReply = {schema_version: 1; min: number; repeated: Repeated[]; answered: number; short_of_proof: number};
+export type RepeatedOperation = Omit<Repeated, 'intent'> & {operation_id: string; result_class: string};
+// `repeated_operations` is only there when there is one.
+export type LookReply = {schema_version: 1; min: number; repeated: Repeated[]; repeated_operations?: RepeatedOperation[];
+  answered: number; short_of_proof: number};
 
 const refused = (at: number, why: string) => new CortexError('INVALID_INPUT', `lesson ${at + 1}: ${why}. Nothing was proposed`);
 
@@ -103,7 +106,10 @@ function withEpisodes<T>(main: Store, {database, episodes}: Paths, use: (store: 
   try { return use(store); } finally { store.close(); }
 }
 
-const decisive = (episode: EpisodeView) => episode.verdict === 'good' || episode.verdict === 'bad';
+// It could not be run: that says nothing of the method, so it is no case of a failure and decides nothing (SC-026 annex A1).
+const blocked = (episode: EpisodeView) => episode.result_class === 'environment_block';
+const failed = (episode: EpisodeView) => episode.verdict === 'bad' && !blocked(episode);
+const decisive = (episode: EpisodeView) => episode.verdict === 'good' || failed(episode);
 const orNull = (value: string) => value === 'unknown' ? null : value;
 
 function shownFrom(lesson: Lesson, episodes: EpisodeView[]): LessonShown {
@@ -111,9 +117,11 @@ function shownFrom(lesson: Lesson, episodes: EpisodeView[]): LessonShown {
   const others = episodes.filter(episode => !cited.includes(episode));
   const ends = new Set(cited.filter(decisive).map(episode => episode.verdict));
   const alike = (episode: EpisodeView) => ends.size === 1 && ends.has(episode.verdict);
+  const held = cited.filter(blocked).length;
   return {statement: lesson.statement, applies_when: orNull(lesson.applies_when), not_when: orNull(lesson.not_when), project: orNull(lesson.project),
     text: lessonText(lesson), source_ref: `lesson from episodes: ${cited.map(episode => episode.episode_id).join(', ')}`,
-    observed_at: cited.map(episode => episode.date).filter(date => date !== 'unknown').sort().at(-1) ?? null, ...counted(cited), episodes: cited,
+    observed_at: cited.map(episode => episode.date).filter(date => date !== 'unknown').sort().at(-1) ?? null, ...counted(cited.filter(episode => !blocked(episode))),
+    ...(held > 0 && {blocked: held}), episodes: cited,
     ended_otherwise: others.filter(episode => decisive(episode) && !alike(episode)), inconclusive: others.filter(episode => !decisive(episode)),
     ended_alike: others.filter(episode => decisive(episode) && alike(episode))};
 }
@@ -162,7 +170,7 @@ export function propose(tray: TidyStore, main: Store, owner: Scope, paths: Paths
         if (main.sameText(scope.namespace, lessonText(lesson), [], {kind: null, project: orNull(lesson.project)}).identical.length > 0) {
           return {outcome: 'already_saved' as const, proposal_id: null};
         }
-        if (before.length > 0 && !lesson.episodes.some(id => isNewCase(views.get(id)!, seenIn(before, views)))) {
+        if (before.length > 0 && !lesson.episodes.some(id => isNewCase(views.get(id)!, seenIn(before, views, kept)))) {
           return {outcome: 'answered_before' as const, proposal_id: null};
         }
         if (room() <= 0) return {outcome: 'left_out' as const, proposal_id: null};
@@ -178,44 +186,96 @@ export function propose(tray: TidyStore, main: Store, owner: Scope, paths: Paths
   });
 }
 
-// The episodes that the person had in front when they answered these.
-type Seen = {ids: Set<string>; episodes: EpisodeView[]};
-function seenIn(rows: TidyRow[], views: Map<string, EpisodeView>): Seen {
-  const ids = new Set(rows.filter(row => row.state !== 'waiting').flatMap(row => row.lesson!.seen));
-  return {ids, episodes: [...ids].flatMap(id => views.get(id) ?? [])};
+// The episodes that the person had in front when they answered these, and the ones that those lessons cite.
+type Seen = {ids: Set<string>; episodes: EpisodeView[]; cited: EpisodeView[]};
+function seenIn(rows: TidyRow[], views: Map<string, EpisodeView>, lessons: Array<Lesson & {lesson_id: string}>): Seen {
+  const answered = rows.filter(row => row.state !== 'waiting');
+  const ids = new Set(answered.flatMap(row => row.lesson!.seen));
+  const asked = new Set(answered.map(row => row.lesson!.lesson_id));
+  const cited = lessons.filter(lesson => asked.has(lesson.lesson_id)).flatMap(lesson => lesson.episodes);
+  return {ids, episodes: [...ids].flatMap(id => views.get(id) ?? []), cited: cited.flatMap(id => views.get(id) ?? [])};
 }
 // Nothing new: one of those, or another account of the same proof.
 const isKnown = (episode: EpisodeView, {ids, episodes}: Seen) => ids.has(episode.episode_id) || episodes.some(other => sameProof(episode, other));
-// Something new about what was answered. A card has every episode there is of the intent of those it cites, so another one of
-// that intent came after the answer. One of something else, or without an intent, says nothing of it nor when it came.
-const isNewCase = (episode: EpisodeView, seen: Seen) => !isKnown(episode, seen) && episode.intent !== 'unknown' &&
-  seen.episodes.some(other => other.project === episode.project && loose(other.intent) === loose(episode.intent));
+const sameIntent = (a: EpisodeView, b: EpisodeView) => a.intent !== 'unknown' && a.project === b.project && loose(a.intent) === loose(b.intent);
+const sameOperation = (a: EpisodeView, b: EpisodeView) => a.operation_id !== undefined && a.project === b.project && a.operation_id === b.operation_id;
+// Something new about what was answered. A card has every episode there is of the intents and the operations of those it
+// cites, so another one of them came after the answer. One of something else says nothing of it nor when it came. What is on
+// the card only for its operation does not speak for its intent: the card did not have all of that intent.
+const isNewCase = (episode: EpisodeView, seen: Seen) => !isKnown(episode, seen) &&
+  ([...seen.cited, ...seen.episodes.filter(other => other.operation_id === undefined)].some(other => sameIntent(episode, other)) ||
+    seen.cited.some(other => sameOperation(episode, other)));
 
-// What repeats: the episodes of one intent and project that ended badly, from `min` cases with a proof on. It only says so, with
-// the cases in front.
+// Episodes by what they share.
+function grouped(episodes: EpisodeView[], by: (episode: EpisodeView) => unknown[] | undefined): EpisodeView[][] {
+  const groups = new Map<string, EpisodeView[]>();
+  for (const episode of episodes) {
+    const shared = by(episode);
+    if (shared === undefined) continue;
+    const key = JSON.stringify(shared);
+    groups.set(key, [...groups.get(key) ?? [], episode]);
+  }
+  return [...groups.values()];
+}
+
+// What repeats: the episodes of one intent and project that ended badly, from `min` cases with a proof on; and those of one
+// operation, class of result and project. It only says so, with the cases in front. What one kind of group counts the other does
+// not, neither the episode nor its proof: the intents go first, as they did before the operations, the operations take what is
+// left, and those short of proof are counted last.
 export function look(tray: TidyStore | undefined, main: Store, owner: Scope, paths: Paths, least: number = MIN_CASES): LookReply {
   const scope = scopeFrom(owner);
   const min = integer(least, 2, MAX_MIN);
   const [every, lessons] = withEpisodes(main, paths, store => [store.list(scope), store.lessons(scope).map(({lesson}) => lesson)]);
   const rows = tray ? tray.lessons(main, scope, held => held) : [];
-  const seen = seenIn(rows, new Map(every.map(episode => [episode.episode_id, episode])));
-  const groups = new Map<string, EpisodeView[]>();
-  for (const episode of every) {
-    if (episode.intent === 'unknown') continue;
-    const key = JSON.stringify([loose(episode.intent), episode.project]);
-    groups.set(key, [...groups.get(key) ?? [], episode]);
-  }
+  const seen = seenIn(rows, new Map(every.map(episode => [episode.episode_id, episode])), lessons);
   const reply: LookReply = {schema_version: 1, min, repeated: [], answered: 0, short_of_proof: 0};
-  for (const group of groups.values()) {
-    const bad = group.filter(episode => episode.verdict === 'bad');
+  const among = (episode: EpisodeView, taken: EpisodeView[]) => taken.some(other => other === episode || sameProof(other, episode));
+  const byIntent: EpisodeView[] = [], byOperation: EpisodeView[] = [];
+  const short: {intents: EpisodeView[][]; operations: EpisodeView[][]} = {intents: [], operations: []};
+
+  // Takes what is answered or listed; what only gets there with accounts waits for the end. Gives the counts of what is listed.
+  const take = (bad: EpisodeView[], taken: EpisodeView[], later: EpisodeView[][]) => {
     const {cases, told} = counted(bad);
-    if (cases + told < min) continue;
-    if (bad.every(episode => isKnown(episode, seen))) { reply.answered++; continue; }
-    if (cases < min) { reply.short_of_proof++; continue; }
-    const about = new Set(lessons.filter(lesson => lesson.episodes.some(id => group.some(episode => episode.episode_id === id))).map(lesson => lesson.lesson_id));
-    reply.repeated.push({intent: bad[0].intent, project: orNull(bad[0].project), cases, told, episodes: bad,
-      ended_otherwise: group.filter(episode => episode.verdict === 'good'), inconclusive: group.filter(episode => !decisive(episode)),
-      waiting: rows.filter(row => row.state === 'waiting' && about.has(row.lesson!.lesson_id)).map(row => row.proposal_id)});
+    if (cases + told < min) return undefined;
+    const answered = bad.every(episode => isKnown(episode, seen));
+    if (!answered && cases < min) { later.push(bad); return undefined; }
+    taken.push(...bad);
+    if (!answered) return {cases, told};
+    reply.answered++;
+    return undefined;
+  };
+  const about = (group: EpisodeView[]) => {
+    const cited = new Set(lessons.filter(lesson => lesson.episodes.some(id => group.some(episode => episode.episode_id === id)))
+      .map(lesson => lesson.lesson_id));
+    return {ended_otherwise: group.filter(episode => episode.verdict === 'good'), inconclusive: group.filter(episode => !decisive(episode)),
+      waiting: rows.filter(row => row.state === 'waiting' && cited.has(row.lesson!.lesson_id)).map(row => row.proposal_id)};
+  };
+
+  for (const group of grouped(every, episode => episode.intent === 'unknown' ? undefined : [loose(episode.intent), episode.project])) {
+    const bad = group.filter(failed);
+    const found = take(bad, byIntent, short.intents);
+    if (found) reply.repeated.push({intent: bad[0].intent, project: orNull(bad[0].project), ...found, episodes: bad, ...about(group)});
+  }
+  for (const group of grouped(every, episode => episode.operation_id === undefined ? undefined : [episode.operation_id, episode.project])) {
+    for (const same of grouped(group.filter(failed), episode => episode.result_class === undefined ? undefined : [episode.result_class])) {
+      const bad = same.filter(episode => !among(episode, byIntent) && !among(episode, byOperation));
+      const found = take(bad, byOperation, short.operations);
+      if (found) {
+        (reply.repeated_operations ??= []).push({operation_id: bad[0].operation_id!, result_class: bad[0].result_class!,
+          project: orNull(bad[0].project), ...found, episodes: bad, ...about(group)});
+      }
+    }
+  }
+  const counting = [...byOperation];
+  for (const bad of short.intents) {
+    if (bad.some(episode => among(episode, byOperation))) continue;
+    reply.short_of_proof++;
+    counting.push(...bad);
+  }
+  for (const bad of short.operations) {
+    if (bad.some(episode => among(episode, byIntent) || among(episode, counting))) continue;
+    reply.short_of_proof++;
+    counting.push(...bad);
   }
   return reply;
 }
