@@ -314,9 +314,11 @@ test('A3 C4: withdrawn, the reply is the one there was before the note was saved
   const w = world(t);
   w.note('El horno Arce del faro', 'faro');
   w.note('El horno Arce de todos');
-  const ask = () => ['card', 'summary'].map(layer => w.wide('horno Arce leña', {layer}));
+  const ask = () => ['card', 'summary'].flatMap(layer => [{}, {expand: true}].map(more => checked(w.wide('horno Arce leña', {layer, ...more}))));
   const before = ask();
   const gone = w.note('Leña del horno Arce\nsegunda línea');
+  // While it stands, each of these replies gives it, as one without a project.
+  for (const reply of ask()) assert.equal(items(reply).find(item => item.id === gone)?.from, 'projectless');
   assert.notDeepEqual(ask(), before);
   w.revoke(gone);
   assert.deepEqual(ask(), before);
@@ -326,10 +328,17 @@ test('A3 C4: replaced, a note without a project gives nothing of the old text', 
   const w = world(t);
   const old = w.note('El horno Arce quemaba zarzaparrilla');
   const now = w.correct(old, 'El horno Arce quema leña');
-  const reply = checked(w.wide('horno Arce zarzaparrilla'));
-  assert.deepEqual(ids(reply), [now]);
-  assert.ok(!serialize(reply).includes('quemaba') && !serialize(reply).includes(old));
-  assert.deepEqual(reply.coverage.terms.find((term: Dict) => term.term === 'zarzaparrilla'), {term: 'zarzaparrilla', found: false});
+  // A database where the new text was the only one there ever was.
+  const never = world(t);
+  never.note('El horno Arce quema leña', undefined, {source_ref: 'synthetic:new'});
+  for (const layer of ['card', 'summary']) for (const more of [{}, {expand: true}]) {
+    const reply = checked(w.wide('horno Arce zarzaparrilla', {layer, ...more}));
+    assert.deepEqual(items(reply).map(item => [item.id, item.from]), [[now, 'projectless']]);
+    assert.ok(!serialize(reply).includes('quemaba') && !serialize(reply).includes(old));
+    assert.deepEqual(reply.coverage.terms.find((term: Dict) => term.term === 'zarzaparrilla'), {term: 'zarzaparrilla', found: false});
+    // Texts, origins and counts; identifiers and the snapshot are of each database.
+    assert.equal(settled(reply), settled(never.wide('horno Arce zarzaparrilla', {layer, ...more})), layer);
+  }
 });
 
 // ── C5: intentions ─────────────────────────────────────────────────────────

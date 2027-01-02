@@ -500,6 +500,22 @@ function plain(w: World, reply: Dict, file = w.path): string {
 }
 
 const GONE = 'amapola';
+// With `include_projectless`: no note of `pair` has a project, so all that is given or counted is without one. What is
+// left once that is taken off is a reply as any other.
+function checkedShared(reply: Dict): Dict {
+  const plain = structuredClone(reply);
+  const {from, ...coverage} = plain.coverage;
+  assert.deepEqual(from, {project: {included: 0, left_out: 0}, projectless: {included: coverage.included, left_out: coverage.left_out}});
+  const strip = (value: unknown) => {
+    if (!value || typeof value !== 'object') return;
+    if ('id' in value) { assert.equal((value as Dict).from, 'projectless'); delete (value as Dict).from; }
+    Object.values(value).forEach(strip);
+  };
+  SECTIONS.forEach(name => strip(plain[name]));
+  (coverage.expansion ? checkedWide : checked)({...plain, coverage});
+  return reply;
+}
+
 // `extra`: with notes and claims that are then withdrawn; `leave` withdraws them.
 function pair(t: TestContext, options: Dict = {}) {
   const build = (extra: boolean, more: Dict = {}) => {
@@ -528,9 +544,12 @@ function pair(t: TestContext, options: Dict = {}) {
   const never = build(false), had = build(true, options);
   const compare = (file = had.w.path) => {
     for (const intent of ['el faro Mirto gira', 'sirena', 'faro', `${GONE} noche`, 'objeción perdida', 'frase del faro Mirto']) {
-      for (const extra of [{}, {layer: 'card'}, {max_bytes: MIN}, {max_bytes: MAX}]) {
-        const reply = checked(had.w.reader(file)({intent, ...extra}));
-        assert.equal(plain(had.w, reply, file), plain(never.w, checked(never.w.ask(intent, extra))), intent);
+      const sizes = [{}, {layer: 'card'}, {max_bytes: MIN}, {max_bytes: MAX}];
+      const shared = {project: 'faro', include_projectless: true};
+      for (const extra of sizes.flatMap(size => [size, {...size, ...shared}, {...size, ...shared, expand: true}]) as Dict[]) {
+        const check = extra.include_projectless ? checkedShared : checked;
+        const reply = check(had.w.reader(file)({intent, ...extra}));
+        assert.equal(plain(had.w, reply, file), plain(never.w, check(never.w.ask(intent, extra))), `${intent} ${JSON.stringify(extra)}`);
         const said = JSON.stringify({...reply, coverage: 0});
         for (const part of [GONE, ...had.gone]) assert.ok(!said.includes(part), part);
       }
