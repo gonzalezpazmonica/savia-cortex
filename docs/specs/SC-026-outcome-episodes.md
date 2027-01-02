@@ -2,6 +2,8 @@
 
 **Status:** PROPOSED (2026-12-28). Not accepted. **Contract:** [episodes-v0](../contracts/episodes-v0.md). **Guide:** [episodes](../guides/episodes.md). **Depends on:** [SC-014](SC-014-withdrawn-content-seen-again.md).
 
+[Annex A1](SC-026-A1-operation-method.md) (PROPOSED) adds the operation, the method and the class of the result.
+
 ## What changes
 
 A new local command, `cortex episodes` (record, list, show, forget), keeps short accounts of what happened when something was done, in a file the person names. One new read of the store, `withdrawnAmong`, says which notes and which texts that file may no longer show.

@@ -27,6 +27,16 @@ Without `evidence` the episode is kept as `told`: the account of who reports it.
 
 `list`, `show <episode_id>` and `forget <episode_id>` take the same three files. All fields, ceilings and errors are in the [contract](../contracts/episodes-v0.md).
 
+## When you follow a method
+
+If you ran an operation by a written method, say which, and why it did not end well:
+
+```json
+{"operation_id": "publish-site", "step_id": "build-images", "method_id": "static-deploy", "method_edition": "2", "result_class": "environment_block"}
+```
+
+Add them to the fields above. They are identifiers without spaces, not sentences. `environment_block` means that it could not be run, so it does not count against the method; `method_failure`, that the method was wrong; `execution_failure`, that it was run badly. Three bad results of the same class in one operation are reported by `cortex lessons look` even if you described each attempt in other words.
+
 ## What not to put in
 
 - **Whole conversations or logs.** Write the one thing that happened; each field is small on purpose.

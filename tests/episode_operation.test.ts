@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { chmodSync, copyFileSync, readFileSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import { test, type TestContext } from 'node:test';
 import { EpisodeStore, INPUT_KEYS } from '../src/episode_store.ts';
@@ -318,6 +319,31 @@ test('C4: a refused record raises no number', t => {
   db.close();
 });
 
+test('C4: a process killed before the commit leaves neither the episode nor the number', t => {
+  const f = space(t);
+  f.episode();
+  const url = (file: string) => JSON.stringify(pathToFileURL(join(root, file)).href);
+  const script = `
+    const {EpisodeStore} = await import(${url('src/episode_store.ts')});
+    const {Store} = await import(${url('src/store.ts')});
+    const main = new Store(${JSON.stringify(f.database)}, true);
+    const store = new EpisodeStore(${JSON.stringify(f.file)}, {mainPath: ${JSON.stringify(f.database)}, main});
+    const {DatabaseSync} = await import('node:sqlite');
+    const exec = DatabaseSync.prototype.exec;
+    DatabaseSync.prototype.exec = function (sql) {
+      if (sql === 'COMMIT' && this.prepare("SELECT 1 FROM sqlite_schema WHERE name='episodes'").get() &&
+        this.prepare('SELECT 1 FROM episodes WHERE request_key=?').get('cut')) process.kill(process.pid, 'SIGKILL');
+      return exec.call(this, sql);
+    };
+    store.record(${JSON.stringify(scope)}, {idempotency_key: 'cut', operation_id: 'op'});`;
+  const killed = spawnSync(process.execPath, [...NODE_FLAGS, '--input-type=module', '-e', script], {encoding: 'utf8', timeout: HANG_MS});
+  assert.equal(killed.signal, 'SIGKILL', killed.stderr);
+  assert.equal(f.list().length, 1);
+  const db = new DatabaseSync(f.file, {readOnly: true});
+  assert.equal(db.prepare('PRAGMA user_version').get()!.user_version, 0);
+  db.close();
+});
+
 // ── C5: what was withdrawn or forgotten ────────────────────────────────────
 
 const MARKER = 'zurcidora-esmeralda-7731';
@@ -327,6 +353,13 @@ const FREE_TEXT = ['idempotency_key', 'intent', 'reporter', 'observed', 'uncerta
 test('C5: every field of an episode is of the walk below or cannot hold the text of anyone', () => {
   const closed = ['evidence', 'verdict', 'date', 'notes', 'result_class'];
   assert.deepEqual([...INPUT_KEYS].sort(), [...FREE_TEXT, ...closed].sort());
+});
+
+// A way of reading the episode file that is added has to be walked below, and this turns red until it is said here.
+test('C5: the file of episodes is read by these methods and no other', () => {
+  const known = ['constructor', 'close', 'withdrawn', 'rows', 'lessonRows', 'unheld', 'fallen', 'remove', 'transaction', 'purge', 'clean',
+    'compact', 'record', 'views', 'shown', 'list', 'lessons', 'addLesson', 'show', 'forget'];
+  assert.deepEqual(Object.getOwnPropertyNames(EpisodeStore.prototype).sort(), known.sort());
 });
 
 // Every way out of an episode. A way out that is added goes here.

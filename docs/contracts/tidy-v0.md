@@ -315,8 +315,9 @@ Proposed with [SC-004 annex A1](../specs/SC-004-A1-lesson-candidates.md). A card
 | `text`, `project`, `source_ref`, `observed_at` | Exactly what a yes saves. `source_ref` names the episodes; `observed_at` is the latest date of them, or that of the proposal |
 | `statement`, `applies_when`, `not_when` | Its three parts. A `when` that is null is not known: point it out |
 | `episodes` | The ones that hold it, whole, as `cortex episodes show` gives them |
-| `cases`, `told` | How many of those are cases with a proof, those that share one as one, and how many accounts without a proof |
-| `ended_otherwise`, `inconclusive`, `ended_alike` | The other episodes of the same intent and project: with the opposite result, with none that decides (`partial`, `unknown`), and with the same one |
+| `cases`, `told` | How many of those are cases with a proof, those that share one as one, and how many accounts without a proof. A blocked environment is neither |
+| `blocked` | How many of those are a blocked environment; only there when there is one |
+| `ended_otherwise`, `inconclusive`, `ended_alike` | The other episodes of the same project and of the same intent or operation: with the opposite result, with none that decides (`partial`, `unknown`, a blocked environment), and with the same one |
 
 Its answers are `approve`, `reject` and `later`, without `record_id`. The hash covers all of the card, so an episode recorded or forgotten since is `HASH_MISMATCH`.
 
