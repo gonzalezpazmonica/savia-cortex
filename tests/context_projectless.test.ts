@@ -784,9 +784,9 @@ test('A3 with A2: what is followed from a note without a project keeps every fil
     assert.deepEqual(reply.objections.map((item: Dict) => item.id), [against], layer);
     assert.deepEqual(reply.coverage.expansion, {added: 5, left_out: 0, other_project: 2}, layer);
     assert.deepEqual(reply.pending.map((item: Dict) => item.id), [waits], layer);
-    // One round only: the condition of a condition stays a reference.
-    assert.ok(!ids(reply).includes(second), layer);
-    for (const hidden of [other, elsewhere, theirs, gone, 'obrador', 'escalón', 'termómetro', 'niebla']) {
+    // One round only, and what another project disputes is not brought: both stay references, never elements.
+    for (const id of [second, elsewhere]) assert.ok(!ids(reply).includes(id), `${layer}: ${id}`);
+    for (const hidden of [other, theirs, gone, 'obrador', 'escalón', 'termómetro', 'niebla']) {
       assert.ok(!serialize(reply).includes(hidden), `${layer}: ${hidden}`);
     }
   }
