@@ -570,3 +570,88 @@ test('C6: a card of episodes without the fields is the one of before', {timeout:
   assert.deepEqual(Object.keys(given.episodes[0]),
     ['held_as', 'episode_id', 'verdict', 'basis', 'date', 'untrusted_observed', 'untrusted_uncertainty']);
 });
+
+// ── An answer is about one group, known by its whole key ───────────────────
+
+// An episode of the table: intent, class of the operation (none: an episode without the fields of the annex) and more.
+const method = (intent: string, more: Json = {}): Json => ({intent, operation_id: 'op-publicar', result_class: 'method_failure', ...more});
+const execution = (intent: string): Json => method(intent, {result_class: 'execution_failure'});
+const old = (intent: string, more: Json = {}): Json => ({intent, ...more});
+const run = (id: string): Json => ({evidence: [{kind: 'run', id}]});
+const told = {evidence: undefined};
+const [A, B, C, D] = ['preparar las fotos', 'subir el texto', 'avisar al equipo', 'revisar los enlaces'];
+const three = (make: (intent: string) => Json, intent: string) => [make(intent), make(intent), make(intent)];
+
+// What is listed, each group by the places of its episodes in the row, and how many are answered.
+type Listed = {intents?: number[][]; operations?: number[][]; answered?: number; short?: number};
+type Row = {name: string; episodes: Json[]; cite: number[]; before: Listed; after: Listed; reply?: string; forget?: number[]};
+
+const ANSWERS: Row[] = [
+  {name: 'same intents with two classes: a no about one class leaves the other',
+    episodes: [execution(A), execution(B), execution(C), method(A), method(B), method(C)], cite: [0, 1, 2],
+    before: {operations: [[0, 1, 2], [3, 4, 5]]}, after: {operations: [[3, 4, 5]], answered: 1}},
+  {name: 'one intent with two classes is one group, and one answer',
+    episodes: [...three(execution, A), ...three(method, A)], cite: [0, 1, 2],
+    before: {intents: [[0, 1, 2, 3, 4, 5]]}, after: {answered: 1}},
+  {name: 'one operation with two intents that repeat: a no about one leaves the other',
+    episodes: [...three(method, A), ...three(method, B)], cite: [0, 1, 2],
+    before: {intents: [[0, 1, 2], [3, 4, 5]]}, after: {intents: [[3, 4, 5]], answered: 1}},
+  {name: 'a no about an intent leaves the group of the operation told in other words',
+    episodes: [...three(method, A), method(B), method(C), method(D)], cite: [0, 1, 2],
+    before: {intents: [[0, 1, 2]], operations: [[3, 4, 5]]}, after: {operations: [[3, 4, 5]], answered: 1}},
+  {name: 'a no about the operation leaves the intent',
+    episodes: [...three(method, A), method(B), method(C), method(D)], cite: [3, 4, 5],
+    before: {intents: [[0, 1, 2]], operations: [[3, 4, 5]]}, after: {intents: [[0, 1, 2]], answered: 1}},
+  {name: 'a card that cites words of two intents is about their operation, not about either intent',
+    episodes: [...three(method, A), method(B), method(C), method(D)], cite: [0, 3, 4],
+    before: {intents: [[0, 1, 2]], operations: [[3, 4, 5]]}, after: {intents: [[0, 1, 2]], answered: 1}},
+  {name: 'with old episodes: a no about their intent leaves the operation',
+    episodes: [...three(old, A), method(B), method(C), method(D)], cite: [0, 1, 2],
+    before: {intents: [[0, 1, 2]], operations: [[3, 4, 5]]}, after: {operations: [[3, 4, 5]], answered: 1}},
+  {name: 'with old episodes: a no about the operation leaves their intent',
+    episodes: [...three(old, A), method(B), method(C), method(D)], cite: [3, 4, 5],
+    before: {intents: [[0, 1, 2]], operations: [[3, 4, 5]]}, after: {intents: [[0, 1, 2]], answered: 1}},
+  {name: 'old episodes of two intents cited by one lesson answer for both, as before',
+    episodes: [...three(old, A), ...three(old, B)], cite: [0, 3],
+    before: {intents: [[0, 1, 2], [3, 4, 5]]}, after: {answered: 2}},
+  {name: 'two intents that tell the same runs are still two groups',
+    episodes: [A, B].flatMap(intent => ['x', 'y', 'z'].map(id => old(intent, run(id)))), cite: [0, 1, 2],
+    before: {intents: [[0, 1, 2], [3, 4, 5]]}, after: {intents: [[3, 4, 5]], answered: 1}},
+  {name: 'an intent short of proof takes nothing from the group of the operation, answered or not',
+    episodes: [method(A), method(A), method(A, told), method(B)], cite: [0, 1, 2],
+    before: {operations: [[0, 1, 2, 3]]}, after: {operations: [[0, 1, 2, 3]]}},
+  {name: 'an intent short of proof that was answered is counted once as answered',
+    episodes: [method(A), method(A), method(A, told)], cite: [0, 1, 2],
+    before: {short: 1}, after: {answered: 1}},
+  {name: 'putting a card off answers nothing',
+    episodes: [method(A), method(B), method(C)], cite: [0, 1, 2], reply: 'later',
+    before: {operations: [[0, 1, 2]]}, after: {operations: [[0, 1, 2]]}},
+  {name: 'a yes answers the same group as a no, and no other',
+    episodes: [execution(A), execution(B), execution(C), method(A), method(B), method(C)], cite: [0, 1, 2], reply: 'approve',
+    before: {operations: [[0, 1, 2], [3, 4, 5]]}, after: {operations: [[3, 4, 5]], answered: 1}},
+  {name: 'when some cited are forgotten, a card of an operation does not turn into one of the intent that is left',
+    episodes: [method(A), method(B), method(C), old(C), old(C)], cite: [0, 1, 2], forget: [0, 1],
+    before: {intents: [[2, 3, 4]]}, after: {intents: [[2, 3, 4]]}},
+  {name: 'when a cited old episode is forgotten its intent stays answered, as before',
+    episodes: [...three(old, A), old(A)], cite: [0, 1], forget: [0],
+    before: {intents: [[0, 1, 2, 3]]}, after: {answered: 1}},
+];
+
+for (const row of ANSWERS) {
+  test(`R2: ${row.name}`, t => {
+    const f = space(t);
+    const ids = row.episodes.map(more => f.episode(more));
+    const listed = (): Required<Listed> => {
+      const reply = f.look();
+      const places = (groups: Json[] = []) => groups.map(group => group.episodes.map((item: Json) => ids.indexOf(item.episode_id)));
+      return {intents: places(reply.repeated), operations: places(reply.repeated_operations), answered: reply.answered,
+        short: reply.short_of_proof};
+    };
+    const expected = (more: Listed): Required<Listed> => ({intents: [], operations: [], answered: 0, short: 0, ...more});
+    assert.deepEqual(listed(), expected(row.before), 'before the answer');
+    f.suggest([f.claim(row.cite.map(at => ids[at]!))]);
+    f.answer(f.show(), row.reply ?? 'reject');
+    for (const at of row.forget ?? []) f.episodes(store => store.forget(scope, ids[at]!));
+    assert.deepEqual(listed(), expected(row.after), 'after the answer');
+  });
+}
