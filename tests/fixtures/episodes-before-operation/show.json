@@ -1,0 +1,1 @@
+{"schema_version":1,"episode":{"episode_id":"69aaa810-522a-4d74-a2e7-6082b829f3db","intent":"publicar la web de muestra","reporter":"asistente inventado","observed":"paró en el paso 1","basis":"observed","evidence":[{"kind":"run","id":"run-1"}],"verdict":"bad","uncertainty":"unknown","date":"2026-12-01T09:00:00.000Z","project":"muestra","notes":"unknown"}}

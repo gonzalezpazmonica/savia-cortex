@@ -1,0 +1,11 @@
+PRAGMA application_id = 1129858384;
+CREATE TABLE episodes (
+    id TEXT PRIMARY KEY, principal TEXT NOT NULL, namespace TEXT NOT NULL, request_key TEXT NOT NULL,
+    payload_hash TEXT NOT NULL, payload TEXT NOT NULL, UNIQUE(principal, namespace, request_key)
+  ) STRICT;
+CREATE TABLE binding (one INTEGER PRIMARY KEY CHECK (one = 1), main_path TEXT NOT NULL) STRICT;
+INSERT INTO episodes VALUES('69aaa810-522a-4d74-a2e7-6082b829f3db','fixture','alpha','viejo-1','ca6b5254b392c8cbeacfc006299020958f2e35dd7cf6924a8696b8b8568d3d90','{"intent":"publicar la web de muestra","reporter":"asistente inventado","observed":"paró en el paso 1","evidence":[{"kind":"run","id":"run-1"}],"verdict":"bad","uncertainty":"unknown","date":"2026-12-01T09:00:00.000Z","project":"muestra","notes":"unknown"}');
+INSERT INTO episodes VALUES('48f7473d-2fba-4d37-9bd7-1d33c6112344','fixture','alpha','viejo-2','14e2fe05fe9a4af3ae8916f5be5268493d9583993a68ed4b7209a20f3b01e8fe','{"intent":"publicar la web de muestra","reporter":"asistente inventado","observed":"paró en el paso 2","evidence":[{"kind":"run","id":"run-2"}],"verdict":"bad","uncertainty":"unknown","date":"2026-12-02T09:00:00.000Z","project":"muestra","notes":"unknown"}');
+INSERT INTO episodes VALUES('7c778078-2093-4123-8102-6ffa96f54d27','fixture','alpha','viejo-3','a971e317381f1689e0338549e57f372a532141e7fb2f088a4775397b3fc8a057','{"intent":"publicar la web de muestra","reporter":"asistente inventado","observed":"paró en el paso 3","evidence":[{"kind":"run","id":"run-3"}],"verdict":"bad","uncertainty":"unknown","date":"2026-12-03T09:00:00.000Z","project":"muestra","notes":"unknown"}');
+INSERT INTO episodes VALUES('86559ade-e860-4e7b-9725-961796e32728','fixture','alpha','viejo-4','04d870ba95062011baec780e2c2db7034c7cead1f8396e8782d1e89e3bcc8995','{"intent":"publicar la web de muestra","reporter":"unknown","observed":"unknown","evidence":"unknown","verdict":"good","uncertainty":"unknown","date":"unknown","project":"muestra","notes":"unknown"}');
+INSERT INTO episodes VALUES('f2f13d3a-3745-459b-b3b0-aed446216c60','fixture','alpha','viejo-5','d561ef2c0ab12b22316597e8baadb5916c09253cfcb07c51c13aa12e26b7c2f9','{"intent":"unknown","reporter":"unknown","observed":"unknown","evidence":"unknown","verdict":"unknown","uncertainty":"unknown","date":"unknown","project":"unknown","notes":"unknown"}');

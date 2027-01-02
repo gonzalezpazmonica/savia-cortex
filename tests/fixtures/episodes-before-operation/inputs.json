@@ -1,0 +1,71 @@
+[
+ {
+  "input": {
+   "idempotency_key": "viejo-1",
+   "intent": "publicar la web de muestra",
+   "reporter": "asistente inventado",
+   "observed": "paró en el paso 1",
+   "verdict": "bad",
+   "project": "muestra",
+   "date": "2026-12-01T09:00:00Z",
+   "evidence": [
+    {
+     "kind": "run",
+     "id": "run-1"
+    }
+   ]
+  },
+  "episode_id": "69aaa810-522a-4d74-a2e7-6082b829f3db"
+ },
+ {
+  "input": {
+   "idempotency_key": "viejo-2",
+   "intent": "publicar la web de muestra",
+   "reporter": "asistente inventado",
+   "observed": "paró en el paso 2",
+   "verdict": "bad",
+   "project": "muestra",
+   "date": "2026-12-02T09:00:00Z",
+   "evidence": [
+    {
+     "kind": "run",
+     "id": "run-2"
+    }
+   ]
+  },
+  "episode_id": "48f7473d-2fba-4d37-9bd7-1d33c6112344"
+ },
+ {
+  "input": {
+   "idempotency_key": "viejo-3",
+   "intent": "publicar la web de muestra",
+   "reporter": "asistente inventado",
+   "observed": "paró en el paso 3",
+   "verdict": "bad",
+   "project": "muestra",
+   "date": "2026-12-03T09:00:00Z",
+   "evidence": [
+    {
+     "kind": "run",
+     "id": "run-3"
+    }
+   ]
+  },
+  "episode_id": "7c778078-2093-4123-8102-6ffa96f54d27"
+ },
+ {
+  "input": {
+   "idempotency_key": "viejo-4",
+   "intent": "publicar la web de muestra",
+   "verdict": "good",
+   "project": "muestra"
+  },
+  "episode_id": "86559ade-e860-4e7b-9725-961796e32728"
+ },
+ {
+  "input": {
+   "idempotency_key": "viejo-5"
+  },
+  "episode_id": "f2f13d3a-3745-459b-b3b0-aed446216c60"
+ }
+]

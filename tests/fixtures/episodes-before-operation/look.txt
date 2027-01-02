@@ -1,0 +1,14 @@
+Esto se ha repetido: 3 casos con prueba y 0 relatos sin prueba (los que tienen la misma prueba cuentan como uno). Intención y proyecto:
+  | publicar la web de muestra
+  | muestra
+  Acabaron mal:
+  - 69aaa810-522a-4d74-a2e7-6082b829f3db: acabó mal; del 2026-12-01; nombra una prueba.
+  | paró en el paso 1
+  - 48f7473d-2fba-4d37-9bd7-1d33c6112344: acabó mal; del 2026-12-02; nombra una prueba.
+  | paró en el paso 2
+  - 7c778078-2093-4123-8102-6ffa96f54d27: acabó mal; del 2026-12-03; nombra una prueba.
+  | paró en el paso 3
+  Con la misma intención, acabaron al revés:
+  - 86559ade-e860-4e7b-9725-961796e32728: acabó bien; sin fecha; relato sin prueba.
+
+Cortex no escribe la lección: si ves una, propónla tú o tu asistente con «cortex lessons propose».
