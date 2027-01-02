@@ -470,7 +470,7 @@ test('C4: cortex_history takes one id and nothing else, and refuses an expired i
 
 test('C5: only the tools that change move their version', () => {
   assert.deepEqual(TOOL_VERSIONS, {
-    cortex_status: '3', cortex_search: '4', cortex_find: '4', cortex_get: '6', cortex_history: '2', cortex_usable: '2', cortex_propose_link: '2', cortex_context: '3', cortex_explain: '2',
+    cortex_status: '3', cortex_search: '4', cortex_find: '4', cortex_get: '6', cortex_history: '2', cortex_usable: '2', cortex_propose_link: '2', cortex_context: '4', cortex_explain: '2',
     cortex_propose_observe: '5', cortex_propose_correct: '5', cortex_propose_review: '2', cortex_propose_revoke: '2', cortex_proposal_status: '1',
     cortex_tidy_search: '2', cortex_tidy_batch: '2', cortex_tidy_ask: '2', cortex_tidy_undo: '2',
     cortex_criteria: '2', cortex_criterion_propose: '2', cortex_criterion_ask: '2',

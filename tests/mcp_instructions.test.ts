@@ -159,11 +159,11 @@ test('C4: no description carries exam figures, and the total is at most 15 % ove
 // (the correction, texts already kept), and again with SC-003-A3 (kind, project, door, history) and SC-003-A4 (context, explain, status of a note),
 // and with SC-013-A2 (`intention` and `due` in what cortex_context has pending) and SC-017 (`set_aside`, one more status of a note).
 // And with SC-034 (the dates of a note).
-// and with SC-036 (cortex_usable, cortex_propose_link, `scope` and `use`, and the hidden word a reply of cortex_get may give).
+// and with SC-036 (cortex_usable, cortex_propose_link, `scope` and `use`, and the hidden word a reply of cortex_get may give), and with SC-011-A2 (`expand` of cortex_context, `expanded_from` and `coverage.expansion`).
 const SCHEMAS: Record<Mode, string> = {
-  read: 'da3646ee570e4fd2595e3147cb5aa3bc54ef3bf50d83584ef3e525dc6bd77a01',
-  proposals: 'cf64bce91c41b49f95a94d5bd714db6a4c485386736f34ad200e1fd0214afd8d',
-  form: '6f0f76268de1f54522f384e1889841f52f17838653669deb843a67d32d34210e',
+  read: '6e330212651fe44167bf4a2bf5975d793bfc354b200618f41f87cd4ad994cd5b',
+  proposals: '132dc4a9306137573ff94db9f05e10ad57c8ecaed3e6df962ba6f9efe336275c',
+  form: '28a88075022f1e9c003fa39a448581bb5d1554e78adadc5793cc80656c0723d2',
 };
 const ERRORS = 'e95ee8a3fb33d1e347f6259001cc349ce62ae1be4abd8fc1627bed4743262440';
 

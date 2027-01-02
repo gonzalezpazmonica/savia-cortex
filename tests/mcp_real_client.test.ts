@@ -299,7 +299,7 @@ test('S2: the same client gets the unchanged answer under default limits and und
 
 // G2 slice S3: the envelope and the typed errors as a third-party client sees them. No network is involved:
 // the client launches the server on stdio (scripts/test_mcp_real_client_offline.sh runs this file in a network namespace).
-const VERSIONS: Record<string, string> = {cortex_status: '3', cortex_search: '4', cortex_find: '4', cortex_get: '6', cortex_history: '2', cortex_usable: '2', cortex_context: '3', cortex_explain: '2'};
+const VERSIONS: Record<string, string> = {cortex_status: '3', cortex_search: '4', cortex_find: '4', cortex_get: '6', cortex_history: '2', cortex_usable: '2', cortex_context: '4', cortex_explain: '2'};
 test('S3: the third-party client reads the versioned envelope and the published output schemas', {timeout: HANG_MS}, async t => {
   const {scopePath, database, own} = fixture(t);
   const list = json(await client(scopePath, database, '--method', 'tools/list')) as {tools: Array<{name: string, outputSchema: Json, _meta?: Json}>};

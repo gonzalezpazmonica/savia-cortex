@@ -125,11 +125,11 @@ test('published tool schemas are closed, read-only and match the bounds the serv
     assert.ok(tool.outputSchema, `${tool.name} publishes an output schema`);
     const context = tool.name === 'cortex_context';
     assertClosed(tool.inputSchema as Schema, `${tool.name}.input`, ['cortex_search', 'cortex_find'].includes(tool.name) ? ['limit', 'kind', 'project'] :
-      context ? ['intent', 'project', 'kinds', 'layer', 'max_bytes', 'record_id', 'version'] :
+      context ? ['intent', 'project', 'kinds', 'layer', 'max_bytes', 'record_id', 'version', 'expand'] :
       tool.name === 'cortex_usable' ? ['scope', 'project', 'use'] : []);
     // What an element of a context packet has depends on its layer and its list; a claim lists unmet conditions only if it has them.
     assertClosed(tool.outputSchema as Schema, `${tool.name}.output`, [], context ? ['date_warning', 'kind', 'first_line', 'text_bytes', 'fragments',
-      'same_origin_count', 'same_origin', 'disputes', 'group', 'objections', 'support_groups', 'threshold', 'support', 'rests_on'] :
+      'same_origin_count', 'same_origin', 'disputes', 'group', 'objections', 'support_groups', 'threshold', 'support', 'rests_on', 'expanded_from', 'expansion'] :
       tool.name === 'cortex_explain' ? ['conditions_not_met'] : tool.name === 'cortex_get' ? ['scope', 'use', 'date_warning'] :
         ['cortex_search', 'cortex_find'].includes(tool.name) ? ['date_warning'] : []);
   }

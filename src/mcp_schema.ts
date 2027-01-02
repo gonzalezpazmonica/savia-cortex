@@ -20,7 +20,7 @@ import { KIND_NAMES } from './tidy_store.ts';
 export const TOOL_VERSIONS = {
   cortex_status: '3', cortex_search: '4', cortex_find: '4', cortex_get: '6', cortex_history: '2',
   cortex_usable: '2',
-  cortex_context: '3', cortex_explain: '2',
+  cortex_context: '4', cortex_explain: '2',
   cortex_propose_observe: '5', cortex_propose_correct: '5', cortex_propose_review: '2', cortex_propose_revoke: '2', cortex_propose_link: '2', cortex_proposal_status: '1',
   cortex_tidy_search: '2', cortex_tidy_batch: '2', cortex_tidy_ask: '2', cortex_tidy_undo: '2',
   cortex_criteria: '2', cortex_criterion_propose: '2', cortex_criterion_ask: '2',
@@ -189,7 +189,7 @@ function time(field: string, value: unknown) {
 const FIELDS: Record<keyof typeof TOOL_VERSIONS, string[]> = {
   cortex_status: [], cortex_search: ['query', 'limit', 'kind', 'project'],
   cortex_find: ['query', 'limit', 'kind', 'project'], cortex_get: ['record_id'], cortex_history: ['record_id'],
-  cortex_context: ['intent', 'project', 'kinds', 'layer', 'max_bytes', 'record_id', 'version'], cortex_explain: ['claim_id'],
+  cortex_context: ['intent', 'project', 'kinds', 'layer', 'max_bytes', 'record_id', 'version', 'expand'], cortex_explain: ['claim_id'],
   cortex_usable: ['record_id', 'expected_version', 'scope', 'project', 'use'],
   cortex_propose_observe: ['text', 'kind', 'project', 'provenance', 'idempotency_key', 'expected_version', 'scope', 'use', 'valid_until',
     'review_on'],
@@ -256,7 +256,7 @@ export function checkArguments(tool: keyof typeof TOOL_VERSIONS, value: unknown)
       // The rules are those of `cortex context`, so that the same input means the same through both doors.
       try { parseRequest(input); } catch (error) {
         if (!(error instanceof CortexError)) throw error;
-        throw invalidInput('arguments', 'must be intent with optional project, kinds, layer and max_bytes, or layer source with ' +
+        throw invalidInput('arguments', 'must be intent with optional project, kinds, layer, max_bytes and expand, or layer source with ' +
           'record_id and version, each within its bounds');
       }
       break;
